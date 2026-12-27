@@ -99,13 +99,18 @@ function checkRow(kind: DescribedKind, facts: Facts, types: Types, fields?: obje
     const instr = sample(kind, produced, fields);
     const { reads, writes, throws, creates, readSlots, writeSlots } = ownEffectsOf(instr);
     const named = (memory: IrMemory): string => (memory === "any" ? memory : [...memory].join());
+    const state = stateSlotsOf(instr);
     const legal = (["linear", "bytecode", "porffor"] as const).filter((backend) => isLegal(instr, backend));
     const row = [
       operandUses(instr)
         .map(({ fate }) => fate)
         .join(),
       ...[`reads ${named(reads)}`, `writes ${named(writes)}`, throws && "throws", creates && "creates"],
-      ...[`slots ${stateSlotsOf(instr).length}`, `reads slot ${[...readSlots]}`, `writes slot ${[...writeSlots]}`],
+      ...[
+        `slots ${state.length}`,
+        `reads slot ${[...readSlots]}`,
+        `writes slot ${[...writeSlots].filter((slot) => !state.includes(slot))}`,
+      ],
       legal.join(),
     ];
     expect(row.filter((fact) => fact && !/^(reads|writes) (slot )?$|^slots 0$/.test(fact)).join("; ")).toBe(facts);

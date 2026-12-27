@@ -55,7 +55,8 @@ export interface OperandRule {
 
 /**
  * Kinds of memory by name, all memory (`any`), the buffer, the global or the field of an object that a field of the
- * instruction names, or what a program addresses itself: the place of the `access`, or all of it without one. `copied` is `addressed` for an instruction that copies.
+ * instruction names, or what a program addresses itself: the place of the `access`, or all of it without one. `copied` is
+ * `addressed` for an instruction that copies.
  */
 export type MemoryRule<
   BufferName extends string = string,

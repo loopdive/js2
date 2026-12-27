@@ -32,9 +32,9 @@ function listProblems(
   return values.flatMap((value, index) => {
     const actual = typeOf.get(value);
     if (agrees(actual, declared[index]!)) return [];
-    return [
-      `${name} ${index} must be ${describeKind(declared[index]!)}, got ${actual ? describeKind(actual) : "none"}`,
-    ];
+    const wanted = describeKind(declared[index]!);
+    const given = actual ? describeKind(actual) : "none";
+    return [`${name} ${index} must be ${wanted}, got ${given === wanted ? "another one" : given}`];
   });
 }
 

@@ -31,7 +31,6 @@ import {
   rowOf,
   runsCode,
   type DescribedInstr,
-  type DescribedKind,
 } from "../core/instruction-fields.js";
 import { forEachNestedBuffer, type IrInstr } from "../core/nodes.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
@@ -103,15 +102,12 @@ export function addEffects(fx: IrEffects, more: IrEffects): void {
 }
 
 /**
- * What an instruction does itself, without what its nested buffers do.
+ * What an instruction does itself, without what its nested buffers do. The row of a described kind says it; of the others:
  *
- * Classification groups:
- *  - pure: constants, arithmetic, fresh allocation, immutable string ops;
- *  - reads and writes of one kind of memory (`memory-kinds.ts`);
- *  - call-like, all memory: calls, extern ops, iterator protocol, await/async;
+ *  - pure: constants, arithmetic;
+ *  - call-like, all memory: calls, iterator protocol, await/async;
  *  - control: throw, jumps, await/async;
- *  - slot-precise: slot.read / slot.write by index; loop headers write their
- *    pre-allocated state slots; gen.* / raw.wasm touch unknown slots.
+ *  - loops write their pre-allocated state slots; gen.* / raw.wasm touch unknown slots.
  *
  * A NEW instruction kind is a TS compile error here (`never` check) and a
  * runtime full barrier until classified — it can never silently become
@@ -126,23 +122,23 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     creates: false,
     allSlots: false,
     readSlots: new Set(),
-    writeSlots: new Set(stateSlotsOf(instr)),
+    writeSlots: new Set(),
   };
   if (isDescribed(instr)) {
-    const row = rowOf(instr.kind);
-    const { reads, writes } = MEMORY_OF_ROW[instr.kind];
+    const { row, reads, writes } = ROW_READERS.get(instr.kind)!;
     const isAnyCode = runsCode(instr, row);
     fx.reads = isAnyCode ? "any" : reads(instr);
     fx.writes = isAnyCode ? "any" : writes(instr);
     fx.throws = row.throws === true;
     fx.creates = row.creates === true;
+    for (const name of row.slots) fx.writeSlots.add(fieldOf<number>(instr, name));
     if (row.slotRead) fx.readSlots.add(fieldOf<number>(instr, row.slotRead));
     if (row.slotWritten) fx.writeSlots.add(fieldOf<number>(instr, row.slotWritten));
     return fx;
   }
+  for (const slot of stateSlotsOf(instr)) fx.writeSlots.add(slot);
   switch (instr.kind) {
-    // Pure: constants, arithmetic, allocation of fresh objects, immutable
-    // string content ops. Re-ordering these is unobservable.
+    // Pure: re-ordering these is unobservable.
     case "const":
     case "binary":
     case "unary":
@@ -151,8 +147,7 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "intrinsic":
       fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
       break;
-    // Call-like: may read AND write arbitrary heap state. `extern.prop` can
-    // trigger a host getter; iterator ops advance host iterator state.
+    // Call-like: may read AND write arbitrary heap state.
     case "call": {
       const { effects } = instr;
       const operation = effects ? undefined : closedOperation(instr);
@@ -249,12 +244,13 @@ function memoryReader(rule: MemoryRule = []): MemoryReader {
   return () => named;
 }
 
-const MEMORY_OF_ROW = Object.fromEntries(
+/** A row with the readers of its memory: this is asked for every instruction, so one lookup has it all. */
+const ROW_READERS = new Map(
   DESCRIBED_KINDS.map((kind) => {
-    const { reads, writes } = rowOf(kind);
-    return [kind, { reads: memoryReader(reads), writes: memoryReader(writes) }];
+    const row = rowOf(kind);
+    return [kind, { row, reads: memoryReader(row.reads), writes: memoryReader(row.writes) }];
   }),
-) as Readonly<Record<DescribedKind, { readonly reads: MemoryReader; readonly writes: MemoryReader }>>;
+);
 
 /** Whether it stores into memory, or runs code that could: user code, a getter, a `valueOf`, a call nothing describes. */
 export function writesMemory(fx: IrEffects): boolean {

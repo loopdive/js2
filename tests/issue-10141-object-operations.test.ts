@@ -1,10 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10141) The rows of the operations on objects, functions and variables, and what their readers make of them. */
 import { expect, it } from "vitest";
-import type { DescribedInstr, DescribedKind } from "../src/ir/core/instruction-fields.js";
+import {
+  DESCRIBED_KINDS,
+  operandFields,
+  type DescribedInstr,
+  type DescribedKind,
+} from "../src/ir/core/instruction-fields.js";
 import type { EXTERN_OPERATIONS, OBJECT_OPERATIONS } from "../src/ir/core/operations/objects.js";
 import type { GLOBAL_OPERATIONS, SLOT_OPERATIONS } from "../src/ir/core/operations/variables.js";
-import type { IrType } from "../src/ir/core/types.js";
+import { irSupportRef, type IrType, type IrTypeRef } from "../src/ir/core/types.js";
 import { describeRows, OF_KIND, problems, sample } from "./helpers/operation-rows.js";
 
 const { f64, i32, string } = OF_KIND;
@@ -32,6 +37,9 @@ const PARSER = {
   hiddenIdentity: true,
   constructorIdentity: { unitId: "Parser", paramIndex: 2 },
 };
+const WITHOUT_IDENTITY = { ...PARSER, hiddenIdentity: false };
+const object = (name: string) => ({ kind: "object", shape: { fields: [{ name, type: f64 }] } }) as IrType;
+const OF_OBJECT = { ...PARSER, userParamTypes: [object("a")] };
 const parser = { kind: "fnctor", shape: PARSER } as unknown as IrType;
 const inPoint = { shape: POINT, parentShape: POINT, methodName: "m", memberKind: "method", target: unit("Point_m") };
 const inParser = { shape: PARSER, result: 9, resultType: parser };
@@ -79,7 +87,12 @@ const ofChild = {
   kind: "class",
   shape: { ...POINT, className: "Child", methods: [], parent: POINT },
 } as unknown as IrType;
-const storage = (name: string) => ({ kind: "support-ref", ref: { binding: { bindingId: name } } }) as unknown as IrType;
+const abstractChild = {
+  kind: "class",
+  shape: { ...POINT, className: "Child", methods: [{ name: "m", params: [] }], parent: POINT },
+} as unknown as IrType;
+const storage = (bindingId: string) =>
+  irSupportRef({ kind: "type", name: "s", binding: { kind: "support", bindingId } } as unknown as IrTypeRef, false);
 
 it.each<[DescribedKind, object, (IrType | undefined)[], string[]]>([
   ["object.new", { shape: { fields: [] } }, [f64], ["object.new values count must be 0, got 1"]],
@@ -88,14 +101,14 @@ it.each<[DescribedKind, object, (IrType | undefined)[], string[]]>([
   ["closure.new", { captureFieldTypes: [f64] }, [i32], ["closure.new captures 0 must be f64, got i32"]],
   [
     "closure.new",
-    { captureFieldTypes: [storage("a")] },
+    { captureFieldTypes: [storage("ir-binding:v1:type:a")] },
     [undefined],
     ["closure.new captures 0 must be support-ref, got none"],
   ],
   [
     "closure.new",
     { captureFieldTypes: [f64] },
-    [storage("a")],
+    [storage("ir-binding:v1:type:a")],
     ["closure.new captures 0 must be f64, got support-ref"],
   ],
   ["class.new", { ...inPoint, args: [] }, [], ["class.new Point args count must be 1, got 0"]],
@@ -109,6 +122,20 @@ it.each<[DescribedKind, object, (IrType | undefined)[], string[]]>([
     [ofChild],
     ["class.call m target unit:other is not Child's unit:Point_m"],
   ],
+  // The nearest member decides, also where it has no function of its own.
+  ["class.call", { ...inPoint, target: unit("other") }, [abstractChild], []],
+  [
+    "object.new",
+    { shape: { fields: [{ type: storage("ir-binding:v1:type:a") }] } },
+    [storage("ir-binding:v1:type:b")],
+    ["object.new values 0 must be support-ref, got another one"],
+  ],
+  [
+    "object.new",
+    { shape: { fields: [{ type: storage("ir-binding:v1:type:a") }] } },
+    [storage("ir-binding:v1:type:a")],
+    [],
+  ],
   ["slot.write", { slotIndex: 1 }, [], ["slot.write slotIndex 1 out of bounds (function has 1 slots)"]],
   ["slot.read", { slotIndex: -1 }, [], ["slot.read slotIndex -1 out of bounds (function has 1 slots)"]],
   ["fnctor.new", { ...inParser, captureArgs: [] }, [], ["fnctor.new captureArgs count must be 1, got 0"]],
@@ -120,6 +147,24 @@ it.each<[DescribedKind, object, (IrType | undefined)[], string[]]>([
     { ...inParser, resultType: f64 },
     [],
     ["fnctor.new resultType must be the exact nominal fnctor shape"],
+  ],
+  [
+    "fnctor.new",
+    { ...inParser, shape: WITHOUT_IDENTITY, resultType: { kind: "fnctor", shape: WITHOUT_IDENTITY } },
+    [],
+    ["fnctor.new hidden identity must be absent"],
+  ],
+  [
+    "fnctor.new",
+    { ...inParser, resultType: { kind: "fnctor", shape: { ...PARSER, fields: [] } } },
+    [],
+    ["fnctor.new resultType must be the exact nominal fnctor shape"],
+  ],
+  [
+    "fnctor.new",
+    { ...inParser, shape: OF_OBJECT, resultType: { kind: "fnctor", shape: OF_OBJECT } },
+    [string, object("b")],
+    ["fnctor.new args 0 must be object, got another one"],
   ],
   ["fnctor.get", { shape: PARSER, fieldName: "z" }, [parser], ["fnctor.get unknown field 'z'"]],
   [
@@ -151,4 +196,40 @@ it("#10141 the flags of captures that may have no value yet follow all captures"
     "fnctor.new captureArgs 2 must be i32, got f64",
     "fnctor.new args 0 must be f64, got i32",
   ]);
+});
+
+it("#10141 operands are evaluated in this order", () => {
+  const several = DESCRIBED_KINDS.filter((kind) => operandFields(kind).length > 1);
+  expect(Object.fromEntries(several.map((kind) => [kind, operandFields(kind).join()]))).toEqual({
+    "buffer.copy": "index,sourceIndex,count",
+    "buffer.fill": "index,value,count",
+    "buffer.matches": "index,value",
+    "buffer.set": "index,newValue",
+    "class.call": "receiver,args",
+    "class.set": "value,newValue",
+    "class.super_call": "receiver,args",
+    "class.super_init": "args,self",
+    "closure.call": "callee,args",
+    "dyn.construct": "callee,args",
+    "dyn.eq": "lhs,rhs",
+    "dyn.instanceof": "value,target",
+    "dyn.member_get": "recv,key",
+    "dyn.member_set": "recv,key,value",
+    "dyn.own_property": "receiver,key",
+    "extern.call": "receiver,args",
+    "extern.propSet": "receiver,value",
+    "fnctor.new": "captureArgs,args,constructorIdentity",
+    "memory.bulk": "address,source,length",
+    "memory.store": "address,newValue",
+    "object.set": "value,newValue",
+    "refcell.set": "cell,value",
+    "string.char_at": "value,index",
+    "string.char_code_at": "value,index",
+    "string.concat": "lhs,rhs",
+    "string.eq": "lhs,rhs",
+    "string.repeat": "value,count",
+    "vec.get": "vec,index",
+    "vec.set": "vec,index,newValue",
+    "vec.set_length": "vec,length",
+  });
 });

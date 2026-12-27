@@ -112,7 +112,7 @@ function resultProblems({ kind, result, resultType }: IrInstr, wanted: Operation
 
 /** Hands each problem to `report`. The type of an operand that is not known is none. */
 export function checkDescribed(instr: DescribedInstr, known: KnownValues, report: (problem: string) => void): void {
-  const { operands, result, slots, slotRead, slotWritten } = rowOf(instr.kind);
+  const { operands, result, slotFields } = rowOf(instr.kind);
   for (const { name, type: wanted } of operands) {
     if (!wanted) continue;
     for (const value of valuesOf(instr, name)) {
@@ -122,8 +122,6 @@ export function checkDescribed(instr: DescribedInstr, known: KnownValues, report
     }
   }
   resultProblems(instr, result).forEach(report);
-  if (slots.length > 0) slotProblems(instr, slots, known.numSlots).forEach(report);
-  const slot = slotRead ?? slotWritten;
-  if (slot) slotProblems(instr, [slot], known.numSlots).forEach(report);
+  if (slotFields.length > 0) slotProblems(instr, slotFields, known.numSlots).forEach(report);
   ownProblems(instr, known).forEach(report);
 }

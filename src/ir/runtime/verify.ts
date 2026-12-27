@@ -644,11 +644,11 @@ function returnTypeAssignable(actual: IrType, declared: IrType, stringIsExternre
 
 /**
  * Per-instruction structural (type-system) rules: loop/if condValue i32
- * contracts and switch shape rules. Extracted from the `walkBuffer` scope walk (#2952
- * slice 4) — these need only the instruction and its operand types
- * (including block arguments), none of the walk state
- * (label envs, buffer position), so the walk calls this once per
- * instruction and stays a pure SSA/label-scope walker.
+ * contracts and switch shape rules. Extracted from the `walkBuffer` scope walk
+ * (#2952 slice 4) — these need only the instruction and its operand types
+ * (including block arguments), none of the walk state (label envs, buffer
+ * position), so the walk calls this once per instruction and stays a pure
+ * SSA/label-scope walker.
  */
 function verifyInstrStructure(
   instr: IrInstr,
@@ -1105,7 +1105,7 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
     skip: "checked-elsewhere: its loop's inits and nexts have its type, in verifyLoopParameters (#9053)",
   },
 
-  // --- structural (5) ----------------------------------------------------
+  // --- structural --------------------------------------------------------
   // No typed value operands whatsoever — the def-use walk and the label-scope
   // walk are already total over these, so a type rule has nothing to bind to.
   try: { skip: "structural: buffers only; payloadSlot bound is a residual gap" },
@@ -1115,7 +1115,7 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "labeled.block": { skip: "structural: label + body buffer, no value operands" },
   "gen.epilogue": { skip: "structural: no value operands; only an optional provider ref" },
 
-  // --- resolver-typed (23) -----------------------------------------------
+  // --- resolver-typed ----------------------------------------------------
   // The operand/result carrier is decided at lowering from data that is NOT
   // on the instruction (a shape, a signature, an iterator protocol, the CPS
   // transform). The mid-end cannot derive the expected type to compare against.
@@ -1133,12 +1133,12 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "async.return": { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
   "async.throw": { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
 
-  // --- dynamic-by-design (5) ---------------------------------------------
+  // --- dynamic-by-design -------------------------------------------------
   // Boxed / host values that carry no static type constraint to check.
   throw: { skip: "dynamic-by-design: the thrown value is any JS value on the boxed carrier" },
 
   // --- #4523's rule-worth-adding roadmap, retired by #4603 ---------------
-  // 16 of the 17 kinds now carry a real rule in `checkInstr`. The 17th
+  // These carry a real rule in `checkInstr`. One more
   // (`early.return`) turned out to be checked already — see below.
   const: "checked",
   call: "checked",
@@ -1214,7 +1214,7 @@ interface RoadmapRuleCtx {
 type RoadmapCarrierInstr = Extract<
   IrInstr,
   {
-    kind: "const" | "select" | "if" | "class.instanceof" | "iter.done";
+    kind: "const" | "select" | "if" | "iter.done";
   }
 >;
 
@@ -1226,8 +1226,8 @@ function roadmapError(ctx: RoadmapRuleCtx, blockId: number, message: string): vo
 }
 
 /**
- * (#4603) Dispatch for the 16 kinds this issue moved out of
- * `rule-worth-adding`. Returns `true` when a rule owned the kind, so
+ * (#4603) Dispatch for the kinds that this issue moved out of
+ * `rule-worth-adding` and that have no row. Returns `true` when a rule owned the kind, so
  * `checkInstr` can skip its own switch.
  *
  * These live outside `checkInstr` only to keep both functions inside the
@@ -1311,7 +1311,7 @@ function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ct
       return;
     }
     case "iter.done": {
-      // Both produce a JS boolean on the i32 carrier — fixed, no lookup.
+      // A JS boolean on the i32 carrier — fixed, no lookup.
       if (instr.result === null || !instr.resultType) return;
       const got = asVal(instr.resultType)?.kind ?? null;
       if (got !== null && got !== "i32") {
@@ -1539,8 +1539,7 @@ function verifyInstrTypeRules(
   // kind rule below, so the dynamic case needs this explicit check.
   const isDynamicValue = (v: IrValueId): boolean => typeOf.get(v)?.kind === "dynamic";
 
-  // (#4603) The 16 kinds this issue moved out of `rule-worth-adding` are ruled
-  // by `checkRoadmapRule`. The context also carries the intra-function
+  // (#4603) What `checkRoadmapRule` and the rows need. The context also carries the intra-function
   // coherence state for the lazily-resolved symbolic refs: the first reference
   // to a binding records its shape and every later one must agree (see
   // `bindingKey` for why that — and not declaration-matching — is the

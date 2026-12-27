@@ -138,25 +138,25 @@ export const kindNumber = (kind: IrInstrKind): number => KIND_NUMBERS.get(kind)!
 export interface OperationRow extends Pick<Operation, "result" | "throws" | "creates" | "backends"> {
   readonly operands: readonly (OperandRule & { readonly name: string })[];
   readonly slots: readonly string[];
+  /** Every field that holds a slot. */
+  readonly slotFields: readonly string[];
   readonly slotRead?: string;
   readonly slotWritten?: string;
   readonly runsCode?: true | string;
   readonly reads?: MemoryRule;
   readonly writes?: MemoryRule;
 }
-type RowSource = Omit<OperationRow, "operands" | "slots"> & {
+type RowSource = Omit<OperationRow, "operands" | "slots" | "slotFields"> & {
   readonly operands: Readonly<Record<string, OperandRule>>;
   readonly slots?: object;
 };
 const ROWS: ReadonlyMap<string, OperationRow> = new Map(
-  Object.entries<RowSource>(DESCRIBED).map(([kind, row]) => [
-    kind,
-    {
-      ...row,
-      operands: Object.entries(row.operands).map(([name, rule]) => ({ name, ...rule })),
-      slots: namesIn(row.slots),
-    },
-  ]),
+  Object.entries<RowSource>(DESCRIBED).map(([kind, row]) => {
+    const operands = Object.entries(row.operands).map(([name, rule]) => ({ name, ...rule }));
+    const slots = namesIn(row.slots);
+    const slotFields = [...slots, row.slotRead, row.slotWritten].filter((name) => name !== undefined);
+    return [kind, { ...row, operands, slots, slotFields }];
+  }),
 );
 export const isDescribed = (instr: IrInstr): instr is DescribedInstr => ROWS.has(instr.kind);
 export const rowOf = (kind: DescribedKind): OperationRow => ROWS.get(kind)!;

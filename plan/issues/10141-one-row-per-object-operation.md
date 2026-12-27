@@ -48,9 +48,22 @@ look at a shape.
   `operandUses`, the answers of the four backends and the order of the kinds are the same. The verifier accepts nothing that
   it refused.
 - It now also refuses a result of `object.set`, `class.set`, `refcell.set`, `global.set`, `slot.write`, `extern.propSet`,
-  `class.super_init` and `object.temporary`, and a result of `class.instanceof` that is a string or missing.
+  `class.super_init` and `object.temporary`, a missing result of `class.instanceof` or one that is no Wasm value, and a
+  slot that is no whole number.
 - Messages have one wording: `<operation> <operands> count must be <n>, got <n>` and `<operation> <operands> <index> must be
   <type>, got <type>`. Four older tests expected the old words.
-- 333 lines less in `src/` (331 added, 664 removed), comments included.
+- 354 lines less in `src/` (391 added, 745 removed), comments included.
 - The test has tables of its own. Of 22 rows made wrong on purpose it finds 21. The last one, `fnctor.new` on the linear
   backend, changes nothing: that backend refuses its shape anyway.
+- Per instruction `operandUses` takes 120 to 200 ns instead of 280 to 320; `ownEffectsOf` about 110, as before.
+
+## Review (fresh context, 2026-12-27)
+
+60,000 generated functions, also with nested buffers, operands from other blocks and parent classes, gave the same effects,
+fates, slots and backend answers; nothing refused before is accepted. Fixed: the shared test helper broke two tests of
+#10053; a type of the same kind but another identity read `must be object, got object`; ten changes to rules and to the order
+of operands passed the new test, which now has the order of all operands and those rules; instructions without a result are
+emitted in one method everywhere in the builder; stale comments; one lookup per instruction less in `effects.ts`.
+
+Not changed: a message about `object.new` names the index of a field, not its name. One test of
+`issue-4603-checkinstr-roadmap-rules` (a callable result of `coerce.to_externref`) is red on main and stays so.

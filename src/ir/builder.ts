@@ -105,7 +105,7 @@ const NAN_BLIND_OPERATORS: ReadonlySet<string> = new Set([
 
 /** What an instruction of the kind is made of. */
 type InstrInput<K extends IrInstr["kind"]> = Omit<Extract<IrInstr, { kind: K }>, "kind" | "result" | "resultType">;
-type ProducingInstr = { [K in IrInstr["kind"]]: { readonly kind: K } & InstrInput<K> }[IrInstr["kind"]];
+type InstrToEmit = { [K in IrInstr["kind"]]: { readonly kind: K } & InstrInput<K> }[IrInstr["kind"]];
 
 export class IrFunctionBuilder {
   private readonly allocator = new IrValueIdAllocator();
@@ -773,7 +773,7 @@ export class IrFunctionBuilder {
    * (#2949) An operation whose operands all have to be dynamic: a concrete one has an operation of its own, or is boxed
    * first. The verifier asks the same, but here the stack still shows who emits it.
    */
-  #onDynamic<Instr extends Extract<ProducingInstr, { readonly kind: `dyn.${string}` }>>(instr: Instr): Instr {
+  #onDynamic<Instr extends Extract<InstrToEmit, { readonly kind: `dyn.${string}` }>>(instr: Instr): Instr {
     for (const name of operandFields(instr.kind))
       for (const value of valuesOf(instr, name))
         if (this.typeOf(value).kind !== "dynamic")
@@ -825,7 +825,7 @@ export class IrFunctionBuilder {
 
   /** #7106 S1i — publish a direct call site's actual argument count to the callee's prologue. */
   emitDynPublishArgc(count: number): void {
-    this.pushInstr({ kind: "dyn.publish_argc", count, result: null, resultType: null });
+    this.emitVoid({ kind: "dyn.publish_argc", count });
   }
 
   /** #7106 S1e — the invocation's `arguments.length` (actual argument count); result f64. */
@@ -962,8 +962,7 @@ export class IrFunctionBuilder {
    * canonical dynamic carrier; conversion is explicit at the AST producer.
    */
   emitDynMemberSet(recv: IrValueId, key: IrValueId, value: IrValueId, sloppy = false): void {
-    const instr = this.#onDynamic({ kind: "dyn.member_set", recv, key, value, ...(sloppy && { sloppy }) });
-    this.pushInstr({ ...instr, result: null, resultType: null });
+    this.emitVoid(this.#onDynamic({ kind: "dyn.member_set", recv, key, value, ...(sloppy && { sloppy }) }));
   }
 
   // --- object ops (#1169b) ------------------------------------------------
@@ -1161,7 +1160,7 @@ export class IrFunctionBuilder {
    * Verifier requires stackDelta to match the effective push count.
    */
   emitRawWasm(ops: readonly Instr[], stackDelta: number): void {
-    this.pushInstr({ kind: "raw.wasm", ops: [...ops], stackDelta, result: null, resultType: null });
+    this.emitVoid({ kind: "raw.wasm", ops: [...ops], stackDelta });
   }
 
   // --- class ops (#1169d) -------------------------------------------------
@@ -1506,16 +1505,16 @@ export class IrFunctionBuilder {
   }
 
   /** Emits an instruction whose result is a value of `resultType`, or that has none. */
-  private produce(instr: ProducingInstr, resultType: IrType): IrValueId;
-  private produce(instr: ProducingInstr, resultType: IrType | null): IrValueId | null;
-  private produce(instr: ProducingInstr, resultType: IrType | null): IrValueId | null {
+  private produce(instr: InstrToEmit, resultType: IrType): IrValueId;
+  private produce(instr: InstrToEmit, resultType: IrType | null): IrValueId | null;
+  private produce(instr: InstrToEmit, resultType: IrType | null): IrValueId | null {
     const result = this.freshResult(resultType);
     this.pushInstr({ ...instr, result, resultType });
     return result;
   }
 
-  private emitVoid(instr: ProducingInstr): void {
-    this.pushInstr({ ...instr, result: null, resultType: null });
+  private emitVoid(instr: InstrToEmit): void {
+    this.produce(instr, null);
   }
 
   /** The result of a call-like instruction: a fresh value, or none where the callee returns nothing. */
@@ -1606,7 +1605,7 @@ export class IrFunctionBuilder {
 
   /** Store one value into a planned dense-vector element. */
   emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId, access: IrVecAccess = {}): void {
-    this.pushInstr({ kind: "vec.set", vec, index: indexI32, newValue, ...access, result: null, resultType: null });
+    this.emitVoid({ kind: "vec.set", vec, index: indexI32, newValue, ...access });
   }
 
   /** Read an element the number buffer has. */
@@ -1621,7 +1620,7 @@ export class IrFunctionBuilder {
 
   /** Store into an element the number buffer has. */
   emitBufferSet(buffer: IrNumberBuffer, index: IrValueId, newValue: IrValueId): void {
-    this.pushInstr({ kind: "buffer.set", buffer, index, newValue, result: null, resultType: null });
+    this.emitVoid({ kind: "buffer.set", buffer, index, newValue });
   }
 
   /** Read a number `offset` bytes behind `address` in the memory that the program addresses itself. */
@@ -1637,11 +1636,11 @@ export class IrFunctionBuilder {
     offset = 0,
     alias: MemoryAlias = "any",
   ): void {
-    this.pushInstr({ kind: "memory.store", access, alias, address, offset, newValue, result: null, resultType: null });
+    this.emitVoid({ kind: "memory.store", access, alias, address, offset, newValue });
   }
 
   emitMemoryBulk(operation: "copy" | "fill", address: IrValueId, source: IrValueId, length: IrValueId): void {
-    this.pushInstr({ kind: "memory.bulk", operation, address, source, length, result: null, resultType: null });
+    this.emitVoid({ kind: "memory.bulk", operation, address, source, length });
   }
 
   emitMemoryGrow(pages: IrValueId): IrValueId {
@@ -1650,7 +1649,7 @@ export class IrFunctionBuilder {
 
   /** Update the logical i32 length of an already-allocated vector. */
   emitVecSetLength(vec: IrValueId, lengthI32: IrValueId): void {
-    this.pushInstr({ kind: "vec.set_length", vec, length: lengthI32, result: null, resultType: null });
+    this.emitVoid({ kind: "vec.set_length", vec, length: lengthI32 });
   }
 
   /** `resultType` is the resolver's, so that reads downstream retain the same identity. */
@@ -1719,7 +1718,7 @@ export class IrFunctionBuilder {
   }
 
   emitForOfVec(args: InstrInput<"forof.vec">): void {
-    this.pushInstr({ kind: "forof.vec", ...args, result: null, resultType: null });
+    this.emitVoid({ kind: "forof.vec", ...args });
   }
 
   // --- coercion + iterator protocol (slice 6 part 3 — #1182) -----------
@@ -1823,7 +1822,7 @@ export class IrFunctionBuilder {
 
   /** Call `iter.return()`. Void result. */
   emitIterReturn(iter: IrValueId): void {
-    this.pushInstr({ kind: "iter.return", iter, result: null, resultType: null });
+    this.emitVoid({ kind: "iter.return", iter });
   }
 
   emitForOfIter(args: {
@@ -1835,7 +1834,7 @@ export class IrFunctionBuilder {
     /** #2952 slice 2 — loop identity for `br.label` targeting. */
     loopLabel?: IrLabelId;
   }): void {
-    this.pushInstr({
+    this.emitVoid({
       kind: "forof.iter",
       iterable: args.iterable,
       iterSlot: args.iterSlot,
@@ -1843,8 +1842,6 @@ export class IrFunctionBuilder {
       elementSlot: args.elementSlot,
       body: args.body,
       ...(args.loopLabel !== undefined ? { loopLabel: args.loopLabel } : {}),
-      result: null,
-      resultType: null,
     });
   }
 
@@ -1858,7 +1855,7 @@ export class IrFunctionBuilder {
    * arithmetic; this builder method just records the structured node.
    */
   emitForOfString(args: InstrInput<"forof.string">): void {
-    this.pushInstr({ kind: "forof.string", ...args, result: null, resultType: null });
+    this.emitVoid({ kind: "forof.string", ...args });
   }
 
   // --- exception handling (slice 9 — #1169h) ------------------------------
@@ -1875,7 +1872,7 @@ export class IrFunctionBuilder {
    * try-body buffer mechanism).
    */
   emitThrow(value: IrValueId): void {
-    this.pushInstr({ kind: "throw", value, result: null, resultType: null });
+    this.emitVoid({ kind: "throw", value });
   }
 
   /**
@@ -1888,7 +1885,7 @@ export class IrFunctionBuilder {
    */
   emitEarlyReturn(given: IrValueId | null): void {
     const value = this.returned(given);
-    this.pushInstr({ kind: "early.return", value, result: null, resultType: null });
+    this.emitVoid({ kind: "early.return", value });
   }
 
   /**
@@ -1902,13 +1899,11 @@ export class IrFunctionBuilder {
     catchClause?: { payloadSlot: number; body: readonly IrInstr[] };
     finallyBody?: readonly IrInstr[];
   }): void {
-    this.pushInstr({
+    this.emitVoid({
       kind: "try",
       body: args.body,
       ...(args.catchClause ? { catchClause: args.catchClause } : {}),
       ...(args.finallyBody ? { finallyBody: args.finallyBody } : {}),
-      result: null,
-      resultType: null,
     });
   }
 
@@ -1931,15 +1926,13 @@ export class IrFunctionBuilder {
     /** #2952 slice 2 — loop identity for `br.label` targeting. */
     loopLabel?: IrLabelId;
   }): void {
-    this.pushInstr({
+    this.emitVoid({
       kind: "while.loop",
       cond: args.cond,
       condValue: args.condValue,
       body: args.body,
       ...(args.postCond ? { postCond: true } : {}),
       ...(args.loopLabel !== undefined ? { loopLabel: args.loopLabel } : {}),
-      result: null,
-      resultType: null,
     });
   }
 
@@ -1957,15 +1950,13 @@ export class IrFunctionBuilder {
     /** #2952 slice 2 — loop identity for `br.label` targeting. */
     loopLabel?: IrLabelId;
   }): void {
-    this.pushInstr({
+    this.emitVoid({
       kind: "for.loop",
       cond: args.cond,
       condValue: args.condValue,
       body: args.body,
       update: args.update,
       ...(args.loopLabel !== undefined ? { loopLabel: args.loopLabel } : {}),
-      result: null,
-      resultType: null,
     });
   }
 
@@ -1986,7 +1977,7 @@ export class IrFunctionBuilder {
    * caller must not emit further instructions into the same buffer.
    */
   emitBrLabel(label: IrLabelId, mode: "break" | "continue"): void {
-    this.pushInstr({ kind: "br.label", label, mode, result: null, resultType: null });
+    this.emitVoid({ kind: "br.label", label, mode });
   }
 
   /**
@@ -2004,14 +1995,12 @@ export class IrFunctionBuilder {
    * `else` may be an empty array (plain if). Result is void.
    */
   emitIfStmt(args: Pick<IrInstrIfStmt, "cond" | "then" | "else" | "rare">): void {
-    this.pushInstr({
+    this.emitVoid({
       kind: "if.stmt",
       cond: args.cond,
       then: args.then,
       else: args.else,
       ...(args.rare && { rare: args.rare }),
-      result: null,
-      resultType: null,
     });
   }
 
@@ -2021,12 +2010,10 @@ export class IrFunctionBuilder {
    * `br.label{label, "break"}` inside it exits the frame.
    */
   emitLabeledBlock(args: { label: IrLabelId; body: readonly IrInstr[] }): void {
-    this.pushInstr({
+    this.emitVoid({
       kind: "labeled.block",
       label: args.label,
       body: args.body,
-      result: null,
-      resultType: null,
     });
   }
 
@@ -2043,15 +2030,13 @@ export class IrFunctionBuilder {
     bodies: readonly (readonly IrInstr[])[];
     breakLabel: IrLabelId;
   }): void {
-    this.pushInstr({
+    this.emitVoid({
       kind: "switch",
       disc: args.disc,
       discSlot: args.discSlot,
       tests: args.tests,
       bodies: args.bodies,
       breakLabel: args.breakLabel,
-      result: null,
-      resultType: null,
     });
   }
 }
