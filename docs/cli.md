@@ -13,6 +13,15 @@ defaults to standalone with the direct compiler. It predates `--no-ir`,
 `--emit-wat` and `--beside-linear`. For the installed version, check
 `js2wasm --help`. See [Getting started](getting-started.md) for examples.
 
+## Memory
+
+A bundle of a megabyte needs about 9 GB while it is compiled. Node stops a
+process at 2 to 4 GB, so for an input file of 200,000 characters or more
+`js2wasm` starts itself again with a heap of three quarters of the machine's
+memory. To choose the limit yourself, set it in megabytes:
+`NODE_OPTIONS=--max-old-space-size=6000 js2wasm bundle.js`. For a program of
+many small files, set it when Node reports `JavaScript heap out of memory`.
+
 ## Output files
 
 A regular module build writes to the current directory or `--out <dir>`.
