@@ -1,24 +1,31 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { ValType } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { isTailCall, isLocalAccess, walkChildren, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { STABLE_FUNC_BASE } from "../../../wasm/physical/function-handles.js";
+import type { TypedStorage } from "./closed-projection.js";
 
 type Helpers = NonNullable<InvocationContextSlots["booleanDemand"]>;
 const bit: ValType = { kind: "i32" };
 
-export function predicateUndefinedSource(mod: PhysicalModuleStorage<NeutralInstr>, global: number | undefined) {
+/** Tells the instructions that give the undefined of `global`. `bodyOf` has the instructions of a function. */
+function undefinedSource(
+  mod: TypedStorage & { readonly globals: readonly { readonly mutable: boolean }[] },
+  global: number | undefined,
+  bodyOf: (position: number) => readonly LoweredInstr[],
+) {
   if (global === undefined || mod.globals[global]?.mutable !== false) return () => false;
   const types = indexPhysicalTypes(mod.types).entries;
   const originalCount = mod.functions.length + mod.imports.filter(({ desc }) => desc.kind === "func").length;
-  const constant = (op: NeutralInstr | undefined) => op?.op === "global.get" && op.index === global;
+  const constant = (op: LoweredInstr | undefined) => op?.op === "global.get" && op.index === global;
   const known = new Map<number, boolean>();
-  return (op: NeutralInstr | undefined) => {
+  return (op: LoweredInstr | undefined) => {
     if (constant(op)) return true;
     if (op?.op !== "call" || (op.funcIdx >= originalCount && op.funcIdx < STABLE_FUNC_BASE)) return false;
     const target = physicalFunctionIndex(mod, op.funcIdx);
@@ -27,16 +34,25 @@ export function predicateUndefinedSource(mod: PhysicalModuleStorage<NeutralInstr
     const fn = mod.functions[target];
     const type = fn && types[fn.typeIdx]?.definition;
     const matches =
-      fn !== undefined &&
       type?.kind === "func" &&
       type.params.length === 0 &&
       type.results.length === 1 &&
       type.results[0]?.kind === "anyref" &&
-      fn.body.length === 1 &&
-      constant(fn.body[0]);
+      bodyOf(target).length === 1 &&
+      constant(bodyOf(target)[0]);
     known.set(target, matches);
     return matches;
   };
+}
+
+export const predicateUndefinedSource = (mod: PhysicalModuleStorage<NeutralInstr>, global: number | undefined) =>
+  undefinedSource(mod, global, (position) => mod.functions[position]!.body);
+
+/** {@link predicateUndefinedSource} for the rows of code in columns. */
+export function undefinedRows(mod: PackedStorage, global: number | undefined): (row: number) => boolean {
+  const { code, functions } = mod;
+  const isUndefined = undefinedSource(mod, global, (position) => code.shallowOps(functions[position]!.list));
+  return (row) => (code.is(row, "call") || code.is(row, "global.get")) && isUndefined(code.shallow(row));
 }
 
 function fitsTruthProjection(body: NeutralInstr[]): boolean {

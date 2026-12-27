@@ -33,6 +33,25 @@ function switchesOn(code: PackedCode, row: number, end: number, key: number): bo
   return branch?.op === "br_table" && branch.targets.length >= 4;
 }
 
+/**
+ * What turns the f64 on the stack into the key of a `switch` over integers: `miss`, which no case has, for any other. The
+ * code, from `row` to `last`, leaves the f64 in the local `number` and its integer in `integer`, and the program may read
+ * both later.
+ */
+export function switchKey(code: PackedCode, row: number, end: number) {
+  const [keep, read, trunc, save] = [row, row + 1, row + 2, row + 3];
+  if (save >= end || !code.is(keep, "local.set") || !code.is(trunc, "i32.trunc_sat_f64_s")) return;
+  const [number, integer] = [code.word(keep, 0), code.word(save, 0)];
+  const reloads = code.is(save, "local.set");
+  if (!code.is(read, "local.get", number) || (!reloads && !code.is(save, "local.tee"))) return;
+  const test = save + (reloads ? 2 : 1);
+  const last = test + 5;
+  if (last >= end || (reloads && !code.is(test - 1, "local.get", integer)) || !code.is(test, "i32.const")) return;
+  if (!code.is(test + 1, "local.get", number) || !code.is(test + 2, "local.get", integer)) return;
+  if (!code.is(test + 3, "f64.convert_i32_s") || !code.is(test + 4, "f64.eq") || !code.is(last, "select")) return;
+  return { number, integer, miss: code.word(test, 0), last };
+}
+
 /** Authenticate the entire Number-only selector. The body must not observe its temporary Locals. */
 function switchEntry(code: PackedCode, fn: PackedFunction, sig: FuncTypeDef, isProjection: (row: number) => boolean) {
   const rows = code.rowsOf(fn.list);
@@ -57,38 +76,22 @@ function switchEntry(code: PackedCode, fn: PackedFunction, sig: FuncTypeDef, isP
   )
     return;
   const [then, ...others] = Array.from(code.nestedIn(rows[7]!));
-  const conversion = code.shallowOps(then!) as NeutralInstr[];
-  if (conversion.length !== 13 || !others.every((list) => code.isEmpty(list))) return;
-  const [from, number, readNumber, trunc, integer, value, fallback, lhs, rhs, promote, exact, select, store] =
-    conversion;
-  if (
-    !local(from, payload.index) ||
-    number?.op !== "local.set" ||
-    !local(readNumber, number.index) ||
-    trunc?.op !== "i32.trunc_sat_f64_s" ||
-    integer?.op !== "local.set" ||
-    !local(value, integer.index) ||
-    fallback?.op !== "i32.const" ||
-    fallback.value !== miss.value ||
-    !local(lhs, number.index) ||
-    !local(rhs, integer.index) ||
-    promote?.op !== "f64.convert_i32_s" ||
-    exact?.op !== "f64.eq" ||
-    select?.op !== "select" ||
-    store?.op !== "local.set" ||
-    store.index !== key.index
-  )
-    return;
+  const [from, end] = [code.start(then!), code.end(then!)];
+  const found = switchKey(code, from + 1, end);
+  if (found?.miss !== miss.value || !code.is(from, "local.get", payload.index)) return;
+  if (found.last !== end - 2 || !code.is(end - 1, "local.set", key.index)) return;
+  if (!others.every((list) => code.isEmpty(list))) return;
+  const { number, integer } = found;
 
   const prefix = rows.slice(0, 8);
   const suffix = rows.slice(8);
-  const scratch = new Set([save.index, payload.index, number.index, integer.index]);
+  const scratch = new Set([save.index, payload.index, number, integer]);
   const count = sig.params.length;
   const kinds = [
     [save.index, "anyref"],
     [payload.index, "f64"],
-    [number.index, "f64"],
-    [integer.index, "i32"],
+    [number, "f64"],
+    [integer, "i32"],
     [key.index, "i32"],
     [copyKey.index, "i32"],
   ] as const;

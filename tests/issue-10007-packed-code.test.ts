@@ -149,7 +149,7 @@ describe("#10007 code in columns", () => {
     for (const name of ["start", "other"])
       module.functions.push({ name, typeIdx: 0, locals: [], body, exported: false });
     module.startFuncIdx = 0;
-    const { functions } = unpackModule(withEmptiedArray(packModule(module, false, "neutral"), "texts"));
+    const { functions } = unpackModule(withEmptiedArray(packModule(module, false, "neutral"), { texts: "texts" }));
     expect(functions.map((fn) => fn.body.length)).toEqual([7, 1]);
   });
 

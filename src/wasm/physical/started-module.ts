@@ -107,25 +107,28 @@ export function withStepLimit(module: PackedStorage): PackedStorage {
 }
 
 /**
- * `module`, whose start empties the array in the global `name` when it is done: the array only keeps what the program
- * can make again, and what a start leaves behind becomes part of the module.
+ * `module`, whose start empties the arrays in the globals with these names when it is done: such an array only keeps what
+ * the program can make again, and what a start leaves behind becomes part of the module.
  */
-export function withEmptiedArray<M extends PackedStorage>(module: M, name: string): M {
-  const position = module.globals.findIndex((global) => global.name === name);
-  if (position < 0 || module.startFuncIdx === undefined) return module;
-  const { type } = module.globals[position]!;
-  if (!("typeIdx" in type)) throw new Error(`${name} holds no array`);
-  const { definition } = indexPhysicalTypes(module.types).entries[type.typeIdx]!;
-  if (definition.kind !== "array" || definition.element.kind !== "ref_null") throw new Error(`${name} cannot be empty`);
-  const array: NeutralInstr = { op: "global.get", index: importCount(module, "global") + position };
-  const empty: NeutralInstr[] = [
-    array,
-    { op: "i32.const", value: 0 },
-    { op: "object.null", type: definition.element.typeIdx },
-    array,
-    { op: "sequence.length" },
-    { op: "sequence.fill", type: type.typeIdx },
-  ];
+export function withEmptiedArray<M extends PackedStorage>(module: M, names: Readonly<Record<string, string>>): M {
+  if (module.startFuncIdx === undefined) return module;
+  const kept = new Set(Object.values(names));
+  const empty = module.globals.flatMap(({ name, type }, position): NeutralInstr[] => {
+    if (!kept.has(name)) return [];
+    if (!("typeIdx" in type)) throw new Error(`${name} holds no array`);
+    const { definition } = indexPhysicalTypes(module.types).entries[type.typeIdx]!;
+    if (definition.kind !== "array" || definition.element.kind !== "ref_null")
+      throw new Error(`${name} cannot be empty`);
+    const array: NeutralInstr = { op: "global.get", index: importCount(module, "global") + position };
+    return [
+      array,
+      { op: "i32.const", value: 0 },
+      { op: "object.null", type: definition.element.typeIdx },
+      array,
+      { op: "sequence.length" },
+      { op: "sequence.fill", type: type.typeIdx },
+    ];
+  });
   const start = physicalFunctionIndex(module, module.startFuncIdx) - importCount(module, "func");
   // Another function can hold the same list.
   const list = module.code.copyOf(module.functions[start]!.list);
