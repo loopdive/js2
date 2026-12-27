@@ -62,7 +62,6 @@ import { irVectorCallableDeclaration } from "../ir/runtime/vector-callables.js";
 import { f64LeafClosure, f64LeafSymbol } from "../ir/prepared-program/f64-leaf-callables.js";
 import { preparedIrRuntimeCallableBindingId } from "../ir/program-runtime-abi.js";
 import type { ValType } from "../ir/types.js";
-import type { StructTypeDef } from "../wasm/model/module-records.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type {
   NativeDeclaredValType,
@@ -536,18 +535,13 @@ function nativeRows(
 }
 const inlineBackendProvider = ({ implementation: { kind } }: RuntimeProviderDefinition) =>
   kind === "backend-op" || kind === "backend-sequence" || kind === "backend-composite";
-/** (#8948) The sealed classes, whose slots the ABI bound, and (#9151) the copies that the structs of some of them extend. */
-function sealedClassTypes(emission: EmittedPreparedIrProgram): ReadonlySet<number> {
-  const found = new Set<number>();
-  for (const { bindingId } of emittedPhysicalSetupPlan(emission).sealedClasses ?? []) {
-    let at = emittedProgramBindingIndex(emission, bindingId)!.index;
-    while (at >= 0 && !found.has(at)) {
-      found.add(at);
-      at = (emission.module.types[at] as StructTypeDef).superTypeIdx ?? -1;
-    }
-  }
-  return found;
-}
+/** (#8948) The structs of the sealed classes, whose slots the ABI bound. */
+const sealedClassTypes = (emission: EmittedPreparedIrProgram): ReadonlySet<number> =>
+  new Set(
+    (emittedPhysicalSetupPlan(emission).sealedClasses ?? []).map(
+      ({ bindingId }) => emittedProgramBindingIndex(emission, bindingId)!.index,
+    ),
+  );
 /**
  * The runtime census of a numeric presentation. The selected providers and the completed support population join
  * one to one: the pure f64 leaf providers (`%`, the Math library) their completed leaves, each native provider a

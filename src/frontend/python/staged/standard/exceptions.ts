@@ -7,7 +7,7 @@ AttributeError(Exception) ImportError(Exception) ModuleNotFoundError(ImportError
 LookupError(Exception) IndexError(LookupError) NameError(Exception) UnboundLocalError(NameError)
 RuntimeError(Exception) NotImplementedError(RuntimeError) RecursionError(RuntimeError)
 StopIteration(Exception) TypeError(Exception) ValueError(Exception)
-Warning(Exception) DeprecationWarning(Warning) RuntimeWarning(Warning) UserWarning(Warning)
+Warning(Exception) DeprecationWarning(Warning) FutureWarning(Warning) RuntimeWarning(Warning) UserWarning(Warning)
 `;
 
 export const EXCEPTIONS = `

@@ -175,10 +175,10 @@ export function test() { return y * 10 + (z !== z ? 1 : 0) + (u === "65" ? 100 :
 };
 
 // (#7264) A script declaration of the same name is the binding, not the
-// built-in: a `function` merges with the lib's `declare function` (only a
-// lib-only binding is the built-in, #7118), and a `var` / `let` is invisible to
-// the checker (it resolves the call to the lib symbol). Every shape keeps the
-// legacy body, byte-identical to the pre-#7103 base.
+// built-in: (#9812) a `function` replaces the lib's `declare function`, so its
+// call is a source function's, and a `var` / `let` is invisible to the checker
+// (it resolves the call to the lib symbol). The other shapes, and a call with
+// more arguments than the function has parameters, keep the legacy body.
 const SCRIPT_SHADOWS: Record<string, (name: string, args: string) => string> = {
   "function declaration": (n, a) =>
     `function ${n}(s) { return "U"; }\nfunction f() { return ${n}(${a}); }\nif (f() !== "U") throw new Error("x");`,
@@ -205,15 +205,17 @@ const SHADOW_ARGS: Record<string, string> = {
 // declaration shapes is asserted for them.
 const LEGACY_MISBINDS = (name: string, shape: string): boolean =>
   shape.endsWith("binding") ||
-  ((name === "parseInt" || name === "parseFloat" || name === "isNaN") && shape !== "parameter") ||
+  ((name === "parseInt" || name === "parseFloat" || name === "isNaN") && shape === "inner-scope function") ||
   (name === "isNaN" && shape === "parameter");
+const callsSourceFunction = (name: string, shape: string): boolean =>
+  shape.startsWith("function declaration") && name !== "parseInt";
 for (const name of Object.keys(SHADOW_ARGS)) {
   for (const [shape, make] of Object.entries(SCRIPT_SHADOWS)) {
     CASES[`script ${shape} named ${name} shadows the built-in`] = {
       source: make(name, SHADOW_ARGS[name]!),
       skipSemanticDiagnostics: true,
       preexistingValueMismatch: LEGACY_MISBINDS(name, shape),
-      legacyUnits: ["f"],
+      [callsSourceFunction(name, shape) ? "irUnits" : "legacyUnits"]: ["f"],
     };
   }
 }

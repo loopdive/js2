@@ -71,15 +71,12 @@ it("reads the pattern of a RegExp before it converts the flags of its copy", asy
   `);
 }, 600000);
 
-it("checks a RegExp before split converts an object limit, whose code may undo a write", async () => {
-  await abortsAtRunTime(
-    `var r = /a/;
-     Object.defineProperty(r, "flags", { value: "i", configurable: true });
-     var out = "xAx".split(r, { valueOf: function () { delete r.flags; return 9; } }).length;`,
-    runnerOptions(),
-    "String.prototype.split on a RegExp with an own property besides lastIndex",
-    freshRealmOut,
-  );
+it("reads a RegExp before split converts an object limit, whose code may undo a write", async () => {
+  await agrees(`
+    var r = /a/;
+    Object.defineProperty(r, "flags", { value: "i", configurable: true });
+    var out = "xAx".split(r, { valueOf: function () { delete r.flags; return 9; } }).length + "";
+  `);
   await agrees(`
     var limit = { valueOf: function () { return 2; } };
     var out = "" + "a,b,c".split(/,/, limit).length + "a,b,c".split(",", limit).length + "a,b,c".split({}, limit).length;
