@@ -125,12 +125,14 @@ function __npmCompatPackageOperation(input) {
     },
   }),
   "lodash-es": SPEC({
-    sampleOp: "words(text).length + kebabCase(text).length",
+    sampleOp: "words(text).length + kebabCase(text).length (lodash-es/words.js, lodash-es/kebabCase.js)",
     importPath: "package/lodash.js",
     staticInput: "Hello npm compatibility",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
-    importClause: "{ words, kebabCase }",
+    // These are the very same default exports re-exported by the public barrel.
+    // Keep that barrel as the Node oracle and as the package compilation target.
+    defaultImports: Object.freeze(["words", "kebabCase"]),
     operation: "words(input).length + kebabCase(input).length",
     nativeOperation: (namespace, input) => namespace.words(input).length + namespace.kebabCase(input).length,
   }),
@@ -317,6 +319,7 @@ export const NPM_COMPAT_PERF_LANE_ARITY = Object.freeze({ "standalone-static": 1
 
 /** The default or namespace binding a spec's driver imports (`__pkg`, `__pkgNs`); null for named imports. */
 function driverImportBinding(spec) {
+  if (spec.defaultImports) return null;
   return /^(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)$/.exec(spec.importClause.trim())?.[1] ?? null;
 }
 
@@ -344,7 +347,11 @@ export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane) {
   if (!arity) throw new Error(`No npm compatibility performance driver for lane ${lane}`);
   const params = arity === 2 ? "iterations, seed" : "iterations";
   const input = arity === 2 ? spec.dynamicSource : "__npmCompatStaticInput";
-  return `import ${spec.importClause} from ${JSON.stringify(packageSpecifier)};
+  const directory = packageSpecifier.slice(0, packageSpecifier.lastIndexOf("/") + 1);
+  const imports = spec.defaultImports
+    ? spec.defaultImports.map((name) => `import ${name} from ${JSON.stringify(directory + name + ".js")};`).join("\n")
+    : `import ${spec.importClause} from ${JSON.stringify(packageSpecifier)};`;
+  return `${imports}
 
 export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {
   const __npmCompatStaticInput = ${JSON.stringify(spec.staticInput)};
