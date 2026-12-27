@@ -30,3 +30,11 @@ export const compileApart = async (source: string, options: CompileOptions): Pro
 /** (#10124) A script with the agents of test262 as commands for WasmGC and linear memory. */
 export const compileWithAgentsApart = async (source: string): Promise<AgentCommands> =>
   deserialize(await outputOf("./compile-with-agents.ts", source));
+
+/** (#10188) {@link compileApart} of several files, by their name (`compileMulti`). */
+export const compileFilesApart = async (
+  files: Readonly<Record<string, string>>,
+  entry: string,
+  options: CompileOptions,
+): Promise<CompileResult> =>
+  deserialize(await outputOf("./compile-apart.mjs", JSON.stringify(files), JSON.stringify(options), entry));

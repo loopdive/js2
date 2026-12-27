@@ -21,6 +21,9 @@ afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 300_000;
 
+/** A backreference that folds characters: the engine has no code for it, so the function that holds it is refused. */
+const UNSUPPORTED = String.raw`/(\u00e9)\1/iu.test("x")`;
+
 /** Appends a number to `out`, telling -0 from +0 and naming NaN. */
 const ADD = `var out = "";
 function add(v) { var s = "" + v; if (v !== v) s = "NaN"; else if (v === 0) { if (1 / v > 0) s = "+0"; else s = "-0"; } out = out + s + ","; }`;
@@ -165,15 +168,14 @@ var out = "" + g(false);`,
   });
 
   it("ends the program in that function when it is called, and names it", { timeout: SLOW }, async () => {
-    const source = "function u(x) { return Math.unheld(x) + Math.random(); } var out = ''; u(1);";
-    // Node, which has no such member either, throws its TypeError.
-    expect(await abortsAtRunTime(source, runnerOptions(), undefined, () => {})).toBe("u");
-    expect(await abortBodies(source, runnerOptions())).toEqual([expect.stringMatching(/^u: .*Math\.unheld/)]);
+    const source = `function u(x) { return ${UNSUPPORTED} + Math.random(); } var out = ''; u(1);`;
+    expect(await abortsAtRunTime(source, runnerOptions())).toBe("u");
+    expect(await abortBodies(source, runnerOptions())).toEqual([expect.stringMatching(/^u: .*RegExp literal/)]);
   });
 });
 
 describe("#8402 — a refusal belongs to the innermost function a lifted body is written in", () => {
-  /** Refused where the body is lowered. */
+  /** No member of Math: the call throws. */
   const HELD = "Math.unheld(1) + Math.random()";
   const GENERATOR = `function* () { yield ${HELD}; }`;
   /** An object whose `j` holds `body` and is not called. */
@@ -218,10 +220,10 @@ describe("#8402 — a refusal belongs to the innermost function a lifted body is
   });
 
   it("the abort bodies name the generator expression, not its maker", { timeout: SLOW }, async () => {
-    const source = `function mk() { return ${GENERATOR}; } var out = ''; mk()();`;
+    const source = `function mk() { return function* () { yield ${UNSUPPORTED}; }; } var out = ''; mk()();`;
     expect(await abortsAtRunTime(source, runnerOptions())).toBe("mk__closure_0");
     expect(await abortBodies(source, runnerOptions())).toEqual([
-      expect.stringMatching(/^mk__closure_0: .*Math\.unheld/),
+      expect.stringMatching(/^mk__closure_0: .*RegExp literal/),
     ]);
   });
 });

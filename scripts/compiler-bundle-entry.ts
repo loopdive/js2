@@ -4,7 +4,8 @@ export * from "../src/index.ts";
 export { optimizeBinaryAsync } from "../src/optimize.ts";
 export { moduleExceptionToHost } from "../src/runtime.ts";
 export { printConsoleOutput } from "../src/runtime/console-output.ts";
-export { withPythonModules } from "../src/compiler/python-modules.ts";
+export { moduleIn, withPythonModules } from "../src/compiler/python-modules.ts";
+export { compilingSession, warmUp } from "../src/compiler/python-session.ts";
 
 // The test262 worker and the benchmark generators name the strict whole-program request, and get the reporters of that
 // same compile. These shadow the package's own `compile` and `compileMulti`.

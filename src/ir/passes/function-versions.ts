@@ -130,9 +130,10 @@ export function entryOf(version: Version, isNumeric: boolean): IrFunction {
     return result;
   });
   const args = [...captured, ...fn.params.slice(fn.closureSubtype ? 1 : 0).map(({ value }) => value)];
-  const cond = [...guesses]
-    .map(([position, kind]) => fresh.intrinsic(KINDS[kind].test, args[position]!, place, instrs))
-    .reduce((lhs, rhs) => fresh.word({ kind: "binary", op: "i32.and", lhs, rhs }, place, instrs));
+  const tests = [...guesses].map(([position, kind]) =>
+    fresh.intrinsic(KINDS[kind].test, args[position]!, place, instrs),
+  );
+  const cond = fresh.all(tests, place, instrs);
 
   const resultType = fn.resultTypes[0] ?? null;
   const call = (): IrInstrCall => ({

@@ -68,6 +68,9 @@ const LIBRARIES = {
   iterator: {
     JOINT_ITERATION: [...SHARED_MODULES.map((module) => `../${module}`), ...["records", "joint-iteration"]],
   },
+  "shadow-realm": {
+    SHADOW_REALM: [...SHARED_MODULES.map((module) => `../${module}`), "index"],
+  },
   timers: {
     TIMERS: ["index"],
     PERFORMANCE: ["performance"],

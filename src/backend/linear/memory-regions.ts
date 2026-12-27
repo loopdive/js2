@@ -32,9 +32,10 @@ import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { Collector, CollectsAtEnd, Variable as CollectedVariable } from "./collector.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { call, get, I32, i32, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
+import { call, get, I32, i32, LEAVE, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
 import type { FreeRecords } from "./free-records.js";
 import type { ModuleSink } from "./module-sink.js";
+import { OwnGlobals } from "./own-globals.js";
 import { load, store } from "./record-layout.js";
 import { REGION_SIZE } from "./static-image.js";
 import { addressOf, type WeakRecords } from "./weak-records.js";
@@ -86,7 +87,7 @@ export class MemoryRegions {
   readonly #collector: Collector;
   readonly #free: FreeRecords;
   readonly #caches: WeakRecords;
-  readonly #variables = new Map<Variable, number>();
+  readonly #own: OwnGlobals<Variable>;
 
   constructor(
     sink: ModuleSink,
@@ -104,21 +105,7 @@ export class MemoryRegions {
     this.#globals = globals.filter(({ type }) => types.isReference(type));
     this.#free = free;
     this.#caches = caches;
-  }
-
-  #variable(name: Variable): number {
-    let index = this.#variables.get(name);
-    if (index === undefined) {
-      index = this.#sink.addGlobal({ name: `__region_${name}`, type: I32, mutable: true, init: [i32(0)] });
-      this.#variables.set(name, index);
-    }
-    return index;
-  }
-  #read(variable: Variable): Instr {
-    return readGlobal(this.#variable(variable));
-  }
-  #write(variable: Variable): Instr {
-    return writeGlobal(this.#variable(variable));
+    this.#own = new OwnGlobals(sink, "region");
   }
 
   /** Whether an element of the sequence can be the address of an object. */
@@ -138,40 +125,40 @@ export class MemoryRegions {
   }
   /** `[] -> [i32]`: whether the object whose address is in the local lies before the innermost region. */
   isOlder(address: number): Instr[] {
-    return [get(address), this.#read("start"), op("i32.lt_u")];
+    return [get(address), this.#own.read("start"), op("i32.lt_u")];
   }
   /** `[] -> []`: a reference goes into the cache of `type` whose address is in the local `target`. */
   cached(target: number, type: number): Instr[] {
-    return [this.#read("innermost"), when([get(target), this.#caches.written(type)])];
+    return [this.#own.read("innermost"), when([get(target), this.#caches.written(type)])];
   }
   /** `[] -> []`: the reference `value` goes into a global. */
   writtenToGlobal(value: Root): Instr[] {
-    const newest = this.#read("newestInGlobal");
-    const body = (): Instr[] => [get(0), newest, op("i32.gt_u"), when([get(0), this.#write("newestInGlobal")])];
+    const newest = this.#own.read("newestInGlobal");
+    const body = (): Instr[] => [get(0), newest, op("i32.gt_u"), when([get(0), this.#own.write("newestInGlobal")])];
     return [...this.#address(value), call(this.#sink.helper("__note_global", [I32], [], [], body))];
   }
 
   /** `[] -> []`: no region is open any more, and what they hold stays. */
   abandon(): Instr[] {
-    return [i32(0), this.#write("innermost")];
+    return [i32(0), this.#own.write("innermost")];
   }
   /** `[] -> []`: the same where what they hold goes: no write matters to one any more, and no block is free. */
   forget(): Instr[] {
-    const noRegion = this.#variables.has("innermost") ? [...this.abandon(), i32(0), this.#write("start")] : [];
+    const noRegion = this.#own.indices.has("innermost") ? [...this.abandon(), i32(0), this.#own.write("start")] : [];
     return [...noRegion, ...this.#free.clear()];
   }
   /** `[] -> []`: a region begins, in the block the local `region` names. */
   begin(region: number): Instr[] {
     const emptied = this.#caches.release();
     return [
-      ...(emptied.length ? [this.#read("innermost"), op("i32.eqz"), when(emptied)] : []),
-      ...put(region, "parent", [this.#read("innermost")]),
+      ...(emptied.length ? [this.#own.read("innermost"), op("i32.eqz"), when(emptied)] : []),
+      ...put(region, "parent", [this.#own.read("innermost")]),
       ...put(region, "oldest", [i32(NOTHING)]),
       get(region),
-      this.#write("innermost"),
+      this.#own.write("innermost"),
       ...put(region, "start", [this.#allocator.top]),
       this.#allocator.top,
-      this.#write("start"),
+      this.#own.write("start"),
       ...this.#free.clear(),
     ];
   }
@@ -209,10 +196,10 @@ export class MemoryRegions {
       ...this.#allocator.release(start),
       ...this.#free.clear(),
       // No global refers to what is gone. An object at `start` or behind it has a higher address: its header comes first.
-      this.#read("newestInGlobal"),
+      this.#own.read("newestInGlobal"),
       ...start,
       op("i32.gt_u"),
-      when([...start, this.#write("newestInGlobal")]),
+      when([...start, this.#own.write("newestInGlobal")]),
       i32(1),
     ];
     return call(this.#sink.helper("__region_give_back", [I32, I32], [I32], [], body));
@@ -221,7 +208,7 @@ export class MemoryRegions {
   #isInGlobal(start: Instr[]): Instr[] {
     const isNew = (root: Root): Instr[] => [...this.#address(root), get(0), op("i32.ge_u")];
     const body = (): Instr[] => [
-      this.#read("newestInGlobal"),
+      this.#own.read("newestInGlobal"),
       get(0),
       op("i32.gt_u"),
       when(this.#globals.flatMap((root) => [...isNew(root), when([i32(1), op("return")])])),
@@ -387,10 +374,10 @@ export class MemoryRegions {
       ...this.#tellParent(0),
       ...word(0, "parent"),
       tee(parent),
-      this.#write("innermost"),
+      this.#own.write("innermost"),
       get(parent),
       when(word(parent, "start"), [i32(0)], I32),
-      this.#write("start"),
+      this.#own.write("start"),
       // Its own block goes, too, when nothing lies behind it.
       this.#allocator.top,
       get(0),
@@ -407,13 +394,10 @@ export class MemoryRegions {
    */
   #leaveAll(): Instr {
     const [from, region] = [0, 1];
-    const innermost = this.#read("innermost");
+    const innermost = this.#own.read("innermost");
     const isNewer = [...word(region, "start"), get(from), op("i32.gt_u")];
     const body = (): Instr[] => [
-      loop([
-        ...[innermost, tee(region), get(from), op("i32.lt_u"), { op: "br_if", depth: 1 } as Instr],
-        ...this.leave(get(region)),
-      ]),
+      loop([...[innermost, tee(region), get(from), op("i32.lt_u"), LEAVE], ...this.leave(get(region))]),
       ...[get(region), when([...isNewer, when(put(region, "oldest", [i32(0)]))])],
     ];
     return call(this.#sink.helper("__region_leave_all", [I32], [], [I32], body));
@@ -426,23 +410,23 @@ export class MemoryRegions {
     const inner = 1;
     const body = (): Instr[] => [
       loop([
-        this.#read("innermost"),
+        this.#own.read("innermost"),
         tee(inner),
         get(0),
         op("i32.eq"),
-        { op: "br_if", depth: 1 },
+        LEAVE,
         get(inner),
         op("i32.eqz"),
-        when([...put(0, "oldest", [i32(0)]), get(0), this.#write("innermost"), { op: "br", depth: 2 }]),
+        when([...put(0, "oldest", [i32(0)]), get(0), this.#own.write("innermost"), { op: "br", depth: 2 }]),
         ...this.#tellParent(inner),
         ...word(inner, "parent"),
-        this.#write("innermost"),
+        this.#own.write("innermost"),
       ]),
       ...word(0, "start"),
-      this.#write("start"),
+      this.#own.write("start"),
     ];
     return [
-      this.#read("innermost"),
+      this.#own.read("innermost"),
       get(region),
       op("i32.ne"),
       when([get(region), call(this.#sink.helper("__region_close_inner", [I32], [], [I32], body))]),
@@ -469,7 +453,7 @@ export class MemoryRegions {
       get(target),
       op("i32.le_u"),
       when([op("return")]),
-      this.#read("innermost"),
+      this.#own.read("innermost"),
       set(region),
       loop([
         get(region),
@@ -482,7 +466,7 @@ export class MemoryRegions {
         i32(SEARCHED),
         op("i32.eq"),
         op("i32.or"),
-        { op: "br_if", depth: 1 },
+        LEAVE,
         ...word(region, "parent"),
         set(region),
         get(searched),

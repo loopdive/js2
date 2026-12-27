@@ -672,12 +672,21 @@ class NpmCompatChart extends HTMLElement {
       // welded to Jest/ReactDOM/jsdom, so most of it runs but cannot be scored.
       // Selection, execution and scoring are separate: compile-quarantined
       // tests must not be described as run.
-      // Registration sites can each generate many cases. Their count is
-      // independent of the number of individual cases scored by the runner.
+      // A definition (`it(...)`) in a loop or a table makes many cases, so the
+      // definitions that did not run are a share of the definitions, never of
+      // the cases.
+      const ran = Number.isFinite(executed)
+        ? `${executed} executed · `
+        : Number.isFinite(admitted)
+          ? `${admitted} selected · `
+          : "";
+      const definitions = !Number.isFinite(registrationSites)
+        ? `upstream count ${this._esc(upstreamTestsSeen)}${unavailableInfraCount > 0 ? `, ${unavailableInfraCount} skipped (unavailable infra)` : ""}`
+        : unavailableInfraCount > 0
+          ? `${unavailableInfraCount} of ${registrationSites} test definitions not run (their setup is missing)`
+          : `${registrationSites} test definitions`;
       const slice = upstreamTestsSeen
-        ? ` <span class="muted">${Number.isFinite(executed) ? `${executed} executed · ` : Number.isFinite(admitted) ? `${admitted} selected · ` : ""}${Number.isFinite(registrationSites) ? `${registrationSites} registration sites` : `upstream count ${this._esc(upstreamTestsSeen)}`}${
-            unavailableInfraCount > 0 ? `, ${unavailableInfraCount} skipped (unavailable infra)` : ""
-          }${quarantined ? `, ${quarantined} compile-quarantined` : ""}${
+        ? ` <span class="muted">${ran}${definitions}${quarantined ? `, ${quarantined} compile-quarantined` : ""}${
             // Not the same thing as "unavailable infra": these tests were
             // blocked by the COMPILER — the package's own implementation does
             // not produce a valid module (#3978) — so hiding them inside the

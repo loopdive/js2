@@ -94,10 +94,10 @@ function translated(
   const foreign: ForeignCode | undefined = (imports.size > 0 || kernels) && {
     begin: (builder) => kernels?.begin(builder),
     definitionsOf: (statement) => imports.get(statement)?.definitions ?? kernels!.definitionsOf(statement),
-    lower: (signature, id) => {
-      if (signature.definition.foreign === "kernel") return kernels!.lower(signature, id);
+    lower: (signature, begin) => {
+      if (signature.definition.foreign === "kernel") return kernels!.lower(signature, begin);
       const exit = exits.add(signature);
-      return exitCaller(exit, placeOf(exit)!, id, home);
+      return exitCaller(exit, placeOf(exit)!, begin(exit.returns));
     },
   };
   const code = new PythonCode(statements, {
@@ -139,7 +139,6 @@ function placeholderHome(): CodeHome {
     storageOwner: placeholderUnit(0),
     allocations: new AllocSiteRegistry(),
     firstGlobal: 0,
-    exportsFunctions: false,
     raise: () => {},
     unitId: (ordinal) => placeholderUnit(ordinal + 1),
   };
@@ -179,7 +178,6 @@ function join(program: IrProgramSourcePreparation, fileName: string, module: Mod
     storageOwner: parentId,
     allocations,
     firstGlobal,
-    exportsFunctions: false,
     raise: (builder, name, message) => {
       const args = [name, message].map((text) => builder.emitCoerceToExternref(text));
       builder.emitCall(irUnitFuncRef(raiser), args, raiser.resultTypes[0] ?? null);
@@ -273,14 +271,7 @@ function entryBody(
 }
 
 /** The function `id`, which Python code calls and which calls the exit at its place in the facade. */
-function exitCaller(
-  { parameters, returns }: Exit,
-  place: Place,
-  id: Pick<IrFunction, "unitId" | "name">,
-  { allocations }: CodeHome,
-): IrFunction {
-  const results = returns === "None" ? [] : [irTypeOf(returns)];
-  const builder = new IrFunctionBuilder(id, results, false, allocations);
+function exitCaller({ parameters, returns }: Exit, place: Place, builder: IrFunctionBuilder): IrFunction {
   const ids = parameters.map((type, index) => builder.addParam(`a${index}`, irTypeOf(type)));
   builder.openBlock();
   const args = ids.map((id, index) => toJavaScript(builder, id, parameters[index]!, place.params[index]!.type));

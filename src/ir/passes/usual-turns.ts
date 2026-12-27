@@ -15,7 +15,7 @@
  * The pass runs in front of `narrowIntegers`, which finds the ranges that the tests leave.
  */
 import { effectsOf } from "../analysis/effects.js";
-import { CopyBudget, LabelRanges, LoopCopy, type CopyLabels } from "../analysis/loop-copies.js";
+import { addSlotLike, CopyBudget, LabelRanges, LoopCopy, OwnSlots, type CopyLabels } from "../analysis/loop-copies.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import { hasRareArm, usualArm, type IrBranch } from "../analysis/usual-arms.js";
 import { usualTurnsIn, type UsualTurns } from "../analysis/usual-turns.js";
@@ -68,8 +68,8 @@ interface Place {
 }
 
 class TurnCopy extends LoopCopy {
-  /** The slot of the copy for each one that the loop keeps something in. */
-  private readonly ownSlots = new Map<number, number>();
+  /** The slots of the copy for the ones that the loop keeps something in. */
+  private readonly own: OwnSlots;
   /** What the turn has written to a slot up to this point. */
   private readonly held = new Map<number, IrValueId>();
   /** While the copy makes a branch, the slots that hold what its arms write. */
@@ -89,35 +89,30 @@ class TurnCopy extends LoopCopy {
     labels: CopyLabels,
   ) {
     super(labels, () => added.next());
+    this.own = new OwnSlots(slots, "turn", this.fresh, loop);
   }
 
   /** The copy behind the tests in front of it. Behind one that fails nothing has changed, so nothing is written back. */
   block(): IrInstr {
-    const { added, inFront, labels, loop, turns } = this;
+    const { added, inFront, labels, loop, own, turns } = this;
     const before = inFront.instrs;
     const { site } = loop;
-    const ends: IrInstr[] = [];
     for (const [slotIndex, type] of turns.kept) {
-      const ownSlot = this.newSlot(slotIndex, "turn");
-      this.ownSlots.set(slotIndex, ownSlot);
-      const [first, last] = [added.next(), added.next()];
+      own.add(slotIndex, type, true);
+      const first = added.next();
       before.push({ ...readSlot(slotIndex, first, type), site });
       const integer = this.firstInteger(slotIndex, first, before);
-      if (integer !== undefined) this.leaveUnless(this.haveSameBits(integer, first, before), true, loop, inFront);
-      before.push({ ...writeSlot(ownSlot, integer ?? first), site });
-      ends.push({ ...readSlot(ownSlot, last, type), site }, { ...writeSlot(slotIndex, last), site });
+      // `==` is not enough: a copy that begins with 0 for `-0` is wrong.
+      if (integer !== undefined)
+        this.leaveUnless(added.haveSameBits(integer, first, loop, before), true, loop, inFront);
+      before.push({ ...writeSlot(own.of(slotIndex), integer ?? first), site });
     }
     const always: IrInstr[] = [];
     const condValue = added.constantWord(1, loop, always);
     const body = this.turn();
     const copy: IrInstr = { kind: "while.loop", cond: always, condValue, body, ...NOTHING, site };
     const untilExit = { ...labeledBlock(labels.exit, [copy]), site };
-    return { ...labeledBlock(labels.skip, [...before, untilExit, ...ends]), site };
-  }
-
-  private newSlot(like: number, use: "turn" | "arm"): number {
-    const slot = this.slots[like]!;
-    return this.slots.push({ ...slot, index: this.slots.length, name: `${slot.name}#${use}` }) - 1;
+    return { ...labeledBlock(labels.skip, [...before, untilExit, ...own.handedBack()]), site };
   }
 
   /** The integer that the first turn begins with, if `number` in the slot is one. */
@@ -129,15 +124,6 @@ class TurnCopy extends LoopCopy {
     const one = added.constantNumber(1, loop, out);
     const twice = added.number({ kind: "binary", op: "js.shl", lhs: number, rhs: one }, loop, out);
     return added.number({ kind: "binary", op: "js.shr_s", lhs: twice, rhs: one }, loop, out);
-  }
-
-  /** Whether the numbers are the same one, for which `==` is not enough: a copy that begins with 0 for `-0` is wrong. */
-  private haveSameBits(lhs: IrValueId, rhs: IrValueId, out: IrInstr[]): IrValueId {
-    const { added, loop } = this;
-    const [left, right] = [lhs, rhs].map((rand) =>
-      added.wide({ kind: "unary", op: "i64.reinterpret_f64", rand }, loop, out),
-    );
-    return added.word({ kind: "binary", op: "i64.eq", lhs: left!, rhs: right! }, loop, out);
   }
 
   private integerOf(number: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
@@ -154,9 +140,9 @@ class TurnCopy extends LoopCopy {
     this.askCondition(turn);
     this.copy(this.turns.body, turn);
     const out = [...turn.instrs, ...this.behindTests.instrs];
-    for (const [slot, slotIndex] of this.ownSlots) {
+    for (const slot of this.turns.kept.keys()) {
       const value = this.held.get(slot);
-      if (value !== undefined) out.push({ ...writeSlot(slotIndex, value), site: this.loop.site });
+      if (value !== undefined) out.push({ ...writeSlot(this.own.of(slot), value), site: this.loop.site });
     }
     return out;
   }
@@ -184,9 +170,9 @@ class TurnCopy extends LoopCopy {
     this.outer = place;
     for (const [slot, type] of this.turns.inArms) {
       if (!writeSlots.has(slot)) continue;
-      const armSlot = this.newSlot(slot, "arm");
+      const armSlot = addSlotLike(this.slots, slot, "arm");
       const before = this.held.get(slot) ?? this.added.next();
-      if (!this.held.has(slot)) out.push({ ...readSlot(this.ownSlots.get(slot) ?? slot, before, type), site });
+      if (!this.held.has(slot)) out.push({ ...readSlot(this.own.of(slot), before, type), site });
       out.push({ ...writeSlot(armSlot, before), site });
       this.armSlots.set(slot, armSlot);
     }
@@ -225,8 +211,7 @@ class TurnCopy extends LoopCopy {
     const armSlot = this.armSlots.get(slotIndex);
     if (armSlot !== undefined) return [{ ...read, slotIndex: armSlot, result: this.define(read) }];
     const held = this.held.get(slotIndex);
-    if (held === undefined)
-      return [{ ...read, slotIndex: this.ownSlots.get(slotIndex) ?? slotIndex, result: this.define(read) }];
+    if (held === undefined) return [{ ...read, slotIndex: this.own.of(slotIndex), result: this.define(read) }];
     this.values.set(result!, held);
     return [];
   }

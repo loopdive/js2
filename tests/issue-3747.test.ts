@@ -4,17 +4,10 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileMulti } from "../src/index.js";
-import { wrapCompiledExports } from "../src/runtime.js";
+import { projectExports } from "./helpers/on-disk.js";
 
 async function run(files: Record<string, string>): Promise<number> {
-  const result = await compileMulti(files, "./entry.ts", {
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-  });
-  expect(result.success).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
-  return (wrapCompiledExports(result, instance).test as () => number)();
+  return (await projectExports(files, { allowJs: true, skipSemanticDiagnostics: true })).test();
 }
 
 describe("#3747 CommonJS callable value linking", () => {
@@ -61,9 +54,6 @@ describe("#3747 CommonJS callable value linking", () => {
     ).toBe(7);
   });
 
-  // The explicit local `{ exports: {} }` carrier is the unresolved core of
-  // #3747. Keep it executable as an expected failure; the ambient CommonJS
-  // rewrite cases below are separate and now pass.
   it("preserves a UMD-shaped factory result assigned through module.exports", async () => {
     expect(
       await run({
