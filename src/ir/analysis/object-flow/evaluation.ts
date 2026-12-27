@@ -92,7 +92,7 @@ export class Evaluation {
     private readonly modules: ProgramModules,
     private readonly checker: ts.TypeChecker,
     /** Narrows what flows to `node` to what the compiler proves. */
-    private readonly refine: (node: ts.Node, value: Known) => Known,
+    readonly refine: (node: ts.Node, value: Known) => Known,
     names: (flow: ProgramFlow) => Names,
     private readonly isScript: boolean,
     /** A key counts as known only where the source spells it. */
@@ -436,7 +436,7 @@ export class Evaluation {
 
   read(of: Known, keys: readonly Key[], at: ts.Node, self?: Known): Known {
     // All symbols are one key, so that another can be there than the one that is read.
-    const absent = this.flow.audit && keys.includes(SYMBOL) ? UNDEFINED : NONE;
+    const absent = keys.includes(SYMBOL) ? UNDEFINED : NONE;
     return join(absent, ...keys.map((key) => this.flow.read(of, key, at, self)));
   }
 

@@ -51,7 +51,8 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
   !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && types.has("int32"));
 
 /**
- * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations.
+ * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations. For a
+ * parameter, that is all it ever holds; for the name in its declaration (#9876), only what the calls pass.
  * (#8948) `isCompiled`: the file is compiled as a program of its own, so nobody calls a function that it neither calls
  * nor exports, as others may in a library, and what it exports as a function can only be called.
  * (#9045) `isScript`: the file is a script in spite of an `export`.

@@ -38,9 +38,10 @@ export class Definitions {
     this.evaluation.within({ ...around, fn: activation, own }, () => {
       fn.parameters.forEach((parameter, index) => {
         const passed = activation.parameters[index]!;
-        const value = this.evaluation.names.isAliased(fn)
+        const given = this.evaluation.names.isAliased(fn)
           ? join(passed, this.evaluation.flow.elements(only(activation.all), fn))
           : passed;
+        const value = this.evaluation.refine(parameter.name, given);
         this.evaluation.stores.assign(parameter.name, this.evaluation.stores.orDefault(value, parameter.initializer));
         // In sloppy code a store in a parameter shows in `arguments`.
         const held = !this.evaluation.flow.isStrict(fn) && this.evaluation.names.declared(parameter);

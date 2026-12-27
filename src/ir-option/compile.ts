@@ -36,9 +36,9 @@ import { failResult, generateDts } from "../compiler/output.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { type CommandLibraries, programNeeds } from "./program-needs.js";
+import { exportTypes } from "./export-types.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { compileOnStoredImage } from "./on-stored-image.js";
-import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
@@ -139,14 +139,16 @@ function sourceErrors(
 const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
-function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
-  const targets = callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName)).map((target, index) => ({
+function programExports(ast: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+  const { entryFile, checker } = ast;
+  const types = exportTypes(ast);
+  const isJavaScript = !isTypeScriptName(entryFile.fileName);
+  const targets = callableExports(entryFile, checker, isJavaScript, undefined, types).map((target, index) => ({
     ...target,
     localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
   }));
   if (!hasBridge(options)) return targets.filter(takesOnlyNumbers);
-  const mayAnswerOther = otherResults(checker, sourceFiles);
-  return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
+  return targets.map((target) => ({ ...target, ...types.doubtsAbout(target) }));
 }
 
 const declarationOf = (symbol: ts.Symbol, { entryFile }: MultiTypedAST): ts.Node =>

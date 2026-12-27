@@ -38,6 +38,8 @@ export interface BridgedExport {
   readonly declaration?: ts.SignatureDeclaration | ts.JSDocSignature;
   /** The result may be of another type than `scalars` says, which the checker only infers (`ir-option/result-types.ts`). */
   readonly mayAnswerOther?: boolean;
+  /** (#9876) The number may be missing: `undefined`, as for an element past the end of an array. */
+  readonly mayBeAbsent?: boolean;
 }
 
 export type Scalar = "string" | "number" | "boolean" | "void";
@@ -86,7 +88,7 @@ function primitiveUnion(type: ts.Type, hasDefault: boolean): string | undefined 
 }
 
 /** The scalar type of a value; an optional parameter's `undefined` is the caller leaving it out. */
-function scalarOf(type: ts.Type, optional = false): Scalar | undefined {
+export function scalarOf(type: ts.Type, optional = false): Scalar | undefined {
   const members = (type.isUnion() ? type.types : [type]).filter(
     (member) => !optional || (member.flags & ts.TypeFlags.Undefined) === 0,
   );
@@ -97,9 +99,21 @@ function scalarOf(type: ts.Type, optional = false): Scalar | undefined {
   return every(ts.TypeFlags.VoidLike) ? "void" : undefined;
 }
 
+/** What the functions a program exports take and return. */
+export interface ExportTypes {
+  readonly typeOf: (parameter: ts.Symbol) => ts.Type;
+  readonly resultOf: (signature: ts.Signature) => ts.Type;
+}
+
+/** The checker's own answers, which it also infers. */
+export const checkedExportTypes = (checker: ts.TypeChecker, entry: ts.SourceFile): ExportTypes => ({
+  typeOf: (parameter) => checker.getTypeOfSymbolAtLocation(parameter, entry),
+  resultOf: (signature) => signature.getReturnType(),
+});
+
 function scalarSignature(
   signatures: readonly ts.Signature[],
-  typeOf: (parameter: ts.Symbol) => ts.Type,
+  { typeOf, resultOf }: ExportTypes,
   required: number,
   hasRest: boolean,
 ): BridgedExport["scalars"] {
@@ -107,7 +121,7 @@ function scalarSignature(
   // Two optional parameters allow `undefined` before a value, which a typed parameter cannot carry.
   if (!signature || overload || hasRest || signature.parameters.length - required > 1) return undefined;
   const params = signature.parameters.map((parameter, index) => scalarOf(typeOf(parameter), index >= required));
-  const result = scalarOf(signature.getReturnType());
+  const result = scalarOf(resultOf(signature));
   return result && params.every((param) => param !== undefined) ? { params, result } : undefined;
 }
 
@@ -189,12 +203,13 @@ export function callableExports(
   checker: ts.TypeChecker,
   js: boolean,
   claims?: DtsEntrypointSeeds,
+  exportTypes = checkedExportTypes(checker, entry),
 ): CallableExport[] {
   const module = checker.getSymbolAtLocation(entry);
   if (!module) return [];
-  const typeOf = (parameter: ts.Symbol): ts.Type => checker.getTypeOfSymbolAtLocation(parameter, entry);
+  const { typeOf, resultOf } = exportTypes;
   const signatureTypes = (signature: ts.Signature): ts.Type[] => [
-    signature.getReturnType(),
+    resultOf(signature),
     ...signature.parameters.map(typeOf),
   ];
   const callable = (type: ts.Type): boolean => checker.getNonNullableType(type).getCallSignatures().length > 0;
@@ -218,8 +233,14 @@ export function callableExports(
       localName,
       from,
       unaided: isExport && types.every(crossesUnaided),
-      ...describeCall(signatures, typeOf, oracle, js, localName === undefined ? undefined : claims?.get(localName)),
-      result: resultTypedArray(checker, signatures[0]!.getReturnType()) ?? "any",
+      ...describeCall(
+        signatures,
+        exportTypes,
+        oracle,
+        js,
+        localName === undefined ? undefined : claims?.get(localName),
+      ),
+      result: resultTypedArray(checker, resultOf(signatures[0]!)) ?? "any",
     });
   }
   return exports;
@@ -234,9 +255,9 @@ function isNumberByUse(oracle: TypeOracle, parameter: ts.ParameterDeclaration, i
  * Without the wrapper, the module's own export takes numbers when the body adds or compares its parameters, as it does
  * in a module that has no bridge.
  */
-function looksLikeNumbers(oracle: TypeOracle, signature: ts.Signature): boolean {
-  const result = scalarOf(signature.getReturnType());
-  const untyped = (signature.getReturnType().flags & ts.TypeFlags.Any) !== 0;
+function looksLikeNumbers(oracle: TypeOracle, signature: ts.Signature, returned: ts.Type): boolean {
+  const result = scalarOf(returned);
+  const untyped = (returned.flags & ts.TypeFlags.Any) !== 0;
   return (
     (untyped || result === "number" || result === "boolean") &&
     declaredParameters(signature).every(
@@ -253,11 +274,12 @@ function looksLikeNumbers(oracle: TypeOracle, signature: ts.Signature): boolean 
 /** What a wrapper has to know about the parameters to call the function. */
 function describeCall(
   signatures: readonly ts.Signature[],
-  typeOf: (parameter: ts.Symbol) => ts.Type,
+  types: ExportTypes,
   oracle: TypeOracle,
   js: boolean,
   claims: readonly (DtsSeedAtom | null)[] | undefined,
 ): Pick<BridgedExport, "slots" | "typedArrays" | "required" | "hasRest" | "plainNumbers" | "scalars" | "declaration"> {
+  const { typeOf, resultOf } = types;
   const longest = signatures.reduce((a, b) => (b.parameters.length > a.parameters.length ? b : a));
   const readsArguments = longest.parameters.length > declaredParameters(longest).length;
   const hasRest =
@@ -283,11 +305,15 @@ function describeCall(
   return {
     slots,
     plainNumbers:
-      js && !hasRest && slots.includes(undefined) && signatures.length === 1 && looksLikeNumbers(oracle, longest),
+      js &&
+      !hasRest &&
+      slots.includes(undefined) &&
+      signatures.length === 1 &&
+      looksLikeNumbers(oracle, longest, resultOf(longest)),
     typedArrays: longest.parameters.map((parameter) => typedArrayOf(typeOf(parameter))),
     required,
     hasRest,
-    scalars: scalarSignature(signatures, typeOf, required, hasRest),
+    scalars: scalarSignature(signatures, types, required, hasRest),
     declaration: longest.declaration,
   };
 }
