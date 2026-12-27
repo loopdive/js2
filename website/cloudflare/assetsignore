@@ -1,0 +1,4 @@
+# What GitHub Pages serves but Cloudflare's free plan can't take: at most
+# 20,000 files of 25 MiB each. worker.js reads these paths from GitHub Pages.
+/test262
+/benchmarks/results/test262-results.jsonl

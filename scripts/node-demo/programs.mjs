@@ -38,9 +38,9 @@ export const PROGRAMS = [
     ],
     about: "A JSON API that keeps a list of tasks. Each line is a request that a client sends to it.",
     args: [],
-    requestFile: "requests",
+    requestFile: "requests.txt",
     files: {
-      requests: `GET /tasks
+      "requests.txt": `GET /tasks
 POST /tasks {"title":"Buy stamps"}
 PUT /tasks/2
 POST /tasks oops

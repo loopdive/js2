@@ -7,7 +7,7 @@ import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } f
 import { PythonCode } from "../code.js";
 import { functionOf, MODULE_INIT, startOf } from "../program.js";
 import { KernelCode } from "./kernels.js";
-import { type FindModule, residualProgram, type SourceFile } from "./program.js";
+import type { ResidualProgram } from "./program.js";
 
 export interface EvaluatedProgram {
   readonly input: ProgramInput;
@@ -16,8 +16,7 @@ export interface EvaluatedProgram {
   readonly memorySize: number;
 }
 
-export function evaluatedProgram(main: SourceFile, find: FindModule): EvaluatedProgram {
-  const { name: fileName } = main;
+export function evaluatedProgram(fileName: string, residual: ResidualProgram): EvaluatedProgram {
   const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: fileName });
   const allocations = new AllocSiteRegistry();
   const start = { unitId: sourceUnitId(sourceId, "module-init", 0), name: MODULE_INIT };
@@ -26,7 +25,6 @@ export function evaluatedProgram(main: SourceFile, find: FindModule): EvaluatedP
   const unitId = (functionAt: () => ProgramFunction) =>
     sourceUnitId(sourceId, "top-level-function", placed.push(functionAt) - 1);
   const home = { sourceId, start, allocations };
-  const residual = residualProgram(main, find);
   const kernels = new KernelCode(
     { ...home, unitId: (ordinal) => unitId(() => kernels.module.functions[ordinal]!) },
     residual.kernels,

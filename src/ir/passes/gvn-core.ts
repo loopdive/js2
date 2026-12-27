@@ -97,7 +97,7 @@ import { suspendsFunction } from "../core/node-questions.js";
 import { directUses, type IrFunction, type IrInstr } from "../nodes.js";
 import { renameOperands } from "../packed/edits.js";
 import { NO_LABEL, Part } from "../packed/fixed-parts.js";
-import { onPacked } from "../packed/on-packed.js";
+import { onPacked } from "../packed/reading.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { ValueNumbers } from "../packed/value-numbers.js";
 import { branchesTakenApart } from "./branches-taken-apart.js";

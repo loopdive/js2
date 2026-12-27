@@ -11,7 +11,6 @@
 import { isInstanceViewed } from "../core/frame-forms.js";
 import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
-import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
@@ -261,11 +260,10 @@ export interface ProgramObjects {
   readonly functions: boolean;
   readonly namesSymbol: boolean;
   /**
-   * (#8389) The methods of RegExp.prototype under a well-known symbol a value may be, by the symbol's name: the source
-   * reads `Symbol.match` or, for `split`, `Symbol.species`, hands `Symbol` on, or asks for an object's symbol keys.
-   * Under any other symbol only the realm's own method can be ({@link mayReplaceSymbolMethod}).
+   * (#8389, #9842) The well-known symbols the program may hold (`reachableSymbols`). Under any other one a property is as
+   * the realm made it ({@link reachesSymbol}).
    */
-  readonly regexpSymbolMethods?: ReadonlySet<string>;
+  readonly reachableSymbols: ReadonlySet<WellKnownSymbolName>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
   /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
@@ -525,6 +523,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   wrappers: new Set<PrimitiveObjectConstructor>(),
   mayHoldStringObjects: false,
   onlyRegExpPatterns: false,
+  reachableSymbols: new Set<WellKnownSymbolName>(),
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
@@ -560,11 +559,9 @@ export const holdsOtherFunctionPrototypes = (program: LegalizationProgram): bool
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsIteratorFamily(program.objects.realmFamilies);
-/** (#8395) Whether the program can reach the symbol `name`, and so give an object a method of its own under it. */
-export const mayReplaceSymbolMethod = (
-  objects: Pick<ProgramObjects, "regexpSymbolMethods">,
-  name: RegExpSymbolMethod["name"],
-): boolean => objects.regexpSymbolMethods?.has(name) === true;
+/** (#8395) Whether the program can reach the symbol `name`, and so give an object a property of its own under it. */
+export const reachesSymbol = (objects: Pick<ProgramObjects, "reachableSymbols">, name: WellKnownSymbolName): boolean =>
+  objects.reachableSymbols.has(name);
 /** (#8589) Whether the source reads the well-known symbol `name` (`symbolKeys`). */
 export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
   objects.symbolKeys?.has(name) === true;
