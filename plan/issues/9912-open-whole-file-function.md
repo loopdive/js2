@@ -26,12 +26,16 @@ Acorn takes 54 ms a parse, the same program without the function 23 ms. Its sour
 
 - `src/ir-option/whole-file-function.ts` puts the body of such a function at the top level, before the front end sees the
   text. The function runs once and nothing can call it again, so its body does the same there. Length and lines stay.
-- It refuses what would differ: arguments, a name, `this` of the call, `arguments`, `new.target`, `return`, direct eval,
-  a second such function, strict code beside sloppy code, a block function in sloppy code, a declared name that exists
-  twice, that is used outside the function or that a built-in has.
+- It refuses what would differ: arguments, a name, `this` of the call, `arguments`, `new.target`, `return`, `using`,
+  `await`, direct eval, `caller`, a second such function, strict code beside sloppy code, a block function in sloppy
+  code, a declared name that exists twice, that is used outside the function or that a built-in has, and a Script with
+  `import()`, whose other files would see the names.
+- It refuses a loop in the body that calls no function of the program. Such a loop computes on locals, which would become
+  module variables: summing an array took 2205 ms instead of 115. A loop over calls may stay (Acorn's fills its tables).
 - A Script stays a Script. The names from the function are no properties of the global object:
-  `src/shared/script-global-names.ts` states the ones that are, and the few places that give a script's names to the
-  global object ask it.
+  `src/shared/script-global-names.ts` states the ones that are, before the binder sees the file, and the few places that
+  give a script's names to the global object ask it. To TypeScript the file is a CommonJS one. Otherwise
+  `globalThis.Lib = Lib`, which bundles have, would be one more declaration of `Lib`.
 - Reused: `forEachOwnScopeUse`, `foldedEvalDeclarationNames`, `lexicalNamesOf`, `isProvidedGlobalName`. `isOfTheCall`
   moves from `known-closures.ts` to its walker, so there is one.
 
@@ -46,6 +50,13 @@ Parse of Acorn's own text in V8, median of the later rounds, 2026-12-27, togethe
 |---|--:|--:|--:|
 | wrapped and sloppy, with a walk of the tree | 110 ms, 3.44 MB | 54 ms | 29 ms, 2.20 MB |
 | wrapped, module | 57 to 66 ms | 48 ms | 38 ms |
+
+Small programs whose loops are in functions, in ms, function kept / opened: a counter 379 / 214, an array that `var`
+holds 222 / 40, one that `const` holds 195 / 212, a class that makes objects 501 / 38, `fib` 131 / 27, a map of strings
+115 / 86, a closure called 3e7 times 94 / 37, a loop over calls 49 / 29, a typed array and a string the same.
+
+A review with fresh context compared about 100 programs with Node. It found the loops, `globalThis.Lib = Lib`, `using`,
+`await`, `import()`, `caller` and `++function () {}()`. All have a rule and a test now.
 
 Test: `tests/issue-9912-whole-file-function.test.ts` compares with Node. Not covered: a program behind a bridge to the
 host, which makes a module of it, and a wrapper that returns or takes arguments.

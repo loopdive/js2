@@ -92,7 +92,9 @@ export function scriptGlobalDeclarations(sourceFile: ts.SourceFile): ScriptGloba
     ),
   ];
   const functions = statements.flatMap((statement) =>
-    ts.isFunctionDeclaration(statement) && statement.name ? [statement.name.text] : [],
+    ts.isFunctionDeclaration(statement) && statement.name && isDeclaredGlobally(sourceFile, statement.name.text)
+      ? [statement.name.text]
+      : [],
   );
   const annexB = blockFunctions.flatMap(({ declaration, writesVar, varExists }) =>
     writesVar && !varExists ? [declaration.name.text] : [],

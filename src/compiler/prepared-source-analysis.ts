@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { bindRequireResultsAsVariables } from "../checker/ordinary-require.js";
 import { ts } from "../ts-api.js";
 import { boundNames } from "../checker/binder-names.js";
 import type { AnalyzeOptions } from "../checker/index.js";
@@ -37,11 +38,14 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}): AnalyzeOpti
   return {
     // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
     jsDocIsComment: true,
-    requireIsOrdinary: true,
+    prepareSource: (source, isEntry) => {
+      // (#8573) No CommonJS loader exists: a variable bound to `require("…")` is a variable, not an import alias.
+      bindRequireResultsAsVariables(source);
+      if (isEntry && goal.globalNames) declareOnly(source, goal.globalNames);
+    },
     // (#8886) An unannotated parameter is the dynamic value there, unless every call passes one primitive type.
     provenTypes: (program, sources, entry) => {
       sourceFiles = sources;
-      if (goal.globalNames) declareOnly(entry, goal.globalNames);
       return provenTypes(boundNames(program), sources, entry, goal, flows);
     },
     // (#9554) What a value of a JavaScript file is does not come from TypeScript's inference. Like that, the flow takes

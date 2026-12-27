@@ -7,14 +7,24 @@
  *
  * The text keeps its length and lines, so every place in it stays the same.
  */
-import { foldedEvalDeclarationNames } from "../shared/eval-declaration-names.js";
+import { parseDiagnosticsOf } from "../checker/misread-syntax.js";
+import { lexicalNamesOf } from "../ir/analysis/ast-scope.js";
+import { canReturn } from "../ir/analysis/object-flow/start-up.js";
+import {
+  isBindingSiteName,
+  isNonReferenceName,
+  isStoreTarget,
+  skipOuterExpressions,
+} from "../shared/binding-writes.js";
+import { blankText } from "../shared/blank-text.js";
 import { forEachOwnScopeUse, isOfTheCall } from "../shared/body-references-own-this.js";
 import { isProvidedGlobalName } from "../shared/contracts/provided-global-name.js";
+import { foldedEvalDeclarationNames } from "../shared/eval-declaration-names.js";
+import { isImportExpression } from "../shared/import-calls.js";
 import { sourceRunsDynamicCode } from "../shared/intrinsic-prototype-writes.js";
 import { hasUseStrictPrologue } from "../shared/is-strict-function.js";
-import { isBindingSiteName, isNonReferenceName, skipOuterExpressions } from "../shared/binding-writes.js";
+import { isResourceDeclarationList } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
-import { lexicalNamesOf } from "../ir/analysis/ast-scope.js";
 
 export interface OpenedFile {
   readonly text: string;
@@ -24,16 +34,23 @@ export interface OpenedFile {
 
 type CalledFunction = (ts.ArrowFunction | ts.FunctionExpression) & { readonly body: ts.Block };
 
-const unprefixed = (node: ts.PrefixUnaryExpression | ts.VoidExpression): ts.Expression =>
-  ts.isVoidExpression(node) ? node.expression : node.operand;
+/** `!function () { … }()` and its like only make the function an expression. `++` would also write. */
+const PREFIXES: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.ExclamationToken,
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.TildeToken,
+]);
+
+function unprefixed(node: ts.Expression): ts.Expression {
+  if (ts.isVoidExpression(node)) return node.expression;
+  return ts.isPrefixUnaryExpression(node) && PREFIXES.has(node.operator) ? node.operand : node;
+}
 
 /** The function that `statement` makes and calls, and that nothing can call again or tell from its body alone. */
 function calledFunction(statement: ts.Statement): CalledFunction | undefined {
   if (!ts.isExpressionStatement(statement)) return undefined;
-  const { expression } = statement;
-  // `!function () { … }()` and `void function () { … }()` only make the function an expression.
-  const isPrefixed = ts.isPrefixUnaryExpression(expression) || ts.isVoidExpression(expression);
-  const call = skipOuterExpressions(isPrefixed ? unprefixed(expression) : expression);
+  const call = skipOuterExpressions(unprefixed(statement.expression));
   if (!ts.isCallExpression(call) || call.questionDotToken || call.arguments.length > 0) return undefined;
   const fn = skipOuterExpressions(call.expression);
   if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return undefined;
@@ -41,34 +58,67 @@ function calledFunction(statement: ts.Statement): CalledFunction | undefined {
   return isPlain && ts.isBlock(fn.body) ? (fn as CalledFunction) : undefined;
 }
 
-/** `text` from `start` to `end` as spaces, with its line breaks. */
-const blank = (text: string, start: number, end: number): string =>
-  text.slice(start, end).replace(/[^\n\r\u2028\u2029]/g, " ");
+interface Wrapper {
+  readonly statement: ts.Statement;
+  readonly fn: CalledFunction;
+  readonly others: readonly ts.Statement[];
+}
 
-function opened(text: string, statement: ts.Statement, { body }: CalledFunction): string {
+/** The only such statement of `file`. */
+function wrapperOf(file: ts.SourceFile): Wrapper | undefined {
+  const [wrapper, ...more] = file.statements.flatMap((statement) => {
+    const fn = calledFunction(statement);
+    return fn ? [{ statement, fn, others: file.statements.filter((each) => each !== statement) }] : [];
+  });
+  return more.length === 0 ? wrapper : undefined;
+}
+
+function opened(text: string, { statement, fn: { body }, others }: Wrapper): string {
   const close = body.end - 1;
   const start = statement.getStart();
   // The statement before can lack its semicolon too. A directive of the body must stay the first statement, though.
-  const isFirst = (statement.parent as ts.SourceFile).statements[0] === statement;
+  const isFirst = others.every((each) => each.pos > start);
   return [
     text.slice(0, start),
     isFirst ? " " : ";",
-    blank(text, start + 1, body.getStart() + 1),
+    blankText(text.slice(start + 1, body.getStart() + 1)),
     text.slice(body.getStart() + 1, close),
     // The last statement of the body can lack its semicolon.
     ";",
-    blank(text, close + 1, statement.end),
+    blankText(text.slice(close + 1, statement.end)),
     text.slice(statement.end),
   ].join("");
 }
 
-const returns = (node: ts.Node): boolean =>
-  ts.isReturnStatement(node) ||
-  (!ts.isFunctionLike(node) && !ts.isClassStaticBlockDeclaration(node) && ts.forEachChild(node, returns) === true);
+const isAwait = (node: ts.Node): boolean =>
+  ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier !== undefined);
 
-/** Whether the body of `fn` asks how it was called or returns, which the code of a file cannot. */
-const needsCall = ({ body }: CalledFunction): boolean =>
-  forEachOwnScopeUse([body], isOfTheCall, () => true) === true || returns(body);
+const isUsing = (statement: ts.Statement): boolean =>
+  ts.isVariableStatement(statement) && isResourceDeclarationList(statement.declarationList);
+
+/** Whether the body of `fn` asks how it was called, returns, disposes or awaits, which the code of a file cannot or may. */
+const needsFunction = ({ body }: CalledFunction): boolean =>
+  forEachOwnScopeUse(
+    [body],
+    (node) => isOfTheCall(node) || isAwait(node),
+    () => true,
+  ) === true || body.statements.some((statement) => canReturn(statement) || isUsing(statement));
+
+const importsLater = (node: ts.Node): boolean =>
+  isImportExpression(node) || ts.forEachChild(node, importsLater) === true;
+
+/**
+ * Whether what stands around the function of `file` and its strictness allow it to go. A Script with a function outside
+ * has a property of the global object by rules that a file with private names does not have; one that imports has files
+ * that would see the names.
+ */
+function mayGo(file: ts.SourceFile, { fn, others }: Wrapper): boolean {
+  if (ts.isExternalModule(file)) return true;
+  const isStrict = hasUseStrictPrologue(file.statements);
+  // A directive of the function's counts for the file only where nothing precedes it, and then for what follows too.
+  if (!isStrict && hasUseStrictPrologue(fn.body.statements) && others.length > 0) return false;
+  return !importsLater(file) && others.every((each) => ts.isVariableStatement(each) || ts.isExpressionStatement(each));
+}
 
 /** The names that `statements` at the top of `file` declare, one twice where two declarations cannot share it. */
 function declaredNames(file: ts.SourceFile, statements: readonly ts.Statement[]) {
@@ -89,40 +139,23 @@ const names = (node: ts.Node, isOne: (name: string) => boolean): boolean =>
   (ts.isIdentifier(node) && isOne(node.text) && (isBindingSiteName(node) || !isNonReferenceName(node))) ||
   ts.forEachChild(node, (child) => names(child, isOne)) === true;
 
-const hasParseError = (file: ts.SourceFile): boolean =>
-  ((file as { readonly parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics?.length ?? 0) > 0;
-
-const parse = (text: string): ts.SourceFile =>
-  ts.createSourceFile("file.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-
 /**
- * The JavaScript `text` with the body of its whole-file function at the top level, if it has one and does the same there.
- * With `isModuleOnly`, a Script stays as it is, since a bridge to the host makes a module of it.
+ * Whether each loop that the body of the function runs itself calls a function of the program. A loop that only
+ * computes is faster in a function: its variables are locals there, and at the top level of a file they are not.
  */
-export function openWholeFileFunction(text: string, isModuleOnly: boolean): OpenedFile | undefined {
-  // Most files have no such call, and need no parse.
-  if (!/\}\s*\)?\s*\(\s*\)/.test(text)) return undefined;
-  const given = parse(text);
-  const isModule = ts.isExternalModule(given);
-  if (hasParseError(given) || (isModuleOnly && !isModule) || sourceRunsDynamicCode(given)) return undefined;
-  const [wrapper, ...more] = given.statements.flatMap((statement) => {
-    const fn = calledFunction(statement);
-    return fn ? [{ statement, fn }] : [];
-  });
-  if (!wrapper || more.length > 0) return undefined;
-  const { statement, fn } = wrapper;
-  const others = given.statements.filter((each) => each !== statement);
-  const isStrict = isModule || hasUseStrictPrologue(given.statements);
-  // A directive of the function's counts for the file only where nothing precedes it, and then for what follows too.
-  if (!isStrict && hasUseStrictPrologue(fn.body.statements) && others.length > 0) return undefined;
-  if (needsCall(fn)) return undefined;
-  // A function outside is a property of the global object, by rules that a file with private names does not have.
-  const mayStayOutside = (each: ts.Statement) => ts.isVariableStatement(each) || ts.isExpressionStatement(each);
-  if (!isModule && !others.every(mayStayOutside)) return undefined;
+function onlyLoopsOverCalls(node: ts.Node, isOwn: (name: string) => boolean): boolean {
+  const calls = (at: ts.Node): boolean =>
+    ((ts.isCallExpression(at) || ts.isNewExpression(at)) &&
+      ts.isIdentifier(at.expression) &&
+      isOwn(at.expression.text)) ||
+    (!ts.isFunctionLike(at) && ts.forEachChild(at, calls) === true);
+  if (ts.isFunctionLike(node)) return true;
+  if (ts.isIterationStatement(node, false) && !calls(node.statement)) return false;
+  return ts.forEachChild(node, (child) => !onlyLoopsOverCalls(child, isOwn)) !== true;
+}
 
-  const result = opened(text, statement, fn);
-  const file = parse(result);
-  if (hasParseError(file)) return undefined;
+/** The names that `file`, opened, declares outside of what `statement` was; undefined if one would mean another thing. */
+function namesOutside(file: ts.SourceFile, { statement, fn, others }: Wrapper): readonly string[] | undefined {
   const from = statement.getStart();
   const isInside = (each: ts.Node) => each.getStart(file) >= from && each.getStart(file) < statement.end;
   const inner = declaredNames(file, file.statements.filter(isInside));
@@ -133,8 +166,32 @@ export function openWholeFileFunction(text: string, isModuleOnly: boolean): Open
   const all = [...inner.names, ...outer.names];
   if (new Set(all).size < all.length || inner.names.some(isProvidedGlobalName)) return undefined;
   // Outside strict code a function in a block is also a variable around it.
+  const isStrict = ts.isExternalModule(file) || hasUseStrictPrologue(file.statements);
   if (inner.blockFunctionNames.size > 0 && !isStrict) return undefined;
   const own = new Set(inner.names);
-  if (others.some((each) => names(each, (name) => own.has(name)))) return undefined;
-  return { text: result, ...(isModule ? {} : { globalNames: outer.names }) };
+  const isOwn = (name: string) => own.has(name);
+  if (others.some((each) => names(each, isOwn))) return undefined;
+  return onlyLoopsOverCalls(fn.body, isOwn) ? outer.names : undefined;
+}
+
+const parse = (text: string): ts.SourceFile | undefined => {
+  const file = ts.createSourceFile("file.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return parseDiagnosticsOf(file).length === 0 ? file : undefined;
+};
+
+/**
+ * The JavaScript `text` with the body of its whole-file function at the top level, if it has one and does the same there.
+ * With `isModuleOnly`, a Script stays as it is, since a bridge to the host makes a module of it.
+ */
+export function openWholeFileFunction(text: string, isModuleOnly: boolean): OpenedFile | undefined {
+  // Most files have no such call, and need no parse. `f.caller` tells a function from the top level.
+  if (!/\}\s*\)?\s*\(\s*\)/.test(text) || /\bcaller\b/.test(text)) return undefined;
+  const given = parse(text);
+  if (!given || (isModuleOnly && !ts.isExternalModule(given)) || sourceRunsDynamicCode(given)) return undefined;
+  const wrapper = wrapperOf(given);
+  if (!wrapper || needsFunction(wrapper.fn) || !mayGo(given, wrapper)) return undefined;
+  const result = opened(text, wrapper);
+  const file = parse(result);
+  const globalNames = file && namesOutside(file, wrapper);
+  return globalNames && { text: result, ...(!ts.isExternalModule(given) && { globalNames }) };
 }
