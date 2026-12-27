@@ -7,7 +7,7 @@
  * no callback changes the array.
  */
 import { ts } from "../../ts-api.js";
-import { emitRelativeIndex } from "../array-methods/relative-index.js";
+import { emitRelativeRange } from "../array-methods/relative-index.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { SourceNumberVectors } from "../dynamic/source-number-vectors.js";
@@ -261,12 +261,7 @@ function bounds(
 ): readonly [start: IrValueId, end: IrValueId] {
   // The arguments are evaluated before the method reads the length: one may change the array.
   const [start, end] = args.map(number);
-  const length = b.emitVecLenI32(vector);
-  const placeOf = (index: IrValueId): IrValueId => {
-    const place = emitRelativeIndex(b, index, length);
-    return b.emitSelect(b.emitBinary("i32.lt_s", place, length, I32), place, length, I32);
-  };
-  return [start === undefined ? i32(b, 0) : placeOf(start), end === undefined ? length : placeOf(end)];
+  return emitRelativeRange(b, { start, end }, b.emitVecLenI32(vector));
 }
 
 function slice({ b, vector }: VectorCall, start: IrValueId, end: IrValueId): IrValueId {

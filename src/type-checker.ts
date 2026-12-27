@@ -19,6 +19,12 @@ export const transform = typescript.transform;
 export const transpileModule = typescript.transpileModule;
 export const visitEachChild = typescript.visitEachChild;
 
+type SymbolClass = new (flags: ts.SymbolFlags, name: string) => ts.Symbol;
+const { objectAllocator } = typescript as unknown as { objectAllocator: { getSymbolConstructor(): SymbolClass } };
+/** (#9912) A symbol of the class the checker makes its own of, which TypeScript's public types leave out. */
+export const createSymbol = (flags: ts.SymbolFlags, name: string): ts.Symbol =>
+  new (objectAllocator.getSymbolConstructor())(flags, name);
+
 /** TypeScript's host of files on disk, with trees of js2's own parser. */
 export function createCompilerHost(options: ts.CompilerOptions): ts.CompilerHost {
   const host = typescript.createCompilerHost(options);

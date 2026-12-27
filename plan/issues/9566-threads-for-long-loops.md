@@ -4,7 +4,7 @@ title: "Run the passes of long loops on several threads, on linear memory"
 status: done
 sprint: current
 created: 2026-12-25
-updated: 2026-12-26
+updated: 2026-12-27
 completed: 2026-12-26
 priority: high
 horizon: l
@@ -137,6 +137,14 @@ A second fresh reader compared about 7,600 other loops with Node, 8,000 times wi
 One finding is not followed. `divisible-loop.ts` and `number-functions.ts` both walk through nested code and add up what it
 costs. The first one answers a sum of products, from the bounds of the loops it is in, and notes the accesses on the way;
 the second one answers a number, for a function without its surroundings. What an instruction costs is shared (`costOf`).
+
+### After the merge: a cheaper test
+
+"answers what the JS engine answers with helpers, again and again" took 18 to 19 s and passed the limit of 35 s on a busy
+runner, which sent another pull request (9592) out of the merge queue. One of its 52 programs took 85 % of a round: 32,000
+calls of a function with up to 33,000 passes. It makes 100 such calls now, and a round takes 50 ms instead of 338.
+The commit before the repair of that fault (`dc1d93efe1`) opens the loop of the function 100 times in the new form, and
+not once in the old one, so the test finds the fault better, too. The test takes 3.7 s on a busy machine.
 
 ### Not covered
 

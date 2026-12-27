@@ -60,8 +60,15 @@ const ADOPTED = "let $adopted: any = null;";
 const UNKNOWNS = "let $some = 0;\nlet $held: any = null;";
 
 const isPublic = (name: string): boolean => !name.startsWith("_");
-const isOptional = (annotation: Annotation): boolean =>
-  annotation.kind === "optional" || (annotation.kind === "quoted" && isOptional(annotation.type));
+/** Whether values of `type` have a counterpart in TypeScript; an exception has none that Python can keep. */
+function canCross(type: ResultType): boolean {
+  if (typeof type === "string") return true;
+  if (isList(type)) return type.element !== "bool" && canCross(type.element);
+  return isInstance(type) && !type.module.isPrelude;
+}
+const canBeCalled = ({ parameters, returns }: PythonFunction): boolean => [...parameters, returns].every(canCross);
+const takesNone = (annotation: Annotation): boolean =>
+  annotation.kind === "optional" || (annotation.kind === "quoted" && takesNone(annotation.type));
 const elementOf = (annotation: Annotation): Annotation | undefined =>
   annotation.kind === "quoted"
     ? elementOf(annotation.type)
@@ -111,14 +118,17 @@ class FacadeText {
         const type = module.class(name)!;
         if (type.isForeign) this.foreignClassText(name, type);
         else this.classText(name, type);
-      } else if (!definition.foreign && isPublic(name) && !name.includes("."))
-        this.functionText(module.function(name)!);
+      } else if (!definition.foreign && isPublic(name) && !name.includes(".")) {
+        const callee = module.function(name)!;
+        if (canBeCalled(callee)) this.functionText(callee);
+      }
     }
     for (const exit of this.exits) this.exitText(exit);
     const { changedByFunctions } = module;
     for (const name of module.assigned) {
       const variable = module.variable(name);
       if (!variable || !isPublic(name) || changedByFunctions.has(name) || !this.code.isBoundAfterStart(name)) continue;
+      if (!canCross(variable.type)) continue;
       const value = this.outward(variable.type, `${this.entries.variable(name)}()`);
       variables.push(`const $_${name}: ${this.typeText(variable.type, undefined)} = ${value};`);
       this.exports.push(name);
@@ -152,11 +162,16 @@ class FacadeText {
   private classText(name: string, type: InstanceType): void {
     const { entries } = this;
     const initializer = type.method("__init__");
-    const { parameters, args } = initializer ? this.parametersOf(initializer, name, 1) : { parameters: "", args: [] };
+    const isMade = !initializer || canBeCalled(initializer);
+    const { parameters, args } =
+      initializer && isMade ? this.parametersOf(initializer, name, 1) : { parameters: "", args: [] };
+    const made = isMade
+      ? `${entries.construct(type)}(${args.join(", ")})`
+      : `$fail("only Python can make a ${name}, which takes a tuple")`;
     const members = [
       `#self: any;`,
       `constructor(${parameters}) {
-    if ($adopted === null) this.#self = ${entries.construct(type)}(${args.join(", ")});
+    if ($adopted === null) this.#self = ${made};
     else {
       this.#self = $adopted;
       $adopted = null;
@@ -173,10 +188,12 @@ class FacadeText {
     for (const member of taken)
       if (type.knows(member) || type.method(member))
         refuse(`the class ${name} has a member '${member}', which means something else in JavaScript`, type.definition);
-    for (const field of type.fieldNames) if (isPublic(field)) members.push(...this.fieldText(type, field));
+    for (const field of type.fieldNames)
+      if (isPublic(field) && canCross(type.field(field)!)) members.push(...this.fieldText(type, field));
     for (const method of type.definition.methods) {
       if (method.name === "__str__" || method.name === "__repr__") continue;
-      if (isPublic(method.name)) members.push(this.methodText(name, type.method(method.name)!));
+      if (isPublic(method.name) && canBeCalled(type.method(method.name)!))
+        members.push(this.methodText(name, type.method(method.name)!));
     }
     if (hasText) members.push(`toString(): string {\n    return ${entries.text(type)}(this.#self);\n  }`);
     this.parts.push(
@@ -272,7 +289,7 @@ class FacadeText {
   private typeText(type: ValueType, annotation: Annotation | undefined): string {
     if (typeof type === "string") return SCALARS[type].type;
     if (isList(type)) return `(${this.typeText(type.element, annotation && elementOf(annotation))})[]`;
-    return `$_${type}${!annotation || isOptional(annotation) ? " | null" : ""}`;
+    return `$_${type}${!annotation || takesNone(annotation) ? " | null" : ""}`;
   }
 
   /**

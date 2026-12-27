@@ -45,6 +45,7 @@ import {
   IR_DYN_CALL_ARGUMENT_FN,
   IR_DYN_CALL_BOX_FN,
   IR_DYN_CALL_VALUE_FN,
+  NOT_A_FUNCTION,
 } from "../../shared/contracts/dynamic-call-helpers.js";
 import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import type { IrUnitId } from "../identity.js";
@@ -287,7 +288,7 @@ export function emitFunctionObjectInit(
   builder: IrFunctionBuilder,
   closure: IrValueId,
   fn: FunctionObjectSource,
-  resolver: Pick<IrFromAstResolver, "closureCodeStrictness"> | undefined,
+  resolver: Pick<IrFromAstResolver, "closureCodeStrictness" | "becomesText"> | undefined,
   name: FunctionObjectName = ownFunctionName(fn),
 ): void {
   const type = builder.typeOf(closure);
@@ -298,6 +299,10 @@ export function emitFunctionObjectInit(
   const object = builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature));
   const source = identity ? undefined : functionSourceTextOf(fn, name);
   const metadata = identity ?? source;
+  // (#9902) A text that nothing can read is null. Another initializer without one would cost a further test at every read
+  // of a function's properties (`pending-function-objects.ts`).
+  const isRead = identity !== undefined || resolver?.becomesText?.(fn) !== false;
+  const absent = irVal({ kind: "externref" });
   builder.emitCall(
     irIntrinsicFuncRef(
       identity ? "js.object.init-ascii-method" : source ? "js.object.init-source-function" : "js.object.init-function",
@@ -311,7 +316,13 @@ export function emitFunctionObjectInit(
       ),
       builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
-      ...(metadata ? [builder.emitCoerceToExternref(builder.emitStringConst(metadata))] : []),
+      ...(metadata
+        ? [
+            isRead
+              ? builder.emitCoerceToExternref(builder.emitStringConst(metadata))
+              : builder.emitConst({ kind: "null", ty: absent }, absent),
+          ]
+        : []),
     ],
     null,
   );
@@ -913,8 +924,6 @@ function hasRegExpLiteral(source: ts.SourceFile): boolean {
   regexpLiterals.set(source, found);
   return found;
 }
-
-const NOT_A_FUNCTION = "called value is not a function";
 
 /** The TypeError text for a callee that is null/undefined, and for any other non-callable value. */
 interface NotCallableMessages {

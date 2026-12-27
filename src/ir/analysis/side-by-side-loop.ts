@@ -60,7 +60,7 @@ export function sideBySideLoop(
 ): SideBySideLoop | undefined {
   const counter = countedLoopOf(loop, facts);
   if (counter?.step !== 1 || !hasFullGroup(counter, lanes.count)) return undefined;
-  if (!onlyCounts(loop, counter) || usesTest(loop)) return undefined;
+  if (!onlyCounts(loop, counter)) return undefined;
   const wide = wideInstructions(loop, counter, lanes, types);
   if (!wide) return undefined;
   const scope: LoopScope = { outer: loop, counter, written: slotsWrittenIn(loop), facts };
@@ -72,9 +72,12 @@ export function sideBySideLoop(
   return neighbours && elementsAreApart(accesses, lanes.count, scope) ? { counter, wide } : undefined;
 }
 
-/** The numbers and stores of the body, when it stores and does nothing that the lanes cannot. */
+/**
+ * The numbers and stores of the body, when it stores, does nothing that the lanes cannot, and reads nothing from the test
+ * that depends on the counter: the group computes that for its last iteration only.
+ */
 function wideInstructions(
-  { body, update }: IrInstrForLoop,
+  loop: IrInstrForLoop,
   counter: CountedLoop,
   { element, operators }: Lanes,
   types: ReadonlyMap<IrValueId, IrType>,
@@ -107,6 +110,11 @@ function wideInstructions(
         return undefined;
     }
   };
+  const { cond, body, update } = loop;
+  // Of the test only what depends on the counter counts, whatever it is.
+  for (const instr of cond)
+    if (instr.result !== null && variationOf(instr) !== "none") variations.set(instr.result, "index");
+  if (usesTest(loop, ({ result }) => result !== null && variations.has(result))) return undefined;
   const wide = new Set<IrInstr>();
   for (const instr of body) {
     const variation = variationOf(instr);

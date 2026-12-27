@@ -14,6 +14,13 @@ type Role = "reader" | "owner";
 
 const isName = (code: Expression | undefined, name: string): boolean => code?.kind === "name" && code.name === name;
 
+/** Functions of the language that are done with a list when they return. */
+const READING = new Set(
+  "all any bool float frozenset int len list max min print repr set sorted str sum tuple".split(" "),
+);
+/** Functions of the language whose result still reads the list. */
+const LAZY = new Set("enumerate filter iter map reversed zip".split(" "));
+
 export class ListOwnership {
   private readonly functions: ReadonlyMap<string, FunctionDefinition>;
   /** The parameters that are more than read, as `f/0`, and the functions that keep what they return, as `f`. */
@@ -44,8 +51,10 @@ export class ListOwnership {
   }
 
   private check(name: string, definition: FunctionDefinition): void {
+    if (definition.isGenerator) this.refuted.add(name);
     definition.parameters.forEach((parameter, index) => {
-      if (!this.isOnly("reader", parameter.name, definition.body)) this.refuted.add(`${name}/${index}`);
+      if (definition.isGenerator || !this.isOnly("reader", parameter.name, definition.body))
+        this.refuted.add(`${name}/${index}`);
     });
     eachStatement(definition.body, (statement) => {
       if (statement.kind === "return" && !this.isOwned(statement.value, definition)) this.refuted.add(name);
@@ -77,8 +86,10 @@ export class ListOwnership {
       if (kind === "name") return !isName(code as Expression, name);
       if (kind === "global") return !(code as Statement & { kind: "global" }).names.includes(name);
     }
+    if (isDeferred(code)) return !mentions(code, name);
     if (role === "reader" && storesIn(code, name)) return false;
     const allowed = this.usesIn(code as Code, name, role);
+    const consumed = this.consumedIn(code as Code);
     return Object.values(code)
       .flat()
       .every(
@@ -86,14 +97,34 @@ export class ListOwnership {
           typeof part !== "object" ||
           part === null ||
           allowed.includes(part) ||
-          this.isOnly(role, name, part as object),
+          (consumed.includes(part as Expression)
+            ? this.isConsumed(role, name, part as Expression)
+            : this.isOnly(role, name, part as object)),
       );
   }
 
-  /** Whether a call only reads its argument with this index. Every function of the language that takes a list does. */
+  /** Whether an iterator that is used up on the spot, or any other code, uses the list `name` in such a `role`. */
+  private isConsumed(role: Role, name: string, code: Expression): boolean {
+    if (code.kind !== "call" || !this.isOfLanguage(code.callee, LAZY)) return this.isOnly(role, name, code);
+    return [...code.args, ...code.keywords.map(({ value }) => value)].every(
+      (argument) => isName(argument, name) || this.isConsumed(role, name, argument),
+    );
+  }
+
+  /** The parts of `code` that are iterators nobody has any more once it is done. */
+  private consumedIn(code: Code): readonly Expression[] {
+    if (code.kind === "for") return [code.iterable];
+    return code.kind === "call" && this.isOfLanguage(code.callee, READING) ? code.args : [];
+  }
+
+  private isOfLanguage(callee: Expression, names: ReadonlySet<string>): boolean {
+    return callee.kind === "name" && names.has(callee.name) && !this.module.definition(callee.name);
+  }
+
+  /** Whether a call only reads its argument with this index. */
   private isRead(callee: Expression, index: number): boolean {
     if (callee.kind !== "name") return false;
-    return this.functions.has(callee.name) ? this.borrows(callee.name, index) : !this.module.definition(callee.name);
+    return this.functions.has(callee.name) ? this.borrows(callee.name, index) : this.isOfLanguage(callee, READING);
   }
 
   /** The parts of `code` that may be the list itself. */
@@ -126,8 +157,29 @@ export class ListOwnership {
   }
 }
 
-/** Whether the statement gives an element of the list `name` another value. */
+/** Whether the statement gives an element of the list `name` another value, or takes it away. */
 function storesIn(code: object, name: string): boolean {
-  const { target } = code as { readonly target?: Expression };
-  return target?.kind === "index" && isName(target.object, name);
+  const { target, also, targets } = code as {
+    readonly target?: Expression;
+    readonly also?: readonly Expression[];
+    readonly targets?: readonly Expression[];
+  };
+  const isStored = (place: Expression | undefined): boolean =>
+    place?.kind === "index"
+      ? isName(place.object, name)
+      : place?.kind === "tuple" || place?.kind === "list"
+        ? place.elements.some(isStored)
+        : place?.kind === "starred" && isStored(place.value);
+  return [target, ...(also ?? []), ...(targets ?? [])].some(isStored);
 }
+
+/** Whether the code runs later, when what it reads may have changed. */
+function isDeferred(code: object): boolean {
+  const { kind, result } = code as { readonly kind?: string; readonly result?: string };
+  return kind === "lambda" || kind === "function" || (kind === "comprehension" && result === "generator");
+}
+
+const mentions = (code: unknown, name: string): boolean =>
+  typeof code === "object" &&
+  code !== null &&
+  (isName(code as Expression, name) || Object.values(code).some((part) => mentions(part, name)));

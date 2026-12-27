@@ -7,8 +7,8 @@
  * A dynamic value made of a reference stays known to the builder as such (`boxOperand`). So an instance that goes from
  * a field into an access, an argument or a result is never cast: the dynamic value beside it has no use and is dropped.
  */
-import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { isA } from "../core/node-questions.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeIsBoolean, type IrClassShape, type IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -335,9 +335,6 @@ export function presentReference(builder: IrFunctionBuilder, value: IrValueId): 
 /** Whether the type of the reference says that what it refers to, if anything, is of `shape`. */
 const isKnownAs = (known: ReturnType<typeof referenceOf>, shape: IrClassShape): boolean =>
   known !== undefined && isA(known.storage.target().shape, shape.classId);
-
-const isA = (shape: IrClassShape | undefined, classId: IrClassId): boolean =>
-  shape !== undefined && (shape.classId === classId || isA(shape.parent, classId));
 
 /**
  * Whether two values that are known as references are equal, or undefined where one is not. Null references say it
