@@ -1,5 +1,9 @@
 # #2980 async carrier-widen A/B measure harness
 
+> Historical experiment. The current compiler no longer reads
+> `JS2WASM_ASYNC_CARRIER_WIDEN`. Reproduce the comparison on the original
+> revision. Running both commands on current source changes the labels only.
+
 Durable copy of the carrier-widen decision-measure harness (rule-5 of
 `plan/issues/2980-async-carrier-widen-final-layers-decision-measure.md` — the
 prior `.tmp/` copy did not survive `.tmp/` being gitignored, so it is committed

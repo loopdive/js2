@@ -21,7 +21,7 @@ import { createDerivedIrUnitId } from "../src/shared/contracts/identity-values.j
 import {
   optimizePreparedIrProgram,
   resolveIrPreparationControlsFromEnv,
-  hygienePasses,
+  runHygienePasses,
 } from "../src/ir/prepared-program/program-middleend.js";
 import {
   optimizePreparedIrProgramIr,
@@ -86,7 +86,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
       const legacy = vi.spyOn(gvn, "gvnFromEnv");
       const fn = duplicateFunction();
       const before = structuredClone(fn);
-      const historical = hygienePasses()(fn);
+      const historical = runHygienePasses(fn);
       expect(legacy).toHaveBeenCalled();
       const calls = legacy.mock.calls.length;
       const resolved = cleanedUp(fn, resolveIrPreparationControlsFromEnv().gvnMode, core.createGvnCounters());

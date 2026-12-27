@@ -33,7 +33,7 @@ import { foldNumberFunction, foldOperator, isFoldable, truthOf, type Foldable } 
 import type { IrConst, IrFunction, IrInstr, IrInstrStringConcat, IrInstrStringConst, IrValueId } from "../nodes.js";
 import { dropInstruction, lastOf, renameOperands } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
-import { onPacked } from "../packed/on-packed.js";
+import { onPacked } from "../packed/reading.js";
 import { NONE, type PackedBlock, type PackedFunction } from "../packed/packed-function.js";
 
 /** What becomes of an `if` whose condition is constant. */
