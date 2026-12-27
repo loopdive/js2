@@ -15,6 +15,7 @@ class Run {
   readonly #self = new Cell(this.#growth);
   readonly #listed: Cell[] = [];
   #more?: Cell;
+  /** Whether another function called it at its place, or it called itself. */
   #isCalled = false;
   isRunning = false;
   /** It was called with values that it has not run with. */
@@ -40,7 +41,9 @@ class Run {
     this.#isCalled = true;
   }
 
+  /** The same values can give more in a later round. */
   isDue({ growth, clock }: Machine): boolean {
+    if (!this.#isCalled) return false;
     return this.hasNewInputs || this.#round !== growth.round || clock.now < this.#since;
   }
 
@@ -69,7 +72,7 @@ export class Runs {
     }
     this.#isNested = own.isRunning = true;
     const result = run(call);
-    if (own.hasNewInputs) this.#settle(own, call, run);
+    if (own.isDue(this.machine)) this.#settle(own, call, run);
     this.#isNested = own.isRunning = false;
     return join(result, own.result);
   }

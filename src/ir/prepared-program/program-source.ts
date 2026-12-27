@@ -1369,11 +1369,10 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const { sealedFacts, ...unitFacts } = programObjectFacts(sourceFiles, input, moduleExports);
+    const facts = programObjectFacts(sourceFiles, input, moduleExports);
     const readBaseUnit = entryOwner && runtimeSupportUnit(entryOwner, "runtime-support:property-read-base");
     const contractOptions = {
-      sealedFacts,
-      needs: unitFacts.needs,
+      ...facts,
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
@@ -1494,7 +1493,7 @@ function prepareInitializedSources(
     for (const global of [...(blockFunctionVars?.globals ?? []), ...homes.values()])
       globalById.set(global.binding.globalRef.binding.bindingId, global);
     const storage = { startup, globalById, sourceMapRequest };
-    const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
+    const sealed = facts.sealedFacts && prepareSealedProgram(facts.sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
     const closureCallableParameters = new Set(
@@ -1525,7 +1524,7 @@ function prepareInitializedSources(
       globalByDeclaration,
       postStartupUnits,
       sealed,
-      ...unitFacts,
+      ...facts,
       moduleInitStatements,
       instantiatingUnit: instantiatingUnit(startup, identity, moduleExports),
       moduleExports,
