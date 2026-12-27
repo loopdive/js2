@@ -355,7 +355,7 @@
     "new:issue-id:allocate": "node scripts/claim-issue.mjs --allocate"
   },
   "dependencies": {
-    "typescript": "^5.7"
+    "typescript": "5.9.3"
   },
   "optionalDependencies": {
     "@wasm-opt/darwin-arm64": "2.0.1",

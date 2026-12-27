@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ScriptSnapshot, createDocumentRegistry, createLanguageService } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 import type { AnalyzeOptions, MultiTypedAST, TypedAST } from "./index.js";
 import { programTypeChecker } from "./program-type-checker.js";
@@ -21,7 +22,7 @@ import {
 // compiler instance sees the same large immutable lib composite. User-document
 // versions include a per-service namespace below, so two independent compilers
 // using the same virtual filename can never alias different source text.
-const SHARED_DOCUMENT_REGISTRY = ts.createDocumentRegistry(true, "/");
+const SHARED_DOCUMENT_REGISTRY = createDocumentRegistry(true, "/");
 const SHARED_LIB_SNAPSHOTS = new Map<string, ts.IScriptSnapshot>();
 let nextServiceId = 0;
 
@@ -172,7 +173,7 @@ export class IncrementalLanguageService {
       realpath: (name: string) => name,
     };
 
-    this.service = ts.createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
+    this.service = createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
   }
 
   /** Update the source snapshot for the next compilation. */
@@ -215,7 +216,7 @@ export class IncrementalLanguageService {
       // attached. Recreate the service on any configuration change; source-only
       // edits stay on the fast incremental path.
       this.service.dispose();
-      this.service = ts.createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
+      this.service = createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
     }
 
     const program = this.service.getProgram();
@@ -281,7 +282,7 @@ export class IncrementalLanguageService {
 
     const sourceFile = getLibSourceFile(libName, this.compilerOptions.target ?? ts.ScriptTarget.ES2022);
     if (!sourceFile) return undefined;
-    const snapshot = ts.ScriptSnapshot.fromString(sourceFile.text);
+    const snapshot = ScriptSnapshot.fromString(sourceFile.text);
     SHARED_LIB_SNAPSHOTS.set(libName, snapshot);
     return snapshot;
   }
@@ -353,7 +354,7 @@ export class IncrementalProjectLanguageService {
           resolvedModule: resolveMultiFileModule(literal, containingFile, this.documents, this.bareSpecifierLookup),
         })),
     };
-    this.service = ts.createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
+    this.service = createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
   }
 
   /** Replace the visible project graph while retaining every unchanged document. */
@@ -422,7 +423,7 @@ export class IncrementalProjectLanguageService {
       this.compilerOptionsKey = nextOptionsKey;
       this.projectVersion++;
       this.service.dispose();
-      this.service = ts.createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
+      this.service = createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
     }
 
     const program = this.service.getProgram();
@@ -485,7 +486,7 @@ export class IncrementalProjectLanguageService {
 
     const sourceFile = getLibSourceFile(libName, this.compilerOptions.target ?? ts.ScriptTarget.ES2022);
     if (!sourceFile) return undefined;
-    const snapshot = ts.ScriptSnapshot.fromString(sourceFile.text);
+    const snapshot = ScriptSnapshot.fromString(sourceFile.text);
     SHARED_LIB_SNAPSHOTS.set(libName, snapshot);
     return snapshot;
   }
