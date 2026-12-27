@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as path from "path";
-import { parseJsonConfigFileContent, readConfigFile, resolveModuleName, sys } from "./type-checker.js";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
 import { rewriteCjsRequire } from "./cjs-rewrite.js";
@@ -77,12 +76,6 @@ export class ModuleResolver {
   readonly foldSource: (source: string, filePath: string) => string;
   /** Every `process.env` read folded, for the graph that links `require` calls itself (`cjs-loader-graph.ts`). */
   readonly foldEnvironment: (source: string, others: OtherNames) => string;
-  /**
-   * (#6855) Resolve a bare specifier on an ESM `import` edge through the
-   * package's `exports` map, as Node's ESM loader does. Standalone only: the
-   * JS-host lane keeps TypeScript's Node10 `main` resolution unchanged.
-   */
-  private readonly esmPackageExports: boolean;
   private readonly conditions: ExportConditions;
   /** What packages name for a page, for a program that runs on one. */
   readonly browserFiles: BrowserFiles | undefined;
@@ -101,7 +94,6 @@ export class ModuleResolver {
     this.consumerDrivenBarrels = options?.resolve?.consumerDrivenBarrels === true;
     const define = options?.define;
     const target = requestedCompileTarget(options);
-    this.esmPackageExports = target === "standalone";
     const isForPage = options?.platform === "web";
     this.conditions = isForPage ? PAGE_CONDITIONS : NODE_CONDITIONS;
     this.browserFiles = isForPage ? new BrowserFiles((filePath) => this.packageScope(filePath)) : undefined;
@@ -114,22 +106,6 @@ export class ModuleResolver {
               (specifier) => this.resolve(specifier, filePath) !== null,
             )
         : (source) => source;
-
-    // Build compiler options for TS resolver
-    const moduleDirs = options?.resolve?.modules ?? ["node_modules"];
-    this.compilerOptions = {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Node10,
-      allowJs: options?.allowJs === true,
-      checkJs: options?.allowJs === true,
-      baseUrl: rootDir,
-      rootDir,
-      // Allow TS to find types in the specified module directories
-      typeRoots: moduleDirs.map((d) => (path.isAbsolute(d) ? d : path.resolve(rootDir, d))),
-      // Try to load tsconfig.json paths if available
-      ...this.loadTsconfigPaths(),
-    };
 
     this.host = {
       fileExists: (fileName) => {
@@ -172,31 +148,35 @@ export class ModuleResolver {
         }
       },
     };
+
+    // Build compiler options for TS resolver
+    const moduleDirs = options?.resolve?.modules ?? ["node_modules"];
+    this.compilerOptions = {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Node10,
+      allowJs: options?.allowJs === true,
+      checkJs: options?.allowJs === true,
+      baseUrl: rootDir,
+      rootDir,
+      // Allow TS to find types in the specified module directories
+      typeRoots: moduleDirs.map((d) => (path.isAbsolute(d) ? d : path.resolve(rootDir, d))),
+      // Try to load tsconfig.json paths if available
+      ...this.loadTsconfigPaths(),
+    };
   }
 
-  /**
-   * Try to load tsconfig.json paths configuration from the root directory.
-   */
+  /** The `paths` and `baseUrl` that the `tsconfig.json` of the root directory states or inherits. */
   private loadTsconfigPaths(): Partial<ts.CompilerOptions> {
     const tsconfigPath = path.join(this.rootDir, "tsconfig.json");
-    try {
-      if (!getFs()!.statSync(tsconfigPath).isFile()) return {};
-    } catch {
-      return {};
-    }
+    if (!this.host.fileExists(tsconfigPath)) return {};
+    const { config, error } = ts.readConfigFile(tsconfigPath, this.host.readFile);
+    if (error || !config) return {};
 
-    const configFile = readConfigFile(tsconfigPath, (p) => getFs()!.readFileSync(p, "utf-8"));
-    if (configFile.error || !configFile.config) return {};
-
-    const parsed = parseJsonConfigFileContent(configFile.config, sys, this.rootDir);
-    const result: Partial<ts.CompilerOptions> = {};
-    if (parsed.options.paths) {
-      result.paths = parsed.options.paths;
-    }
-    if (parsed.options.baseUrl) {
-      result.baseUrl = parsed.options.baseUrl;
-    }
-    return result;
+    // The files of the project are of no interest, so nothing looks for them on the disk.
+    const host = { ...this.host, useCaseSensitiveFileNames: true, readDirectory: () => [] };
+    const { paths, baseUrl } = ts.parseJsonConfigFileContent(config, host, this.rootDir).options;
+    return { ...(paths && { paths }), ...(baseUrl && { baseUrl }) };
   }
 
   /**
@@ -224,7 +204,7 @@ export class ModuleResolver {
     const resolutionContainingFile = this.host.realpath?.(containingFile) ?? containingFile;
 
     // Build a cache key from the canonical importer identity.
-    const esmExports = edge === "esm-import" && this.esmPackageExports && pkgName !== null;
+    const esmExports = edge === "esm-import" && pkgName !== null;
     const cacheKey = `${resolutionContainingFile}::${specifier}${esmExports ? "::esm" : ""}`;
     if (this.resolveCache.has(cacheKey)) {
       return this.resolveCache.get(cacheKey)!;
@@ -263,7 +243,7 @@ export class ModuleResolver {
     }
 
     // Use TypeScript's module resolution
-    const result = resolveModuleName(specifier, resolutionContainingFile, this.compilerOptions, this.host);
+    const result = ts.resolveModuleName(specifier, resolutionContainingFile, this.compilerOptions, this.host);
 
     let resolved: string | null = null;
     if (result.resolvedModule) {

@@ -4,10 +4,12 @@
  * numbers. Each program runs compiled and in the JS engine.
  */
 import { describe, expect, it } from "vitest";
-import { shiftRangesLeft } from "../src/ir/analysis/integer-range.js";
+import { bitwiseRange } from "../src/ir/analysis/operator-ranges.js";
 import { sourceMayWriteGlobalObject } from "../src/shared/intrinsic-prototype-writes.js";
 import { ts } from "../src/ts-api.js";
 import { buildNumberProgram, expectedNumber, numberProgramSource } from "./helpers/number-programs.js";
+
+const INT32 = [-(2 ** 31), 2 ** 31 - 1] as const;
 
 describe("the range of a shift", () => {
   it.each([
@@ -31,14 +33,18 @@ describe("the range of a shift", () => {
       [31, 31],
       [-(2 ** 31), -(2 ** 31)],
     ],
-    [[1, 1], [31, 31], undefined],
-    [[0, 2 ** 31], [0, 0], undefined],
-    [[1, 1], [32, 32], undefined],
-    [[1, 1], [-1, -1], undefined],
-    [[1, 1], [1, 2], undefined],
+    [[1, 1], [31, 31], INT32],
+    [[0, 2 ** 31], [0, 0], INT32],
+    [
+      [1, 1],
+      [32, 32],
+      [1, 1],
+    ],
+    [[1, 1], [-1, -1], INT32],
+    [[1, 1], [1, 2], INT32],
   ] as const)("%j << %j", (left, right, expected) => {
     const [value, count] = [left, right].map(([min, max]) => ({ min, max }));
-    expect(shiftRangesLeft(value!, count!)).toEqual(expected && { min: expected[0], max: expected[1] });
+    expect(bitwiseRange("js.shl", value, count)).toEqual({ min: expected[0], max: expected[1] });
   });
 });
 
