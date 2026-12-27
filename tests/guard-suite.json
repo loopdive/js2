@@ -124,6 +124,11 @@
       "path": "tests/issue-9504-python-import.test.ts",
       "guards": "TypeScript calls into an imported Python file: values, exceptions, instances and start order on both backends, and the type errors of a wrong call with `checkTypes`",
       "broken_by": "#9870 made type errors optional, and this file, which no pull request touched, was red on main until #10026. About 45 s (2026-12-27, 4 cores)"
+    },
+    {
+      "path": "tests/issue-10108-browser-bundle.test.ts",
+      "guards": "the compiler bundles for browsers with the website's stand-ins for Node's modules",
+      "broken_by": "#8896 (PR 9719) imported `createHash` by name from node:crypto, and the website was not deployed until #10108. Under 2 s"
     }
   ]
 }

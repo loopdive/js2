@@ -92,8 +92,11 @@ export class Definitions {
           };
           // That of an instance runs for each `new`.
           clock.at(clock.now, store, isStatic ? clock.stores : undefined);
-        } else if (isFunction(member) && !isClassConstructor(member)) this.member(only(home), keys, member);
-        else if (isFunction(member)) this.#enclosed(member);
+        } else if (isFunction(member) && !isClassConstructor(member)) {
+          // An object that a parent returns inherits nothing from the class, and gets the private methods itself.
+          const isGiven = !isStatic && api.isPrivateIdentifier(member.name!);
+          this.member(isGiven ? join(only(home), instance.result) : only(home), keys, member);
+        } else if (isFunction(member)) this.#enclosed(member);
       });
     }
     return join(
@@ -124,7 +127,7 @@ export class Definitions {
   member(target: Known, keys: readonly Key[], member: FunctionNode): void {
     const fn = this.function(member);
     const accessor = api.isGetAccessor(member) ? "get" : api.isSetAccessor(member) ? "set" : undefined;
-    if (accessor) for (const object of objectsOf(target)) for (const key of keys) object.define(accessor, key, fn);
+    if (accessor) for (const key of keys) this.evaluation.flow.defineAccessor(target, key, accessor, fn);
     this.define(target, keys, accessor ? NONE : fn, accessor !== "set");
   }
 
