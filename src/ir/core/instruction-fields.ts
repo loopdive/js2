@@ -2,30 +2,33 @@
 //
 // (#8838) Which fields of each instruction kind hold SSA operands and which hold nested instruction buffers, once and
 // as data. The walks in `nodes.ts` and the IR text read it. The types below derive both sets from the declarations in
-// `nodes.ts`, so a kind, an operand or a buffer that is missing here is a compile error.
+// `nodes.ts`, so a missing kind and a wrong field are compile errors; in a
+// described operation, so is a missing field.
 
-import type { IrInstr, IrInstrBase, IrValueId } from "./nodes.js";
+import type { IrInstr, IrValueId } from "./nodes.js";
+import { ARRAY_OPERATIONS } from "./operations/arrays.js";
+import type {
+  BufferField,
+  BufferList,
+  BufferValue,
+  IrInstrKind,
+  IrInstrOf,
+  MemoryRule,
+  OperandField,
+  OperandRule,
+  OperandValue,
+  Operation,
+} from "./operations/operation.js";
+import { SEQUENCE_LOOPS } from "./operations/sequence-loops.js";
+import { STRING_OPERATIONS } from "./operations/strings.js";
 
-type IrInstrKind = IrInstr["kind"];
-type IrInstrOf<K extends IrInstrKind> = Extract<IrInstr, { readonly kind: K }>;
+export type { BufferValue, OperandValue } from "./operations/operation.js";
 
-/** A field whose value is an operand or a list of operands. */
-export type OperandValue = IrValueId | null | undefined | readonly IrValueId[];
-type OwnField<K extends IrInstrKind> = Exclude<keyof IrInstrOf<K>, keyof IrInstrBase | "kind">;
-type OperandField<K extends IrInstrKind> = {
-  [F in OwnField<K>]-?: IrInstrOf<K>[F] extends OperandValue ? F : never;
-}[OwnField<K>];
-
-/** What a field holds that carries instructions: one buffer, one per switch clause, or a try's catch clause. */
-type BufferList = readonly (readonly IrInstr[])[];
-export type BufferValue = readonly IrInstr[] | BufferList | { readonly body: readonly IrInstr[] };
-type BufferField<K extends IrInstrKind> = {
-  [F in OwnField<K>]-?: NonNullable<IrInstrOf<K>[F]> extends BufferValue
-    ? F extends OperandField<K>
-      ? never
-      : F
-    : never;
-}[OwnField<K>];
+/** (#10053) The operations with a whole row. Of the others, only the operands and the buffers are listed below. */
+const DESCRIBED = { ...STRING_OPERATIONS, ...ARRAY_OPERATIONS, ...SEQUENCE_LOOPS };
+export type DescribedKind = keyof typeof DESCRIBED;
+export const DESCRIBED_KINDS = Object.keys(DESCRIBED) as readonly DescribedKind[];
+export type DescribedInstr = IrInstrOf<DescribedKind>;
 
 interface InstrFields<K extends IrInstrKind> {
   /** In evaluation order. */
@@ -71,13 +74,7 @@ const IR_INSTR_FIELDS = {
   "dyn.eq": binary,
   "dyn.member_get": { operands: ["recv", "key"] },
   "dyn.member_set": { operands: ["recv", "key", "value"] },
-  "string.const": none,
-  "string.concat": binary,
-  "string.repeat": { operands: ["value", "count"] },
-  "string.eq": binary,
-  "string.len": value,
-  "string.char_at": { operands: ["value", "index"] },
-  "string.char_code_at": { operands: ["value", "index"] },
+  ...STRING_OPERATIONS,
   "fnctor.new": { operands: ["captureArgs", "args", "constructorIdentity"] },
   "fnctor.get": value,
   "object.new": { operands: ["values"] },
@@ -100,22 +97,8 @@ const IR_INSTR_FIELDS = {
   "class.static_call": { operands: ["args"] },
   "slot.read": none,
   "slot.write": value,
-  "vec.len": { operands: ["vec"] },
-  "vec.get": { operands: ["vec", "index"] },
-  "vec.set": { operands: ["vec", "index", "newValue"] },
-  "vec.set_length": { operands: ["vec", "length"] },
-  "vec.new_fixed": { operands: ["elements"] },
-  "buffer.value": { operands: [] },
-  "buffer.get": { operands: ["index"] },
-  "buffer.set": { operands: ["index", "newValue"] },
-  "buffer.fill": { operands: ["index", "value", "count"] },
-  "buffer.copy": { operands: ["index", "sourceIndex", "count"] },
-  "buffer.matches": { operands: ["index", "value"] },
-  "memory.load": { operands: ["address"] },
-  "memory.store": { operands: ["address", "newValue"] },
-  "memory.bulk": { operands: ["address", "source", "length"] },
-  "memory.grow": { operands: ["pages"] },
-  "forof.vec": { operands: ["vec"], buffers: ["body"] },
+  ...ARRAY_OPERATIONS,
+  "forof.vec": SEQUENCE_LOOPS["forof.vec"],
   "coerce.to_externref": value,
   "coerce.from_externref": value,
   "iter.new": { operands: ["iterable"] },
@@ -130,7 +113,7 @@ const IR_INSTR_FIELDS = {
   "gen.setReturn": value,
   "gen.start": { operands: ["operand"] },
   "gen.yield": { operands: ["operand"] },
-  "forof.string": { operands: ["str"], buffers: ["body"] },
+  "forof.string": SEQUENCE_LOOPS["forof.string"],
   throw: value,
   try: { buffers: ["body", "catchClause", "finallyBody"] },
   "early.return": value,
@@ -149,7 +132,7 @@ const IR_INSTR_FIELDS = {
   await: { operands: ["operand"] },
   "async.return": value,
   "async.throw": { operands: ["reason"] },
-} as const satisfies { readonly [K in IrInstrKind]: InstrFields<K> };
+} as const satisfies { readonly [K in IrInstrKind]: K extends DescribedKind ? Operation<K> : InstrFields<K> };
 
 type BufferListField = {
   [K in IrInstrKind]: { [F in BufferField<K>]: IrInstrOf<K>[F] extends BufferList ? F : never }[BufferField<K>];
@@ -163,12 +146,15 @@ interface FieldNames {
   readonly operands: readonly string[];
   readonly buffers: readonly string[];
 }
+/** A list, or the keys of a row. */
+type Fields = readonly string[] | object | undefined;
+const namesIn = (fields: Fields = []): readonly string[] => (Array.isArray(fields) ? fields : Object.keys(fields));
+
 /** The rows as a map: every walk over the IR looks a kind up here, and a keyed read of the large literal is slow. */
 const LAYOUTS: ReadonlyMap<string, FieldNames> = new Map(
-  Object.entries<Partial<FieldNames>>(IR_INSTR_FIELDS).map(([kind, { operands = [], buffers = [] }]) => [
-    kind,
-    { operands, buffers },
-  ]),
+  Object.entries<{ readonly operands?: Fields; readonly buffers?: Fields }>(IR_INSTR_FIELDS).map(
+    ([kind, { operands, buffers }]) => [kind, { operands: namesIn(operands), buffers: namesIn(buffers) }],
+  ),
 );
 function layoutOf(kind: IrInstrKind): FieldNames {
   const layout = LAYOUTS.get(kind);
@@ -182,6 +168,32 @@ export const INSTRUCTION_KINDS = [...LAYOUTS.keys()] as readonly IrInstrKind[];
 const KIND_NUMBERS: ReadonlyMap<string, number> = new Map(INSTRUCTION_KINDS.map((kind, number) => [kind, number]));
 /** (#9921) A small number for a column of kinds. */
 export const kindNumber = (kind: IrInstrKind): number => KIND_NUMBERS.get(kind)!;
+
+/** A row for readers that do not know the kind: its fields are lists of names. */
+export interface OperationRow extends Pick<Operation, "result" | "throws" | "creates" | "backends"> {
+  readonly operands: readonly (OperandRule & { readonly name: string })[];
+  readonly slots: readonly string[];
+  readonly reads?: MemoryRule;
+  readonly writes?: MemoryRule;
+}
+type RowSource = Omit<OperationRow, "operands" | "slots"> & {
+  readonly operands: Readonly<Record<string, OperandRule>>;
+  readonly slots?: object;
+};
+const ROWS: ReadonlyMap<string, OperationRow> = new Map(
+  Object.entries<RowSource>(DESCRIBED).map(([kind, row]) => [
+    kind,
+    {
+      ...row,
+      operands: Object.entries(row.operands).map(([name, rule]) => ({ name, ...rule })),
+      slots: namesIn(row.slots),
+    },
+  ]),
+);
+export const isDescribed = (instr: IrInstr): instr is DescribedInstr => ROWS.has(instr.kind);
+export const rowOf = (kind: DescribedKind): OperationRow => ROWS.get(kind)!;
+/** What the field `name` of `instr` holds. */
+export const fieldOf = <T>(instr: IrInstr, name: string): T => (instr as unknown as Record<string, T>)[name]!;
 
 export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands;
 export const bufferFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).buffers;
