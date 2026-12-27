@@ -7,7 +7,7 @@
 // come in Phase 2 together with AST→IR lowering for real control-flow.
 
 import type { OwnPropertyTest } from "./nodes.js";
-import { fieldOf, operandFields } from "./core/instruction-fields.js";
+import { operandFields, valuesOf } from "./core/instruction-fields.js";
 import {
   asBlockId,
   asLabelId,
@@ -775,9 +775,9 @@ export class IrFunctionBuilder {
    * (#2949) An operation whose operands all have to be dynamic: a concrete one has an operation of its own, or is boxed
    * first. The verifier asks the same, but here the stack still shows who emits it.
    */
-  #onDynamic<Instr extends ProducingInstr>(instr: Instr): Instr {
+  #onDynamic<Instr extends Extract<ProducingInstr, { readonly kind: `dyn.${string}` }>>(instr: Instr): Instr {
     for (const name of operandFields(instr.kind))
-      for (const value of [fieldOf<IrValueId | readonly IrValueId[]>(instr, name)].flat())
+      for (const value of valuesOf(instr, name))
         if (this.typeOf(value).kind !== "dynamic")
           throw new Error(
             `IrFunctionBuilder: ${instr.kind} ${name} operand ${value} is not dynamic (func ${this.id.name})`,

@@ -47,7 +47,7 @@ it("#10132 a loose comparison runs code of the program, a strict one does not", 
 });
 
 it("#10132 what a reference is made of is carried", () => {
-  for (const kind of ["box", "unbox", "coerce.to_externref"] as const)
+  for (const kind of ["box", "unbox", "coerce.to_externref", "coerce.from_externref"] as const)
     expect(operandUses(sample(kind, dynamic!))).toEqual([{ value: 0, fate: "carried" }]);
 });
 

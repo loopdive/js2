@@ -181,7 +181,13 @@ export const rowOf = (kind: DescribedKind): OperationRow => ROWS.get(kind)!;
 export const runsCode = (instr: DescribedInstr, { runsCode: when }: OperationRow): boolean =>
   when === true || (when !== undefined && fieldOf<boolean>(instr, when));
 /** What the field `name` of `instr` holds. */
-export const fieldOf = <T>(instr: object, name: string): T => (instr as Record<string, T>)[name]!;
+export const fieldOf = <T>(instr: { readonly kind: IrInstrKind }, name: string): T =>
+  (instr as unknown as Record<string, T>)[name]!;
+/** The values of the operand `name` of `instr`, which is one or a list. */
+export function valuesOf(instr: { readonly kind: IrInstrKind }, name: string): readonly IrValueId[] {
+  const operand = fieldOf<IrValueId | readonly IrValueId[]>(instr, name);
+  return typeof operand === "number" ? [operand] : operand;
+}
 
 export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands;
 export const bufferFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).buffers;

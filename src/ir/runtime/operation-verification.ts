@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10053) Checks an instruction against the row of its operation, and against the rules that no row can say. */
-import { fieldOf, rowOf, type DescribedInstr, type OperationRow } from "../core/instruction-fields.js";
+import { fieldOf, rowOf, valuesOf, type DescribedInstr, type OperationRow } from "../core/instruction-fields.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { TagDomain } from "../core/tag-domain.js";
 import type { IrType } from "../core/types.js";
@@ -35,6 +35,15 @@ export function slotProblems(instr: IrInstr, names: readonly string[], numSlots:
 }
 
 const NONE: readonly string[] = [];
+
+/** Any other kind without a rule of its own does not compile below. */
+type RowSaysAll =
+  | `string.${"const" | "concat" | "eq" | "len" | "char_at" | "char_code_at"}`
+  | `memory.${"bulk" | "grow"}`
+  | "forof.string"
+  | `dyn.${"truthy" | "undefined" | "typeof" | "to_string" | "json_stringify" | "object_tag" | "string_carrier"}`
+  | `dyn.${"construct" | "current_this" | "global_object" | "instanceof" | "own_property" | "to_number" | "eq"}`
+  | `dyn.${"member_get" | "member_set"}`;
 
 function ownProblems(instr: DescribedInstr, { typeOf, definitions, domain }: KnownValues): readonly string[] {
   switch (instr.kind) {
@@ -74,6 +83,7 @@ function ownProblems(instr: DescribedInstr, { typeOf, definitions, domain }: Kno
     case "forof.vec":
       return vectorProblems(instr, typeOf);
     default:
+      instr.kind satisfies RowSaysAll;
       return NONE;
   }
 }
@@ -90,7 +100,7 @@ export function checkDescribed(instr: DescribedInstr, known: KnownValues, report
   const { operands, result, slots } = rowOf(instr.kind);
   for (const { name, type: wanted } of operands) {
     if (!wanted) continue;
-    for (const value of [fieldOf<IrValueId | readonly IrValueId[]>(instr, name)].flat()) {
+    for (const value of valuesOf(instr, name)) {
       const type = known.typeOf.get(value);
       if (type && describeKind(type) !== wanted)
         report(`${instr.kind} ${name} must be ${wanted}, got ${describeKind(type)}`);

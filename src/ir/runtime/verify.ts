@@ -34,8 +34,7 @@ import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import { collectTerminatorUses, directUses, entryUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
 import { asVal, irTypeEquals } from "../core/types.js";
-import { isFrameViewed, isInstanceViewed } from "../core/frame-forms.js";
-import { irSupportRef, closureSignatureEquals } from "../core/types.js";
+import { irSupportRef } from "../core/types.js";
 // #4605 — the module-level declared-type tables and the rules that read them.
 // `verifyIrFunction` stays standalone: the tables arrive as an optional
 // parameter, and their absence is always a conservative skip.
@@ -647,8 +646,7 @@ function returnTypeAssignable(actual: IrType, declared: IrType, stringIsExternre
 
 /**
  * Per-instruction structural (type-system) rules: loop/if condValue i32
- * contracts, switch shape rules, and the tagged-union box/unbox/dyn.*
- * operand checks. Extracted from the `walkBuffer` scope walk (#2952
+ * contracts, switch shape rules and the fnctor rules. Extracted from the `walkBuffer` scope walk (#2952
  * slice 4) — these need only the instruction and its operand types
  * (including block arguments), none of the walk state
  * (label envs, buffer position), so the walk calls this once per
@@ -865,7 +863,7 @@ function verifyBlock(
   // accumulator so (a) their SSA single-def invariant is enforced against the
   // global `defs` set, (b) use-before-def inside a nested body sees params,
   // the enclosing block args, and outer values defined before the nesting
-  // instr, and (c) box/unbox/tag.test structural checks fire inside them too.
+  // instr, and (c) the structural checks fire inside them too.
   const localDefs = new Set<IrValueId>();
   const checkUse = (u: IrValueId): void => {
     const isParam = func.params.some((p) => p.value === u);
@@ -1174,8 +1172,8 @@ const bindingKey = irBindingKey;
  *   - DELETING an existing `checkInstr` case makes the instr fall through to
  *     the `default:` arm, which sees `"checked"` and pushes a verifier error
  *     (loud failure for rule removal), and
- *   - the 62 non-`"checked"` kinds stay an explicit, reasoned baseline rather
- *     than 62 empty `case` arms (opt-in stays for the legacy set).
+ *   - the non-`"checked"` kinds stay an explicit, reasoned baseline rather
+ *     than empty `case` arms (opt-in stays for the legacy set).
  *
  * `rule-worth-adding:` IS the roadmap denominator — those are the kinds with
  * NO type rule anywhere in this file today and a real, derivable one available
@@ -1194,7 +1192,7 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "slot.write": "checked",
   unary: "checked",
 
-  // --- checked-elsewhere (13) --------------------------------------------
+  // --- checked-elsewhere -------------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
   // index and the current block, which `checkInstr`
   // does not have. Re-implementing them here would duplicate, not add.

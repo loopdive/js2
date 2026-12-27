@@ -4,7 +4,7 @@
  * ask. An instruction kind without a row lets go of its operands (`opaque`), so a new kind cannot make either analysis
  * claim too much. The buffers of a control-flow instruction are the caller's to walk.
  */
-import { fieldOf, isDescribed, rowOf, runsCode, type DescribedInstr } from "../core/instruction-fields.js";
+import { isDescribed, rowOf, runsCode, valuesOf, type DescribedInstr } from "../core/instruction-fields.js";
 import { directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { OperandFate } from "../core/operations/operation.js";
 
@@ -27,9 +27,7 @@ function describedUses(instr: DescribedInstr): readonly OperandUse[] {
   const isAnyCode = runsCode(instr, row);
   for (const { name, fate: usual } of row.operands) {
     const fate = isAnyCode ? "opaque" : usual === "converted" ? converted(instr) : usual;
-    const field = fieldOf<IrValueId | readonly IrValueId[]>(instr, name);
-    if (typeof field === "number") uses.push({ value: field, fate });
-    else for (const value of field) uses.push({ value, fate });
+    for (const value of valuesOf(instr, name)) uses.push({ value, fate });
   }
   return uses;
 }
