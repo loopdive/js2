@@ -7,6 +7,7 @@
 // A library with Temporal and Intl has four million instructions, but only 81,000 different ones without a body of their
 // own. Each of those is stored once and is one object in all bodies, which takes a sixth of the memory.
 
+import { KeptLibrary } from "../backend/linear/kept-library.js";
 import type { WasmModule } from "../ir/types.js";
 import { replaceChildren, walkChildren } from "../wasm/model/instruction-walk.js";
 import type { ValType } from "../wasm/model/instructions.js";
@@ -90,6 +91,8 @@ export function restoreBodies(text: string, move?: MoveNeutralIndex): RestoredBo
 
 export class LibraryBodies {
   #restored: RestoredBodies | undefined;
+  /** What the linear backend made of them for the last program. */
+  readonly kept = new KeptLibrary();
 
   /** `text`: what a library keeps of them in its file. */
   constructor(readonly text: string) {}

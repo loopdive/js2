@@ -11,10 +11,21 @@ import type { FunctionTable } from "./function-table.js";
 import { HEADER_TYPE, load } from "./record-layout.js";
 import { hasTag, isNull, PRIMITIVES, unboxAddress } from "./value-code.js";
 
+/** Which types a tag decides alone. */
+export type TagAnswers = ReadonlyMap<number, boolean>;
+
 export class TypeTests {
   readonly #types: DeclaredTypes;
   readonly #functions: FunctionTable;
   readonly #tagDecides = new Map<number, boolean>();
+
+  /** What was asked about types and their tags so far. */
+  get answers(): TagAnswers {
+    return new Map(this.#tagDecides);
+  }
+  agrees(answers: TagAnswers): boolean {
+    return [...answers].every(([type, decided]) => this.#decidedByTag(type) === decided);
+  }
 
   constructor(types: DeclaredTypes, functions: FunctionTable) {
     this.#types = types;

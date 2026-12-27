@@ -38,6 +38,7 @@ import {
   type CompiledLibrary,
   emitOnLibrary,
   libraryEnd,
+  libraryPart,
   putOnLibrary,
   withoutLibraryStart,
 } from "./program-library.js";
@@ -103,7 +104,7 @@ function lowerOnBodies(
   const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
   const whole = finalizeWithoutPasses(withCopyingConcat(onBodies(program, library)));
   const neutral = buildLimits(prefer).optimizes ? shareLocals(whole) : whole;
-  const module = withTextMemory(lowerToLinearMemory(neutral, { nestedCalls }));
+  const module = withTextMemory(lowerToLinearMemory(neutral, { nestedCalls, library: libraryPart(library) }));
   return { module: hostServices ? withLibraryHosts(gcProgram(module), askedSlots(library)) : module, started: false };
 }
 
