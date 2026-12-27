@@ -368,13 +368,6 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     prefer = value;
-  } else if (arg === "--library-link" || arg.startsWith("--library-link=")) {
-    const value = arg === "--library-link" ? args[++i] : arg.slice("--library-link=".length);
-    if (!isLibraryLink(value)) {
-      console.error(`Unknown library link: ${value} (expected ${LIBRARY_LINKS.join(", ")})`);
-      process.exit(1);
-    }
-    libraryLink = value;
   } else if (arg === "--skip-semantic-diagnostics") {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
@@ -432,6 +425,13 @@ for (let i = 0; i < args.length; i++) {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
     hideTime = true;
+  } else if (arg === "--library-link" || arg.startsWith("--library-link=")) {
+    const value = arg === "--library-link" ? args[++i] : arg.slice("--library-link=".length);
+    if (!isLibraryLink(value)) {
+      console.error(`Unknown library link: ${value} (expected ${LIBRARY_LINKS.join(", ")})`);
+      process.exit(1);
+    }
+    libraryLink = value;
   } else if (arg === "--beside-linear") {
     besideLinear = true;
   } else if (arg === "--threads") {
