@@ -12,7 +12,7 @@ const pagesOf = (memory: number): string => `getelementptr inbounds (i8, ptr @me
 
 function pointer(cell: Cell): string {
   if (cell === "thrown tag") return "@thrown";
-  if ("global" in cell) return `@g${cell.global}`;
+  if ("global" in cell) return cell.global;
   if ("handed" in cell) throw new Error("a native program hands every argument to the function itself");
   return `getelementptr inbounds (i8, ptr @thrown, i64 ${8 + 8 * cell.payload})`;
 }
@@ -38,7 +38,6 @@ export function checkedCallee(lines: Lines, reference: string, signature: number
 
 export function nativeMachine(module: NativeModule, signatureId: (type: number) => number): Machine {
   return {
-    attributes: "nounwind",
     refused: new Map(),
     numbers: new Map(),
     vectors: new Map(),

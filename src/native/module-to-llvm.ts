@@ -13,12 +13,14 @@ import {
 } from "./decode-module.js";
 import { functionReference, functionToLlvm, type ModuleNames } from "./function-to-llvm.js";
 import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
+import { defineFunction, defineVariable, type LlvmFunction, type LlvmVariable } from "./llvm-definitions.js";
 import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
 import { CodeReader } from "./code-reader.js";
 import { walk } from "./immediates.js";
 import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { parameters, resultType } from "./signature-text.js";
+import { StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { throwingFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
 import { WASI_FUNCTIONS } from "./wasi-c.js";
@@ -33,40 +35,71 @@ export interface NativeEntries {
   readonly thrown?: string;
 }
 
-export function moduleToLlvm(bytes: Uint8Array, entries: NativeEntries = { names: ["_start"] }): string {
+export const moduleToLlvm = (bytes: Uint8Array, entries: NativeEntries = { names: ["_start"] }): string =>
+  wholeModule(translateModule(bytes, entries));
+
+export const wholeModule = ({ functions, variables, start, frame }: TranslatedModule): string =>
+  frame([
+    ...variables.map((variable) => defineVariable(variable, "internal")),
+    ...functions.map((fn) => defineFunction(fn, "internal")),
+    ...start,
+  ]);
+
+export interface TranslatedModule {
+  readonly functions: readonly LlvmFunction[];
+  readonly variables: readonly LlvmVariable[];
+  /** What C calls and reads. It names functions and variables of the module. */
+  readonly start: readonly string[];
+  /** A whole LLVM module of these definitions, with what every one of them can name. */
+  readonly frame: (definitions: readonly string[]) => string;
+}
+
+export function translateModule(bytes: Uint8Array, entries: NativeEntries): TranslatedModule {
   const module = decodeModule(bytes);
   const names = moduleNames(module, nativeMachine);
-  const functions = [
-    ...systemCalls(module, names),
-    ...module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn)),
-    initialize(module, names),
-    ...entries.names.map((name) => entryPoint(module, names, name, entries.thrown === undefined)),
-  ].join("\n");
+  const system = systemCalls(module, names);
   const slots = Math.max(1, ...module.tags.map((tag) => module.types[tag]!.params.length));
-  return `${[
-    "%function_ref = type { ptr, i32 }",
-    "%memory = type { ptr, i32, i32 }",
-    "; The exception on its way to its handler: tag 0 is none, otherwise the tag's number from 1.",
-    `%exception = type { i32, [${slots} x i64] }`,
-    "@thrown = internal global %exception zeroinitializer, align 8",
-    ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
-    ...memories(module),
-    ...module.globals.map(
-      ({ type, mutable, init }, i) =>
-        `@g${i} = internal ${mutable ? "global" : "constant"} ${LLVM_TYPES[type]} ${initial(names, type, init)}`,
-    ),
-    ...tables(module, names),
-    "declare void @js2_trap(i32) cold noreturn nounwind",
-    "declare i32 @js2_memory_grow(ptr, i32) nounwind",
-    "declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)",
-    "declare void @llvm.memmove.p0.p0.i32(ptr, ptr, i32, i1)",
-    "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
-    ...libraryFor(functions),
-    functions,
-    ...BRANCH_WEIGHTS,
-    "!1 = !{}",
-    ...aliasScopes(module),
-  ].join("\n")}\n`;
+  // Before the globals, which get their names here.
+  const functions = module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn));
+  return {
+    functions: [...system.functions, ...functions],
+    variables: [
+      { name: "@thrown", kind: "global", type: "%exception", value: "zeroinitializer", align: 8 },
+      ...memories(module),
+      ...module.globals.map(({ type, mutable, init }, i): LlvmVariable => {
+        const kind = mutable ? "global" : "constant";
+        return { name: names.globals.of(i), kind, type: LLVM_TYPES[type], value: initial(names, type, init) };
+      }),
+      ...tables(module, names),
+    ],
+    start: [
+      ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
+      `@js2_memory_count = constant i32 ${module.memories.length}`,
+      `@js2_memories = constant [${module.memories.length} x ptr] [${module.memories.map((_, i) => `ptr @memory${i}`).join(", ")}]`,
+      initialize(module, names),
+      ...entries.names.map((name) => entryPoint(module, names, name, entries.thrown === undefined)),
+    ],
+    frame: (definitions) => {
+      const text = definitions.join("\n");
+      return `${[
+        "%function_ref = type { ptr, i32 }",
+        "%memory = type { ptr, i32, i32 }",
+        "; The exception on its way to its handler: tag 0 is none, otherwise the tag's number from 1.",
+        `%exception = type { i32, [${slots} x i64] }`,
+        "declare void @js2_trap(i32) cold noreturn nounwind",
+        "declare i32 @js2_memory_grow(ptr, i32) nounwind",
+        "declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)",
+        "declare void @llvm.memmove.p0.p0.i32(ptr, ptr, i32, i1)",
+        "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
+        ...system.declarations,
+        ...libraryFor(text),
+        text,
+        ...BRANCH_WEIGHTS,
+        "!1 = !{}",
+        ...aliasScopes(module),
+      ].join("\n")}\n`;
+    },
+  };
 }
 
 /** `machine` builds the machine from the module and from the ids of its signatures. */
@@ -82,14 +115,13 @@ export function moduleNames(
   const throwing = throwingFunctions(module);
   const throwingSignatures = new Set([...throwing].map((index) => signatures[module.functionTypes[index]!]!));
   const changing = changingTailCalls(module, signatures);
+  const functionNames = stableFunctionNames(module);
   const names: ModuleNames = {
     module,
     machine: machine(module, (type) => signatures[type]!),
     convention: (type) => (changing.has(signatures[type]!) ? names.machine.tailConvention : "fastcc"),
-    functionName: (index) => {
-      const name = (module.names.get(index) ?? "").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 60);
-      return `@fn${index}${name && `_${name}`}`;
-    },
+    functionName: (index) => functionNames[index]!,
+    globals: new StableGlobalNames(functionNames),
     mayThrow: (index) => throwing.has(index),
     signatureId: (type) => signatures[type]!,
     signatureMayThrow: (type) => throwingSignatures.has(signatures[type]!),
@@ -138,23 +170,25 @@ function aliasScopes({ memories }: NativeModule): string[] {
   ];
 }
 
-function memories({ memories, data }: NativeModule): string[] {
+function memories({ memories, data }: NativeModule): LlvmVariable[] {
   return [
     ...memories.map(
-      ({ min, max }, i) =>
-        `@memory${i} = internal global %memory { ptr null, i32 ${min}, i32 ${Math.min(max ?? MOST_PAGES, MOST_PAGES)} }, align 8`,
+      ({ min, max }, i): LlvmVariable => ({
+        name: `@memory${i}`,
+        kind: "global",
+        type: "%memory",
+        value: `{ ptr null, i32 ${min}, i32 ${Math.min(max ?? MOST_PAGES, MOST_PAGES)} }`,
+        align: 8,
+      }),
     ),
-    `@js2_memory_count = constant i32 ${memories.length}`,
-    `@js2_memories = constant [${memories.length} x ptr] [${memories.map((_, i) => `ptr @memory${i}`).join(", ")}]`,
-    ...data.flatMap(({ bytes, offset }, i) => [
-      `@data${i} = internal constant [${bytes.length} x i8] c"${escaped(bytes)}"`,
+    ...data.flatMap(({ bytes, offset }, i): LlvmVariable[] => [
+      { name: `@data${i}`, kind: "constant", type: `[${bytes.length} x i8]`, value: `c"${escaped(bytes)}"` },
       // The start uses up a segment with an offset.
-      `@data${i}_size = internal global i32 ${offset ? 0 : bytes.length}`,
+      { name: `@data${i}_size`, kind: "global", type: "i32", value: String(offset ? 0 : bytes.length) },
     ]),
   ];
 }
-const HEX = Array.from({ length: 256 }, (_, i) => `\\${i.toString(16).toUpperCase().padStart(2, "0")}`);
-const escaped = (bytes: Uint8Array): string => Array.from(bytes, (byte) => HEX[byte]).join("");
+const escaped = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex").replace(/../g, "\\$&");
 
 /** An initial value as a constant. What another global gives is known, because it never changes. */
 function initial(names: ModuleNames, type: ValueType, init: Initializer): string {
@@ -173,8 +207,8 @@ function initial(names: ModuleNames, type: ValueType, init: Initializer): string
   }
 }
 
-function tables({ tables, elements }: NativeModule, names: ModuleNames): string[] {
-  return tables.map(({ min }, index) => {
+function tables({ tables, elements }: NativeModule, names: ModuleNames): LlvmVariable[] {
+  return tables.map(({ min }, index): LlvmVariable => {
     const entries = Array.from({ length: min }, () => "%function_ref zeroinitializer");
     for (const { mode, table, offset, items } of elements) {
       if (mode === "passive") throw new NativeUnsupportedError("a passive element segment");
@@ -186,15 +220,19 @@ function tables({ tables, elements }: NativeModule, names: ModuleNames): string[
         entries[first + i] = `%function_ref ${initial(names, "funcref", item)}`;
       });
     }
-    return `@table${index} = internal global [${min} x %function_ref] ${min ? `[\n  ${entries.join(",\n  ")}\n]` : "zeroinitializer"}, align 16`;
+    const value = min ? `[\n  ${entries.join(",\n  ")}\n]` : "zeroinitializer";
+    return { name: `@table${index}`, kind: "global", type: `[${min} x %function_ref]`, value, align: 16 };
   });
 }
 
 /** Imports of WASI as functions of the module, which hand on the memory that the module exports. */
-function systemCalls(module: NativeModule, names: ModuleNames): string[] {
+function systemCalls(
+  module: NativeModule,
+  names: ModuleNames,
+): { readonly declarations: Iterable<string>; readonly functions: readonly LlvmFunction[] } {
   const memory = module.exports.find(({ kind, name }) => kind === "memory" && name === "memory")?.index;
-  const declared = new Set<string>();
-  const functions = module.imports.map(({ module: from, name, type }, index) => {
+  const declarations = new Set<string>();
+  const functions = module.imports.map(({ module: from, name, type }, index): LlvmFunction => {
     const known = from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
     const signature = module.types[type]!;
     const answers = name === "proc_exit" ? "" : "i32";
@@ -203,16 +241,15 @@ function systemCalls(module: NativeModule, names: ModuleNames): string[] {
       throw new NativeUnsupportedError(`the import ${from}.${name} with other parameters or results than in WASI`);
     if (memory === undefined) throw new NativeUnsupportedError("system calls without an exported memory");
     const result = resultType(signature);
-    declared.add(`declare ${result} @js2_${name}(${["ptr", ...known].join(", ")}) nounwind`);
+    declarations.add(`declare ${result} @js2_${name}(${["ptr", ...known].join(", ")}) nounwind`);
     const passed = [`ptr @memory${memory}`, ...known.map((param, i) => `${param} %p${i}`)].join(", ");
     const call = `call ${result} @js2_${name}(${passed})`;
-    return [
-      `define internal ${names.convention(type)} ${result} ${names.functionName(index)}(${parameters(signature)}) nounwind {`,
-      ...(result === "void" ? [`  ${call}`, "  ret void"] : [`  %r = ${call}`, `  ret ${result} %r`]),
-      "}",
-    ].join("\n");
+    return {
+      head: `${names.convention(type)} ${result} ${names.functionName(index)}(${parameters(signature)})`,
+      body: result === "void" ? `  ${call}\n  ret void` : `  %r = ${call}\n  ret ${result} %r`,
+    };
   });
-  return [...declared, ...functions];
+  return { declarations, functions };
 }
 
 const TEST_THROWN = [
