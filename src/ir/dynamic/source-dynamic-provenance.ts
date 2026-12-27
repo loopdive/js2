@@ -45,7 +45,7 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { appliedOperator, isToNumericOperator, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
+import { isToNumericBinary, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
 import { stringMemberReadLowerable } from "../capability.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
@@ -405,9 +405,7 @@ function provenanceWith(
   // (#8378) A numeric operator answers a BigInt where its operands may be one; any other operator's answer is what the
   // checker types it.
   const operatorCarries = (node: ts.BinaryExpression): boolean =>
-    isToNumericOperator(appliedOperator(node.operatorToken.kind))
-      ? mayAnswerBigInt(node.left, node.right)
-      : typedDynamic(node);
+    isToNumericBinary(node) ? mayAnswerBigInt(node.left, node.right) : typedDynamic(node);
   const carries: Carries = (expression) => walk(expression, "may-carry");
   const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
     const writes = preparedOtherWrites(checker, name);
