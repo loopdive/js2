@@ -29,7 +29,7 @@ import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bind
 import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMapNodeProjection } from "../from-ast.js";
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "../identity.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
-import type { BuildPreference, LaneWidth } from "../../shared/contracts/build-preference.js";
+import type { BuildChoices } from "../../shared/contracts/build-preference.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import { declarationListKind } from "../../shared/var-declaration-lists.js";
 import type {
@@ -80,7 +80,7 @@ import { postStartupCallableUnits } from "./program-startup-proof.js";
 import { prepareSourceDirectCalls, receiverlessFunctions } from "./program-source-direct-calls.js";
 import { prepareSourceFunctionSignatures } from "./program-source-signatures.js";
 import { declarationValues, isFunctionDeclarationValue } from "../functions/function-declaration-values.js";
-import { templateHomes } from "../arrays/template-homes.js";
+import { siteHomes } from "../modules/site-homes.js";
 import { scriptBlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
 import { prepareNativeAsyncSourceFamilies } from "./program-native-async-source.js";
@@ -832,17 +832,13 @@ function createSourceMapProjector(
   });
 }
 
-export interface IrProgramSourceInput extends DynamicSourceInput {
+export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices {
   readonly sourceMap?: IrSourceMapCaptureRequest;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly entrySource: ts.SourceFile;
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
-  /** (#9027) `CompileOptions.prefer`. */
-  readonly prefer?: BuildPreference;
-  /** (#8495) `CompileOptions.laneWidth`. */
-  readonly laneWidth?: LaneWidth;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
@@ -1424,7 +1420,7 @@ function prepareInitializedSources(
       },
       identity,
     );
-    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions, templateSites } = dynamicContracts;
+    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions, homeSites } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
       code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.declaresGlobalProperty(node);
     const undefinedStores = prepareSourceGlobals(
@@ -1463,7 +1459,7 @@ function prepareInitializedSources(
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           prologue: prologues.sources.has(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
-          templateSites: templateSites.filter((site) => site.getSourceFile() === sourceFile),
+          homeSites: homeSites.filter((site) => site.getSourceFile() === sourceFile),
         }),
       );
     }
@@ -1509,8 +1505,8 @@ function prepareInitializedSources(
       dynamicContracts,
       globalByDeclaration,
     );
-    const templates = templateHomes(templateSites, startup, identity.sourceIdBySourceFile);
-    addGlobals(globalById, [...(blockFunctionVars?.globals ?? []), ...templates.values()]);
+    const homes = siteHomes(homeSites, startup, identity.sourceIdBySourceFile);
+    addGlobals(globalById, [...(blockFunctionVars?.globals ?? []), ...homes.values()]);
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
@@ -1552,7 +1548,7 @@ function prepareInitializedSources(
       closureCallableParameters,
       functionValues: values.filter(isFunctionDeclarationValue),
       blockFunctionVars,
-      templateHomes: templates,
+      siteHomes: homes,
       directCalls,
       receiverless: receiverlessFunctions(identity, directCalls, dynamicContracts),
       nativeFamily,

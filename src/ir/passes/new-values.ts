@@ -5,10 +5,13 @@ import {
   asValueId,
   type IrInstr,
   type IrInstrBinary,
+  type IrInstrBufferValue,
+  type IrInstrCall,
   type IrInstrConst,
   type IrInstrIf,
   type IrInstrIntrinsic,
   type IrInstrSelect,
+  type IrInstrSlotRead,
   type IrInstrUnary,
   type IrInstrVecLen,
   type IrValueId,
@@ -23,9 +26,12 @@ export const F64 = irVal({ kind: "f64" });
 export type Computation =
   | IrInstr
   | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
+  | Pick<IrInstrBufferValue, "kind" | "buffer">
+  | Pick<IrInstrCall, "kind" | "target" | "args">
   | Pick<IrInstrConst, "kind" | "value">
   | Pick<IrInstrIf, "kind" | "cond" | "then" | "thenValue" | "else" | "elseValue">
   | Pick<IrInstrSelect, "kind" | "condition" | "whenTrue" | "whenFalse">
+  | Pick<IrInstrSlotRead, "kind" | "slotIndex">
   | Pick<IrInstrUnary, "kind" | "op" | "rand">
   | Pick<IrInstrVecLen, "kind" | "vec" | "integer">;
 

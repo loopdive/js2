@@ -3,6 +3,7 @@
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { GuessedKind, ParameterGuesses } from "../analysis/parameter-guesses.js";
+import { preparedEntryReceiver } from "../analysis/prepared-field-regions.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
@@ -82,11 +83,12 @@ export function guessedBody({ body, guesses, guessed }: Version, registry?: Allo
   const [entry, ...others] = copiedBlocks(body, guessed.id, registry);
   const fresh = new NewValues(body.valueCount);
   const wrapped: IrInstr[] = [];
+  const first = entry!.instrs[0];
+  const site = first?.site;
   const params = body.params.map((param, position): IrParam => {
     const kind = guesses.get(position);
     if (!kind) return param;
     const value = fresh.next();
-    const { site } = entry!.instrs[0] ?? {};
     wrapped.push(
       kind === "number"
         ? intrinsicOf("js.number.box", value, param.value, { site })
@@ -94,13 +96,17 @@ export function guessedBody({ body, guesses, guessed }: Version, registry?: Allo
     );
     return { ...param, value, type: KINDS[kind].type };
   });
+  // Field regions and guarded exits need the installed receiver at entry.
+  // Its read takes no arguments, so no parameter needs wrapping before it.
+  const instrs = entry!.instrs.slice();
+  instrs.splice(preparedEntryReceiver(first) ? 1 : 0, 0, ...wrapped);
   return {
     ...body,
     unitId: guessed.id,
     name: `${body.name}$guessed`,
     params,
     exported: false,
-    blocks: [{ ...entry!, instrs: [...wrapped, ...entry!.instrs] }, ...others],
+    blocks: [{ ...entry!, instrs }, ...others],
     valueCount: fresh.valueCount,
   };
 }
