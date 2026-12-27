@@ -173,7 +173,7 @@ export function provenNumbers(
   const onlyStores = (name: ts.Identifier, isProven: Proof): boolean =>
     preparedOtherWrites(checker, name)?.every((store: IdentifierWrite) => {
       // The elements of a pattern are lowered as dynamic values.
-      if (isAssignedByPatternOrForOfHead(store.target)) return false;
+      if (isAssignedByPatternOrForOfHead(store.target) || ts.isBindingElement(store.target.parent)) return false;
       if (store.kind === "value") return isProven(store.expr);
       return store.kind === "numeric" && isNumberOrMissing(store.target);
     }) === true;
