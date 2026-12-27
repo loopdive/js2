@@ -7,6 +7,7 @@
 
 import type { IrInstr, IrValueId } from "./nodes.js";
 import { ARRAY_OPERATIONS } from "./operations/arrays.js";
+import { COERCIONS, DYNAMIC_OPERATIONS } from "./operations/dynamic-values.js";
 import type {
   BufferField,
   BufferList,
@@ -25,7 +26,13 @@ import { STRING_OPERATIONS } from "./operations/strings.js";
 export type { BufferValue, OperandValue } from "./operations/operation.js";
 
 /** (#10053) The operations with a whole row. Of the others, only the operands and the buffers are listed below. */
-const DESCRIBED = { ...STRING_OPERATIONS, ...ARRAY_OPERATIONS, ...SEQUENCE_LOOPS };
+const DESCRIBED = {
+  ...DYNAMIC_OPERATIONS,
+  ...STRING_OPERATIONS,
+  ...ARRAY_OPERATIONS,
+  ...SEQUENCE_LOOPS,
+  ...COERCIONS,
+};
 export type DescribedKind = keyof typeof DESCRIBED;
 export const DESCRIBED_KINDS = Object.keys(DESCRIBED) as readonly DescribedKind[];
 export type DescribedInstr = IrInstrOf<DescribedKind>;
@@ -38,7 +45,6 @@ interface InstrFields<K extends IrInstrKind> {
 }
 
 const value = { operands: ["value"] } as const;
-const binary = { operands: ["lhs", "rhs"] } as const;
 const none = {} as const;
 
 const IR_INSTR_FIELDS = {
@@ -47,33 +53,12 @@ const IR_INSTR_FIELDS = {
   intrinsic: { operands: ["args"] },
   "global.get": none,
   "global.set": value,
-  binary,
+  binary: { operands: ["lhs", "rhs"] },
   unary: { operands: ["rand"] },
   select: { operands: ["condition", "whenTrue", "whenFalse"] },
   if: { operands: ["cond", "thenValue", "elseValue"], buffers: ["then", "else"] },
   "raw.wasm": none,
-  box: value,
-  unbox: value,
-  "tag.test": value,
-  "dyn.truthy": value,
-  "dyn.undefined": none,
-  "dyn.typeof": value,
-  "dyn.to_string": value,
-  "dyn.json_stringify": value,
-  "dyn.object_tag": value,
-  "dyn.construct": { operands: ["callee", "args"] },
-  "dyn.string_carrier": value,
-  "dyn.arguments_length": none,
-  "dyn.current_this": none,
-  "dyn.global_object": none,
-  "dyn.instanceof_fn": value,
-  "dyn.instanceof": { operands: ["value", "target"] },
-  "dyn.publish_argc": none,
-  "dyn.own_property": { operands: ["receiver", "key"] },
-  "dyn.to_number": value,
-  "dyn.eq": binary,
-  "dyn.member_get": { operands: ["recv", "key"] },
-  "dyn.member_set": { operands: ["recv", "key", "value"] },
+  ...DYNAMIC_OPERATIONS,
   ...STRING_OPERATIONS,
   "fnctor.new": { operands: ["captureArgs", "args", "constructorIdentity"] },
   "fnctor.get": value,
@@ -99,8 +84,7 @@ const IR_INSTR_FIELDS = {
   "slot.write": value,
   ...ARRAY_OPERATIONS,
   "forof.vec": SEQUENCE_LOOPS["forof.vec"],
-  "coerce.to_externref": value,
-  "coerce.from_externref": value,
+  ...COERCIONS,
   "iter.new": { operands: ["iterable"] },
   "iter.next": { operands: ["iter"] },
   "iter.done": { operands: ["resultObj"] },
@@ -173,6 +157,7 @@ export const kindNumber = (kind: IrInstrKind): number => KIND_NUMBERS.get(kind)!
 export interface OperationRow extends Pick<Operation, "result" | "throws" | "creates" | "backends"> {
   readonly operands: readonly (OperandRule & { readonly name: string })[];
   readonly slots: readonly string[];
+  readonly runsCode?: true | string;
   readonly reads?: MemoryRule;
   readonly writes?: MemoryRule;
 }
@@ -192,8 +177,11 @@ const ROWS: ReadonlyMap<string, OperationRow> = new Map(
 );
 export const isDescribed = (instr: IrInstr): instr is DescribedInstr => ROWS.has(instr.kind);
 export const rowOf = (kind: DescribedKind): OperationRow => ROWS.get(kind)!;
+/** Whether `instr`, of the row `row`, may run code of the program. */
+export const runsCode = (instr: DescribedInstr, { runsCode: when }: OperationRow): boolean =>
+  when === true || (when !== undefined && fieldOf<boolean>(instr, when));
 /** What the field `name` of `instr` holds. */
-export const fieldOf = <T>(instr: IrInstr, name: string): T => (instr as unknown as Record<string, T>)[name]!;
+export const fieldOf = <T>(instr: object, name: string): T => (instr as Record<string, T>)[name]!;
 
 export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands;
 export const bufferFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).buffers;

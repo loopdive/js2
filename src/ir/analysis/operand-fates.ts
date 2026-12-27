@@ -4,10 +4,9 @@
  * ask. An instruction kind without a row lets go of its operands (`opaque`), so a new kind cannot make either analysis
  * claim too much. The buffers of a control-flow instruction are the caller's to walk.
  */
-import { fieldOf, isDescribed, rowOf, type DescribedInstr } from "../core/instruction-fields.js";
+import { fieldOf, isDescribed, rowOf, runsCode, type DescribedInstr } from "../core/instruction-fields.js";
 import { directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { OperandFate } from "../core/operations/operation.js";
-import type { IrType } from "../core/types.js";
 
 export interface OperandUse {
   readonly value: IrValueId;
@@ -16,14 +15,18 @@ export interface OperandUse {
 
 const NUMERIC_CARRIERS: ReadonlySet<string> = new Set(["i32", "i64", "f32", "f64"]);
 
-/** A result that is a number or a bit cannot carry a reference. */
-function carriesReference(type: IrType | null): boolean {
-  return type !== null && !(type.kind === "val" && NUMERIC_CARRIERS.has(type.val.kind));
+/** What becomes of an operand that the result is made of: a number or a bit cannot carry a reference. */
+function converted({ resultType }: IrInstr): OperandFate {
+  const isNumber = resultType === null || (resultType.kind === "val" && NUMERIC_CARRIERS.has(resultType.val.kind));
+  return isNumber ? "read" : "carried";
 }
 
 function describedUses(instr: DescribedInstr): readonly OperandUse[] {
   const uses: OperandUse[] = [];
-  for (const { name, fate } of rowOf(instr.kind).operands) {
+  const row = rowOf(instr.kind);
+  const isAnyCode = runsCode(instr, row);
+  for (const { name, fate: usual } of row.operands) {
+    const fate = isAnyCode ? "opaque" : usual === "converted" ? converted(instr) : usual;
     const field = fieldOf<IrValueId | readonly IrValueId[]>(instr, name);
     if (typeof field === "number") uses.push({ value: field, fate });
     else for (const value of field) uses.push({ value, fate });
@@ -42,9 +45,6 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
     case "class.instanceof":
     case "refcell.get":
     case "closure.cap":
-    case "tag.test":
-    case "dyn.truthy":
-    case "dyn.typeof":
     case "if.stmt":
     case "switch":
     case "while.loop":
@@ -53,18 +53,11 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
     case "binary":
       // Every other operator takes numbers and bits.
       return instr.op === "i32.eq" || instr.op === "i32.ne" ? all("identity") : [];
-    case "dyn.eq": // a loose comparison converts, which runs the program's code
-      return all(instr.loose ? "opaque" : "identity");
     case "intrinsic":
       if (instr.id === "js.value.strict_eq") return all("identity");
-      return all(carriesReference(instr.resultType) ? "carried" : "read");
+      return all(converted(instr));
     case "unary":
-    case "box":
-    case "unbox":
-    case "coerce.to_externref":
-    case "coerce.from_externref":
-    case "dyn.string_carrier":
-      return all(carriesReference(instr.resultType) ? "carried" : "read");
+      return all(converted(instr));
     case "select":
       return [
         { value: instr.condition, fate: "read" },
