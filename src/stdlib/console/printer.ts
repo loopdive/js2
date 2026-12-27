@@ -72,6 +72,12 @@ export type Kind = (inspected: Inspected) => boolean;
 /** The kinds of objects this program can hold: each module below adds its own. */
 export const KINDS: Kind[] = [];
 
+/** The text that an object gives of itself, undefined where it gives none. */
+export type OwnText = (printer: Printer, value: object, level: number) => string | undefined;
+
+/** Holds `custom-text.ts` in a program that can have such objects. */
+export const OWN_TEXTS: OwnText[] = [];
+
 /** `base` is all there is to write, unless the object has properties. */
 export function standsAlone(shape: Shape, base: string): true {
   shape.base = base;

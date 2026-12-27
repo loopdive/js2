@@ -6,14 +6,17 @@
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { auditSource } from "../scripts/npm-globals/audit-source.mts";
-import { leavesBuiltIns } from "../scripts/lib/library-proof.mts";
-import { GLOBAL_LIBRARIES } from "../src/compiler/global-libraries.js";
+import { leavesBuiltIns, LIBRARIES } from "../scripts/lib/library-proof.mts";
 import { fnv1a64 } from "../src/shared/contracts/text-digest.js";
 import { LEAVES_BUILT_INS } from "../src/stdlib/generated/library-facts.js";
 import { expected, runAll } from "./helpers/number-vector-programs.js";
 
 const SLOW = 180_000;
-const proven = GLOBAL_LIBRARIES.filter(({ text }) => LEAVES_BUILT_INS.has(fnv1a64(text)));
+const proven = LIBRARIES.filter(({ text }) => LEAVES_BUILT_INS.has(fnv1a64(text)));
+/** The proven libraries, and the console's only with all parts at once. */
+const longest = new Map(
+  proven.toSorted((a, b) => a.text.length - b.text.length).map((each) => [each.library.name, each]),
+);
 const library = { name: "test", globals: ["f"], members: [] };
 const isHarmless = (text: string) => leavesBuiltIns({ library, text: `${text}\nexport {};\n` });
 
@@ -32,7 +35,7 @@ function bodies(text: string): (readonly [at: number, name: string])[] {
 describe("#10137 what is stored about the libraries", () => {
   it("is current: else run node --import tsx scripts/build-library-facts.mts", () => {
     expect(proven.map(({ library }) => library.name)).toEqual(
-      GLOBAL_LIBRARIES.filter(leavesBuiltIns).map(({ library }) => library.name),
+      LIBRARIES.filter(leavesBuiltIns).map(({ library }) => library.name),
     );
     expect(proven.map(({ library }) => library.name)).toContain("timers");
     expect(LEAVES_BUILT_INS.size).toBe(proven.length);
@@ -44,7 +47,7 @@ describe("#10137 what is stored about the libraries", () => {
       "text-decoder": ["utf8Bytes"],
       "text-encoder": ["constructor", "write", "end", "malformed", "begin"],
     };
-    for (const { library, text } of proven) {
+    for (const { library, text } of longest.values()) {
       let changed = `${text}\n__program();`;
       const functions = bodies(text);
       for (const [at] of functions)

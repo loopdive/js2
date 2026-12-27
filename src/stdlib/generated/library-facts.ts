@@ -8,4 +8,37 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "e653cecb663ec899", // performance
   "38f19ae6441b94f4", // text-decoder
   "4a1843cf32eda212", // text-encoder
+  "30feba6fd8df131c", // console-tasks
+  "340f05766c8e3e35", // console
+  "e09f5656cffd44e0", // console
+  "65a72a9710d0a613", // console
+  "912dfed347131012", // console
+  "68d596604549d69e", // console
+  "31c1a19a0c7c9813", // console
+  "81cf91cf6e0acb90", // console
+  "27462076aaa70c71", // console
+  "07d6091843228633", // console
+  "e4f8ec1ec3479832", // console
+  "8ec786206f087555", // console
+  "e275368619fe0580", // console
+  "8b5adc25fee05c30", // console
+  "a3de1e82c6f4c391", // console
+  "c24a9162e05afac6", // console
+  "632cdeb59a26d4fb", // console
+  "54671841e2d1007d", // console
+  "c72d49b88e31ada8", // console
+  "7b0411d3a8ea0e6b", // console
+  "309aa4cb0579718a", // console
+  "eb9662ad72a74776", // console
+  "0708ff73d9f3222b", // console
+  "d80f21e098715418", // console
+  "12da4dfbdff6cc19", // console
+  "1fa7d2155a2e997b", // console
+  "f2f9314fcc151f9a", // console
+  "d50cd737a9170e0d", // console
+  "9ced0ac1f7521d38", // console
+  "fb62a4b4fad8cd08", // console
+  "3727ee78f1c398c9", // console
+  "158a56522182094e", // console
+  "6194dffb11dd41c3", // console
 ]);

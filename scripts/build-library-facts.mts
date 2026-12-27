@@ -4,11 +4,10 @@
 // `src/stdlib/generated/library-facts.ts`. `--check` only says whether the file is current. A fact is kept under the
 // digest of the text that it was proven of, so a text that has changed since has none.
 import { fileURLToPath } from "node:url";
-import { GLOBAL_LIBRARIES } from "../src/compiler/global-libraries.js";
 import type { SourceSupply } from "../src/compiler/realm-library-supply.js";
 import { fnv1a64 } from "../src/shared/contracts/text-digest.js";
 import { writeGenerated } from "./lib/generated-library.mjs";
-import { leavesBuiltIns } from "./lib/library-proof.mts";
+import { leavesBuiltIns, LIBRARIES } from "./lib/library-proof.mts";
 
 const nameAndDigest = ({ library, text }: SourceSupply): string => `  "${fnv1a64(text)}", // ${library.name}\n`;
 
@@ -17,7 +16,7 @@ const text = `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WIT
 
 /** Digests of the texts that only define what their library supplies (\`leavesBuiltIns\`). */
 export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
-${GLOBAL_LIBRARIES.filter(leavesBuiltIns).map(nameAndDigest).join("")}]);
+${LIBRARIES.filter(leavesBuiltIns).map(nameAndDigest).join("")}]);
 `;
 const path = fileURLToPath(new URL("../src/stdlib/generated/library-facts.ts", import.meta.url));
 await writeGenerated([{ path, text }], "--import tsx scripts/build-library-facts.mts");

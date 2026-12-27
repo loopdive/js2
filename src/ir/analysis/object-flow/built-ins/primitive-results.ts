@@ -73,8 +73,16 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       "Set.prototype": "clear",
     },
   ],
-  [only("symbol"), { Symbol: "for", "": "Symbol" }],
-  [only("bigint"), { BigInt: "asIntN asUintN", "DataView.prototype": "getBigInt64 getBigUint64", "": "BigInt" }],
+  [only("symbol"), { Symbol: "for", "Symbol.prototype": "valueOf", "": "Symbol" }],
+  [
+    only("bigint"),
+    {
+      BigInt: "asIntN asUintN",
+      "BigInt.prototype": "valueOf",
+      "DataView.prototype": "getBigInt64 getBigUint64",
+      "": "BigInt",
+    },
+  ],
   [only("number", "undefined"), { "String.prototype": "codePointAt" }],
   [only("string", "undefined"), { "String.prototype": "at" }],
 ];

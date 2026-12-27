@@ -1,12 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10137) The proof behind `src/stdlib/generated/library-facts.ts`, by the audit of #9067. */
-import { LIBRARY_GLOBALS } from "../../src/compiler/global-libraries.js";
+import { CONSOLE_PARTS, consoleWith } from "../../src/compiler/console-library.js";
+import { GLOBAL_LIBRARIES, LIBRARY_GLOBALS } from "../../src/compiler/global-libraries.js";
 import { GLOBAL_OBJECT_NAMES } from "../../src/shared/intrinsic-prototype-writes.js";
 import type { SourceSupply } from "../../src/compiler/realm-library-supply.js";
 import type { Finding } from "../../src/ir/analysis/object-flow/audit.js";
+import type { Shared } from "../../src/ir/analysis/object-flow/provenance.js";
 import { engineProperty } from "../../src/ir/analysis/object-flow/engine-properties.js";
 import { ts } from "../../src/ts-api.js";
 import { auditWhile } from "../npm-globals/audit-source.mts";
+
+/** Every choice of some of `parts`, in their order. */
+const choicesOf = (parts: readonly string[]): string[][] =>
+  parts.reduce<string[][]>((choices, part) => choices.flatMap((choice) => [choice, [...choice, part]]), [[]]);
+
+/** What a program can get as a library in text form: the console's has the parts that the program needs. */
+export const LIBRARIES: readonly SourceSupply[] = [
+  ...GLOBAL_LIBRARIES,
+  ...choicesOf(CONSOLE_PARTS.map(([text]) => text)).map(consoleWith),
+];
 
 /**
  * A global of the language, of a library, or of the compiler. Any other is a function of a text that this one is joined
@@ -48,13 +60,17 @@ export function leavesBuiltIns({ library, text }: Pick<SourceSupply, "library" |
     ...members.map((name) => (holder ? `${holder}.${name}` : name)),
   ];
   const program = places.map((place) => `\n__program(${place}); ${place} = __program();`).join("");
+  /** What stands at a place of the library before it starts is a function that the program names as well. */
+  const areSupplied = ({ builtIns, from }: Shared): boolean =>
+    from.length === 0 && builtIns.every((path) => places.includes(path));
   const isHarmless = (finding: Finding): boolean => {
     if (finding.kind === "use") return isGlobal(finding.name);
+    if (finding.kind === "pass") return areSupplied(finding.of);
     if (finding.kind !== "change" || !supplied.includes(finding.key ?? "")) return false;
     const { builtIns, from } = finding.of;
     return builtIns.every((path) => path === "globalThis" || path === holder) && from.every((each) => each === "host");
   };
   const areHarmless = (findings: readonly Finding[]): boolean => findings.every(isHarmless);
   const audited = auditWhile(areHarmless, text + program);
-  return audited !== undefined && audited.gaveAway === undefined && areHarmless(audited.findings);
+  return audited !== undefined && (!audited.gaveAway || areSupplied(audited.gaveAway)) && areHarmless(audited.findings);
 }

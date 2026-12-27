@@ -20,9 +20,6 @@ export const BUILT_IN_CLASSES = [
 
 export type Reader = (this: unknown) => unknown;
 
-export const getter = (prototype: object, key: PropertyKey): Reader =>
-  getOwnPropertyDescriptor(prototype, key)!.get as Reader;
-
 /** What `read` answers for `value`; undefined where it throws, as every reader of an internal slot does without it. */
 export function slotOf(read: Reader, value: object): unknown {
   try {

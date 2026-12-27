@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#7172) Map and Set. */
-import { type Reader, getter, slotOf } from "./built-ins.js";
+import { type Reader, getOwnPropertyDescriptor, slotOf } from "./built-ins.js";
 import { classPrefix } from "./class-prefix.js";
 import { inspectValue } from "./inspect.js";
 import { MAX_ENTRIES } from "./layout.js";
@@ -39,8 +39,8 @@ function isCollection(
   return true;
 }
 
-const mapSize = getter(Map.prototype, "size");
-const setSize = getter(Set.prototype, "size");
+const mapSize = getOwnPropertyDescriptor(Map.prototype, "size")!.get as Reader;
+const setSize = getOwnPropertyDescriptor(Set.prototype, "size")!.get as Reader;
 const eachOfMap = Map.prototype.forEach as ForEach;
 const eachOfSet = Set.prototype.forEach as ForEach;
 KINDS.push(

@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#7172) TypedArrays, ArrayBuffer and DataView. */
-import { getPrototypeOf, getter, isInstance } from "./built-ins.js";
+import { type Reader, getOwnPropertyDescriptor, getPrototypeOf, isInstance } from "./built-ins.js";
 import { classPrefix } from "./class-prefix.js";
 import { describeList, inspectValue } from "./inspect.js";
 import { primitiveText } from "./primitive.js";
 import { type Inspected, KINDS, firstEntries, nested } from "./printer.js";
 import { byteText } from "./text.js";
 
-const typedArrayTag = getter(getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag);
+const typedArrayTag = getOwnPropertyDescriptor(getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)!.get as Reader;
 
 /** The accessor `key` of a buffer or view, which node writes in brackets. */
 function accessorText(
@@ -20,8 +20,9 @@ function accessorText(
 }
 
 function bytesText(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  const digits = firstEntries(bytes.length, (index) => byteText(bytes[index]!), "byte");
+  // A `Uint8Array` would iterate an object that only inherits from a buffer.
+  const bytes = new DataView(buffer);
+  const digits = firstEntries(bytes.byteLength, (index) => byteText(bytes.getUint8(index)), "byte");
   return `[Uint8Contents]: <${digits.join(" ")}>`;
 }
 
