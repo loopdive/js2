@@ -8,7 +8,7 @@ import { meet } from "./known.js";
 import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
 import { derived } from "./derived.js";
-import { refuse } from "./diagnostics.js";
+import { PythonCompileError, refuse } from "./diagnostics.js";
 import { constantOf, decided } from "./generic.js";
 import { guarded } from "./handlers.js";
 import { isOwnCode } from "./library.js";
@@ -391,7 +391,10 @@ export function lowerStatements(body: PythonBody, statements: readonly Statement
   else for (const statement of statements) if (body.bound) lower(statement);
 }
 
-/** While only types are looked for, go on behind a `statement` that gives no variable its type and needs a missing one. */
+/**
+ * Go on behind a `statement` that needs a type which is not known yet: while only types are looked for, if it gives no
+ * variable its type, and wherever the type inside of an empty literal is missing, which the rest of the code can tell.
+ */
 function unlessUnfinished(body: PythonBody, statement: Statement, lower: () => void): void {
   const { bound } = body;
   try {
@@ -401,8 +404,24 @@ function unlessUnfinished(body: PythonBody, statement: Statement, lower: () => v
       statement.kind === "expression" ||
       statement.kind === "augmented" ||
       (statement.kind === "assign" && statement.target.kind === "name" && bound?.has(statement.target.name));
-    if (thrown !== UNFINISHED || !body.inferred || !isKnown) throw thrown;
+    const missesTypes = thrown instanceof PythonCompileError && body.objects?.knowledge.missesTypes;
+    if (!missesTypes && (thrown !== UNFINISHED || !body.inferred || !isKnown)) throw thrown;
     body.bound = bound;
+    if (missesTypes) for (const block of blocksOf(statement)) lowerStatements(body, block, true);
+  }
+}
+
+function blocksOf(statement: Statement): readonly (readonly Statement[])[] {
+  switch (statement.kind) {
+    case "if":
+      return [statement.then, statement.otherwise];
+    case "while":
+    case "for":
+      return [statement.body];
+    case "try":
+      return [statement.body, ...statement.handlers.map(({ body }) => body), statement.otherwise, statement.last];
+    default:
+      return [];
   }
 }
 

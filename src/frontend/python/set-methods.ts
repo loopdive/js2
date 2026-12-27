@@ -8,6 +8,7 @@ import { refuse } from "./diagnostics.js";
 import { lowerOnce } from "./iteration.js";
 import { elementOf } from "./iterators.js";
 import { alike, isEmpty, isEmptySet, MAX_ELEMENTS } from "./literals.js";
+import { typesInside } from "./open-types.js";
 import { newList } from "./lists.js";
 import { iterableOf } from "./loops.js";
 import { askSet, elementFor, isSet, isSetName, newSet, runSet, type SetName, type SetValue } from "./sets.js";
@@ -59,8 +60,10 @@ export function setCall(body: PythonBody, at: ExpressionOf<"call">, expected?: V
   if (more || at.keywords.length) refuse(`${name}() takes at most one argument`, at);
   const wanted = expected && isSet(expected) ? expected.element : undefined;
   if (isEmptySet(at)) {
-    const element = wanted ?? refuse(`an empty set needs a type: name: ${name}[int] = ${name}()`, at);
-    return newSet(body, body.module.setOf(name, element, at));
+    const [element] =
+      (wanted ? [wanted] : typesInside(body, at, 1)) ??
+      refuse(`an empty set needs a type: name: ${name}[int] = ${name}()`, at);
+    return newSet(body, body.module.setOf(name, element!, at));
   }
   if (isGenerator(values!)) {
     const type = wanted && body.module.setOf("set", wanted, at);

@@ -2,14 +2,15 @@
 /** Lists and dictionaries as the program writes them out, whose values can be of several types. */
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
-import { isDict, newDict, setItem } from "./dictionaries.js";
+import { type DictType, isDict, newDict, setItem } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { newList } from "./lists.js";
+import { typesInside } from "./open-types.js";
 import { isOptional } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
-import { INTEGER, isList, listOf, OBJECT, type ValueType } from "./types.js";
+import { INTEGER, isList, type ListType, listOf, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny, isUnion } from "./unions.js";
 
 /** What engines let one instruction take off the stack. */
@@ -173,12 +174,22 @@ export function alike(
   return all.settle();
 }
 
+function listInside(body: PythonBody, at: Node): ListType {
+  const [element] = typesInside(body, at, 1) ?? refuse("an empty list needs a type: name: list[int] = []", at);
+  return listOf(element!);
+}
+
+function dictInside(body: PythonBody, at: Node): DictType {
+  const [key, value] =
+    typesInside(body, at, 2) ?? refuse("an empty dictionary needs a type: name: dict[str, int] = {}", at);
+  return body.module.dictOf(key!, value!, at);
+}
+
 export function lowerList(body: PythonBody, at: ExpressionOf<"list">, expected?: ValueType): PythonValue {
   const { elements } = at;
   if (elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
   const wanted = expected && isList(expected) ? expected : undefined;
-  if (!elements.length)
-    return newList(body, wanted ?? refuse("an empty list needs a type: name: list[int] = []", at), []);
+  if (!elements.length) return newList(body, wanted ?? listInside(body, at), []);
   const { type, values } = alike(body, elements, wanted?.element);
   return newList(body, listOf(type), values);
 }
@@ -186,8 +197,7 @@ export function lowerList(body: PythonBody, at: ExpressionOf<"list">, expected?:
 export function lowerDict(body: PythonBody, at: ExpressionOf<"dict">, expected?: ValueType): PythonValue {
   const { entries } = at;
   const wanted = expected && isDict(expected) ? expected : undefined;
-  if (!entries.length)
-    return newDict(body, wanted ?? refuse("an empty dictionary needs a type: name: dict[str, int] = {}", at));
+  if (!entries.length) return newDict(body, wanted ?? dictInside(body, at));
   const names = entries.map(({ key, value }) => key ?? refuse("'**' in a dictionary is not supported", value));
   const contents = entries.map(({ value }) => value);
   const [keys, values] = [new Alike(body, names, wanted?.keyType), new Alike(body, contents, wanted?.value)];

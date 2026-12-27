@@ -3,8 +3,9 @@
 import { refuse } from "./diagnostics.js";
 import { isInstance } from "./classes.js";
 import { isOptional, type OptionalTypes } from "./optionals.js";
+import { match } from "./open-types.js";
 import type { Node } from "./syntax.js";
-import { INTEGER, isList, OBJECT, type ResultType, type ValueType } from "./types.js";
+import { INTEGER, isInt, isList, OBJECT, type ResultType, type ValueType } from "./types.js";
 import { UNFINISHED } from "./versions.js";
 
 export class Inference {
@@ -28,7 +29,8 @@ export class Inference {
   add(type: ValueType, at: Node): void {
     this.found ??= type;
     if (this.found === type) return;
-    const isWhole = [this.found, type].every((each) => each === "int" || each === INTEGER);
+    match(this.found, type);
+    const isWhole = [this.found, type].every(isInt);
     if (isWhole) this.found = INTEGER;
     else if (this.takesObjects) this.isMixed = true;
     else refuse(`it returns ${this.found} or ${type}`, at);

@@ -6,6 +6,7 @@
 import { parsePython } from "../parser.js";
 import { PRELUDE } from "../prelude.js";
 import type { PythonCompileError } from "../diagnostics.js";
+import { OpenType } from "../open-types.js";
 import type { Node } from "../syntax.js";
 import { OBJECT, type ValueType } from "../types.js";
 import { OBJECT_PRELUDE } from "./prelude.js";
@@ -35,19 +36,27 @@ export class ObjectKnowledge {
   /** The versions that did not work out, whose calls go to the one for objects. */
   private readonly refused = new Set<string>();
   private isDropped = false;
+  /** The types inside of the empty literals (`../open-types.ts`). */
+  private readonly inside = new Map<Node, readonly OpenType[]>();
+  private readonly found = new Map<OpenType, ValueType>();
+  /** Those that this translation asked for and that nothing has told yet. */
+  private readonly missing = new Set<OpenType>();
 
   /** Run `translate` until it learns nothing new. */
   settle<T>(translate: () => T): T {
     for (;;) {
       this.isComplete = true;
       this.reachesOthers = false;
+      this.missing.clear();
       try {
         const result = translate();
-        if (this.isComplete) return result;
+        if (this.isComplete && !this.missesTypes) return result;
       } catch (thrown) {
         // After something new, any other error can come from what the rest of the program does not know yet.
-        if (this.isComplete) throw thrown;
+        if (this.isComplete && !this.missesTypes) throw thrown;
       }
+      // Nothing gets there in this program, so any type will do.
+      if (this.isComplete) for (const open of this.missing) this.found.set(open, "int");
     }
   }
 
@@ -74,6 +83,33 @@ export class ObjectKnowledge {
     this.isUsed = false;
     this.isComplete = false;
     return true;
+  }
+
+  /** The types of the `count` parts of the empty literal `at`. */
+  openTypes(at: Node, count: number): readonly OpenType[] {
+    let types = this.inside.get(at);
+    if (!types) {
+      const first = this.inside.size;
+      types = Array.from({ length: count }, (_, index): OpenType => {
+        const open = new OpenType(`?${first}.${index}`, (type) => {
+          this.found.set(open, type);
+          return this.restart();
+        });
+        return open;
+      });
+      this.inside.set(at, types);
+    }
+    for (const open of types) if (!this.found.has(open)) this.missing.add(open);
+    return types;
+  }
+
+  typeFor(open: OpenType): ValueType | undefined {
+    return this.found.get(open);
+  }
+
+  /** Types are missing, so an error can come from that. */
+  get missesTypes(): boolean {
+    return this.missing.size > 0;
   }
 
   /** What `version` returns, if that is more than its first translation says. */

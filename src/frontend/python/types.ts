@@ -4,6 +4,7 @@ import { asVal, irVal, irVec, type IrType } from "../../ir/core/types.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { InstanceType } from "./classes.js";
 import type { IteratorType } from "./iterators.js";
+import type { OpenType } from "./open-types.js";
 import type { OptionalType } from "./optionals.js";
 import type { UnionType } from "./unions.js";
 import type { DictType, ViewType } from "./dictionaries.js";
@@ -33,7 +34,8 @@ export type ValueType =
   | SetType
   | ViewType
   | ObjectType
-  | IntegerType;
+  | IntegerType
+  | OpenType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 

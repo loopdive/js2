@@ -16,6 +16,7 @@ export function typedOr<T>({ objects, module }: PythonBody, at: Node, typed: () 
     if (!(error instanceof PythonCompileError)) throw error;
     // Objects do not help either, so the program gets to hear what is wrong with the types.
     if (reason) throw reason;
+    if (knowledge.missesTypes) throw error;
     // The code that is there already cannot stay.
     if (knowledge.refuseTypes(at, error)) throw TRANSLATE_AGAIN;
     throw error;
