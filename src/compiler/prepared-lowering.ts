@@ -37,7 +37,9 @@ import {
   askedSlots,
   type CompiledLibrary,
   emitOnLibrary,
+  hostFor,
   libraryEnd,
+  type LibraryHost,
   libraryPart,
   putOnLibrary,
   withoutLibraryStart,
@@ -112,17 +114,17 @@ function lowerOnBodies(
 function lowerOnModule(
   program: NeutralProgram,
   library: CompiledLibrary,
-  { prefer, hostServices, libraryLink }: LoweringOptions,
+  host: LibraryHost,
+  { prefer, libraryLink }: LoweringOptions,
 ): LoweredPreparedProgram {
   const whole = finalizeWithoutPasses(program);
   const module = gcProgram(encodableProgram(buildLimits(prefer).optimizes ? shareLocals(whole) : whole));
-  const asksHost = hostServices === true;
   if (libraryLink === "dynamic") {
     // The library serves programs that reach other functions, too.
-    const beside = putOnLibrary(module, { ...library, onlyReached: false }, asksHost);
+    const beside = putOnLibrary(module, { ...library, onlyReached: false }, host);
     return { module: beside.module, started: false, emitOnLibrary: () => emitBesideLibrary(beside) };
   }
-  const placed = putOnLibrary(module, library, asksHost);
+  const placed = putOnLibrary(module, library, host);
   return {
     module: placed.module,
     started: false,
@@ -188,7 +190,9 @@ export function lowerPreparedProgram(
     if (command && backend === "linear")
       throw new Error("a WASI command for linear memory cannot be on a compiled library");
     const behind = library.part?.isFirst === false ? withoutLibraryStart(emitted, library) : emitted;
-    return (backend === "linear" ? lowerOnBodies : lowerOnModule)(behind, library, options);
+    return backend === "linear"
+      ? lowerOnBodies(behind, library, options)
+      : lowerOnModule(behind, library, hostFor(environment, options), options);
   }
   const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
   const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;

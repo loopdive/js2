@@ -52,7 +52,7 @@ export async function optimizedLibrary(
 function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined {
   try {
     const library = compiled && decodeLibrary(compiled);
-    return library?.slots === undefined ? undefined : library;
+    return library?.host === "none" ? undefined : library;
   } catch {
     return undefined;
   }
@@ -71,6 +71,10 @@ export const compileForStore = ({ text, holds, besideLinear }: LibrarySource): P
 /** (#10172) What a store is asked for a library. With what linear memory takes, the file is another one. */
 export const libraryQuestion = ({ text, besideLinear }: Omit<LibrarySource, "holds">): string =>
   besideLinear ? `linear memory\n${text}` : text;
+
+/** (#10012) A library for WASI commands. */
+export const compileForCommands = ({ text, holds }: LibrarySource): Promise<Uint8Array> =>
+  compileRealmLibrary(text, { target: "wasi", realmLibraries: heldLibraries(holds) });
 
 export const hasLibraryStore = (): boolean => store !== undefined;
 
