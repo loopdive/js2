@@ -14,7 +14,7 @@ import {
   residualProgram,
   type SourceFile,
 } from "../frontend/python/staged/program.js";
-import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
+import { evaluatedProgram, type KernelOptions } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";
 import type { Accelerator } from "../frontend/python/staged/support.js";
 import { buildHostImportInventory } from "../host-import-policy.js";
@@ -53,12 +53,18 @@ export function compilePython(
   );
 }
 
-/**
- * The program is evaluated: what does not depend on its input runs now, and it can use `torch`. With an `accelerator`
- * it finds one at `torch.accelerator`, and if it uses that, it runs on a host with one only.
- */
-export function compileEvaluatedPython(main: SourceFile, find: FindModule, accelerator?: Accelerator): Uint8Array {
-  return binaryOf(moduleWithKernels(main.name, residualProgram(main, find, accelerator)));
+export interface EvaluationOptions extends KernelOptions {
+  /** The program finds it at `torch.accelerator`, and if it uses that, it runs on a host with one only. */
+  readonly accelerator?: Accelerator;
+}
+
+/** The program is evaluated: what does not depend on its input runs now, and it can use `torch`. */
+export function compileEvaluatedPython(
+  main: SourceFile,
+  find: FindModule,
+  { accelerator, ...options }: EvaluationOptions = {},
+): Uint8Array {
+  return binaryOf(moduleWithKernels(main.name, residualProgram(main, find, accelerator), options));
 }
 
 interface ModuleWithKernels {
@@ -67,8 +73,12 @@ interface ModuleWithKernels {
   readonly codes: ReadonlyMap<number, Uint8Array> | undefined;
 }
 
-function moduleWithKernels(fileName: string, residual: ResidualProgram): ModuleWithKernels {
-  const { input, hosts, compiled, compiledStubs, segments, memorySize } = evaluatedProgram(fileName, residual);
+function moduleWithKernels(
+  fileName: string,
+  residual: ResidualProgram,
+  options: KernelOptions = {},
+): ModuleWithKernels {
+  const { input, hosts, compiled, compiledStubs, segments, memorySize } = evaluatedProgram(fileName, residual, options);
   const module = openModule(compileSourceProgram(input, fileName, "wasmgc", memorySize));
   module.dataSegments = [...module.dataSegments, ...segments];
   if (hosts.length) {

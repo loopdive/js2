@@ -2,7 +2,8 @@
 /**
  * (#9491) Compile a Python file and run it: `pnpm run python <file.py> [--backend linear | --typed] [--out <file.wasm>]`.
  * A value without a known type is an object of CPython; `--typed` refuses it.
- * With `--evaluate` it needs no types and can import `torch` and files beside it (#9550).
+ * With `--evaluate` it needs no types and can import `torch` and files beside it (#9550). `--host-kernels` leaves the
+ * heavy calculations to a host such as `examples/python-wasmtime-host/` (#9920): it writes the program and does not run it.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,14 +18,19 @@ const { values, positionals } = parseArgs({
   options: {
     backend: { type: "string", default: "wasmgc" },
     evaluate: { type: "boolean" },
+    "host-kernels": { type: "boolean" },
     out: { type: "string" },
     typed: { type: "boolean" },
   },
 });
-const { backend, evaluate, out, typed } = values;
+const { backend, evaluate, out, typed, "host-kernels": hostKernels } = values;
 const [file] = positionals;
-if (!file || (backend !== "wasmgc" && (backend !== "linear" || evaluate))) {
-  console.error("usage: run-python.mts <file.py> [--evaluate | --backend wasmgc|linear] [--typed] [--out <file.wasm>]");
+const isBackend = backend === "wasmgc" || (backend === "linear" && !evaluate);
+if (!file || !isBackend || (hostKernels && !(evaluate && out))) {
+  console.error(
+    "usage: run-python.mts <file.py> [--evaluate | --backend wasmgc|linear] [--typed] [--out <file.wasm>]\n" +
+      "       run-python.mts <file.py> --evaluate --host-kernels --out <file.wasm>",
+  );
   process.exit(2);
 }
 
@@ -39,14 +45,16 @@ const library = (): ObjectLibrary =>
 try {
   const text = readFileSync(file, "utf8");
   const module = evaluate
-    ? compileEvaluatedPython({ name: file, text }, besides)
+    ? compileEvaluatedPython({ name: file, text }, besides, { hostKernels })
     : compilePython(text, { backend, fileName: file, objects: typed || backend === "linear" ? undefined : library() });
   if (out) writeFileSync(out, module);
-  const { output, error } = await runPython(module);
-  process.stdout.write(output);
-  if (error !== undefined) {
-    console.error(error);
-    process.exitCode = 1;
+  if (!hostKernels) {
+    const { output, error } = await runPython(module);
+    process.stdout.write(output);
+    if (error !== undefined) {
+      console.error(error);
+      process.exitCode = 1;
+    }
   }
 } catch (error) {
   if (!(error instanceof PythonCompileError)) throw error;
