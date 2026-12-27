@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a Python expression is worth while the program is translated: a value known now, or a variable of the residual program. */
 import { refuse } from "../diagnostics.js";
-import { raise } from "./errors.js";
+import { NeedsFirstPass, raise } from "./errors.js";
 import { expressionsIn, localNames } from "../names.js";
 import type { ClassDefinition, FunctionDefinition, Node, Parameter, Statement } from "../syntax.js";
 import type { Scope } from "./scope.js";
@@ -66,7 +66,9 @@ export class Cells extends Map<string, Value> {
 
   override get(name: string): Value | undefined {
     const value = this.peek(name);
-    return value?.kind === "unclear" ? refuse(value.detail, value.at) : (value as Value | undefined);
+    if (value?.kind !== "unclear") return value as Value | undefined;
+    if (value.loop) throw new NeedsFirstPass(value.loop);
+    return refuse(value.detail, value.at);
   }
 
   override has(name: string): boolean {
@@ -84,6 +86,8 @@ export interface Unclear {
   readonly kind: "unclear";
   readonly detail: string;
   readonly at: Node;
+  /** The loop whose first pass would have to run ahead of it. */
+  readonly loop?: Node;
 }
 
 /** What `Cells` can hold. */
@@ -374,19 +378,24 @@ export const isScalar = (value: Value): value is Scalar => isConstant(value) || 
 /** `int` for a constant and for a variable of that type; the name of the class for an instance. */
 export function typeName(value: Value): string {
   if (value.kind === "dynamic") return value.type;
-  if (value.kind === "instance") return value.type.name;
+  if (value.kind === "instance") {
+    const { type } = value;
+    const module = type.isFromLibrary ? type.find("__module__") : undefined;
+    return module?.kind === "str" ? `${module.value}.${type.name}` : type.name;
+  }
   if (value.kind === "iterator" || value.kind === "view") return value.name;
   if (value.kind === "dict" && value.attributes) return "OrderedDict";
   return value.kind === "none" ? "NoneType" : value.kind;
 }
 
-const TYPES: ReadonlySet<string> = new Set("bool bytes dict float int list set str tuple type".split(" "));
+const TYPES: ReadonlySet<string> = new Set("bool bytes dict float int list range set slice str tuple type".split(" "));
 
 /** Whether `value` stands for a type: also a function such as `int`, which is a class in Python. */
 export const isType = (value: Value): boolean =>
   value.kind === "class" || value.kind === "annotation" || (value.kind === "builtin" && TYPES.has(value.name));
 
-export const isNumber = (value: Value): value is Scalar => ["int", "float", "bool"].includes(typeName(value));
+export const isNumber = (value: Value): value is Scalar =>
+  isScalar(value) && ["int", "float", "bool"].includes(typeName(value));
 
 /** Whether both are surely the same value, or the same object. */
 export function isSame(left: Value | LaterList, right: Value | LaterList): boolean {

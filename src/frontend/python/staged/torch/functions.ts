@@ -213,6 +213,9 @@ def manual_seed(seed):
 inference_mode = no_grad
 
 
+_IN_LOOPS = Tensor
+
+
 def _begin_loop():
     """Where the memory of each device ends."""
     return _kernels.mark(), _webgpu.mark() if _staged.accelerator() else None

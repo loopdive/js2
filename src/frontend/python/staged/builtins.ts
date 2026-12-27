@@ -2,19 +2,27 @@
 /** Python's built-in functions and the modules of its library that evaluated programs use. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { attributeOf, attributeIfAny, deleteAttribute, isInstanceOf, setAttribute } from "./attributes.js";
+import {
+  attributeOf,
+  attributeIfAny,
+  deleteAttribute,
+  isInstanceOf,
+  isSubclassOf,
+  setAttribute,
+} from "./attributes.js";
 import { chosen } from "./branches.js";
 import { exact, type NumberConstant, summed, toInteger } from "./arithmetic.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
+import { indexOf } from "./items.js";
 import { counting, gathered, iteratorOf, membersOf, valuesOf } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
 import { calledLater } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { keyBy, sorted } from "./sorting.js";
-import { fixed, joined, reprOf, textOf } from "./text.js";
+import { fixed, formatted, joined, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
   bool,
@@ -232,8 +240,8 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     "flush",
   ),
   len: takes(1, (run, [value], at) => lengthOf(run, value!, at)),
-  range: takes([1, 3], (_, args, at) => {
-    const bounds = args.map((value) => (value.kind === "bool" ? int(Number(value.value)) : value));
+  range: takes([1, 3], (run, args, at) => {
+    const bounds = args.map((value) => (value.kind === "bool" ? int(Number(value.value)) : indexOf(run, value, at)));
     const [start, stop, step] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
     for (const bound of bounds)
       if (typeName(bound) !== "int")
@@ -420,14 +428,20 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     ),
   ),
   type: takes(1, (run, [value], at) =>
-    value!.kind === "instance"
-      ? value!.type
-      : (run.builtins.get(typeName(value!)) ?? refuse(`type() of a ${typeName(value!)} is not supported`, at)),
+    value?.kind === "instance"
+      ? value.type
+      : (run.builtins.get(value!.kind === "class" ? "type" : typeName(value!)) ??
+        refuse(`type() of a ${typeName(value!)} is not supported`, at)),
   ),
   // Nothing here is of these types, which a program can ask for.
   NoneType: takes(0, () => NONE),
   bytes: takes(0, (_, __, at) => refuse("bytes() is not supported", at)),
   bytearray: takes(0, (_, __, at) => refuse("bytearray() is not supported", at)),
+  issubclass: takes(2, (_, [type, wanted], at) => bool(isSubclassOf(type!, wanted!, at))),
+  divmod: takes(2, (run, [left, right], at) =>
+    tuple([operated(run, "//", left!, right!, at), operated(run, "%", left!, right!, at)]),
+  ),
+  format: takes([1, 2], (run, [value, spec = str("")], at) => formatted(run, value!, name(spec, at), at)),
   property: descriptor("property"),
   classmethod: descriptor("classmethod"),
   staticmethod: descriptor("staticmethod"),

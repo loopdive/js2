@@ -7,10 +7,11 @@ import { STACK_POINTER, STACK_SIZE } from "../frontend/addressed-module.js";
 import type { WasmModule } from "../ir/types.js";
 import { joinFunctions, withCode } from "../link/compiled-functions.js";
 import { connectHosts, defineFunction, openModule, START_UP } from "../runtime/platform/host-functions.js";
+import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "../shared/contracts/webgpu-kernels-abi.js";
 
-const CLOCKS = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK];
+const SERVICES = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_RANDOM];
 
 export interface CompletedModule {
   readonly module: WasmModule;
@@ -31,13 +32,14 @@ export const binaryOf = ({ module, emit }: CompletedModule): Uint8Array => emit?
 
 function withMemoryAndHosts(program: WasmModule, { hosts, segments, memorySize }: KernelImage): WasmModule {
   const module = openModule(program);
-  module.memories = module.memories.map(() => ({ min: pagesOf(memorySize) }));
+  // The backend for linear memory has placed its objects behind the kernels' part.
+  module.memories = module.memories.map((memory) => ({ ...memory, min: Math.max(memory.min, pagesOf(memorySize)) }));
   module.dataSegments = [...module.dataSegments, ...segments];
   if (hosts.length === 0) return module;
   module.platformCapabilityImportProvenance = new Map([
     ...(module.platformCapabilityImportProvenance ?? []),
     ...connectHosts(module, hosts).map(
-      (entry) => [entry, CLOCKS.find(({ name }) => name === entry.name) ?? EMBEDDER_WEBGPU_KERNELS] as const,
+      (entry) => [entry, SERVICES.find(({ name }) => name === entry.name) ?? EMBEDDER_WEBGPU_KERNELS] as const,
     ),
   ]);
   // A program that only asks for the time has none.

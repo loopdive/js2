@@ -107,13 +107,12 @@ export function operated(
     run.callMethod(sum, "extend", [right], at);
     return sum;
   }
-  if (
-    operator === "*" &&
-    (left.kind === "tuple" || left.kind === "list") &&
-    (right.kind === "int" || right.kind === "bool")
-  ) {
-    const items = Array.from({ length: Math.max(0, Number(right.value)) }, () => itemsOf(left, at)).flat();
-    return left.kind === "tuple" ? tuple(items) : new ListObject(items);
+  if (operator === "*") {
+    const [sequence, times] = isSequence(left) ? [left, right] : [right, left];
+    if (isSequence(sequence) && (times.kind === "int" || times.kind === "bool")) {
+      const items = Array.from({ length: Math.max(0, Number(times.value)) }, () => itemsOf(sequence, at)).flat();
+      return sequence.kind === "tuple" ? tuple(items) : new ListObject(items);
+    }
   }
   if (operator === "%" && typeName(left) === "str") return run.callMethod(left, "%", [right], at);
   const name = SPECIAL[operator];
@@ -266,7 +265,7 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
     if (!items || [value, ...items].some(({ kind }) => kind === "dynamic"))
       return comparedLater(run, "in", value, container, at);
   }
-  if (container.kind !== "tuple" && container.kind !== "list" && container.kind !== "view")
+  if (!["tuple", "list", "view", "range"].includes(container.kind))
     return refuse(`'in' a ${typeName(container)} is not supported`, at);
   return bool(run.iterate(container, at).some((item) => isKnownTrue(run, isItem(run, item, value, at), at)));
 }
