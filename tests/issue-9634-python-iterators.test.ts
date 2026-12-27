@@ -31,9 +31,14 @@ it("refuses what it would not run as Python does", () => {
   for (const [source, reason] of Object.entries(refused)) expect(() => pythonProgram(source, "m.py")).toThrow(reason);
 });
 
-it("refuses a generator in a program without types", () => {
-  const source = { name: "m.py", text: "def f():\n    print(1)\n    return\n    yield\nf()" };
-  expect(() => compileEvaluatedPython(source, () => undefined)).toThrow(/a function with 'yield' is not supported/);
+it("starts a generator without types only when asked for its first value", async () => {
+  const source = {
+    name: "m.py",
+    text: "def f():\n    print(1)\n    return\n    yield\ng = f()\nprint(0)\nprint(list(g))",
+  };
+  const { output, error } = await runPython(compileEvaluatedPython(source, () => undefined));
+  expect(error).toBeUndefined();
+  expect(output).toBe("0\n1\n[]\n");
 });
 
 it.each(["wasmgc", "linear"] as const)("reports what ends a program in a generator on %s", async (backend) => {

@@ -46,12 +46,15 @@ now keep exhaustion separate from break. The typed path uses an outer
 block for the break target, so continue still performs the loop update.
 A for target can be read after a break when the else suite returns.
 
-- `tests/issue-9982-python-loop-else.test.ts` passed 14 of 14 cases,
-  including resuming a generator in else on both typed backends.
+- `tests/issue-9982-python-loop-else.test.ts` passed 17 of 17 cases,
+  including resuming a generator in else on both typed backends and
+  during evaluation, a named
+  while condition and scope boundaries for classes and functions.
   Its output fixture comes from CPython 3.14.7.
 - A local run on 2026-12-27 compared the four fixture functions on a grid of
   inputs with CPython. All 2,886 calls on each of WasmGC and linear agreed.
-- Against each of be71ba27777fa and 94e41e06677ce2, all nine existing builds (three typed programs
+- Against be71ba27777fa, 94e41e06677ce2 and f723a4f38100e8, all nine
+  existing builds (three typed programs
   on two backends and three evaluated programs) had identical Wasm and
   printed their expected output.
 - Evaluation still refuses a break under a condition known only at run time.

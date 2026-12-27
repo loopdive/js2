@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names that statements assign, by the text alone: once for each place that does. */
-import type { Expression, Statement, StatementOf } from "./syntax.js";
+import type { Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
 
 export interface AssignedNames {
   /** Those of `global` statements. */
@@ -36,6 +36,16 @@ export function eachStatement(statements: readonly Statement[], visit: (statemen
     if ("otherwise" in statement) eachStatement(statement.otherwise, visit);
     if (statement.kind === "try") eachStatement(statement.last, visit);
   }
+}
+
+/** The expressions of one kind in the code of a function, without those in functions, lambdas and classes in it. */
+export function expressionsIn<K extends Expression["kind"]>(code: unknown, kind: K): readonly ExpressionOf<K>[] {
+  if (typeof code !== "object" || code === null) return [];
+  if (Array.isArray(code)) return code.flatMap((each) => expressionsIn(each, kind));
+  const node = code as Expression | Statement;
+  if (node.kind === "function" || node.kind === "class" || node.kind === "lambda") return [];
+  const inside = Object.values(node).flatMap((each) => expressionsIn(each, kind));
+  return node.kind === kind ? [node as ExpressionOf<K>, ...inside] : inside;
 }
 
 /** The names that code loses: Python deletes what stands behind `as` at the end of the handler. */
@@ -89,7 +99,7 @@ export function namesIn(target: Expression): readonly string[] {
 
 /** All names that `statements` make local to the function they are the body of. */
 export function localNames(statements: readonly Statement[]): ReadonlySet<string> {
-  const globals: string[] = [];
+  const outer: string[] = [];
   const locals: string[] = [];
   const bind = (target: Expression | undefined): void => {
     if (target) locals.push(...namesIn(target));
@@ -98,7 +108,8 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
     if ("target" in statement) bind(statement.target);
     switch (statement.kind) {
       case "global":
-        globals.push(...statement.names);
+      case "nonlocal":
+        outer.push(...statement.names);
         return;
       case "function":
       case "class":
@@ -123,5 +134,6 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
         statement.targets.forEach(bind);
     }
   });
-  return new Set(locals.filter((name) => !globals.includes(name)));
+  locals.push(...expressionsIn(statements, "named").map(({ target }) => target.name));
+  return new Set(locals.filter((name) => !outer.includes(name)));
 }

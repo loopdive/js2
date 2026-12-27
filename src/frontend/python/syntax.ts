@@ -38,6 +38,8 @@ export type Expression = Node &
         readonly isIterated?: boolean;
       }
     | { readonly kind: "dict"; readonly entries: readonly DictEntry[] }
+    /** `(name := value)` */
+    | { readonly kind: "named"; readonly target: ExpressionOf<"name">; readonly value: Expression }
     /** `*value` among the elements of a list or the arguments of a call. */
     | { readonly kind: "starred"; readonly value: Expression }
     | {
@@ -198,6 +200,7 @@ export interface ClassDefinition extends Node {
   readonly methods: readonly FunctionDefinition[];
   readonly decorators?: readonly Expression[];
   readonly bases?: readonly Expression[];
+  readonly metaclass?: Expression;
   /** All of its code, in order. */
   readonly body?: readonly Statement[];
 }
@@ -284,6 +287,7 @@ export type Statement =
             readonly last: readonly Statement[];
           }
         | { readonly kind: "global"; readonly names: readonly string[] }
+        | { readonly kind: "nonlocal"; readonly names: readonly string[] }
         | { readonly kind: "assert"; readonly condition: Expression; readonly message: Expression | undefined }
         | {
             readonly kind: "with";

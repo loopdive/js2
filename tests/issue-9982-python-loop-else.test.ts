@@ -41,6 +41,27 @@ else:
   });
 });
 
+it("keeps the final value of a named while condition in else", async () => {
+  const { output, error } = await runPython(
+    evaluate(`n = 4
+while n := n - 1:
+    print(n)
+else:
+    print("done", n)`),
+  );
+  expect(error).toBeUndefined();
+  expect(output).toBe("3\n2\n1\ndone 0\n");
+});
+
+it("does not carry loop targets into a class or function definition", () => {
+  expect(() => evaluate("while True:\n    class A(metaclass=type):\n        break")).toThrow(
+    "line 3, column 9: 'break' outside loop",
+  );
+  expect(() => evaluate("for i in range(1):\n    def f():\n        continue")).toThrow(
+    "line 3, column 9: 'continue' not properly in loop",
+  );
+});
+
 it("does not assume an assignment in else reached a break", () => {
   const source = `def missing(n: int) -> int:
     for i in range(n):
@@ -89,7 +110,7 @@ else:
   ).toThrow("under a condition known only at run time");
 });
 
-it.each(["wasmgc", "linear"] as const)(
+it.each(["wasmgc", "linear", "evaluated"] as const)(
   "resumes a generator in else without restarting its loop on %s",
   async (backend) => {
     const source = `from typing import Iterator
@@ -112,7 +133,9 @@ def values(n: int) -> Iterator[int]:
 
 print(list(values(0)))
 print(list(values(3)))`;
-    const { output, error } = await runPython(compilePython(source, { backend }));
+    const { output, error } = await runPython(
+      backend === "evaluated" ? evaluate(source) : compilePython(source, { backend }),
+    );
     expect(error).toBeUndefined();
     expect(output).toBe("3\n4\n[10, 20, 30]\n3\n4\n[0, 1, 20, 2, 1, 0, 30]\n");
   },

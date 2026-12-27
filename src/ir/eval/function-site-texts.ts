@@ -101,8 +101,10 @@ export function declarationOfTexts(
   if (!pieces) return undefined;
   const sourceFile = parsedPieces(pieces, keyword);
   if (sloppyScriptCertainlyThrows(sourceFile)) return "error";
-  if (!holdsFunctionText(sourceFile, "anonymous", pieces.parameters, keyword) || hasScriptOnlyEarlyError(sourceFile))
-    return undefined;
+  const isOne = holdsFunctionText(sourceFile, "anonymous", pieces.parameters, keyword);
+  // Parameters and a body that parse by themselves make one function (`fitsFunctionSourceText`).
+  if (!isOne && sloppyScriptCertainlyParses(sourceFile)) return "error";
+  if (!isOne || hasScriptOnlyEarlyError(sourceFile)) return undefined;
   const declaration = literalFunctionDeclaration(sourceFile);
   // TypeScript's parse leaves this error (§15.5.1, §15.8.1) to its checker.
   return declaration.parameters.some(suspendsCaller) ? "error" : declaration;
