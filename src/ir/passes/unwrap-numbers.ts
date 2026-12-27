@@ -8,12 +8,12 @@
  * `split-numbers.ts` does the same for a value that may be a number, and has to keep both forms.
  */
 import { leastFixpoint } from "../analysis/least-fixpoint.js";
-import { isNumberBox, isOpenJoin, slotAccesses, slotOf } from "../analysis/number-homes.js";
+import { isNumberBox, isOpenJoin, slotAccesses } from "../analysis/number-homes.js";
 import { isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import type { IrInstr, IrValueId } from "../nodes.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
+import { Kind } from "../packed/codes.js";
 import { mapArmValues, mapOperands, recastInstruction, rewriteInstructions } from "../packed/edits.js";
-import { IF, SLOT_READ, SLOT_WRITE } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
 import type { PreparedValues } from "../program/prepared-value-flow.js";
@@ -58,12 +58,12 @@ class Unwrapping {
   #rewrite(instr: number, out: BufferWriter): void {
     const { packed, homes } = this;
     const does = packed.operationOf(instr);
-    if (does === IF && homes.joins.has(packed.result[instr]!)) {
+    if (does === Kind.if && homes.joins.has(packed.result[instr]!)) {
       mapArmValues(packed, instr, (value, arm) => this.#unbox(value, instr, arm));
       this.#emitBoxed(instr, out);
-    } else if (does === SLOT_READ && homes.slots.has(slotOf(packed, instr))) this.#emitBoxed(instr, out);
+    } else if (does === Kind["slot.read"] && homes.slots.has(packed.slotOf(instr))) this.#emitBoxed(instr, out);
     else {
-      if (does === SLOT_WRITE && homes.slots.has(slotOf(packed, instr)))
+      if (does === Kind["slot.write"] && homes.slots.has(packed.slotOf(instr)))
         mapOperands(packed, instr, (value) => this.#unbox(value, instr, out));
       out.add(instr);
     }
@@ -96,7 +96,7 @@ function knownNumbers({ fn, types, kindsOf, definitions }: PreparedValues): Home
   /** The values of the arms of each join. */
   const joins = new Map<number, readonly [number, number]>();
   for (const instr of packed.inOrder()) {
-    if (packed.operationOf(instr) !== IF || packed.alloc[instr] !== NONE) continue;
+    if (packed.operationOf(instr) !== Kind.if || packed.alloc[instr] !== NONE) continue;
     const [result, then, otherwise] = [packed.result[instr]!, packed.operandOf(instr, 1), packed.operandOf(instr, 2)];
     if (isNumber(result) && isNumber(then) && isNumber(otherwise) && isOpenJoin(packed, instr))
       joins.set(result, [then, otherwise]);

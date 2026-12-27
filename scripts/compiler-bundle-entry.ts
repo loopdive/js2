@@ -3,6 +3,8 @@
 export * from "../src/index.ts";
 export { optimizeBinaryAsync } from "../src/optimize.ts";
 export { moduleExceptionToHost } from "../src/runtime.ts";
+export { printConsoleOutput } from "../src/runtime/console-output.ts";
+export { withPythonModules } from "../src/compiler/python-modules.ts";
 
 // (#5353) The compile-once `Temporal` provider (#4628/#5248). The SHARDED
 // test262 lane (`scripts/test262-worker.mjs`) runs against this bundle with no
@@ -52,6 +54,8 @@ export {
   requiredPreparedAbortSites,
   linearResult,
 } from "../src/test262/test262-prepared-entry.ts";
+// (#9904) The worker runs the program for linear memory as a native program too.
+export { runObserved } from "../src/native/observed-program.ts";
 export {
   instantiatePreparedArtifact,
   preparedRuntimeExecutionJobObservation,

@@ -13,6 +13,7 @@ import {
   asValueId,
   closureSignatureEquals,
   irVal,
+  irString,
   irDynamic,
   AllocKind,
   AllocSiteId,
@@ -508,10 +509,9 @@ export class IrFunctionBuilder {
   // --- string ops (#1169a) ------------------------------------------------
 
   emitStringConst(value: string, message?: true): IrValueId {
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    const alloc = this.allocId("string", resultType);
-    this.pushInstr({ kind: "string.const", value, ...(message && { message }), result, resultType, alloc });
+    const result = this.freshValue(irString);
+    const alloc = this.allocId("string", irString);
+    this.pushInstr({ kind: "string.const", value, ...(message && { message }), result, resultType: irString, alloc });
     this.constantTexts.add(result);
     return result;
   }
@@ -527,7 +527,7 @@ export class IrFunctionBuilder {
     encodingEvidence?: IrStringEncoding,
     concatMode: IrStringConcatMode = "immutable",
   ): IrValueId {
-    const resultType: IrType = { kind: "string" };
+    const resultType = irString;
     const result = this.freshValue(resultType);
     const alloc = this.allocId("string", resultType);
     this.pushInstr({ kind: "string.concat", lhs, rhs, result, resultType, alloc, encodingEvidence, concatMode });
@@ -541,15 +541,14 @@ export class IrFunctionBuilder {
     countedStringAppendSite?: IrCountedStringAppendSiteId,
     countedStringAppendTripCount?: number,
   ): IrValueId {
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    const alloc = this.allocId("string", resultType);
+    const result = this.freshValue(irString);
+    const alloc = this.allocId("string", irString);
     this.pushInstr({
       kind: "string.repeat",
       value,
       count,
       result,
-      resultType,
+      resultType: irString,
       alloc,
       encodingEvidence,
       ...(countedStringAppendSite === undefined ? {} : { countedStringAppendSite }),
@@ -577,9 +576,8 @@ export class IrFunctionBuilder {
     inputEncoding: IrStringEncoding,
     encodingEvidence: IrStringEncoding,
   ): IrValueId {
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    const alloc = this.allocId("string", resultType);
+    const result = this.freshValue(irString);
+    const alloc = this.allocId("string", irString);
     this.pushInstr({
       kind: "string.char_at",
       value,
@@ -587,7 +585,7 @@ export class IrFunctionBuilder {
       inputEncoding,
       encodingEvidence,
       result,
-      resultType,
+      resultType: irString,
       alloc,
     });
     return result;
@@ -797,6 +795,16 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** An operation on the dynamic `value` that answers a string. */
+  private pushStringOf(
+    kind: "dyn.typeof" | "dyn.to_string" | "dyn.object_tag" | "dyn.string_carrier",
+    value: IrValueId,
+  ): IrValueId {
+    const result = this.freshValue(irString);
+    this.pushInstr({ kind, value, result, resultType: irString });
+    return result;
+  }
+
   /**
    * Emit `dyn.typeof{value}` — JS `typeof` over every partition of the
    * boxed-any carrier (#7104); result is `string`. Routes to the lane's
@@ -808,10 +816,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynTypeof operand ${value} is not dynamic — static typeof folds inline (#7104) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.typeof", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.typeof", value);
   }
 
   /**
@@ -825,10 +830,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynToString operand ${value} is not dynamic — static ToString folds inline (#7106) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.to_string", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.to_string", value);
   }
 
   /**
@@ -857,10 +859,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynObjectTag operand ${value} is not dynamic (#7106 S1c) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.object_tag", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.object_tag", value);
   }
 
   /** #7106 S1g — Object.prototype.hasOwnProperty / propertyIsEnumerable over the carrier; result bool. */
@@ -961,10 +960,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynStringCarrier operand ${value} is not dynamic (#7106 S1c) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.string_carrier", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.string_carrier", value);
   }
 
   /** #7106 S3a — `new callee(...args)` over dynamic carriers; result dynamic. */

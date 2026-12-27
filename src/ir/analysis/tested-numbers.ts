@@ -1,16 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { calledIntrinsic } from "../core/node-questions.js";
-import type { IrInstr, IrInstrIntrinsic, IrInstrSlotWrite } from "../core/nodes.js";
+import type { IrInstr, IrInstrIntrinsic } from "../core/nodes.js";
+import { Kind, Op } from "../packed/codes.js";
 import { Part } from "../packed/fixed-parts.js";
-import { IF, NUMBER_UNBOX, SLOT_WRITE, operation } from "../packed/operations.js";
+import { NUMBER_UNBOX, operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 
 export const NUMBER_TEST = operation("js.value.is_number");
 const SHORTCUT = operation("js.value.try_i31_difference");
-const CALL = operation("call");
-const SAME_NUMBER = operation("f64.eq");
-const AND = operation("i32.and");
 
 /** A number test or an unbox. */
 export const isNumberReader = (instr: IrInstr): instr is IrInstrIntrinsic =>
@@ -67,14 +65,14 @@ class ElementMisses {
   note(instr: number, operation: number): void {
     const { packed } = this;
     const result = packed.result[instr]!;
-    if (operation === IF) {
+    if (operation === Kind.if) {
       const tests = this.testsOf.get(packed.operandOf(instr, 0)) ?? NO_VALUES;
       const misses = this.of(packed.operandOf(instr, 1));
       this.#numbersOf.set(result, tests);
       if (misses.length > 0) this.#misses.set(result, [...misses, ...tests]);
-    } else if (operation === CALL && ELEMENT_CALLS.includes(calledIntrinsic(packed.sources[instr]!) ?? ""))
+    } else if (operation === Kind.call && ELEMENT_CALLS.includes(calledIntrinsic(packed.sources[instr]!) ?? ""))
       this.#misses.set(result, this.#numbersOf.get(packed.operandOf(instr, 1)) ?? NO_VALUES);
-    else if (operation === SAME_NUMBER && packed.operandOf(instr, 0) === packed.operandOf(instr, 1))
+    else if (operation === Op["f64.eq"] && packed.operandOf(instr, 0) === packed.operandOf(instr, 1))
       this.#misses.set(result, this.of(packed.operandOf(instr, 0)));
   }
 }
@@ -152,7 +150,7 @@ class TestWalk implements NumberTests {
       this.of.set(result, [value]);
     } else if (flags & Part.isBranch) this.#visitBranch(instr, (flags & Part.isIf) !== 0);
     else {
-      if (operation === AND) this.#joinTests(instr);
+      if (operation === Op["i32.and"]) this.#joinTests(instr);
       this.#visitUses(instr, operation);
       if (flags & Part.isLoop) this.#weight *= LOOP_WEIGHT;
       for (let place = 0; place < packed.bufferCount[instr]!; place++) this.#visitRegion(packed.bufferOf(instr, place));
@@ -183,7 +181,7 @@ class TestWalk implements NumberTests {
 
   #visitUses(instr: number, operation: number): void {
     const { packed, candidates } = this;
-    if (operation === SLOT_WRITE && this.slots.has((packed.sources[instr] as IrInstrSlotWrite).slotIndex)) {
+    if (operation === Kind["slot.write"] && this.slots.has(packed.slotOf(instr))) {
       this.copies.set(instr, this.#weight);
       const value = packed.operandOf(instr, 0);
       if (candidates.has(value)) this.tested.add(value);

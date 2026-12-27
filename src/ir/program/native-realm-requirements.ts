@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
-import { occurrenceRows } from "./native-string-value-demands.js";
+import { occurrencesOfKind } from "./native-string-value-demands.js";
 import {
   type PrimitiveObjectConstructor,
   primitiveObjectSelector,
@@ -231,12 +231,10 @@ function convertsNumbers(access: NativeObjectAccessRequirements): boolean {
   // rather than owners × occurrences.
   const calls = new Map<string, NumberCallRow[]>();
   const callKey = (unitId: IrUnitId, view: string) => JSON.stringify([unitId, view]);
-  for (const row of occurrenceRows(demands)) {
-    const call = row.instruction;
-    if (call.kind !== "call") continue;
+  for (const { bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"])) {
     const declaration = irNumberConversionCallableDeclaration(call.target);
     if (!declaration) continue;
-    const region = demands.buffers[row.bufferIndex]!;
+    const region = demands.buffers[bufferIndex]!;
     const key = callKey(region.ownerUnitId, region.view);
     const entry = { call, declaration };
     const rows = calls.get(key);
@@ -413,6 +411,7 @@ const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp",
 const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.create-arguments",
   "js.object.create-array",
+  "js.object.try-own-values",
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.built-ins",
   "js.object.built-in-keys",

@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { numberBoxes, numberJoins, numberSlots, slotOf, THEN, type NumberJoin } from "../analysis/number-homes.js";
+import { numberBoxes, numberJoins, numberSlots, THEN, type NumberJoin } from "../analysis/number-homes.js";
 import { isNeedlessShortcut, NUMBER_TEST, testedAsNumbers, type NumberTests } from "../analysis/tested-numbers.js";
 import type { IrFunction, IrInstr, IrInstrIntrinsic, IrSlotDef, IrType } from "../core/nodes.js";
 import { I31_DIFFERENCE_MISS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { BufferWriter, readInstruction } from "../packed/buffer-writer.js";
+import { Kind } from "../packed/codes.js";
 import { copyInstruction, renameOperands, replaceInstruction } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
-import { NUMBER_UNBOX, SLOT_READ, SLOT_WRITE } from "../packed/operations.js";
+import { NUMBER_UNBOX } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { type Arm, BOOLEAN, CARRIER, F64, justValue, type Parts, PartsCode } from "./number-parts.js";
@@ -255,10 +256,10 @@ class NumberSplitter {
         return;
       }
     }
-    if (operation === SLOT_READ || operation === SLOT_WRITE) {
-      const slots = this.#numberSlots.get(slotOf(packed, instr));
+    if (operation === Kind["slot.read"] || operation === Kind["slot.write"]) {
+      const slots = this.#numberSlots.get(packed.slotOf(instr));
       if (slots) {
-        if (operation === SLOT_READ) this.#readSlot(instr, slots, out);
+        if (operation === Kind["slot.read"]) this.#readSlot(instr, slots, out);
         else this.#writeSlot(instr, slots, out);
         return;
       }

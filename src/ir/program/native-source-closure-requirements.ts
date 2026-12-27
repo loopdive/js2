@@ -12,6 +12,7 @@ import { PreparedIrProgramInvariantError } from "./errors.js";
 import {
   isProjected,
   occurrenceRows,
+  occurrencesOfKind,
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
   type NativeStringValueDemands,
@@ -61,9 +62,10 @@ function same(a: unknown, b: unknown, detail: string): void {
 
 /**
  * (#8710) The most parameters a dynamically called function or call site has where a program holds the whole runtime.
- * Beyond it a program lacks its dispatcher or arm, which is a compile error.
+ * Beyond it a program lacks its dispatcher or arm, which is a compile error. `Uint8Array.of` takes the 16 bytes of a UUID
+ * or a digest so.
  */
-export const WHOLE_RUNTIME_ARITIES: readonly number[] = Array.from({ length: 16 }, (_, arity) => arity);
+export const WHOLE_RUNTIME_ARITIES: readonly number[] = Array.from({ length: 17 }, (_, arity) => arity);
 const EXTERNAL: IrType = { kind: "val", val: { kind: "externref" } };
 /** The signatures of every function a dynamic value can hold (`dispatchable`), up to those parameters. */
 const DYNAMIC_SIGNATURES: readonly IrClosureSignature[] = WHOLE_RUNTIME_ARITIES.flatMap((arity) =>
@@ -217,8 +219,8 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
 
 /** Whether the projection calls the closure dispatcher. */
 function invokesClosure(demands: NativeStringValueDemands): boolean {
-  for (const { occurrence, instruction } of occurrenceRows(demands)) {
-    if (instruction.kind !== "call" || !isProjected(demands, occurrence)) continue;
+  for (const { occurrence, instruction } of occurrencesOfKind(demands, ["call"])) {
+    if (!isProjected(demands, occurrence)) continue;
     const { binding } = instruction.target;
     if (binding.kind === "intrinsic" && closureInvocationKind(binding.symbol) !== undefined) return true;
   }

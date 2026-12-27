@@ -83,8 +83,11 @@ objects.
   closure over maps is a class with named state.
 - One difference by design: `onPacked` leaves a function alone whose block ids are not their places, as for all steps on
   columns. The steps rewrote such a function before. It made no difference in the measured programs.
-- Related tests: 413 of 422 pass. The other 9 fail on the base in the same way (four in `issue-9569`, two in `issue-8602`,
-  one each in `issue-9058`, `issue-9188-function-store` and `issue-9194`).
+- Again on top of [9925](9925-integer-narrowing-on-columns.md) (196eeb04f): the same bytes for the 805 programs and Acorn, whose
+  whole build takes 21.9, 22.2, 22.5 s before and 21.8, 22.3, 20.9 s after. Kinds and operators have their numbers from
+  `packed/codes.ts` of that issue, so `operations.ts` only names operations of the runtime.
+- Related tests: 438 of 441 pass. The other 3 fail on the base in the same way (two in `issue-8602`, one in
+  `issue-9188-function-store`).
 
 Left on objects:
 

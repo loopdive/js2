@@ -11,16 +11,14 @@ import { asLabelId, type IrFunction, type IrInstrIf, type IrLabelId, type IrValu
 import { choiceInSlot, labeledBlock, leave, statementIf } from "../core/statements.js";
 import { asVal, isNumberVal } from "../core/types.js";
 import { BufferWriter, readInstruction } from "../packed/buffer-writer.js";
+import { Kind } from "../packed/codes.js";
 import { addAround, copyInstruction, join, recastInstruction, rewriteInstructions } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
-import { LABEL_JUMP, operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked } from "../packed/reading.js";
 import { MovableBranches } from "./movable-branches.js";
 import { I32 } from "./new-values.js";
 import type { Arm } from "./number-parts.js";
-
-const IF_STATEMENT = operation("if.stmt");
 
 export const branchOnOperands = (fn: IrFunction): IrFunction =>
   fn.asyncPlan ? fn : onPacked(fn, (packed) => new OperandBranches(packed).run());
@@ -59,7 +57,7 @@ class OperandBranches {
 
   run(): boolean {
     rewriteInstructions(this.packed, (instr, out) => {
-      if (this.packed.operationOf(instr) === IF_STATEMENT) this.#branch(instr, out);
+      if (this.packed.operationOf(instr) === Kind["if.stmt"]) this.#branch(instr, out);
       else if (this.#isSplitChoice(instr, out)) this.#branchIntoSlot(instr, out);
       else {
         if (this.packed.flagsOf(instr) & Part.startsWithCondition) this.#testInBody(instr);
@@ -191,7 +189,7 @@ class OperandBranches {
   #has(jump: boolean, first: number): boolean {
     const { packed } = this;
     for (let instr = first; instr !== NONE; instr = packed.next[instr]!)
-      if ((packed.operationOf(instr) === LABEL_JUMP) === jump) return true;
+      if ((packed.operationOf(instr) === Kind["br.label"]) === jump) return true;
     return false;
   }
 
@@ -200,11 +198,9 @@ class OperandBranches {
     const { packed } = this;
     const branch = this.#branches.find(condition, buffer);
     if (branch === NONE) return undefined;
-    const [operand, thenValue, elseValue] = [0, 1, 2].map((place) => packed.operandOf(branch, place)) as [
-      number,
-      number,
-      number,
-    ];
+    const operand = packed.operandOf(branch, 0);
+    const thenValue = packed.operandOf(branch, 1);
+    const elseValue = packed.operandOf(branch, 2);
     const whenTrue = thenValue === operand ? true : this.#constants.get(thenValue);
     const whenFalse = elseValue === operand ? false : this.#constants.get(elseValue);
     const outcome = whenFalse ?? whenTrue;

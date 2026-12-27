@@ -2,13 +2,12 @@
 
 import type { IrFunction } from "../core/nodes.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
+import { Kind } from "../packed/codes.js";
 import { join, rewriteInstructions } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
-import { NUMBER_BOX, operation } from "../packed/operations.js";
+import { NUMBER_BOX } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
-
-const THROW = operation("throw");
 
 /**
  * (#9044) Moves the box of a number into the arm of an `if` that has all its uses. An access `a[i]` takes `i` as a number
@@ -171,7 +170,7 @@ class BoxPlaces {
   #throws(first: number): boolean {
     const { packed } = this;
     for (let instr = first; instr !== NONE; instr = packed.next[instr]!)
-      if (packed.operationOf(instr) === THROW) return true;
+      if (packed.operationOf(instr) === Kind.throw) return true;
     return false;
   }
 }

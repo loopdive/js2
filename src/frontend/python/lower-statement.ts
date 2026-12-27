@@ -2,6 +2,7 @@
 /** Python's statements as IR. */
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
+import { RAISED_MARK } from "../../shared/contracts/native-output.js";
 import { requireBound, requireMembers, requireSignature } from "./annotations.js";
 import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
 import { LIBRARY } from "./builtins.js";
@@ -18,12 +19,6 @@ import { textOf } from "./texts.js";
 import { nameOf } from "./typed-subset.js";
 import { F64, I32, isList } from "./types.js";
 
-/**
- * Nothing can catch an exception yet, so each one ends the program, and the last thing in its output is the text of what
- * was raised, then this mark and the length of the text.
- */
-export const RAISED_MARK = "\0";
-
 const NESTED_IMPORT = "an import inside of another statement is not supported";
 
 /** `nested`: the statement stands inside another one, and what it assigns may not reach what follows. */
@@ -37,6 +32,7 @@ const unsupported =
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   assert: unsupported("'assert'"),
   with: unsupported("'with'"),
+  try: unsupported("'try'"),
   delete: unsupported("'del'"),
   declaration: unsupported("a declaration without a value"),
   function: (body, at, nested) => {
@@ -144,7 +140,8 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     body.bound = undefined;
   },
-  raise: (body, { error, isWhole }) => {
+  raise: (body, { error, isWhole, ...at }) => {
+    if (!error) return refuse("'raise' without an exception is not supported", at);
     const { builder } = body;
     const raised = raisedError(body, error, isWhole);
     const { raise } = body.module;

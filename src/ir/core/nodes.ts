@@ -13,6 +13,7 @@
 // `function f(): number { return <literal>; }`. The union is open —
 // Phase 2 & 3 widen the Instr and Terminator sets.
 
+import type { IrCallEffects } from "./call-effects.js";
 import type { IrSiteId } from "./site-id.js";
 import type { IrAsyncPlan } from "./async-plan.js";
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
@@ -241,6 +242,8 @@ export interface IrInstrCall extends IrInstrBase {
   readonly kind: "call";
   readonly target: IrFuncRef;
   readonly args: readonly IrValueId[];
+  /** (#9857) What the call does, if it is known. Whoever gives the call another target drops it. */
+  readonly effects?: IrCallEffects;
 }
 
 /** Backend primitive choices available to the first semantic-intrinsic family. */
@@ -2287,9 +2290,8 @@ export function mapNestedBuffers(
 /**
  * The direct SSA-value operands of `instr` — the values it reads at its own
  * level, NOT including operands buried in nested buffers (`collectUses` with
- * `{ deep: true }` surfaces those). Each operand is listed once; the lowering
- * use-counter's intentional double-count for Wasm-local materialisation stays
- * local to `lowering/buffer-walks.ts`.
+ * `{ deep: true }` surfaces those). Each operand is listed once, also the
+ * closure of a call, which the emission reads twice (`analysis/value-places.ts`).
  *
  * Three kinds list operands that their own buffers define, their {@link regionResults}.
  */

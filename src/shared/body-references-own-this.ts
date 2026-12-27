@@ -53,6 +53,13 @@ export function forEachOwnScopeUse<T>(
   return undefined;
 }
 
+/** Whether `node` asks how its function was called: `this`, `super`, `new.target` or `arguments`. */
+export const isOfTheCall = (node: ts.Node): boolean =>
+  ts.isMetaProperty(node) ||
+  node.kind === ts.SyntaxKind.ThisKeyword ||
+  node.kind === ts.SyntaxKind.SuperKeyword ||
+  (ts.isIdentifier(node) && node.text === "arguments");
+
 const isThisUse = (node: ts.Node): boolean => node.kind === ts.SyntaxKind.ThisKeyword || isDirectEvalCall(node);
 
 /**

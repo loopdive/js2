@@ -18,8 +18,9 @@ import {
   requiredPreparedEmission,
 } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
 
-async function run(source: string) {
+async function runWat(source: string) {
   const expected = runInNewContext(`${source}\nout;`);
   const result = await compile(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, {
     backend: "wasmgc",
@@ -40,7 +41,11 @@ async function run(source: string) {
   expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
   const initialize = instantiatePreparedArtifact(result).instance.exports.__module_init as () => void;
   expect(() => initialize()).not.toThrow();
-  return result.wat!.split(/^ {2}\(func /m).slice(1);
+  return result.wat!;
+}
+
+async function run(source: string) {
+  return (await runWat(source)).split(/^ {2}\(func /m).slice(1);
 }
 
 it("uses one cold base helper for multiple keys and preserves the receiver and per-key errors", async () => {
@@ -631,7 +636,7 @@ it("skips a fresh literal RegExp only after resolving replace and proving no mat
 });
 
 it("probes only live own computed data and preserves coercions and inherited reads", async () => {
-  const functions = await run(`
+  const wat = await runWat(`
     'use strict';
     function get(o, key) { return o[key]; }
     var trace = "", parent = {};
@@ -656,21 +661,42 @@ it("probes only live own computed data and preserves coercions and inherited rea
     delete item.a;
     out += ':' + String(get(item, "a")) + ':' + String(get(item, "missing"));
     Object.defineProperty(item, "a", { value: 23, configurable: true });
+    try { get(item, { toString: function () { trace += "T"; throw 5; } }); }
+    catch (e) { trace += e; }
     var shadow = Object.create(Array.prototype);
     shadow.map = 29;
     out += ':' + String(get(item, String.fromCharCode(97))) + ':' + String(get(shadow, "map"));
     out += ':' + String(get([13], "0")) + ':' + String(get(new String("s"), "0")) + ':' + trace;
   `);
-  const native = functions.findIndex((body) =>
-    body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-own-data"),
-  );
-  const fallback = functions.findIndex((body) => body.split("\n", 1)[0]!.includes("source-objects:js.object.unheld"));
-  // The one function every computed read calls.
-  const read = functions.find((body) => body.startsWith("$__member_get "))!;
-  expect(native).toBeGreaterThanOrEqual(0);
-  expect(fallback).toBeGreaterThanOrEqual(0);
-  expect(read).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
-  expect(read).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
+  // The shared entry may dispatch to versions for guessed and general inputs.
+  const entry = "__member_get";
+  const calls = (name: string) => watCallTargets(wat, watFunction(wat, name));
+  const dispatch = calls(entry);
+  const general = entry + "$general";
+  const targets = dispatch.includes(general) ? calls(general) : dispatch;
+  const position = (name: string) => {
+    const index = targets.findIndex((target) => target.endsWith(name));
+    expect(index, name).toBeGreaterThanOrEqual(0);
+    return index;
+  };
+  const probe = position("source-objects:js.object.try-read-own-data");
+  expect(targets.lastIndexOf(targets[probe]!)).toBe(probe);
+  expect(position("source-objects:js.object.get-index")).toBeLessThan(probe);
+  expect(position("__to_primitive_object_string")).toBeGreaterThan(probe);
+  expect(position("source-objects:js.object.unheld")).toBeGreaterThan(probe);
+});
+
+it("converts a computed key once before a proxy reads the current target", async () => {
+  await run(`
+    function get(o, k) { return o[k]; }
+    var out = "", target = { x: 1 };
+    var p = new Proxy(target, {
+      get: function (o, k, r) { out += r === p ? "trap" : "wrong"; return o[k]; }
+    });
+    var key = { toString: function () { out += "key"; target.x = 7; return "x"; } };
+    var result = get(p, key);
+    out += ":" + result;
+  `);
 });
 
 it("recovers from a slot hint left on a tombstone for a reinserted key", async () => {

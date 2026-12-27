@@ -6,16 +6,15 @@ import { irValueTypes } from "../analysis/value-types.js";
 import { isPlainCarrier } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrIntrinsic, IrValueId } from "../core/nodes.js";
 import { BufferWriter, readInstruction } from "../packed/buffer-writer.js";
+import { Kind, Op } from "../packed/codes.js";
 import { copyInstruction, renameEverywhere, recastInstruction } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
-import { BOOLEAN_BOX, RAW_WASM, operation } from "../packed/operations.js";
+import { BOOLEAN_BOX, operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 
 /** (#9048) ToNumber of a value that is no object, or of one as NaN: the unbox runs no code of the program. */
 export type ProjectedConversion = "js.value.to_boolean" | "js.number.unbox";
-
-const IS_ZERO = operation("i32.eqz");
 
 /** Such a conversion is pure and observes the evaluated SSA snapshot. Each nested arm,
  * loop or exception buffer can reuse dominating tests but publishes no facts
@@ -59,7 +58,7 @@ class ConversionDemand {
       this.#tests.push(instr);
       this.#isTest[instr] = 1;
     }
-    const isOpaque = order.some((instr) => packed.operationOf(instr) === RAW_WASM);
+    const isOpaque = order.some((instr) => packed.operationOf(instr) === Kind["raw.wasm"]);
     this.#hasBooleans = this.#tests.length > 0 && nativeBoolean && !isOpaque && this.#findBooleans(order);
     if (this.#tests.length > 0) this.#project(order);
   }
@@ -92,7 +91,7 @@ class ConversionDemand {
     const types = irValueTypes(packed.fn);
     return (
       verifyIrIntrinsicSignature(packed.sources[instr] as IrInstrIntrinsic, types).length === 0 &&
-      types.has(packed.operandOf(instr, 0) as IrValueId)
+      types.has(packed.operandOf(instr, 0))
     );
   }
 
@@ -116,7 +115,9 @@ class ConversionDemand {
     const type = source.resultType;
     if (type?.kind !== "val" || type.val.kind !== "i32" || type.val.boolean || packed.alloc[instr] !== NONE)
       return false;
-    return does === IS_ZERO || (source.kind === "binary" && /^(i32|f64)\.(eq|ne|lt|gt|le|ge)(_s|_u)?$/.test(source.op));
+    return (
+      does === Op["i32.eqz"] || (source.kind === "binary" && /^(i32|f64)\.(eq|ne|lt|gt|le|ge)(_s|_u)?$/.test(source.op))
+    );
   }
 
   /** Whether it is an `if` whose value could be the answer of a conversion instead. */
@@ -147,7 +148,7 @@ class ConversionDemand {
       if (join === NONE || --uses[value]! > 0) return;
       // A legal join can hide an arm with a different logical carrier. Both
       // new intrinsic arguments must satisfy the direct externref contract.
-      for (const place of [1, 2]) if (!isPlainCarrier(types.get(packed.operandOf(join, place) as IrValueId))) return;
+      for (const place of [1, 2]) if (!isPlainCarrier(types.get(packed.operandOf(join, place)))) return;
       this.#projected[value] = test;
       this.#projectedCount++;
       pending.push(join);

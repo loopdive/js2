@@ -13,17 +13,17 @@ import type { ForeignCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import type { Annotation, FunctionDefinition, ImportedNames, Node } from "../syntax.js";
 import { F64 } from "../types.js";
-import { KERNELS } from "./torch/kernels.js";
 
 const FILE = "<kernels>";
 
 export class KernelCode implements ForeignCode {
   readonly module: CModule;
+  /** Sees the kernels of all of them. */
   private readonly unit: TranslationUnit;
   private readonly allocations: AllocSiteRegistry;
 
-  constructor(home: ModuleHome) {
-    const units = cUnits({ name: FILE, text: KERNELS });
+  constructor(home: ModuleHome, texts: Iterable<string>) {
+    const units = cUnits(Array.from(texts, (text) => ({ name: FILE, text })));
     this.unit = units[0]!;
     this.module = new CModule(units, home);
     this.allocations = home.allocations;

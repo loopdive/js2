@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Values and local variables of unknown type that get a boxed number somewhere, for the pass `split-numbers.ts`. */
 import { isPlainCarrier } from "../core/node-questions.js";
-import type { IrInstr, IrInstrIntrinsic, IrInstrSlotRead, IrInstrSlotWrite, IrValueId } from "../core/nodes.js";
-import { IF, LABEL_JUMP, NUMBER_BOX, RAW_WASM, SLOT_READ, SLOT_WRITE } from "../packed/operations.js";
+import type { IrInstr, IrInstrIntrinsic, IrValueId } from "../core/nodes.js";
+import { Kind } from "../packed/codes.js";
+import { NUMBER_BOX } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { stateSlotsOf } from "./effects.js";
 import { leastFixpoint } from "./least-fixpoint.js";
@@ -21,10 +22,6 @@ export interface NumberJoin {
 export const isNumberBox = (instr: IrInstr): instr is IrInstrIntrinsic =>
   instr.kind === "intrinsic" && instr.id === "js.number.box" && !instr.provider;
 
-/** The slot that a `slot.read` or a `slot.write` names. */
-export const slotOf = (packed: PackedFunction, instr: number): number =>
-  (packed.sources[instr] as IrInstrSlotRead | IrInstrSlotWrite).slotIndex;
-
 /** The boxes of `packed` and the numbers in them. */
 export function numberBoxes(packed: PackedFunction): Map<number, number> {
   const boxes = new Map<number, number>();
@@ -35,10 +32,10 @@ export function numberBoxes(packed: PackedFunction): Map<number, number> {
 
 /** Whether `instr` is an `if` with a value to whose arms a pass can append: none ends in a labeled exit. */
 export function isOpenJoin(packed: PackedFunction, instr: number): boolean {
-  if (packed.operationOf(instr) !== IF) return false;
+  if (packed.operationOf(instr) !== Kind.if) return false;
   for (const side of [THEN, ELSE]) {
     const last = packed.lastOf(packed.bufferOf(instr, side));
-    if (last !== NONE && packed.operationOf(last) === LABEL_JUMP) return false;
+    if (last !== NONE && packed.operationOf(last) === Kind["br.label"]) return false;
   }
   return true;
 }
@@ -50,7 +47,7 @@ export function numberJoins(packed: PackedFunction, boxes: ReadonlyMap<number, n
   const types = irValueTypes(packed.fn);
   const isCarrier = (value: number): boolean => isPlainCarrier(types.get(value as IrValueId));
   for (const instr of packed.inOrder()) {
-    if (packed.operationOf(instr) !== IF) continue;
+    if (packed.operationOf(instr) !== Kind.if) continue;
     const [thenValue, elseValue] = [packed.operandOf(instr, 1), packed.operandOf(instr, 2)];
     const side = boxes.has(thenValue) ? THEN : ELSE;
     const [boxed, other] = side === THEN ? [thenValue, elseValue] : [elseValue, thenValue];
@@ -84,11 +81,11 @@ export function slotAccesses(packed: PackedFunction): SlotAccesses {
   if (slots.size === 0) return { slots, reads, writes };
   for (const instr of packed.inOrder()) {
     const operation = packed.operationOf(instr);
-    if (operation === SLOT_READ) reads.set(packed.result[instr]!, slotOf(packed, instr));
-    else if (operation === SLOT_WRITE)
-      writes.push({ instr, slot: slotOf(packed, instr), value: packed.operandOf(instr, 0) });
+    if (operation === Kind["slot.read"]) reads.set(packed.result[instr]!, packed.slotOf(instr));
+    else if (operation === Kind["slot.write"])
+      writes.push({ instr, slot: packed.slotOf(instr), value: packed.operandOf(instr, 0) });
     // Embedded Wasm can name any slot.
-    else if (operation === RAW_WASM) slots.clear();
+    else if (operation === Kind["raw.wasm"]) slots.clear();
     else for (const slot of stateSlotsOf(packed.sources[instr]!)) slots.delete(slot);
   }
   return { slots, reads, writes };
