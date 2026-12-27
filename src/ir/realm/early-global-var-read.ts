@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { SHORT_CIRCUIT } from "../../shared/short-circuit-operators.js";
 import { isNonReferenceName, isPlainAssignmentTarget } from "../../shared/binding-writes.js";
 import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
@@ -7,15 +8,6 @@ import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { isGlobalConstantVar, moduleInitBindings } from "../modules/module-init-vars.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
-
-const CONDITIONAL_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.AmpersandAmpersandToken,
-  ts.SyntaxKind.BarBarToken,
-  ts.SyntaxKind.QuestionQuestionToken,
-  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
-  ts.SyntaxKind.BarBarEqualsToken,
-  ts.SyntaxKind.QuestionQuestionEqualsToken,
-]);
 
 /** A node that runs whenever the one it belongs to does, or a list of nodes that may not. */
 type Step = ts.Node | readonly ts.Node[];
@@ -43,7 +35,7 @@ const firstChildDecides = (node: ts.Node): boolean =>
   ts.isSwitchStatement(node) ||
   ts.isConditionalExpression(node) ||
   ts.isOptionalChain(node) ||
-  (ts.isBinaryExpression(node) && CONDITIONAL_OPERATORS.has(node.operatorToken.kind));
+  (ts.isBinaryExpression(node) && SHORT_CIRCUIT.has(node.operatorToken.kind));
 
 /** A stored value before the target it goes to, but a function after it: its body runs later. */
 const inOrder = (value: ts.Expression, target: ts.Node): readonly Step[] =>

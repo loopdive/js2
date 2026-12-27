@@ -9588,7 +9588,7 @@ function coerceReturnValue(value: IrValueId, cx: LowerCtx, sourceExpression?: ts
   // host lane has string ≡ externref; on a native-string lane the string
   // result is `(ref null $AnyString)` and the unconverted externref would fail
   // Wasm validation. Demote to legacy (which coerces) — same clean
-  // "not in slice" fallback as the dynamic arm above.
+  // "not in slice" fallback as the dynamic arm above. A number or boolean stands only in code that nothing gets to.
   if (declared?.kind === "string") {
     const text = asNativeString(value, cx);
     if (text !== value) return text;
@@ -9599,7 +9599,7 @@ function coerceReturnValue(value: IrValueId, cx: LowerCtx, sourceExpression?: ts
         `ir/from-ast: externref returned into a native 'string' result needs a checked conversion in ${cx.funcName}`,
       );
     }
-    return value;
+    return lowerPrimitiveToString(cx.builder, value, carrierStringFamily(cx.builder.typeOf(value))) ?? value;
   }
   // (#7258) A dynamic carrier into a BOOL result: the selector admits only a
   // boolean-holding `var x;` local (`concreteResultRecoversDynamic`).

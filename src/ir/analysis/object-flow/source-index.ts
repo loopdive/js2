@@ -21,8 +21,10 @@ import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../s
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
 import { isStoredBeforeRead } from "./first-store.js";
+import { Locals } from "./locals.js";
 import type { ProgramModules } from "./program-modules.js";
 import { storeWhereMissing } from "./store-where-missing.js";
+import { NO_PARTS, variableParts } from "./variable-parts.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
 export type Binding = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
@@ -186,13 +188,25 @@ function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: b
     return sourceRunsDynamicCode(source) ? reason : undefined;
   };
 
+  const locals = new Locals(index.mentions, index.stores, checker);
+  /** Whether only code that spells the name can use the variable or parameter. */
+  const isPrivate = (declaration: ts.Declaration): boolean =>
+    !isDynamic &&
+    !index.aliased.has(declaration.parent) &&
+    hiddenName(declaration as ts.NamedDeclaration) === undefined;
+  const changing = [...index.stores.keys()].filter((symbol) => symbol.declarations?.every(isPrivate));
+  const parts = isAudit ? NO_PARTS : variableParts(changing.flatMap((symbol) => locals.of(symbol) ?? []));
+
   /** A `var` that code may read before its first store. */
   const startsUndefined = (declaration: ts.VariableDeclaration): boolean => {
     const list = declaration.parent;
     if (!api.isVariableDeclarationList(list)) return false;
     if (api.isForInStatement(list.parent) || api.isForOfStatement(list.parent)) return isVarDeclarationList(list);
-    if (!declaration.initializer)
-      return !isStoredBeforeRead(declaration, index.mentions.get(declaration.name.getText()) ?? [], checker);
+    if (!declaration.initializer) {
+      const symbol = checker.getSymbolAtLocation(declaration.name);
+      const local = symbol && locals.of(symbol);
+      return !local || !isStoredBeforeRead(declaration, local);
+    }
     if (!isVarDeclarationList(list)) return false;
     return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)
@@ -202,7 +216,7 @@ function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: b
   const isAtTop = (declaration: ts.Declaration): boolean =>
     varScopeOf(declaration, isScript) === source || !api.findAncestor(declaration.parent, isScope);
 
-  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined };
+  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined, parts };
 }
 
 /** (#9165) The same for all files of a program. With `isAudit`, code that a text gives is reported by itself, and does not count. */
@@ -222,6 +236,10 @@ export function indexSources(
     nodes: all.flatMap(({ nodes }) => nodes),
     declarations: all.flatMap(({ declarations }) => declarations),
     stores: new Map(all.flatMap(({ stores }) => [...stores])),
+    parts: {
+      of: new Map(all.flatMap(({ parts }) => [...parts.of])),
+      all: new Map(all.flatMap(({ parts }) => [...parts.all])),
+    },
     aliased: new Set(all.flatMap(({ aliased }) => [...aliased])),
     hasExports: all.some(({ hasExports }) => hasExports),
     isDynamic: all.some(({ isDynamic }) => isDynamic),

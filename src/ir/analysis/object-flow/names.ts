@@ -95,9 +95,10 @@ export class Names {
     return this.#declared.has(name);
   }
 
-  bind(symbol: ts.Symbol | undefined, value: Known): void {
+  /** `at`: the identifier that the store is made through, if it is one of a variable. */
+  bind(symbol: ts.Symbol | undefined, value: Known, at?: ts.Identifier): void {
     if (!symbol) return;
-    this.#cell(symbol).add(value);
+    this.#cell(symbol, at).add(value);
     this.#hiding.read();
     const since = this.#hidden.get(symbol);
     if (since !== undefined) this.#give(value, since);
@@ -125,7 +126,8 @@ export class Names {
     const lexical = this.#lexical.get(symbol);
     if (isBefore) first.before.add(UNDEFINED);
     if (lexical) this.#lexicalReads.set(at, this.#lexicalReads.get(at) || this.flow.clock.isBefore(lexical, at));
-    const value = isBefore ? join(this.#cell(symbol), UNDEFINED) : this.#cell(symbol);
+    const cell = this.#cell(symbol, at);
+    const value = isBefore ? join(cell, UNDEFINED) : cell;
     // The checker does not say what a name inside `with` declares.
     if (this.isDynamic) return join(value, open("name that code the file does not spell out can reach", at));
     return isBinding(declaration) ? this.refine(declaration, value) : value;
@@ -134,8 +136,10 @@ export class Names {
   /** What `declaration` declares holds. */
   declared(declaration: ts.NamedDeclaration): Known | undefined {
     const symbol = declaration.name && this.checker.getSymbolAtLocation(declaration.name);
-    const value = symbol && this.#cells.get(this.#key(symbol));
-    if (!value) this.#bound.read();
+    const cells = symbol ? this.#partsOf(symbol).map((part) => this.#cells.get(this.#key(symbol, part))) : [];
+    const bound = cells.filter((cell) => cell !== undefined);
+    if (bound.length < cells.length) this.#bound.read();
+    const value = bound.length > 0 ? join(...bound) : undefined;
     const { before } = (symbol && this.#vars.get(symbol)) ?? {};
     return value && before ? join(value, before) : value;
   }
@@ -245,18 +249,25 @@ export class Names {
     return this.#globalWrites.has(name) || this.flow.outside.mayChangeGlobal(name);
   }
 
-  #cell(symbol: ts.Symbol): Cell {
-    const key = this.#key(symbol);
+  /** What `at` reads or stores in. Without it, or where the uses have no parts, what `symbol` holds at first. */
+  #cell(symbol: ts.Symbol, at?: ts.Identifier): Cell {
+    const [first] = this.#partsOf(symbol);
+    const part = (at && this.index.parts.of.get(at)) ?? first;
+    const key = this.#key(symbol, part);
     if (!this.#cells.has(key)) {
       this.#cells.set(key, this.flow.cell());
       this.#bound.changed();
-      this.#cells.get(key)!.add(this.#first.get(symbol) ?? NONE);
+      if (part === first) this.#cells.get(key)!.add(this.#first.get(symbol) ?? NONE);
     }
     return this.#cells.get(key)!;
   }
 
-  #key(symbol: ts.Symbol): object {
-    return symbol.valueDeclaration ? this.flow.contexts.copyOfVariable(symbol, symbol.valueDeclaration) : symbol;
+  #partsOf(symbol: ts.Symbol): readonly [object, ...object[]] {
+    return this.index.parts.all.get(symbol) ?? [symbol];
+  }
+
+  #key({ valueDeclaration }: ts.Symbol, part: object): object {
+    return valueDeclaration ? this.flow.contexts.copyOfVariable(part, valueDeclaration) : part;
   }
 
   #start(symbol: ts.Symbol, value: Known): void {

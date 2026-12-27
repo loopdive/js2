@@ -2,6 +2,7 @@
 //
 // (#8869, #8944) Which fields a constructor always gives its object before anything can read them.
 import type ts from "typescript";
+import { SHORT_CIRCUIT } from "../../../shared/short-circuit-operators.js";
 import { ts as api } from "../../../ts-api.js";
 
 /** What runs on a new object, in order: that of a parent with `super(…)`, or first where there is no body. */
@@ -197,15 +198,6 @@ export const isFieldOfThis = (node: ts.Node): node is ts.PropertyAccessExpressio
 /** The object leaves the walked code, or `eval` can reach it. */
 const showsThis = (node: ts.Node): boolean =>
   isThis(node) || node.kind === api.SyntaxKind.SuperKeyword || (api.isIdentifier(node) && node.text === "eval");
-
-const SHORT_CIRCUIT: ReadonlySet<ts.SyntaxKind> = new Set([
-  api.SyntaxKind.AmpersandAmpersandToken,
-  api.SyntaxKind.BarBarToken,
-  api.SyntaxKind.QuestionQuestionToken,
-  api.SyntaxKind.AmpersandAmpersandEqualsToken,
-  api.SyntaxKind.BarBarEqualsToken,
-  api.SyntaxKind.QuestionQuestionEqualsToken,
-]);
 
 /** All its parts run, in order, where it is reached and nothing throws. */
 const runsAlways = (node: ts.Node): boolean =>
