@@ -302,6 +302,10 @@ export class BuiltIns {
 
   /** The built-in object at `path`, such as `Array.prototype`. */
   #object(path: string): AbstractObject {
+    return this.machine.madeAt(path, "built-in") ?? this.#create(path);
+  }
+
+  #create(path: string): AbstractObject {
     const isFunction = isEngineFunction(path);
     const parent = parentOf(path);
     return this.machine.objectAt(path, "built-in", {
@@ -387,8 +391,13 @@ export class BuiltIns {
 
   /** The object that the constructor at `path` makes, without what it stores there. */
   make(path: string, at: ts.Node): AbstractObject {
-    const { makes: name, isIterable, element } = constructorAt(path)!;
-    return this.machine.objectAt(at, `new ${path}`, { name, prototype: this.prototype(path), isIterable, element });
+    const { makes: name, isIterable, element, isOneForAll } = constructorAt(path)!;
+    return this.machine.objectAt(isOneForAll ? this.source : at, `new ${path}`, {
+      name,
+      prototype: this.prototype(path),
+      isIterable,
+      element,
+    });
   }
 
   #fill({ fill }: Constructor, call: Call): Known {
@@ -460,7 +469,7 @@ export class BuiltIns {
   }
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
-    this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at);
+    this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at, path);
   }
 
   /** A typed array does what an array does, where no table has another row for it. */

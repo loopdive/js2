@@ -288,9 +288,9 @@ export class ProgramFlow implements Machine {
   }
 
   /** A built-in gets the objects, and may use all that they hold. */
-  convert(values: Known, reason: string, at: ts.Node): void {
+  convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void {
     this.list(values, reason, at);
-    this.conversions.add(values);
+    this.conversions.add(values, builtIn);
   }
 
   remove(from: Known, key: Key): void {
@@ -414,7 +414,9 @@ export class ProgramFlow implements Machine {
       const held = type.name === PROMISE ? type.elements : NONE;
       if (!isOwn) return held === NONE ? only(type) : held;
       this.thenables.add(only(type));
-      return join(held, this.#settledBy(then, only(type), at));
+      // (#9849) An object stands for several of a run, and not each of them has to have a `then`, or one to call.
+      const isSettled = [...then.types].every((each) => (typeof each === "string" ? each : each.name) === "Function");
+      return join(held, isSettled ? NONE : only(type), this.#settledBy(then, only(type), at));
     });
     return join(openPart(value), ...values);
   }

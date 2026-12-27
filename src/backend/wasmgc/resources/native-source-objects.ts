@@ -211,6 +211,8 @@ import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import { fillJsonPlainWriter, reserveJsonPlainWriter } from "./native-json-plain.js";
 import {
   adoptRegExpMatcher,
+  disownRegExp,
+  recompilesBody,
   type reserveNativeRealmRegExpMatch,
   type reserveNativeRealmRegExpResources,
 } from "./native-realm-regexp.js";
@@ -355,6 +357,8 @@ interface OwnHelper {
     lowerLibrary: LowerLibraryFunction,
   ) => NeutralFunction & { readonly ordinaryHits?: number };
   readonly servedAs?: OrdinaryObjectRuntimeFeature;
+  /** Its text is the compiler's own, so no program changes its body: a compiled library that carries it has the same. */
+  readonly isLibraryText?: boolean;
 }
 export type NativeSourceObjectOwnHelper = OwnHelper;
 /** An operation that is a row of its own where the program calls it, and a helper of the adapters that call it. */
@@ -538,6 +542,8 @@ type Row =
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
       readonly own?: readonly OwnHelper[];
+      /** {@link OwnHelper.isLibraryText}. */
+      readonly isLibraryText?: boolean;
     }
   | {
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
@@ -680,6 +686,18 @@ const ROWS = {
   "js.object.regexp-adopt-matcher": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ regexp }) => adoptRegExpMatcher(regexp ?? fail("missing RegExp storage")),
+  },
+  "js.object.regexp-recompiles": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel, regexp }, tx) => {
+      const operands = nativeBuiltinFunctionOperands(tx, kernel);
+      const prototype = readBuiltinRealmGlobal(operands, heldPrototype(operands.objects, REGEXP_PROTOTYPE_ID));
+      return recompilesBody(regexp ?? fail("missing RegExp storage"), prototype);
+    },
+  },
+  "js.object.regexp-disown": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ regexp }) => disownRegExp(regexp ?? fail("missing RegExp storage")),
   },
   "js.object.try-regexp-line-terminator-range": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
@@ -1391,6 +1409,7 @@ export function fillNativeSourceObjectResources(
   }
   fillStatefulNumbers(tx, owner.statefulNumbers);
   for (const [helper, token] of owner.helpers) {
+    if (helper.isLibraryText && tx.fillsFromLibrary(token)) continue;
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
     const definition = helper.body(owner.dependencies, tx, needs, lowerLibrary);
     const { servedAs } = helper;
@@ -1402,7 +1421,7 @@ export function fillNativeSourceObjectResources(
   const realmValues = new Map<number, readonly NeutralInstr[]>();
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
-    if (!adapter) continue;
+    if (!adapter || (adapter.isLibraryText && tx.fillsFromLibrary(token))) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
     const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own, lowerLibrary);
     tx.fillFunction(token, withTypedArrayAccessOf(tx, owner.dependencies, feature, { ...rest, body }));

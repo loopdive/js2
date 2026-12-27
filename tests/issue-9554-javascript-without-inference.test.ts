@@ -55,6 +55,15 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
      function get() { return last; }`,
     `out.push(typeof get(), get(), i);`,
   ),
+  "elements that are texts, taken from an array until it has none": seen(
+    `const a = ["a", "b"], b = ["c"];`,
+    `for (let i = 0; i < 3; i++) { const x = a.pop(); out.push(typeof x, x === undefined ? "none" : x + 1); }
+     for (let i = 0; i < 2; i++) { const x = b.shift(); out.push(typeof x, String(x)); }`,
+  ),
+  "a loop over texts, one of which is undefined": seen(
+    `const a = ["a", undefined, "b"];`,
+    `for (const x of a) out.push(typeof x, x === undefined ? "none" : x + 1);`,
+  ),
   "a result that only the flow knows": seen(
     `const yes = true, two = yes + 1; function get() { return two; } function sum(a, b) { let z = yes + 1; z = a + b; return z; }`,
     `out.push(typeof get(), get(), typeof sum(1, 2), sum(1, 2));`,

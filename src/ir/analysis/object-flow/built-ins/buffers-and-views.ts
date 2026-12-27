@@ -17,6 +17,7 @@ const ELEMENTS: Readonly<Record<string, Known>> = {
   Uint16Array: INT32,
   Int32Array: INT32,
   Uint32Array: NUMBER,
+  Float16Array: NUMBER,
   Float32Array: NUMBER,
   Float64Array: NUMBER,
   BigInt64Array: BIGINT,
@@ -49,11 +50,12 @@ const typedArray = (name: string, element: Known): Constructor => ({
 
 const buffer = (name: string): Constructor => ({
   makes: name,
+  isOneForAll: true,
   fill: ({ args, at, in: { machine } }) => machine.read(argument(args, 1), "maxByteLength", at),
 });
 
 export const BUFFERS_AND_VIEWS: Readonly<Record<string, Constructor>> = {
   ...Object.fromEntries(BUFFERS.map((name) => [name, buffer(name)])),
   ...Object.fromEntries(Object.entries(ELEMENTS).map(([name, element]) => [name, typedArray(name, element)])),
-  DataView: { makes: "DataView", fill: keepBuffer },
+  DataView: { makes: "DataView", isOneForAll: true, fill: keepBuffer },
 };
