@@ -36,7 +36,7 @@ In yaml, `toJSON(_, ctx)` got an unknown `ctx`: every method that the language c
 - `object-flow/program-modules.ts`: `loadsNothing(call)` for an `import()` with a literal specifier that names no module of
   the program, by the function that the lowering finds them with (`namedModules`). Only other imports refuse the analysis.
 - `object-flow/evaluation.ts`: such a call gives a promise that is never fulfilled.
-- `object-flow/names.ts`: `isUndeclared`: a name that only a host has (`HOST_ONLY_GLOBAL_NAMES`) and that no library of the
+- `object-flow/names.ts`: `isMissing`: a name that only a host has (`isUnheldGlobalName`) and that no library of the
   program supplies is missing, whatever types are loaded.
 - `object-flow/outside.ts`: `PASSED`, what the language passes to a method by its name. One map of functions to names
   replaces two sets.
@@ -51,6 +51,10 @@ In yaml, `toJSON(_, ctx)` got an unknown `ctx`: every method that the language c
 
 yaml, lodash-es and hono have more causes: values read under computed names off built-in prototypes, `Function("return
 this")()[name]`, and classes from js2's own library (`Request`), whose code the analysis does not see.
+
+The analysis now also runs for programs with such an import, which costs them build time: with `target: "wasi"` and
+`ir: true`, a small program that imports a `node:` module this way brings Node's library and took 200 instead of 121 s
+to build and run (one run each on a busy machine). A program without the import paid for the analysis before, too.
 
 Acceptance:
 
