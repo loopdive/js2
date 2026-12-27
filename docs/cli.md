@@ -387,6 +387,19 @@ A program that has to change built-ins first can freeze them later, by calling `
 js2wasm main.js --freeze-built-ins --guard-keys
 ```
 
+### `--reach`, `--accept-reach <file>`, `--check-reach <file>`
+
+What the code of each npm package in the program can reach: network, files, environment, global variables, built-ins, and
+`unknown` where js2 cannot tell. `--reach` prints the list and `--accept-reach` also writes it to a file; neither builds
+anything. `--check-reach` stops the build with status 1 where a package reaches more than the file says. Give all three
+the options of the build. What the list covers, and what it does not:
+[What each npm package can reach](package-reach.md).
+
+```bash
+js2wasm main.js --accept-reach js2-reach.json
+js2wasm main.js --check-reach js2-reach.json
+```
+
 ### `--js-string-builtins`
 
 On the IR path with `--target standalone`: a string that JavaScript passes to an export
