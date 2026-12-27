@@ -57,8 +57,8 @@ total = total + area() * 2;                                    // a number made 
 | A function declared inside another one is a closure like the literals: known if every call is a plain `f(…)` that reaches known closures only | `src/ir/functions/known-closures.ts`; what was named after literals there and in `proven-types.ts` is named after closures |
 | Its proven type is none that the source gives, so the entry of the function around it still makes it, and the `let` and `const` that it reads | `src/ir/functions/entry-lexicals.ts` |
 | A parameter that a known closure takes as a value of any type is one for its reads too, whatever the flow finds it to hold | `parameterIsDynamic` in `src/ir/dynamic/source-dynamic-contracts.ts` |
-| An operator that the flow finds no value for, since an operand only throws, counts as a number like any other numeric operator, and so do the variables that would hold it | `wouldBeNumber` in `src/ir/functions/found-types.ts` |
-| Three tests wrote out how a program is compared with the JS engine | `expectSameNumber` in `tests/helpers/number-programs.ts` |
+| An operator that the flow finds no value for, since an operand only throws, counts as a number like any other numeric operator, and so does a variable that starts with one | `givesOther` in `src/ir/functions/found-types.ts` |
+| The three tests touched here share how a program is compared with the JS engine; at least 12 other files still write it out | `expectSameNumber` in `tests/helpers/number-programs.ts` |
 
 Two tests expected what is no longer so: a nested function that answers a Boolean is not proven, whatever type it
 declares (`issue-8378-function-results`), and `o.x **= 2` runs (`issue-7354-o7-compound-member`).
@@ -71,3 +71,38 @@ The branch contains #9946 (PR 9760), whose rule for numeric operators the last f
   function is replaced, called with other arguments, handed on, constructed, or called before what it reads is there.
 - The loop above is as fast as with an arrow function.
 - Code quality: no second analysis for declared functions, no second list of numeric operators.
+
+## Result
+
+Best of six runs, 3,000,000 calls, WasmGC, Node 25.9 on a cloud machine with four cores, 2026-12-27:
+
+| `g` | before | now | as an arrow function | Node |
+| --- | ---: | ---: | ---: | ---: |
+| `x * 2 + 1` | 61 ms | 2.7 ms | 2.3 ms | 5.8 ms |
+| `x * k`, `const k` around it | 64 ms | 8.6 ms | 2.1 ms | 8.2 ms |
+| `x * k + m`, `const k; let m` | 72 ms | 22 ms | 2.4 ms | 8.6 ms |
+| `s = s + x`, `let s` | 55 ms | 41 ms | 3.7 ms | 17 ms |
+
+- The cases of #8378 pass, on main three fail. 19 of the 22 functions of the new test have the right answer on main too:
+  they are there for what the change could break. The two faults of #9554 and the size of the module fail there.
+- About 700 programs answer as in Node: 100 written ones and 60 random programs of 12 functions each before the review,
+  300 written and 210 random ones by the reviewer, most of them on both backends.
+- Simplified: one step "what this expression hands on" for the two questions about operands in `found-types.ts`; one
+  name, `form`, for what a known closure gets and gives.
+
+## Review
+
+A reader with fresh context found no wrong answer, no crash and no refusal that this change brings. Repaired since: three
+comments that were no longer true, the second name of the form, the repeated walk over operands. Kept: `entry-lexicals.ts`
+asks for the annotations and the known closure, `function-hoisting.ts` for the signature that follows from the two,
+because the first has no resolver to ask.
+
+## Open
+
+- A function that reads or writes a `let` or `const` around it still does so through a cell of any type, made at the
+  entry (`entry-lexicals.ts`), since it can run before the declaration. An arrow function can't, hence the difference in
+  the table.
+- `let w = true; w = fail() * 2`, where `fail` only throws, in a program that also has an object literal with a layout of
+  its own: the module is refused, as on main. `localStorage` in `src/ir/classes/sealed-locals.ts` gives `w` a Boolean's
+  slot, because the flow finds no other value.
+- `v = v + null` with a number `v` is refused, as on main.

@@ -69,8 +69,8 @@ export type FunctionLocalDeclaration = ts.FunctionDeclaration & { readonly body:
 
 /**
  * (#7354 L0c) A function declaration with a body inside a function, not a script's: on the Prepared lane it is a
- * function value its function makes at entry (from-ast hoists one with the all-dynamic contract), so the program may
- * create function objects.
+ * function value its function makes at entry (from-ast hoists one that has a `dynamicClosureSignature`), so the program
+ * may create function objects.
  */
 export function isFunctionLocalDeclaration(node: ts.Node): node is FunctionLocalDeclaration {
   return ts.isFunctionDeclaration(node) && node.body !== undefined && !ts.isSourceFile(node.parent);

@@ -15,9 +15,9 @@ const known = new WeakMap<ts.Node, KnownClosure>();
 
 export function recordKnownClosure(
   node: ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.CallExpression,
-  closure: KnownClosure,
+  form: KnownClosure,
 ): void {
-  known.set(node, closure);
+  known.set(node, form);
 }
 
 export const knownClosureOf = (node: ts.Node): KnownClosure | undefined => known.get(node);

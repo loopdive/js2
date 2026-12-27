@@ -92,11 +92,12 @@ function plainClosures(source: ts.SourceFile): ReadonlySet<Closure> {
   return found;
 }
 
-/** A function expression's own name is a binding that its calls would have to pass on. */
 const isClosure = (node: ts.Node): node is Closure =>
-  ts.isArrowFunction(node) || (ts.isFunctionExpression(node) && !node.name) || isFunctionLocalDeclaration(node);
+  ts.isArrowFunction(node) || ts.isFunctionExpression(node) || isFunctionLocalDeclaration(node);
 
-const isPlain = ({ asteriskToken, modifiers, type, parameters, body }: Closure): boolean =>
+const isPlain = ({ kind, name, asteriskToken, modifiers, type, parameters, body }: Closure): boolean =>
+  // An expression's own name is a binding that its calls would have to pass on.
+  (kind === ts.SyntaxKind.FunctionDeclaration || !name) &&
   !asteriskToken &&
   !modifiers?.length &&
   !type &&

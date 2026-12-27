@@ -325,7 +325,7 @@ function sourceBooleanResult(
     : undefined;
 }
 
-/** What a resolver answers of function literals and their calls. */
+/** What a resolver answers of closures and their calls. */
 const closureContracts = (
   policy: LanePolicy,
   costs: { readonly closuresBindReceivers: boolean; readonly closuresReadArgumentsEntry: boolean },
@@ -341,8 +341,8 @@ const closureContracts = (
   closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
   isOnlyCalledDirectly: (fn) => knownClosureOf(fn) !== undefined,
   knownCallSignature: (call) => {
-    const known = knownClosureOf(call);
-    return known && knownClosureSignature(known);
+    const form = knownClosureOf(call);
+    return form && knownClosureSignature(form);
   },
   dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
 });
@@ -382,8 +382,8 @@ function sourceDynamicClosureSignature(
   policy: LanePolicy,
   expression: ts.FunctionLikeDeclaration,
 ): IrClosureSignature | undefined {
-  const known = knownClosureOf(expression);
-  if (known) return knownClosureSignature(known);
+  const form = knownClosureOf(expression);
+  if (form) return knownClosureSignature(form);
   if (!allDynamicClosure(policy, expression)) return undefined;
   const defaultParamStart = expression.parameters.findIndex(endsExpectedArguments);
   return {
@@ -515,7 +515,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly unboundGlobalName?: (node: ts.Identifier) => UnboundGlobalName | undefined;
     /** (#7354 Fa) The all-dynamic signature of an unannotated function expression, if the lane admits one. */
     readonly dynamicClosureSignature?: (expression: ts.FunctionLikeDeclaration) => Signature | undefined;
-    /** (#9173) What `src/shared/known-closures.ts` holds of a call and of a function literal. */
+    /** (#9173) What `src/shared/known-closures.ts` holds of a call and of a closure. */
     readonly isOnlyCalledDirectly?: (expression: ts.Node) => boolean;
     readonly knownCallSignature?: (call: ts.CallExpression) => IrClosureSignature | undefined;
     /** (#7354 Fa) {@link staticFunctionValue}. */
