@@ -5,18 +5,17 @@ import type { ClassDefinition } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
 import { Scope } from "./scope.js";
+import { SPECIAL } from "./operators.js";
 import { runStatements } from "./statements.js";
 import { ClassObject } from "./values.js";
-
-const OPERATORS = "add sub mul truediv floordiv mod pow matmul".split(" ");
 
 /** What the evaluation asks a class for. Any other name with a meaning in Python would be overlooked. */
 const SPECIAL_NAMES: ReadonlySet<string> = new Set(
   [
-    ..."init call len bool getitem setitem iter contains getattr str repr neg eq ne lt le gt ge enter exit doc post_init".split(
+    ..."init call len bool getitem setitem iter contains getattr str repr neg pos invert abs int float index round divmod eq ne lt le gt ge enter exit doc module post_init".split(
       " ",
     ),
-    ...OPERATORS.flatMap((name) => [name, `r${name}`, `i${name}`]),
+    ...Object.values(SPECIAL).flatMap((name) => [name, `r${name}`, `i${name}`]),
   ].map((name) => `__${name}__`),
 );
 

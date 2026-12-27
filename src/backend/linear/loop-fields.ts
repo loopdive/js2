@@ -7,7 +7,7 @@
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import { type CallGraph, mayReach } from "./call-graph.js";
+import { type CallGraph, type FunctionSet, mayReach } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { assignedIn } from "./local-facts.js";
 
@@ -26,7 +26,7 @@ export class LoopFields {
   readonly #calls: CallGraph;
   /** What each function writes itself. */
   readonly #written: readonly (readonly Field[])[];
-  readonly #writers = new Map<string, ReadonlySet<number>>();
+  readonly #writers = new Map<string, FunctionSet>();
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, calls: CallGraph) {
     this.#types = types;
@@ -61,7 +61,7 @@ export class LoopFields {
   }
 
   /** The functions that may write the field, themselves or through what they call. */
-  #writersOf(read: Field): ReadonlySet<number> {
+  #writersOf(read: Field): FunctionSet {
     const key = `${read.type}:${read.field}`;
     let writers = this.#writers.get(key);
     if (!writers) {

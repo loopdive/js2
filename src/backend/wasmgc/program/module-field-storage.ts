@@ -5,9 +5,16 @@ import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { projectionRewriter } from "./closed-projection.js";
+import { moduleObjects } from "./module-object-fields.js";
 import { inspectReceiverSites } from "./receiver-helper-sites.js";
 
 export interface ModuleFieldStorage {
+  readonly fields: readonly { key: number; comparisons?: Map<NeutralInstr, NeutralInstr> }[];
+  readonly object: number;
+  readonly propMap: number;
+  readonly propEntry: number;
+  readonly hashedString: number;
   readonly vector: number;
   readonly length: number;
   readonly sentinel: number;
@@ -19,7 +26,14 @@ const empty = { kind: "empty" } as const;
 const maxFields = 128;
 const maxClearedFields = 384;
 
-function bindSlot(typeIdx: number, plan: ModuleFieldStorage, index: number, entry: number): NeutralInstr[] {
+type Objects = ReturnType<typeof moduleObjects>;
+function bindSlot(
+  typeIdx: number,
+  plan: ModuleFieldStorage,
+  index: number,
+  entry: number,
+  objects: Objects,
+): NeutralInstr[] {
   let dispatch: NeutralInstr[] = [
     get(index),
     { op: "br_table", targets: Array.from({ length: plan.length }, (_, i) => i), defaultDepth: plan.length },
@@ -30,6 +44,7 @@ function bindSlot(typeIdx: number, plan: ModuleFieldStorage, index: number, entr
       globalGet(plan.vector),
       get(entry),
       { op: "record.set", type: typeIdx, field: fieldIdx },
+      ...objects.update(fieldIdx, entry),
       { op: "br", depth: plan.length - fieldIdx },
     ];
   // An out-of-range slot still traps, as sequence.set did.
@@ -38,7 +53,7 @@ function bindSlot(typeIdx: number, plan: ModuleFieldStorage, index: number, entr
   ];
 }
 
-type Edit = { readonly end: number; readonly body: NeutralInstr[] };
+type Edit = { slot: number } | { entry: number } | { start: number; count: number };
 
 // The binder must test the same saved descriptor before its only publication.
 // These intervening operations can only read its flags and branch away.
@@ -66,11 +81,9 @@ function checkedEntry(ops: NeutralInstr[], i: number, entry: number, propEntry: 
 export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   plan: ModuleFieldStorage,
-  propMap: number,
-  propEntry: number,
   children: Children,
 ): M {
-  const { vector, sentinel, binder, length } = plan;
+  const { vector, sentinel, binder, length, propMap, propEntry } = plan;
   if (length < 1 || length > maxFields || mod.imports.length) return mod;
   const root = mod.globals[vector];
   if (!root || root.mutable || root.type.kind !== "ref" || root.type.typeIdx !== propMap) return mod;
@@ -123,7 +136,7 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
       let edit: Edit;
       if (valid(slot) && entry?.op === "sequence.get" && entry.type === propMap) {
         reads++;
-        edit = { end: i + 3, body: [op, { op: "record.get", type: typeIdx, field: slot.value }] };
+        edit = { slot: slot.value };
       } else if (
         index === binder &&
         !bound &&
@@ -137,18 +150,8 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
         const sig = types[fn.typeIdx]?.definition;
         if (sig?.kind === "func" && checkedEntry(ops, i, entry.index, propEntry)) {
           provedEntry = sig.params.length + fn.locals.length;
-          edit = {
-            end: i + 4,
-            body: [
-              get(entry.index),
-              { op: "object.non_null" },
-              set(provedEntry),
-              ...bindSlot(typeIdx, plan, slot.index, provedEntry),
-            ],
-          };
-        } else {
-          edit = { end: i + 4, body: bindSlot(typeIdx, plan, slot.index, entry.index) };
         }
+        edit = { entry: entry.index };
       } else if (
         valid(slot) &&
         entry?.op === "global.get" &&
@@ -165,14 +168,7 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
           unknown = true;
           return;
         }
-        edit = {
-          end: i + 5,
-          body: Array.from({ length: write.value }, (_, offset): NeutralInstr[] => [
-            op,
-            entry,
-            { op: "record.set", type: typeIdx, field: slot.value + offset },
-          ]).flat(),
-        };
+        edit = { start: slot.value, count: write.value };
       } else {
         unknown = true;
         return;
@@ -186,24 +182,7 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
   if (!bound || !reads) return mod;
 
   const element = { kind: provedEntry === undefined ? "ref_null" : "ref", typeIdx: propEntry } as const;
-  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
-    const known = memo.get(ops);
-    if (known) return known;
-    const out: NeutralInstr[] = [];
-    memo.set(ops, out);
-    const row = edits.get(ops);
-    for (let i = 0; i < ops.length; i++) {
-      const edit = row?.get(i);
-      if (edit) {
-        out.push(...edit.body);
-        i = edit.end - 1;
-      } else out.push(children(ops[i]!, rewrite));
-    }
-    return out;
-  }
-
-  return {
+  const result: M = {
     ...mod,
     types: [
       ...mod.types,
@@ -228,17 +207,52 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
           }
         : g,
     ),
-    functions: mod.functions.map((fn, i) =>
-      affected.has(i)
-        ? {
-            ...fn,
-            body: rewrite(fn.body),
-            locals:
-              i === binder && provedEntry !== undefined
-                ? [...fn.locals, { name: "boundEntry", type: element }]
-                : fn.locals,
-          }
-        : fn,
-    ),
+    functions: [...mod.functions],
   };
+  const objects = moduleObjects(result, plan, typeIdx, provedEntry !== undefined);
+  const rewrite = projectionRewriter((ops, child) => {
+    const row = edits.get(ops);
+    const out: NeutralInstr[] = [];
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i]!;
+      const edit = row?.get(i);
+      if (!edit) {
+        const miss = op.op === "local.get" ? objects.misses.get(op) : undefined;
+        if (miss) out.push(...miss);
+        else out.push(objects.barrier(op) ?? children(op, child));
+      } else if ("slot" in edit) {
+        const fast = objects.read(edit.slot, ops[i + 3]);
+        if (fast) {
+          out.push(fast);
+          i += 3;
+        } else {
+          out.push(op, { op: "record.get", type: typeIdx, field: edit.slot });
+          i += 2;
+        }
+      } else if ("entry" in edit) {
+        if (provedEntry !== undefined) out.push(get(edit.entry), { op: "object.non_null" }, set(provedEntry));
+        out.push(...bindSlot(typeIdx, plan, 3, provedEntry ?? edit.entry, objects));
+        i += 3;
+      } else {
+        for (let field = edit.start; field < edit.start + edit.count; field++)
+          out.push(op, globalGet(sentinel), { op: "record.set", type: typeIdx, field }, ...objects.update(field));
+        i += 4;
+      }
+    }
+    return out;
+  });
+  for (const [index, fn] of mod.functions.entries()) {
+    if (!objects.active && !affected.has(index)) continue;
+    const body = rewrite(fn.body);
+    if (body !== fn.body)
+      result.functions[index] = {
+        ...fn,
+        body,
+        locals:
+          index === binder && provedEntry !== undefined
+            ? [...fn.locals, { name: "boundEntry", type: element }]
+            : fn.locals,
+      };
+  }
+  return result;
 }

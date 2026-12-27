@@ -32,6 +32,7 @@ import {
 import { isWordOperator } from "../core/number-operators.js";
 import { asVal, type IrType } from "../core/types.js";
 import { renameDirectOperands } from "./inline-small.js";
+import { flattenChoice, reuseStringBounds } from "./read-flat-strings.js";
 
 function zeroOf(type: IrType): IrConst {
   // A string from the skipped arm has no readers. A typed null needs no new allocation site in a stored function.
@@ -51,7 +52,9 @@ export function hoistInvariants(fn: IrFunction, nativeStrings = false): IrFuncti
   const visit = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     flatMapArray(buffer, (instr) => {
       const visited = mapNestedBuffers(instr, visit);
-      return isIrLoop(visited) ? new LoopInvariants(visited, effects, freshValue, nativeStrings).hoisted() : visited;
+      if (!isIrLoop(visited)) return visited;
+      const loop = nativeStrings ? reuseStringBounds(visited, fn) : visited;
+      return new LoopInvariants(loop, effects, freshValue, nativeStrings).hoisted();
     });
   const blocks = fn.blocks.map((block) => {
     const instrs = visit(block.instrs);
@@ -71,8 +74,10 @@ const SLOW_OPERATORS: ReadonlySet<string> = new Set([
 ]);
 
 /** It takes about as long as a read of a local, so it is only copied, for something else that moves. */
-function isCheap(instr: IrInstr): boolean {
+function isCheap(instr: IrInstr, nativeStrings: boolean): boolean {
   switch (instr.kind) {
+    case "coerce.to_externref":
+      return nativeStrings;
     case "const":
     case "select":
     case "slot.read":
@@ -106,6 +111,9 @@ class LoopInvariants {
   private certain = true;
   /** Whether the first pass may have ended before the instruction that the walk is at. */
   private mayHaveLeft = false;
+  /** A counted scan can amortize a call. Keep the inline flat arm of short
+   * sentinel searches, and never project a string ahead of possible user code. */
+  private scanning: boolean;
   private firstTest: IrValueId | undefined;
 
   constructor(
@@ -114,6 +122,7 @@ class LoopInvariants {
     private readonly freshValue: () => IrValueId,
     private readonly nativeStrings: boolean,
   ) {
+    this.scanning = nativeStrings && loop.kind === "for.loop" && !!loop.params?.length;
     this.written = effectsOf(loop, effects);
     forEachNestedBuffer(loop, (buffer) => {
       for (const root of buffer)
@@ -140,13 +149,18 @@ class LoopInvariants {
   private collect(buffer: readonly IrInstr[]): void {
     for (const instr of buffer) {
       if (instr.kind === "labeled.block") this.collect(instr.body);
-      else if (this.isInvariant(instr)) {
-        if (isCheap(instr)) this.copyable.add(instr.result!);
+      else if (this.scanning && instr.kind === "if") {
+        const join = flattenChoice(instr, this.definitions);
+        if (join && this.isInvariant(join)) this.move(join, instr);
+      } else if (this.isInvariant(instr)) {
+        if (isCheap(instr, this.nativeStrings)) this.copyable.add(instr.result!);
         else this.move(instr);
       }
       const own = effectsOf(instr, this.effects);
       this.mayHaveLeft ||= own.control || own.throws;
-      this.certain &&= !this.mayHaveLeft && !writesMemory(own);
+      const canContinue = !this.mayHaveLeft && !writesMemory(own);
+      this.certain &&= canContinue;
+      this.scanning &&= canContinue;
       const receiver = this.certain ? receiverOf(instr) : undefined;
       if (receiver !== undefined) this.present.add(receiver);
     }
@@ -166,7 +180,19 @@ class LoopInvariants {
   private canLeaveLoop(instr: IrInstr): boolean {
     // The native formatter takes an f64 and returns an immutable primitive. Its private cache is invisible to JS.
     // The same binding can be a host import outside standalone, where a call remains a full barrier.
-    if (instr.kind === "call") return this.nativeStrings && calledIntrinsic(instr) === IR_ASYNC_NUMBER_TO_STRING_FN;
+    if (instr.kind === "call") {
+      const symbol = calledIntrinsic(instr);
+      return (
+        (this.nativeStrings && symbol === IR_ASYNC_NUMBER_TO_STRING_FN) ||
+        (this.scanning && symbol === "js.object.string-flatten")
+      );
+    }
+    // Project the same native carrier, never a JS ToString conversion.
+    if (
+      this.scanning &&
+      (instr.kind === "coerce.to_externref" || (instr.kind === "intrinsic" && instr.id === "js.value.as_string"))
+    )
+      return true;
     if (!this.mayRunEarly(instr)) return false;
     const { reads, readSlots } = effectsOf(instr, this.effects);
     const { writes, writeSlots, allSlots } = this.written;
@@ -181,11 +207,11 @@ class LoopInvariants {
     return receiver !== undefined && (this.certain || this.present.has(receiver));
   }
 
-  private move(instr: IrInstr): void {
+  private move(instr: IrInstr, original = instr): void {
     const always = this.certain || !needsFirstPass(instr);
     const test = always ? undefined : this.testOfFirstPass();
     if (!always && test === undefined) return;
-    this.moved.add(instr);
+    this.moved.add(original);
     this.copyOperands(instr);
     const early = renameDirectOperands(instr, this.copies);
     this.front.push(test === undefined ? early : this.onlyIf(test, early));
@@ -215,7 +241,7 @@ class LoopInvariants {
     if (this.mayHaveLeft || (loop.kind === "while.loop" && loop.postCond)) return undefined;
     if (this.firstTest !== undefined) return this.firstTest;
     const stays = loop.cond.filter((instr) => !this.moved.has(instr));
-    if (stays.some((instr) => !isCheap(instr))) return undefined;
+    if (stays.some((instr) => !isCheap(instr, this.nativeStrings))) return undefined;
     const values = new Map(loop.params?.map(({ result }, index) => [result!, loop.inits![index]!]));
     for (const instr of stays) this.copy(instr, values);
     return (this.firstTest = values.get(loop.condValue) ?? loop.condValue);
