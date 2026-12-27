@@ -411,8 +411,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   moduleName?: string;
   /** Generate source map (default: false) */
   sourceMap?: boolean;
-  /** Set `false` to leave out {@link CompileResult.performanceReport}. */
-  performanceReport?: boolean;
+  /** `false` leaves out {@link CompileResult.performanceReport}; `"unknowns"` adds the causes of slow code (#9864). */
+  performanceReport?: boolean | "unknowns";
   /** Preserve the Wasm name section through optimization for profiling. */
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */

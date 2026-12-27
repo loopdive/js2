@@ -12,6 +12,7 @@ import {
   type IrFunction,
   type IrInstr,
   type IrInstrCall,
+  type IrSiteId,
   type IrValueId,
 } from "../core/nodes.js";
 import { type CallPlace, estimatedRuns, runsAt } from "./estimated-runs.js";
@@ -36,6 +37,16 @@ export interface SlowSpot {
   readonly runs: number;
   /** All of it together, in the unit of `Work.cost`. */
   readonly cost: number;
+  /** The operations of the source that it is a part of, where the IR names them. */
+  readonly operations: readonly SlowOperation[];
+}
+
+/** What one operation of the source costs, by the place that the trace of the lowering gave it. */
+export interface SlowOperation {
+  readonly site: IrSiteId;
+  /** The property that it looks up by name. */
+  readonly property?: string;
+  readonly cost: number;
 }
 
 /** A function of the source, with what it decides at run time, the most costly first. */
@@ -55,6 +66,7 @@ interface Site {
   readonly work: Work;
   readonly at: Pick<SlowSpot, "line" | "column">;
   readonly depth: number;
+  readonly property?: string;
 }
 
 interface FunctionSites {
@@ -91,7 +103,7 @@ function functionSites(program: AnnotatedProgram, units: SourceUnits): FunctionS
       const work = callee && units.isSource(callee) ? undefined : workOf(instr);
       const property = work?.reads === "property" ? texts.get(directUses(instr)[1]!) : undefined;
       if (property !== undefined) reads.push({ callee: property, depth });
-      if (work !== undefined) sites.push({ instr, work, at, depth });
+      if (work !== undefined) sites.push({ instr, work, at, depth, property });
       const inner = depth + (isLoop(instr) ? 1 : 0);
       forEachNestedBuffer(instr, (body) => body.forEach((nested) => visit(nested, inner)));
     };
@@ -143,16 +155,26 @@ export function sourceFunctions(program: AnnotatedProgram, texts: SourceTexts): 
     row.parts.push({ unitId: fn.unitId, name: fn.name });
     const original = { ...fn, name: own.get(fn.unitId)! };
     const values = new ValueNames(original, texts, ownName, units.originalOf(fn.unitId) === unit.id);
-    for (const { instr, work, at, depth } of sites) {
+    for (const { instr, work, at, depth, property } of sites) {
       const cause = values.cause(instr, work, depth > 0);
       const key = [at.line, work.text, cause?.reason, cause?.fix].join("|");
-      const before = row.spots.get(key) ?? { ...at, work: work.text, ...cause, count: 0, runs: 0, cost: 0 };
+      const before = row.spots.get(key) ?? {
+        ...at,
+        work: work.text,
+        ...cause,
+        count: 0,
+        runs: 0,
+        cost: 0,
+        operations: [],
+      };
       const often = runsAt(runs.get(fn.unitId)!, depth);
+      const cost = often * work.cost;
       row.spots.set(key, {
         ...before,
         count: before.count + 1,
         runs: Math.max(before.runs, often),
-        cost: before.cost + often * work.cost,
+        cost: before.cost + cost,
+        operations: instr.site ? [...before.operations, { site: instr.site, property, cost }] : before.operations,
       });
     }
   }
