@@ -192,7 +192,7 @@ out = hit + "," + a.length;`,
         "native-realm:builtins:unmodelled:realm-1",
       ]);
       // A text that is known only at run time.
-      expect(await stopOf(`${OTHER}for (var i = 0; i < 2; i++) other.eval("1 + " + i);`)).toEqual([
+      expect(await stopOf(`${OTHER}other.eval("1 + " + Math.random());`)).toEqual([
         "__js_value_unsupported_at",
         "__realm_builtin_caller:realm-1",
       ]);
