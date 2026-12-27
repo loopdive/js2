@@ -15,7 +15,7 @@ import { definitionsOf } from "../analysis/value-ranges.js";
 import { forEachInstr } from "../analysis/value-types.js";
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
-import { rewriteBlocks, withArmValues } from "./rewriting.js";
+import { rewriteBlocks } from "./rewriting.js";
 import { walksArraysAtOnce } from "../program/dynamic-iterator-record.js";
 import { ARRAY_LITERAL_HELPER, isRuntimeCall } from "../program/dynamic-realm-calls.js";
 import type { LegalizationProgram } from "../program/dynamic-value-kinds.js";
@@ -52,7 +52,8 @@ class SingleValues {
     if (this.iterables.size === 0) return this.fn;
     const blocks = rewriteBlocks(this.fn, (instr, out) => {
       if (instr.result !== null && this.elements.has(instr.result)) return;
-      if (instr.kind === "if" && this.iterables.has(instr.result!)) out.push(withArmValues(instr, this.valueOf));
+      if (instr.kind === "if" && this.iterables.has(instr.result!))
+        out.push({ ...instr, thenValue: this.valueOf(instr.thenValue), elseValue: this.valueOf(instr.elseValue) });
       else if (isRuntimeCall(instr, IR_DYN_ITERATOR_OPEN) && this.iterables.has(instr.args[0]!))
         out.push(...this.openSingle(instr));
       else out.push(instr);
@@ -91,7 +92,9 @@ class SingleValues {
   }
 
   /** The element in place of a literal that is not made. */
-  private readonly valueOf = (value: IrValueId): IrValueId => this.elements.get(value) ?? value;
+  private valueOf(value: IrValueId): IrValueId {
+    return this.elements.get(value) ?? value;
+  }
 
   private openSingle(open: IrInstrCall): IrInstr[] {
     const iterable = open.args[0]!;
