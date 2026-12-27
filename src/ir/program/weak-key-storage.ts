@@ -8,8 +8,8 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId } from "./builtin-prototype-keys.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { i32Const, type Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, carried, i32Const } from "./dynamic-value-types.js";
 
 /**
  * A private one-key store uses the same lookup, update and deletion algorithms. Its lifetime follows the

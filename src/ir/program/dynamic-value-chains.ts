@@ -41,6 +41,7 @@ import {
   booleanConst,
   booleanOf,
   carried,
+  i32Const,
   numberConst,
   statementIf,
 } from "./dynamic-value-types.js";
@@ -70,7 +71,7 @@ import {
 } from "./dynamic-value-kinds.js";
 
 export { knownKinds, type KnownKinds } from "./prepared-value-flow.js";
-export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
+export { BOOLEAN, CARRIER, I32, booleanConst, carried, i32Const } from "./dynamic-value-types.js";
 /** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
 export const anyOf = (b: Pick<ChainBuilders, "fresh">, tests: readonly Arm[]): Arm =>
   tests.reduce((any, next) => (r) => {
@@ -90,13 +91,6 @@ export function boxedBoolean(
 }
 
 export const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
-/** The constant i32 `value` into `result`: a selector, or a flag a realm contract takes as one. */
-export const i32Const = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "i32", value },
-  result,
-  resultType: I32,
-});
 
 /** The instructions that test a value for an `i32` code, and the Boolean they answer. */
 export type CodeTest = (code: number) => { readonly instrs: IrInstr[]; readonly is: IrValueId };
