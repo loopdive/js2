@@ -206,27 +206,33 @@ function globalObjectTest(
   return mayBeGlobalObject;
 }
 
-/** The names of `eligible` that the sources spell, by `rules`, beside the global object or a name they give it. */
-export function namesBesideGlobalObject(
+/**
+ * The search for the names of `eligible` that the sources spell, by `rules`, beside the global object or a name they give
+ * it. Which names those are is found once for all searches.
+ */
+export function globalObjectNameSearch(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
+): (
   eligible: Pick<ReadonlySet<string>, "has">,
   ...rules: readonly ((node: ts.Node) => SpelledKeys | undefined)[]
-): ReadonlySet<string> {
+) => ReadonlySet<string> {
   // Without one of these texts a source spells neither the object nor a name of its own for it.
   const sources = sourceFiles.filter((source) => /this|globalThis|\\/.test(source.text));
   const mayBeGlobalObject = globalObjectTest(checker, sources);
-  const spelled = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    for (const rule of rules) {
-      const { keys = [], objects = [] } = rule(node) ?? {};
-      const names = keys.filter((key) => eligible.has(key));
-      if (names.length > 0 && objects.some(mayBeGlobalObject)) for (const name of names) spelled.add(name);
-    }
-    ts.forEachChild(node, visit);
+  return (eligible, ...rules) => {
+    const spelled = new Set<string>();
+    const visit = (node: ts.Node): void => {
+      for (const rule of rules) {
+        const { keys = [], objects = [] } = rule(node) ?? {};
+        const names = keys.filter((key) => eligible.has(key));
+        if (names.length > 0 && objects.some(mayBeGlobalObject)) for (const name of names) spelled.add(name);
+      }
+      ts.forEachChild(node, visit);
+    };
+    sources.forEach(visit);
+    return spelled;
   };
-  sources.forEach(visit);
-  return spelled;
 }
 
 const isMemberOfAnotherObject = (name: ts.Identifier): boolean =>
