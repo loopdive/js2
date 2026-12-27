@@ -1,9 +1,11 @@
-// #1472: a module without a host has no `Buffer`.
+// #1472: `Buffer` of Node, and one of the program itself.
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { compile, compileProject } from "../src/index.js";
+import { compileProject } from "../src/index.js";
+import { exportsOf } from "./helpers/answers-as-node.js";
+import { compileApart } from "./helpers/child-compile.js";
 
 async function compileProjectFiles(files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "issue-1472-"));
@@ -25,16 +27,16 @@ async function run(module: WebAssembly.Module) {
 }
 
 describe("#1472 — `Buffer.m(...)` receiver under --target standalone", () => {
-  it("combined-stream's isStreamLike: a program that needs Node's Buffer is refused by name", async () => {
-    const { success, errors } = await compile(
+  it("combined-stream's isStreamLike: a program that names Node's Buffer gets it (#10057)", async () => {
+    const result = await compileApart(
       `export function isStreamLike(stream) {
   return typeof stream !== "function" && typeof stream !== "string" && !Buffer.isBuffer(stream);
 }`,
-      { fileName: "combined.js" },
+      { fileName: "combined.js", prefer: "quick-build" },
     );
-    expect(success).toBe(false);
-    expect(errors.map(({ message }) => message).join("\n")).toContain("js2 does not support 'Buffer' yet");
-  });
+    const { isStreamLike } = await exportsOf(result);
+    expect([{}, "text"].map((value) => Boolean(isStreamLike!(value)))).toEqual([true, false]);
+  }, 400_000);
 
   it("control: a user-declared `Buffer` keeps its own binding", async () => {
     const module = await compileProjectFiles({

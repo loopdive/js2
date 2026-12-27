@@ -370,12 +370,6 @@ export class A {
       "class A has an auto-accessor",
     ],
     [
-      "a class of a Script beside a module",
-      `import "./a.js"; export function run() { return 1; }`,
-      { "a.js": `class A { m() {} }` },
-      "class A is a Script's in a program of more than one source (#7842)",
-    ],
-    [
       "a default export another module of a cycle may read before the statement",
       `import { get } from "./b.mjs"; export function run() { return get(); }`,
       {

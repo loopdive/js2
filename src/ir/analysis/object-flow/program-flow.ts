@@ -252,7 +252,7 @@ export class ProgramFlow implements Machine {
         continue;
       }
       if (typeof type !== "string" && typeof key !== "string") type.list(UNSPELLED.read, at);
-      if (this.#canBePrototype(key)) found.add(this.#above(type, at));
+      if (this.#canBePrototype(key)) found.add(this.#aboveUnspelled(type, at));
       if (typeof type !== "string" && this.audit?.listsReach)
         for (const holder of type.chain()) if (holder.isBuiltIn) this.audit.readBuiltIn(holder, key, at);
       const run = runOn(only(type));
@@ -279,6 +279,18 @@ export class ProgramFlow implements Machine {
     if (typeof type !== "string") return join(type.prototypes, only("null"));
     const owner = PROTOTYPE_OWNERS[type];
     return owner ? this.builtIns.prototype(owner) : open("prototype of an object that the file does not create", at);
+  }
+
+  /**
+   * (#10215) The same for a key that only may be `__proto__`. A prototype of the language counts as anything here:
+   * following an unknown key from one to the next leads to all of them, with every value that passes there. An audit
+   * asks which of them the file reaches.
+   */
+  #aboveUnspelled(type: Type, at: ts.Node): Known {
+    const above = this.#above(type, at);
+    if (this.audit) return above;
+    const followed = keep(above, (each) => typeof each === "string" || !each.isBuiltIn);
+    return followed.types.size === above.types.size ? above : join(followed, open(UNSPELLED.read, at));
   }
 
   /** What `Object.getPrototypeOf` gives. */
@@ -319,8 +331,17 @@ export class ProgramFlow implements Machine {
       if (key !== "__proto__") object.store(key, value, runOn(self));
       else if (this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
-      if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
+      this.keptIn(object, value);
+      if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOutLoose(value);
     }
+  }
+
+  /**
+   * (#10215) `object` holds the value from now on. `#aboveUnspelled` does not follow a key to the objects of the
+   * language, so what they hold may run anywhere.
+   */
+  keptIn(object: AbstractObject, value: Known): void {
+    if (object.isBuiltIn && !this.audit && this.#canBePrototype(ANY)) this.outside.handOutLoose(value);
   }
 
   /** The objects get an accessor. */

@@ -50,21 +50,14 @@ var intrinsicTypeError = TypeError;
     expect(logged).toContain("intrinsic: false");
   });
 
-  it("does NOT yet honour a TOP-LEVEL shadow (known limitation)", async () => {
-    // Pinned as a limitation, not a success. `errorCtorNameIsUserShadowed`
-    // reports this correctly, but a top-level `function RangeError() {…}` is
-    // claimed by a different `new` path before the guarded arm is consulted, so
-    // the user's body never runs. The harness cases that matter
-    // (assert-throws-custom-typeerror) all shadow inside an IIFE, which the
-    // arm above does fix. Recorded so a later repair has a failing-to-passing
-    // signal to aim at instead of a silent behaviour change.
+  it("honours a TOP-LEVEL shadow", async () => {
     const logged = await runJs(`
 var calls = 0;
 function RangeError() { calls++; }
 var e = new RangeError();
 console.log("calls: " + calls);
 `);
-    expect(logged).toContain("calls: 0");
+    expect(logged).toContain("calls: 1");
   });
 
   it("honours a shadowing parameter", async () => {

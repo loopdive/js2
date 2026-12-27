@@ -64,11 +64,7 @@ describe("ECMAScript spec gaps (#1563 living checklist)", () => {
   // ---------------------------------------------------------------------
   // §7.1.2 ToBoolean(BigInt) — precision-preserving truthiness
   // ---------------------------------------------------------------------
-  // currently fails: #1565 — Boolean(BigInt) lowers through `f64.convert_i64_s`
-  // which loses precision; for very large BigInts (>2^53) the f64 round-trip
-  // can yield the wrong truthiness, and the spec mandates an i64-level test.
-  // standalone gap #8076: ToBoolean of a large BigInt is false
-  it.fails("§7.1.2 ToBoolean(0n) is false, ToBoolean(1n) is true, large BigInt is true", async () => {
+  it("§7.1.2 ToBoolean(0n) is false, ToBoolean(1n) is true, large BigInt is true", async () => {
     const exports = await compileToWasm(`
       export function test(): string {
         const a = Boolean(0n);

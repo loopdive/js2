@@ -54,9 +54,7 @@ describe("#4394 — bare ambient builtin constructor value reads", () => {
   ];
 
   for (const name of NAMES) {
-    // standalone gap #8075: bare `AggregateError` is not `globalThis.AggregateError`
-    const run = name === "AggregateError" ? it.fails : it;
-    run(`resolves bare \`${name}\` to the host global`, async () => {
+    it(`resolves bare \`${name}\` to the host global`, async () => {
       const logged = await runJs(`console.log("same: " + (${name} === globalThis.${name}));`);
       expect(logged).toContain("same: true");
     });

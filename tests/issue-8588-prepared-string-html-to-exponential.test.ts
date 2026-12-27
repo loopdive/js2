@@ -73,6 +73,7 @@ var out = o.sub(1) + o.link + o.toExponential(2) + d.big() + ("big" in d) + ("an
         {
           isPristineGlobal: pristineBuiltinGlobal(ast.checker, ast.sourceFiles),
           foldsBuiltinMember: foldsBuiltinMember(ast.checker, ast.sourceFiles),
+          replacesFunction: () => false,
         },
         undefined,
         undefined,
