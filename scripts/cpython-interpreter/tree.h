@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /** A file, or a folder that the program made: its name ends in a slash. A folder of the compiler's files has no entry. */
-struct file {
+struct file { // the first four are read by `instance.ts`
   char *name; // without the first slash
   uint32_t length;
   uint8_t *data;

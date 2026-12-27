@@ -12,14 +12,20 @@
 #include "rust-calls.h"
 #include "tree.h"
 
-static const char writable[] = "tmp/", discarding[] = "dev/null";
+/** The second is for the compiler, which keeps the bytecode of packages (`instance.ts`). */
+static const char temporary[] = "tmp/", bytecode[] = "bytecode/", discarding[] = "dev/null";
+
+static bool lies_in(const char *folder, const char *name, uint32_t length) {
+  return length > strlen(folder) && !memcmp(name, folder, strlen(folder));
+}
 
 static bool can_change(const char *name, uint32_t length) {
-  return length > strlen(writable) && !memcmp(name, writable, strlen(writable));
+  return lies_in(temporary, name, length) || lies_in(bytecode, name, length);
 }
 
 void js2_add_folders(void) {
-  js2_new_file(writable, strlen(writable));
+  js2_new_file(temporary, strlen(temporary));
+  js2_new_file(bytecode, strlen(bytecode));
   js2_new_file(discarding, strlen(discarding));
 }
 
@@ -29,6 +35,11 @@ void js2_add_file(const char *name, uint32_t length, uint8_t *data, uint32_t siz
   if (!file) file = js2_new_file(name, length);
   file->data = data;
   file->size = size;
+}
+
+/** Each file by its number, for the compiler, and NULL after the last. */
+__attribute__((export_name("js2_file_at"))) const struct file *js2_file_at(uint32_t place) {
+  return place < js2_file_count ? js2_files[place] : NULL;
 }
 
 // Names
@@ -147,6 +158,11 @@ __wasi_errno_t __wasi_path_filestat_get(__wasi_fd_t fd, __wasi_lookupflags_t fla
   return 0;
 }
 
+/** Bytecode has no time: to ask for it would make what the compiler loads depend on when it does. */
+static void touch(struct file *file) {
+  if (lies_in(temporary, file->name, file->length)) file->changed = js2_now();
+}
+
 /** A file of `size` bytes, with zeros where there were none. */
 static void resize(struct file *file, uint64_t size) {
   if (size > file->capacity) {
@@ -155,7 +171,7 @@ static void resize(struct file *file, uint64_t size) {
   }
   if (size > file->size) memset(file->data + file->size, 0, size - file->size);
   file->size = size;
-  file->changed = js2_now();
+  touch(file);
 }
 
 /** The file that a path means, made or emptied if it is opened so. */
@@ -169,7 +185,7 @@ static __wasi_errno_t file_to_open(__wasi_fd_t fd, const char *path, struct path
   if (error) return error;
   if (!found->file) {
     found->file = js2_new_file(found->name, found->length);
-    found->file->changed = js2_now();
+    touch(found->file);
   }
   if (how & __WASI_OFLAGS_TRUNC) resize(found->file, 0);
   return 0;
@@ -348,7 +364,7 @@ __wasi_errno_t __wasi_fd_pwrite(__wasi_fd_t fd, const __wasi_ciovec_t *parts, si
   if (discards) return 0;
   if (offset + *written > UINT32_MAX / 2) return __WASI_ERRNO_FBIG;
   if (offset + *written > file->size) resize(file, offset + *written);
-  else file->changed = js2_now();
+  else touch(file);
   for (size_t i = 0; i < count; offset += parts[i++].buf_len)
     memcpy(file->data + offset, parts[i].buf, parts[i].buf_len);
   return 0;
@@ -393,7 +409,7 @@ __wasi_errno_t __wasi_fd_filestat_set_size(__wasi_fd_t fd, __wasi_filesize_t siz
 static __wasi_errno_t set_time(struct file *file, __wasi_timestamp_t time, __wasi_fstflags_t flags) {
   if (!can_change(file->name, file->length)) return __WASI_ERRNO_ROFS;
   if (flags & __WASI_FSTFLAGS_MTIM) file->changed = time;
-  if (flags & __WASI_FSTFLAGS_MTIM_NOW) file->changed = js2_now();
+  if (flags & __WASI_FSTFLAGS_MTIM_NOW) touch(file);
   return 0;
 }
 
@@ -459,7 +475,7 @@ __wasi_errno_t __wasi_path_create_directory(__wasi_fd_t fd, const char *path) {
   if (found.file || found.is_folder) return __WASI_ERRNO_EXIST;
   error = find_to_change(fd, path, &found);
   if (error) return error;
-  js2_new_file(found.name, as_folder(&found))->changed = js2_now();
+  touch(js2_new_file(found.name, as_folder(&found)));
   return 0;
 }
 

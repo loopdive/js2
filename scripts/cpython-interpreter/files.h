@@ -11,7 +11,7 @@ struct output {
 extern struct output js2_outputs[2];
 void js2_append(struct output *output, const void *data, uint32_t size);
 
-/** The folder for temporary files, and `/dev/null`. */
+/** The folders for temporary files and for bytecode, and `/dev/null`. */
 void js2_add_folders(void);
 
 /** In nanoseconds since 1970. */

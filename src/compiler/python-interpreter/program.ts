@@ -68,7 +68,7 @@ export async function interpretedPython(
   const extensions = new Map([...packages.extensions, ...own.extensions]);
   const loaded = await withPackages(
     { ...packages, extensions },
-    firstImports(main.text, own.names),
+    { first: firstImports(main.text, own.names), all: allImports([main.text, ...ownSources], own.names) },
     interpreter,
     store,
   );
@@ -84,10 +84,16 @@ export async function interpretedPython(
   };
 }
 
+interface Imports {
+  /** What the compiler loads, as far as it can. */
+  readonly first: readonly string[];
+  readonly all: readonly string[];
+}
+
 /** The interpreter with the library, the packages and what `imports` loads of them. */
 async function withPackages(
   packages: UsedPackages,
-  imports: readonly string[],
+  imports: Imports,
   interpreter: PythonInterpreter,
   store: PackageStore | undefined,
 ): Promise<Uint8Array> {
@@ -95,18 +101,42 @@ async function withPackages(
   const key = store && keyOf(interpreter, [...contents, ...packages.extensions], imports);
   const found = key && store.get(key);
   if (found) return found;
-  const running = await RunningInterpreter.open(interpreter.module);
-  for (const [path, text] of Object.entries(interpreter.library)) running.addFile(LIBRARY + path, utf8.encode(text));
-  for (const [path, data] of contents) running.addFile(PACKAGES + path, data);
-  running.start(packages.extensions);
-  running.prepare("import random, logging");
-  // From the first one that needs the program's own time or raises, which the program may catch, it goes on itself.
-  const failing = imports.findIndex((statement) => !running.run(statement));
-  if (failing >= 0) return withPackages(packages, imports.slice(0, failing), interpreter, store);
-  running.prepare("import gc; gc.collect()");
-  const module = running.stored();
+  const start = async (): Promise<RunningInterpreter> => {
+    const running = await RunningInterpreter.open(interpreter.module);
+    for (const [path, text] of Object.entries(interpreter.library)) running.addFile(LIBRARY + path, utf8.encode(text));
+    for (const [path, data] of contents) running.addFile(PACKAGES + path, data);
+    running.start(packages.extensions);
+    running.prepare("import random, logging");
+    return running;
+  };
+  const module = await withImports(start, imports);
   if (key) store.set(key, module);
   return module;
+}
+
+async function withImports(start: () => Promise<RunningInterpreter>, { first, all }: Imports): Promise<Uint8Array> {
+  let running = await start();
+  // From the first one that needs the program's own time or raises, which the program may catch, it goes on itself.
+  const failing = first.findIndex((statement) => !running.run(statement));
+  if (failing >= 0) {
+    running = await start();
+    for (const statement of first.slice(0, failing)) running.run(statement);
+  }
+  running.prepare("import gc; gc.collect()");
+  const module = running.stored();
+  const bytecode = running.bytecodeOf(all);
+  if (!bytecode.size) return module;
+  running = await RunningInterpreter.open(module);
+  for (const [path, data] of bytecode) running.addFile(path, data);
+  return running.stored();
+}
+
+const IMPORT = String.raw`((?:import[ \t]+[\w., \t]+|from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\([^)]*\)|\*|[\w, \t]+)))`;
+
+/** Whether an import loads one of the program's own files. */
+function loadsOwn(statement: string, own: readonly string[]): boolean {
+  const modules = statement.startsWith("from") ? [statement.split(/\s+/)[1]!] : statement.slice(6).split(",");
+  return modules.some((module) => module.startsWith(".") || own.includes(module.trim().replace(/[. ].*/s, "")));
 }
 
 /**
@@ -116,21 +146,25 @@ async function withPackages(
 export function firstImports(text: string, own: readonly string[]): string[] {
   const statements: string[] = [];
   const body = text.replace(/^\s*(?:#.*\n\s*)*(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"[^"\n]*"|'[^'\n]*')?/, "");
-  const next =
-    /\s*(?:#.*\n\s*)*((?:import[ \t]+[\w., \t]+|from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\([^)]*\)|\*|[\w, \t]+)))[ \t]*(?:#.*)?(?:\n|$)/y;
+  const next = new RegExp(String.raw`\s*(?:#.*\n\s*)*${IMPORT}[ \t]*(?:#.*)?(?:\n|$)`, "y");
   for (let match = next.exec(body); match; match = next.exec(body)) {
     const statement = match[1]!.trim();
-    const modules = statement.startsWith("from") ? [statement.split(/\s+/)[1]!] : statement.slice(6).split(",");
-    if (modules.some((module) => module.startsWith(".") || own.includes(module.trim().replace(/[. ].*/s, "")))) break;
-    if (modules[0] !== "__future__") statements.push(statement);
+    if (loadsOwn(statement, own)) break;
+    if (!statement.startsWith("from __future__")) statements.push(statement);
   }
   return statements;
+}
+
+/** All that these sources import of packages, wherever it stands. */
+function allImports(texts: readonly string[], own: readonly string[]): string[] {
+  const statements = texts.flatMap((text) => [...text.matchAll(new RegExp(String.raw`^[ \t]*${IMPORT}`, "gm"))]);
+  return [...new Set(statements.map((match) => match[1]!.trim()))].filter((statement) => !loadsOwn(statement, own));
 }
 
 function keyOf(
   { module, library }: PythonInterpreter,
   contents: readonly (readonly [string, Uint8Array])[],
-  imports: readonly string[],
+  imports: Imports,
 ): string {
   const hash = createHash("sha256");
   const add = (part: string | Uint8Array): void => void hash.update(`${part.length}:`).update(part);
