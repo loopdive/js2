@@ -10,9 +10,7 @@ export function dropInstruction(packed: PackedFunction, instr: number, registry:
   const alloc = packed.alloc[instr]!;
   if (alloc !== NONE) registry?.retire(asAllocSiteId(alloc));
   packed.part[instr] = NONE;
-  const start = packed.buffers[instr]!;
-  const end = start + packed.bufferCount[instr]!;
-  for (let buffer = start; buffer < end; buffer++) dropBuffer(packed, packed.firsts[buffer]!, registry);
+  packed.forEachBuffer(instr, (first) => dropBuffer(packed, first, registry));
 }
 
 /** All instructions of the buffer that starts with `first` are gone. */
@@ -28,9 +26,10 @@ export function replaceInstruction(packed: PackedFunction, instr: number, object
   packed.sources[instr] = object;
 }
 
-/** `instr`, which has no buffers, once more for another result. The copy stands in no buffer yet. */
+/** `instr`, which has no buffers, once more for another result. The copy stands in no buffer yet and has no allocation. */
 export function copyInstruction(packed: PackedFunction, instr: number, result: number): number {
-  const copy = packed.addInstruction(packed.part[instr]!, result, NONE, packed.sources[instr]!);
+  const { alloc, ...source } = packed.sources[instr]!;
+  const copy = packed.addInstruction(packed.part[instr]!, result, NONE, source as IrInstr);
   packed.forEachOperand(instr, (value) => packed.addOperand(value));
   packed.useCount[copy] = packed.useCount[instr]!;
   return copy;
@@ -38,7 +37,7 @@ export function copyInstruction(packed: PackedFunction, instr: number, result: n
 
 /**
  * Rewrites every buffer. `rewrite` adds to `out` what an instruction becomes: nothing, itself or others. The buffers
- * inside of it already are rewritten.
+ * inside of it already are rewritten. One that is gone for good it hands to `dropInstruction` itself.
  */
 export function rewriteInstructions(packed: PackedFunction, rewrite: (instr: number, out: BufferWriter) => void): void {
   const buffer = (first: number): number => {
@@ -51,10 +50,7 @@ export function rewriteInstructions(packed: PackedFunction, rewrite: (instr: num
     }
     return out.first;
   };
-  for (let block = 0; block < packed.blockCount; block++) {
-    const first = buffer(packed.blockFirst[block]!);
-    packed.blockFirst[block] = first;
-  }
+  for (let block = 0; block < packed.blockCount; block++) packed.blockFirst[block] = buffer(packed.blockFirst[block]!);
 }
 
 /** Leaves out the blocks that `stays` refuses. Those that stay must not lead to one of them. */
@@ -72,17 +68,10 @@ export function keepBlocks(packed: PackedFunction, stays: (block: number) => boo
   packed.selectBlocks(kept);
 }
 
-/** The last instruction of the buffer that starts with `first`; `NONE` if it is empty. */
-export function lastOf({ next }: PackedFunction, first: number): number {
-  let last = first;
-  for (let instr = first; instr !== NONE; instr = next[instr]!) last = instr;
-  return last;
-}
-
 /** Links the buffer from `second` on behind the one from `first` on, and answers where the two start. */
 export function join(packed: PackedFunction, first: number, second: number): number {
   if (first === NONE) return second;
-  packed.next[lastOf(packed, first)] = second;
+  packed.next[packed.lastOf(first)] = second;
   return first;
 }
 
