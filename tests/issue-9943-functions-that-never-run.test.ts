@@ -251,6 +251,19 @@ const CARRIED: readonly string[] = [
   `Object.defineProperty(this,"zz",{get(){ran()}});zz`,
 ];
 
+/** What Node has not, so that only the compiled program shows it. */
+const BEYOND_NODE = [
+  `["a","b"].values().join({toString(){ran();return "-"}})`,
+  `[{toString(){ran();return "a"}},"b"].values().join()`,
+  `Iterator.prototype.includes.call({next(){ran();return {done:true}}},1)`,
+  `[...Iterator.prototype.chunks.call({next(){ran();return {done:true}}},1)]`,
+  `[...Iterator.prototype.windows.call({get next(){ran();return ()=>({done:true})}},1)]`,
+  `[...Iterator.zip([{[Symbol.iterator](){ran();return [1][Symbol.iterator]()}}])]`,
+  `[...Iterator.zipKeyed({get a(){ran();return [1]}})]`,
+  `new ArrayBuffer(8).sliceToImmutable({valueOf(){ran();return 0}},4)`,
+  `Promise.allKeyed({get a(){ran();return 1}})`,
+];
+
 describe("#9943 — functions that nothing runs", () => {
   // A compile blocks the worker, and vitest gives up on one that reports nothing for a minute.
   afterEach(() => new Promise<void>((resolve) => setImmediate(resolve)));
@@ -272,7 +285,7 @@ describe("#9943 — functions that nothing runs", () => {
   });
 
   // Both backends leave out the same functions.
-  it.each(Object.entries(RUNS))(
+  it.each(Object.entries({ ...RUNS, "what js2 has beyond Node": BEYOND_NODE }))(
     "keeps what runs by %s",
     async (_name, codes) => {
       const checked = codes.map((code) => `{ count = 0; ${code}; if (count === 0) throw ${JSON.stringify(code)}; }`);
