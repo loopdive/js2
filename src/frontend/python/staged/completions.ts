@@ -94,24 +94,34 @@ const isUpTo = (run: Evaluator, { way, ways }: Mixed, last: Way): Scalar => {
 export const leavesLoop = (run: Evaluator, end: Mixed): Scalar =>
   compared(run.residual, "==", isUpTo(run, end, "continue"), bool(false))!;
 
-/** `rest` where control took one of the ways up to `last`, else `end`. */
+/** `rest` where control took one of the ways up to `last`, else what `otherwise` makes of `end`. */
 export function resumed(
   run: Evaluator,
   end: Completion,
   last: "end" | "continue",
   rest: () => Completion,
   at: Node,
+  otherwise = (left: Completion): Completion => left,
 ): Completion {
   const all = mixed(end);
   const others = WAYS.slice(WAYS.indexOf(last) + 1).filter((way) => all.ways.has(way));
-  const stays = (): Completion => simplest({ ...all, ways: new Set(others) });
+  const stays = (): Completion => otherwise(simplest({ ...all, ways: new Set(others) }));
   return branched(run, isUpTo(run, all, last), rest, stays, at, (joiner, left, right) =>
     joinCompletions(joiner, left, right, at),
   );
 }
 
-/** What the end of its last pass means for the code behind a loop. */
-export function behindLoop({ residual }: Evaluator, end: Completion): Completion {
+/** What the end of its last pass means for the code behind a loop with the `else` branch `otherwise`. */
+export const behindLoop = (
+  run: Evaluator,
+  end: Completion,
+  otherwise: (() => Completion) | undefined,
+  at: Node,
+): Completion =>
+  otherwise ? resumed(run, end, "continue", otherwise, at, (left) => behindBreak(run, left)) : behindBreak(run, end);
+
+/** The same without what a `break` says, which ends here. */
+function behindBreak({ residual }: Evaluator, end: Completion): Completion {
   const { way, ways, value } = mixed(end);
   if (!ways.has("return")) return undefined;
   if (ways.size === 1) return end;

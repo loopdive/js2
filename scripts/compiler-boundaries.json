@@ -215,6 +215,8 @@
         "src/ir/analysis/operator-ranges.ts",
         "src/ir/analysis/range-join.ts",
         "src/ir/analysis/loop-growth.ts",
+        "src/ir/analysis/unproven-bounds.ts",
+        "src/ir/analysis/counter-conversions.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/loop-copies.ts",
@@ -3763,6 +3765,11 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/operations/dynamic-values.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/operations/strings.ts",
       "state": "clean",
       "layer": "ir-core"
@@ -4338,14 +4345,6 @@
     },
     {
       "path": "src/ir/analysis/i32-slots.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
-    },
-    {
-      "path": "src/ir/analysis/counter-loop-copies.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -5599,6 +5598,30 @@
       "destination": "ir-passes",
       "owner": "3518-coordinator",
       "nextBoundary": "Move the complete branches-taken-apart implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
+    },
+    {
+      "path": "src/ir/passes/bound-checks.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9659",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
+      "path": "src/ir/passes/check-loop-bounds.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9659",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
+      "path": "src/ir/passes/checked-loop-copies.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9659",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
     },
     {
       "path": "src/ir/passes/constant-fold.ts",
@@ -6970,20 +6993,12 @@
       "nextBoundary": "Separate the TypeScript analysis and type stripping from the Prepared compile it calls."
     },
     {
-      "path": "src/ir-option/result-types.ts",
+      "path": "src/ir-option/export-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Moves to the TypeScript frontend together with the description of the exports it completes."
-    },
-    {
-      "path": "src/ir-option/member-sites.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Moves to the TypeScript frontend together with result-types.ts, its only user."
     },
     {
       "path": "src/value-bridge-prelude.ts",

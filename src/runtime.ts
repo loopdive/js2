@@ -172,9 +172,7 @@ export function wrapExports(
     const call = signature ? withBooleans(value, signature) : value;
     wrapped[name] = (...args: unknown[]) => {
       try {
-        const result = call(...args);
-        afterCall();
-        return result;
+        return afterCall(name, call(...args));
       } catch (error) {
         const thrown = moduleExceptionToHost(error, exports);
         printConsoleOutput(exports);

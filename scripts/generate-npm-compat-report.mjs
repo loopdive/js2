@@ -467,7 +467,11 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
-  const build = await compilePreparedBenchmark(lane.program, { target: lane.target ?? "standalone" });
+  const build = await compilePreparedBenchmark(lane.program, {
+    target: lane.target ?? "standalone",
+    // The lane's checksum against Node says whether the operation reached such code.
+    unsupportedCode: "throw",
+  });
   if (!build.ok) {
     const { status, diagnostic } = refusalRecord(build);
     return {
