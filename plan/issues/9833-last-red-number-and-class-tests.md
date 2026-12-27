@@ -4,8 +4,8 @@ title: "IR: elements that functions answer are numbers again, and a derived cons
 status: done
 sprint: current
 created: 2026-12-26
-updated: 2026-12-26
-completed: 2026-12-26
+updated: 2026-12-27
+completed: 2026-12-27
 priority: high
 horizon: s
 complexity: S
@@ -50,8 +50,7 @@ Five tests stay red on main. None of them ran in a check of the merge queue.
 
 | Change | Where |
 | --- | --- |
-| The result of a function, and a call, are of one type where each undefined in them was read under a key. `leastFixpoint` answers it for functions that call each other, instead of a table with "not yet known" | `src/ir/functions/found-types.ts` |
-| `initialValue` is shared with the module that asks for missing elements | `src/ir/dynamic/missing-numbers.ts` |
+| The result of a function, and a call, are of one type where each undefined in them was read under a key. PR 9637 brought that to main in a form of its own while this waited; here its version stays, with the tests for it | `src/ir/functions/found-types.ts` |
 | A derived constructor takes direct calls only with a leading `super(…)` | `isClassCode` in `src/ir/classes/sealed-callables.ts` |
 | Standalone and WASI share one test for deep tail calls; the comment that sent WASI another way goes | `tests/issue-8731-proper-tail-calls.test.ts`, `internal-gc-carriers.ts` |
 | A body may read what the test computes without the counter. The first copy takes it from the test of the group | `wideInstructions` in `src/ir/analysis/side-by-side-loop.ts`, `widen` in `src/ir/passes/widen-loops.ts` |
@@ -82,7 +81,7 @@ Five tests stay red on main. None of them ran in a check of the merge queue.
 Two fresh readers. The first tried several thousand programs on the results of functions and found no wrong answer that
 main does not give too. Repaired since: no test noticed when a bare `return;` was ignored, and the look at a variable's
 initializer was written a second time. A `var` that starts with itself counts as a number now. Early reads were never
-part of the answer, and a test shows that they give undefined.
+part of the answer, and a test shows that they give undefined. This part has landed with PR 9637 since.
 
 The second compared 53 programs around `super` with Node: all right, seven of them wrong on main. Repaired since: a name
 and two comments that said less or more than they should. A class whose constructor only throws, as abstract ones do, no

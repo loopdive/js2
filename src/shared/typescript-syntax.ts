@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What TypeScript says of a JavaScript text only once a program holds it, of which a parse alone reports nothing. */
+import { createProgram } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 
 /** No library and no other file: the program is there for the text's syntax. */
 const OPTIONS: ts.CompilerOptions = { allowJs: true, noLib: true, noResolve: true, target: ts.ScriptTarget.ESNext };
 
 const programOf = (file: ts.SourceFile): ts.Program =>
-  ts.createProgram([file.fileName], OPTIONS, {
+  createProgram([file.fileName], OPTIONS, {
     getSourceFile: (name) => (name === file.fileName ? file : undefined),
     getDefaultLibFileName: () => "",
     writeFile: () => {},

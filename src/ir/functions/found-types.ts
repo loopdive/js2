@@ -6,11 +6,11 @@
 import type { FoundType, FoundTypes } from "../../shared/found-types.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { leastFixpoint } from "../analysis/least-fixpoint.js";
-import { isNumber, isPrimitive, type Known, onlyHolds, type Type } from "../analysis/object-flow/known.js";
+import { onlyBuiltIn } from "../analysis/object-flow/array-uses.js";
+import { isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
+import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
-import { initialValue } from "../dynamic/missing-numbers.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { isDeclaredNumber } from "./number-parameters.js";
 
@@ -29,38 +29,48 @@ const NOTHING_FOUND: FoundTypes = {
 
 export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
   if (!flow) return NOTHING_FOUND;
-  /**
-   * The value may be nothing: an undefined that was read under no key. Whoever uses a value asks for a missing element
-   * itself, and of a variable also for later stores and for reads before its start, so its start alone counts here.
-   */
-  const mayBeNothing = (expression: ts.Expression): boolean => {
+  // An undefined that stands for a missing element is not its own: who uses the value asks for that itself.
+  const solved = leastFixpointOfQuestions();
+  const startsUndefined = solved((declaration: ts.Declaration): boolean => {
+    if (!ts.isVariableDeclaration(declaration)) return true;
+    // Each value that the loop gets in turn, one of which may be undefined, as a missing element is.
+    if (ts.isForOfStatement(declaration.parent.parent)) return false;
+    return !declaration.initializer || givesUndefined(declaration.initializer);
+  });
+  const answersUndefined = solved(
+    (fn: ts.Node): boolean => !isFunction(fn) || returnedExpressions(fn)?.some(givesUndefined) !== false,
+  );
+  /** Whether the expression may give an undefined of its own. */
+  const givesUndefined = (expression: ts.Expression): boolean => {
     const node = skipOuterExpressions(expression);
-    if (ts.isElementAccessExpression(node) || !flow.expression(node).types.has("undefined")) return false;
-    if (ts.isConditionalExpression(node)) return mayBeNothing(node.whenTrue) || mayBeNothing(node.whenFalse);
-    if (ts.isCallExpression(node)) return !onlyHolds(flow.expression(node.expression), answersSomething);
+    if (ts.isElementAccessExpression(node) || takesElement(node, flow) || !flow.expression(node).types.has("undefined"))
+      return false;
+    if (ts.isConditionalExpression(node)) return givesUndefined(node.whenTrue) || givesUndefined(node.whenFalse);
+    if (ts.isCallExpression(node))
+      return !onlyHolds(
+        flow.expression(node.expression),
+        (type) => typeof type === "object" && typeof type.origin.at === "object" && !answersUndefined(type.origin.at),
+      );
     const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
-    return !declaration || mayGiveNothing(declaration);
+    return !declaration || startsUndefined(declaration);
   };
-  /** The same for what a variable starts with, or a function answers. */
-  const mayGiveNothing = leastFixpoint((giver: ts.Node) => givenBy(giver)?.some(mayBeNothing) !== false);
-  const answersSomething = (type: Type): boolean =>
-    typeof type !== "string" && typeof type.origin.at !== "string" && !mayGiveNothing(type.origin.at);
   return {
-    ofValue: (node) => oneType(flow.expression(node), mayBeNothing(node)),
-    ofDeclaration: (declaration) => oneType(flow.declared(declaration), mayGiveNothing(declaration)),
-    ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), mayGiveNothing(fn)) : undefined),
+    ofValue: (node) => oneType(flow.expression(node), givesUndefined(node)),
+    ofDeclaration: (declaration) => oneType(flow.declared(declaration), startsUndefined(declaration)),
+    ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), answersUndefined(fn)) : undefined),
   };
 }
 
-/** What a function may answer, or a variable starts with. */
-const givenBy = (giver: ts.Node): readonly ts.Expression[] | undefined =>
-  isFunction(giver) ? returnedExpressions(giver) : initialValue(giver);
+/** Whether an array, of whatever type, gives up its last or first element, or undefined where it has none. */
+const takesElement = (node: ts.Expression, flow: KnownTypes): boolean =>
+  ts.isCallExpression(node) &&
+  ["Array.prototype.pop", "Array.prototype.shift"].includes(onlyBuiltIn(flow.expression(node.expression)) ?? "");
 
-/** The one type of the value, apart from an undefined that its user asks for. */
-function oneType({ types, open }: Known, orNothing: boolean): FoundType | undefined {
+/** The one type of the value, apart from an `undefined` that is not its own. */
+function oneType({ types, open }: Known, ownUndefined: boolean): FoundType | undefined {
   if (open) return undefined;
   const found = new Set([...types].map(foundType));
-  if (!orNothing && found.size > 1) found.delete("undefined");
+  if (!ownUndefined) found.delete("undefined");
   const [type, ...others] = found;
   return others.length === 0 ? type : undefined;
 }

@@ -66100,6 +66100,163 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-26T20:20:02.598Z",
+      "sourceRevision": "64ecbe033b5bd3f75c8effc7f89ef9805e580bd0",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "uuid": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.0787503155116758,
+            "dynamic": 1.00626919720942
+          }
+        },
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.36462319786366165
+          },
+          "linear": {
+            "dynamic": 0.30743503025236363
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2372958428489497,
+            "dynamic": 0.32079508702977877
+          }
+        },
+        "react": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.223695302771556,
+            "dynamic": 0.08610084654994037
+          }
+        },
+        "prettier": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.3381152931211417,
+            "dynamic": 0.1788266847024026
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.16661083020700104,
+            "dynamic": 0.4107653449810402
+          }
+        },
+        "marked": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.12603150953398376,
+            "dynamic": 0.363389249437321
+          }
+        },
+        "hono": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14986191318863834,
+            "dynamic": 0.18042480523566798
+          }
+        },
+        "redux": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2745791859302318,
+            "dynamic": 0.2829485741827978
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-27T00:34:24.252Z",
+      "sourceRevision": "19559ff71f13a11ae47e73bcfc6b4eee4ccac2a1",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "uuid": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.039158175165367,
+            "dynamic": 0.9226938313042241
+          }
+        },
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.3597870016412227
+          },
+          "linear": {
+            "dynamic": 0.32682405644325047
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2304291005175151,
+            "dynamic": 0.2965342986060991
+          }
+        },
+        "react": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.4005359391688195,
+            "dynamic": 0.10040538210946373
+          }
+        },
+        "prettier": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.1778778830829966,
+            "dynamic": 0.17968272045915684
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.18588807409950087,
+            "dynamic": 0.34594228148591033
+          }
+        },
+        "marked": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.12101172375058741,
+            "dynamic": 0.10773786620017368
+          }
+        },
+        "hono": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.25843509371534873,
+            "dynamic": 0.26480703583432436
+          }
+        },
+        "redux": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.27014406461788243,
+            "dynamic": 0.2927324053110819
+          }
+        },
+        "lit": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.6749551105868359,
+            "dynamic": 2.3416496930127595
+          }
+        }
+      }
     }
   ]
 }

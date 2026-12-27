@@ -309,7 +309,7 @@ export function specializeNumberRegions<M extends PhysicalModuleStorage<NeutralI
   if (!native) return closed;
   const functions = closed.functions.map((fn, index) => {
     const type = native.signature(index);
-    return type ? specialize(fn, type.params.length, native) : fn;
+    return type && native.testsOrBoxes(fn.body) ? specialize(fn, type.params.length, native) : fn;
   });
   const projector = native.projector();
   if (projector !== undefined) onProject?.(projector);

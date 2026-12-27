@@ -2,6 +2,7 @@
 
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { callersOf, containsAny } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -48,7 +49,9 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
   const sites = new WeakMap<NeutralInstr[], Map<number, Root>>();
   const affected = new Set<number>();
   const writes = new Map<number, Set<number>>();
+  const readsFields = callersOf(mod, [fused]);
   for (const [index, fn] of mod.functions.entries()) {
+    if (!readsFields(fn.body) && !containsAny(fn.body, "global.set")) continue;
     const seen = new WeakSet<NeutralInstr[]>();
     function scan(ops: NeutralInstr[]) {
       if (seen.has(ops)) return;
@@ -136,7 +139,17 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
     if (reads || writes) functions[index] = { ...fn, body, locals };
   }
   const complete = { ...mod, globals: [...mod.globals, fields.vector], functions: [...functions, fields.bind] };
-  publishStorage?.({ vector, length, sentinel: bodies.sentinel, binder: bind });
+  publishStorage?.({
+    vector,
+    length,
+    sentinel: bodies.sentinel,
+    binder: bind,
+    object: slots.object,
+    propMap: slots.propMap,
+    propEntry: slots.propEntry,
+    hashedString: slots.hashedString,
+    fields: [...roots.values()].flatMap((root) => [...root.keys.keys()].map((key) => ({ key }))),
+  });
   return identity === undefined
     ? complete
     : specializeModuleSwitches(complete, slots, vector, length, bind, identity, affected, children);

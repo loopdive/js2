@@ -134,8 +134,7 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
   return { mayBeMissing, mayBeNaN };
 }
 
-/** What the variable starts with, as a list of one. */
-export const initialValue = (variable: ts.Node): readonly ts.Expression[] | undefined =>
+const initialValue = (variable: ts.Declaration): readonly ts.Expression[] | undefined =>
   ts.isVariableDeclaration(variable) && variable.initializer ? [variable.initializer] : undefined;
 
 /** What the write stores, if one expression says it. */

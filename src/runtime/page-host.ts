@@ -10,16 +10,33 @@ import {
   DOCUMENT,
   type PageReply,
   type PageRequest,
+  SYMBOL,
   WINDOW,
   type Wire,
+  CONVERSION,
 } from "../shared/contracts/page-abi.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { type ElementDescription, ProgramElements } from "./page-elements.js";
-import { hostError } from "./thrown-value.js";
+import { PageErrors } from "./page-errors.js";
 import { pageExchange } from "./page-line.js";
-import { bytesOf, type Holder, isHolder, isPageList, isRecord, tagOf, takesValue } from "./page-values.js";
+import {
+  bytesAfter,
+  bytesOf,
+  conversionKey,
+  type Holder,
+  isClassPrototype,
+  isHolder,
+  isIterator,
+  isPageList,
+  isRecord,
+  keyOf,
+  membersOf,
+  tagOf,
+  takesValue,
+} from "./page-values.js";
 import { settleAfterCall } from "./value-bridge.js";
 import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
+import { scopedDocument } from "./page-document.js";
 
 export type PageRoot = Element | ShadowRoot | Document | DomCapabilityRoot;
 
@@ -35,14 +52,19 @@ export interface PageOptions {
 /** The program's exports, once its instance exists. */
 export type ProgramExports = () => Record<string, Function> | undefined;
 
+/** Says what an object is, also of a window and a document that a program has only a part of. */
+const TAG_MEMBER = `${SYMBOL}toStringTag`;
+
 /** What the page's document makes for a program that lives in an element. A range, say, would reach around that. */
 const MAKERS = new Set([
+  TAG_MEMBER,
   "createElement",
   "createElementNS",
   "createTextNode",
   "createComment",
   "createDocumentFragment",
   "createEvent",
+  "importNode",
 ]);
 
 /**
@@ -57,6 +79,7 @@ const PART_OF_WINDOW = new RegExp(
     "getComputedStyle|matchMedia|performance|atob|btoa",
     "(?:add|remove)EventListener|(?:request|cancel)AnimationFrame|(?:set|clear)(?:Interval|Timeout)|queueMicrotask",
     "(?:inner|outer)(?:Height|Width)|devicePixelRatio|scroll[XY]",
+    TAG_MEMBER,
   ].join("|")})$`,
 );
 
@@ -64,20 +87,15 @@ const PART_OF_WINDOW = new RegExp(
 const MOVERS =
   /^(?:append|appendChild|prepend|insertBefore|insertAdjacentElement|replaceChild|replaceChildren|replaceWith|after|before)$/;
 
-const DOCUMENT_NODE = 9;
-
 const isObject = (value: unknown): value is Holder => isHolder(value) && typeof value === "object";
+
+/** A function of the window works on the window alone. A class still has its prototype and members then. */
+const boundTo = (window: Holder | undefined, value: unknown): unknown =>
+  typeof value === "function" ? Object.setPrototypeOf(value.bind(window), value) : value;
 
 /** Stands for an object of the page that cannot be read, such as the storage of a page without an origin. */
 class Unreadable {
   constructor(readonly reason: unknown) {}
-}
-
-/** `document` for a program that lives in `root`. */
-function documentOf(root: PageRoot): Holder {
-  if (!("nodeType" in root) || root.nodeType === DOCUMENT_NODE) return root;
-  const byId = (id: unknown): Element | null => root.querySelector(`[id=${JSON.stringify(String(id))}]`);
-  return { body: root, getElementById: byId };
 }
 
 type CallRequest = Extract<PageRequest, readonly ["call" | "new", ...unknown[]]>;
@@ -101,6 +119,7 @@ export class PageHost {
   /** What stands for the program's objects that listen to events. */
   private readonly listeners: EventListenerObject[] = [];
   private readonly elements = new ProgramElements();
+  private readonly errors = new PageErrors();
   /** The calls the page is making, the innermost last; `args` starts with the call's `this`. */
   private readonly calls: { readonly args: readonly unknown[]; finish(): unknown }[] = [];
   /** How many requests are being answered: the program waits for each. */
@@ -110,19 +129,20 @@ export class PageHost {
     { domRoot: root, pageGlobals: globals = {} }: PageOptions,
     private readonly exports: ProgramExports,
   ) {
-    this.isWhole = root !== undefined && "nodeType" in root && root.nodeType === DOCUMENT_NODE;
-    if (root) {
-      this.document = documentOf(root);
-      this.body = this.document.body as Holder;
-      this.part = new DomSubtree("nodeType" in root ? root : this.body);
+    if (root && "nodeType" in root) {
+      this.part = new DomSubtree(root);
+      this.isWhole = this.part.isDocument;
+      this.document = this.isWhole ? root : scopedDocument(root as Element | ShadowRoot, this.part);
+      this.body = this.document.body;
+    } else {
+      this.isWhole = false;
+      this.document = root;
+      this.body = root?.body as Holder | undefined;
+      if (this.body) this.part = new DomSubtree(this.body);
     }
     const window = this.body?.ownerDocument?.defaultView as Holder | undefined;
-    // A function of the window works on the window alone.
-    const bound = Object.entries(globals).map(([name, value]) => [
-      name,
-      typeof value === "function" ? value.bind(window) : value,
-    ]);
-    this.given = Object.fromEntries(bound);
+    const entries = Object.entries(globals).map(([name, value]) => [name, boundTo(window, value)]);
+    this.given = Object.fromEntries(entries);
     this.window = window ?? this.given;
     Object.assign(this.given, { document: this.document, window: this.window, self: this.window });
     // What the embedder gives is the program's as it is.
@@ -173,8 +193,7 @@ export class PageHost {
         return null;
       }
       case "delete":
-        // Deleting what the document has changes nothing, but here it may be a stand-in.
-        return request[1] === DOCUMENT || Reflect.deleteProperty(this.changed(request[1], request[2]), request[2]);
+        return this.delete(request[1], request[2], request[3] === true);
       case "has":
         return request[2] in this.receiver(request[1], request[2]);
       case "takes":
@@ -194,6 +213,15 @@ export class PageHost {
       }
       case "element":
         return this.toProgram(this.elements.make(request[1]));
+      case "prototype": {
+        const [, id, member] = request;
+        const prototype = member
+          ? this.receiver(id, member)[member].prototype
+          : Object.getPrototypeOf(this.objects[id]);
+        return isClassPrototype(prototype) ? this.numberOf(prototype) : null;
+      }
+      case "members":
+        return membersOf(this.objects[request[1]]!, (name) => this.receiver(WINDOW, name)[name]);
       case "instance": {
         const [, id, member, value] = request;
         return this.fromProgram(value) instanceof this.receiver(id, member)[member];
@@ -203,31 +231,41 @@ export class PageHost {
 
   /** The holder of a member that the program changes. */
   private changed(id: number, member: string): Holder {
-    const receiver = this.receiver(id, member);
-    const isOutside = receiver === this.body ? setsOutside(member) : id === WINDOW && !this.isWhole;
-    if (isOutside) throw this.outside(member);
-    return receiver;
+    if (this.isOutside(id, member)) throw this.outside(member);
+    return this.receiver(id, member);
+  }
+
+  /** Whether the program may not change the member. */
+  private isOutside(id: number, member: string): boolean {
+    return this.receiver(id, member) === this.body ? setsOutside(member) : id === WINDOW && !this.isWhole;
+  }
+
+  private delete(id: number, member: string, isCovered: boolean): boolean {
+    // Deleting what the document has changes nothing, but here it may be a stand-in.
+    if (id === DOCUMENT || (isCovered && this.isOutside(id, member))) return true;
+    return Reflect.deleteProperty(this.changed(id, member), member);
   }
 
   private read(id: number, member: string): Wire {
-    const value = this.receiver(id, member)[member];
+    const value = this.receiver(id, member)[keyOf(member)];
     const isMethod = typeof value === "function" && !this.functionNumbers.has(value);
     return isMethod ? { o: id, m: member } : this.toProgram(value);
   }
 
-  private run([operation, id, member, ...wires]: CallRequest): PageReply {
+  private run(request: CallRequest): PageReply {
+    const [operation, id, member] = request;
     const receiver = this.receiver(id, member);
-    const args = wires.map((wire) => this.fromProgram(wire));
+    const key = keyOf(member);
+    const args: unknown[] = [];
+    for (let i = 3; i < request.length; i++) args.push(this.fromProgram(request[i]!));
     if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
     if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
-    if (typeof receiver[member] !== "function") {
+    if (typeof receiver[key] !== "function") {
       const owner = receiver === this.given ? "what the program has of its window" : "the page's object";
       throw new TypeError(`${member} is not a function of ${owner}`);
     }
-    const value = this.toProgram(
-      operation === "new" ? Reflect.construct(receiver[member], args) : receiver[member](...args),
-    );
-    const written = args.map((arg) => (isHolder(arg) ? bytesOf(arg) : null));
+    const value = this.toProgram(operation === "new" ? Reflect.construct(receiver[key], args) : receiver[key](...args));
+    const written = args.map((arg) => (isHolder(arg) ? bytesAfter(arg) : null));
     return { value, written: written.some((bytes) => bytes !== null) ? written : undefined };
   }
 
@@ -251,7 +289,7 @@ export class PageHost {
         ? this.given
         : this.window;
     const object = this.object(id);
-    if (id !== DOCUMENT || member in object) return object;
+    if (id !== DOCUMENT || keyOf(member) in object) return object;
     return MAKERS.has(member) ? this.body!.ownerDocument : this.body!;
   }
 
@@ -272,9 +310,9 @@ export class PageHost {
     return number;
   }
 
-  /** Whether the program may have `object`: not a window, and no node of the page outside its element. */
+  /** Whether the program may have `object`: in an element, no other window and no node of the page around it. */
   private isReachable(object: Holder): boolean {
-    if (object === this.document || object === this.window) return true;
+    if (this.isWhole || object === this.document || object === this.window) return true;
     return this.part?.isNode(object) ? this.part.holds(object) : object.window !== object;
   }
 
@@ -283,16 +321,17 @@ export class PageHost {
       const number = this.functionNumbers.get(value);
       return number === undefined ? undefined : { f: number };
     }
-    if (!isHolder(value))
-      return typeof value === "bigint" || typeof value === "symbol" ? String(value) : (value as Wire);
+    if (typeof value === "bigint") return { n: String(value) };
+    if (!isHolder(value)) return typeof value === "symbol" ? String(value) : (value as Wire);
     const tag = Array.isArray(value) ? undefined : tagOf(value);
     if (tag === undefined || isPageList(tag))
       return Array.from(value as unknown as unknown[], (entry) => this.toProgram(entry));
     const bytes = bytesOf(value, tag);
     if (bytes) return bytes;
-    if (tag === "Error" || tag === "DOMException")
-      return { e: [String(value.name), String(value.message), tag === "DOMException"] };
+    const isDomException = tag === "DOMException";
+    if (isDomException || tag === "Error") return { e: this.errors.toProgram(value, isDomException) };
     if (tag === "Promise") return { p: this.numberOf(value) };
+    if (isIterator(tag)) return { i: this.numberOf(value) };
     if (!this.numbers.has(value)) {
       // An event can name the page's storage. A tag alone never grants access.
       if (!this.isWhole && tag === "Storage") return null;
@@ -307,14 +346,24 @@ export class PageHost {
     if ("o" in wire) return this.object(wire.o as number);
     if ("f" in wire) return this.functionOf(wire.f as number);
     if ("l" in wire) return (this.listeners[wire.l] ??= { handleEvent: this.functionOf(wire.l) as EventListener });
-    if ("e" in wire) {
-      const [name, message] = wire.e as readonly [string, string, boolean];
-      return hostError(name, message);
-    }
+    if ("e" in wire) return this.errors.fromProgram(wire.e);
+    if ("n" in wire) return BigInt(wire.n);
     if ("b" in wire) return wire.b;
-    if ("r" in wire)
-      return Object.fromEntries(Object.entries(wire.r).map(([key, value]) => [key, this.fromProgram(value)]));
+    if ("r" in wire) return this.recordOf(wire.r);
     return (wire as readonly Wire[]).map((entry) => this.fromProgram(entry));
+  }
+
+  /** What converts the record is a member of it, but no entry, as in a class. */
+  private recordOf(entries: Readonly<Record<string, Wire>>): object {
+    const descriptors = Object.entries(entries).map(([key, wire]) => {
+      const isEntry = !key.startsWith(CONVERSION);
+      const name = isEntry ? key : conversionKey(key.slice(CONVERSION.length));
+      return [
+        name,
+        { value: this.fromProgram(wire), enumerable: isEntry, writable: true, configurable: true },
+      ] as const;
+    });
+    return Object.defineProperties({}, Object.fromEntries(descriptors));
   }
 
   /** The same function each time, so that `removeEventListener` finds it. */

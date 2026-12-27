@@ -6,7 +6,7 @@ export type FoundType = "number" | "string" | "boolean" | "bigint" | "undefined"
 
 /**
  * What the flow finds in one file; `undefined` where a value has several of these types, or nothing is certain. An
- * element, a variable that starts with a value or an element, and what a function answers of them may also turn out
+ * element, a variable that starts with a value, and a call or function that returns one of them may also turn out
  * `undefined`: who relies on them asks for that.
  */
 export interface FoundTypes {

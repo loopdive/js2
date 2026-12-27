@@ -35,8 +35,25 @@ export function functionSubclassEdits(node: ts.ClassLikeDeclaration, rewrite: Ev
     ...(isBuiltInFunction(heritage, isBuiltin)
       ? [{ pos: heritage.getStart(), end: heritage.end, text: functionConstructor(keyword, file, rewrite) }]
       : []),
-    ...(known ? [known] : []),
+    ...(known ? [...(node.name ? [] : [insertion(node.heritageClauses!.pos, ` ${classNameOf(node)}`)]), known] : []),
   ];
+}
+
+/**
+ * The name of `node`, or the one it can get: that of the `const` it is the value of, whose name the class has already,
+ * where no code of the class, nor a text that it runs, would find its own binding in place of the constant.
+ */
+function classNameOf(node: ts.ClassLikeDeclaration): string | undefined {
+  if (node.name) return node.name.text;
+  const { parent } = node;
+  if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name) || !(parent.parent.flags & ts.NodeFlags.Const))
+    return undefined;
+  const { text } = parent.name;
+  const mayName = (at: ts.Node): boolean =>
+    ts.isIdentifier(at)
+      ? at.text === text || at.text === "eval"
+      : (ts.isStringLiteralLike(at) || ts.isTemplateLiteralToken(at)) && at.text.includes(text);
+  return nodesOf(node, (at): at is ts.Node => mayName(at)).length > 0 ? undefined : text;
 }
 
 /** What makes the constructor of `node` return the functions of the known texts while the class extends what `keyword` says. */
@@ -46,7 +63,7 @@ function constructorEdit(
   rewrite: EvalRewrite,
 ): TextEdit | undefined {
   const file = node.getSourceFile();
-  const name = node.name?.text;
+  const name = classNameOf(node);
   if (name === undefined || node.members.some(definesOnInstance)) return undefined;
   const whereParent = (then: string): string => {
     const parentOf = heldAtScriptStart(rewrite, "getPrototypeOf", "Object.getPrototypeOf");
@@ -87,7 +104,7 @@ export function functionSubclassTexts(site: FunctionSite): readonly string[] {
   const served = isSuper
     ? extendsFunction(ts.findAncestor(site, ts.isClassLike))
     : nodesOf(site.getSourceFile(), ts.isClassLike).some(
-        (node) => node.name?.text === expression.getText() && extendsFunction(node),
+        (node) => classNameOf(node) === expression.getText() && extendsFunction(node),
       );
   return served ? texts : [];
 }
