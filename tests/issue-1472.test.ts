@@ -4,18 +4,8 @@ import { compile } from "../src/index.js";
 import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /**
- * #1472 Phase A — `--target standalone` must not leak dynamic-shape
- * object/property JS-host imports (`env::__extern_*`, `env::__object_*`,
- * `env::__for_in_*`, `env::__defineProperty*`, `env::__hasOwnProperty`,
- * `env::__getOwn*`, `env::__delete_property`, `env::__new_plain_object`,
- * `env::__get_builtin`, `env::__proto_method_call`, `env::__register_*`,
- * `env::__proxy_*`). Open-object usage instead fails at compile time with a
- * message pointing at Phase B; Proxy usage fails with the explicit standalone
- * diagnostic from Phase C. Closed-shape struct access (typed object literals /
- * class instances) still compiles to struct.get/struct.set with zero host
- * calls.
- *
- * Phase B (the Wasm-native open-object runtime) is a follow-up.
+ * #1472: programs that use objects by names known only at run time, prototypes, accessors, Proxy and Reflect need no
+ * import from a JavaScript host.
  */
 
 const BANNED_IMPORTS: ReadonlyArray<RegExp> = [
@@ -210,18 +200,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect((instance.exports as Record<string, () => number>).run()).toBe(30);
   });
 
-  it("Phase B Blocker A Half 2: gc-mode Object.freeze still routes to the JS-host import", async () => {
-    // Regression guard: standalone-only coercion must NOT disturb the gc target.
-    const source = `
-        export function run(o: any): any {
-          return Object.freeze(o);
-        }
-      `;
-    const r = await compile(source, {}); // default gc target
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__object_freeze")).toBe(true);
-  });
-
   it("Phase B Slice 3: object spread {...src} uses native $ObjVec assign in standalone", async () => {
     // The all-spread object-literal fallback (compileObjectLiteralAsExternref)
     // also routes the sources list through the native $ObjVec builders. Validates
@@ -314,26 +292,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect((instance.exports as Record<string, () => number>).run()).toBe(8);
   });
 
-  it("Phase C: getPrototypeOf of a bare open object yields the null prototype", async () => {
-    // A bare `{}` open object has a null $proto in standalone (no built-in
-    // Object.prototype graph). Object.getPrototypeOf returns null → 5.
-    const source = `
-        export function run(): number {
-          const o: any = {};
-          o["x"] = 1;
-          const p: any = Object.getPrototypeOf(o);
-          return p === null ? 5 : 0;
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__getPrototypeOf")).toBe(false);
-    assertNoHostObjectImports(r.imports);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(5);
-  });
-
   it("Slice 7: Object.setPrototypeOf writes $proto native; getPrototypeOf reads it + inherited read", async () => {
     // #1888 Slice 7 — Object.setPrototypeOf(o, proto) writes $Object.$proto
     // (field 0) under standalone (was a proto-dropping stub in all modes).
@@ -381,28 +339,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect(WebAssembly.validate(r.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as Record<string, () => number>).run()).toBe(5);
-  });
-
-  it("Slice 7: Object.setPrototypeOf refuses a self-cycle (no infinite proto walk)", async () => {
-    // §10.1.2.1 step: a [[SetPrototypeOf]] that would create a cycle returns
-    // false and performs NO write. Standalone refuses silently (no throw). After
-    // `Object.setPrototypeOf(o, o)` the chain must stay acyclic: getPrototypeOf(o)
-    // is still null (the write was refused), so a subsequent walk terminates.
-    const source = `
-        export function run(): number {
-          const o: any = {};
-          o["x"] = 1;
-          Object.setPrototypeOf(o, o); // self-cycle → refused, $proto stays null
-          const p: any = Object.getPrototypeOf(o);
-          return p === null ? 7 : 0; // refused write ⇒ null proto ⇒ 7
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(7);
   });
 
   it("Slice 7: default target (gc) Object.setPrototypeOf keeps the host stub (returns obj)", async () => {
@@ -490,28 +426,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect((instance.exports as Record<string, () => number>).run()).toBe(42);
   });
 
-  it("Proxy.revocable fails explicitly in standalone mode without leaking proxy host imports", async () => {
-    for (const source of [
-      `
-        export function revokeLater(target: any): any {
-          return Proxy.revocable(target, {});
-        }
-      `,
-      `
-        export function revokeLater(target: any): any {
-          return Proxy.revocable(target);
-        }
-      `,
-    ]) {
-      const r = await compile(source, { target: "standalone" });
-      expect(r.success).toBe(false);
-      const joined = r.errors.map((e) => e.message).join("\n");
-      expect(joined).toMatch(/Proxy not supported in standalone mode/);
-      expect(joined).toMatch(/#1472 Phase C/);
-      assertNoHostObjectImports(r.imports);
-    }
-  });
-
   it("Phase C: Reflect descriptor and prototype methods now run natively without __reflect_* imports", async () => {
     const r = await compile(
       `export function run(): number {
@@ -536,48 +450,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect(WebAssembly.validate(r.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as Record<string, () => number>).run()).toBe(1);
-  });
-
-  it("Phase C: Reflect.apply still refuses explicitly without leaking __reflect_apply", async () => {
-    const r = await compile(
-      `export function f(fn: any, receiver: any, args: any): any {
-        return Reflect.apply(fn, receiver, args);
-      }`,
-      { target: "standalone" },
-    );
-    expect(r.success).toBe(false);
-    const joined = r.errors.map((e) => e.message).join("\n");
-    expect(joined).toMatch(/Reflect\.apply not supported in standalone mode/);
-    expect(joined).toMatch(/#1472 Phase C/);
-    assertNoHostObjectImports(r.imports);
-  });
-
-  it("default target (gc) still routes Reflect.* through the JS-host __reflect_* imports", async () => {
-    // Regression guard: the standalone Phase C refusal must not disturb the gc
-    // target, which keeps the host Reflect MOP bridge.
-    const r = await compile(
-      `
-        export function f(o: any): boolean {
-          return Reflect.has(o, "k");
-        }
-      `,
-      {},
-    );
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__reflect_has")).toBe(true);
-  });
-
-  it("default target (gc) still allows Proxy via the JS-host runtime", async () => {
-    const r = await compile(
-      `
-        export function wrap(target: any): any {
-          return new Proxy(target, {});
-        }
-      `,
-      {},
-    );
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__proxy_create")).toBe(true);
   });
 
   it("default target (gc) still uses the JS-host object machinery", async () => {
@@ -692,27 +564,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     // Both the define and the get run native — no JS-host bridge.
     expect(r.imports.some((i) => i.module === "env" && i.name === "__defineProperty_accessor")).toBe(false);
     expect(r.imports.some((i) => i.module === "env" && i.name === "__make_getter_callback")).toBe(false);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(42);
-  });
-
-  it("S5b: getter-only accessor — assignment is a sloppy no-op, does not create a data prop", async () => {
-    // §10.1.5.3: writing to an own accessor with no setter is a sloppy no-op;
-    // the subsequent get still routes through the getter (returns its constant),
-    // NOT a freshly-written data value.
-    const source = `
-        export function run(): number {
-          const o: any = {};
-          o["seed"] = 0;
-          Object.defineProperty(o, "ro", { get() { return 42; }, configurable: true });
-          o.ro = 99;            // no setter → sloppy no-op (NOT a data write)
-          return o.ro as number; // getter still returns 42
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
     expect(WebAssembly.validate(r.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as Record<string, () => number>).run()).toBe(42);
@@ -834,22 +685,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect(WebAssembly.validate(r.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as Record<string, () => number>).run()).toBe(42);
-  });
-
-  it("default target (gc) still routes accessor defineProperty through the host import", async () => {
-    // Regression guard: standalone is opt-in. Default (gc) mode keeps the
-    // JS-host descriptor sidecar for accessor descriptors.
-    const r = await compile(
-      `
-        export function f(o: any): any {
-          Object.defineProperty(o, "x", { get() { return 1; } });
-          return o;
-        }
-      `,
-      {},
-    );
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__defineProperty_accessor")).toBe(true);
   });
 });
 
@@ -1081,12 +916,6 @@ describe("#1888 Slice 3 — standalone Type.prototype.<m>.call borrowed dispatch
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as NumExports).run()).toBe(1);
   });
-
-  it("default target (gc) still uses the host __proto_method_call bridge (dual-mode unchanged)", async () => {
-    const r = await compile(`export function run(): number { return String.prototype.indexOf.call("abc", "b"); }`, {});
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__proto_method_call")).toBe(true);
-  });
 });
 
 describe("#1472 target standalone object/Proxy host-import refusal", () => {
@@ -1095,6 +924,30 @@ describe("#1472 target standalone object/Proxy host-import refusal", () => {
       "Array.prototype.push.call on a dynamic receiver refuses loudly instead of trapping",
       "export function run(): number { const a: any = []; Array.prototype.push.call(a, 5); return 1; }",
       { run: [] },
+    ],
+    [
+      "the prototype of an object literal, and a cycle of prototypes",
+      `export function prototype() { const o: any = { x: 1 }; return Object.getPrototypeOf(o) === Object.prototype; }
+       export function cycle() { const o: any = { x: 1 }; Object.setPrototypeOf(o, o); }
+       export function longerCycle() { const o: any = {}, p = Object.create(o); Object.setPrototypeOf(o, p); }`,
+      { prototype: [], cycle: [], longerCycle: [] },
+    ],
+    [
+      "an assignment to an accessor without a setter throws in a module",
+      `const o: any = {};
+       Object.defineProperty(o, "ro", { get() { return 42; }, configurable: true });
+       export function assign() { o.ro = 99; }
+       export function read() { return o.ro; }`,
+      { assign: [], read: [] },
+    ],
+    [
+      "Proxy, Proxy.revocable, Reflect.has and Reflect.apply",
+      `export function proxy() { return new Proxy({ a: 1 } as any, { get: (_t, key) => String(key) + "!" }).b; }
+       export function revoked() { const { proxy, revoke } = Proxy.revocable({} as any, {}); revoke(); return proxy.a; }
+       export function has() { return Reflect.has({ k: 1 }, "k") && !Reflect.has({}, "k"); }
+       export function apply() { return Reflect.apply(function (this: any, x) { return this.n + x; }, { n: 2 }, [3]); }
+       export function frozen() { return Object.isFrozen(Object.freeze({ a: 1 })); }`,
+      { proxy: [], revoked: [], has: [], apply: [], frozen: [] },
     ],
   ]);
 });

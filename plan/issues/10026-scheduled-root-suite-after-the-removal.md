@@ -43,6 +43,11 @@ The pull request of #8896 could not carry the fix: a change of this workflow or 
   - Five files expected a type error to stop a compile; since #9870 that needs `checkTypes`:
     `typescript-diagnostic-failures`, `js-default-inferred-param-ts2345`, `issue-2616`, `issue-6794-cli`, `issue-9504-python-import`. The
     last one joins `tests/guard-suite.json`, so that the queue runs it.
+  - Tests that described the older compiler, now compared with Node: `issue-1445`, `issue-1472`, `issue-1769`,
+    `issue-1929`, `issue-2001-s1-hole-literal`, `issue-2863-standalone-groupby` and
+    `issue-1472-standalone-regexp-legacy-static`. They read raw Wasm exports, asked for host imports, or expected wrong
+    answers: a null prototype for `{}`, `[1, , 3].indexOf(undefined) === 1`, no error for a cycle of prototypes, and a
+    class that extends a `const` before its declaration.
 
 Acceptance: the workflow's run on this pull request gets past its preparation in all 12 parts, and the tests of the two
 scripts pass (`tests/issue-7014.test.ts`, `tests/issue-7014-integrity.test.ts`,

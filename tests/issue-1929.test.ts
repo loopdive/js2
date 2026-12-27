@@ -19,7 +19,7 @@ describe("#1929 CompileError.file + flattened diagnostic chains", () => {
       // The type error lives in the SECOND (imported) file, not the entry.
       "other.ts": 'export const v: number = "not a number";',
     };
-    const r = await compileMulti(files, "main.ts");
+    const r = await compileMulti(files, "main.ts", { checkTypes: true });
     expect(r.success).toBe(false);
     const err = r.errors.find((e) => e.severity === "error");
     expect(err, "expected a type error").toBeTruthy();
@@ -35,7 +35,7 @@ describe("#1929 CompileError.file + flattened diagnostic chains", () => {
 type Cb = (n: number) => number;
 function run(cb: Cb): number { return cb(1); }
 export function test(): number { return run((s: string) => s.length); }`;
-    const r = await compile(src, { fileName: "test.ts" });
+    const r = await compile(src, { fileName: "test.ts", checkTypes: true });
     expect(r.success).toBe(false);
     const err = r.errors.find((e) => e.severity === "error");
     expect(err, "expected a type error").toBeTruthy();
@@ -48,6 +48,7 @@ export function test(): number { return run((s: string) => s.length); }`;
   it("single-file diagnostics still carry their file name (additive, non-breaking)", async () => {
     const r = await compile('export const v: number = "x"; export function test(): number { return v; }', {
       fileName: "solo.ts",
+      checkTypes: true,
     });
     expect(r.success).toBe(false);
     const err = r.errors.find((e) => e.severity === "error");

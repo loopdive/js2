@@ -10,15 +10,12 @@
 // original elements into a null-prototype `$Object` of `$ObjVec` arrays keyed by
 // ToPropertyKey(callback(value, index)) (ES2024 §20.1.2.14, keyCoercion PROPERTY).
 //
-// Generic iterables (Map/Set/user iterators) still refuse loudly — the native
-// iterator carrier is the #2864 follow-up. Host (gc) mode keeps the
-// `__object_groupBy` host import unchanged.
-//
 // String returns from a standalone module are native-string refs; these assert
 // via numeric exports (group `.length`, element values) — never a JS string.
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function runStandalone(src: string): Promise<number> {
   const r = await compile(src, { target: "standalone" });
@@ -102,32 +99,14 @@ describe("#2863 Phase 3 — standalone Object.groupBy (array receiver)", () => {
   });
 });
 
-describe("#2863 Phase 3 — non-array iterables still refuse (fail-loud, #2864 follow-up)", () => {
-  it("a Map receiver is refused loudly, not silently mis-grouped", async () => {
-    const r = await compile(
-      `export function test(): number {
-         const m = new Map<number, number>();
-         m.set(1, 2);
-         const g: any = Object.groupBy(m, (_x: any) => "k");
-         return 0;
-       }`,
-      { target: "standalone" },
-    );
-    expect(r.success).toBe(false);
-    expect((r.errors ?? []).some((e) => /__object_groupBy/.test(String(e.message)))).toBe(true);
-  });
-});
-
-describe("#2863 Phase 3 — host (gc) mode is unchanged", () => {
-  it("host mode keeps the __object_groupBy import (native JS Object.groupBy)", async () => {
-    const r = await compile(
-      `export function test(): number {
-         const g: any = Object.groupBy([1, 2, 3, 4], (x: number) => (x % 2 === 0 ? "even" : "odd"));
-         return g.even.length;
-       }`,
-      {},
-    );
-    expect(r.success, JSON.stringify(r.errors)).toBe(true);
-    expect((r.imports ?? []).some((i) => i.name === "__object_groupBy")).toBe(true);
-  });
-});
+itAnswersAsNode([
+  [
+    "groups the entries of a Map",
+    `export function test() {
+       const m = new Map([[1, 2], [3, 4], [5, 7]]);
+       const g: any = Object.groupBy(m, ([, value]) => (value % 2 === 0 ? "even" : "odd"));
+       return JSON.stringify(g);
+     }`,
+    { test: [] },
+  ],
+]);
