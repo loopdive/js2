@@ -2,7 +2,7 @@
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { numericSignature } from "../../../wasm/physical/numeric-signatures.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { someInstruction, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
@@ -64,6 +64,27 @@ export function operandStart(
     if (missing === 0) return i;
   }
   return undefined;
+}
+
+/**
+ * Only for the import-free projection of closedScalarInterface. Calls may
+ * read other locals, but a local handler could observe the delayed owner
+ * on a throw. Check once, only for bodies with a matching call.
+ */
+export function privateCallEnd(mod: PhysicalModuleStorage<NeutralInstr>, types: Types, body: NeutralInstr[]) {
+  let allowed: boolean | undefined;
+  return (ops: readonly NeutralInstr[], start: number, owner: number) => {
+    for (let i = start; i < ops.length; i++) {
+      const op = ops[i]!;
+      if (op.op === "call") {
+        if (operandStart(mod, types, ops, i + 1) !== start) return;
+        allowed ??= !someInstruction(body, (instr) => instr.op === "try_table");
+        return allowed ? i + 1 : undefined;
+      }
+      if (op.op === "local.get" && op.index !== owner) continue;
+      if (op.op !== "global.get" && op.op !== "record.get" && op.op !== "i32.const" && op.op !== "f64.const") return;
+    }
+  };
 }
 
 export const sameLocal = (a: NeutralInstr | undefined, b: NeutralInstr | undefined): boolean =>

@@ -5,6 +5,7 @@ import {
   buildOrdinaryOwnDataAccess,
   OWN_DATA_MISS,
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
+import { keepHashOfKey } from "../../../runtime/wasmgc/values/ordinary-set-absent-chain.js";
 import { buildClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
 import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
 import { buildSymbolMethodRead } from "../../../runtime/wasmgc/values/symbol-method-read.js";
@@ -138,6 +139,7 @@ export function guardedDataRows(
   | "js.object.try-cursor-slice-advance"
   | "js.object.try-read-function-prototype-data"
   | "js.object.try-read-symbol-method"
+  | "js.object.keep-key-hash"
   | "js.object.try-read-own-data"
   | "js.object.try-write-own-data"
   | "js.object.try-copy-own-data"
@@ -180,6 +182,13 @@ export function guardedDataRows(
     "js.object.try-read-symbol-method": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
       body: ({ kernel }, tx) => buildSymbolMethodRead(nativeBuiltinFunctionOperands(tx, kernel)),
+    },
+    "js.object.keep-key-hash": {
+      signature: { params: [EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) => ({
+        locals: [],
+        body: [...keepHashOfKey(0, nativeBuiltinFunctionOperands(tx, kernel)), { op: "local.get", index: 0 }],
+      }),
     },
     "js.object.try-read-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
