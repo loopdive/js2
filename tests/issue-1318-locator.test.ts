@@ -3,8 +3,7 @@
  *
  * The original #1318 fix (commit 39fa6ef3f) improved the `runTest262File`
  * smoke-test path. The sharded CI runner (tests/test262-shared.ts via the
- * test262-chunk*.test.ts files) and the legacy tests/test262-vitest.test.ts
- * still used the old findNthAssert: a 120-char cap, a narrow assert regex, and
+ * test262-chunk files) still used the old findNthAssert: a 120-char cap, a narrow assert regex, and
  * a bare "returned N" fallback when the assertion counter outran the static
  * source scan. Both now share tests/test262-assert-locator.ts. These tests pin
  * the shared helper's behavior.

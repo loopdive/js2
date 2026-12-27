@@ -1,17 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm, evaluateAsJs, assertEquivalent } from "./standalone-helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
-describe("Async function support (synchronous compilation)", () => {
+describe("Async function support", () => {
   it("async function returning a literal compiles and returns correct value", async () => {
     const src = `
       async function f(): Promise<number> { return 42; }
-      export function main(): number {
-        // In synchronous wasm, calling an async function returns the value directly
-        return f() as any as number;
+      export async function main(): Promise<number> {
+        return await f();
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(42);
+    expect(await exports.main()).toBe(42);
   });
 
   it("async function with parameters", async () => {
@@ -19,12 +18,12 @@ describe("Async function support (synchronous compilation)", () => {
       async function add(a: number, b: number): Promise<number> {
         return a + b;
       }
-      export function main(): number {
-        return add(10, 32) as any as number;
+      export async function main(): Promise<number> {
+        return await add(10, 32);
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(42);
+    expect(await exports.main()).toBe(42);
   });
 
   it("await of a genuinely-suspending call resolves through a real Promise (#1796 CPS)", async () => {
@@ -55,12 +54,12 @@ describe("Async function support (synchronous compilation)", () => {
       async function square(x: number): Promise<number> {
         return x * x;
       }
-      export function main(): number {
-        return square(7) as any as number;
+      export async function main(): Promise<number> {
+        return await square(7);
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(49);
+    expect(await exports.main()).toBe(49);
   });
 
   it("multiple awaits in sequence resolve through a real Promise (#1042 host drive)", async () => {
@@ -97,12 +96,12 @@ describe("Async function support (synchronous compilation)", () => {
   it("async arrow function (#1730 module-const-arrow dispatch)", async () => {
     const src = `
       const double = async (x: number): Promise<number> => x * 2;
-      export function main(): number {
-        return double(21) as any as number;
+      export async function main(): Promise<number> {
+        return await double(21);
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(42);
+    expect(await exports.main()).toBe(42);
   });
 
   it("async function with conditional", async () => {
@@ -111,11 +110,11 @@ describe("Async function support (synchronous compilation)", () => {
         if (x < 0) return -x;
         return x;
       }
-      export function main(): number {
-        return abs(-5) as any as number;
+      export async function main(): Promise<number> {
+        return await abs(-5);
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(5);
+    expect(await exports.main()).toBe(5);
   });
 });

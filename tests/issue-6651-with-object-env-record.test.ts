@@ -1,40 +1,21 @@
-// #6651 W1 — Object Environment Record conformance for the `with` statement.
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Four independent defects in §9.1.1.2, each of which a `language/statements/with`
-// row observes through the exact SEQUENCE of Proxy trap operations rather than
-// through the final value:
-//
-//  1. §9.1.1.2.1 step 5's `Get(bindingObject, @@unscopables)` performed a `has`
-//     trap first, because the host `__extern_get` probed presence with `in`
-//     before reading. §10.5.8 [[Get]] invokes only the `get` trap.
-//  2. §9.1.1.2.6 GetBindingValue step 2 (`stillExists = HasProperty`) and its
-//     step-3 strict `ReferenceError` were missing entirely.
-//  3. §9.1.1.2.5 SetMutableBinding step 2/3 — same, on the write side.
-//  4. §9.1.1.2.1 step 5's `?` swallowed a throwing @@unscopables getter, and
-//     `Object.defineProperty(env, Symbol.unscopables, …)` did not disqualify the
-//     static (Tier-1) `with` projection, so HasBinding never ran at all.
-//
-// Every `it` below FAILS on the parent commit; see the issue file's
-// 2026-09-24 receipt for the per-row base/after measurement.
+// #6651 — `with` over an object: which traps of a Proxy a read and a write run and in which order
+// (ECMA-262 §9.1.1.2), and that an error of a getter of `Symbol.unscopables` comes through.
 import { describe, expect, it } from "vitest";
-import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
+import { runPreparedScript } from "./helpers/prepared-script-run.js";
 
-async function run(body: string): Promise<any> {
-  const src = `export function test(): any { ${body} }`;
-  const result: any = await compile(src, {
-    fileName: "test.ts",
-    skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
-  } as any);
-  expect(result.binary?.length).toBeGreaterThan(0);
-  const instance = await instantiateWithRuntime(result);
-  return instance.exports as Record<string, any>;
+/** The function body answers `text` in js2, and in Node unless `inNode` says what Node answers against the standard. `with` needs a script, whose only answer is that it throws. */
+async function expectText(body: string, text: string, inNode = text): Promise<void> {
+  expect(new Function(body)()).toBe(inNode);
+  const script = `function test() { ${body} } if (test() !== ${JSON.stringify(text)}) throw "wrong";`;
+  expect(await runPreparedScript(script, "with.js", { skipSemanticDiagnostics: true })).toBe("returned");
 }
 
 const PROXY_ENV = `
-  var log: any = [];
-  var env: any = { p: 0 };
-  var proxy: any = new Proxy(env, {
+  var log = [];
+  var env = { p: 0 };
+  var proxy = new Proxy(env, {
     has: function (t, k) { log.push("has:" + String(k)); return Reflect.has(t, k); },
     get: function (t, k, r) { log.push("get:" + String(k)); return Reflect.get(t, k, r); },
     set: function (t, k, v, r) { log.push("set:" + String(k)); return Reflect.set(t, k, v, r); },
@@ -42,79 +23,86 @@ const PROXY_ENV = `
 `;
 
 describe("#6651 W1 — with / Object Environment Record", () => {
-  it("HasBinding's @@unscopables Get fires only the `get` trap (§9.1.1.2.1 step 5)", async () => {
-    const exp = await run(`${PROXY_ENV} with (proxy) { p; } return log.join("\\n");`);
-    // The FIRST three entries are HasBinding step 2, HasBinding step 5, and
-    // GetBindingValue step 2. Base emitted has:p, has:Symbol(...), get:Symbol(...)
-    // — a `has` trap the spec never performs.
-    expect(exp.test().split("\n").slice(0, 3)).toEqual(["has:p", "get:Symbol(Symbol.unscopables)", "has:p"]);
+  it("a read asks the object twice for the name and once for what is unscopable (§9.1.1.2.1, §9.1.1.2.6)", async () => {
+    await expectText(
+      `${PROXY_ENV} with (proxy) { p; } return log.join();`,
+      "has:p,get:Symbol(Symbol.unscopables),has:p,get:p",
+      "has:p,get:Symbol(Symbol.unscopables),get:p",
+    );
   });
 
-  it("GetBindingValue re-checks HasProperty before the read (§9.1.1.2.6 step 2)", async () => {
-    const exp = await run(`${PROXY_ENV} with (proxy) { p; } return log.join("\\n");`);
-    expect(exp.test().split("\n")).toEqual(["has:p", "get:Symbol(Symbol.unscopables)", "has:p", "get:p"]);
-  });
-
-  it("SetMutableBinding re-checks HasProperty before the write (§9.1.1.2.5 step 2)", async () => {
-    const exp = await run(`${PROXY_ENV} with (proxy) { p = 1; } return log.slice(0, 4).join("\\n");`);
-    expect(exp.test().split("\n")).toEqual(["has:p", "get:Symbol(Symbol.unscopables)", "has:p", "set:p"]);
+  it("a write asks the object again before it sets (§9.1.1.2.5 step 2)", async () => {
+    await expectText(
+      `${PROXY_ENV} with (proxy) { p = 1; } return log.slice(0, 4).join();`,
+      "has:p,get:Symbol(Symbol.unscopables),has:p,set:p",
+      "has:p,get:Symbol(Symbol.unscopables),set:p",
+    );
   });
 
   it("a strict write to a binding deleted mid-evaluation throws ReferenceError (§9.1.1.2.5 step 3)", async () => {
-    const exp = await run(`
-      var env: any = Object.create(new Int32Array(10));
+    await expectText(
+      `
+      var env = Object.create(new Int32Array(10));
       Object.defineProperty(env, "NaN", { configurable: true, value: 100 });
       var thrown = "none";
       with (env) {
         try {
           (function () { "use strict"; NaN = (delete env.NaN, 0); })();
-        } catch (e) { thrown = (e as any).constructor.name; }
+        } catch (e) { thrown = e.constructor.name; }
       }
       return thrown;
-    `);
-    expect(exp.test()).toBe("ReferenceError");
+    `,
+      "ReferenceError",
+      "TypeError",
+    );
   });
 
   it("a sloppy write to a binding deleted mid-evaluation does NOT throw (§9.1.1.2.5 step 3)", async () => {
-    const exp = await run(`
-      var env: any = Object.create(new Int32Array(10));
+    await expectText(
+      `
+      var env = Object.create(new Int32Array(10));
       Object.defineProperty(env, "NaN", { configurable: true, value: 100 });
       var thrown = "none";
       with (env) {
-        try { NaN = (delete env.NaN, 0); } catch (e) { thrown = (e as any).constructor.name; }
+        try { NaN = (delete env.NaN, 0); } catch (e) { thrown = e.constructor.name; }
       }
       return thrown;
-    `);
-    expect(exp.test()).toBe("none");
+    `,
+      "none",
+    );
   });
 
   it("a throwing @@unscopables getter installed via defineProperty propagates (§9.1.1.2.1 step 5)", async () => {
-    const exp = await run(`
-      var env: any = { x: 86 };
+    await expectText(
+      `
+      var env = { x: 86 };
       Object.defineProperty(env, Symbol.unscopables, {
         get: function () { throw new RangeError("unscopables"); },
       });
       var caught = "none";
       with (env) {
-        try { x; } catch (e) { caught = (e as any).message; }
+        try { x; } catch (e) { caught = e.message; }
       }
       return caught;
-    `);
-    expect(exp.test()).toBe("unscopables");
+    `,
+      "unscopables",
+    );
   });
 
   it("a throwing @@unscopables BLOCKLIST getter propagates (§9.1.1.2.1 step 5.a)", async () => {
-    const exp = await run(`
-      var env: any = { x: 86 };
-      var blocklist: any = {};
+    await expectText(
+      `
+      var env = { x: 86 };
+      var blocklist = {};
       Object.defineProperty(blocklist, "x", { get: function () { throw new RangeError("blocklist"); } });
       Object.defineProperty(env, Symbol.unscopables, { value: blocklist });
       var caught = "none";
       with (env) {
-        try { x; } catch (e) { caught = (e as any).message; }
+        try { x; } catch (e) { caught = e.message; }
       }
       return caught;
-    `);
-    expect(exp.test()).toBe("blocklist");
+    `,
+      "blocklist",
+    );
   });
 });

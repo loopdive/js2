@@ -466,14 +466,6 @@ export function requireCompletedNativeSourceClosureState(
   if (owner.realmState) requireCompletedNativeRealmObjectLayouts(tx, owner.realmState);
 }
 
-/** The exact retained state owner, never a structural guess. */
-export function nativeSourceClosureRealmState(
-  tx: PhysicalModuleReservations,
-  pack: NativeSourceClosureTypes,
-): NativeRealmObjectLayoutReservations | undefined {
-  return reservedOwner(tx, pack).realmState;
-}
-
 export function resolveNativeSourceClosureShape(
   tx: PhysicalModuleReservations,
   pack: NativeSourceClosureTypes,

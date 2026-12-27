@@ -17,17 +17,16 @@
  * not leak to siblings after the buffer).
  */
 import { describe, expect, it } from "vitest";
-
 import {
   asBlockId,
   asValueId,
   irVal,
-  verifyIrFunction,
   type IrConst,
   type IrFunction,
   type IrInstr,
   type IrType,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { irSourceGlobalRef } from "../src/ir/abi-bindings.js";
 import type { IrBindingId } from "../src/ir/identity.js";
 import { constantFold } from "../src/ir/passes/constant-fold.js";

@@ -13,6 +13,9 @@ area: ir, frontend
 goal: ir-full-coverage
 sprint: current
 related: [9156, 9554, 9870, 9876]
+# 2026-12-27: takes the place of the questions in ir-option/result-types.ts, which this deletes; #10009 answers it itself.
+oracle-ratchet-allow:
+  - src/ir-option/export-types.ts
 ---
 
 # #9910 — Exports of TypeScript files by js2's own flow

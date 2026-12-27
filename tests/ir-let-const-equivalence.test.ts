@@ -1,39 +1,8 @@
-// IR-path equivalence for the let/const subset.
-//
-// Widening beyond the single-return body: `(let|const) <id> = <expr>; … return <expr>;`.
-// Each case compiles the same source twice — once legacy, once through the IR —
-// and asserts the exported function returns the same value for the same inputs.
-//
-// These cases are the "multi-use" stress test for the lowerer: `return x + x`
-// forces the tree-emitter to materialize `x` to a Wasm local via `local.tee`
-// rather than re-emit the defining tree twice.
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// Let and const: js2 answers what Node answers.
 
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-async function dualRun(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<number | boolean>,
-): Promise<{ legacy: unknown; ir: unknown }> {
-  const legacy = await compile(source, { nativeStrings: true });
-  if (!legacy.success) {
-    throw new Error(`legacy compile failed:\n${legacy.errors.map((e) => e.message).join("\n")}`);
-  }
-  const ir = await compile(source, { nativeStrings: true, experimentalIR: true });
-  if (!ir.success) {
-    throw new Error(`ir compile failed:\n${ir.errors.map((e) => e.message).join("\n")}`);
-  }
-  const [{ instance: lInst }, { instance: rInst }] = await Promise.all([
-    WebAssembly.instantiate(legacy.binary, buildImports(legacy.imports, undefined, legacy.stringPool)),
-    WebAssembly.instantiate(ir.binary, buildImports(ir.imports, undefined, ir.stringPool)),
-  ]);
-  const lFn = lInst.exports[fnName] as (...a: unknown[]) => unknown;
-  const rFn = rInst.exports[fnName] as (...a: unknown[]) => unknown;
-  return { legacy: lFn(...args), ir: rFn(...args) };
-}
+import { bothAnswers } from "./helpers/both-answers.js";
 
 const CASES: {
   name: string;
@@ -142,11 +111,11 @@ const CASES: {
   },
 ];
 
-describe("IR path — let/const equivalence with legacy", () => {
+describe("let and const: js2 answers what Node answers", () => {
   for (const c of CASES) {
     it(c.name, async () => {
-      const { legacy, ir } = await dualRun(c.source, c.fn, c.args);
-      expect(ir).toStrictEqual(legacy);
+      const { js2, node } = await bothAnswers(c.source, c.fn, c.args);
+      expect(js2).toEqual(node);
     });
   }
 });

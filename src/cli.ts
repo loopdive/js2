@@ -4,6 +4,7 @@ import * as nodeModule from "node:module";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
+import { ensureHeapFor } from "./cli-heap.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { type ReachRequest, reachRequest, runReach } from "./cli-package-reach.js";
@@ -57,6 +58,19 @@ const { formatPerformanceReport, performanceSummary } = await import("./ir/text/
 const { jsHostModeRemovedError } = await import("./target-profile.js");
 const { useFunctionStore } = await import("./ir/function-objects/function-stage.js");
 
+/** (#8896) What only the compiler before the IR path had. */
+const OLDER_COMPILER_FLAGS: ReadonlySet<string> = new Set([
+  "--no-host-imports",
+  "--no-ir",
+  "--allocator",
+  "--allow-host-imports",
+  "--link",
+  "--package-linking",
+  "--utf8-storage",
+  "--wit",
+  "--wit-package",
+]);
+
 /** (#8110) A flag of the JS host mode, which left main with #8057, is a usage error naming its branch. */
 function exitJsHostModeRemoved(flag: string): never {
   console.error(`Error: ${jsHostModeRemovedError(flag).message}`);
@@ -87,29 +101,19 @@ Options:
                     The JS host mode (web, node, deno, gc) left main with #8057
                     and lives on branch js-host-mode; naming it is an error.
   --beside-linear   Write the program for linear memory too (<name>.linear.wasm),
-                    in one compile with --target standalone (#9824). IR path only.
+                    in one compile with --target standalone (#9824).
   --standalone      Shorthand for --target standalone (pure WasmGC, no JS host,
                     no WASI). Forces nativeStrings: true and refuses to emit
                     wasm:js-string or env JS-host imports.
-  --allocator <a>   Linear backend allocator (#1856): bump (default,
-                    allocate-and-exit arena, smallest binary) or arena-reset
-                    (safe primitive-only exported calls reclaim between calls;
-                    aggregate/global escapes fall back, with explicit
-                    __arena_reset/__arena_used exports retained). Linear target
-                    only.
-  --no-ir           Use the legacy compiler. The default is the IR path (#9177),
-                    which stops with an error at what it does not support yet
-                    (--link, --wit, --utf8-storage, most of Node's modules).
-  --ir              Compile a program on the IR path without what it does not
-                    support: that code throws when it is reached (#8980).
+  --ir              Compile a program without what the compiler does not support
+                    yet: that code throws when it is reached (#8980). Without the
+                    flag such code is an error.
   --guard-keys      Let object[key] find only what the program stored, never
                     __proto__, constructor or a member of a built-in, so that
-                    data cannot reach what all code shares (#9190). Always
-                    compiles on the IR path.
+                    data cannot reach what all code shares (#9190).
   --freeze-built-ins Freeze Array.prototype, Object.prototype, Math and all other
                     built-ins before the program runs, so that no code can
-                    change what all code shares (#9262). Always compiles on the
-                    IR path.
+                    change what all code shares (#9262).
   --reach           List what the code of each npm package in the program can
                     reach (network, files, environment, global variables,
                     built-ins), and where js2 cannot tell. Builds nothing.
@@ -121,7 +125,7 @@ Options:
   --omit-function-source
                     Leave the source text of functions out, which makes the
                     module smaller. A function converted to a string is then
-                    "function () { [native code] }" (#9894). IR path only.
+                    "function () { [native code] }" (#9894).
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
@@ -133,7 +137,7 @@ Options:
                     attacks harder, it does not prevent them: keep secrets in
                     another process.
   --native          Write a program for this machine in place of the .wasm file:
-                    the IR path, linear memory, LLVM. Building needs clang 15 or
+                    linear memory, LLVM. Building needs clang 15 or
                     newer (CC names another one); running needs nothing. Linux
                     and macOS.
   --native-cpu <c>  The processor a native program is for, by clang's name, such
@@ -146,21 +150,11 @@ Options:
                     of long loops that are independent (#9566). They help once
                     startHelpers from @loopdive/js2/threads has started them.
                     The module then has a shared memory.
-  --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
-                    UTF-8 (literals, JSON, decoder results, ...) as i8-backed
-                    Utf8String for a cheaper Component Model boundary. Implies
-                    nativeStrings on the WasmGC backend. Off by default
-                    (byte-identical output when off).
-  --regexp-link <m> standalone IR, static (default) or separate
+  --regexp-link <m> standalone, static (default) or separate
                     Emit <name>.regexp.wasm only for runtime RegExp code.
-  --host-bridge <m> JS-host inspection/interop export surface (#4035):
-                    "auto" (default) publishes it for js-host targets and omits
-                    it for standalone/wasi; "always" forces it on (what a JS
-                    harness that inspects the module needs); "off" forces it
-                    off. These exports (__vec_*, __sget_*, __call_fn*,
-                    __exn_render_*, __stdout_*, ...) are the calling convention
-                    a JS host uses to read WasmGC values — and they are GC
-                    roots, so wasm-opt cannot strip what they pin.
+  --host-bridge <m> "auto" (default) exports what wrapCompiledExports() needs to
+                    carry strings, arrays and objects; "off" leaves it out, so
+                    that only functions of numbers can be called (#4035).
   --explain         Print the compiler-owned provider/capability report and the
                     performance report (which types are not proven, and what the
                     program does at run time instead) and do not write
@@ -176,11 +170,7 @@ Options:
   --wat             Print the text and write no files
   --no-wat          Undo an earlier --emit-wat
   --no-dts          Skip .d.ts output
-  --wit             Generate WIT interface file for Component Model
-  --wit-package <p> Package name for --wit output (ns:name[@version]).
-                    Implies --wit. Defaults to js2wasm:<input-basename>.
-  -v, --verbose     List every dropped host-import warning individually instead
-                    of collapsing them into a one-line summary (WASI/strict mode)
+  -v, --verbose     Accepted without effect
   -O, --optimize    Run Binaryen wasm-opt optimizer (on by default at -O3)
   -O1..-O4          Set optimization level (1-4)
   --no-optimize, -O0
@@ -193,50 +183,20 @@ Options:
                     -Oz in place of the -O level, 'quick-build' leaves the
                     optimizers out, for a program that runs once.
                     Default: a balance.
-  --link <ns>       Leave the external namespace <ns> as link-time
-                    imports (repeatable) instead of inline-lowering it. Satisfied
-                    at instantiation by a preloaded provider module (e.g.
-                    'wasmtime --preload <ns>=provider.wasm'). Any namespace works
-                    (leave-as-import is target-neutral); on WASI,
-                    '--link node:fs' additionally selects the import-and-link
-                    std-IO path: the module imports
-                    readSync/writeSync + its memory from node:fs (no
-                    wasi_snapshot_preview1 for stream IO) and links node-fs.wasm.
-                    console.log / process.std*.write lower to writeSync(1|2, ...),
-                    stdin is readSync(0, ...). Off by default — every namespace is
-                    inline-lowered into a self-contained module.
-  --package-linking <mode>
-                    npm package output for project compilation: separate
-                    caches and instantiates provider Wasm modules and preserves
-                    linked-consumer compiler errors without a bundled retry;
-                    merge statically combines them with Binaryen wasm-merge;
-                    off retains monolithic source compilation. Project API
-                    calls default to automatic linking with compatibility
-                    fallback.
-  --cache-dir <dir> Where --package-linking caches compiled npm provider
-                    modules. Default: the nearest node_modules/.cache/js2wasm,
-                    else the OS user cache directory (never the source tree).
-                    With --ir it also keeps the optimized functions of this
-                    build, and later builds link them instead of making them
-                    again. The output is the same with and without it.
-                    The exception is --ir with -O0 or --prefer quick-build:
-                    a program that prints objects or uses timers, web
-                    classes such as URL and Response or Node's modules, but
-                    no Temporal, Intl or WASI, is linked to a compiled
-                    library that ships with js2. The build takes less than
-                    half the time and the file has 2 to 5 MB, or 17 MB with
+  --cache-dir <dir> Keep the optimized functions of this build here, so that
+                    later builds link them instead of making them again. The
+                    output is the same with and without it. The exception is
+                    -O0 or --prefer quick-build: a program that prints objects
+                    or uses timers, web classes such as URL and Response or
+                    Node's modules, but no Temporal, Intl or WASI, is linked to
+                    a compiled library that ships with js2. The build takes less
+                    than half the time and the file has 2 to 5 MB, or 17 MB with
                     Node's modules. Not with --emit-wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
                     'node:' builtin (use 'none' to disable that); otherwise off,
                     and using process warns to add this flag (#2603).
-  --no-host-imports Strict dual-mode: reject JS-host 'env' imports not on
-                    the allowlist (#1524). Implied by --target wasi.
-  --allow-host-imports
-                    Write the module although it needs a Node module that your
-                    JavaScript code has to provide. For a WASI build, also
-                    disables strict dual-mode (debug-only).
   --define K=V      Substitute identifier path K with literal V before parsing.
                     Repeatable. Example:
                       --define process.env.NODE_ENV='"production"'
@@ -282,13 +242,9 @@ let emitDts = true;
 let emitPerformanceReport = true;
 let cpuProfile: string | undefined;
 let watOnly = false;
-// #2520 — when false, collapse the (harmless, dead-code-eliminated) per-import
-// "host import not on the dual-mode allowlist" warnings into a one-line summary.
-// --verbose restores the full per-import listing.
-let verbose = false;
 let regExpLink: "static" | "separate" = "static";
 // (#4035) Host-bridge export policy; "auto" resolves per target in codegen.
-let hostBridge: "auto" | "always" | "off" = "auto";
+let hostBridge: "auto" | "off" = "auto";
 // #1950 — default-on optimization for the CLI. Binaryen wasm-opt does
 // materially valuable, safe work the in-compiler passes don't (small-function
 // inlining, array.len-into-local, post-inline null-check cleanup, dead
@@ -300,12 +256,8 @@ let hostBridge: "auto" | "always" | "off" = "auto";
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
 let prefer: BuildPreference | undefined;
 let target: "linear" | "wasi" | "standalone" = "standalone";
-let allocator: "bump" | "arena-reset" | "analysis-stack" | undefined;
-let emitWit = false;
-let witPackageName: string | undefined;
 let quiet = false;
-let utf8Storage = false;
-let ir: boolean | undefined;
+let ir = false;
 let guardKeys = false;
 let freezeBuiltIns = false;
 let reach: ReachRequest | undefined;
@@ -317,19 +269,8 @@ let threads = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
 let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
-// #1524 — dual-mode strict gate. `undefined` = let the compiler use its
-// default (strict-on under `--target wasi`); `true` / `false` = explicit
-// override from `--no-host-imports` / `--allow-host-imports`.
-let strictNoHostImports: boolean | undefined;
-// #2783 — general dynamic-linking axis: namespaces to leave as link-time
-// imports (satisfied by a preloaded provider) instead of inline-lowering.
-// `--link node:fs` is the spelling for what was once `--link-node-shims` (that
-// alias was removed, not deprecated). WASI only; default empty keeps the
-// self-contained inline path for every namespace.
-const linkedNamespaces = new Set<string>();
-let packageLinking: false | "separate" | "merge" | undefined;
-// #6794 — explicit provider cache directory (`CompileOptions.packageCacheDir`).
-let packageCacheDir: string | undefined;
+// Where builds keep what later builds can use again.
+let cacheDirectory: string | undefined;
 // #2603 — `--emulate node`: opt into Node API emulation (ambient `process` typing).
 // `emulateExplicit` records that the user passed `--emulate`/`--no-emulate`, so a
 // `node:` import won't auto-enable over an explicit choice.
@@ -362,14 +303,6 @@ for (let i = 0; i < args.length; i++) {
     }
   } else if (arg === "--standalone") {
     target = "standalone";
-  } else if (arg === "--allocator") {
-    const a = args[++i];
-    if (a === "bump" || a === "arena-reset" || a === "analysis-stack") {
-      allocator = a;
-    } else {
-      console.error(`Unknown allocator: ${a} (expected bump, arena-reset, or analysis-stack)`);
-      process.exit(1);
-    }
   } else if (arg === "--prefer" || arg.startsWith("--prefer=")) {
     const value = arg === "--prefer" ? args[++i] : arg.slice("--prefer=".length);
     if (!isBuildPreference(value)) {
@@ -387,30 +320,10 @@ for (let i = 0; i < args.length; i++) {
     emitWat = arg === "--emit-wat";
   } else if (arg === "--no-dts") {
     emitDts = false;
-  } else if (arg === "--wit") {
-    emitWit = true;
-  } else if (arg === "--wit-package") {
-    const pkg = args[++i];
-    if (!pkg) {
-      console.error("--wit-package requires a package name argument");
-      process.exit(1);
-    }
-    witPackageName = pkg;
-    emitWit = true;
-  } else if (arg.startsWith("--wit-package=")) {
-    const pkg = arg.slice("--wit-package=".length);
-    if (!pkg) {
-      console.error("--wit-package requires a package name argument");
-      process.exit(1);
-    }
-    witPackageName = pkg;
-    emitWit = true;
   } else if (arg === "--allow-fs") {
     exitJsHostModeRemoved("--allow-fs");
   } else if (arg === "--quiet" || arg === "-q") {
     quiet = true;
-  } else if (arg === "--utf8-storage") {
-    utf8Storage = true;
   } else if (arg === "--native") {
     native = true;
   } else if (/^--native-(cpu|webgpu)(=|$)/.test(arg)) {
@@ -424,8 +337,8 @@ for (let i = 0; i < args.length; i++) {
     }
     nativeOptions = { ...nativeOptions, [isCpu ? "cpu" : "webgpu"]: value };
     native = true;
-  } else if (arg === "--ir" || arg === "--no-ir") {
-    ir = arg === "--ir";
+  } else if (arg === "--ir") {
+    ir = true;
   } else if (arg === "--guard-keys") {
     guardKeys = true;
   } else if (arg === "--freeze-built-ins") {
@@ -447,36 +360,13 @@ for (let i = 0; i < args.length; i++) {
     besideLinear = true;
   } else if (arg === "--threads") {
     threads = true;
-  } else if (arg === "--link" || arg.startsWith("--link=")) {
-    // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
-    // as link-time imports for instantiation-time satisfaction instead of
-    // inline-lowering. Any external namespace works ("leave-as-import" is
-    // universal); `node:fs` additionally selects the import-and-link std-IO
-    // path on WASI. Other namespaces remain explicit provider imports on every
-    // target.
-    const ns = arg.startsWith("--link=") ? arg.slice("--link=".length) : args[++i];
-    if (!ns) {
-      console.error("--link requires a namespace argument (e.g. --link node:fs)");
-      process.exit(1);
-    }
-    linkedNamespaces.add(ns);
-  } else if (arg === "--package-linking" || arg.startsWith("--package-linking=")) {
-    const mode = arg.startsWith("--package-linking=") ? arg.slice("--package-linking=".length) : args[++i];
-    if (mode === "separate" || mode === "merge") {
-      packageLinking = mode;
-    } else if (mode === "off") {
-      packageLinking = false;
-    } else {
-      console.error(`Unknown --package-linking mode: ${mode ?? "(missing)"} (expected separate, merge, or off)`);
-      process.exit(1);
-    }
   } else if (arg === "--cache-dir" || arg.startsWith("--cache-dir=")) {
     const dir = arg.startsWith("--cache-dir=") ? arg.slice("--cache-dir=".length) : args[++i];
     if (!dir) {
       console.error("--cache-dir requires a directory argument");
       process.exit(1);
     }
-    packageCacheDir = resolve(dir);
+    cacheDirectory = resolve(dir);
   } else if (arg === "--emulate" || arg.startsWith("--emulate=")) {
     // #2603 — opt into (or out of) Node API emulation. `--emulate node` gives the
     // checker an ambient `process` typing so Node globals type-check without
@@ -493,10 +383,6 @@ for (let i = 0; i < args.length; i++) {
       console.error(`Unknown --emulate value: ${env ?? "(missing)"} (expected: node | none)`);
       process.exit(1);
     }
-  } else if (arg === "--no-host-imports") {
-    strictNoHostImports = true;
-  } else if (arg === "--allow-host-imports") {
-    strictNoHostImports = false;
   } else if (arg === "--regexp-link" || arg.startsWith("--regexp-link=")) {
     const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
     if (value !== "static" && value !== "separate") {
@@ -509,8 +395,8 @@ for (let i = 0; i < args.length; i++) {
     // would let `--host-bridge=none` (a plausible typo for "off") ship the
     // full bridge while the caller believed it had opted out.
     const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
-    if (value !== "auto" && value !== "always" && value !== "off") {
-      console.error(`Error: --host-bridge expects auto | always | off (got ${value ?? "nothing"})`);
+    if (value !== "auto" && value !== "off") {
+      console.error(`Error: --host-bridge expects auto | off (got ${value ?? "nothing"})`);
       process.exit(1);
     }
     hostBridge = value;
@@ -531,7 +417,7 @@ for (let i = 0; i < args.length; i++) {
   } else if (arg === "--json" && explainMode !== undefined) {
     explainMode = "json";
   } else if (arg === "--verbose" || arg === "-v") {
-    verbose = true;
+    // It listed the host imports the older compiler dropped. Accepted, so that build scripts go on.
   } else if (arg === "-O" || arg === "--optimize") {
     optimize = true;
   } else if (arg === "--no-optimize" || arg === "-O0") {
@@ -571,6 +457,9 @@ for (let i = 0; i < args.length; i++) {
     // No-op here so the unknown-option fallback below doesn't trigger.
   } else if (!arg.startsWith("-")) {
     inputPath = arg;
+  } else if (OLDER_COMPILER_FLAGS.has(arg.split("=")[0]!)) {
+    console.error(`Error: ${arg} asks for the older compiler, which js2 0.71 is the last release to have`);
+    process.exit(1);
   } else {
     console.error(`Unknown option: ${arg}`);
     process.exit(1);
@@ -584,18 +473,8 @@ if (!inputPath) {
   process.exit(1);
 }
 
-// #1856 — the bump/arena allocator only exists on the linear backend. The
-// WasmGC targets delegate object lifetime to the host GC, so `--allocator`
-// has nothing to act on there; reject it rather than silently ignore.
-if (allocator !== undefined && target !== "linear" && !native) {
-  console.error("error: --allocator requires --target linear");
-  process.exit(1);
-}
-
 if (native) {
-  const other = args.find((arg) =>
-    /^--(target|standalone|no-ir|wat|emit-wat|wit|link|host-bridge|package-linking)\b/.test(arg),
-  );
+  const other = args.find((arg) => /^--(target|standalone|wat|emit-wat|host-bridge)\b/.test(arg));
   if (other || explainMode !== undefined) {
     console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
     process.exit(1);
@@ -615,6 +494,7 @@ try {
   console.error(`Error: cannot read input file ${inputPath}: ${reason}`);
   process.exit(1);
 }
+await ensureHeapFor(source);
 
 // #2603 — auto-enable Node API emulation when the source imports a `node:`
 // builtin (e.g. `import { readFile } from "node:fs"` / `require("node:path")`),
@@ -639,18 +519,6 @@ if (native && programPath === absInput) {
   process.exit(1);
 }
 
-const irOnly = jsStringBuiltins
-  ? "--js-string-builtins"
-  : hideTime
-    ? "--hide-time"
-    : besideLinear
-      ? "--beside-linear"
-      : undefined;
-if (irOnly && ir === false) {
-  console.error(`${irOnly} works on the IR path only, without --no-ir`);
-  process.exit(1);
-}
-
 const compileOptions = {
   regExpLink,
   emitWat: emitWat || watOnly,
@@ -665,10 +533,7 @@ const compileOptions = {
         webgpu: nativeOptions.webgpu !== undefined,
       }
     : {}),
-  ...(allocator ? { allocator } : {}),
-  ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
-  ...(utf8Storage ? { utf8Storage: true } : {}),
-  ...(ir === undefined ? {} : { ir }),
+  ...(ir ? { ir } : {}),
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(omitFunctionSource ? { omitFunctionSource } : {}),
@@ -679,15 +544,11 @@ const compileOptions = {
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
-  ...(linkedNamespaces.size ? { link: [...linkedNamespaces] } : {}),
-  ...(packageLinking !== undefined ? { packageLinking } : {}),
-  ...(packageCacheDir ? { packageCacheDir } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
   ...(emitPerformanceReport ? {} : { performanceReport: false }),
   ...(checkTypes ? { checkTypes } : {}),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
-  ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
 
@@ -698,28 +559,20 @@ if (reach) {
   if (refusal !== undefined || reach.action !== "check") process.exit(refusal === undefined ? 0 : 1);
 }
 
-if (ir && packageCacheDir) {
-  useFunctionStore(openFunctionStore(packageCacheDir));
+if (cacheDirectory) {
+  useFunctionStore(openFunctionStore(cacheDirectory));
   // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
   const isDevelopmentBuild = optimize === false || prefer === "quick-build";
   if (isDevelopmentBuild && target !== "linear" && !compileOptions.emitWat && !explainMode) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-    useLibraryStore(openLibraryStore(packageCacheDir));
+    useLibraryStore(openLibraryStore(cacheDirectory));
   }
 }
 
-// #2771 — a single-file `compile()` reads exactly ONE file and strips every
-// import, so an entry that imports a relative `./helper` module leaves those
-// bindings unresolved (they lower to bogus `env.*` host imports the WASI gate
-// rejects). When the entry statically imports/`require`s a relative module,
-// route to the multi-file bundler (`compileProject`), which resolves the
-// relative deps from disk through the TS program AND lowers cross-file
-// `node:fs`/WASI fd IO (compileMultiSource, #2771). Entries with no relative
-// import stay on the single-source path — byte-identical to before.
-const result =
-  packageLinking !== undefined || entryHasRelativeImports(source)
-    ? await compileProject(absInput, compileOptions)
-    : await compile(source, compileOptions);
+// (#2771) An entry that imports a relative file is a project, whose files are read from disk.
+const result = entryHasRelativeImports(source)
+  ? await compileProject(absInput, compileOptions)
+  : await compile(source, compileOptions);
 
 /** Waits until a pipe has taken the whole text: `process.exit` drops the rest. A reader such as `head` may close it early. */
 async function print(text: string): Promise<void> {
@@ -755,44 +608,20 @@ if (toleratedErrors.length > 0) {
   console.error(`note: ${toleratedErrors.length} error-severity diagnostic(s) above did not block compilation.`);
 }
 
-// Print any warnings (e.g. wasm-opt not available). Error-severity entries
-// were printed above.
+// The warnings, e.g. that wasm-opt is not available. Error-severity entries were printed above.
 //
-// #2520 — the per-import "Host import "env.X" … not on the dual-mode allowlist"
-// warnings are noise: under --target wasi essentially any program trips ~60 of
-// them (anything referencing Uint8Array/Date/Map/… pulls in the whole ambient
-// global surface), and those imports are dropped and dead-code-eliminated — they
-// never reach the .wasm. The authoritative check is the emit-time leak scan
-// (reportLeakedHostImports, severity "error"), which only fires if a host
-// import actually survives into the binary. So collapse these into a one-line
-// summary by default; --verbose restores the full per-import listing.
-const isAllowlistWarning = (msg: string): boolean => msg.includes("not on the dual-mode allowlist");
-// (#9006) What survived into the module is listed in one line below, from the module itself.
-const LEAK_CODES: ReadonlySet<unknown> = new Set(["host-import-leak", "missing-node-module"]);
-let suppressedAllowlist = 0;
 // #2603 follow-up — collapse identical warning messages to a single line. A Node
 // global / builtin used N times (e.g. `process` without `--emulate node`)
 // otherwise prints N identical "Cannot find name 'X'" warnings. Dedupe by message
 // text (first-seen order preserved), appending a count when it repeated.
 const warnCounts = new Map<string, number>();
 for (const e of result.errors) {
-  if (e.severity !== "warning" || (LEAK_CODES.has(e.code) && !verbose)) continue;
-  if (!verbose && isAllowlistWarning(e.message)) {
-    suppressedAllowlist++;
-    continue;
-  }
+  if (e.severity !== "warning") continue;
   warnCounts.set(e.message, (warnCounts.get(e.message) ?? 0) + 1);
 }
 for (const [msg, count] of warnCounts) {
   console.error(count > 1 ? `warning: ${msg} (${count}×)` : `warning: ${msg}`);
 }
-if (suppressedAllowlist > 0) {
-  console.error(
-    `warning: ${suppressedAllowlist} host import(s) not on the dual-mode allowlist were dropped ` +
-      `(no-op under WASI/strict mode; not in the emitted .wasm). Re-run with --verbose to list them.`,
-  );
-}
-
 // #3338 — refuse to publish an invalid primary artifact. `result.success`
 // means codegen completed, NOT that the binary validates: on wasm-opt failure
 // the optimizer emits a warning and preserves the original (possibly invalid)
@@ -808,8 +637,7 @@ if (suppressedAllowlist > 0) {
 // engine-detail idiom (including the BufferSource cast TS 5.7+ requires).
 // (#6776) The compile gate is now on by default, so a codegen-invalid module
 // already failed above with its `invalid-module` error. This check stays for
-// the FINAL artifact: a `--package-linking merge` bundle is assembled after
-// the compile pipeline and is not covered by that gate.
+// the FINAL artifact, after the optimizer.
 const cliValidation = validateEmittedBinary(result.binary);
 if (!cliValidation.valid) {
   console.error(
@@ -838,14 +666,6 @@ if (explainMode !== undefined) {
       : formatCompileExplanation(result.explanation) + (performance ? `\n${formatPerformanceReport(performance)}` : ""),
   );
   process.exit(0);
-}
-
-// (#9006) The CLI has no JavaScript embedder: a module that asks for Node could not start.
-const missingNode = strictNoHostImports === false ? [] : result.errors.filter((e) => e.code === "missing-node-module");
-if (missingNode.length > 0) {
-  for (const { message } of missingNode) console.error(`${absInput}: error: ${message}`);
-  console.error("Nothing was written. Pass --allow-host-imports if your JavaScript code provides the imports.");
-  process.exit(1);
 }
 
 if (watOnly) {
@@ -916,12 +736,6 @@ if (performance) {
   console.log(`${reportPath}  (${performanceSummary(performance)})`);
 }
 
-if (emitWit && result.wit) {
-  const witPath = resolve(dir, `${name}.wit`);
-  writeFileSync(witPath, result.wit);
-  console.log(`${witPath}  (${result.wit.length} chars)`);
-}
-
 // Post-compile run hint (#1590): every target is pure Wasm, runnable directly
 // under Wasmtime with the proposal flags this compiler emits — gc,
 // function-references, tail-call, exceptions (reference-types is on by
@@ -931,7 +745,7 @@ if (emitWit && result.wit) {
 // configuration" and exits before running anything (#2511). Suppress with
 // --quiet for scripted use.
 const toProvide = WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource))
-  .filter(({ module }) => module !== "wasi_snapshot_preview1" && !linkedNamespaces.has(module))
+  .filter(({ module }) => module !== "wasi_snapshot_preview1")
   .map(({ module, name }) => `${module}.${name}`);
 if (toProvide.length > 0) {
   console.error(`warning: the module starts only where these imports are provided: ${toProvide.join(", ")}`);

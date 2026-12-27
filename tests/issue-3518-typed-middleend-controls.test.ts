@@ -8,7 +8,6 @@ import * as dominance from "../src/ir/analysis/dominance.js";
 import * as fold from "../src/ir/passes/constant-fold.js";
 import * as dead from "../src/ir/passes/dead-code.js";
 import * as cfg from "../src/ir/passes/simplify-cfg.js";
-import * as gvn from "../src/ir/passes/gvn.js";
 import * as core from "../src/ir/passes/gvn-core.js";
 import * as mono from "../src/ir/passes/monomorphize.js";
 import * as inline from "../src/ir/passes/inline-small.js";
@@ -18,11 +17,7 @@ import * as allocations from "../src/ir/verify-alloc.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { asBlockId, asValueId, type IrFunction } from "../src/ir/nodes.js";
 import { createDerivedIrUnitId } from "../src/shared/contracts/identity-values.js";
-import {
-  optimizePreparedIrProgram,
-  resolveIrPreparationControlsFromEnv,
-  runHygienePasses,
-} from "../src/ir/prepared-program/program-middleend.js";
+import { resolveIrPreparationControlsFromEnv } from "../src/ir/prepared-program/program-middleend.js";
 import {
   optimizePreparedIrProgramIr,
   type IrPreparationControls,
@@ -79,24 +74,6 @@ describe("resolved middle-end controls and historical compatibility", () => {
     },
   );
 
-  it.each(["off", "1", "true", "poison"])(
-    "historical hygiene still calls gvnFromEnv and agrees with resolved mode %s",
-    (mode) => {
-      vi.stubEnv("JS2WASM_IR_GVN", mode);
-      const legacy = vi.spyOn(gvn, "gvnFromEnv");
-      const fn = duplicateFunction();
-      const before = structuredClone(fn);
-      const historical = runHygienePasses(fn);
-      expect(legacy).toHaveBeenCalled();
-      const calls = legacy.mock.calls.length;
-      const resolved = cleanedUp(fn, resolveIrPreparationControlsFromEnv().gvnMode, core.createGvnCounters());
-      expect(resolved).toEqual(historical);
-      expect(evaluateNumeric(resolved)).toBe(mode === "poison" ? 424247 : 10);
-      expect(legacy).toHaveBeenCalledTimes(calls);
-      expect(fn).toEqual(before);
-    },
-  );
-
   it.each([false, true])(
     "preserves fold/GVN/dead/CFG order and identity termination (force ten rounds=%s)",
     (changing) => {
@@ -122,7 +99,6 @@ describe("resolved middle-end controls and historical compatibility", () => {
       ambient(mode === "off" ? "1" : "off");
       const input = producerInput([duplicateFunction()]);
       const counters = core.createGvnCounters();
-      const legacy = vi.spyOn(gvn, "gvnFromEnv");
       const naive = vi.spyOn(dominance, "crossCheckDominance");
       const result = optimizePreparedIrProgramIr(
         input,
@@ -138,7 +114,6 @@ describe("resolved middle-end controls and historical compatibility", () => {
         merged: mode === "on" ? 1 : 0,
         poisoned: mode === "poison" ? 1 : 0,
       });
-      expect(legacy).not.toHaveBeenCalled();
       expect(naive).not.toHaveBeenCalled();
       expect(result.derivedUnits).toEqual([]);
     },
@@ -307,32 +282,6 @@ describe("resolved middle-end controls and historical compatibility", () => {
     expect(events).toEqual(["gvn", "inline", "mono", "tagged", "batch", "gvn"]);
     expect(counter).toEqual({ functions: 2, merged: 0, poisoned: 0 });
     expect(result.ir.functions[0]).toEqual(input.ir.functions[0]);
-  });
-
-  it("historical optimizer records once in finally and does not mask a post-merge sentinel", () => {
-    ambient("1");
-    const sentinel = Object.freeze({ phase: "after-hygiene" });
-    const record = vi.spyOn(gvn, "recordLegacyGvnCountersOnce");
-    vi.spyOn(inline, "inlineSmall").mockImplementation(() => {
-      throw sentinel;
-    });
-    const run = () => optimizePreparedIrProgram(producerInput([duplicateFunction()]), new AllocSiteRegistry());
-    let caught: unknown;
-    try {
-      run();
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBe(sentinel);
-    expect(record).toHaveBeenCalledTimes(1);
-    expect(record.mock.calls[0]![0]).toEqual({ functions: 1, merged: 1, poisoned: 0 });
-    try {
-      run();
-    } catch {
-      /* The same sentinel escapes the second independent transaction. */
-    }
-    expect(record).toHaveBeenCalledTimes(2);
-    expect(record.mock.calls[1]![0]).not.toBe(record.mock.calls[0]![0]);
   });
 
   // Deliberate producer-output controls: natural clone discovery is separately

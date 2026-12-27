@@ -240,19 +240,12 @@ mkdirSync(PAGES_DIST, { recursive: true });
 copyDirectory(PLAYGROUND_DIST, PAGES_DIST);
 copyDirectory(PLAYGROUND_EXAMPLES_DIR, join(PAGES_DIST, "examples"));
 
-// Static "Get started" docs page (public — always published, unlike the
-// dashboard which is gated behind private planning artifacts). It is a
-// self-contained HTML page that references the shared /components/site-nav.js
-// copied below, so no Vite processing is required.
-copyFile(join(WEBSITE, "getting-started", "index.html"), join(PAGES_DIST, "getting-started", "index.html"));
-
-// Static blog page — same pattern as "Get started" above: a self-contained
-// HTML page that references the shared /components/site-nav.js, not a Vite
-// entry point.
+// Static blog page: a self-contained HTML page that references the shared
+// /components/site-nav.js copied below, not a Vite entry point.
 copyFile(join(WEBSITE, "blog", "index.html"), join(PAGES_DIST, "blog", "index.html"));
 
 // Static whitepaper page — self-contained styled HTML, same pattern as the
-// "Get started" and blog pages above — EXCEPT (#3260) the conformance figures
+// blog page above — EXCEPT (#3260) the conformance figures
 // + report date are substituted at build time from the committed, promote-
 // baseline-refreshed summaries, so the public whitepaper can never rot behind
 // the live numbers again (it sat at 73.5% for two months while the real number
@@ -405,7 +398,7 @@ const test262RunsStandaloneIndexSource = resolvePreferredFileOrNull(
 // Host-free per-edition twin (#4362) — consumed by the landing page's
 // edition-scope trend in standalone mode and report.html. Without this copy
 // the deployed site 404s the file and the standalone edition trend never
-// renders, even though promote-baseline appends it every run.
+// renders.
 const test262RunsStandaloneEditionsIndexSource = resolvePreferredFileOrNull(
   join(BENCHMARKS_RESULTS_DIR, "runs", "standalone-editions-index.json"),
   join(PUBLIC_BENCH, "runs", "standalone-editions-index.json"),
@@ -622,6 +615,7 @@ for (const file of [
   "benchmark-speeds.js",
   "benchmark-table.css",
   "benchmark-table.js",
+  "benchmark-targets.js",
   "benchmark-trend.js",
   "npm-compat-chart.js",
   "npm-sample-calls.js",

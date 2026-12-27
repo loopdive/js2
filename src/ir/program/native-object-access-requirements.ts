@@ -435,6 +435,7 @@ function readOwner(
         : undefined;
     const receiverIntrinsicSelector =
       WHOLE_KEY_LIST_CONTRACTS.includes(feature) ||
+      feature === "js.object.test-integrity" ||
       (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
       ((constantKey === "prototype" || constantKey === undefined) &&
         (feature === "js.object.get" || feature === "js.object.own-descriptor"))

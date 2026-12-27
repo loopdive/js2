@@ -1,58 +1,37 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Shared by the ambient-intrinsic IR tests (#7118, #7189): compile a script,
-// run its `<module-init>` and report whether the IR claimed it (with no
-// post-claim error); and ask the admission predicate directly, against a real
-// checker with the lib loaded.
+// Shared by the tests of built-in names (#7118, #7189): run a script and say whether it threw, and ask
+// `isAmbientIntrinsicValueUse` directly, with a real checker and the lib loaded.
 
-import "../../scripts/lib/direct-path.mjs";
 import { expect } from "vitest";
-
 import { compile } from "../../src/index.js";
 import { makeIrAmbientBindingPredicate } from "../../src/ir/modules/module-bindings.js";
 import { isAmbientIntrinsicValueUse } from "../../src/shared/ambient-intrinsics.js";
-import { buildImports } from "../../src/runtime.js";
 import { ts } from "../../src/ts-api.js";
 
-/** `standalone` is the IR's lane; `undefined` is the default gc lane. */
-export const TARGETS = ["standalone", undefined] as const;
-export type Target = (typeof TARGETS)[number];
-export const lane = (target: Target): string => target ?? "gc";
-
 export interface ModuleInitRun {
-  readonly claimed: boolean;
   readonly threw: boolean;
 }
 
+/** Compile `source` as a file and run its top-level code. */
 export async function runModuleInit(
-  target: Target,
   source: string,
-  { fileName, experimentalIR = true }: { readonly fileName: string; readonly experimentalIR?: boolean },
+  { fileName }: { readonly fileName: string },
 ): Promise<ModuleInitRun> {
   const result = await compile(source, {
     fileName,
     allowJs: true,
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
-    scriptGoal: true,
     deferTopLevelInit: true,
-    trackIrOutcomes: true,
-    experimentalIR,
-    ...(target ? { target } : {}),
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  // A claim is never withdrawn after the fact (#7189: claim-then-demote is a selector bug).
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
-  const imports = target ? {} : buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-  let threw = false;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   try {
     (instance.exports.__module_init as (() => void) | undefined)?.();
+    return { threw: false };
   } catch {
-    threw = true;
+    return { threw: true };
   }
-  const init = (result.irOutcomes ?? []).find((o) => o.displayName === "<module-init>");
-  return { claimed: init?.irBodyEmitted === true, threw };
 }
 
 /** `isAmbientIntrinsicValueUse` for every value occurrence of `name` in `source`, in order. */

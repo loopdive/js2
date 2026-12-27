@@ -15,8 +15,8 @@ const FOR_IN_PLAN = Object.freeze({
   get: irIntrinsicFuncRef("js.object.key-list-get"),
   has: irIntrinsicFuncRef("js.object.has"),
 });
-/** (#9343) The object to walk of a receiver typed as a string, for which `programObjects` holds the String object. */
-const STRING_FOR_IN = Object.freeze({ object: irRuntimeFuncRef(PREPARED_FOR_IN_OBJECT) });
+/** (#9343) The object to walk of a receiver typed as a primitive; `programObjects` holds the String object for a string. */
+const PRIMITIVE_FOR_IN = Object.freeze({ object: irRuntimeFuncRef(PREPARED_FOR_IN_OBJECT) });
 /** (#9116) {@link FOR_IN_PLAN} where a proxy may be on the receiver's prototype chain. */
 const PROXY_FOR_IN_PLAN = Object.freeze({
   ...FOR_IN_PLAN,
@@ -26,7 +26,7 @@ const PROXY_FOR_IN_PLAN = Object.freeze({
 
 /** (#7377) The contracts of a for-in over `receiver`. */
 export const forInPlanOf =
-  (mayBeString: (receiver: ts.Expression) => boolean, proxies: boolean) => (receiver: ts.Expression) => ({
+  (mayBePrimitive: (receiver: ts.Expression) => boolean, proxies: boolean) => (receiver: ts.Expression) => ({
     ...(proxies ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
-    ...(mayBeString(receiver) ? STRING_FOR_IN : {}),
+    ...(mayBePrimitive(receiver) ? PRIMITIVE_FOR_IN : {}),
   });

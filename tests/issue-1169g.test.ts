@@ -1,116 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #1169g — IR Phase 4 Slice 8a: destructuring + spread (compile-time
-// rewrite subset).
-//
-// Slice 8a covers the cases that decompose to existing IR primitives at
-// compile time WITHOUT new runtime helpers:
-//
-//   - `const { a, b } = obj` / `const { a: x } = obj` — object pattern,
-//     identifier-leaf only, no rest, no defaults, no nesting. Lowers
-//     to one `object.get` per leaf.
-//   - `const [x, y] = arr`                              — array pattern,
-//     identifier-leaf only, no rest, no defaults, no nesting. Source
-//     must be a vec ref (`Array<number>` etc.). Lowers to one `vec.get`
-//     per leaf.
-//   - `f(...[1, 2, 3])`                                  — call args spread
-//     where the spread source is an ArrayLiteralExpression with no
-//     nested spread. Lowers to one direct argument per literal element.
-//
-// Wider shapes (rest collection, object spread, defaults, nested
-// patterns, dynamic-length spread) are deferred to slice 8b/8.5+ — the
-// selector rejects them and the function falls back to legacy.
-//
-// The dual-run harness compiles every source twice (legacy + IR) and
-// asserts identical results so any miscompile inside slice-8a lowering
-// surfaces as a failed parity check rather than corrupting test262.
+// #1169g: destructuring and spread arguments answer what Node answers.
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-import { irFallbacks } from "./helpers/ir-fallbacks.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
-
-const ENV_STUB = {
-  console_log_number: () => {},
-  console_log_string: () => {},
-  console_log_bool: () => {},
-};
-
-type Outcome =
-  | { kind: "ok"; value: unknown }
-  | { kind: "compile_fail"; firstMessage: string }
-  | { kind: "instantiate_fail" }
-  | { kind: "invoke_fail" };
-
-async function runOnce(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<number | boolean | string>,
-  experimentalIR: boolean,
-): Promise<Outcome> {
-  const r = await compile(source, { experimentalIR });
-  if (!r.success) {
-    return { kind: "compile_fail", firstMessage: r.errors[0]?.message ?? "" };
-  }
-  let instance: WebAssembly.Instance;
-  try {
-    const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-    // Use the production instantiator so wasm:js-string builtins resolve
-    // — bare `WebAssembly.instantiate` doesn't supply the polyfill and
-    // any test that returns a string-typed value (or destructures one)
-    // would otherwise spuriously fail with an Import error.
-    ({ instance } = await instantiateWasm(r.binary, built.env, built.string_constants));
-  } catch {
-    return { kind: "instantiate_fail" };
-  }
-  try {
-    const fn = instance.exports[fnName] as (...a: unknown[]) => unknown;
-    return { kind: "ok", value: fn(...args) };
-  } catch {
-    return { kind: "invoke_fail" };
-  }
-}
-
-async function dualRun(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<number | boolean | string>,
-): Promise<{ legacy: Outcome; ir: Outcome }> {
-  const [legacy, ir] = await Promise.all([runOnce(source, fnName, args, false), runOnce(source, fnName, args, true)]);
-  return { legacy, ir };
-}
-
-function selectionFor(source: string): Set<string> {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true });
-  return new Set(sel.funcs);
-}
+import { bothAnswers } from "./helpers/both-answers.js";
 
 interface Case {
   name: string;
   source: string;
   fn: string;
   args: ReadonlyArray<number | boolean | string>;
-  /** Names the IR selector should claim under `experimentalIR: true`. */
-  expectedClaimed?: string[];
-  /**
-   * Expected return value for the IR path. Slice 8a's spread-call lowering
-   * actually correctly handles cases where the existing legacy spread path
-   * has a longstanding instantiation bug (`f(...[1,2,3])` validates as
-   * "not enough arguments on the stack"). For those cases we don't assert
-   * legacy parity — instead we assert the IR produces the correct value.
-   */
   expectedValue: number;
-  /**
-   * If set to false, skip the legacy parity check. Used for spread-call
-   * cases where the legacy path has a pre-existing instantiate bug that
-   * slice 8a's IR widening sidesteps. The IR's correctness is still
-   * verified via the absolute `expectedValue` check above.
-   */
-  parity?: boolean;
 }
 
 const CASES: Case[] = [
@@ -128,7 +27,6 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f"],
     expectedValue: 42,
   },
   {
@@ -142,7 +40,6 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f"],
     expectedValue: 12,
   },
   {
@@ -156,7 +53,6 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f"],
     expectedValue: 99,
   },
   {
@@ -170,7 +66,6 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f"],
     expectedValue: 30,
   },
   {
@@ -184,7 +79,6 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f"],
     expectedValue: 5,
   },
 
@@ -201,7 +95,6 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f"],
     expectedValue: 30,
   },
   {
@@ -214,7 +107,6 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f"],
     expectedValue: 6,
   },
   {
@@ -227,7 +119,6 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f"],
     expectedValue: 150,
   },
   {
@@ -240,7 +131,6 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f"],
     expectedValue: 42,
   },
 
@@ -255,9 +145,7 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f", "add3"],
     expectedValue: 6,
-    parity: false, // legacy has a pre-existing instantiate bug for this shape
   },
   {
     name: "spread call args — mixed leading + spread",
@@ -269,9 +157,7 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f", "sum4"],
     expectedValue: 16,
-    parity: false,
   },
   {
     name: "spread call args — multiple spreads concatenated",
@@ -283,9 +169,7 @@ const CASES: Case[] = [
     `,
     fn: "f",
     args: [],
-    expectedClaimed: ["f", "add4"],
     expectedValue: 10,
-    parity: false,
   },
 ];
 
@@ -301,26 +185,10 @@ const ARRAY_INPUT_CASES = new Map<string, ReadonlyArray<number>>([
 ]);
 
 describe("#1169g — IR slice 8a destructuring + spread", () => {
-  describe("selector claims slice-8a function shapes", () => {
-    for (const tc of CASES) {
-      if (!tc.expectedClaimed) continue;
-      it(`claims [${tc.expectedClaimed.join(", ")}]: ${tc.name}`, () => {
-        const claimed = selectionFor(tc.source);
-        for (const name of tc.expectedClaimed) {
-          expect(claimed.has(name), `selector should claim ${name}; claimed = ${[...claimed].join(",")}`).toBe(true);
-        }
-      });
-    }
-  });
-
-  describe("IR path produces correct values (and matches legacy when parity expected)", () => {
+  describe("answers what Node answers", () => {
     for (const tc of CASES) {
       it(tc.name, async () => {
-        // Tests that take an array param need a proxy: wrap the function
-        // under test in a `__driver` that constructs the array literal
-        // inline. For slice 8a the array tests pass the input through a
-        // builder helper because vitest can't marshal an `Array<number>`
-        // param directly across the wasm boundary.
+        // The array is made inside the program: its literal is what the slice is about.
         const arrInput = ARRAY_INPUT_CASES.get(tc.name);
         let source = tc.source;
         let fnName = tc.fn;
@@ -334,37 +202,10 @@ describe("#1169g — IR slice 8a destructuring + spread", () => {
           fnName = "__driver";
           callArgs = [];
         }
-        const { legacy, ir } = await dualRun(source, fnName, callArgs);
-        // IR must always produce the correct value.
-        expect(ir).toStrictEqual({ kind: "ok", value: tc.expectedValue });
-        // Legacy parity: only assert when the case opts in (most cases).
-        // Spread-of-literal call args have a pre-existing legacy bug
-        // ("not enough arguments on the stack" wasm validation error)
-        // that slice 8a's IR widening sidesteps — the IR's correctness
-        // is verified by the absolute check above.
-        if (tc.parity !== false) {
-          expect(ir).toStrictEqual(legacy);
-        }
+        const { js2, node } = await bothAnswers(source, fnName, callArgs);
+        expect(js2).toBe(tc.expectedValue);
+        expect(node).toBe(tc.expectedValue);
       });
     }
   });
-});
-
-// ---------------------------------------------------------------------------
-// Coverage / no-fallback assertions
-//
-// Every slice-8a source compiles under `experimentalIR: true` without
-// emitting an "IR path failed" diagnostic — i.e. the IR didn't silently
-// fall through to legacy.
-// ---------------------------------------------------------------------------
-
-describe("#1169g — slice 8a functions reach the IR path without errors", () => {
-  for (const tc of CASES) {
-    if (!tc.expectedClaimed) continue;
-    it(`no IR-path errors: ${tc.name}`, async () => {
-      const r = await compile(tc.source, { experimentalIR: true });
-      expect(r.success).toBe(true);
-      expect(irFallbacks(r)).toEqual([]);
-    });
-  }
 });

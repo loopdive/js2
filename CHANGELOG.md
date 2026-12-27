@@ -2,27 +2,28 @@
 
 ## Unreleased
 
-### Changed: the new compiler core is the default
+### Breaking: one compiler, the IR path
 
 - **`compile()` and the command line use the IR path**, the compiler core that 0.72.0
-  offered as `ir: true`. It passes 46,429 of 48,735 test262 files in our full list, the
-  legacy compiler 42,796.
-- **`ir: false` or `--no-ir` chooses the legacy compiler of 0.72.0.** It runs only when
-  you ask for it.
-- **What the IR path does not support yet is an error** that names it, its place in the
-  source and `--no-ir`: WIT, `--link`, `--utf8-storage`, and programs that use functions of
-  the host or Node's modules other than `node:path`, and `node:fs` under WASI. A build that
-  uses one of these needs
-  `--no-ir` now. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list.
-- **What gets worse.** 1,229 test262 files pass only on the legacy compiler:
-  - about 670 run a text through `eval` or `new Function`, which throws on the IR
-    path, also for a literal text;
-  - about 100 use a second realm, an environment of its own inside the test;
-  - about 460 are single cases, among them module features, iterator helpers and dates.
+  offered as `ir: true`. **The older compiler is removed.** `ir: false` and `--no-ir` are
+  errors. 0.71 is the last release on npm with it, and branch
+  [`direct-codegen`](https://github.com/loopdive/js2/tree/direct-codegen) keeps its last version.
+- **What only the older compiler had is gone** and stops with an error: `--wit`,
+  `--link`, `--package-linking`, `--utf8-storage`, `--allocator`, `--host-bridge always`,
+  `--no-host-imports`, `--allow-host-imports`,
+  and in the API `compileToObject`, `instantiateLinkedProject`, `abi: "c"`, the `linear*`
+  options, `safe`, `hardened` and `strictJsSyntax`.
+- **Gone from the package with it:** the entries `./runtime/evaluator` and `./runtime/node-eval-worker`; the exports
+  `bundleArtifactHash`, `decodeBundleManifest` and `BUNDLE_MANIFEST_…` with the types of linked modules; and from the
+  result `cHeader`, `linkedModules`, `linkPlan` and `irOutcomes`.
+- **What js2 does not support yet is an error** that names it and its place in the source:
+  programs that call functions of the host through `declare function`, export a function that
+  takes or returns a function, or use Node modules such as `node:http`.
+  [`docs/cli.md`](docs/cli.md#--ir) has the list.
+- **What gets worse.**
+  - `eval` and `new Function` of a text made at run time throw.
   - Modules are larger, about 3 times on nine playground examples, and take 2.4 times
     as long to compile.
-  - Typed number code is slower: a loop over a `Float64Array` took 18 times as long in our
-    test, a recursive number function 4 times. `ir: false` keeps its speed.
   - An error thrown by a function that takes and returns only numbers, or by the top
     level, reaches JavaScript as a `WebAssembly.Exception` without its text.
   - `instance.exports` holds only functions of numbers. Use `wrapExports` for strings,
@@ -36,13 +37,13 @@
 
 ### Added
 
-- `--target wasi` on the IR path. The command starts with the exported `main`, writes
+- `--target wasi`: the command starts with the exported `main`, writes
   `console.error` to the error stream, waits for timers, and ends with status 1 after an
   error or a rejected promise that nothing handles.
-- `process` and `node:fs` for `--target wasi` on the IR path: arguments, environment, exit
+- `process` and `node:fs` for `--target wasi`: arguments, environment, exit
   status, `stdin` as a stream, `stdout.write`, and reading and writing files.
-- Timers, `queueMicrotask`, `performance.now()` and `setImmediate` in real time on the IR
-  path without `--target wasi`: the program returns to its host, which calls it again when
+- Timers, `queueMicrotask`, `performance.now()` and `setImmediate` in real time
+  without `--target wasi`: the program returns to its host, which calls it again when
   the next timer is due.
 - `import path from "node:path"`, `path/posix` and `path/win32` work without a host: the
   compiled program contains that part of Node's own library. Such a program takes about 80
@@ -52,22 +53,22 @@
   it waits for input.
 - `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
-  and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
+  and slower, `fast` made them 4 % to 7 % faster.
 
 ### Changed
 
-- With `ir: true`, strings pass between JavaScript and the module 12 times faster on the way
+- Strings pass between JavaScript and the module 12 times faster on the way
   in and 7 times faster on the way out (1,024 characters, Node 22, WasmGC and linear memory).
 - The optimizer runs as a native program on all cores: npm installs it with js2 on Node.js
   24.14 or newer (not on Intel Macs). The output keeps its bytes. For Acorn it takes 4
   instead of 40 seconds on 4 cores. The `binaryen` package is only needed elsewhere.
 - A missing expression, as in `let x = ;` or `while () {}`, is an error. It was a warning.
-- With `ir: true`, syntax errors that TypeScript does not report are errors, as on the default path.
+- Syntax errors that TypeScript does not report are errors.
 - The command line refuses a program that needs a Node module js2 does not have, such as
-  `node:crypto`, and names the module. It wrote a module that could not start.
-  `--allow-host-imports` still writes it, for JavaScript code that provides the imports.
-- For other imports that something has to provide, the command line lists them.
+  `node:http`, and names the module. It wrote a module that could not start.
 - The folder of `-o` is created if it does not exist.
+- `compileAndInstantiate` returns exports that take and return strings, arrays and objects. It
+  returned the raw exports of the instance.
 
 ### Fixed: wrong results
 
@@ -76,21 +77,24 @@
   nothing. This needs `wrapExports`, `wrapCompiledExports`, the generated `.imports.js`, or
   `result.importObject.__setInstance(instance)`. The option `print` of `wrapExports` receives the
   lines instead.
-- On the IR path `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask` and `performance.now()` work in real
+- `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask` and `performance.now()` work in real
   time. A waiting program returns to its host, which needs the instance for it: `imports.setInstance(instance)`.
 - Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
-  `undefined`, `null` stays `null`, and a callback with a typed parameter works
-  (default path).
+  `undefined`, `null` stays `null`, and a callback with a typed parameter works.
 - `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
-  Node does, on both paths. It printed `[object Object]`, or `[object]` under WASI. A
+  Node does. It printed `[object Object]`, or `[object]` under WASI. A
   program that prints such values grows by about 340 KB (240 KB with `-O3`) and takes
-  some seconds longer to compile. Classes, typed arrays, error stacks and symbol keys
-  are still shortened on the default path.
+  some seconds longer to compile.
 - Under WASI, `console.log("caught: " + e.message)` and other text that is known only
   at run time print the text instead of `[object]`.
 - Under WASI, `new Promise((r) => setTimeout(r, ms))` settles, `await` at top level
   waits, and an unhandled rejection prints its error and ends the program with exit
   code 1. The program went on or ended silently.
+- These programs were refused or stopped, and now answer as in JavaScript: `total += await f()`, a
+  file imported only for its effects, an indirect `eval` or one of several statements in a module,
+  number types such as `type i32 = number`, and a script's own function named like a global one.
+- `console.log(1n)` prints `1n`. A pattern such as `{ a: { b } }` whose `b` is missing makes it
+  `undefined`. Under WASI, `Math.random()` and `process.stdin.read(size)` work.
 
 ## v0.72.0 - 2026-12-24
 

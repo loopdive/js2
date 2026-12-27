@@ -9,7 +9,7 @@
 // dynamic receivers fall through to the existing host path (correct-or-legacy);
 // the gc/host lane is byte-identical.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 interface Ex {
@@ -112,37 +112,22 @@ describe("#3390 slices 1–2 — combinator .call receiver admission", () => {
 
   it("all four explicit global-Promise calls settle host-free", async () => {
     const src = `
-      declare function __drain_microtasks(): void;
       let total = 0;
-      export function test(): number {
+      export async function test(): Promise<number> {
         const values: Promise<number>[] = [Promise.resolve(2)];
         Promise.all.call(Promise, values).then((xs: any) => { total += xs[0]; });
         Promise.race.call(Promise, [Promise.resolve(3)]).then((x: any) => { total += x; });
         Promise.allSettled.call(Promise, [Promise.resolve(4)]).then((xs: any) => { total += xs[0].value; });
         Promise.any.call(Promise, [Promise.resolve(5)]).then((x: any) => { total += x; });
-        __drain_microtasks();
+        for (let turn = 0; turn < 10; turn++) await 0;
         return total;
       }`;
     const r = await compile(src, { fileName: "test.ts", target: "standalone", skipSemanticDiagnostics: true });
     expect(r.success, r.success ? "" : JSON.stringify(r.errors?.slice(0, 3))).toBe(true);
     expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
     expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary!, {});
-    expect((instance.exports as unknown as Ex).test()).toBe(14);
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("host (gc) lane is unchanged: a slice-1 shape still uses the host path", async () => {
-    const imports = await envImports(
-      `export function f() { try { Promise.all.call(undefined, []); } catch (e) {} return 0; }`,
-      undefined,
-    );
-    expect(imports.length).toBeGreaterThan(0);
-    const globalPromiseImports = await envImports(
-      `export function f() { return Promise.all.call(Promise, []); }`,
-      undefined,
-    );
-    expect(globalPromiseImports).toContain("env.Promise_all");
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect(await (wrapCompiledExports(r, instance).test as () => Promise<number>)()).toBe(14);
   });
 });
 

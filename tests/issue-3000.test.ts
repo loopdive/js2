@@ -27,16 +27,8 @@
 //     `isPhase1Tail`→`isPhase1Expr` gate (which rejects ALL `=` expressions,
 //     public or private) — not part of this substrate.
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
-
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
-
-function selection(source: string) {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  return planIrCompilation(sf, { experimentalIR: true, trackFallbacks: true });
-}
+import { compileAndInstantiate } from "../src/runtime.js";
 
 // Instantiate through the PRODUCTION runtime path (`compileAndInstantiate` →
 // native `wasm:js-string` builtins, JS polyfill fallback). #3000 Phase-1b makes
@@ -88,34 +80,6 @@ const CLASSES_SOURCE = `
 `;
 
 describe("#3000 — IR private-field substrate", () => {
-  it("selector claims a flat-class instance method that reads a private field", () => {
-    const sel = selection(CLASSES_SOURCE);
-    const claimed = new Set(sel.classMembers ?? []);
-    // Private-field READ in an instance-method return tail.
-    expect(claimed.has("Animal_speak")).toBe(true);
-    expect(claimed.has("Animal_describe")).toBe(true);
-  });
-
-  it("selector claims a constructor whose body only writes private fields", () => {
-    const sel = selection(CLASSES_SOURCE);
-    const claimed = new Set(sel.classMembers ?? []);
-    // Private-field WRITE in a (flat-class) ctor body. Metric-only: Phase B
-    // integration keeps the legacy ctor body (byte-inert), but the shape gate
-    // no longer rejects it as `body-shape-rejected`.
-    expect(claimed.has("Animal_new")).toBe(true);
-  });
-
-  it("no member of the flat class stays `body-shape-rejected`", () => {
-    const sel = selection(CLASSES_SOURCE);
-    const reasons = new Map<string, string>();
-    for (const fb of sel.fallbacks ?? []) reasons.set(fb.name, fb.reason);
-    expect(reasons.get("Animal_speak")).toBeUndefined();
-    expect(reasons.get("Animal_new")).toBeUndefined();
-    // #3000-E landed inheritance/super: `Dog_speak` (a `super.speak()` override)
-    // is now CLAIMED, not deferred as class-method. (Was `class-method` pre-#3000-E.)
-    expect(reasons.get("Dog_speak")).toBeUndefined();
-  });
-
   // (#8117) Already failed on main before this file was touched (#8179 only repoints its imports): expected to fail until triaged.
   it.fails("compiles + runs: private read via IR, incl. super-dispatch to the IR parent method", async () => {
     // Dog.speak() (legacy override) calls super.speak() → the now-IR-emitted

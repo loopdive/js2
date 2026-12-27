@@ -242,7 +242,7 @@ function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendO
           numberFormat: Object.freeze({ integerBeforeScratch: options.numberFormat.integerBeforeScratch }),
         }),
   };
-  return Object.freeze(options.linear === undefined ? base : { ...base, linear: Object.freeze({ ...options.linear }) });
+  return Object.freeze(base);
 }
 
 /** Retain the canonical formatter preparation. */
@@ -316,9 +316,6 @@ export function acceptPreparedIrProgram(
       "invalid-prepared-data",
       "number formatter options require the standalone target and one resolved boolean",
     );
-  }
-  if (options.linear !== undefined && options.backend !== "linear") {
-    programInvariant("invalid-prepared-data", `linear physical options were supplied for backend ${options.backend}`);
   }
   const runtime = selectProjection(program, options);
   if (!runtime) {
@@ -1403,7 +1400,7 @@ function materializePhysicalProgram(
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
       exceptionTag,
-      realmInventory?.proxies,
+      realmInventory,
     );
     const box = nativePack?.number?.booleanBoxes;
     const check = nativePack?.number?.dynamicValues?.toBoolean;

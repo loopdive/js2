@@ -2,39 +2,11 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
-/**
- * #1474/#1539 — standalone native RegExp boundary.
- *
- * RegExp used to delegate entirely to the JS host engine. In `--target
- * standalone` (pure WasmGC, no JS host), forms outside #682's reduced native
- * literal-substring subset must still fail at compile time with a clear `#1474`
- * message and a source location — rather than emitting an `env::RegExp_new`
- * import that fails at `wasmtime instantiate`.
- *
- * Dynamic literal and Acorn word-alternation patterns compile to the in-module
- * bytecode VM. Residual unsupported symbol-protocol forms remain loud.
- */
-
-async function expectRefused(src: string): Promise<ReturnType<typeof compile>> {
-  const r = await compile(src, { target: "standalone" });
-  expect(r.success, `expected compile failure, got success for:\n${src}`).toBe(false);
-  expect(r.errors.length).toBeGreaterThan(0);
-  // #1539 narrowed the standalone-RegExp refusals; the residual ones cite
-  // either #1474 (String-method gate) or #1539 (engine subset).
-  const cite = /#1474|#1539/;
-  expect(r.errors.some((e) => cite.test(e.message))).toBe(true);
-  // Source location must be reported (line > 0).
-  const refusal = r.errors.find((e) => cite.test(e.message))!;
-  expect(refusal.line).toBeGreaterThan(0);
-  return r;
-}
-
 async function compileAndRunAcornCarrier(source: string): Promise<number> {
   const result = await compile(source, {
     fileName: "issue-3507.ts",
     target: "standalone",
     skipSemanticDiagnostics: true,
-    experimentalIR: false,
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(
@@ -254,12 +226,6 @@ describe("#1474/#1539 --target standalone native RegExp", () => {
       { target: "standalone" },
     );
     expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
-  });
-
-  it("rejects non-global s.matchAll(/re/) — runtime TypeError per §22.1.3.13 (#2161 narrowed)", async () => {
-    await expectRefused(
-      `export function f(s: string): number { let n = 0; for (const m of s.matchAll(/\\d/)) n++; return n; }`,
-    );
   });
 
   // #1539 Phase 2b landed `String.prototype.search(/re/)` on the pure-WasmGC
