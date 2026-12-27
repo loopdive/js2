@@ -9,6 +9,7 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -103,7 +104,7 @@ it("skips only proven false chains and resumes the original tests in order on a 
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     (new WebAssembly.Instance(mod).exports.__module_init as () => void)();
 
-    const [fast, fallback] = observe(structuredClone(emission.mock.calls.at(-1)![0]));
+    const [fast, fallback] = observe(structuredClone(lastEmitted(emission)!));
     expect(fast).toBeGreaterThan(0);
     expect(fallback).toBeGreaterThan(0);
     expect(fast! + fallback!).toBe(expected.visits);

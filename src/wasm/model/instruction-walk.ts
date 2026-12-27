@@ -7,10 +7,10 @@
  * so callers don't each duplicate the recursion logic.
  */
 import type { CatchClause, Instr } from "./instructions.js";
-import type { NeutralInstr } from "./neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "./neutral-instructions.js";
 
-/** What a body is written in. Both have the same nesting. */
-export type AnyInstr = Instr | NeutralInstr;
+/** What a body is written in. All have the same nesting. */
+export type AnyInstr = Instr | NeutralInstr | LoweredInstr;
 
 /** The arrays a walk has seen. A `Set` where the walk ends with the call: a `WeakSet` costs the garbage collector more. */
 type VisitedArrays<I> = { has(instrs: readonly I[]): boolean; add(instrs: readonly I[]): unknown };
@@ -176,25 +176,6 @@ export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instruction
     return mapped;
   });
   return kept ? op : next;
-}
-
-/**
- * Rewrites code: `replace` answers what stands for `body[at]`, or nothing where only what is inside it may change.
- * Lists that share a buffer share its new one.
- */
-export function rewriteInstructions<I extends AnyInstr>(
-  replace: (body: readonly I[], at: number) => readonly I[] | undefined,
-): (body: I[]) => I[] {
-  const lists = new Map<I[], I[]>();
-  const rewrite = (body: I[]): I[] => {
-    let next = lists.get(body);
-    if (!next) {
-      next = body.flatMap((instr, at) => replace(body, at) ?? [rewriteChildren(instr, rewrite)]);
-      lists.set(body, next);
-    }
-    return next;
-  };
-  return rewrite;
 }
 
 /**

@@ -37,7 +37,12 @@ function checkIndex(index: number, count: number, kind: string): void {
   if (!Number.isInteger(index) || index < 0 || index >= count) fail(`unresolved ${kind} index ${index}`);
 }
 
-export function importCount(module: PhysicalModuleStorage<unknown>, kind: ImportDesc["kind"]): number {
+/** What a function handle is resolved from. It does not depend on how the bodies are kept. */
+type FunctionSpace = Pick<PhysicalModuleStorage<unknown>, "imports" | "funcOrdinalToPosition"> & {
+  readonly functions: { readonly length: number };
+};
+
+export function importCount(module: Pick<FunctionSpace, "imports">, kind: ImportDesc["kind"]): number {
   return module.imports.filter((record) => record.desc.kind === kind).length;
 }
 
@@ -170,7 +175,7 @@ export function assertPhysicalResources(module: PhysicalModuleStorage<unknown>):
   }
 }
 
-export function physicalFunctionIndex(module: PhysicalModuleStorage<unknown>, handle: FuncHandle): number {
+export function physicalFunctionIndex(module: FunctionSpace, handle: FuncHandle): number {
   if (handle >= STABLE_FUNC_BASE) {
     const position = module.funcOrdinalToPosition[handle - STABLE_FUNC_BASE];
     if (position === undefined) fail(`unresolved function handle ${handle}`);

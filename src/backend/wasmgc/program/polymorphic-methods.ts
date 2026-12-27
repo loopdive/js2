@@ -9,14 +9,11 @@ import {
   localGet as get,
   localSet as set,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { MethodTag, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 
 /** A closure type with a private tag, and the field that holds it. */
-export interface TagCarrier {
-  readonly type: number;
-  readonly field: number;
-}
+export type TagCarrier = Omit<MethodTag, "tag">;
 
 export interface Candidate {
   readonly tag: number;

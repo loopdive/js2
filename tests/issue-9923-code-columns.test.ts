@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { opNumber } from "../src/wasm/physical/operation-numbers.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compactReadPositions } from "../src/backend/wasmgc/program/compact-record-reads.js";
 import type { RecordLayout } from "../src/backend/wasmgc/program/compact-record-storage.js";
@@ -13,7 +14,6 @@ import {
   holding,
   localsWritten,
   mayContain,
-  opNumber,
   rowsOf,
   seek,
   sharedIn,

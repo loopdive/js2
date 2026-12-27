@@ -8,6 +8,7 @@ import type { Instr } from "../src/wasm/model/instructions.js";
 import type { WasmExport } from "../src/wasm/model/module-records.js";
 import { withoutFinishedSetups } from "../src/wasm/physical/finished-setups.js";
 import type { PhysicalModuleStorage } from "../src/wasm/physical/module-reservations.js";
+import { packModule, unpackModule } from "../src/wasm/physical/packed-code.js";
 
 const DONE = 2;
 
@@ -36,7 +37,8 @@ function kept(bodies: readonly Instr[][], values: readonly unknown[], exports: W
     exported: false,
   }));
   const module = { functions, exports } as unknown as PhysicalModuleStorage;
-  return withoutFinishedSetups(module, (global) => values[global]).functions.map(({ body }) => body.length > 0);
+  const left = withoutFinishedSetups(packModule(module, false), (global) => values[global]);
+  return unpackModule(left).functions.map(({ body }) => body.length > 0);
 }
 
 describe("the code of a setup", () => {

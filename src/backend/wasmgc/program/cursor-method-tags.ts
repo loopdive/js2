@@ -11,20 +11,18 @@ import {
   objectIs,
   recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { MethodTag, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import { callersOf, holdersOf, holding } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { privateMethodTag } from "./guarded-prototype-methods.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const touchesRecords = holding("record.new", "record.set");
 
-type Tag = NonNullable<ReturnType<typeof privateMethodTag>>;
 type Cursor = NonNullable<NativeReceiverSlots["cursor"]>;
 const empty = { kind: "empty" } as const;
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
@@ -78,7 +76,7 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
   const closures = subtypesOf(types, ids, root.type);
   const bags = subtypesOf(types, ids, methodBag);
   let replaced = false;
-  const methods = new Map<number, Tag | null>();
+  const methods = new Map<number, MethodTag | null>();
   const producers = new Map<number, number>();
   // An equivalent final Wasm struct accepts instances of any canonical alias.
   // Never infer its tag from the type alone. Check all allocation sites, including
@@ -140,7 +138,7 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
           }
         }
         if (o.op === "record.new") {
-          const tag = privateMethodTag(o);
+          const tag = o.methodTag;
           if (
             !tag ||
             tag.type !== o.type ||

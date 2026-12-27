@@ -116,6 +116,27 @@ export interface ElementAccess {
   inBounds?: true;
 }
 
+/**
+ * An allocation of the type `record`, a subtype of `object`, that a program can do without: the function
+ * `createWithPrototype` makes the ordinary object instead, or chooses between both where the record has a `view`. So a
+ * pass may allow it only once the realm is there, which is when `initialize` has set the global `state`.
+ */
+export interface RecordFactory {
+  readonly state: number;
+  readonly initialize: number;
+  readonly object: TypeHandle;
+  readonly record: TypeHandle;
+  readonly createWithPrototype: number;
+  readonly view?: TypeHandle;
+}
+
+/** What a method object says of itself: the allocation of `type` puts `tag`, a constant before it, into its last `field`. */
+export interface MethodTag {
+  readonly type: TypeHandle;
+  readonly field: number;
+  readonly tag: number;
+}
+
 export type ObjectOperation =
   // A record has named fields; `field` is the position in its declaration.
   // (#9205) `isTemporary`: nothing reaches the record any more when the function that makes it ends.
@@ -124,6 +145,8 @@ export type ObjectOperation =
       type: TypeHandle;
       sourceClosure?: { target: FuncHandle; method?: string };
       isTemporary?: true;
+      factory?: RecordFactory;
+      methodTag?: MethodTag;
     }
   | { op: "record.get"; type: TypeHandle; field: number }
   | { op: "record.set"; type: TypeHandle; field: number }

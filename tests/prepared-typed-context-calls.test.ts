@@ -5,11 +5,7 @@ import {
   planTypedContextCall,
   specializeTypedContextCalls,
 } from "../src/backend/wasmgc/program/typed-context-calls.js";
-import {
-  guardedEntrySites,
-  guardSourceEntries,
-  privateMethodTag,
-} from "../src/backend/wasmgc/program/guarded-prototype-methods.js";
+import { guardedEntrySites, guardSourceEntries } from "../src/backend/wasmgc/program/guarded-prototype-methods.js";
 import { preparedCallTargets, registerCallTargetProfile } from "../src/backend/wasmgc/program/call-target-profile.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { InvocationContextSlots } from "../src/wasm/model/module-records.js";
@@ -504,7 +500,7 @@ it("loads a shared private tag once and sends an unexpected tag to the common fa
   specializeTypedContextCalls(guarded, linked, 1, [], profile);
   const tags = new Set<number>();
   walkInstructionDag(guarded.functions[5]!.body, (op) => {
-    const tag = privateMethodTag(op);
+    const tag = op.op === "record.new" ? op.methodTag : undefined;
     if (tag) tags.add(tag.type);
   });
   expect(tags.size).toBe(1);

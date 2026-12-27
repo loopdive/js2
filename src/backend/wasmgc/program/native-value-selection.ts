@@ -3,7 +3,7 @@ import { closureInvocationKind } from "../../../ir/core/closure-invocation-calla
 import type { IrInstr } from "../../../ir/core/nodes.js";
 import type { NativeRealmDescription } from "../../../ir/program/native-realm-requirements.js";
 import {
-  occurrencesOfKind,
+  occurrenceRows,
   isProjected,
   nativeStringsReachCarrier,
   type NativeStringValueDemands,
@@ -62,9 +62,6 @@ function needsNumbers(instruction: IrInstr): boolean {
   );
 }
 
-/** The kinds that decide about a value resource. */
-const VALUE_KINDS = ["call", "intrinsic", "string.eq", "string.len"] as const;
-
 /** `invokes`: the program has requirements of invocation, which it can have without calling a closure itself. */
 export function selectNativeValueResources(
   demands: NativeStringValueDemands,
@@ -73,7 +70,7 @@ export function selectNativeValueResources(
   realm: Pick<NativeRealmDescription, "features" | "intrinsics"> = { features: [], intrinsics: [] },
 ): NativeValueSelection {
   const executable: IrInstr[] = [];
-  for (const { occurrence, instruction } of occurrencesOfKind(demands, VALUE_KINDS))
+  for (const { occurrence, instruction } of occurrenceRows(demands))
     if (isProjected(demands, occurrence)) executable.push(instruction);
   const performs = (kind: "string.eq" | "string.len") => executable.some((instruction) => instruction.kind === kind);
   const calls = invokes || executable.some(callsClosure);

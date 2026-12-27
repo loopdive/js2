@@ -8,6 +8,7 @@ import { expect, it, vi } from "vitest";
 import { REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER } from "../src/runtime/contracts/regexp-bytecode.js";
 import { compileMulti, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const indexed = (size: number) => "^(?:" + Array.from({ length: size }, (_, i) => "w" + i + "z").join("|") + ")$";
 const pattern = (source: string, flags = "") =>
@@ -176,7 +177,7 @@ it("uses the bounded buckets and reuses captures only for the built-in indexed B
     return exports;
   };
   const ordinary = instantiate(result.binary);
-  const captured = emission.mock.calls.at(-1)?.[0];
+  const captured = lastEmitted(emission);
   if (!captured) throw Error("Missing Prepared module");
   const exports = instantiate(observeSearch(captured));
   const run = (name: keyof typeof cases, instrumented = true) => {

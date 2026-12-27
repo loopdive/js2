@@ -12,6 +12,8 @@ import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/modu
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
+import { packModule, unpackModule } from "../wasm/physical/packed-code.js";
+import { toGcModule } from "../wasm/physical/packed-gc-form.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embedder/host-services.js";
 import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
@@ -57,15 +59,17 @@ export function presentLibrary(
   if (asksHost && besideLinear) throw new Error("a library for linear memory cannot ask its host for the time");
   const output = releaseOwnedFunctions(module);
   widenNonDefaultableTypes(output);
-  const program = shareLocals(neutralProgram(output));
-  const finished = gcProgram(program);
+  const program = shareLocals(packModule(neutralProgram(output), false, "neutral"));
+  // The next step changes the code.
+  const bodies = besideLinear ? LibraryBodies.of(unpackModule(program)) : undefined;
+  const finished = gcProgram(unpackModule(toGcModule(program)));
   const links = linksOf(prefix, finished);
   if (!asksHost)
     return {
       prefix,
       module: emitBinary(finished),
       links,
-      bodies: besideLinear ? LibraryBodies.of(program) : undefined,
+      bodies,
     };
   const { module: slotted, slots } = withHostSlots(finished, new Set(links.functions.flat()));
   return { prefix: withEntriesOf(slotted, prefix), module: emitBinary(slotted), links, slots };

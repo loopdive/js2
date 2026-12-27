@@ -49,3 +49,14 @@ export function withRows<Columns extends readonly Int32Array[]>(columns: readonl
     return moved;
   }) as readonly Int32Array[] as Columns;
 }
+
+/** The same columns, moved to twice the room as often as it takes for `rows` rows. */
+export function withRoomFor<Columns extends readonly [Int32Array, ...Int32Array[]]>(
+  columns: readonly [...Columns],
+  rows: number,
+): Columns {
+  let room = columns[0]!.length;
+  if (rows <= room) return columns as unknown as Columns;
+  while (room < rows) room *= 2;
+  return withRows<Columns>(columns, room);
+}

@@ -6,6 +6,7 @@ import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const source = [
   "var calls = 0;",
@@ -37,7 +38,7 @@ it("uses the Prepared equality helpers for composed strings and native i31 numbe
     });
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = spy.mock.calls.at(-1)?.[0];
+    const mod = lastEmitted(spy);
     if (!mod) throw new Error("Missing Wasm emission");
 
     for (const [name, expectedFlatten] of [

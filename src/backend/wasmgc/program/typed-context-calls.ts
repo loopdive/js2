@@ -3,7 +3,12 @@
 import { buildClosureMethodCallBody } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import { i32Const as n, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, rewriteChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
-import { COMPARABLE_OBJECT, NO_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import {
+  COMPARABLE_OBJECT,
+  type MethodTag,
+  NO_OBJECT,
+  type NeutralInstr,
+} from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, StructTypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -15,7 +20,6 @@ import {
   CLOSURE_FUNC_FIELD_IDX,
 } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
-import { privateMethodTag } from "./guarded-prototype-methods.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
 import type { ProfiledReceiverCalls } from "./receiver-arguments.js";
 import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
@@ -417,7 +421,7 @@ export function specializeTypedContextCalls(
   const profileTargets = new Map<
     string,
     {
-      tag: NonNullable<ReturnType<typeof privateMethodTag>>;
+      tag: MethodTag;
       handle: number;
       self: number;
       arity: number;
@@ -437,7 +441,7 @@ export function specializeTypedContextCalls(
         const { op } = siteAt(row);
         if (sites(op)) selectedCallers.add(index);
         if (op.op !== "record.new" || !op.sourceClosure) continue;
-        const tag = privateMethodTag(op);
+        const tag = op.methodTag;
         if (!tag) continue;
         const callee = physicalFunctionIndex(mod, op.sourceClosure.target);
         const target = entries.get(callee);

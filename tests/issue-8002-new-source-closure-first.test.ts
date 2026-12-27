@@ -10,10 +10,13 @@ import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
 import type { WasmModule } from "../src/ir/types.js";
+import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import { requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -42,7 +45,17 @@ async function emitted(source: string): Promise<WasmModule> {
   const result = await compileAfterRpc(source, runnerOptions());
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   expect(requiredPreparedEmission(result)?.target).toBe("standalone");
-  return structuredClone(emission.mock.calls.at(-1)?.[0] as WasmModule);
+  return structuredClone(lastEmitted(emission)!);
+}
+
+function callersOf(mod: WasmModule, callee: string): string[] {
+  const callers = new Set<string>();
+  for (const { name, body } of mod.functions)
+    walkInstructionDag(body, (instr) => {
+      if (instr.op === "call" && mod.functions[physicalFunctionIndex(mod, instr.funcIdx)]?.name.endsWith(callee))
+        callers.add(name);
+    });
+  return [...callers];
 }
 
 const instantiate = (mod: WasmModule) =>
@@ -92,7 +105,10 @@ it(
   "without BigInt, Symbol, bind or Reflect.construct a program gets no layout test",
   async () => {
     const mod = await emitted(neither);
-    expect(mod.functions.some((fn) => fn.name?.endsWith("has-source-closure-layout"))).toBe(false);
+    // The conversion of a function to a primitive value, which the sum asks for, takes one of its own.
+    expect(callersOf(mod, "has-source-closure-layout").filter((name) => !name.startsWith("__to_primitive"))).toEqual(
+      [],
+    );
     expect(() => (instantiate(mod).__module_init as () => void)()).not.toThrow();
   },
   SLOW,

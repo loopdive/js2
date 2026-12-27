@@ -9,6 +9,7 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 // A large prototype enables receiver layouts. Visit each exit twice on the same scanner.
 const source =
@@ -105,7 +106,7 @@ it("reuses the scanner receiver on all three successful exits and observes a rep
     const mod = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     run(mod);
-    observe(structuredClone(emission.mock.calls.at(-1)![0]));
+    observe(structuredClone(lastEmitted(emission)!));
   } finally {
     emission.mockRestore();
   }

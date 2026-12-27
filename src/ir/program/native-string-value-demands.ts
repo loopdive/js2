@@ -8,7 +8,6 @@ import {
   type IrBlockId,
   type AllocSiteId,
 } from "../core/nodes.js";
-import { INSTRUCTION_KINDS, kindNumber } from "../core/instruction-fields.js";
 import type { IrAsyncStateId } from "../core/async-plan.js";
 import type { PreparedIrFunction } from "../runtime/contracts/prepared.js";
 import type { AllocRegistrySnapshot, AllocRegistryMetadataSnapshot } from "../analysis/contracts/allocations.js";
@@ -79,8 +78,6 @@ export interface NativeStringValueOccurrence {
 export interface NativeStringValueOccurrences {
   readonly bufferIndices: readonly number[];
   readonly instructionIndices: readonly number[];
-  /** (#9921) The number of the instruction's kind (`kindNumber`). */
-  readonly kinds: readonly number[];
 }
 
 export interface NativeStringValueAllocationEvidence {
@@ -193,29 +190,6 @@ export function occurrenceAt(
 export function* occurrenceRows(demands: NativeStringValueDemands): Generator<NativeStringValueOccurrence> {
   const count = demands.occurrences.bufferIndices.length;
   for (let occurrence = 0; occurrence < count; occurrence++) yield occurrenceAt(demands, occurrence)!;
-}
-
-/**
- * (#9921) The occurrences of some kinds in order, all or those of one owner. Most questions are about a few kinds, so
- * the others cost a look into a column of numbers and no row.
- */
-export function* occurrencesOfKind<Kind extends IrInstr["kind"]>(
-  demands: NativeStringValueDemands,
-  kinds: readonly Kind[],
-  unitId?: IrUnitId,
-): Generator<NativeStringValueOccurrence & { readonly instruction: Extract<IrInstr, { readonly kind: Kind }> }> {
-  const numbers = demands.occurrences.kinds;
-  const isWanted = new Uint8Array(INSTRUCTION_KINDS.length);
-  for (const kind of kinds) isWanted[kindNumber(kind)] = 1;
-  const own = unitId === undefined ? undefined : indexNativeStringValueOwners(demands).occurrences.get(unitId)!;
-  const count = own ? own.length : numbers.length;
-  for (let position = 0; position < count; position++) {
-    const occurrence = own ? own[position]! : position;
-    if (isWanted[numbers[occurrence]!])
-      yield occurrenceAt(demands, occurrence) as NativeStringValueOccurrence & {
-        readonly instruction: Extract<IrInstr, { readonly kind: Kind }>;
-      };
-  }
 }
 
 /**
@@ -346,7 +320,6 @@ function buildInventory(
   const buffers: NativeStringValueBuffer[] = [],
     bufferIndices: number[] = [],
     instructionIndices: number[] = [],
-    kinds: number[] = [],
     literals: NativeStringValueLiteralDemand[] = [],
     intrinsics: NativeStringValueIntrinsicDemand[] = [];
   // Active-path detection rejects cycles without deduplicating shared siblings,
@@ -369,7 +342,6 @@ function buildInventory(
       if (!instruction || !Object.hasOwn(instructions, instructionIndex)) fail("missing instruction occurrence");
       const occurrence = bufferIndices.push(bufferIndex) - 1;
       instructionIndices.push(instructionIndex);
-      kinds.push(kindNumber(instruction.kind));
       if (instruction.kind === "string.const")
         literals.push(
           Object.freeze({ kind: "string.const", occurrence, instruction, allocation: evidence(instruction) }),
@@ -417,7 +389,6 @@ function buildInventory(
     occurrences: Object.freeze({
       bufferIndices: Object.freeze(bufferIndices),
       instructionIndices: Object.freeze(instructionIndices),
-      kinds: Object.freeze(kinds),
     }),
     literals: Object.freeze(literals),
     intrinsics: Object.freeze(intrinsics),
@@ -431,9 +402,9 @@ function buildInventory(
 export function nativeStringsReachCarrier(demands: NativeStringValueDemands): boolean {
   const index = indexNativeStringValueOwners(demands);
   const types = new Map<IrUnitId, ReturnType<typeof irValueTypes>>();
-  for (const row of occurrencesOfKind(demands, ["coerce.to_externref"])) {
+  for (const row of occurrenceRows(demands)) {
     const buffer = demands.buffers[row.bufferIndex]!;
-    if (buffer.view !== "projection") continue;
+    if (buffer.view !== "projection" || row.instruction.kind !== "coerce.to_externref") continue;
     const owner = index.owners.get(buffer.ownerUnitId)!;
     if (!types.has(owner.unitId)) types.set(owner.unitId, irValueTypes(owner.projectedFunction));
     if (types.get(owner.unitId)!.get(row.instruction.value)?.kind === "string") return true;

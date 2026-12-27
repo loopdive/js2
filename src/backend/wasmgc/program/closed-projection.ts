@@ -12,12 +12,18 @@ export type JavaScriptReadModule = PhysicalModuleStorage<NeutralInstr> & {
   readonly javaScriptExports?: ReadonlySet<string>;
 };
 
+/** What a projection of types may read of a module, whatever holds its code. */
+export type TypedStorage = Omit<JavaScriptReadModule, "functions" | "globals" | "elements"> & {
+  readonly functions: readonly { readonly typeIdx: number }[];
+  readonly elements: readonly { readonly funcIndices: readonly number[] }[];
+};
+
 /**
  * No outside code can make an instance of a projected GC type and hand it to the module. An exported variable (#9514)
  * takes nothing in: a binding of a module is read-only for its importers. The functions and tags only JavaScript uses
  * (#8773) do take values, but JavaScript can only pass on what the module gave it, and it sees all references alike.
  */
-export function closedScalarInterface(mod: JavaScriptReadModule) {
+export function closedScalarInterface(mod: TypedStorage) {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref")) return;
   const flat = indexPhysicalTypes(mod.types).entries;
   const publicTypes = new Set<number>();

@@ -8,13 +8,11 @@
 // surfaces a localized diagnostic instead of a late raw-emitter throw or
 // malformed Wasm/bytecode.
 
-import type { IrFunction, IrInstr } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrBlock, type IrFunction, type IrInstr } from "../core/nodes.js";
 import { NUMBER_OPERATORS } from "../core/number-operators.js";
 import { asVal, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrFnctorShape } from "../core/fnctor-shapes.js";
 import type { ValType } from "../../wasm/model/instructions.js";
-import { askedByPart } from "../packed/by-part.js";
-import { readingOf } from "../packed/reading.js";
 
 export type IrBackendKind = "wasmgc" | "linear" | "bytecode" | "porffor";
 
@@ -38,95 +36,83 @@ export function verifyIrBackendLegality(
   backend: IrBackendKind,
   fnctorResolver?: IrBackendFnctorResolver,
 ): IrBackendLegalityError[] {
-  const check = new LegalityCheck(func.name, backend, fnctorResolver);
-  for (const p of func.params) check.type(p.type, undefined, `param ${p.name}`);
-  func.resultTypes.forEach((type, i) => check.type(type, undefined, `result ${i}`));
-  for (const slot of func.slots ?? [])
-    checkValType(backend, slot.type, check.errors, func.name, undefined, `slot ${slot.name}`);
-
-  const packed = readingOf(func);
-  const isLegalAlone = LEGAL_ALONE[backend];
-  func.blocks.forEach((block, place) => {
-    const blockId = block.id as number;
-    block.blockArgTypes.forEach((type, i) => check.type(type, blockId, `block arg ${i}`));
-    packed.forEach(packed.blockFirst[place]!, (row) => {
-      if (!isLegalAlone(packed, row)) check.instr(packed.sources[row]!, blockId);
-    });
-  });
-  return check.errors;
-}
-
-/** Whether an instruction is legal without a resolver, which can only allow more. */
-const legalAloneFor = (backend: IrBackendKind) =>
-  askedByPart((instr) => {
-    const check = new LegalityCheck("", backend, undefined);
-    check.instr(instr, 0);
-    return check.errors.length === 0;
-  });
-
-const LEGAL_ALONE: { readonly [backend in IrBackendKind]: ReturnType<typeof legalAloneFor> } = {
-  wasmgc: legalAloneFor("wasmgc"),
-  linear: legalAloneFor("linear"),
-  bytecode: legalAloneFor("bytecode"),
-  porffor: legalAloneFor("porffor"),
-};
-
-class LegalityCheck {
-  readonly errors: IrBackendLegalityError[] = [];
-  readonly #checkedClassShapes = new Set<IrClassShape>();
-
-  constructor(
-    readonly func: string,
-    readonly backend: IrBackendKind,
-    readonly resolver: IrBackendFnctorResolver | undefined,
-  ) {}
-
-  readonly type = (type: IrType, block: number | undefined, where: string): void => {
-    const { backend } = this;
-    const fnctorResolved =
-      type.kind === "fnctor" &&
-      backend === "wasmgc" &&
-      this.resolver?.resolveFnctor?.(type.shape)?.supportsFieldGet === true;
+  const errors: IrBackendLegalityError[] = [];
+  const checkedClassShapes = new Set<IrClassShape>();
+  const checkType = (type: IrType, block: number | undefined, where: string): void => {
+    const fnctorHandle =
+      type.kind === "fnctor" && backend === "wasmgc" ? fnctorResolver?.resolveFnctor?.(type.shape) : null;
+    const fnctorResolved = fnctorHandle !== null && fnctorHandle !== undefined && fnctorHandle.supportsFieldGet;
     const msg = backendTypeError(backend, type, fnctorResolved);
-    if (msg) this.errors.push({ message: `${where}: ${msg}`, func: this.func, block });
-    checkNestedTypeShapes(type, block, where, this.type, this.#checkedClassShapes);
+    if (msg) errors.push({ message: `${where}: ${msg}`, func: func.name, block });
+    checkNestedTypeShapes(type, block, where, checkType, checkedClassShapes);
   };
 
-  /** Checks `instr` itself, without the instructions in its buffers. */
-  instr(instr: IrInstr, block: number): void {
-    if (instr.resultType) this.type(instr.resultType, block, `${instr.kind} result`);
-    for (const reason of [this.#fnctorError(instr), backendInstrError(this.backend, instr)]) {
-      if (reason === null) continue;
-      const message = `block ${block} instr ${instr.kind}: ${reason}`;
-      this.errors.push({ message, func: this.func, block, instr: instr.kind });
-    }
-    checkInstrEmbeddedTypes(instr, block, this.type);
-  }
+  for (const p of func.params) checkType(p.type, undefined, `param ${p.name}`);
+  for (let i = 0; i < func.resultTypes.length; i++) checkType(func.resultTypes[i]!, undefined, `result ${i}`);
+  for (const slot of func.slots ?? [])
+    checkValType(backend, slot.type, errors, func.name, undefined, `slot ${slot.name}`);
 
-  /**
-   * A nominal fnctor type may cross this boundary only for WasmGC after a concrete resolver has supplied the
-   * constructor/layout handle. Other backends and resolver-free callers remain fail-closed.
-   */
-  #fnctorError(instr: IrInstr): string | null {
-    if (instr.kind !== "fnctor.new" && instr.kind !== "fnctor.get") return null;
-    if (this.backend !== "wasmgc") return "nominal fnctor instruction is only legal for the WasmGC ABI";
-    const lowering = this.resolver?.resolveFnctor?.(instr.shape);
-    const supported = instr.kind === "fnctor.new" ? lowering?.supportsConstruction : lowering?.supportsFieldGet;
-    return supported ? null : "nominal fnctor instruction requires an explicit validated resolver";
+  for (const block of func.blocks) {
+    const blockId = block.id as number;
+    for (let i = 0; i < block.blockArgTypes.length; i++) checkType(block.blockArgTypes[i]!, blockId, `block arg ${i}`);
+    for (const instr of block.instrs) checkInstr(func, backend, block, instr, errors, checkType, fnctorResolver);
   }
+  return errors;
 }
 
-function backendInstrError(backend: IrBackendKind, instr: IrInstr): string | null {
-  switch (backend) {
-    case "wasmgc":
-      return null;
-    case "linear":
-      return linearInstrError(instr);
-    case "bytecode":
-      return bytecodeInstrError(instr);
-    case "porffor":
-      return porfforInstrError(instr);
+function checkInstr(
+  func: IrFunction,
+  backend: IrBackendKind,
+  block: IrBlock,
+  instr: IrInstr,
+  errors: IrBackendLegalityError[],
+  checkType: (type: IrType, block: number | undefined, where: string) => void,
+  fnctorResolver?: IrBackendFnctorResolver,
+): void {
+  const blockId = block.id as number;
+  const reject = (reason: string): void => {
+    errors.push({
+      message: `block ${blockId} instr ${instr.kind}: ${reason}`,
+      func: func.name,
+      block: blockId,
+      instr: instr.kind,
+    });
+  };
+
+  if (instr.resultType) checkType(instr.resultType, blockId, `${instr.kind} result`);
+
+  // A nominal fnctor type may cross this boundary only for WasmGC after a
+  // concrete resolver has supplied the constructor/layout handle. Other
+  // backends and resolver-free callers remain fail-closed.
+  if (instr.kind === "fnctor.new" || instr.kind === "fnctor.get") {
+    if (backend !== "wasmgc") reject("nominal fnctor instruction is only legal for the WasmGC ABI");
+    else {
+      const lowering = fnctorResolver?.resolveFnctor?.(instr.shape);
+      const supported =
+        lowering !== null &&
+        lowering !== undefined &&
+        (instr.kind === "fnctor.new" ? lowering.supportsConstruction : lowering.supportsFieldGet);
+      if (!supported) {
+        reject("nominal fnctor instruction requires an explicit validated resolver");
+      }
+    }
   }
+
+  if (backend === "linear") {
+    const reason = linearInstrError(instr);
+    if (reason) reject(reason);
+  } else if (backend === "bytecode") {
+    const reason = bytecodeInstrError(instr);
+    if (reason) reject(reason);
+  } else if (backend === "porffor") {
+    const reason = porfforInstrError(instr);
+    if (reason) reject(reason);
+  }
+
+  checkInstrEmbeddedTypes(instr, blockId, checkType);
+  forEachNestedBuffer(instr, (nested) => {
+    for (const sub of nested) checkInstr(func, backend, block, sub, errors, checkType, fnctorResolver);
+  });
 }
 
 // #2954 — the linear backend's whole-function lowering boundary now permits the

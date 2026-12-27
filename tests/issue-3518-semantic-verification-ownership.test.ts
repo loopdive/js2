@@ -5,8 +5,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as oldBindings from "../src/ir/callable-bindings.js";
 import * as bindings from "../src/ir/core/callable-bindings.js";
+import * as oldEffects from "../src/ir/effects.js";
 import * as effects from "../src/ir/analysis/effects.js";
-import { checkForged } from "./helpers/forged-schedule.js";
 import * as oldIntrinsics from "../src/ir/intrinsics.js";
 import * as catalog from "../src/ir/core/intrinsics.js";
 import * as intrinsic from "../src/ir/analysis/intrinsics.js";
@@ -104,6 +104,9 @@ describe("canonical export identities and complete catalogs", () => {
   });
   // (#8117) The facades export three functions and one table more than this counts.
   it.fails("forwards all five effect functions and every intrinsic signature/catalog object", () => {
+    expect(Object.keys(oldEffects)).toHaveLength(5);
+    for (const name of Object.keys(oldEffects) as (keyof typeof oldEffects)[])
+      expect(oldEffects[name]).toBe(effects[name]);
     for (const name of Object.keys(catalog) as (keyof typeof catalog)[])
       expect(oldIntrinsics[name]).toBe(catalog[name]);
     expect(oldIntrinsics.IntrinsicEffectEvidence).toBe(intrinsic.IntrinsicEffectEvidence);
@@ -153,8 +156,8 @@ describe("semantic diagnostics and shared effect authority", () => {
     expect(effects.effectsOf(readSlot, cache)).toBe(readEffect);
     expect(effects.effectsArePure(readEffect)).toBe(false);
     expect(effects.effectsConflict(readEffect, effects.effectsOf(writeSlot))).toBe(true);
-    expect(checkForged([readSlot, writeSlot], [0, 1])).toEqual([]);
-    expect(checkForged([readSlot, writeSlot], [1, 0])).toEqual([
+    expect(effects.verifyEmissionSchedule([readSlot, writeSlot], [0, 1], [false, false], () => [])).toEqual([]);
+    expect(effects.verifyEmissionSchedule([readSlot, writeSlot], [1, 0], [true, false], () => [])).toEqual([
       {
         defIndex: 0,
         pastIndex: 1,
@@ -389,6 +392,8 @@ it("actually compiles legacy/core types, wider runtime features and located nega
       'import * as Legacy from "../src/ir/intrinsics.js";',
       'import * as Catalog from "../src/ir/core/intrinsics.js";',
       'import * as Intrinsic from "../src/ir/analysis/intrinsics.js";',
+      'import * as Effects from "../src/ir/analysis/effects.js";',
+      'import * as OldEffects from "../src/ir/effects.js";',
       'import * as Bindings from "../src/ir/core/callable-bindings.js";',
       'import * as OldBindings from "../src/ir/callable-bindings.js";',
     ].join("\n") + "\n";
@@ -405,9 +410,11 @@ it("actually compiles legacy/core types, wider runtime features and located nega
   pairs.push(
     ["Runtime.IntrinsicDefinition", "Core.IntrinsicDefinition<Runtime.RuntimeFeature>"],
     ["Legacy.IntrinsicDefinition", "Runtime.IntrinsicDefinition"],
+    ["OldEffects.IrEffects", "Effects.IrEffects"],
+    ["OldEffects.EmissionScheduleViolation", "Effects.EmissionScheduleViolation"],
     ["typeof Legacy.IntrinsicEffectEvidence", "typeof Intrinsic.IntrinsicEffectEvidence"],
   );
-  expect(pairs).toHaveLength(13);
+  expect(pairs).toHaveLength(15);
   const equalities = pairs.map(
     ([left, right], index) => "const identity" + index + ": Equal<" + left + ", " + right + "> = true;",
   );
@@ -423,8 +430,9 @@ it("actually compiles legacy/core types, wider runtime features and located nega
       "const oldTable: typeof Legacy.INTRINSIC_DEFINITIONS = runtimeTable;",
       "const bindingApi: typeof OldBindings = Bindings;",
       "const reverseBindingApi: typeof Bindings = OldBindings;",
+      "const effectApi: typeof OldEffects = Effects;",
       "const effectVerifier: typeof Legacy.verifyIntrinsicUse = Intrinsic.verifyIntrinsicUse;",
-      "void [coreWide, oldTable, bindingApi, reverseBindingApi, effectVerifier];",
+      "void [coreWide, oldTable, bindingApi, reverseBindingApi, effectApi, effectVerifier];",
     ].join("\n");
   const negatives = [
     {
@@ -479,6 +487,7 @@ it("actually compiles legacy/core types, wider runtime features and located nega
     "src/ir/core/callable-bindings.ts",
     "src/ir/runtime/contracts/intrinsics.ts",
     "src/ir/intrinsics.ts",
+    "src/ir/effects.ts",
     "src/ir/callable-bindings.ts",
   ])
     expect(report.loadedFiles).toContain(resolve(root, path));

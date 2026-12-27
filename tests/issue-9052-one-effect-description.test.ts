@@ -7,7 +7,7 @@ import { touchesMemory } from "../src/ir/analysis/memory-kinds.js";
 import { RUNTIME_OPERATIONS } from "../src/ir/analysis/runtime-operations.js";
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime/callable-declarations.js";
 import type { IrInstr } from "../src/ir/core/nodes.js";
-import { effectsConflict, effectsOf, isSideEffecting } from "../src/ir/analysis/effects.js";
+import { effectsConflict, effectsOf, isSideEffecting } from "../src/ir/effects.js";
 import { itAnswersLikeJavaScript } from "./helpers/program-answers.js";
 
 const instr = (kind: string, more: object = {}) => ({ kind, result: 1, ...more }) as unknown as IrInstr;

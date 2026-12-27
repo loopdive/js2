@@ -1,17 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import {
-  guardedEntrySites,
-  guardSourceEntries,
-  privateMethodTag,
-} from "../src/backend/wasmgc/program/guarded-prototype-methods.js";
+import { guardedEntrySites, guardSourceEntries } from "../src/backend/wasmgc/program/guarded-prototype-methods.js";
 import { projectMethodSubtypes } from "../src/backend/wasmgc/program/method-subtypes.js";
 import { canonicalTypes } from "../src/backend/wasmgc/program/canonical-gc-types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { InvocationContextSlots } from "../src/wasm/model/module-records.js";
 import { i32Const as n, localGet as get, localTee as tee } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
+import { emitGc, neutralModule, onColumns } from "./helpers/neutral-programs.js";
+
+const tagOf = (op: NeutralInstr) => (op.op === "record.new" ? op.methodTag : undefined);
 
 function fixture(alias = false, shared = false) {
   const mod = neutralModule();
@@ -107,7 +105,7 @@ function verify(binary: Uint8Array) {
 it("distinguishes same-layout methods and preserves captures and replacement misses", () => {
   const input = fixture();
   verify(emitGc(input));
-  const mod = projectMethodSubtypes(input);
+  const mod = onColumns(projectMethodSubtypes, input);
   const rec = mod.types.at(-1);
   if (rec?.kind !== "rec") throw Error("missing private method group");
   expect(rec.types).toHaveLength(2);
@@ -142,7 +140,7 @@ function withGuardedTee(mismatch?: "index" | "exit") {
 it("projects tee-fed guards and preserves their saved objects for the method call", () => {
   const input = withGuardedTee();
   verify(emitGc(input));
-  const result = projectMethodSubtypes(input);
+  const result = onColumns(projectMethodSubtypes, input);
   const rec = result.types.at(-1);
   if (rec?.kind !== "rec") throw Error("missing private method group");
   expect(rec.types).toHaveLength(2);
@@ -158,7 +156,7 @@ it("projects tee-fed guards and preserves their saved objects for the method cal
 it.each(["index", "exit"] as const)("retains tee-fed tag guards when the reload or miss %s differs", (mismatch) => {
   const input = withGuardedTee(mismatch);
   verify(emitGc(input));
-  const result = projectMethodSubtypes(input);
+  const result = onColumns(projectMethodSubtypes, input);
   expect(result.types).toHaveLength(input.types.length);
   for (const wrapper of result.functions.slice(4)) {
     let reads = 0;
@@ -170,24 +168,37 @@ it.each(["index", "exit"] as const)("retains tee-fed tag guards when the reload 
   verify(emitGc(result));
 });
 
-it("retains tag guards if even one producer lost its private origin", () => {
+it("retains tag guards if even one producer does not say its tag", () => {
   const input = fixture();
   const branch = input.functions[3]!.body[1];
   if (branch?.op !== "if") throw Error("missing allocation");
   const allocation = branch.then.at(-1)!;
-  expect(privateMethodTag(allocation)).toBeDefined();
-  branch.then[branch.then.length - 1] = { ...allocation };
-  const mod = projectMethodSubtypes(input);
+  expect(tagOf(allocation)).toBeDefined();
+  branch.then[branch.then.length - 1] = { ...allocation, methodTag: undefined } as NeutralInstr;
+  const mod = onColumns(projectMethodSubtypes, input);
   expect(mod.types).toHaveLength(input.types.length);
   verify(emitGc(mod));
+});
+
+it("does not take the tag of an allocation that has another type since", () => {
+  const input = fixture();
+  const branch = input.functions[3]!.body[1];
+  if (branch?.op !== "if") throw Error("missing allocation");
+  const [allocation, tag] = [branch.then.at(-1)!, tagOf(branch.then.at(-1)!)!];
+  const other = input.types.push({ kind: "struct", name: "other", fields: [] }) - 1;
+  input.functions[0]!.body.unshift({ ...allocation, type: other } as NeutralInstr, { op: "drop" });
+  const made = onColumns(projectMethodSubtypes, input);
+  expect(made.functions[0]!.body[0]).toMatchObject({ op: "record.new", type: other });
+  expect(tag.type).not.toBe(other);
+  verify(emitGc(made));
 });
 
 it("keeps all equivalent parents interchangeable for both allocations and guards", () => {
   const input = fixture(true);
   const allocations = input.functions[3]!.body[1];
   if (allocations?.op !== "if") throw Error("missing allocation");
-  const a = privateMethodTag(allocations.then.at(-1)!)!.type;
-  const b = privateMethodTag(allocations.else!.at(-1)!)!.type;
+  const a = tagOf(allocations.then.at(-1)!)!.type;
+  const b = tagOf(allocations.else!.at(-1)!)!.type;
   expect(a).not.toBe(b);
   // Both guards may legally name just one of the two equivalent parents.
   for (const wrapper of input.functions.slice(4))
@@ -195,7 +206,7 @@ it("keeps all equivalent parents interchangeable for both allocations and guards
       if ((op.op === "object.is" || op.op === "object.as" || op.op === "record.get") && op.type === a) op.type = b;
     });
   verify(emitGc(input));
-  const result = projectMethodSubtypes(input);
+  const result = onColumns(projectMethodSubtypes, input);
   const ids = canonicalTypes(result.types, new Map(), { id: 0 });
   expect(ids[a]).toBe(ids[b]);
   const group = result.types.at(-1);
@@ -203,8 +214,8 @@ it("keeps all equivalent parents interchangeable for both allocations and guards
   expect(group.types).toHaveLength(2);
   verify(emitGc(result));
   // An unauthenticated producer on the unused spelling blocks both.
-  allocations.then[allocations.then.length - 1] = { ...allocations.then.at(-1)! };
-  expect(projectMethodSubtypes(input).types).toHaveLength(input.types.length);
+  allocations.then[allocations.then.length - 1] = { ...allocations.then.at(-1)!, methodTag: undefined } as NeutralInstr;
+  expect(onColumns(projectMethodSubtypes, input).types).toHaveLength(input.types.length);
 });
 
 it("declines a projection that would merge a final carrier with an existing nonfinal struct", () => {
@@ -212,7 +223,7 @@ it("declines a projection that would merge a final carrier with an existing nonf
   const carrier = input.types.at(-1);
   if (carrier?.kind !== "sub") throw Error("missing method carrier");
   input.types.push({ ...carrier, final: false });
-  const result = projectMethodSubtypes(input);
+  const result = onColumns(projectMethodSubtypes, input);
   expect(result.types).toHaveLength(input.types.length);
   verify(emitGc(result));
 });
@@ -227,7 +238,7 @@ function environmentFixture() {
 }
 
 function projectProbe(input: ReturnType<typeof fixture>) {
-  const result = projectMethodSubtypes(input);
+  const result = onColumns(projectMethodSubtypes, input);
   const hits = result.functions.slice(4).map((fn) => {
     const block = fn.body[0];
     if (block?.op !== "block") throw Error("missing projected guard");
