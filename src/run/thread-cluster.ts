@@ -95,9 +95,14 @@ function hostThreads(own: Thread, load: Load): HostedThreads {
     const workerData: Thread = { ...own, module, record, number };
     const worker = new Worker(own.code, { eval: true, workerData });
     workers.set(record, worker);
-    // It says itself how it ended, unless something ended it from outside.
-    worker.on("exit", (exitCode) => workers.delete(record) && noteEnd(record, exitCode, ""));
-    worker.on("error", (error) => workers.delete(record) && noteEnd(record, 1, String(error)));
+    // It says itself how it ended, unless something ended it from outside. Then its record may belong to another one.
+    const ended = (exitCode: number, error: string): void => {
+      if (workers.get(record) !== worker) return;
+      workers.delete(record);
+      noteEnd(record, exitCode, error);
+    };
+    worker.on("exit", (exitCode) => ended(exitCode, ""));
+    worker.on("error", (error) => ended(1, String(error)));
     return number;
   };
 

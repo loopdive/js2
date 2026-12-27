@@ -26,6 +26,7 @@ import { libraryFor, RARELY, trap } from "./llvm-library.js";
 import { throwingFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
 import { SHARED_BYTES, SHARED_BYTES_IMPORT } from "../shared/contracts/shared-bytes.js";
+import { THREAD_HOST_IMPORT } from "../shared/contracts/thread-host.js";
 import { SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { WASI_FUNCTIONS } from "./wasi-c.js";
 
@@ -208,6 +209,8 @@ function hostFunction(from: string, name: string): HostFunction | undefined {
     const { params, results } = SHARED_BYTES[name as keyof typeof SHARED_BYTES];
     return { symbol: `@${SHARED_BYTES_PREFIX}${name}`, params, results, takesMemory: false };
   }
+  if (from === THREAD_HOST_IMPORT)
+    return { symbol: "@js2_ask_threads", params: ["f64", "f64", "f64"], results: ["f64"], takesMemory: false };
   const params = from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
   return params && { symbol: `@js2_${name}`, params, results: name === "proc_exit" ? [] : ["i32"], takesMemory: true };
 }

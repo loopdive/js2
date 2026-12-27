@@ -17,8 +17,20 @@ export const SHARED_BYTES_C = String.raw`
 #define OS_SYNC
 #endif
 
+#ifdef JS2_THREADS
+/* (#10123) How many threads this one has started that still run, and whether one ended since it looked. */
+static int children;
+static volatile sig_atomic_t child_ended;
+static void look_after_children(void);
+#endif
+
 /* 0: woken, or for no reason; 1: another value was there; 2: the time is over. A negative time has no end. */
 u32 js2_atomic_wait(u32 *at, u32 expected, int64_t timeout) {
+#ifdef JS2_THREADS
+  /* A thread that something ended from outside does not say so. */
+  if (child_ended) look_after_children();
+  if (children && (timeout < 0 || timeout > 100000000)) timeout = 100000000;
+#endif
   if (__atomic_load_n(at, __ATOMIC_SEQ_CST) != expected) return 1;
 #ifdef __linux__
   struct timespec time = {.tv_sec = timeout / 1000000000, .tv_nsec = timeout % 1000000000};

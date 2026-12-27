@@ -45,7 +45,13 @@ COLD void write_error(const char *text) {
   }
 }
 static const char *const trap_reasons[] = {TRAP_REASONS};
+/* (#10123) What a thread does before it ends early, with the reason if that is an error. */
+static void (*when_ended)(u32 code, const char *reason);
 COLD __attribute__((noreturn)) void trap(const char *reason) {
+  if (when_ended) {
+    when_ended(134, reason);
+    _exit(134);
+  }
   write_error("js2: the program stopped: ");
   write_error(reason);
   write_error("\n");
@@ -82,13 +88,15 @@ ACCESS(u8) ACCESS(u16) ACCESS(u32) ACCESS(u64)
 /* Faults: the address tells an access outside a memory from an exhausted stack. */
 extern memory *const js2_memories[];
 extern const u32 js2_memory_count;
+static memory *const *own_memories;
+static u32 own_memory_count;
 static u8 fault_stack[65536];
 static u8 *stack_top;
 static void on_fault(int number, siginfo_t *info, void *context) {
   (void)context;
   u8 *at = info->si_addr;
-  for (u32 i = 0; i < js2_memory_count; i++)
-    if (at >= js2_memories[i]->base && at < js2_memories[i]->base + RESERVED) trap("memory access out of bounds");
+  for (u32 i = 0; i < own_memory_count; i++)
+    if (at >= own_memories[i]->base && at < own_memories[i]->base + RESERVED) trap("memory access out of bounds");
   struct rlimit limit;
   if (getrlimit(RLIMIT_STACK, &limit) == 0 && at < stack_top &&
       (limit.rlim_cur == RLIM_INFINITY || (u64)(stack_top - at) < limit.rlim_cur + PAGE))
@@ -115,6 +123,12 @@ COLD void catch_faults(void) {
 }
 /* Everything a program needs before its first instruction. */
 void js2_initialize(void);
+static void enter_module(memory *const *memories, u32 count, void (*initialize)(void)) {
+  own_memories = memories;
+  own_memory_count = count;
+  for (u32 i = 0; i < count; i++) memory_reserve(memories[i]);
+  initialize();
+}
 static int argument_count;
 static char **arguments;
 static __attribute__((noinline)) void js2_prepare(int count, char **list) {
@@ -122,8 +136,7 @@ static __attribute__((noinline)) void js2_prepare(int count, char **list) {
   argument_count = count;
   arguments = list;
   catch_faults();
-  for (u32 i = 0; i < js2_memory_count; i++) memory_reserve(js2_memories[i]);
-  js2_initialize();
+  enter_module(js2_memories, js2_memory_count, js2_initialize);
 }
 `;
 

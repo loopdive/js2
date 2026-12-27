@@ -11,6 +11,7 @@ import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
 import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
 import { SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
 
@@ -66,6 +67,33 @@ function webgpuFlags(folder: string): string[] {
 const sharedBytesToLlvm = (): string =>
   moduleToLlvm(sharedBytesModule(), { names: Object.keys(SHARED_BYTES), prefix: SHARED_BYTES_PREFIX });
 
+/** The files that make up the program, by their names. */
+export function nativeSources(
+  binary: Uint8Array,
+  main: ProgramMain = COMMAND,
+  hasWebgpu = false,
+): Record<string, string> {
+  const text = moduleToLlvm(binary, main.entries);
+  if (!hasWebgpu && text.includes("@js2_webgpu("))
+    throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
+  const shares = text.includes(`@${SHARED_BYTES_PREFIX}`);
+  const threads = text.includes("@js2_ask_threads(") ? nativeThreads(binary) : undefined;
+  return {
+    "program.ll": text,
+    ...(shares ? { "shared-bytes.ll": sharedBytesToLlvm() } : {}),
+    ...threads?.modules,
+    "runtime.c": [
+      ...(threads ? [HAS_THREADS_C] : []),
+      RUNTIME_C,
+      WASI_RUNTIME_C,
+      ...(shares ? [SHARED_BYTES_C] : []),
+      ...(threads ? [threads.host] : []),
+      ...(hasWebgpu ? [WEBGPU_RUNTIME_C] : []),
+      main.text,
+    ].join("\n"),
+  };
+}
+
 /**
  * Writes `binary`, which keeps its objects in linear memory, as a program for this machine. It is a WASI command unless
  * `main` starts it in another way.
@@ -83,25 +111,11 @@ export function buildExecutable(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
     );
   const compiler = findClang(wanted);
-  const text = moduleToLlvm(binary, main.entries);
-  if (webgpu === undefined && text.includes("@js2_webgpu("))
-    throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
+  const parts = nativeSources(binary, main, webgpu !== undefined);
   // Beside the result, so that it appears there finished or not at all.
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
   try {
-    const shares = text.includes(`@${SHARED_BYTES_PREFIX}`);
-    const parts = {
-      "program.ll": text,
-      ...(shares ? { "shared-bytes.ll": sharedBytesToLlvm() } : {}),
-      "runtime.c": [
-        RUNTIME_C,
-        WASI_RUNTIME_C,
-        ...(shares ? [SHARED_BYTES_C] : []),
-        ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
-        main.text,
-      ].join("\n"),
-    };
     for (const [name, part] of Object.entries(parts)) writeFileSync(join(folder, name), part);
     const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu) : [])];
     const files = Object.keys(parts).map((name) => join(folder, name));
