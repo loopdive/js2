@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { forgetCode, seek } from "../../../wasm/physical/code-columns.js";
-import { inColumns, type Packed, packModule, unpackModule } from "../../../wasm/physical/packed-code.js";
+import { stepsInColumns, type Packed, packModule, unpackModule } from "../../../wasm/physical/packed-code.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -75,26 +75,28 @@ function runPasses<M extends ClosedProjection>(
   const targetProfile = preparedCallTargets(mod.types);
   const singletonReads = planBuiltinSingletonReads(mod);
   const realm = registeredBuiltinRealm(mod.types);
-  const populate = (module: M) => {
-    const reads = singletonReads?.(module) ?? module;
+  /** Puts the module in columns, with the steps that come before the shape of the descriptors changes. */
+  const packPopulated = (module: M) => {
+    const reads = pack(singletonReads?.(module) ?? module);
     return realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
   };
-  const finish = (literals: M) => {
-    const physical = fuseBoundTypeTests(projectMethodSubtypes(pack(literals)));
+  const finish = (literals: Packed<M>) => {
+    const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
     const facts = carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
     const module = hasTruthinessProfile(mod.types) ? pack(applyTruthinessProfile(mod, unpackModule<M>(facts))) : facts;
     return replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
   };
   const training = request && {
     ...request,
-    fingerprint: (baseline: M) => request.fingerprint(finish(baseline)),
+    fingerprint: (baseline: Packed<M>) => request.fingerprint(finish(baseline)),
   };
   const projected = fusePropertyReads(
     mod,
     liftInvocationContext(closed, targetProfile),
+    packPopulated,
     training,
     (fused, onProject) =>
-      inColumns(fused, (packed) => {
+      stepsInColumns(fused, (packed) => {
         const cold = outlineTypeErrorThrows(outlineFailureArms(packed), mod.invocationContext?.typeError);
         const numbers = specializeNumberRegions(mod, keepSmallIntegers(mod, cold), onProject);
         return outlineRelationalMissArms(numbers, registeredI31Difference(mod.types));
@@ -102,7 +104,6 @@ function runPasses<M extends ClosedProjection>(
     compactRecordParentCache,
     targetProfile?.size ? targetProfile : undefined,
     preparedGuardedCallHeat(mod.types),
-    populate,
   );
   return finish(projected);
 }

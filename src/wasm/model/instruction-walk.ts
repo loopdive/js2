@@ -206,9 +206,6 @@ export function replaceChildren<I extends AnyInstr>(op: I, replace: (instruction
   }
 }
 
-/** Code for several places to share: it comes from none of them, so it does not say what is only known of one. */
+/** Code for several places to share, which comes from none of them: new instructions without a position. */
 export const withoutOrigin = (ops: readonly NeutralInstr[]): NeutralInstr[] =>
-  ops.map((op) => {
-    const copy = { ...op, [SOURCE_POS]: undefined };
-    return rewriteChildren(copy.op === "record.set" ? { ...copy, storedKey: undefined } : copy, withoutOrigin);
-  });
+  ops.map((op) => rewriteChildren({ ...op, [SOURCE_POS]: undefined }, withoutOrigin));

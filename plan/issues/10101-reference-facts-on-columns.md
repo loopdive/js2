@@ -52,3 +52,10 @@ Acorn, Node 24, two pairs of builds in turn on a busy machine: this step togethe
 
 All functions are analysed before the first one changes, and then each function changes only its own lists. So the second
 half can run on several threads once columns can be written by more than one.
+
+After a store through a value that is known to be an object, the step no longer writes that down again. One rare program
+gets shorter by it: where the other way of an `if` casts the same value, the join now keeps the declared type. No program
+of the byte comparison has this, and a test covers it.
+
+`withOwnLists` (`packed-code.ts`) copies a list that an earlier function has too. `shareLocals` uses it instead of its own
+count of owners.

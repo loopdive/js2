@@ -137,13 +137,6 @@ export interface MethodTag {
   readonly tag: number;
 }
 
-/** Whose value a store writes: that of the property `name`, which the global `key` holds, in a descriptor of `type`. */
-export interface StoredKey {
-  readonly key: number;
-  readonly name: string;
-  readonly type: TypeHandle;
-}
-
 export type ObjectOperation =
   // A record has named fields; `field` is the position in its declaration.
   // (#9205) `isTemporary`: nothing reaches the record any more when the function that makes it ends.
@@ -156,7 +149,7 @@ export type ObjectOperation =
       methodTag?: MethodTag;
     }
   | { op: "record.get"; type: TypeHandle; field: number }
-  | { op: "record.set"; type: TypeHandle; field: number; storedKey?: StoredKey }
+  | { op: "record.set"; type: TypeHandle; field: number }
   // A sequence has a fixed length and elements of one type. Every access outside it traps.
   | { op: "sequence.new"; type: TypeHandle }
   | { op: "sequence.new_default"; type: TypeHandle }

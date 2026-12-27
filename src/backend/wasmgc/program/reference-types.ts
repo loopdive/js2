@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** What the types of a module say about references, for `local-reference-facts.ts`. */
+/** What the types of a module say about references, and what a test or a call adds to a proof, for `local-reference-facts.ts`. */
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";

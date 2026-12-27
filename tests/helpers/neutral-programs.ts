@@ -11,10 +11,10 @@ import type { NeutralInstr } from "../../src/wasm/model/neutral-instructions.js"
 import type { RecordRole } from "../../src/wasm/model/record-roles.js";
 import { forgetCode } from "../../src/wasm/physical/code-columns.js";
 import { neutralProgram } from "../../src/wasm/physical/neutral-program.js";
-import { type Packed, packModule, unpackModule } from "../../src/wasm/physical/packed-code.js";
+import { type Packed, unpackModule } from "../../src/wasm/physical/packed-code.js";
 import { toGcModule } from "../../src/wasm/physical/packed-gc-form.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
-import { inGcForm } from "./gc-module.js";
+import { inColumns, inGcForm } from "./gc-module.js";
 
 export const BACKENDS = ["wasmgc", "linear"] as const;
 export type Backend = (typeof BACKENDS)[number];
@@ -39,16 +39,14 @@ export function withNewBodies(mod: NeutralModule): NeutralModule {
 }
 type ColumnStep = (mod: Packed<NeutralModule>) => Packed<NeutralModule>;
 /** `mod` after a pass over code in columns. */
-export const onColumns = (pass: ColumnStep, mod: NeutralModule): NeutralModule =>
-  unpackModule(pass(packModule(mod, true, "neutral")));
+export const onColumns = (pass: ColumnStep, mod: NeutralModule): NeutralModule => unpackModule(pass(inColumns(mod)));
 /** Whether the pass answers the module that it gets, with the same code. */
 export function declines(pass: ColumnStep, mod: NeutralModule): boolean {
-  const packed = packModule(mod, false, "neutral");
+  const packed = inColumns(mod);
   const before = unpackModule<NeutralModule>(packed);
   return pass(packed) === packed && isDeepStrictEqual(unpackModule(packed), before);
 }
-export const emitGc = (program: NeutralModule): Uint8Array =>
-  emitBinary(toGcModule(packModule(program, false, "neutral")));
+export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(toGcModule(inColumns(program)));
 
 /** The module a backend makes of the program `build` writes into a ledger. */
 export function lower(backend: Backend, build: (tx: PhysicalModuleReservations) => void) {

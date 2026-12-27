@@ -7,9 +7,13 @@ import { gcProgram } from "../../src/wasm/physical/neutral-to-gc.js";
 import { packModule, unpackModule } from "../../src/wasm/physical/packed-code.js";
 import { toGcModule } from "../../src/wasm/physical/packed-gc-form.js";
 
+/** A neutral program with its code in columns. */
+export const inColumns = <M extends PhysicalModuleStorage<LoweredInstr>>(program: M) =>
+  packModule(program, true, "neutral");
+
 /** A neutral program as WasmGC has it. */
 export const inGcForm = <M extends PhysicalModuleStorage<LoweredInstr>>(program: M) =>
-  gcProgram(unpackModule<M>(toGcModule(packModule(program, false, "neutral"))));
+  gcProgram(unpackModule<M>(toGcModule(inColumns(program))));
 
 /** (#8446) An emitted Prepared module as WasmGC writes it, without the program passes. */
 export const gcModule = (module: WasmModule) => inGcForm(neutralProgram(module));

@@ -28,21 +28,20 @@ Another part of issue 9963, which keeps Wasm code in columns of numbers up to th
 Five steps in the middle of the fused reads take instruction objects: `outlineFailureArms`, `outlineTypeErrorThrows`,
 `keepSmallIntegers`, `specializeNumberRegions` and `outlineRelationalMissArms`. `outlineBuiltinArms` runs later and is
 built like the last of them. The steps before and behind stay on objects for now, and the ones behind find code by the
-identity of its objects: `sourceCalls` of `builtin-singleton-reads.ts`, `guards` of `chained-field-tests.ts`, `guards`
+identity of its objects: `storeKeys` of `literal-property-key.ts`, `sourceCalls` of `builtin-singleton-reads.ts`, `guards` of `chained-field-tests.ts`, `guards`
 and `stores` of the receiver layouts, and `comparisons` of the module fields. Measured on 2026-12-27 on ae9d49112:
 packing and unpacking alone in this place changes the bytes of Acorn.
 
 ## Implementation Plan
 
 - `PackedCode` can keep the objects that it was packed from, and gives them back for code that no step changed.
-  `inColumns` runs steps between others that hold objects. Both go once the steps behind read columns.
+  `stepsInColumns` runs steps between others that hold objects. Both go once the steps behind read columns.
 - `src/wasm/physical/packed-lists.ts` has what steps share that give a changed list a new number: `listRewriter` (the
   counterpart of `projectionRewriter`), `withNested`, `listOf`, `calleeIn` and `localsWrittenIn`, which moves there from
   `reference-analysis.ts`.
 - An arm that becomes a function is found and checked in columns and turned into objects only for its helper.
 - `numericProjection` answers for a row and the end of its list.
 - The throws leave `cold-branches.ts` for `type-error-throws.ts`. The two ways to group arms become one.
-- The key that a store writes is a field of the store (`storedKey`) and no longer in a table for the whole process.
 - Acceptance: same bytes for Acorn and the 805 programs of `scripts/prepared-byte-identity.mts`, build not slower.
   Quality: no search index and no instruction object in a predicate of the steps, no second copy of a rewriter.
 

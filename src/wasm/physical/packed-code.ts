@@ -461,7 +461,11 @@ export class PackedCode {
     return body;
   }
 
-  /** The instruction of a row with what is nested in it. */
+  /** The instruction of a row, to read only. If it is structured, its lists are empty and its position is missing. */
+  shallow(row: number): LoweredInstr {
+    return this.part(row) ?? this.#read(row, new Map());
+  }
+  /** The instruction of a row with all that is nested in it, a new one unless the code keeps its objects. */
   instruction(row: number): Instr {
     return this.#read(row, new Map());
   }
@@ -528,7 +532,7 @@ export function unpackModule<M extends PhysicalModuleStorage<LoweredInstr>>(modu
 }
 
 /** Runs a step on code in columns between others that hold it as objects and recognize the objects behind the step. */
-export function inColumns<M extends PhysicalModuleStorage<LoweredInstr>>(
+export function stepsInColumns<M extends PhysicalModuleStorage<LoweredInstr>>(
   module: M,
   step: (module: Packed<M>) => Packed<M>,
 ): M {
@@ -545,4 +549,15 @@ export function innerFirstLists({ code, functions }: PackedStorage): Set<number>
   const lists = new Set<number>();
   for (const { list } of functions) code.innerFirst(list, lists);
   return lists;
+}
+
+/** The functions with lists that no other function has: a list that one before has too is copied. */
+export function withOwnLists(code: PackedCode, functions: readonly PackedFunction[]): PackedFunction[] {
+  const taken = new Set<number>();
+  return functions.map((fn) => {
+    const lists = code.innerFirst(fn.list);
+    for (const list of lists) if (taken.has(list)) return { ...fn, list: code.copyOf(fn.list) };
+    for (const list of lists) taken.add(list);
+    return fn;
+  });
 }

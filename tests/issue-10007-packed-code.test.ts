@@ -6,7 +6,7 @@ import { withoutScans } from "../src/wasm/physical/neutral-to-gc.js";
 import { opNumber } from "../src/wasm/physical/operation-numbers.js";
 import {
   type CodeForm,
-  inColumns,
+  stepsInColumns,
   PackedCode,
   type PackedStorage,
   packModule,
@@ -302,10 +302,10 @@ it("gives back the objects of code that a step leaves alone, for the steps that 
   const other: NeutralInstr = { op: "block", blockType: { kind: "empty" }, body: [{ op: "nop" }] };
   const body = [loop, other];
   mod.functions.push({ name: "f", typeIdx: 0, locals: [], exported: false, body });
-  expect(inColumns(mod, (packed) => packed)).toBe(mod);
-  expect(inColumns(mod, (packed) => ({ ...packed })).functions[0]!.body).toBe(body);
+  expect(stepsInColumns(mod, (packed) => packed)).toBe(mod);
+  expect(stepsInColumns(mod, (packed) => ({ ...packed })).functions[0]!.body).toBe(body);
 
-  const changed = inColumns(mod, (packed) => {
+  const changed = stepsInColumns(mod, (packed) => {
     const { code, functions } = packed;
     const [first, second] = code.rowsOf(functions[0]!.list);
     const list = code.add([first!, { of: second!, nested: [code.add([{ op: "unreachable" }])] }]);
