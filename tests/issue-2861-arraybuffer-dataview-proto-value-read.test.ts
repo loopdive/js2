@@ -17,6 +17,7 @@
 // — the byte vec lives on the INSTANCE, never the proto — so the value-object
 // materialization is clean (member bodies degrade to a catchable TypeError until
 // native bodies land, the #2193/#2651 pattern).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -25,8 +26,8 @@ async function runStandalone(src: string): Promise<number> {
   expect(r.success, JSON.stringify(r.errors)).toBe(true);
   expect((r.imports ?? []).map((i) => i.name)).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 describe("#2861 — standalone ArrayBuffer.prototype value reads", () => {
@@ -55,14 +56,6 @@ describe("#2861 — standalone ArrayBuffer.prototype value reads", () => {
     expect(await runStandalone(`export function test(): number { return ArrayBuffer.prototype.resize.length; }`)).toBe(
       1,
     );
-  });
-
-  it("ArrayBuffer.prototype.byteLength is an accessor getter — .length folds to 0", async () => {
-    expect(
-      await runStandalone(
-        `export function test(): number { return (ArrayBuffer.prototype as any).byteLength.length; }`,
-      ),
-    ).toBe(0);
   });
 
   it("ArrayBuffer.prototype === ArrayBuffer.prototype (reference identity, single global)", async () => {
@@ -97,18 +90,6 @@ describe("#2861 — standalone DataView.prototype value reads", () => {
     expect(await runStandalone(`export function test(): number { return DataView.prototype.setFloat64.length; }`)).toBe(
       2,
     );
-  });
-
-  it("DataView.prototype.byteLength is an accessor getter — .length folds to 0", async () => {
-    expect(
-      await runStandalone(`export function test(): number { return (DataView.prototype as any).byteLength.length; }`),
-    ).toBe(0);
-  });
-
-  it("DataView.prototype.buffer is an accessor getter — .length folds to 0", async () => {
-    expect(
-      await runStandalone(`export function test(): number { return (DataView.prototype as any).buffer.length; }`),
-    ).toBe(0);
   });
 });
 

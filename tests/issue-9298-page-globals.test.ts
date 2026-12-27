@@ -212,7 +212,7 @@ it("#9298 says which uses of a page's global it does not have", async () => {
   expect(errors.map(({ message, line }) => `${line}: ${message}`)).toEqual([
     "2: This assignment does not reach the page. Write 'window.location' for the page's 'location'.",
     "4: This assignment does not reach the page. Write 'window.onresize' for the page's 'onresize'.",
-    "6: The IR path does not support 'innerWidth' yet. Write 'window.innerWidth'.",
-    "3: The IR path does not support 'innerWidth' yet. Write 'window.innerWidth'.",
+    "6: js2 does not support 'innerWidth' yet. Write 'window.innerWidth'.",
+    "3: js2 does not support 'innerWidth' yet. Write 'window.innerWidth'.",
   ]);
 });

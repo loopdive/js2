@@ -42,12 +42,12 @@ describe("#9668 the pool runs the second target behind the first", () => {
   let pool: CompilerPool | undefined;
   afterEach(() => pool?.shutdown());
   const start = async (size: number) => {
-    pool = new CompilerPool(size, "unified", join(import.meta.dirname, "fixtures", "compiler-pool-beside-worker.mjs"));
+    pool = new CompilerPool(size, join(import.meta.dirname, "fixtures", "compiler-pool-beside-worker.mjs"));
     await pool.ready();
     return pool;
   };
   it("which runs the program that the first one compiled", async () => {
-    pool = new CompilerPool(1, "unified");
+    pool = new CompilerPool(1);
     await pool.ready();
     const options = {
       wholeProgram: { kind: "prepared-program-required", version: 1 } as const,

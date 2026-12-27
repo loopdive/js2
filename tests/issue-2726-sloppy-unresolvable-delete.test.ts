@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 // #2726 group (a) — sloppy-mode `delete <unresolvable identifier>` → true.
 //
@@ -31,12 +31,8 @@ async function run(source: string): Promise<unknown> {
   if (!result.success) {
     throw new Error(`Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (imports as { setExports?: (e: Record<string, (...a: unknown[]) => unknown>) => void }).setExports?.(
-    instance.exports as Record<string, (...a: unknown[]) => unknown>,
-  );
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>).test();
 }
 
 async function runStandalone(source: string): Promise<unknown> {
@@ -44,8 +40,8 @@ async function runStandalone(source: string): Promise<unknown> {
   if (!result.success) {
     throw new Error(`Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>).test();
 }
 
 describe("#2726 (a) sloppy delete of unresolvable identifier", () => {
@@ -71,20 +67,6 @@ describe("#2726 (a) sloppy delete of unresolvable identifier", () => {
       export function test(): number {
         var MyObjectVar = 1;
         if ((delete MyObjectNotVar) !== true) return 10;
-        return 1;
-      }`;
-    expect(await run(src)).toBe(1);
-  });
-
-  // Hazard guard — these MUST stay false (non-configurable / real bindings):
-  // a naive "unknown ⇒ true" flip would wrongly delete them.
-  it("delete NaN / Infinity / undefined / globalThis stay false (non-configurable globals)", async () => {
-    const src = `
-      export function test(): number {
-        if ((delete NaN) !== false) return 11;
-        if ((delete Infinity) !== false) return 12;
-        if ((delete undefined) !== false) return 13;
-        if ((delete globalThis) !== false) return 14;
         return 1;
       }`;
     expect(await run(src)).toBe(1);

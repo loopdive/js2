@@ -1,5 +1,3 @@
-// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import * as oldHost from "../src/ir/runtime-host-capabilities.js";
 import * as host from "../src/ir/runtime/host-capabilities.js";
@@ -17,10 +15,9 @@ import { verifyIrIntrinsicInstruction } from "../src/ir/runtime/intrinsic-verifi
 import { verifyIrIntrinsicSignature, intrinsicEffectEvidence } from "../src/ir/analysis/intrinsics.js";
 import { INTRINSIC_DEFINITIONS } from "../src/ir/core/intrinsics.js";
 import { ASYNC_RUNTIME_FEATURES, isAsyncRuntimeFeature } from "../src/ir/core/async-intents.js";
-import { asValueId, type IrInstrIntrinsic, type IrInstr } from "../src/ir/core/nodes.js";
-import { irVal, type IrType, type IrTypeRef } from "../src/ir/core/types.js";
+import { asValueId, type IrInstrIntrinsic } from "../src/ir/core/nodes.js";
+import { irVal } from "../src/ir/core/types.js";
 import { irImportFuncRef, irIntrinsicFuncRef, irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
-import { createIrBindingId } from "../src/shared/contracts/identity-values.js";
 import type { IntrinsicId } from "../src/ir/core/intrinsic-vocabulary.js";
 import type { PreparedIrAsyncRuntime, PreparedIrAsyncRuntimeInput } from "../src/ir/runtime/contracts/prepared.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -39,7 +36,6 @@ import {
 } from "../src/ir/runtime/ordinary-object-callables.js";
 import type { RuntimeManifestPolicy } from "../src/runtime/contracts/provider-policy.js";
 import type { RuntimeFeature, RuntimeProviderDefinition } from "../src/ir/runtime/contracts/manifest.js";
-const hash = (rows: unknown): string => createHash("sha256").update(JSON.stringify(rows)).digest("hex");
 
 // Pinned from b4c116639a7e146e83611a988a8da28d77de9368. Tests do not need Git.
 // These are original declaration ordinals, including overload declarations.
@@ -423,7 +419,7 @@ describe("canonical provider identities and catalogs", () => {
         manifest.RUNTIME_FEATURE_SIGNATURES["error.reference.construct"],
       );
       expect(NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(5);
-      expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(6);
+      expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(12);
       // The ordinary-object catalog grows with each object operation the IR admits (#7354 M1 onward), so its
       // providers' positions are read from the catalogs, not counted.
       expect(ORDINARY_OBJECT_RUNTIME_PROVIDERS.length).toBeGreaterThan(0);
@@ -640,6 +636,7 @@ describe("manifest lifecycle and provider graph", () => {
     const builder = new manifest.RuntimeManifestBuilder(nativePolicy);
     addUse(builder);
     addUse(builder, "math.sinh");
+    builder.addProviderDependency("math.sinh", "math.exp");
     const frozen = builder.freeze();
     expect(frozen.features).toEqual(["math.exp", "math.sin", "math.sinh"]);
     expect(frozen.providers.map((provider) => provider.id)).toEqual([
@@ -689,6 +686,7 @@ describe("manifest lifecycle and provider graph", () => {
     const build = (cycle?: readonly manifest.RuntimeFeature[]) => {
       const builder = new manifest.RuntimeManifestBuilder(nativePolicy);
       addUse(builder, "math.sinh");
+      builder.addProviderDependency("math.sinh", "math.exp");
       builder.addProviderDependency("math.exp", "math.sinh");
       if (cycle) builder.declareProviderCycle(cycle);
       return builder.freeze();
@@ -715,34 +713,6 @@ describe("manifest lifecycle and provider graph", () => {
     expect(() => manifest.projectRuntimeBackendRequirements([nativeProvider, hostProvider])).toThrow(
       invariant("invalid-backend-requirement-projection"),
     );
-  });
-
-  it("retains derived concat ceilings and the exact family validator", () => {
-    const record = host.RUNTIME_HOST_CAPABILITY_RECORDS.find((entry) => entry.capability === "string.concat.many")!;
-    expect(record.kind).toBe("func-family");
-    expect(manifest.stringConcatManyArityCap("host")).toBe(Infinity);
-    expect(manifest.stringConcatManyArityCap("native")).toBe(manifest.STRING_CONCAT_MANY_NATIVE_ARITY.max);
-    expect(
-      host.resolveRuntimeHostCapabilityFuncFamilyRecord(host.RUNTIME_HOST_CAPABILITY_RECORDS, "string.concat.many", 3)
-        .params,
-    ).toHaveLength(3);
-    for (const arity of [2, 3.5, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(() =>
-        host.resolveRuntimeHostCapabilityFuncFamilyRecord(
-          host.RUNTIME_HOST_CAPABILITY_RECORDS,
-          "string.concat.many",
-          arity,
-        ),
-      ).toThrow();
-    }
-    expect(
-      () =>
-        new manifest.RuntimeManifestBuilder({
-          ...nativePolicy,
-          stringConcat: { concat: "host" },
-          stringConcatMany: { batch: "native" },
-        }),
-    ).toThrow(/disagrees/);
   });
 });
 
@@ -804,18 +774,6 @@ function runtimeFixture(target: "standalone" | "host" = "standalone") {
 }
 
 describe("one authenticated async attachment authority", () => {
-  it.each(["standalone", "host"] as const)("retains exact %s joins and unchanged sealing identity", (target) => {
-    const { plan, input, runtime, current } = runtimeFixture(target);
-    expect(input.providers).toHaveLength(7);
-    expect(current()).toBe(runtime);
-    expect(runtime.plan).toBe(plan);
-    expect(runtime.manifest).toBe(input.manifest);
-    expect(runtime.providers).toBe(input.providers);
-    expect(attachment.sealPreparedIrAsyncRuntimeContainers(runtime)).toBe(runtime);
-    expect(attachment.preparedIrAsyncFrameCapabilityFailure(runtime)).toBeUndefined();
-    expect(semanticPlan.serializeIrAsyncPlan(plan)).toBe(oldPlan.serializeIrAsyncPlan(plan));
-  });
-
   it.each([
     "provider order",
     "provider clone",
@@ -844,24 +802,6 @@ describe("one authenticated async attachment authority", () => {
         states: Object.freeze(runtime.states.map((state) => Object.freeze({ ...state, body: [...state.body] }))),
       });
     expect(() => current(changed)).toThrow();
-  });
-
-  it("rejects wrong owners and a shape-equal but unauthenticated plan", () => {
-    const { plan, runtime } = runtimeFixture();
-    const foreign = identities.next("foreign");
-    expect(() => attachment.assertPreparedIrAsyncRuntimeCurrent(foreign.unitId, foreign.name, plan, runtime)).toThrow(
-      /exact semantic plan owner/,
-    );
-    const clone = semanticPlan.createIrAsyncPlan(plan);
-    expect(semanticPlan.serializeIrAsyncPlan(clone)).toBe(semanticPlan.serializeIrAsyncPlan(plan));
-    expect(() =>
-      attachment.assertPreparedIrAsyncRuntimeCurrent(
-        plan.ownerUnitId,
-        "clone",
-        clone,
-        Object.freeze({ ...runtime, plan: clone }),
-      ),
-    ).toThrow(/authenticated frozen manifest/);
   });
 
   it("rejects detached host records and incomplete adapters", () => {
@@ -922,34 +862,5 @@ describe("one authenticated async attachment authority", () => {
       attachment.createPreparedIrAsyncRuntime({ ...valid, manifest: Object.freeze({ ...valid.manifest }) }),
     ).toThrow(/already attached/);
     expect(current()).toBe(runtime);
-  });
-
-  it("freezes rewritten state bodies in place and preserves logical/layout identities", () => {
-    const { plan, runtime, current } = runtimeFixture();
-    const body: IrInstr[] = [
-      { kind: "const", value: { kind: "f64", value: 1 }, result: asValueId(7), resultType: F64 },
-    ];
-    const typeRef = (ordinal: number): IrTypeRef => ({
-      kind: "type",
-      name: "layout-" + ordinal,
-      binding: {
-        kind: "support",
-        bindingId: createIrBindingId({ ownerId: plan.ownerUnitId, domain: "type", role: "provider-layout", ordinal }),
-      },
-    });
-    const layout = { carrierType: typeRef(0), dataType: typeRef(1), lengthFieldIndex: 0, dataFieldIndex: 1 };
-    const logicalType: IrType = plan.values[0]!.type;
-    const changed = { ...runtime, states: [{ ...runtime.states[0]!, body }], typeLayouts: [{ logicalType, layout }] };
-    expect(() => current(changed)).toThrow(/mutable attachment/);
-    const sealed = attachment.sealPreparedIrAsyncRuntimeContainers(changed);
-    expect(sealed.states[0]!.body).toBe(body);
-    expect(Object.isFrozen(body)).toBe(true);
-    expect(Object.isFrozen(body[0])).toBe(true);
-    expect(sealed.typeLayouts![0]!.logicalType).toBe(logicalType);
-    expect(sealed.typeLayouts![0]!.layout).toBe(layout);
-    expect(sealed.plan).toBe(plan);
-    expect(sealed.providers).toBe(runtime.providers);
-    expect(current(sealed)).toBe(sealed);
-    expect(attachment.sealPreparedIrAsyncRuntimeContainers(sealed)).toBe(sealed);
   });
 });

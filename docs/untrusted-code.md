@@ -18,7 +18,6 @@ a process of its own that does not hold them.
 | `Atomics.wait` with a time limit | moves the clocks by the limit; only a WASI command really waits, an embedded program goes on at once |
 | Output and input, such as `console.log` or `readFileSync` in a WASI command | do not move the clocks: a clock that a quick call moves on is as good as a running one |
 | A web page (`document`, `fetch`, `Worker`), whose own clocks run | the program does not compile, or has no page (`--target wasi`) |
-| The older compiler (`--no-ir`), whose clocks run | refused |
 
 js2's programs have one thread, and no memory that anything else writes to meanwhile, with or without the option. So a second
 thread that counts cannot serve as a clock. A `SharedArrayBuffer` works, but nothing shares it.

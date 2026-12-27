@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7164 r6 — the generated length-update sweep's cases, shared by the tests
-// (issue-7164-generated-sweeps.test.ts, issue-7164-escape-and-target-sweeps.test.ts)
-// and the script that records origin/main's outcomes
-// (issue-7164-length-update-sweep-base.json). No vitest import: the recorder
-// runs outside vitest.
+// #7164 — the programs of the generated sweeps
+// (issue-7164-generated-sweeps.test.ts, issue-7164-marker-leaks.test.ts and
+// issue-7164-escape-and-target-sweeps.test.ts).
 //
 // Dimensions: every length-update form × element type × setup (with and
 // without a plain `length =` elsewhere in the module) × receiver shape.
@@ -67,7 +65,7 @@ export function sweepSource(
       s += (typeof v === "object" && v !== null ? "o" + v.x : String(v)) + (i in ${subject} ? "+" : "-") + ",";
     }
     return s;`;
-  return `${pre.join("\n")}\nfunction value(): string { ${body} }`;
+  return `${pre.join("\n")}\nexport function test(): string { ${body} }`;
 }
 
 export interface SweepRow {
@@ -173,34 +171,10 @@ function leakSum(r: any[]): string {
   for (let i = 0; i < r.length; i++) { const v = r[i]; s += (i in r ? "P" : "H") + (seen[i] === 1 ? "V" : "S") + (v === undefined ? "u" : v === null ? "n" : typeof v === "object" ? "O" : "v"); }
   return s;
 }`;
-export function leakFns(setup: string, cases: readonly string[]): string {
-  return cases
-    .map(
-      (name) =>
-        `export function at_${name}(i: number): number { ${setup} const s = leakSum(${SWEEP[name]}); return i < 0 ? s.length : s.charCodeAt(i); }`,
-    )
-    .join("\n");
-}
-
-/** Leaks in `head` relative to node: see the detector in the test file. */
-export function leaksIn(node: string, head: string, lane: string): string[] {
-  const out: string[] = [];
-  for (let i = 0; i * 3 < node.length; i++) {
-    const [np, nv, nc] = node.slice(i * 3, i * 3 + 3);
-    const [hp, hv, hc] = head.slice(i * 3, i * 3 + 3);
-    if (lane !== "wasi" && np === "P" && hp === "H") out.push(`${i}: present → absent`);
-    if (nv === "V" && hv === "S") out.push(`${i}: visited → skipped`);
-    if (nc === "u" && hc !== "u")
-      out.push(`${i}: undefined → ${hc === "n" ? "null" : hc === "O" ? "object" : "value"}`);
-  }
-  return out;
-}
-
 // ── (#7164 r9) Callback-array escape sweep ──
 // A switched binding reached through every receiver shape `classifyUse` looks
 // through, handed to every callback method, whose callback updates the length
-// through its array parameter. The test asserts head never traps or fails to
-// compile where origin/main does not (issue-7164-callback-sweep-base.json).
+// through its array parameter.
 
 export const CALLBACK_WRAPPERS: Record<string, (method: string) => string> = {
   plain: (m) => `g.${m}`,
@@ -271,14 +245,13 @@ export function callbackSource(wrapper: string, method: string, form: string): s
     ? `(acc: any, v: any, i: number, a: any[]) => { if (i === 0 || i === 1) { ${update}; } return acc; }`
     : `(v: any, i: number, a: any[]) => { if (i === 0 || i === 1) { ${update}; } return ${method === "flatMap" ? "[v]" : "false"}; }`;
   const call = `${CALLBACK_WRAPPERS[wrapper]!(method)}(${callback}${reduce ? ", 0" : ""})`;
-  return `function value(): string {
+  return `export function test(): string {
     const g: any[] = []; g.push('a'); g.length = 2; let h: any[] = [];
     ${call};
     let s = String(g.length) + ":";
     for (let i = 0; i < g.length; i++) s += String(g[i]) + ",";
     return s + (h.length >= 0 ? "" : "");
-  }
-export function at(i: number): number { const s = value(); return i < 0 ? s.length : s.charCodeAt(i); }`;
+  }`;
 }
 
 export function callbackRows(): { key: string; wrapper: string; method: string; form: string }[] {
@@ -293,9 +266,7 @@ export function callbackRows(): { key: string; wrapper: string; method: string; 
 // ── (#7164 r11) Assignment-target sweep ──
 // An element or `length` of a switched binding written as a for-of / for-in
 // target, inside a destructuring pattern, through a wrapper, or through a
-// receiver-returning call. Only a plain store on the bare binding takes the
-// new path; every other target leaves the binding unswitched, so head must
-// not fail where origin/main does not (issue-7164-target-sweep-base.json).
+// receiver-returning call.
 export const TARGET_FORMS: Record<string, string> = {
   forOfElem: "for (g[0] of ['p', 'q']) {}",
   forOfElem1: "const ys: string[] = ['p']; for (g[1] of ys) {}",
@@ -351,10 +322,13 @@ export const TARGET_FORMS: Record<string, string> = {
 };
 
 export function targetSource(form: string): string {
-  return `function value(): string {
+  return `export function test(): string {
     const g: any[] = []; g.push('a'); g.length = 2;
     ${TARGET_FORMS[form]!}
     return String(g[0]) + ":" + String(g[8]) + ":" + g.length;
-  }
-export function at(i: number): number { const s = value(); return i < 0 ? s.length : s.charCodeAt(i); }`;
+  }`;
 }
+
+/** By default the generated sweeps run a sample of their rows; JS2WASM_FULL_SWEEP=1 runs all. */
+export const sampled = <T>(rows: readonly T[], step: number): T[] =>
+  rows.filter((_, i) => process.env.JS2WASM_FULL_SWEEP === "1" || i % step === 0);

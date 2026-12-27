@@ -31,9 +31,6 @@ async function scenario(options: Scenario) {
     "TEST262_TARGET",
     "TEST262_COMPILER_PATH",
     "TEST262_INCLUDE_PROPOSALS",
-    "TEST262_STANDALONE_LINKED",
-    "TEST262_ORACLE_MODE",
-    "JS2WASM_TEMPORAL_CACHE",
   ];
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   const oldUnhandled = new Set(process.listeners("unhandledRejection"));
@@ -43,7 +40,6 @@ async function scenario(options: Scenario) {
     "../../scripts/compiler-pool.js",
     "../test262-runner.js",
     "../test262-original-harness.js",
-    "../../scripts/test262-import-object.mjs",
   ];
   let before: (() => unknown) | undefined, after: (() => unknown) | undefined;
   let timeout: unknown, pool: CompilerPool | undefined, jsonlFd: number | undefined;
@@ -66,12 +62,9 @@ async function scenario(options: Scenario) {
       TEST262_RESULT_PREFIX: prefix,
       COMPILER_POOL_SIZE: "1",
       TEST262_TARGET: "standalone",
-      TEST262_COMPILER_PATH: "legacy",
-      JS2WASM_TEMPORAL_CACHE: join(directory, "temporal"),
+      TEST262_COMPILER_PATH: "ir",
     });
     Reflect.deleteProperty(process.env, "TEST262_INCLUDE_PROPOSALS");
-    Reflect.deleteProperty(process.env, "TEST262_STANDALONE_LINKED");
-    Reflect.deleteProperty(process.env, "TEST262_ORACLE_MODE");
     vi.resetModules();
     vi.doMock("vitest", () => ({
       beforeAll: (callback: () => unknown) => {
@@ -87,8 +80,8 @@ async function scenario(options: Scenario) {
     vi.doMock("../../scripts/compiler-pool.js", () => ({
       CompilerPool: class ActualFixturePool extends CompilerPool {
         private injectPrimitive = options.primitiveFailure !== undefined;
-        constructor(size: number, kind: "compile" | "unified") {
-          super(size, kind, workerPath);
+        constructor(size: number) {
+          super(size, workerPath);
           pool = this;
           controller.observe(this);
         }
@@ -136,22 +129,15 @@ async function scenario(options: Scenario) {
       parseMeta: () => ({ features: [], flags: [], includes: [] }),
       classifyTestScope: () => ({ official: false, scope: "proposal" }),
       classifyError: unused,
-      createTestSandbox: unused,
-      extractWasmExceptionMessage: unused,
       isModuleGoal: unused,
       isScriptGoal: unused,
+      rowFailureText: unused,
       shouldSkip: unused,
-      standaloneHostImportError: unused,
       test262FixtureRelativePath: unused,
+      test262RowJob: unused,
     }));
     vi.doMock("../test262-original-harness.js", () => ({
       assembleOriginalHarness: unused,
-      assembleNativeHarness: unused,
-      assembleLinkedHarness: unused,
-    }));
-    vi.doMock("../../scripts/test262-import-object.mjs", () => ({
-      instantiateTest262Module: unused,
-      TEST262_DYNAMIC_CODE_POLICY: "unused",
     }));
     const shared = await import("../test262-shared.js");
     shared.runTest262Chunk(0, 1);

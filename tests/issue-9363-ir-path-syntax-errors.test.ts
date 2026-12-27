@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9363) A program that is no JavaScript is refused on the IR path, with the errors the legacy compiler reports. */
+/** (#9363) A program that is no JavaScript is refused on the IR path, also with `ir: true`. */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,13 +28,10 @@ describe("#9363 — syntax errors on the IR path", () => {
     "%s: %s",
     async (fileName, source) => {
       const ir = await compile(source, { fileName, ir: true });
-      const legacy = await compile(source, { fileName, ir: false });
+      const strict = await compile(source, { fileName });
       expect(ir.success).toBe(false);
       expect(ir.binary).toHaveLength(0);
-      // (#9818) TypeScript no longer checks JavaScript, so an error that js2 reports as well stands there once.
-      if (fileName.endsWith(".ts")) expect(rows(ir)).toEqual(rows(legacy));
-      else expect(rows(legacy)).toEqual(expect.arrayContaining(rows(ir)));
-      expect(rows(ir)).toContainEqual(rows(legacy).at(-1));
+      expect(rows(ir)).toEqual(rows(strict));
       expect(new Set(ir.errors.map(({ file }) => file))).toEqual(new Set([fileName]));
     },
     SLOW,
@@ -51,7 +48,7 @@ describe("#9363 — syntax errors on the IR path", () => {
           "exports.x = function () { return 7; };\nif (exports.x() === 7) return;\nexports.x = null;\n",
         );
         expect((await compileProject(entry, { ir: true })).success).toBe(true);
-        expect((await compileProject(entry, { ir: false })).success).toBe(true);
+        expect((await compileProject(entry, {})).success).toBe(true);
       } finally {
         rmSync(directory, { recursive: true });
       }

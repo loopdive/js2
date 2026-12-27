@@ -289,6 +289,6 @@ export function functionTextsOf(files: readonly ts.SourceFile[], index: number):
       texts.push(...functionSiteTexts(node, index + texts.length, false, storesNone));
     ts.forEachChild(node, visit);
   };
-  for (const file of files) if (/\bFunction\s*\(/.test(file.text)) visit(file);
+  for (const file of files) if (/\bFunction\b/.test(file.text)) visit(file);
   return texts;
 }

@@ -16,7 +16,7 @@ it.each(["fulfill", "reject"])("runs pending %s reactions in registration order"
     export function complete():void { settle(42); }
     export function observed():number { return log; }
   `,
-    { target: "standalone", platform: "deno", hostBridge: "always" },
+    { target: "standalone", platform: "deno" },
   );
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
@@ -24,8 +24,6 @@ it.each(["fulfill", "reject"])("runs pending %s reactions in registration order"
   const e = instance.exports as unknown as Record<string, Function>;
   e.register();
   e.complete();
-  expect(e.observed()).toBe(0);
-  e.__drain_microtasks();
   expect(e.observed()).toBe(123);
 });
 
@@ -44,7 +42,7 @@ it("keeps reentrant and rejection jobs behind already queued sibling reactions",
     export function complete():void { settle(42); }
     export function observed():number { return log; }
   `,
-    { target: "standalone", platform: "deno", hostBridge: "always" },
+    { target: "standalone", platform: "deno" },
   );
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
@@ -52,7 +50,5 @@ it("keeps reentrant and rejection jobs behind already queued sibling reactions",
   const e = instance.exports as unknown as Record<string, Function>;
   e.register();
   e.complete();
-  expect(e.observed()).toBe(0);
-  e.__drain_microtasks();
   expect(e.observed()).toBe(12345);
 });

@@ -202,7 +202,7 @@ import { mean, Point } from "./stats.py";
 
 Both languages end up in one Wasm module ([#9504](../../../plan/issues/9504-python-import.md)). `imported/` turns the
 file into a TypeScript module with its public functions, classes and variables, typed by Python's annotations, so
-TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the legacy compiler refuses `.py` files.
+TypeScript checks the calls. js2 then compiles it like any other module.
 
 | Python         | TypeScript          | At the border                                         |
 | -------------- | ------------------- | ----------------------------------------------------- |

@@ -16,22 +16,20 @@ interface Refusal {
  * - `read`: `compile.ts` or the module resolver in front of it reads the option.
  * - `forwarded`: the Prepared compile gets it, and checks it itself.
  * - `removed`: no path has it any more; `rejectRemovedOptions` throws for the values that asked for it.
- * - `no effect`: a hint, a debugging aid or a switch inside the legacy code generator. On the legacy compiler too, the
- *   program's answers and exports and the compile's messages and result fields are the same without it.
+ * - `no effect`: accepted, and nothing depends on it.
  */
 type OptionRule = "read" | "forwarded" | "removed" | "no effect" | Refusal;
 
 const refused = (instead?: string, ...accepted: unknown[]): Refusal => ({ accepted, instead });
 
-/** How to get at what only the legacy compiler has. */
-export const LEGACY = "Use 'ir: false' (--no-ir) for the legacy compiler.";
-const LEGACY_OR_WITHOUT =
-  "Use 'ir: false' (--no-ir) for the legacy compiler, or 'ir: true' (--ir) to compile the program without it.";
+/** Where to look for what this compiler does not have. */
+export const OLDER_COMPILER = "js2 0.71 is the last release with the older compiler.";
+const OLDER_COMPILER_OR_WITHOUT = "Use 'ir: true' (--ir) to compile the program without it. " + OLDER_COMPILER;
 const INTERNAL = "Leave it out: it is for the compiler's own provider builds.";
 const GOAL = "Leave it out: a file with an import or export is a module, any other a script.";
 
 export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = {
-  ir: "read",
+  ir: refused("Leave it out: the compiler it asks for is gone.", true),
   guardKeys: "forwarded",
   freezeBuiltIns: "forwarded",
   target: "forwarded",
@@ -45,7 +43,6 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   externals: "read",
 
   // What the module offers its host.
-  abi: refused(undefined, "default"),
   hostBridge: refused("Leave it out: wrapCompiledExports() carries strings, arrays and objects.", "auto", "off"),
   wit: refused(undefined, false),
   link: refused(),
@@ -54,24 +51,12 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   hostServices: refused(INTERNAL),
   jsStringBuiltins: "read",
   hideTime: "forwarded",
-  testRuntime: refused(undefined, false),
-  strictNoHostImports: "no effect", // The module imports nothing.
-  runtimeEvalProvider: "no effect", // The same: code from a text throws.
-
-  // Linear memory.
-  allocator: refused(undefined, "bump"),
-  linearHeapAllocator: refused(undefined, "bump"),
-  linearExternImports: refused(),
-  linearImportMemory: refused(),
-  linearLinkedHeap: refused(),
+  strictNoHostImports: "no effect", // What a module imports follows from its program alone.
+  runtimeEvalProvider: "no effect", // Code from a text made at run time throws.
 
   // One realm out of several modules.
-  standaloneGlobalThisImport: refused(),
   standaloneScriptVarBindings: refused(undefined, false),
   standaloneAllocationOwnerExport: refused(),
-  standaloneMicrotaskNotifyImport: refused(),
-  packageLinking: refused("Use false (off): this path compiles packages into the one module.", true, false),
-  packageCacheDir: "no effect",
 
   // Which programs compile, and as what.
   allowJs: "read",
@@ -82,12 +67,9 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   allowedGlobals: "no effect", // Only `safe` reads this one and the next.
   allowedExternMembers: "no effect",
   hardened: refused(undefined, false),
-  tsconfig: refused("Leave it out: this path checks types with its own settings.", false),
   scriptGoal: refused(GOAL, false),
-  entryScriptGoal: refused(GOAL, false),
   inferModuleStrictArguments: refused(GOAL, true),
   emulateNode: "read",
-  entryDeclarations: "no effect",
 
   // The output's form.
   prefer: "forwarded",
@@ -103,8 +85,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   emitWat: "forwarded",
   emitWatOnlyFunctions: "forwarded",
   validate: "forwarded",
-  moduleName: "no effect", // The legacy compiler names the file by it in messages, this one by `fileName` only.
-  trackIrOutcomes: refused(undefined, false),
+  moduleName: "no effect", // Messages name the file by `fileName`.
 
   // Profiles and experiments of the Prepared compile.
   propertyReadProfiling: "forwarded",
@@ -116,47 +97,56 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   regExpLink: "forwarded",
   experimentalCompactRecordParentCache: "forwarded",
 
-  // How the legacy compiler generates code.
-  experimentalIR: refused("Leave it out: it asks for the legacy compiler.", true),
-  disableIrFirst: "no effect", // Without it the legacy compiler reports `irFirstSkipped`, this one never does.
-  fast: "no effect",
-  simd: "no effect",
-  honestAnyBoxing: "no effect",
-  unionAnyRep: "no effect",
-  useUsageInfer: "no effect",
-  oracleBackend: "no effect",
-  tag5ValueEqClassifier: "no effect",
-  fastStrictEq: "no effect",
-  undefinedSingleton: "no effect",
-
   // What left main with the JS-host mode.
   nativeStrings: "forwarded",
   semanticProviders: "forwarded",
   hostAccelerators: "forwarded",
-  directEval: "removed",
-  allowFs: "removed",
   standalone: "removed",
   wasi: "removed",
 
   // The compiler's provider builds and package linker.
+  sharedExceptionTag: refused(INTERNAL, false),
+};
+
+/** Options that only the older compiler had, for a caller whose types do not say that they are gone. */
+export const OLDER_OPTIONS: Readonly<Record<string, Refusal>> = {
+  standaloneGlobalThisImport: refused(),
+  standaloneMicrotaskNotifyImport: refused(),
+  entryScriptGoal: refused(GOAL, false),
+  testRuntime: refused(undefined, false),
+  tsconfig: refused("Leave it out: this path checks types with its own settings.", false),
+  experimentalIR: refused("Leave it out: it asks for the older compiler.", true),
+  trackIrOutcomes: refused(undefined, false),
   externNativeTypes: refused(INTERNAL, false),
   externImportModule: refused(INTERNAL),
   importMemory: refused(INTERNAL),
+  packageLinking: refused("Use false (off): this path compiles packages into the one module.", true, false),
   linkedPackageBindings: refused(INTERNAL),
   runtimeProvider: refused(INTERNAL, false),
   canonicalRuntimeTypes: refused(INTERNAL, false),
-  sharedExceptionTag: refused(INTERNAL, false),
   exportsConsumedByWasm: refused(INTERNAL, false),
+  allocator: refused(undefined, "bump"),
+  linearHeapAllocator: refused(undefined, "bump"),
+  linearExternImports: refused(),
+  linearImportMemory: refused(),
+  linearLinkedHeap: refused(),
+  abi: refused(undefined, "default"),
 };
 
 const RULES = Object.entries(OPTION_RULES) as [keyof CompileOptions, OptionRule][];
+
+const REFUSALS: readonly (readonly [string, Refusal])[] = [...RULES, ...Object.entries(OLDER_OPTIONS)].flatMap(
+  ([key, rule]) => (typeof rule === "string" ? [] : [[key, rule] as const]),
+);
 
 /** An option that names nothing: left out, or an empty list. */
 const isEmpty = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.length === 0);
 
 /** The sentence for whatever this path refuses. */
 export const unsupported = ({ what, instead, at }: Lack): string =>
-  [`The IR path does not support ${what} yet.`, instead, at ? LEGACY_OR_WITHOUT : LEGACY].filter(Boolean).join(" ");
+  [`js2 does not support ${what}${at ? " yet" : ""}.`, instead, at ? OLDER_COMPILER_OR_WITHOUT : OLDER_COMPILER]
+    .filter(Boolean)
+    .join(" ");
 
 /** Something the caller asks for and this path does not have; for a need of the program its place, for an option a hint. */
 export interface Lack {
@@ -167,9 +157,10 @@ export interface Lack {
 
 /** Each option that asks for something this path does not have. */
 export function refusedOptions(options: CompileOptions): Lack[] {
-  return RULES.flatMap(([key, rule]) => {
-    const value: unknown = options[key];
-    if (typeof rule === "string" || isEmpty(value) || rule.accepted.includes(value)) return [];
+  const given = options as Readonly<Record<string, unknown>>;
+  return REFUSALS.flatMap(([key, rule]) => {
+    const value = given[key];
+    if (isEmpty(value) || rule.accepted.includes(value)) return [];
     const asked = typeof value === "string" ? `'${key}' with the value "${value}"` : `'${key}'`;
     return [{ what: `the option ${asked}`, instead: rule.instead }];
   });

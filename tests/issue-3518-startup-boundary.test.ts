@@ -13,8 +13,10 @@ const foundation = [
   "ir-identity",
   "ir-preparation-failure",
   "ir-unit-inventory",
+  "page-abi",
   "provided-global-name",
   "source-origin",
+  "value-bridge-abi",
 ].map((name) => `src/shared/contracts/${name}.ts`);
 const clean = [...foundation, startup];
 const old = "src/ir/module-init-plan.ts";
@@ -111,7 +113,7 @@ function positive(f: ReturnType<typeof fixture>) {
   const result = f.run();
   expect(result.status, JSON.stringify(result.report.errors)).toBe(0);
   expect(result.report.counts.total).toBe(clean.length + 1);
-  expect(result.report.resolvedEdgeCount).toBe(7);
+  expect(result.report.resolvedEdgeCount).toBe(9);
   expect(result.report.unknownEdges).toEqual([]);
   expect(result.report.unresolvedEdges).toEqual([]);
   expect(result.report.activatedRoots).toEqual([
