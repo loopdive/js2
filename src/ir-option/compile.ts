@@ -57,7 +57,15 @@ import { requestedOptimization } from "../optimize.js";
 import { NODE_COMMAND_LIBRARY } from "../compiler/node-image.js";
 import { getApproxSourceLocation } from "../compiler/validation.js";
 import { optimizedLibrary, storedLibrary } from "./compiled-library-store.js";
-import { compileOnStoredImage, imageFor, onCommandLibrary, type OnImage } from "./on-stored-image.js";
+import {
+  compileOnStoredImage,
+  imageFor,
+  onCommandLibrary,
+  type OnImage,
+  type QuickCompile,
+} from "./on-stored-image.js";
+import { compileLinked, partsBaseFor } from "./linked-packages.js";
+import type { ProgramFiles } from "./module-graph.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
 import { openWholeFileFunction } from "./whole-file-function.js";
@@ -110,6 +118,9 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
+  }
+  if (options.packageLink === "static" && options.libraryLink && options.libraryLink !== "static") {
+    reasons.push(`'packageLink' with 'libraryLink: "${options.libraryLink}"'`);
   }
   if (options.besideLinear && target !== "standalone" && target !== "wasi")
     reasons.push(`'besideLinear' with target "${target}"`);
@@ -339,8 +350,7 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
 
 /**
  * Whether an image has what the options ask: it holds neither frozen built-ins, guarded keys nor a time that stands
- * still, has no text and one module for RegExp, and leaves a program neither the host's strings, a source map, WebGPU nor
- * linear memory.
+ * still, has no text and one module for RegExp, and leaves a program neither the host's strings, a source map nor WebGPU.
  */
 const fitsStoredImage = (options: CompileOptions): boolean =>
   !options.freezeBuiltIns &&
@@ -350,8 +360,7 @@ const fitsStoredImage = (options: CompileOptions): boolean =>
   !options.emitWat &&
   !options.sourceMap &&
   !options.webgpu &&
-  options.regExpLink !== "separate" &&
-  options.target !== "linear";
+  options.regExpLink !== "separate";
 
 interface DefinedProgram {
   readonly files: Record<string, string>;
@@ -465,7 +474,8 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
   const fitsImage = !usesSes && !python.image && fitsStoredImage(options);
   // A command has no library beside it.
   const isLinkedInside = options.libraryLink === undefined || options.libraryLink === "static";
-  const mayTakeLibrary = isCommand && fitsImage && isLinkedInside && mayBeOnLibrary;
+  const inLinearMemory = options.target === "linear";
+  const mayTakeLibrary = isCommand && !inLinearMemory && fitsImage && isLinkedInside && mayBeOnLibrary;
   const nodeLacks: Lack[] = [];
   const program = await withNodeModules(python.program, {
     unsupported: (what, at) => nodeLacks.push({ what, at }),
@@ -556,7 +566,8 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
     : javaScript.entry;
   const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
   const fitsNone = !fitsImage || isCommand || page !== undefined;
-  const image = fitsNone ? undefined : imageFor(ast, options.libraryLink);
+  const image = fitsNone || inLinearMemory ? undefined : imageFor(ast, options.libraryLink);
+  const isLinked = options.packageLink === "static" && !fitsNone;
   const diagnostics = [
     ...checkerErrors(ast, isTypeScriptSource, options, libraries).map(undefine),
     ...lost.map((symbol) => ({
@@ -586,6 +597,8 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
     exportsJobs,
     library,
     image,
+    partsBase: isLinked ? partsBaseFor(ast) : undefined,
+    nameOf: plain.nameOf,
     onCompiledLibrary: program.onCompiledLibrary,
     undefine,
     diagnostics,
@@ -611,21 +624,25 @@ export async function compileOnIrPath(
   if ("success" in plan) return plan;
   const { javaScript, entry, undefine } = plan;
   const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
-  const compileWith = async ({ files, waits, ...onImage }: OnImage) =>
+  const wholeProgram = (waits = plan.exportsJobs): ProgramFiles => ({
+    files: { ...javaScript.files, [entry]: javaScript.files[entry]! + (waits ? JOBS_EXPORTS : "") },
+    entry,
+    resolutions: javaScript.resolutions,
+  });
+  const compileWith = async (
+    { files, waits, ...onImage }: OnImage,
+    compiled = wholeProgram(waits || plan.exportsJobs),
+  ) =>
     compileMulti(
-      {
-        ...javaScript.files,
-        ...files,
-        [entry]: javaScript.files[entry]! + (plan.exportsJobs || waits ? JOBS_EXPORTS : ""),
-      },
-      entry,
+      { ...compiled.files, ...files },
+      compiled.entry,
       {
         allowJs: true,
         enforceJsEarlyErrors: plan.lone,
         ...forwardedOptions(options),
         // The types of TypeScript are judged above.
         skipSemanticDiagnostics: true,
-        ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
+        ...(compiled.resolutions ? { projectResolutions: compiled.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
         ...(plan.globalNames && { globalNames: plan.globalNames }),
         joinSources: plan.joinSources,
@@ -649,9 +666,38 @@ export async function compileOnIrPath(
     const warning = undefine(entryRow(plan.originalEntry, command.errors[0]!.message, "warning"));
     return { ...compiled, errors: [...compiled.errors, warning] };
   }
-  const { result, warnings: libraryWarnings } = command
-    ? { result: command, warnings: [] }
-    : await compileOnStoredImage(plan.checkedFile, plan.image, compileWith);
+  // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
+  const warningsOf = (result: CompileResult): CompileError[] => [
+    ...result.errors
+      .filter(({ code }) => !result.success || code === undefined)
+      .map(locate)
+      .filter((row) => !judgesLostTypes(row)),
+    ...unsupportedWarnings(result, plan.originalEntry),
+  ];
+  const compileWhole = async (): Promise<QuickCompile> =>
+    command ? { result: command, warnings: [] } : compileOnStoredImage(plan.checkedFile, plan.image, compileWith);
+  const {
+    result,
+    warnings: libraryWarnings,
+    partWarnings = [],
+  } = options.packageLink === "static"
+    ? await compileLinked(plan.checkedFile, plan.partsBase, {
+        program: wholeProgram(),
+        inLinearMemory: options.target === "linear",
+        // What stands in the texts of the user moves the places that warnings and errors name.
+        settings: ({ files }) =>
+          JSON.stringify([
+            forwardedOptions(options),
+            Object.entries(given.files).filter(([name, text]) => {
+              const compiled = plan.nameOf(name);
+              return compiled in files && files[compiled] !== text;
+            }),
+          ]),
+        compile: compileWith,
+        warningsOf,
+        compileWhole,
+      })
+    : await compileWhole();
   const isWhole = options.libraryLink === "dynamic" && result.success && !result.libraryModule;
   const wholeWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
@@ -665,12 +711,8 @@ export async function compileOnIrPath(
     errors: [
       ...forResult(plan.diagnostics),
       ...[...libraryWarnings, ...wholeWarnings].map(undefine),
-      // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
-      ...result.errors
-        .filter(({ code }) => !result.success || code === undefined)
-        .map(locate)
-        .filter((row) => !judgesLostTypes(row)),
-      ...unsupportedWarnings(result, plan.originalEntry),
+      ...partWarnings,
+      ...warningsOf(result),
       ...forResult(plan.laterWarnings),
     ],
     hasMain: plan.hasMain,

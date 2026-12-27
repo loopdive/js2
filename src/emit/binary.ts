@@ -27,8 +27,8 @@ import {
 import { CodeWriter } from "./instr-encoding.js";
 import type { PackedCode, PackedFunction } from "../wasm/physical/packed-code.js";
 import { type FinishedModule, packed, type PackedModule } from "./finished-module.js";
+import { writeFunctionNames } from "./name-section.js";
 import { OP, SECTION, TYPE } from "./opcodes.js";
-import { writeFunctionNames } from "./wasm-sections.js";
 import { resolveLayout, type ModuleLayout } from "./resolve-layout.js";
 import { encodeTypeDef, encodeValType, groupLocals } from "./type-encoding.js";
 import { readEnv } from "../env.js";
@@ -478,26 +478,21 @@ function emitDataSection(mod: PackedModule, enc: WasmEncoder): void {
  * resolution and stays correct after the handle flip.
  */
 function emitNameSection(mod: PackedModule, enc: WasmEncoder): void {
-  const nameEntries: { index: number; name: string }[] = [];
+  const names = new Map<number, string>();
   // Import functions
   let funcIdx = 0;
   for (const imp of mod.imports) {
     if (imp.desc.kind === "func") {
-      nameEntries.push({ index: funcIdx, name: imp.name.replace(/_import$/, "") });
+      names.set(funcIdx, imp.name.replace(/_import$/, ""));
       funcIdx++;
     }
   }
   // Local functions
   for (const f of mod.functions) {
-    if (f.name) nameEntries.push({ index: funcIdx, name: withoutSymbolIds(f.name) });
+    if (f.name) names.set(funcIdx, withoutSymbolIds(f.name));
     funcIdx++;
   }
-  if (nameEntries.length > 0) {
-    enc.section(SECTION.custom, (s) => {
-      s.name("name");
-      writeFunctionNames(s, nameEntries);
-    });
-  }
+  writeFunctionNames(names, enc);
 }
 
 /** The locals declaration that opens a function body. */

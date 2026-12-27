@@ -3479,6 +3479,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/package-link.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/agent-entries.ts",
       "state": "clean",
       "layer": "foundation"
@@ -3682,6 +3687,11 @@
     },
     {
       "path": "src/wasm/model/instruction-walk.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
+      "path": "src/wasm/model/moved-indices.ts",
       "state": "clean",
       "layer": "wasm-model"
     },
@@ -5471,12 +5481,28 @@
       "nextBoundary": "Frontend reader of a Script's top-level function and var declarations that share one binding (#8300); move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/modules/resolve-export.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10129",
+      "nextBoundary": "ResolveExport over source files whose scopes the caller answers, with a checker or from the syntax (#8093, #10129); depends only on ts-api. Moves with module-export-resolution.ts."
+    },
+    {
+      "path": "src/ir/analysis/later-writes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10129",
+      "nextBoundary": "Which names of a module its functions can still assign, from its syntax (#10129). Moves with the frontend inventory when it is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/module-export-resolution.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8093",
-      "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
+      "nextBoundary": "The export-graph resolver with the scopes of the checker (#8093/#8164), over resolve-export.ts. Move with the frontend inventory when it is split from ir-core."
     },
     {
       "path": "src/ir/modules/async-module-graph.ts",
@@ -8884,6 +8910,14 @@
       "nextBoundary": "Compiler-local exact AST/checker/physical-ABI sidecar and final allocation observer; separate frontend source identity from core contracts before certification."
     },
     {
+      "path": "src/shared/package-directory.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10129",
+      "nextBoundary": "Which installed package a file belongs to, read from its path; moves with the module graph walks of src/resolve."
+    },
+    {
       "path": "src/shared/module-requests.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9165,6 +9199,22 @@
       "destination": "compiler",
       "owner": "9366",
       "nextBoundary": "What a program on a compiled library can reach (#9366); moves with program-library.ts."
+    },
+    {
+      "path": "src/compiler/neutral-parts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10172",
+      "nextBoundary": "A part of a program before the step of its backend (#10172); moves with library-bodies.ts."
+    },
+    {
+      "path": "src/compiler/linked-parts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "A part of a program on a compiled library (#10129); moves with program-library.ts."
     },
     {
       "path": "src/compiler/run-time-names.ts",
@@ -9558,6 +9608,30 @@
       "destination": "compiler",
       "owner": "9263",
       "nextBoundary": "Moves with the strict Test262 frontend analysis the library is compiled through (#8759)."
+    },
+    {
+      "path": "src/ir-option/module-graph.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose files it reads: holds the TypeScript graph (#10129)."
+    },
+    {
+      "path": "src/ir-option/cut-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
+    },
+    {
+      "path": "src/ir-option/linked-packages.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls (#10129)."
     },
     {
       "path": "src/ir-option/on-stored-image.ts",

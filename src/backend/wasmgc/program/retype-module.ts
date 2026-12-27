@@ -10,18 +10,29 @@ import type { Sought } from "../../../wasm/physical/code-columns.js";
 
 type Retype = (type: ValType) => ValType;
 
-export function retypeDefinition(type: TypeDef, value: Retype): TypeDef {
+/** `type` with the types of its values mapped by `value`, and the index of its supertype by `parent`. */
+export function retypeDefinition(type: TypeDef, value: Retype, parent = (index: number): number => index): TypeDef {
   switch (type.kind) {
     case "func":
       return { ...type, params: type.params.map(value), results: type.results.map(value) };
     case "array":
       return { ...type, element: value(type.element) };
-    case "struct":
-      return { ...type, fields: type.fields.map((field) => ({ ...field, type: value(field.type) })) };
+    case "struct": {
+      const { superTypeIdx, fields } = type;
+      return {
+        ...type,
+        ...(superTypeIdx !== undefined && { superTypeIdx: parent(superTypeIdx) }),
+        fields: fields.map((field) => ({ ...field, type: value(field.type) })),
+      };
+    }
     case "sub":
-      return { ...type, type: retypeDefinition(type.type, value) as typeof type.type };
+      return {
+        ...type,
+        superType: type.superType === null ? null : parent(type.superType),
+        type: retypeDefinition(type.type, value, parent) as typeof type.type,
+      };
     case "rec":
-      return { ...type, types: type.types.map((member) => retypeDefinition(member, value)) };
+      return { ...type, types: type.types.map((member) => retypeDefinition(member, value, parent)) };
   }
 }
 

@@ -251,6 +251,7 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
     case "elements":
       return builder.emitVecNewFixed([], storage.element, storage.type);
     case "object":
+    case "numbers":
       return builder.emitConst({ kind: "null", ty: storage.type }, storage.type);
     case "int32":
       return builder.emitConst({ kind: "i32", value: 0 }, storage.type);

@@ -193,8 +193,7 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
       texts.push(text);
       return compiled;
     };
-    const types = async (text: string) => (await compiledLibrary({ text, holds: [] }, compiling))?.prefix.types.length;
-    expect(await types("a")).toBeUndefined();
+    const types = async (text: string) => (await compiledLibrary({ text, holds: [] }, compiling)).prefix.types.length;
     const { read, write } = openCacheDirectory(directory, "libraries");
     useLibraryStore({ read, write });
     expect(await types("a")).toBeGreaterThan(0);

@@ -9,12 +9,12 @@ import { CONSOLE_IMAGE, INTL_IMAGE, type LibraryImageSource, WEB_IMAGE } from ".
 import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import { obtainableGlobals } from "../compiler/run-time-names.js";
-import { demandedLibraries } from "../compiler/realm-library-supply.js";
+import { demandedLibraries, type SourceSupply } from "../compiler/realm-library-supply.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { ProgramFiles } from "../node-library/module-files.js";
 import { suppliesOf, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
-import { compiledLibrary, ensureLibraryStore, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
+import { compiledLibrary, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
 import type { LibraryLink } from "../shared/contracts/library-link.js";
 
@@ -28,20 +28,26 @@ const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): bo
 /** Node's image is stored by name. Both choices outlive the checker that selected them. */
 type ImageChoice = LibraryImageSource | typeof NODE_LIBRARY;
 
-/** The smallest image that holds the libraries a program needs, if any, or prints its objects. */
+/** The libraries that the program needs beside its own files. */
+export const librariesOf = (ast: MultiTypedAST): readonly SourceSupply[] =>
+  demandedLibraries(suppliesOf({}, intlLibrary(ast, []), false), ast, !ts.isExternalModule(ast.entryFile), []).sources;
+
+/** The smallest image that holds the `libraries` a program needs, if any. */
+export function imageWith(ast: MultiTypedAST, libraries: readonly SourceSupply[]): LibraryImageSource | undefined {
+  if (libraries.length === 0) return CONSOLE_IMAGE;
+  if (hidesTimers(ownSources(ast), ast.checker)) return undefined;
+  return [WEB_IMAGE, INTL_IMAGE].find(({ holds }) => libraries.every(({ library }) => holds.includes(library.name)));
+}
+
+/** The image for a program that is compiled in one piece. */
 export function imageFor(ast: MultiTypedAST, libraryLink: LibraryLink | undefined): ImageChoice | undefined {
-  if (libraryLink === "whole-program") return undefined;
   // (#9862) Who asks for a link gets it without a store too.
-  if (libraryLink) ensureLibraryStore();
-  if (!hasLibraryStore()) return undefined;
-  const { sourceFiles, checker, entryFile } = ast;
-  const isScript = !ts.isExternalModule(entryFile);
+  if (libraryLink ? libraryLink === "whole-program" : !hasLibraryStore()) return undefined;
   // What wakes a program is exported by its entry, which makes a module of a script.
-  if (holdsNodeLibrary(ast)) return isScript ? undefined : NODE_LIBRARY;
-  const { sources } = demandedLibraries(suppliesOf({}, intlLibrary(ast, []), false), ast, isScript, []);
-  if (sources.length === 0) return mayPrintObjects(sourceFiles, checker) ? CONSOLE_IMAGE : undefined;
-  if (hidesTimers(ownSources(ast), checker)) return undefined;
-  return [WEB_IMAGE, INTL_IMAGE].find(({ holds }) => sources.every(({ library }) => holds.includes(library.name)));
+  if (holdsNodeLibrary(ast)) return ts.isExternalModule(ast.entryFile) ? NODE_LIBRARY : undefined;
+  const image = imageWith(ast, librariesOf(ast));
+  // The console's library alone pays only for a program that may print objects.
+  return image === CONSOLE_IMAGE && !mayPrintObjects(ast.sourceFiles, ast.checker) ? undefined : image;
 }
 
 /** What the compile of a program on images has beside that of any other. */
@@ -52,13 +58,16 @@ export type OnImage = Pick<Test262CompileOptions, "libraryImages" | "realmLibrar
   readonly waits?: boolean;
 };
 
-interface QuickCompile {
+export interface QuickCompile {
   readonly result: CompileResult;
+  /** Of the build itself, by the names that the checker gives the files. */
   readonly warnings: readonly CompileError[];
+  /** (#10129) What the compiles of the program's parts before the last warned of, at the places in the user's files. */
+  readonly partWarnings?: readonly CompileError[];
 }
 type CompileWith = (onImage: OnImage) => Promise<CompileResult>;
 
-const slowerBuild = (file: string, message: string): CompileError[] => [
+export const slowerBuild = (file: string, message: string): CompileError[] => [
   { message, line: 1, column: 1, severity: "warning", file },
 ];
 

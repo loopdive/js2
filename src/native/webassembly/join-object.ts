@@ -5,7 +5,8 @@
 
 import { BRANCH_HINT_SECTION } from "../../emit/branch-hint-section.js";
 import { WasmEncoder } from "../../emit/encoder.js";
-import { readCustomSections, withCustomSection, writeFunctionNames } from "../../emit/wasm-sections.js";
+import { writeFunctionNames } from "../../emit/name-section.js";
+import { readCustomSections, withCustomSection } from "../../emit/wasm-sections.js";
 import { emitLinked } from "../../link/emit.js";
 import type { IndexMap } from "../../link/instructions.js";
 import { IMPORT_SPACES } from "../../link/layout.js";
@@ -125,14 +126,12 @@ function withOtherSections(
   // A function that LLVM split or copied keeps the name of the one it comes from in front.
   const named = [...places].flatMap(([text, index]) => {
     const name = original.get(/^@fn_\w*\.\d+/.exec(text)?.[0] ?? "");
-    return name === undefined ? [] : [{ index, name }];
+    return name === undefined ? [] : [[index, name] as const];
   });
-  const section = new WasmEncoder();
-  writeFunctionNames(
-    section,
-    named.sort((one, other) => one.index - other.index),
-  );
-  return withCustomSection(binary, "name", section.finish());
+  const enc = new WasmEncoder();
+  enc.bytes(binary);
+  writeFunctionNames(new Map(named.sort(([one], [other]) => one - other)), enc);
+  return enc.finish();
 }
 
 const EMPTY: ParsedObject = {

@@ -9,6 +9,8 @@ import { emitBinary, type ModuleStart } from "../emit/binary.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { WasmModule } from "../ir/types.js";
 import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
+import type { IndexKind } from "../wasm/model/moved-indices.js";
+import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
@@ -17,11 +19,12 @@ import { packModule, unpackModule } from "../wasm/physical/packed-code.js";
 import { toGcModule } from "../wasm/physical/packed-gc-form.js";
 import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
+import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embedder/host-services.js";
 import { COMMAND_SLOTS, onCommandSlots, withCommandSlots } from "../runtime/platform/wasi/command-module.js";
 import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
-import { LibraryBodies } from "./library-bodies.js";
+import { LibraryBodies, type NeutralProgram } from "./library-bodies.js";
 import type { CompileEnvironment } from "../target-profile.js";
 import { widenNonDefaultableTypes } from "./output.js";
 
@@ -45,6 +48,17 @@ export interface CompiledLibrary {
   readonly onlyReached?: boolean;
   /** The names it defines on the global object, where the one who supplies it knows them. */
   readonly globals?: readonly string[];
+  /**
+   * Set where the program is one part of several on the library: the first starts that. Finished parts are joined
+   * afterwards (`linked-parts.ts`), and neutral ones with the last, which has them as `earlier` (`neutral-parts.ts`).
+   */
+  readonly part?: {
+    readonly isFirst: boolean;
+    readonly isLast: boolean;
+    readonly earlier?: readonly Uint8Array[];
+    /** The built-in globals that any of the parts may replace. */
+    readonly replacedGlobals: readonly string[];
+  };
 }
 
 const SECTION_NAME = "js2.library";
@@ -59,7 +73,7 @@ export const hostFor = (environment: CompileEnvironment, { hostServices }: { hos
 
 interface LibraryUses {
   readonly host: LibraryHost;
-  /** Its programs can be for linear memory too. They ask no host. */
+  /** Its programs can be for linear memory too. */
   readonly besideLinear: boolean;
 }
 
@@ -67,27 +81,20 @@ export function presentLibrary(
   { prefix, module }: Extract<IrLibraryDriverResult, { kind: "library" }>,
   { host, besideLinear }: LibraryUses,
 ): CompiledLibrary {
-  if (host !== "none" && besideLinear) throw new Error("a library for linear memory cannot ask its host");
   const output = releaseOwnedFunctions(module);
   widenNonDefaultableTypes(output);
   const program = shareLocals(packModule(neutralProgram(output), false, "neutral"));
-  // The next step changes the code.
+  // The next step changes the code, and the slots renumber its calls.
   const bodies = besideLinear ? LibraryBodies.of(unpackModule(program)) : undefined;
   const finished = gcProgram(unpackModule(toGcModule(program)));
   const links = linksOf(prefix, finished);
-  if (host === "none")
-    return {
-      prefix,
-      module: emitBinary(finished),
-      links,
-      host,
-      bodies,
-    };
+  if (host === "none") return { prefix, module: emitBinary(finished), links, host, bodies };
   const { module: slotted, slots } =
     host === "system"
       ? { module: withCommandSlots(finished), slots: undefined }
       : withHostSlots(finished, new Set(links.functions.flat()));
-  return { prefix: withEntriesOf(slotted, FIRST[host], prefix), module: emitBinary(slotted), links, host, slots };
+  const shifted = withEntriesOf(slotted, FIRST[host], prefix);
+  return { prefix: shifted, module: emitBinary(slotted), links, host, slots, bodies };
 }
 
 /** How many functions of a library's module are slots, before its own. */
@@ -130,39 +137,81 @@ export interface ProgramOnLibrary {
  * have the same one.
  */
 export function putOnLibrary(program: WasmModule, library: CompiledLibrary, host: LibraryHost): ProgramOnLibrary {
-  const { links, onlyReached, slots = 0, neededSlots = HOST_SLOTS } = library;
+  const { links, onlyReached, part } = library;
   if (host !== library.host)
     throw new Error(`the program asks ${ASKED[host]}, and the compiled library ${ASKED[library.host]}`);
   const reached = onlyReached ? reachedFunctions(program, links) : undefined;
   if (host === "none") return { module: program, library, reached };
-  const module = host === "system" ? onCommandSlots(program) : onHostSlots(program, Math.min(slots, neededSlots));
+  const module =
+    host === "system" ? onCommandSlots(program) : onHostSlots(program, askedSlots(library), part?.isFirst !== false);
   return { module, library, reached };
 }
 
 const ASKED = { none: "no host", embedder: "its embedder for the time", system: "the system" } as const;
 
+/** How many hosts a program on the library imports. */
+export const askedSlots = ({ slots = 0, neededSlots = HOST_SLOTS }: CompiledLibrary): number =>
+  Math.min(slots, neededSlots);
+
+/** How many entries of each kind a program begins with that are its library's. */
+export type LibraryEnd = Readonly<Record<IndexKind, number>>;
+
+/** Where the entries of a program begin that is on a library with this prefix, before it has functions of its host. */
+export const libraryEnd = (prefix: PhysicalModulePrefix): LibraryEnd => ({
+  type: prefix.types.length,
+  function: countOf(prefix, "function"),
+  tag: countOf(prefix, "tag"),
+  global: countOf(prefix, "global"),
+});
+
+/** The key of `__library_init` (`program-startup-adapter.ts`), which starts the library. */
+const LIBRARY_START = "physical:library-startup";
+/** The name of the function that stores what the library asks of the program. */
+const STORES_VALUES = "__library_values";
+
+/**
+ * `program` without the two calls that begin its start: they store what the library asks of the program, and start the
+ * library. The first part has done both, for the whole program (`startPart`).
+ */
+export function withoutLibraryStart(program: NeutralProgram, { prefix }: CompiledLibrary): NeutralProgram {
+  const start = prefix.resources
+    .filter(({ kind }) => kind === "function")
+    .findIndex(({ key }) => key === LIBRARY_START);
+  const values = program.functions.findIndex(({ name }) => name === STORES_VALUES);
+  const calls = (instr: NeutralInstr, target: number): boolean =>
+    instr.op === "call" && physicalFunctionIndex(program, instr.funcIdx) === target;
+  const end = libraryEnd(prefix).function;
+  return {
+    ...program,
+    functions: program.functions.map((fn, position) =>
+      position >= end && fn.body.some((instr) => calls(instr, start))
+        ? { ...fn, body: fn.body.filter((instr) => !calls(instr, start) && !calls(instr, values)) }
+        : fn,
+    ),
+  };
+}
+
 /** Where the entries of a program begin that is on `library`, its functions counted with its imports. */
 export function startBehindLibrary(library: CompiledLibrary): ModuleStart {
   const { prefix } = library;
+  const end = libraryEnd(prefix);
   return {
-    types: prefix.types.length,
-    functions: FIRST[library.host] + countOf(prefix, "function"),
-    tags: countOf(prefix, "tag"),
-    globals: countOf(prefix, "global"),
+    types: end.type,
+    functions: FIRST[library.host] + end.function,
+    tags: end.tag,
+    globals: end.global,
     declaredFuncRefs: prefix.declaredFuncRefs.length,
   };
 }
 
 /** The same for the linear backend, which counts the types of a group one by one. */
-export const libraryPart = ({ prefix, bodies }: CompiledLibrary): LibraryPart => ({
-  types: indexPhysicalTypes(prefix.types).entries.length,
-  functions: countOf(prefix, "function"),
-  globals: countOf(prefix, "global"),
-  kept: bodies?.kept,
-});
+export function libraryPart({ prefix, bodies }: CompiledLibrary): LibraryPart {
+  const { function: functions, global: globals } = libraryEnd(prefix);
+  return { types: indexPhysicalTypes(prefix.types).entries.length, functions, globals, kept: bodies?.kept };
+}
 
-/** The module of a program on `library`: the library's entries, and after them the program's. */
-export function emitOnLibrary({ module: program, library, reached }: ProgramOnLibrary): Uint8Array {
+/** What of a program comes after the entries of its library, and how it uses those (`appendModule`). */
+export function emitBehindLibrary({ module: program, library, reached }: ProgramOnLibrary) {
   const first = FIRST[library.host];
   const imported = program.imports.length;
   const start = startBehindLibrary(library);
@@ -175,7 +224,13 @@ export function emitOnLibrary({ module: program, library, reached }: ProgramOnLi
       )
     : program.functions;
   const rest = emitBinary({ ...program, functions }, { ...start, functions: end - imported });
-  return appendModule(library.module, rest, { kept, imported });
+  return { rest, use: { kept, imported } };
+}
+
+/** The module of a program on its library: the library's entries, and after them the program's. */
+export function emitOnLibrary(placed: ProgramOnLibrary): Uint8Array {
+  const { rest, use } = emitBehindLibrary(placed);
+  return appendModule(placed.library.module, rest, use);
 }
 
 /** The custom section: a line with the format and the digest of all the rest, one with the prefix, then the bodies. */

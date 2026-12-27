@@ -627,7 +627,9 @@ export class BuiltIns {
   /** The constructors of the file that `path` makes its result with. */
   #maker(path: string, self: Known, at: ts.Node): Known {
     const maker = path.includes(".prototype.") ? this.machine.read(only(...objectsOf(self)), "constructor", at) : self;
-    const species = this.machine.stored(only(...ownObjects(maker)), SYMBOL, at);
+    // (#9609) What the file stores in a constructor of the language is not listed next to the open part.
+    const added = objectsOf(maker).map((each) => each.added(SYMBOL));
+    const species = join(this.machine.stored(only(...ownObjects(maker)), SYMBOL, at), ...added);
     const own = only(...ownObjects(maker), ...ownObjects(species));
     this.machine.outside.touch(own);
     return own;

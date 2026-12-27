@@ -4,7 +4,7 @@
 
 import { WasmEncoder } from "../emit/encoder.js";
 import { SECTION } from "../emit/opcodes.js";
-import { MODULE_HEADER_LENGTH, readSections } from "../emit/wasm-sections.js";
+import { MODULE_HEADER, readSections } from "../emit/wasm-sections.js";
 import { ByteReader } from "./byte-reader.js";
 
 const PAGE = 65536;
@@ -23,7 +23,7 @@ export function withStoredMemory(
   exported: (name: string) => boolean,
 ): Uint8Array {
   const enc = new WasmEncoder();
-  enc.bytes(module.subarray(0, MODULE_HEADER_LENGTH));
+  enc.bytes(MODULE_HEADER);
   for (const { id, content } of readSections(module, "the module")) {
     if (id === SECTION.data || id === SECTION.dataCount) continue;
     enc.section(id, (section) => {

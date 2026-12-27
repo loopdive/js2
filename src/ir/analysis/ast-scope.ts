@@ -587,7 +587,7 @@ export function argumentsObjectOwner(reference: ts.Identifier): ts.SignatureDecl
  * The nearest scope around `identifier` that binds its name, or `undefined` for none. Every non-arrow function binds
  * `arguments` itself (§10.2.11): the walk for that name ends there.
  */
-function bindingScope(identifier: ts.Identifier): ts.Node | undefined {
+export function bindingScope(identifier: ts.Identifier): ts.Node | undefined {
   for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent)
     if (bindsArgumentsObject(scope, child, identifier.text) || scopeNames(scope).has(identifier.text)) return scope;
   return undefined;
