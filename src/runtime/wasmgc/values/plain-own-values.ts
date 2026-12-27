@@ -18,21 +18,20 @@ import {
   localSlotTable,
   localTee as tee,
   nullableRef,
-  objectIs,
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { orNull } from "./one-step-access-bodies.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
-import { entryValue } from "./own-data-in-order.js";
 import {
   admitPlainObject,
   eachEntry,
   entryField,
-  entryFlag,
+  entryValue,
   objectField,
   type PlainObjectOperands,
-  refuseArrayIndex,
+  refuseUnlessData,
+  refuseUnlessName,
   SCAN_DEPTH,
+  scanSlots,
 } from "./plain-own-entries.js";
 
 export function buildPlainOwnValues(
@@ -40,28 +39,23 @@ export function buildPlainOwnValues(
   listed: "values" | "entries",
 ): Definition {
   const { locals, at } = localSlotTable(1, {
-    owner: { name: "owner", type: nullableRef(d.objectTypeIdx) },
-    map: { name: "map", type: nullableRef(d.mapTypeIdx) },
-    entry: { name: "entry", type: nullableRef(d.entryTypeIdx) },
-    cursor: i32Local("cursor"),
-    capacity: i32Local("capacity"),
+    ...scanSlots(d),
     count: i32Local("count"),
-    pairLength: i32Local("pairLength"),
     pair: { name: "pair", type: nullableRef(d.dense.elementsTypeIdx) },
     elements: { name: "elements", type: nullableRef(d.dense.elementsTypeIdx) },
     array: { name: "array", type: { kind: "externref" } },
   });
-  const { owner, count, elements, array, pair, pairLength } = at;
-  /** A new array of the first `length` places of the sequence `from`, into `array`. */
-  const makeArray = (length: number, from: number): NeutralInstr[] => [
+  const { owner, count, elements, array, pair } = at;
+  /** A new array of the first `length` places of the sequence `from`. */
+  const makeArray = (length: NeutralInstr, from: number): NeutralInstr[] => [
     f64Const(0),
     { op: "call", funcIdx: d.createArray },
     set(array),
-    ...adoptElements(d.dense, { array, count: length, elements: from }),
+    ...adoptElements(d.dense, { array, elements: from }, [length]),
     get(array),
   ];
   const makePair: NeutralInstr[] = [
-    get(pairLength),
+    n(2),
     { op: "sequence.new_default", type: d.dense.elementsTypeIdx },
     set(pair),
     ...[PROP_ENTRY_FIELD.key, PROP_ENTRY_FIELD.value].flatMap((field, place): NeutralInstr[] => [
@@ -70,7 +64,7 @@ export function buildPlainOwnValues(
       ...entryValue(d, at, field),
       { op: "sequence.set", type: d.dense.elementsTypeIdx },
     ]),
-    ...makeArray(pairLength, pair),
+    ...makeArray(n(2), pair),
   ];
   return {
     locals,
@@ -82,26 +76,18 @@ export function buildPlainOwnValues(
       ...objectField(d, owner, OBJECT_FIELD.nextSeq),
       { op: "i32.ne" },
       { op: "br_if", depth: 0 },
-      n(2),
-      set(pairLength),
       get(count),
       { op: "sequence.new_default", type: d.dense.elementsTypeIdx },
       set(elements),
       ...eachEntry(d, at, owner, [
-        ...entryFlag(d, at, flags.enumerable | flags.accessor | flags.moduleBinding),
-        n(flags.enumerable),
-        { op: "i32.ne" },
-        ...entryField(d, at, PROP_ENTRY_FIELD.key),
-        objectIs(d.propertySymbolType),
-        { op: "i32.or" },
-        { op: "br_if", depth: SCAN_DEPTH },
-        ...refuseArrayIndex(d, at, SCAN_DEPTH),
+        ...refuseUnlessData(d, at, SCAN_DEPTH),
+        ...refuseUnlessName(d, at, SCAN_DEPTH),
         get(elements),
         ...entryField(d, at, PROP_ENTRY_FIELD.seq),
         ...(listed === "values" ? entryValue(d, at, PROP_ENTRY_FIELD.value) : makePair),
         { op: "sequence.set", type: d.dense.elementsTypeIdx },
       ]),
-      ...makeArray(count, elements),
+      ...makeArray(get(count), elements),
     ]),
   };
 }

@@ -40,32 +40,34 @@ type Store = (key: IrValueId, value: IrValueId) => IrInstr[];
 export function dynamicCopyDataProperties(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [target, source, ...excluded] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
   const filter = keyFilter(b, instr, excluded);
-  const steps = copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys", filter }, (key, value) =>
-    createDataProperty(b, target, key, value),
+  const steps = copyOwnEnumerable(
+    b,
+    instr,
+    source,
+    { keys: "js.object.own-keys", unlessExcluded: filter.unlessExcluded },
+    (key, value) => createDataProperty(b, target, key, value),
   );
   const names = b.fresh();
   return [
     ...filter.instrs,
-    ...unlessDoneByRealm(b, "js.object.try-copy-own", [source, target, names], steps, () =>
-      excluded.length === 0 ? [nullConst(names)] : vectorOf(b, filter.names, names),
-    ),
+    ...(excluded.length === 0 ? [nullConst(names)] : vectorOf(b, filter.names, names)),
+    ...unlessDoneByRealm(b, "js.object.try-copy-own", [source, target, names], steps),
   ];
 }
 
 /**
  * `steps`, unless the realm did the same at once: it answers false before it does anything these steps would not do
- * again. `prepare` makes what `attempt` alone needs.
+ * again in the same order.
  */
 function unlessDoneByRealm(
   b: ObjectStaticBuilders,
   attempt: "js.object.try-copy-own" | "js.object.try-assign-own",
   args: IrValueId[],
   steps: IrInstr[],
-  prepare: () => IrInstr[] = () => [],
 ): IrInstr[] {
   if (forcesMiss()) return steps;
   const done = b.fresh();
-  return [...prepare(), realmCall(attempt, args, done), statementIf(done, [], steps)];
+  return [realmCall(attempt, args, done), statementIf(done, [], steps)];
 }
 
 /**
@@ -197,36 +199,36 @@ function forEachCodeUnit(b: ObjectStaticBuilders, instr: IrInstr, value: IrValue
   ];
 }
 
-/** What a walk reads: the list of keys, a filter of those it leaves out, and the kinds its source may be. */
+/** What a walk reads: the list of keys, what runs a step unless its key is left out, and the kinds its source has. */
 interface Walk {
   readonly keys: OwnKeyListContract;
-  readonly filter?: Pick<ReturnType<typeof keyFilter>, "unlessExcluded">;
+  readonly unlessExcluded?: (key: IrValueId, step: IrInstr[]) => IrInstr[];
   readonly held?: readonly CarrierKind[];
 }
 
 /**
- * The walk: `source`'s own `keys` once, in order, and `store` for each enumerable one that `filter` lets through. A
+ * The walk: `source`'s own `keys` once, in order, and `store` for each enumerable one that is not left out. A
  * string needs no String object: its enumerable own properties are its code units.
  */
 function copyOwnEnumerable(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   source: IrValueId,
-  { keys: contract, filter = keyFilter(b, instr, []), held = b.kinds.kindsOf(source) }: Walk,
+  { keys: contract, unlessExcluded = (_, step) => step, held = b.kinds.kindsOf(source) }: Walk,
   store: Store,
 ): IrInstr[] {
   const [isString, from] = [b.fresh(), b.fresh()];
   const others = held.filter((kind) => kind !== "string");
   const visit = (key: IrValueId): IrInstr[] => {
     b.kinds.learn(key, propertyKeyKinds(b.admitted));
-    return filter.unlessExcluded(key, storeIfEnumerable(b, instr, from, key, store));
+    return unlessExcluded(key, storeIfEnumerable(b, instr, from, key, store));
   };
   const ofObject = (): IrInstr[] => [
     ...copySource(b, instr, source, others, from),
     ...forEachKey(b, instr, "copied key", copySourceKeys(b, instr, from, contract), visit),
   ];
   const ofString = (): IrInstr[] =>
-    forEachCodeUnit(b, instr, source, (key, unit) => filter.unlessExcluded(key, store(key, unit)));
+    forEachCodeUnit(b, instr, source, (key, unit) => unlessExcluded(key, store(key, unit)));
   if (others.length === held.length) return ofObject();
   if (others.length === 0) return ofString();
   return [...b.kindTest(instr, "string", source, isString), statementIf(isString, ofString(), ofObject())];
@@ -251,8 +253,9 @@ function keyFilter(b: ObjectStaticBuilders, instr: IrInstr, excluded: readonly I
     names,
     instrs: excluded.flatMap((value, position) => toPropertyKey(b, instr, value, names[position]!)),
     unlessExcluded: (key: IrValueId, step: IrInstr[]): IrInstr[] => {
+      if (names.length === 0) return step;
       const skipped = b.fresh();
-      return names.length === 0 ? step : [...isExcluded(key)(skipped), statementIf(skipped, [], step)];
+      return [...isExcluded(key)(skipped), statementIf(skipped, [], step)];
     },
   };
 }

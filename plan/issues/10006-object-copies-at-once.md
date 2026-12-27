@@ -35,7 +35,8 @@ of them with `{}` as the target, and 1,212 `Object.entries(`.
 - `js.object.try-assign-own` (`plain-own-assign.ts`), new: `Object.assign` stores by [[Set]], which can meet a setter or a
   read-only property. It goes on only while the target holds a writable data property or no object of the chain holds the key,
   and all of them are plain. Otherwise it answers false. Nothing ran until then, so the specified steps can begin at the first
-  property and store the same values again.
+  property and store the same values again. That needs the specified order, so a source with an index key or a Symbol takes the
+  specified steps from the start.
 - `js.object.try-own-entries`: `buildPlainOwnValues` makes the list of values or of pairs.
 - `dynamic-copy-properties.ts`: the filter for the keys of a rest element is made by its only user, not by the walk all
   copies share. One helper, `unlessDoneByRealm`, asks the realm first for both.
@@ -53,11 +54,22 @@ faster (0.56 against 0.57 µs).
 
 | | V8 | standalone before | after | linear before | after |
 | --- | --- | --- | --- | --- | --- |
-| `{ ...s, ...e }` | 0.07 | 1.96 | 0.63 | 1.39 | 0.58 |
-| `{ z: k, ...s }` | 0.08 | 2.60 | 0.58 | 1.43 | 0.51 |
-| `const { a, ...rest } = s` | 0.09 | 1.42 | 0.43 | 1.08 | 0.40 |
-| `Object.assign({}, s, { b: k })` | 0.13 | 2.38 | 0.76 | 1.92 | 0.70 |
-| `for (const [k, v] of Object.entries(e))` | 0.63 | 3.17 | 1.73 | 2.41 | 1.40 |
+| `{ ...s, ...e }` | 0.06 | 1.58 | 0.55 | 1.20 | 0.52 |
+| `{ z: k, ...s }` | 0.07 | 1.38 | 0.51 | 1.21 | 0.45 |
+| `const { a, ...rest } = s` | 0.07 | 1.24 | 0.41 | 0.93 | 0.39 |
+| `Object.assign({}, s, { b: k })` | 0.12 | 1.75 | 0.87 | 1.64 | 0.77 |
+| `for (const [k, v] of Object.entries(e))` | 0.56 | 1.94 | 1.66 | 2.13 | 1.32 |
 
-`tests/issue-10006-object-copies.test.ts`: 46 programs on both backends answer as Node does, and a program of compact records
+`tests/issue-10006-object-copies.test.ts`: 49 programs on both backends answer as Node does, and a program of compact records
 and one of wide records.
+
+## Review
+
+A review with fresh context compared 57 written and 1,500 random programs with Node on both backends. It found one wrong
+answer: `Object.assign` stored in the order of creation, so where a later index key met a setter or a read-only property, names
+created before it were on the target already. Only names are stored at once now. It also found that `Object.assign(instance, {})`
+made an ordinary object of a compact record, 2 times slower afterwards; an empty source leaves the target alone now. After both
+repairs the random programs answer as before this change (13 of 1,500 differ from Node, the same ones). Duplicates it named are
+folded: the test for a data property, the test for a name, the list of scan locals and the definition on the target.
+
+`Object.entries` of an object with a late index key makes its pairs in vain, about 10 % slower than before.

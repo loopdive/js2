@@ -7,12 +7,10 @@
  * defined in turn. Anything else answers 0 before any change, and the specified steps run
  * (`dynamic-copy-properties.ts`).
  */
-import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { argumentVectorEach, argumentVectorElement } from "./argument-vector-bodies.js";
 import type { Definition } from "./dense-array-bodies.js";
 import {
-  f64Const,
   i32Const as n,
   ifEmpty,
   localGet as get,
@@ -26,10 +24,17 @@ import {
 import { freshOrdinaryDataEntry } from "./fresh-ordinary-record-body.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
-import { eachInOrder, entryValue, gatherInOrder, gatherOwnData, ownDataSlots } from "./own-data-in-order.js";
+import {
+  defineOnTarget,
+  eachInOrder,
+  gatherInOrder,
+  gatherOwnData,
+  ownDataSlots,
+  TARGET,
+} from "./own-data-in-order.js";
 import { admitPlainObject, entryField, objectField, type PlainObjectOperands } from "./plain-own-entries.js";
 
-const [TARGET, EXCLUDED] = [1, 2];
+const EXCLUDED = 2;
 
 export function buildPlainOwnCopy(d: PlainObjectOperands): Definition {
   const { locals, at } = localSlotTable(3, ownDataSlots(d));
@@ -68,13 +73,7 @@ export function buildPlainOwnCopy(d: PlainObjectOperands): Definition {
   const oneByOne: NeutralInstr[] = [
     ...gatherInOrder(d, at, 1),
     ...leaveOutExcluded,
-    ...eachInOrder(d, at, [
-      get(TARGET),
-      ...entryValue(d, at, PROP_ENTRY_FIELD.key),
-      ...entryValue(d, at, PROP_ENTRY_FIELD.value),
-      f64Const(FULL_DATA_DESCRIPTOR),
-      { op: "call", funcIdx: d.defineData },
-    ]),
+    ...eachInOrder(d, at, defineOnTarget(d, at)),
     ...done,
   ];
   return {
