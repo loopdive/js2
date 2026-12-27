@@ -18,9 +18,9 @@
       ],
       "about": "A JSON API that keeps a list of tasks. Each line is a request that a client sends to it.",
       "args": [],
-      "requestFile": "requests",
+      "requestFile": "requests.txt",
       "files": {
-        "requests": "GET /tasks\nPOST /tasks {\"title\":\"Buy stamps\"}\nPUT /tasks/2\nPOST /tasks oops\nGET /tasks\n"
+        "requests.txt": "GET /tasks\nPOST /tasks {\"title\":\"Buy stamps\"}\nPUT /tasks/2\nPOST /tasks oops\nGET /tasks\n"
       },
       "gzipBytes": {
         "node": 810,

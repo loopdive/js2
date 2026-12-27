@@ -1,0 +1,18 @@
+{
+  "name": "js2-modules",
+  "main": "worker.ts",
+  // From 2026-10-01 on, a Durable Object stays in memory while it waits for its container.
+  "compatibility_date": "2026-12-17",
+  "assets": { "directory": "site", "binding": "ASSETS", "run_worker_first": ["/m/*", "/wasm/*"] },
+  "r2_buckets": [{ "binding": "STORE", "bucket_name": "js2-modules" }],
+  "containers": [
+    {
+      "class_name": "Compiler",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile", "build_context": "." } }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "COMPILER", "class_name": "Compiler" }] },
+  "exports": { "Compiler": { "type": "durable-object", "storage": "sqlite" } },
+  "vars": { "ALLOWED_SOURCES": "" }
+}
