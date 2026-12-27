@@ -29,6 +29,7 @@ import { replaceCompactRecordPairs } from "./compact-record-pair-writes.js";
 import { specializeCompactRecordAppends } from "./compact-record-appends.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
 import { recordAccess } from "./compact-record-access.js";
+import { listRecordValues } from "./compact-record-values.js";
 import { inlineCompactRecordSites } from "./compact-record-inline.js";
 import { installParentAbsence } from "./compact-record-parents.js";
 import {
@@ -151,6 +152,12 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
       sig = table[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return old;
     functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind, initialShape, cache);
+  }
+  if (source.ownElements !== undefined) {
+    const fn = functions[source.ownElements]!,
+      sig = table[fn.typeIdx]?.definition;
+    if (sig?.kind !== "func") return old;
+    functions[source.ownElements] = listRecordValues(fn, sig, d);
   }
   for (const i of slots.recordsOnly ? [source.copy, source.copyFour] : []) {
     if (i === undefined) continue;
