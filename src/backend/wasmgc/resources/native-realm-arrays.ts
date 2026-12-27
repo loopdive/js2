@@ -354,6 +354,12 @@ export function nativePartialReceiverRefusals(
   });
 }
 
+/** The arrays of the realm, which `list` is one of. */
+const arraysFor = (list: string, arrays: NativeRealmArrays | undefined): NativeRealmArrays => {
+  if (!arrays) throw new Error(`native realm arrays: ${list} requires the realm's arrays`);
+  return arrays;
+};
+
 /**
  * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys
  * only for receivers with a complete own key table.
@@ -364,7 +370,7 @@ export function nativeRealmOwnKeyListDefinition(
   arrays: NativeRealmArrays | undefined,
   contract: OwnKeyListContract,
 ): ReturnType<typeof buildOwnKeyListDefinition> {
-  if (!arrays) throw new Error("native realm arrays: an own-key list requires the realm's arrays");
+  const { create, dense } = arraysFor("an own-key list", arrays);
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return buildOwnKeyListDefinition({
     ...d,
@@ -372,8 +378,8 @@ export function nativeRealmOwnKeyListDefinition(
     ownKeys: kernel.functions.ownKeys.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
     keys: OWN_KEY_LISTS[contract].keys,
-    createArray: arrays.create.handle,
-    arrays: denseArrayOperations(arrays.dense),
+    createArray: create.handle,
+    arrays: denseArrayOperations(dense),
     anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
   });
 }
@@ -464,31 +470,26 @@ const builtInListRow = (
 ): Row => ({
   signature: { params, results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => {
-    if (!arrays) throw new Error("native realm arrays: a list over the built-ins requires the realm's arrays");
+    const { create, dense } = arraysFor("a list over the built-ins", arrays);
     return build({
       ...nativeBuiltinFunctionOperands(tx, kernel),
-      createArray: arrays.create.handle,
-      freshArray: denseArrayOperations(arrays.dense),
+      createArray: create.handle,
+      freshArray: denseArrayOperations(dense),
     });
   },
 });
 
-const requireArrays = (arrays: NativeRealmArrays | undefined): NativeRealmArrays => {
-  if (!arrays) throw new Error("native realm arrays: a list of values requires the realm's arrays");
-  return arrays;
-};
-
 /** (#9968) The elements of a list of values. The compact records answer theirs in it (`compact-record-values.ts`). */
-const OWN_VALUE_ELEMENTS: NativeSourceObjectOwnHelper = {
+export const OWN_VALUE_ELEMENTS: NativeSourceObjectOwnHelper = {
   name: "own-value-elements",
   signature: ({ arrays }) => ({
     params: [{ kind: "anyref" }],
-    results: [nullable(requireArrays(arrays).dense.types.elementsTypeIdx)],
+    results: [nullable(arraysFor("a list of values", arrays).dense.types.elementsTypeIdx)],
   }),
   body: ({ kernel, arrays }, tx) =>
     buildPlainOwnElements({
       ...nativeBuiltinFunctionOperands(tx, kernel),
-      elementsTypeIdx: requireArrays(arrays).dense.types.elementsTypeIdx,
+      elementsTypeIdx: arraysFor("a list of values", arrays).dense.types.elementsTypeIdx,
     }),
 };
 
@@ -512,8 +513,10 @@ export const KEY_LIST_ROWS: Record<
   "js.object.try-own-values": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     own: [OWN_VALUE_ELEMENTS],
-    body: ({ arrays }, _tx, _records, [ownElements]) =>
-      buildPlainOwnValues(requireArrays(arrays).dense.types, requireArrays(arrays).create.handle, ownElements!),
+    body: ({ arrays }, _tx, _records, [ownElements]) => {
+      const { create, dense } = arraysFor("a list of values", arrays);
+      return buildPlainOwnValues(dense.types, create.handle, ownElements!);
+    },
   },
   "js.object.built-ins": builtInListRow([], buildBuiltInsDefinition),
   "js.object.built-in-keys": builtInListRow([EXTERNREF], buildBuiltInKeysDefinition),

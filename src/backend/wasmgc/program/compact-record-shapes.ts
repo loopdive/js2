@@ -16,6 +16,7 @@ import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { arrayIndexOfKey } from "../../../shared/contracts/array-index.js";
 import { literalName } from "./literal-property-key.js";
 import { recordSlots, shapeKey, type RecordLayout } from "./compact-record-storage.js";
 
@@ -28,15 +29,15 @@ export const LOOKUP_ONLY_ORDINAL = -1;
 
 // A shared row may outlive every instance using it. Admit only references already
 // rooted by immutable globals. The hash selects candidates, never proves membership.
-// A text that starts with a digit can be an array index, which comes before all names
-// in a list of keys. Without them the slots of a shape have the order of such a list.
+// Array indices come before all names in a list of keys, so without them the slots of
+// a shape have the order of the list. No known program brings one here.
 function literalPool(d: RecordLayout, globals: GlobalDef<NeutralInstr>[], hashOffset: number) {
   const keys = globals.flatMap((key, index) => {
     const { type, init } = key;
     const hash = init.at(-hashOffset);
     const text = literalName(key, d);
     return text !== undefined &&
-      !/^\d/.test(text) &&
+      arrayIndexOfKey(text) === undefined &&
       (type.kind === "ref" || type.kind === "ref_null") &&
       hash?.op === "i32.const"
       ? [{ index, hash: hash.value }]

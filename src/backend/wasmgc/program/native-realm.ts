@@ -96,6 +96,7 @@ import {
   realmEntryOf,
 } from "./native-realm-families.js";
 import {
+  OWN_VALUE_ELEMENTS,
   arrayReadSlots,
   fillNativeIndexKeys,
   fillNativeRealmArrays,
@@ -1241,7 +1242,7 @@ export function requireCompletedNativeRuntimeSlots(
       : undefined;
   const initFunctions = intrinsicIndices(functionInitializers);
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
-  const ownElements = k && nativeSourceObjectHelper(tx, k.sourceObjects, "js.object.try-own-values");
+  const ownElements = k && nativeSourceObjectHelper(tx, k.sourceObjects, OWN_VALUE_ELEMENTS);
   const records =
     create !== undefined && set !== undefined && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
       ? {

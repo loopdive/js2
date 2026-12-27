@@ -1343,13 +1343,13 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
-/** The only helper of the adapter that serves `feature`, where the program calls it. */
+/** The function of an own helper, where a served adapter lists it. */
 export function nativeSourceObjectHelper(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
-  feature: NativeSourceObjectFeature,
+  helper: OwnHelper,
 ): FunctionReservation | undefined {
-  return requireOwner(tx, pack).own.get(feature)?.[0];
+  return requireOwner(tx, pack).helpers.get(helper);
 }
 
 /**

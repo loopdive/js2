@@ -5,11 +5,11 @@
 // which keys name an element: the §10.4.2 index domain (for a number and for a
 // string key), the bounds on growing and indexing a backing vec array, and the
 // value of a key known before runtime.
+import { isArrayIndexNumber } from "./contracts/array-index.js";
 import { ts } from "../ts-api.js";
 import { skipTransparentExpressions } from "./transparent-expressions.js";
 
-/** 2^32 − 1 — the exclusive upper bound on array indices, itself not one (§10.4.2). */
-export const MAX_ARRAY_INDEX_EXCLUSIVE = 4294967295;
+export { arrayIndexOfKey, isArrayIndexNumber, MAX_ARRAY_INDEX_EXCLUSIVE } from "./contracts/array-index.js";
 
 /**
  * Largest index whose element legacy's store path grows a backing vec array to
@@ -26,26 +26,6 @@ export const SPARSE_INDEX_CEILING = 16777216;
  * above it apart.
  */
 export const MAX_I32_INDEX = 0x7fffffff;
-
-/**
- * `true` when `n`'s property key (`ToString(n)`) is an array index.
- *
- * `-0` counts: `ToString(-0)` is `"0"`, and `0` is an index. `Number.isInteger`
- * accepts `-0` and `-0 >= 0` holds, so the plain arithmetic is already right.
- */
-export function isArrayIndexNumber(n: number): boolean {
-  return Number.isInteger(n) && n >= 0 && n < MAX_ARRAY_INDEX_EXCLUSIVE;
-}
-
-/**
- * The array index a STRING property key names, else `undefined`: §10.4.2's
- * `ToString(ToUint32(k)) === k` and not 2^32 − 1. `"00"`, `"-0"`, `"1.0"`,
- * `" 1"`, `""` and `"4294967295"` name none.
- */
-export function arrayIndexOfKey(key: string): number | undefined {
-  const n = Number(key);
-  return isArrayIndexNumber(n) && String(n) === key ? n : undefined;
-}
 
 /** The value of an element key known before runtime: a record, because the value may be `undefined`. */
 export interface ElementKeyValue {

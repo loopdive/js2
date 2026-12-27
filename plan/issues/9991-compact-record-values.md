@@ -31,8 +31,9 @@ an ordinary object from then on, and all later reads of it search the table.
 - `src/backend/wasmgc/program/compact-record-values.ts` puts the answer for a live record in front of this helper, like
   the reads and writes of records do for theirs: the fields in the order of their slots, no table. It reuses
   `guardLiveRecord` and `loadValue`.
-- Index keys come before all names in the list. The shapes admit only literals of the program, and now none that starts
-  with a digit, so the order of the slots is the order of the list.
+- Index keys come before all names in the list. The shapes admit only literals of the program, and now none that is an
+  array index, so the order of the slots is the order of the list.
+- The exact test for an index key moves to `src/shared/contracts/array-index.ts`, where the backend can use it.
 - Wide records (#9448) keep building their table. Their keys can be any text, and Acorn has none of them once #9912 is
   in.
 
@@ -52,4 +53,4 @@ with #9912:
 The module grows by 298 bytes of 2.19 MB.
 
 Tests: `tests/issue-9991-compact-record-values.test.ts`. A field read from the wrong slot, put in on purpose, failed
-four of them. No program reached a shape with an index key, also without the new condition.
+24 of the 34. No program reached a shape with an index key, also without the new condition.

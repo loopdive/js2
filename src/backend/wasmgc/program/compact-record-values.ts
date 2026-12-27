@@ -19,12 +19,12 @@ import { guardLiveRecord } from "./record-table-reads.js";
 /** `fn` answers a sequence of the values of an object, or null (`plain-own-values.ts`). */
 export function listRecordValues(
   fn: WasmFunction<NeutralInstr>,
-  { results: [sequence] }: FuncTypeDef,
+  { params, results: [sequence] }: FuncTypeDef,
   d: RecordLayout,
 ): WasmFunction<NeutralInstr> {
-  if (sequence?.kind !== "ref_null") return fn;
+  if (sequence?.kind !== "ref_null") throw new Error("compact records: a list of values has no sequence");
   const elements = sequence.typeIdx;
-  const owner = 1 + fn.locals.length;
+  const owner = params.length + fn.locals.length;
   const list = owner + 1;
   const count: NeutralInstr[] = [get(owner), recordGet(d.object, O.count)];
   const values: NeutralInstr = {
