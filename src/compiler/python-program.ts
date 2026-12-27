@@ -7,6 +7,7 @@ import { buildCapabilityRequirements } from "../capability-registry.js";
 import { emitBinary } from "../emit/binary.js";
 import { emitWat } from "../emit/wat.js";
 import { STACK_POINTER, STACK_SIZE } from "../frontend/addressed-module.js";
+import type { ObjectLibrary } from "../frontend/python/objects/library.js";
 import {
   type FindModule,
   type ResidualProgram,
@@ -27,6 +28,7 @@ import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "../shared/contracts/webgpu-kernels-abi.js";
 import { requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { buildImportManifest } from "./import-manifest.js";
+import { joinLibrary } from "./joined-library.js";
 import { failResult } from "./output.js";
 export { outcomeOf, type PythonOutcome, type PythonRun, runPython } from "../runtime/python-run.js";
 import { compileSourceProgram, type SourceBackend } from "./source-program.js";
@@ -34,12 +36,22 @@ import { compileSourceProgram, type SourceBackend } from "./source-program.js";
 export interface PythonCompileOptions {
   readonly backend: SourceBackend;
   readonly fileName?: string;
+  /** CPython's objects, for values whose types the program does not say (`third_party/cpython/objects.wasm`). */
+  readonly objects?: ObjectLibrary;
 }
 
 /** Throws a `PythonCompileError` for a program the frontend refuses; any other error is a fault of the compiler. */
-export function compilePython(source: string, { backend, fileName = "main.py" }: PythonCompileOptions): Uint8Array {
-  const input = pythonProgram(source, fileName);
-  return emitBinary(compileSourceProgram(input, fileName, backend));
+export function compilePython(
+  source: string,
+  { backend, fileName = "main.py", objects: library }: PythonCompileOptions,
+): Uint8Array {
+  if (library && backend !== "wasmgc") throw new Error("CPython's objects are only supported with the backend wasmgc");
+  const { input, objects } = pythonProgram(source, fileName, library);
+  if (!objects) return emitBinary(compileSourceProgram(input, fileName, backend));
+  const program = compileSourceProgram(input, fileName, backend, 0);
+  return emitBinary(
+    joinLibrary(program, objects.library.library, objects.stubs, objects.library.selection(objects.names)),
+  );
 }
 
 interface ModuleOptions extends KernelOptions {

@@ -582,6 +582,34 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## CPython 3.14
+
+Used by: `third_party/cpython/objects.wasm`, compiled by `scripts/cpython-objects/build.sh` from the C source of CPython 3.14.6. A Python program
+with values whose types are not known contains the parts that it uses. Copyright (c) 2001 Python Software Foundation; All Rights Reserved. The
+license is in `third_party/cpython/objects.LICENSE`. The changes are in `scripts/cpython-objects/`: functions that take the place of CPython's, and calls
+for compiled programs.
+
+The file also contains parts of [wasi-libc](https://github.com/WebAssembly/wasi-libc) (Apache License 2.0 with LLVM exceptions, Apache License 2.0
+and MIT License; its parts of musl: MIT License, Copyright (c) 2005-2020 Rich Felker, et al.; its allocator dlmalloc: public domain, CC0) and the
+number formatting in `Python/dtoa.c`:
+
+```
+The author of this software is David M. Gay.
+
+Copyright (c) 1991, 2000, 2001 by Lucent Technologies.
+
+Permission to use, copy, modify, and distribute this software for any
+purpose without fee is hereby granted, provided that this entire notice
+is included in all copies of any software which is or includes a copy
+or modification of this software and in all copies of the supporting
+documentation for such software.
+
+THIS SOFTWARE IS BEING PROVIDED "AS IS", WITHOUT ANY EXPRESS OR IMPLIED
+WARRANTY.  IN PARTICULAR, NEITHER THE AUTHOR NOR LUCENT MAKES ANY
+REPRESENTATION OR WARRANTY OF ANY KIND CONCERNING THE MERCHANTABILITY
+OF THIS SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.
+```
+
 ## PyTorch
 
 Used by: `src/frontend/python/staged/torch/generated/pytorch-files.ts`, unchanged Python files of PyTorch 2.15.0 (`torch/nn` and what
