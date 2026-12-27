@@ -33,9 +33,6 @@ export const gcProgram = <M extends PhysicalModuleStorage<NeutralInstr>>(program
   elements: program.elements.map((element) => ({ ...element, offset: neutralToGc(element.offset) })),
 });
 
-/** GC instructions that GC code hands into a neutral body. They pass `neutralToGc` as they are. */
-export const gcFragment = (code: readonly Instr[]): NeutralInstr[] => code as NeutralInstr[];
-
 const isWrittenBack = (read: Instr | undefined, write: Instr | undefined): boolean =>
   read?.op === "local.get" && write?.op === "local.set" && read.index === write.index;
 
@@ -102,8 +99,13 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
       return { op: "array.get_u", typeIdx: instr.type };
     case "sequence.set":
       return { op: "array.set", typeIdx: instr.type };
+    case "sequence.get_lanes":
+    case "sequence.set_lanes":
+      throw new Error(`WasmGC has no ${instr.op}`);
     case "sequence.length":
       return { op: "array.len" };
+    case "sequence.matches":
+      throw new Error("wasmgc backend: no vector holds elements of an array");
     case "sequence.copy":
       return { op: "array.copy", dstTypeIdx: instr.to, srcTypeIdx: instr.from };
     case "sequence.fill":
@@ -115,6 +117,8 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
       return { op: "ref.is_null" };
     case "object.non_null":
       return { op: "ref.as_non_null" };
+    case "object.temporary":
+      throw new Error("wasmgc backend: the engine manages the memory");
     case "object.same":
       return { op: "ref.eq" };
     case "object.is":

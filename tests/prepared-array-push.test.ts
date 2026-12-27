@@ -2,7 +2,7 @@
 // #7694: Array.prototype.push on the Prepared standalone path, through the array-method table.
 import { afterEach, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";

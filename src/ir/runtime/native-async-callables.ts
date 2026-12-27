@@ -21,6 +21,7 @@ import {
   RUNTIME_BACKENDS,
   NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES,
   NATIVE_STDOUT_APPEND_FEATURE,
+  STRING_CONCAT_MANY_NATIVE_ARITIES,
   STRING_CONCAT_MANY_NATIVE_ARITY,
   type RuntimeFeature,
   type RuntimeProviderDefinition,
@@ -76,8 +77,7 @@ export function irNativeAsyncCallableDeclaration(ref: IrFuncRef): IrRuntimeCalla
 const CONCAT_MANY = NATIVE_ASYNC_CALLABLE_DECLARATIONS.at(-1)!;
 
 const CONCAT_DECLARATION_BY_SYMBOL: ReadonlyMap<string | undefined, IrRuntimeCallableDeclaration> = new Map(
-  Array.from({ length: STRING_CONCAT_MANY_NATIVE_ARITY.max - STRING_CONCAT_MANY_NATIVE_ARITY.min + 1 }, (_, index) => {
-    const arity = STRING_CONCAT_MANY_NATIVE_ARITY.min + index;
+  STRING_CONCAT_MANY_NATIVE_ARITIES.map((arity) => {
     const symbol = irStringConcatManySymbol(arity);
     return [
       symbol,

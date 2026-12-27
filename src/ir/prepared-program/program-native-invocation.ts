@@ -34,8 +34,6 @@ import {
   bindNativeSourceClosureCallables,
   requireNativeSourceClosureCallables,
   type NativeSourceClosureCallables,
-  bindNativeRealmSourceClosureCallables,
-  requireNativeRealmSourceClosureCallables,
   type NativeRealmSourceClosureCallables,
 } from "../../backend/wasmgc/resources/native-source-closure-callables.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -44,6 +42,7 @@ import { lowerIrFunctionBody } from "../lower-generic.js";
 import { wasmValueTypeConverter } from "../backend/wasm-lowering.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { NeutralEmitter } from "../backend/neutral-emitter.js";
+import { LOOP_PASSES_ROLE } from "../analysis/loop-passes.js";
 import type { NativeBuiltinFunctionRequestIssuer } from "../../backend/wasmgc/resources/native-builtin-function-requests.js";
 
 export interface NativeSourceClosureEmission {
@@ -146,23 +145,6 @@ export function nativeSourceClosureCallableBindings(
   return requireNativeSourceClosureCallables(tx, owner.callables, pack.types);
 }
 
-/** Bind the genuine original unit map, without fabricating selected invocation demand. */
-export function nativeRealmSourceClosureCallableBindings(
-  tx: PhysicalModuleReservations,
-  pack: NativeSourceClosureEmission,
-  realm: NativeRealmRequirements,
-): NativeRealmSourceClosureCallables {
-  const owner = requireOwner(tx, pack);
-  if (!owner.bound) fail("realm source callables have not been bound to the consumer's slots");
-  owner.realmCallables ??= bindNativeRealmSourceClosureCallables(
-    tx,
-    pack.types,
-    new Map([...owner.units].map(([id, row]) => [id, row.slot])),
-    realm,
-  );
-  return requireNativeRealmSourceClosureCallables(tx, owner.realmCallables, pack.types, realm);
-}
-
 export function nativeSourceClosureValueType(
   tx: PhysicalModuleReservations,
   pack: NativeSourceClosureEmission,
@@ -244,6 +226,8 @@ export function fillPreparedPrimaryUnit(
       })),
     ),
     body: lowered.body,
+    ofProgram: true,
+    ...(fn.role === LOOP_PASSES_ROLE && { runsLoopPasses: true }),
   });
   if (association) owner!.completed.add(fn.unitId);
 }

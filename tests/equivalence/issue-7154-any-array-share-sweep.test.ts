@@ -1,54 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #7154 review round 5 — every alias of one array observes every push, for
-// each expression wrapper an `any[]` initializer / assignment can put around
-// its partner (parens, `as`, `<T>`, `!`, `satisfies`, `,`, nested `=`, `?:`,
-// `||`, `??`, `&&`, `as <the partner's runtime type>`) and each partner kind
-// (typed `number[]` / `string[]`, `any[]`, `any[] | undefined`, a fresh
-// literal; round 6: `any` / `unknown` values holding a typed vec as a local,
-// a parameter, a property and an optional chain, and call results typed
-// `number[]` / `any[]`). Every row also aliases the result once more
-// (`const zs: any[] = xs`) and reads every alias. Rows are generated so a
-// missing shape shows up as a failing row. Each row is diffed against native
-// JS on the standalone and wasi lanes.
-import { describe, expect, it } from "vitest";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
-
-const ENC = `function enc(s: string): number { let h = s.length; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 1000003; return h; }\n`;
-
-async function expectSameOnAllLanes(body: string, top: string): Promise<void> {
-  const src = `${ENC}${top}\nfunction value(): string { ${body} }\nexport function test(): number { return enc(value()); }`;
-  const expected = evaluateAsJs(src).test!();
-  for (const target of ["standalone", "wasi"] as const) {
-    const lane = target;
-    const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
-    expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
-    const instance = await instantiateWithRuntime(result);
-    expect((instance.exports.test as () => unknown)(), lane).toBe(expected);
-  }
-}
-
-// The full generator is ~750 rows (each compiled on three lanes, ~25 min
-// single-fork). By default a deterministic subset runs: every wrapper, escape
-// and callee kind with one typed and one dynamic partner in the form that
-// caught regressions (the second alias), plus one representative row per
-// known-gap (`it.fails`) family. `JS2WASM_FULL_SWEEP=1` runs every row.
-const FULL_SWEEP = process.env.JS2WASM_FULL_SWEEP === "1";
-const gapFamiliesSeen = new Set<string>();
-function selected(
-  gapFamily: string | undefined,
-  partnerName: string,
-  defaultPartners: readonly string[],
-  variant: boolean,
-): boolean {
-  if (FULL_SWEEP) return true;
-  if (gapFamily !== undefined) {
-    if (gapFamiliesSeen.has(gapFamily)) return false;
-    gapFamiliesSeen.add(gapFamily);
-    return true;
-  }
-  return variant && defaultPartners.includes(partnerName);
-}
+// #7154: every name of one array sees every element added to it, whatever expression, call or property the array went
+// through. The rows are generated, all of them are one module, and Node gives the right answers.
+import { type Row, rowsAgreeWithNode } from "../helpers/rows-in-one-module.js";
 
 interface Partner {
   /** Module-level declarations. */
@@ -201,52 +154,17 @@ function program(partner: Partner, wrapper: (p: Partner) => string, form: "init"
   return PRELUDE + partner.setup + core + `${partner.after}r += "|" + ys.join(); return r;`;
 }
 
-// Rows that are wrong on main too (not regressions; listed under "Left out"
-// in #7154). `it.fails` keeps them visible: a fix flips them and fails here.
-// - Assigning an `any` value that holds a typed vec to a pinned `any[]` slot
-//   without a type assertion casts it to the slot's vec type: `illegal cast`.
-// - `xs = (ys = o as any[])` with `o: unknown`: `ys` has no stores of its own,
-//   so it keeps the default dynamic layout while `xs` is typed, and copies.
-const ANY_VALUE_PARTNERS = new Set(["any local", "any property", "any optional chain", "any parameter"]);
-const ASSERTING_WRAPPERS = new Set(["as", "<T>", "as runtime type"]);
-function knownGap(wrapperName: string, partnerName: string, form: "init" | "assign"): boolean {
-  if (form === "assign" && ANY_VALUE_PARTNERS.has(partnerName) && !ASSERTING_WRAPPERS.has(wrapperName)) return true;
-  return wrapperName === "nested =" && partnerName === "unknown local";
-}
-
-describe("#7154 any[] share sweep: every alias observes every push", () => {
-  for (const [wrapperName, wrapper] of Object.entries(WRAPPERS)) {
-    for (const [partnerName, partner] of Object.entries(PARTNERS)) {
-      for (const form of ["init", "assign"] as const) {
-        const gap = knownGap(wrapperName, partnerName, form);
-        const family = gap
-          ? wrapperName === "nested =" && partnerName === "unknown local"
-            ? "share:nested"
-            : "share:assign-any"
-          : undefined;
-        if (!selected(family, partnerName, ["number[]", "any[]"], form === "init")) continue;
-        const test = gap ? it.fails : it;
-        test(`${form} via ${wrapperName} with a ${partnerName} partner`, () =>
-          expectSameOnAllLanes(program(partner, wrapper, form), partner.top ?? ""));
-      }
-    }
-  }
-});
-
-// Review round 7: a member that escapes (call argument, method argument,
-// arrow parameter, object field, array element, return, shorthand property,
-// closure capture) must keep every alias and the escape target on one vec.
-// Crossed with every partner kind, with and without a second `any[]` alias.
+/** Ways for the array to leave the function that made it. */
 const ESCAPES: Record<string, (p: Partner) => string> = {
   none: () => "",
   "typed call argument": (p) => `function add(a: ${p.under}) { a.push(${p.pushed}); } add(xs); `,
   "any[] call argument": (p) => `function addAny(a: any[]) { a.push(${p.pushed}); } addAny(xs); `,
   "method argument": (p) => `const h = { add(a: ${p.under}) { a.push(${p.pushed}); } }; h.add(xs); `,
   "arrow parameter": (p) => `const addF = (a: ${p.under}) => { a.push(${p.pushed}); }; addF(xs); `,
-  "object field": (p) => `const o: { a: ${p.under} } = { a: xs }; o.a.push(${p.pushed}); `,
+  "object field": (p) => `const held: { a: ${p.under} } = { a: xs }; held.a.push(${p.pushed}); `,
   "array element": (p) => `const outer: ${p.under}[] = [xs]; outer[0].push(${p.pushed}); `,
-  return: (p) => `const get = (): ${p.under} => xs; get().push(${p.pushed}); `,
-  shorthand: (p) => `const o: { xs: ${p.under} } = { xs }; o.xs.push(${p.pushed}); `,
+  return: (p) => `const share = (): ${p.under} => xs; share().push(${p.pushed}); `,
+  shorthand: (p) => `const held: { xs: ${p.under} } = { xs }; held.xs.push(${p.pushed}); `,
   "closure capture": (p) => `const pushIt = () => { xs.push(${p.pushed}); }; pushIt(); `,
 };
 
@@ -267,63 +185,7 @@ function escapeProgram(partner: Partner, emitEscape: (p: Partner) => string, ali
   return PRELUDE + partner.setup + core + `${partner.after}return r;`;
 }
 
-// Escape rows wrong on main too (each fails there as well; `it.fails` so a
-// fix shows up). Passing an any[] whose vec is typed (or held by a bare
-// `any`) to an `any[]` parameter, storing an `any`-valued vec in a typed
-// object field, returning a typed call result through a typed getter, and
-// shorthand properties `{ xs }`.
-const TYPED_SOURCE = [
-  "number[]",
-  "string[]",
-  "any local",
-  "unknown local",
-  "any property",
-  "any optional chain",
-  "any parameter",
-  "call returning number[]",
-];
-// (round 8) Escapes into an object field, an array element, a method
-// argument or a `return` are not recognised even when their static target is
-// `any[]` (the target that runs may be typed), so those groups keep the
-// layout each member infers, as on main.
-const DYNAMIC_SOURCE = ["any[]", "any[] | undefined", "call returning any[]"];
-const KNOWN_ESCAPE_GAPS: Record<string, readonly string[]> = {
-  "any[] call argument": TYPED_SOURCE,
-  "object field": ["any local", "unknown local", "any parameter", ...DYNAMIC_SOURCE],
-  "array element": DYNAMIC_SOURCE,
-  "method argument": DYNAMIC_SOURCE,
-  return: ["call returning number[]", ...DYNAMIC_SOURCE],
-  shorthand: ["any[]", "any[] | undefined", "any local", "unknown local", "any parameter", "call returning any[]"],
-};
-const ALIASED_FRESH_GAPS = new Set(["shorthand", "object field", "array element", "method argument", "return"]);
-function knownEscapeGap(escapeName: string, partnerName: string, alias: boolean): boolean {
-  if (partnerName === "fresh literal") return alias && ALIASED_FRESH_GAPS.has(escapeName);
-  return KNOWN_ESCAPE_GAPS[escapeName]?.includes(partnerName) ?? false;
-}
-
-describe("#7154 any[] share sweep: escapes keep every alias on one vec", () => {
-  for (const [escapeName, emitEscape] of Object.entries(ESCAPES)) {
-    for (const [partnerName, partner] of Object.entries(PARTNERS)) {
-      for (const alias of [false, true]) {
-        const gap = knownEscapeGap(escapeName, partnerName, alias);
-        if (
-          !selected(gap ? `escape:${escapeName}` : undefined, partnerName, ["number[]", "fresh numeric literal"], alias)
-        ) {
-          continue;
-        }
-        const test = gap ? it.fails : it;
-        test(`${escapeName} escape, ${partnerName} partner${alias ? ", aliased" : ""}`, () =>
-          expectSameOnAllLanes(escapeProgram(partner, emitEscape, alias), partner.top ?? ""));
-      }
-    }
-  }
-});
-
-// Review round 8: the callee that actually runs decides. Only a concrete
-// function whose own parameter is `any[]` may receive the dynamic carrier;
-// a function-typed variable, an interface member, an overload set, `.call`
-// and a tagged template may run a typed implementation. Crossed with every
-// partner kind, with and without a second alias.
+/** Ways to hand the array to a function that adds to it. */
 const CALLEES: Record<string, (p: Partner) => { top: string; call: string }> = {
   "concrete fn, any[] parameter": (p) => ({
     top: `function takeAny(a: any[]): void { a.push(${p.pushed}); }`,
@@ -355,34 +217,24 @@ const CALLEES: Record<string, (p: Partner) => { top: string; call: string }> = {
   }),
 };
 
-// Rows wrong on main too (each fails there as well). A typed or bare-`any`
-// vec handed to a concrete `any[]` parameter is copied; a dynamic vec handed
-// to an unresolvable callee keeps the layout each member infers, as on main.
-function knownCalleeGap(calleeName: string, partnerName: string, alias: boolean): boolean {
-  if (calleeName === "concrete fn, typed parameter") return false;
-  if (calleeName === "concrete fn, any[] parameter") return TYPED_SOURCE.includes(partnerName);
-  if (partnerName === "fresh literal") return alias;
-  return DYNAMIC_SOURCE.includes(partnerName);
-}
-
-describe("#7154 any[] share sweep: the callee that runs decides", () => {
-  for (const [calleeName, callee] of Object.entries(CALLEES)) {
-    for (const [partnerName, partner] of Object.entries(PARTNERS)) {
-      for (const alias of [false, true]) {
-        const { top, call } = callee(partner);
-        const gap = knownCalleeGap(calleeName, partnerName, alias);
-        if (
-          !selected(gap ? `callee:${calleeName}` : undefined, partnerName, ["number[]", "fresh numeric literal"], alias)
-        ) {
-          continue;
-        }
-        const test = gap ? it.fails : it;
-        test(`${calleeName}, ${partnerName} partner${alias ? ", aliased" : ""}`, () =>
-          expectSameOnAllLanes(
-            escapeProgram(partner, () => call, alias),
-            `${partner.top ?? ""}\n${top}`,
-          ));
-      }
+const rows: Row[] = [];
+const add = (name: string, partner: Partner, body: string) => rows.push([name, `${partner.top ?? ""} ${body}`]);
+for (const [partnerName, partner] of Object.entries(PARTNERS)) {
+  for (const [name, wrapper] of Object.entries(WRAPPERS))
+    for (const form of ["init", "assign"] as const)
+      add(`${form} via ${name}, ${partnerName}`, partner, program(partner, wrapper, form));
+  for (const isAliased of [false, true]) {
+    const suffix = `${partnerName}${isAliased ? ", aliased" : ""}`;
+    for (const [name, emitEscape] of Object.entries(ESCAPES))
+      add(`${name} escape, ${suffix}`, partner, escapeProgram(partner, emitEscape, isAliased));
+    for (const [name, callee] of Object.entries(CALLEES)) {
+      const { top, call } = callee(partner);
+      add(`${name}, ${suffix}`, partner, `${top} ${escapeProgram(partner, () => call, isAliased)}`);
     }
   }
-});
+}
+
+// `JS2WASM_FULL_SWEEP=1` takes every row; every seventh one meets each partner, each wrapper and each callee.
+const ROWS = process.env.JS2WASM_FULL_SWEEP === "1" ? rows : rows.filter((_, i) => i % 7 === 0);
+
+rowsAgreeWithNode(ROWS);

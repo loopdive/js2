@@ -37,10 +37,8 @@ import {
   reconcileNativeGetterInvocationRequirements,
   type NativeGetterInvocationUse,
 } from "./native-getter-invocation-requirements.js";
-import { NATIVE_INTRINSIC_SELECTORS } from "../../runtime/contracts/native-realm-catalog.js";
-import { PROGRAM_ACCESSOR_HALVES } from "../../runtime/contracts/program-accessors.js";
 import { REGEXP_LEGACY_SETTABLE } from "../../runtime/contracts/realm-regexp-legacy.js";
-import { definesAccessors } from "../runtime/ordinary-object-callables.js";
+import { bringsProgramAccessor } from "./program-accessors.js";
 import {
   BUILTIN_CALLER_CALLABLES,
   builtinCallerCallableSignature,
@@ -161,7 +159,8 @@ function packedAllocation(
 
 /**
  * (#7354 F2, O2) The source closures the dispatcher can call, and a gap for each one it cannot, in one pass. A dynamic
- * callee may be any source closure, so each one must be dispatchable: the fixed-parameter contract the dispatcher
+ * callee may be any source closure but one whose calls are all known (#9173), so each of them must be dispatchable: the
+ * fixed-parameter contract the dispatcher
  * reads its arity from, and carrier (externref) parameters and result. The realm's accessor calls take the
  * dispatchable ones.
  */
@@ -171,9 +170,12 @@ function dispatchPartition(source: NativeSourceClosureRequirements): {
 } {
   const result = { dispatchable: [] as IrUnitId[], gaps: [] as NativeInvocationRequirements["gaps"][number][] };
   const index = indexNativeStringValueOwners(source.demands);
-  for (const { unitId } of source.units)
-    if (dispatchable(index.owners.get(unitId))) result.dispatchable.push(unitId);
+  for (const { unitId } of source.units) {
+    const owner = index.owners.get(unitId);
+    if (owner?.projectedFunction.closureSubtype?.isOnlyCalledDirectly) continue;
+    if (dispatchable(owner)) result.dispatchable.push(unitId);
     else result.gaps.push({ unitId, detail: `callable ${unitId} is not dispatchable through a dynamic value` });
+  }
   return result;
 }
 function dispatchable(owner: NativeStringValueOwner | undefined): boolean {
@@ -264,16 +266,6 @@ function undefinedScalarArguments(
   });
 }
 
-/** Whether the read `call` of a realm function names an accessor's that runs in the program. */
-const namesProgramAccessor = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, IrInstr>): boolean => {
-  const selector = definitions.get(call.args.at(-1)!);
-  return (
-    selector?.kind === "const" &&
-    selector.value.kind === "i32" &&
-    Object.hasOwn(PROGRAM_ACCESSOR_HALVES, NATIVE_INTRINSIC_SELECTORS[selector.value.value]!)
-  );
-};
-
 function calculate(
   source: NativeSourceClosureRequirements,
   objectAccess?: NativeObjectAccessRequirements,
@@ -322,9 +314,7 @@ function calculate(
     const call: IrInstrCall = instruction,
       binding = call.target.binding;
     if (binding.kind !== "intrinsic") continue;
-    realmAccessors ||=
-      definesAccessors(binding.symbol) ||
-      (binding.symbol === "js.object.intrinsic" && namesProgramAccessor(call, definitionsOf(buffer.ownerUnitId)));
+    realmAccessors ||= bringsProgramAccessor(call, (value) => definitionsOf(buffer.ownerUnitId).get(value));
     const kind = closureInvocationKind(binding.symbol);
     if (!kind) continue;
     const arity = closureMethodArity(binding.symbol);

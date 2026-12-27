@@ -5,7 +5,8 @@ written up as an ADR 2026-08-17 when the implementation program (#4538) was
 scheduled. **Corrected 2026-08-19** — the original text defined the dynamic
 tier's trigger as *statically untyped*; the trigger is *eval-reachable*. That
 was a drafting mistake, not a superseded decision, so it is fixed in place. See
-Corrections at the end for what changed.
+Corrections at the end for what changed. `linearHeapAllocator` and `src/codegen-linear/`
+left with the older compiler (#8896).
 
 ## Context
 

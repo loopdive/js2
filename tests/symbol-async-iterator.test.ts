@@ -16,8 +16,8 @@ describe("Symbol.asyncIterator support (#612)", () => {
         }
         return count;
       }
-      export function main(): number {
-        return countItems([10, 20, 30]) as any as number;
+      export function main(): Promise<number> {
+        return countItems([10, 20, 30]);
       }
     `;
     expect(await run(src, "main")).toBe(3);
@@ -32,8 +32,8 @@ describe("Symbol.asyncIterator support (#612)", () => {
         }
         return result;
       }
-      export function main(): number {
-        return product([2, 3, 5]) as any as number;
+      export function main(): Promise<number> {
+        return product([2, 3, 5]);
       }
     `;
     expect(await run(src, "main")).toBe(30);

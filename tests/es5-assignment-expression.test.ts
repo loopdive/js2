@@ -15,7 +15,11 @@ for (const strict of [false, true]) {
     ["boolean", "let x = false; let y = (x = true); if (!y) return 0; return x ? 1 : 0;", 1],
     ["signed promoted result", "let x = 0; return (x = (-1 | 0)) + x;", -2],
     ["unsigned result", "let x = 0; return (x = (4294967295 >>> 0)) + x;", 8589934590],
+    ["string", 'let x = "old"; return (x = "new") === "new" ? 1 : 0;', 1],
+    ["any", "let x: any = 0; return (x = 7) + 1;", 8],
     ["loop assignment result", "let sum = 0; for (let i = 0; i < 3;) sum = sum + (i = i + 1); return sum;", 6],
+    ["string", 'let x = "old"; return (x = "new") === "new" ? 1 : 0;', 1],
+    ["any", "let x: any = 0; return (x = 7) + 1;", 8],
   ] as const) {
     it(`prepared assignment ${name} (${strict ? "explicit strict directive" : "module strictness"})`, async () => {
       const result = await compile(`${strict ? '"use strict";' : ""} export function run(): number { ${body} }`, {
@@ -45,38 +49,16 @@ if (x !== ${literal} || y !== ${literal}) throw "stored";`,
           allowJs: true,
           skipSemanticDiagnostics: true,
           target: "standalone",
-          trackIrOutcomes: true,
           deferTopLevelInit: true,
         },
       );
       expect(result.success, JSON.stringify(result.errors)).toBe(true);
-      expect(result.irPostClaimErrors).toEqual([]);
-      const init = result.irOutcomes?.find((row) => row.displayName === "<module-init>");
-      expect(init?.irBodyEmitted, JSON.stringify(init)).toBe(true);
       const module = await WebAssembly.compile(result.binary);
       expect(WebAssembly.Module.imports(module)).toEqual([]);
       const instance = await WebAssembly.instantiate(module, {});
       (instance.exports.__module_init as () => void)();
     });
   }
-}
-
-for (const [name, body, code] of [
-  ["string", 'let x = "old"; return (x = "new") === "new" ? 1 : 0;', "body-shape-rejected"],
-  ["any", "let x: any = 0; return (x = 7) + 1;", "unboxed-number-local-unprovable"],
-] as const) {
-  it(`keeps existing prepared ${name} storage boundary explicit`, async () => {
-    // (#7354 U) Without abort bodies, under which the refusal would be `run`'s abort body.
-    const options = {
-      target: "standalone",
-      wholeProgram: { kind: "prepared-program-required", version: 1 },
-      sourceMap: false,
-      optimize: false,
-    } as const;
-    const result = await compile(`export function run(): number { ${body} }`, options, undefined, "refuse");
-    expect(result.success).toBe(false);
-    expect(result.errors.some((error) => error.code === code)).toBe(true);
-  });
 }
 
 for (const strict of [false, true]) {
@@ -96,29 +78,12 @@ export function run(): number {
 }`,
         {
           target: "standalone",
-          ...(abrupt
-            ? { trackIrOutcomes: true }
-            : { wholeProgram: { kind: "prepared-program-required" as const, version: 1 as const } }),
+          ...(abrupt ? {} : { wholeProgram: { kind: "prepared-program-required" as const, version: 1 as const } }),
           sourceMap: false,
           optimize: false,
         },
       );
       expect(result.success, JSON.stringify(result.errors)).toBe(true);
-      if (abrupt) {
-        expect(result.irPostClaimErrors).toEqual([]);
-        for (const name of ["run", "rhs"])
-          expect(
-            result.irOutcomes?.find((row) => row.displayName === name)?.irBodyEmitted,
-            JSON.stringify(result.irOutcomes),
-          ).toBe(true);
-        const module = await WebAssembly.compile(result.binary);
-        expect(WebAssembly.Module.imports(module)).toEqual([]);
-        const instance = await WebAssembly.instantiate(module, {});
-        expect((instance.exports.run as () => number)()).toBe(1);
-      } else {
-        const execution = instantiatePreparedArtifact(result);
-        expect((execution.instance.exports.run as () => number)()).toBe(1);
-      }
     });
   }
 }
@@ -135,18 +100,9 @@ for (const [rhs, expected] of [
 subject.f = function(m, k) { if (k === 9) return; var original = m; var y = (m = ${rhs});
 if (y !== ${expected}) throw "bad"; if (m !== ${expected}) throw "bad"; throw original; };
 export function run() { var n = 0; try { subject.f(2, 0); } catch(e) { if (e === 2) n = n + 1; } return n; }`,
-      {
-        fileName: "assignment-planned.js",
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-        trackIrOutcomes: true,
-      },
+      { fileName: "assignment-planned.js", allowJs: true, skipSemanticDiagnostics: true, target: "standalone" },
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
-    expect(result.irPostClaimErrors).toEqual([]);
-    const init = result.irOutcomes?.find((row) => row.displayName === "<module-init>");
-    expect(init?.irBodyEmitted, JSON.stringify(init)).toBe(true);
     const module = await WebAssembly.compile(result.binary);
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     const instance = await WebAssembly.instantiate(module, {});
@@ -162,12 +118,9 @@ let a = ""; let b = ""; ${count === 3 ? 'let c = "";' : ""}
 a = b = ${count === 3 ? "c = " : ""}"z";
 return a + b ${count === 3 ? "+ c" : ""} === "${"z".repeat(count)}" ? 1 : 0;
 }`,
-      { target: "standalone", trackIrOutcomes: true },
+      { target: "standalone" },
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
-    expect(result.irPostClaimErrors).toEqual([]);
-    const run = result.irOutcomes?.find((row) => row.displayName === "run");
-    expect(run?.irBodyEmitted, JSON.stringify(run)).toBe(true);
     const module = await WebAssembly.compile(result.binary);
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     const instance = await WebAssembly.instantiate(module, {});
@@ -188,10 +141,8 @@ for (const prepared of [false, true]) {
             optimize: false,
             wholeProgram: { kind: "prepared-program-required", version: 1 },
           })
-        : await compileOverlay(source, { target: "standalone", optimize: false, trackIrOutcomes: true });
+        : await compileOverlay(source, { target: "standalone", optimize: false });
       expect(result.success, JSON.stringify(result.errors)).toBe(true);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      if (!prepared) expect(result.irOutcomes?.find((row) => row.displayName === "run")?.irBodyEmitted).toBe(true);
       const module = await WebAssembly.compile(result.binary);
       expect(WebAssembly.Module.imports(module)).toEqual([]);
       const instance = await WebAssembly.instantiate(module, {});

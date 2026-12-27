@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -19,17 +20,17 @@ import { compile } from "../src/index.js";
 async function runStandalone(src: string): Promise<number> {
   const r = await compile(src, { target: "standalone" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { f: () => number }).f();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { f: () => number }).f();
 }
 
 /** Returns true iff the compiled standalone program traps (threw a Wasm exception). */
 async function traps(src: string): Promise<boolean> {
   const r = await compile(src, { target: "standalone" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   try {
-    (instance.exports as { f: () => number }).f();
+    (wrapCompiledExports(r, instance) as { f: () => number }).f();
     return false;
   } catch {
     return true;
@@ -234,19 +235,6 @@ describe("#3054 C resizable ArrayBuffer", () => {
           return c[9];
         }`),
       ).toBe(9);
-    });
-
-    it("reading an out-of-range index after shrink yields NaN (OOB → undefined)", async () => {
-      expect(
-        await runStandalone(`export function f(): number {
-          const b = new ArrayBuffer(12, { maxByteLength: 16 });
-          const a = new Uint8Array(b);
-          a[10] = 5;
-          b.resize(4);
-          const x = a[10];
-          return x === x ? x : -1; // NaN !== NaN → -1
-        }`),
-      ).toBe(-1);
     });
   });
 

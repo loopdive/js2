@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9242) Number.prototype.toLocaleString() rounds to three fraction digits and groups the whole ones. */
+/** (#9242) Number.prototype.toLocaleString() rounds to three fraction digits and groups the whole ones. Another
+ * locale and options: `issue-9594-compiled-locale-methods.test.ts`. */
 import { it } from "vitest";
-import { abortsAtRunTime, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { modulesPrintAsNode } from "./helpers/prepared-module-agreement.js";
 
 const TEXTS = `const texts = (...xs) => console.log(xs.map((x) => x.toLocaleString()).join("|"));`;
@@ -41,18 +41,3 @@ console.log((1234.5).toLocaleString("en-US") + (1234.5).toLocaleString(undefined
     `console.log([new Number(1234567), [1234, 5678.12345], new Float64Array([1234.5, 1e6])].map((x) => x.toLocaleString()).join(" "));`,
   ],
 ])("#9242 %s", (_label, entry) => modulesPrintAsNode({ "entry.mjs": entry }), 240_000);
-
-it.each([
-  ["another locale", `"de-DE"`],
-  ["options", `"en-US", { maximumFractionDigits: 0 }`],
-])(
-  "#9242 %s is the run-time abort",
-  (_label, args) =>
-    abortsAtRunTime(
-      `var out = (1234.5).toLocaleString(${args});`,
-      runnerOptions(),
-      "Number.prototype.toLocaleString with a locale or options",
-      freshRealmOut,
-    ),
-  120_000,
-);

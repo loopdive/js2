@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { occurrenceRows } from "./native-string-value-demands.js";
 import {
   type PrimitiveObjectConstructor,
@@ -18,10 +19,10 @@ import {
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
-import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
+  GLOBALS_HELD_UNSTORED,
   HELD_GLOBALS,
   isObjectPrototypeName,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
@@ -52,6 +53,7 @@ import {
   TYPED_ARRAY_CONTRACTS,
   BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
+  IMMUTABLE_BUFFER_CONTRACTS,
   NAMED_BUFFER_ACCESSORS,
   bufferGetterIds,
   type BufferAccessorOwner,
@@ -62,6 +64,7 @@ import {
   DATE_ID,
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
+  REGEXP_WITHOUT_STATICS_SELECTOR,
   REGEXP_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
   BIGINT_ID,
@@ -72,6 +75,7 @@ import {
   SYMBOL_ID,
   GLOBAL_NAMES_SELECTOR,
   SYMBOL_PROTOTYPE_ID,
+  SYMBOL_TO_PRIMITIVE_ID,
   GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -103,7 +107,6 @@ import {
   lazyIteratorIds,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
-  HAS_INSTANCE_ID,
   SPELLED_SYMBOL_KEYED_VALUES,
   STRING_ITERATOR_ID,
   type RaisedErrorName,
@@ -154,6 +157,7 @@ import {
   ORDINARY_OBJECT_RUNTIME_FEATURES,
   OWN_KEY_LIST_CONTRACTS,
   WHOLE_KEY_LIST_CONTRACTS,
+  STRING_KEY_LISTS,
 } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
 import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
@@ -288,10 +292,13 @@ const PROTOTYPE_METHODS: readonly { readonly names: readonly string[]; readonly 
  * (#7354 P1, #7557) The prototype methods the realm holds: a group's all where some use names one of them, by a
  * constant key or as the method itself, since no other read can reach one.
  */
-const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
-  PROTOTYPE_METHODS.flatMap(({ names, ids }) =>
-    uses.some((use) => ids.includes(intrinsicOf(use) ?? "") || names.includes(use.constantKey ?? "")) ? ids : [],
+const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] => {
+  const keys = new Set(uses.map(({ constantKey }) => constantKey));
+  const intrinsics = new Set(uses.map(intrinsicOf));
+  return PROTOTYPE_METHODS.flatMap(({ names, ids }) =>
+    ids.some((id) => intrinsics.has(id)) || names.some((name) => keys.has(name)) ? ids : [],
   );
+};
 /**
  * The contracts that can raise each error beyond TypeError: (#7350 B3e) a RangeError's creation and (#7715) a match
  * past the VM's step budget, whose VM a read of the flags holds too, though every match after it may abort; (#7699) a
@@ -406,6 +413,8 @@ const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp",
 const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.create-arguments",
   "js.object.create-array",
+  "js.object.try-own-values",
+  "js.object.try-own-entries",
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.built-ins",
   "js.object.built-in-keys",
@@ -514,19 +523,20 @@ const pinnedMembers =
     });
   };
 /**
- * (#9545) `pinned` without the legacy statics of %RegExp% where the program cannot reach %RegExp% itself: `input` is a
- * common name, and a realm that holds one records each match.
+ * (#9545) `pinned` without the legacy statics of %RegExp% where the program cannot reach %RegExp% itself, or (#9445) its
+ * source reads %RegExp% and none of them: `input` is a common name, and a realm that holds one records each match.
  */
 const withoutUnreachedStatics =
   (pinned: ReturnType<typeof pinnedMembers>): ReturnType<typeof pinnedMembers> =>
   (uses, named) => {
     const ids = pinned(uses, named);
     const reached =
-      named.has(REGEXP_ID) ||
-      uses.some(
-        ({ feature, constantKey }) =>
-          constantKey === "constructor" || (constantKey === undefined && COMPUTED_KEY_CONTRACTS.has(feature)),
-      );
+      !usesSelector(uses, REGEXP_WITHOUT_STATICS_SELECTOR) &&
+      (named.has(REGEXP_ID) ||
+        uses.some(
+          ({ feature, constantKey }) =>
+            constantKey === "constructor" || (constantKey === undefined && COMPUTED_KEY_CONTRACTS.has(feature)),
+        ));
     return reached ? ids : ids.filter((id) => !REGEXP_LEGACY_STATIC_IDS.includes(id));
   };
 /**
@@ -613,6 +623,7 @@ const BUFFER_FAMILY = bufferFamily(BUFFER_CREATION, [
   ...BUFFER_CONTRACTS,
   ...BUFFER_BIGINT_CONTRACTS,
   ...BUFFER_TRANSFER_CONTRACTS,
+  ...IMMUTABLE_BUFFER_CONTRACTS,
   ...BUFFER_RESIZE_CONTRACTS,
 ]);
 /**
@@ -758,6 +769,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.set-regexp-input",
       "js.object.is-regexp",
       "js.object.regexp-adopt-matcher",
+      "js.object.regexp-recompiles",
+      "js.object.regexp-disown",
       "js.object.regexp-global",
       "js.object.try-regexp-test",
       "js.object.own-regexp-method",
@@ -797,6 +810,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
           holdsMathProperties((selector) => usesSelector(uses, selector))
             ? pinDataMethods(uses)(MATH_ID, "static")
             : [],
+      };
+    if (name === "console")
+      return {
+        members,
+        contracts: new Set(),
+        // (#9761) The library installs createTask over its slot. Output alone needs only the native methods.
+        base: [id, ...CONSOLE_METHODS.map((method) => realmMethodId(name, method))],
+        pinned: (uses) => pinDataMethods(uses)(id, "static"),
       };
     return { members, contracts: new Set(), base: members };
   }),
@@ -876,7 +897,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     members: [
       ITERATOR_PROTOTYPE_ITERATOR_ID,
       STRING_ITERATOR_ID,
-      HAS_INSTANCE_ID,
+      ...SPELLED_VALUES,
       SYMBOL_TO_PRIMITIVE_ID,
       ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
     ],
@@ -893,6 +914,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.proxy-handler",
       "js.object.create-linked",
       "js.object.proxy-link",
+      "js.object.closes-cycle",
+      "js.object.link-proxy",
       "js.object.proxy-callable",
       "js.object.proxy-revoke",
     ]),
@@ -940,12 +963,15 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#8586) The element functions, which only a keyed combinator names.
   { members: Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
   ASYNC_GENERATOR_FAMILY,
-  // (#8612) Annex B's global functions of a string, (#8928) parseInt and parseFloat, (#9162) isNaN and isFinite, each
-  // alone; their contracts throw nothing.
+  // (#8612) Annex B's global functions of a string, (#8928) parseInt and parseFloat, (#9162) isNaN and isFinite, (#9723)
+  // eval, each alone; their contracts throw nothing.
   {
-    members: [...ANNEX_B_STRING_FUNCTION_NAMES, ...NUMBER_STRING_FUNCTION_NAMES, ...GLOBAL_NUMBER_PREDICATES].map(
-      intrinsicId,
-    ),
+    members: [
+      "eval",
+      ...ANNEX_B_STRING_FUNCTION_NAMES,
+      ...NUMBER_STRING_FUNCTION_NAMES,
+      ...GLOBAL_NUMBER_PREDICATES,
+    ].map(intrinsicId),
     contracts: new Set(),
     base: [],
   },
@@ -965,7 +991,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
-  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of HELD_GLOBALS.values()) named.add(id);
+  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of GLOBALS_HELD_UNSTORED) named.add(id);
   for (const name of globalNamesOf(program.startup)?.stored ?? []) named.add(HELD_GLOBALS.get(name)!.id);
   // A presence test of a conversion method needs the root's own property, also where nothing reads its value. Its proof
   // of absence tells it from the `js.object.has` ToPrimitive makes itself.
@@ -976,10 +1002,11 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     if (feature === "js.object.has-own" && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(constantKey ?? ""))
       named.add(OBJECT_PROTOTYPE_ID);
   }
+  const features = new Set<string>(uses.map(({ feature }) => feature));
   const used = HELD_FAMILIES.filter(
     (family) =>
       family.members.some((id) => named.has(id)) ||
-      uses.some((use) => family.contracts.has(use.feature)) ||
+      [...family.contracts].some((contract) => features.has(contract)) ||
       family.implied?.(program) === true,
   );
   const thrown = used.flatMap((family) => family.throws ?? []);
@@ -1023,6 +1050,12 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
     (fromConstructor || read.has(symbol)) && held.has(owner) ? [value] : [],
   );
 }
+/** The queries of every own key of an object, (#9741) `Object.isFrozen` too. */
+const ALL_KEY_QUERIES: ReadonlySet<string> = new Set([
+  "js.object.own-keys",
+  "js.object.own-names",
+  "js.object.test-integrity",
+]);
 /**
  * (#8547) The rows of `held` that a query of all own keys can reach, each of which the realm then holds complete
  * (`completeRow`): of a built-in the source names, that row; of any other value (`Reflect.ownKeys(x)`), every held row
@@ -1031,7 +1064,7 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
  * (#8752) %Symbol.prototype% is complete where the program makes Symbol objects: their conversion finds its @@toPrimitive.
  */
 function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly string[] {
-  const queries = uses.filter(({ feature }) => feature === "js.object.own-keys" || feature === "js.object.own-names");
+  const queries = uses.filter(({ feature }) => ALL_KEY_QUERIES.has(feature));
   const named = new Set(
     queries.flatMap(({ receiverIntrinsicSelector: selector }) =>
       selector === undefined ? [] : [NATIVE_INTRINSIC_SELECTORS[selector]!],
@@ -1219,8 +1252,8 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ),
   ];
 }
-/** The operations that list the keys of any object: (#8045) a for-in and (#9011) `Object.getOwnPropertyNames`. */
-const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", "js.object.own-names"]);
+/** The operations that walk the keys of any object: (#8045) a for-in and (#9011) the lists of string keys. */
+const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", ...STRING_KEY_LISTS]);
 /**
  * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
  * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
@@ -1257,8 +1290,12 @@ function globalObjectKeys(
   const readsUnstored =
     readsNames ||
     bindingKeys.some((key) => !GLOBAL_FUNCTION_IDS.has(key)) ||
+    // (#9218) Another realm's global object is read like any object, by keys no plan of the Script knows.
+    uses.some(({ feature }) => feature === "js.object.create-realm") ||
     startup.some((plan) => plan.readsUnstoredGlobalKey);
-  if (stored.length || readsUnstored || bindingKeys.length) held.add(GLOBAL_OBJECT_ID);
+  // (#8781) Another realm's entry answers its copy of the global object.
+  const makesRealms = uses.some(({ feature }) => feature === "js.object.create-realm");
+  if (stored.length || readsUnstored || bindingKeys.length || makesRealms) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
   // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
   if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
@@ -1330,7 +1367,8 @@ function calculate(
     ...(completeRows.length ? { completeRows } : {}),
     restrictedFunctionAccessors:
       whole || access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
-    ...(spellsPrepareStackTrace(access.uses) ? { preparesStackTrace: true as const } : {}),
+    // A library and the programs on it share one body, whichever of them names the hook.
+    ...(whole || spellsPrepareStackTrace(access.uses) ? { preparesStackTrace: true as const } : {}),
     ...(globalKeys ? { globalKeys } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

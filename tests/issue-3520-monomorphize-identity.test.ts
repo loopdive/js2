@@ -1,24 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import {
   asBlockId,
   asValueId,
-  createDerivedIrUnitId,
-  irImportFuncRef,
-  irIntrinsicFuncRef,
-  irRuntimeFuncRef,
-  irSupportFuncRef,
-  irUnitFuncRef,
   irVal,
   type IrFuncRef,
   type IrFunction,
   type IrInstr,
   type IrType,
-  type IrUnitId,
   type IrValueId,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { createDerivedIrUnitId, type IrUnitId } from "../src/ir/identity.js";
+import {
+  irImportFuncRef,
+  irIntrinsicFuncRef,
+  irRuntimeFuncRef,
+  irSupportFuncRef,
+  irUnitFuncRef,
+} from "../src/ir/callable-bindings.js";
 import { monomorphize } from "../src/ir/passes/monomorphize.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -200,6 +200,35 @@ describe("#3520 — monomorphization structural identity", () => {
       expect(result.cloneOrigins.get(record.id)).toBe(liftedUnitId);
       expect(result.module.functions.some((fn) => fn.unitId === record.id)).toBe(true);
     }
+  });
+
+  it("rechecks a nested backedge when a callee changes under the same unit id", () => {
+    const leaf = makeIdentity("shared");
+    const number = makeCaller("number", irUnitFuncRef(leaf), F64);
+    const external = makeCaller("external", irUnitFuncRef(leaf), EXTERNREF);
+    const other = makeIdentity("other");
+    // Two roots fit the growth budget in both runs. Only the nested target changes.
+    const run = (target: IrFunction) => {
+      const instrs: IrInstr[] = [
+        { kind: "const", value: { kind: "i32", value: 1 }, result: id(1), resultType: I32 },
+        {
+          kind: "if.stmt",
+          cond: id(1),
+          then: [
+            { kind: "const", value: { kind: "f64", value: 0 }, result: id(2), resultType: F64 },
+            { kind: "call", target: irUnitFuncRef(target), args: [id(2)], result: id(3), resultType: F64 },
+          ],
+          else: [],
+          result: null,
+          resultType: null,
+        },
+      ];
+      const body = { ...leaf, valueCount: 4, blocks: [{ ...leaf.blocks[0]!, instrs }] };
+      return monomorphize({ functions: [number, external, body, other] }).cloneOrigins.size;
+    };
+    expect(run(other)).toBe(1);
+    expect(run(number)).toBe(0);
+    expect(run(other)).toBe(1);
   });
 
   it("excludes only the recursive identity when a same-named peer is cloneable", () => {

@@ -51,6 +51,10 @@ export interface IndexProof {
    * long, is evaluated.
    */
   readonly isWithin: IsWithin;
+  /** (#9562) The value, computed where the array that is `length` long is in scope, is an integer and not negative. */
+  readonly isNatural: (value: ts.Expression, length: Length) => boolean;
+  /** (#9393) Whenever `code` has completed normally, the array that is `length` long has at most `most + slack` elements. */
+  readonly isShortAfter: (code: ts.Node, length: Length, most: Quantity, slack: number) => boolean;
 }
 
 /** How many places one proof may look at. */
@@ -66,11 +70,14 @@ export function indexProof(program: IndexProgram): IndexProof {
   const changesOf = changesOfProducts(program.changesOf);
   const isQuantityChangedIn = changedIn(changesOf);
   const proofs = new Map<Length, ReturnType<typeof proofFor>>();
+  const proofOf = (length: Length): ReturnType<typeof proofFor> => {
+    if (!proofs.has(length)) proofs.set(length, proofFor({ ...program, changesOf }, isQuantityChangedIn, length));
+    return proofs.get(length)!;
+  };
   return {
-    isWithin(access, length, greatest, slack) {
-      if (!proofs.has(length)) proofs.set(length, proofFor({ ...program, changesOf }, isQuantityChangedIn, length));
-      return proofs.get(length)!(access, greatest, slack);
-    },
+    isWithin: (access, length, greatest, slack) => proofOf(length).isWithin(access, greatest, slack),
+    isNatural: (value, length) => proofOf(length).isNatural(value),
+    isShortAfter: (code, length, most, slack) => proofOf(length).isShortAfter(code, most, slack),
   };
 }
 
@@ -79,10 +86,15 @@ function proofFor(
   program: IndexProgram,
   isQuantityChangedIn: ReturnType<typeof changedIn>,
   length: Length,
-): (access: ts.ElementAccessExpression, greatest: Quantity, slack: number) => boolean {
+): {
+  readonly isWithin: (access: ts.ElementAccessExpression, greatest: Quantity, slack: number) => boolean;
+  readonly isNatural: (value: ts.Expression) => boolean;
+  readonly isShortAfter: (code: ts.Node, most: Quantity, slack: number) => boolean;
+} {
   const { argumentsOf, changesOf, leastGrowth, usesOf } = program;
   const linears = linearValues(usesOf(length), program.quantityOf, changesOf);
   const values = valueClaims(program, linears, length, () => ++valueClaimsAsked <= MOST_VALUES);
+  let isAnswering = false;
   let steps = 0;
   let valueClaimsAsked = 0;
   let depth = 0;
@@ -141,12 +153,30 @@ function proofFor(
     const statements: readonly ts.Node[] = block.statements;
     for (let at = statements.indexOf(node) - 1; at >= 0; at--) {
       const before = statements[at]!;
+      if (isMeasuredBy(before, claim)) return true;
       if (isChangedIn(before, claim) || (ts.isIfStatement(before) && leavesInArm(before)))
         return holdsAfter(before, claim);
     }
     if (ts.isBlock(block)) return holdsBefore(block, claim);
     const choice = block.parent.parent;
     return !isChangedIn(choice, claim) && holdsBefore(choice, claim);
+  };
+
+  /** (#9393) `new Array(n)` throws unless `n` is an integer, and not negative. */
+  const isMeasuredBy = (statement: ts.Node, claim: Claim): boolean => {
+    if (!ts.isVariableStatement(statement)) return false;
+    const { declarations } = statement.declarationList;
+    const measured = changesOf(length)?.find((change) => change.kind === "measures");
+    const at = declarations.findIndex((each) => each === length.declaration);
+    if (!measured || at < 0) return false;
+    if (declarations.slice(at).some((each) => isChangedIn(each, claim))) return false;
+    if (claim.kind === "integer") return program.quantityOf(measured.size) === claim.variable;
+    const { least, greatest, slack } = claim;
+    const { holds } = operandOf(measured.size, measured.node);
+    return (
+      least === ZERO &&
+      linears.linearsOf(measured.size, holds).some(({ quantity, offset }) => quantity === greatest && offset <= slack)
+    );
   };
 
   /** Something in `node` may make the array shorter. */
@@ -312,11 +342,11 @@ function proofFor(
       case "allocates":
         return holdsAfterParts(node, beforeAllocation(claim, changed, change));
       case "stores": {
-        // The length becomes `index + 1` if it was less.
+        // The length becomes `index + 1` if it was less, and stays if the index is below it.
         const index = operandOf(change.index, node);
         return greatest === changed
           ? isAtLeast(index, least, slack + 1) || holdsAfterParts(node, claim)
-          : isAtMost(index, greatest, slack - 1) && holdsAfterParts(node, claim);
+          : (isAtMost(index, greatest, slack - 1) || isAtMost(index, changed, -0.5)) && holdsAfterParts(node, claim);
       }
     }
   };
@@ -330,20 +360,25 @@ function proofFor(
 
   /** One question of a proof. What one did not find, another may: it stands behind other claims at the loops. */
   const answers = (asked: () => boolean): boolean => {
+    // (#9562) An index that is an element of another vector may lead back here. Such a question finds nothing.
+    if (isAnswering) return false;
+    isAnswering = true;
     steps = 0;
     valueClaimsAsked = 0;
     refuted.clear();
-    return asked();
+    const answer = asked();
+    isAnswering = false;
+    return answer;
   };
-  return (access, greatest, slack) => {
+  const isNatural = (value: ts.Expression): boolean =>
+    answers(() => isAtLeast(operandOf(value), ZERO, 0)) && answers(() => isInteger(operandOf(value)));
+  const isWithin = (access: ts.ElementAccessExpression, greatest: Quantity, slack: number): boolean => {
     const store = isStoreTarget(access) ? outermostParenthesized(access).parent : access;
+    const index = access.argumentExpression;
     // The value to store is evaluated after the index.
-    if (isShortenedIn(store)) return false;
-    const index = operandOf(access.argumentExpression);
-    return (
-      answers(() => isAtMost(index, greatest, slack)) &&
-      answers(() => isAtLeast(index, ZERO, 0)) &&
-      answers(() => isInteger(index))
-    );
+    return !isShortenedIn(store) && answers(() => isAtMost(operandOf(index), greatest, slack)) && isNatural(index);
   };
+  const isShortAfter = (code: ts.Node, most: Quantity, slack: number): boolean =>
+    answers(() => holdsAfter(code, { kind: "order", least: length, greatest: most, slack }));
+  return { isWithin, isNatural, isShortAfter };
 }

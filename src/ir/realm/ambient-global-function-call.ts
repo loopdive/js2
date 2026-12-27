@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 
 import { irBool } from "../numeric/boolean-brand.js";
 import { isUnshadowedLibBinding } from "../../shared/ambient-intrinsics.js";
@@ -8,7 +8,6 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrBackendTargetCapability } from "../backend/legality.js";
 import type { IrDeclaredPrimitiveExpressionFamily } from "../modules/module-bindings.js";
 import { asVal, irDynamic, irVal, type IrFuncRef, type IrType, type IrValueId } from "../nodes.js";
-import { lowersAsPreparedComponent } from "../prepared-program/prepared-component-ownership.js";
 import { coerceIrValueToExternref } from "../dynamic/value-coercion.js";
 
 const F64: IrType = irVal({ kind: "f64" });
@@ -99,16 +98,6 @@ const PLANS: ReadonlyMap<IrAmbientGlobalFunctionName, AmbientGlobalFunctionPlan>
   ],
 ]);
 
-/** Does `scope` admit a call at `expr`? See {@link UnitScope}. */
-function unitScopeAdmits(scope: UnitScope, expr: ts.CallExpression): boolean {
-  if (scope === "any") return true;
-  if (lowersAsPreparedComponent(expr)) return false;
-  if (scope === "es-module-top-level-function" || ts.isExternalModule(expr.getSourceFile())) return true;
-  const unit = ts.findAncestor(expr.parent, ts.isFunctionLike);
-  if (unit === undefined || (ts.isFunctionDeclaration(unit) && ts.isSourceFile(unit.parent))) return true;
-  return !ts.isClassElement(unit) && ts.findAncestor(unit.parent, ts.isFunctionLike) === undefined;
-}
-
 interface IrAmbientGlobalFunctionCall {
   readonly name: IrAmbientGlobalFunctionName;
   readonly plan: AmbientGlobalFunctionPlan;
@@ -161,22 +150,6 @@ function ambientGlobalFunctionCall(
   if (!isUnshadowedLibBinding(callee.root, admission.isLibOnlyBinding)) return null;
   if (plan.staticTextFolded && admission.foldsAtCompileTime(expr)) return null;
   return { name: callee.name as IrAmbientGlobalFunctionName, plan, root: callee.root, operands };
-}
-
-/** An admitted call as the selector sees it: a lowering, not a call edge. */
-export interface IrAdmittedAmbientGlobalFunctionCall {
-  readonly arguments: readonly ts.Expression[];
-  readonly result: AmbientGlobalFunctionPlan["result"];
-}
-
-/** The selector's admission: the shared one, and the row's {@link UnitScope}. */
-export function admitAmbientGlobalFunctionCall(
-  expr: ts.CallExpression,
-  admission: IrAmbientGlobalFunctionAdmission,
-): IrAdmittedAmbientGlobalFunctionCall | null {
-  const call = ambientGlobalFunctionCall(expr, admission);
-  if (call === null || !unitScopeAdmits(call.plan.scope, expr)) return null;
-  return { arguments: expr.arguments, result: call.plan.result };
 }
 
 /** What the lowering needs from from-ast (no import of the lowerer itself). */

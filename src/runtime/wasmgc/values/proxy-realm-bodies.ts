@@ -10,18 +10,23 @@
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
+import {
+  byFunctionLink,
+  functionLink,
+  inheritsFromProxy,
+  linkedProxy,
+  linkOf,
+  PROXY_FIELD,
+  type ProxyLinkOperands,
+  type SlottedTypes,
+} from "./proxy-link-bodies.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
-
-/**
- * `link`: null for a proxy. `holder`, only where ordinary objects have optional fields: the object that has the proxy's
- * (`object-holder-bodies.ts`).
- */
-export const PROXY_FIELD = { target: 0, handler: 1, link: 2, holder: 3 } as const;
 
 export const createProxyCarrierType = (hasHolder: boolean): StructTypeDef => ({
   kind: "struct",
   name: "$Proxy",
+  role: "js-object",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
     { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: true },
@@ -35,10 +40,10 @@ const proxy = (proxyTypeIdx: number): NeutralInstr[] => [
   { op: "value.to_object" },
   { op: "object.as", type: proxyTypeIdx },
 ];
-const isProxy = (proxyTypeIdx: number, value: number): NeutralInstr[] => [
+const holds = (typeIdx: number, value: number): NeutralInstr[] => [
   { op: "local.get", index: value },
   { op: "value.to_object" },
-  { op: "object.is", type: proxyTypeIdx },
+  { op: "object.is", type: typeIdx },
 ];
 
 /** The operand {@link abortOnProxy} takes: the proxy carrier, where the realm holds proxies. */
@@ -53,27 +58,35 @@ export interface ProxyOperand {
 export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): NeutralInstr[] =>
   proxyTypeIdx === undefined
     ? []
-    : [...isProxy(proxyTypeIdx, value), { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }];
+    : [...holds(proxyTypeIdx, value), { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }];
 
-/** `(externref) -> i32`: whether param 0 is a proxy. */
-export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({
-  locals: [],
-  body: isProxy(proxyTypeIdx, 0),
-});
+/**
+ * `(externref) -> i32`: whether param 0 is a proxy, or (#9401, `links`) an object with one among its prototypes; the types
+ * `slotted` have internal slots.
+ */
+export function buildIsProxyDefinition(
+  proxyTypeIdx: number,
+  slotted: SlottedTypes,
+  links?: ProxyLinkOperands,
+): Definition {
+  if (links === undefined) return { locals: [], body: holds(proxyTypeIdx, 0) };
+  const cursor = 1;
+  return {
+    locals: [{ name: "cursor", type: { kind: "ref_null", typeIdx: links.objectTypeIdx } }],
+    body: [
+      ...holds(proxyTypeIdx, 0),
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
+      ...inheritsFromProxy(links, slotted, 0, cursor),
+    ],
+  };
+}
 
 /**
  * (#8602) Widens the i32 test on the stack by "or the externref `local` holds a proxy", where the realm holds proxies:
  * a function's place takes a proxy too, whose [[Call]] the realm's built-in caller runs.
  */
 export const orProxyTest = (local: number, proxyTypeIdx: number | undefined): NeutralInstr[] =>
-  proxyTypeIdx === undefined
-    ? []
-    : [
-        { op: "local.get", index: local },
-        { op: "value.to_object" },
-        { op: "object.is", type: proxyTypeIdx },
-        { op: "i32.or" },
-      ];
+  proxyTypeIdx === undefined ? [] : [...holds(proxyTypeIdx, local), { op: "i32.or" }];
 
 /**
  * `(target, handler) -> externref`: §10.5.14 ProxyCreate's new proxy. `linked`: `(target, handler, link)`, a new object
@@ -98,12 +111,38 @@ export const buildProxyCreateDefinition = (
 
 /**
  * `(externref) -> externref`: the proxy param 0's [[ProxyTarget]], [[ProxyHandler]] or link (`field`), null for no
- * link.
+ * link. (#9401, `links`) An object or a function with a proxy among its prototypes holds its own properties itself, and
+ * its link is its [[Prototype]].
  */
-export const buildProxySlotDefinition = (proxyTypeIdx: number, field: "target" | "handler" | "link"): Definition => ({
-  locals: [],
-  body: [...proxy(proxyTypeIdx), { op: "record.get", type: proxyTypeIdx, field: PROXY_FIELD[field] }],
-});
+export function buildProxySlotDefinition(
+  proxyTypeIdx: number,
+  field: "target" | "handler" | "link",
+  links?: ProxyLinkOperands,
+): Definition {
+  const read: NeutralInstr[] = [
+    ...proxy(proxyTypeIdx),
+    { op: "record.get", type: proxyTypeIdx, field: PROXY_FIELD[field] },
+  ];
+  if (links === undefined || field === "handler") return { locals: [], body: read };
+  const object: NeutralInstr[] = [{ op: "local.get", index: 0 }];
+  const ofObject =
+    field === "target"
+      ? object
+      : byFunctionLink(
+          links,
+          object,
+          (functions) => functionLink(functions, object),
+          linkedProxy(links, object, [...linkOf(links, object), { op: "value.from_object" }]),
+          { kind: "val", type: { kind: "externref" } },
+        );
+  return {
+    locals: [],
+    body: [
+      ...holds(proxyTypeIdx, 0),
+      { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: read, else: ofObject },
+    ],
+  };
+}
 
 /**
  * (#8602) `(externref) -> i32`: IsCallable(param 0). `isFunction` answers for a value that is no proxy; a proxy has
@@ -120,7 +159,7 @@ export const buildProxyCallableDefinition = (
       op: "loop",
       blockType: { kind: "empty" },
       body: [
-        ...buildIsProxyDefinition(proxyTypeIdx).body,
+        ...holds(proxyTypeIdx, 0),
         {
           op: "if",
           blockType: { kind: "empty" },

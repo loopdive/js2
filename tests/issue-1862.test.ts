@@ -5,15 +5,12 @@
 // unified worker, so it must recycle and retry poison-class compile results
 // before JSONL recording, not only in the older compile-only worker.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isPoisonCompileError, poisonRecycleReason } from "../scripts/test262-poison-error.mjs";
+import { runTest262Row } from "../scripts/test262-row.mjs";
 
-const ROOT = join(__dirname, "..");
-
-function readRepo(path: string) {
-  return readFileSync(join(ROOT, path), "utf-8");
+function fail(message: string): never {
+  throw new Error(message);
 }
 
 describe("#1862 poison-class test262 worker failures", () => {
@@ -30,37 +27,15 @@ describe("#1862 poison-class test262 worker failures", () => {
     expect(isPoisonCompileError("WebAssembly.LinkError: import object field is not a Function")).toBe(false);
   });
 
-  it("makes the unified worker recycle poison compile results before negative-test pass handling", () => {
-    const worker = readRepo("scripts/test262-worker.mjs");
-
-    expect(worker).toContain('import { poisonRecycleReason } from "./test262-poison-error.mjs";');
-    expect(worker).toContain("const recycleReason = poisonRecycleReason(errMsg);");
-    expect(worker).toContain("if (recycleReason) {");
-
-    const poisonBranch = worker.indexOf("if (recycleReason) {");
-    const negativeBranch = worker.indexOf("// Negative parse/early tests: compile error = pass");
-    expect(poisonBranch).toBeGreaterThan(-1);
-    expect(negativeBranch).toBeGreaterThan(-1);
-    expect(poisonBranch).toBeLessThan(negativeBranch);
-
-    const branchBody = worker.slice(poisonBranch, negativeBranch);
-    expect(branchBody).toContain('status: "compile_error"');
-    expect(branchBody).toContain("recycleReason");
-  });
-
-  it("retries poison compile_error rows before the test262 JSONL fallback records them", () => {
-    const shared = readRepo("tests/test262-shared.ts");
-
-    expect(shared).toContain('import { isPoisonCompileError } from "../scripts/test262-poison-error.mjs";');
-    expect(shared).toContain('label: relPath + " [poison retry]"');
-    expect(shared).toContain("Poison-error retries (#1862)");
-
-    const poisonRetry = shared.indexOf('r.status === "compile_error" && isPoisonCompileError(r.error)');
-    const fallbackRecord = shared.indexOf(
-      "const error = r.error ? adjustErrorLines(r.error, lineAdjustOffset) : r.status;",
-    );
-    expect(poisonRetry).toBeGreaterThan(-1);
-    expect(fallbackRecord).toBeGreaterThan(-1);
-    expect(poisonRetry).toBeLessThan(fallbackRecord);
+  it("asks for a new worker after a poison-class compile error, and only after one", async () => {
+    const recyclesAfter = async (message: string) => {
+      const compiler = new Proxy({}, { get: () => () => fail(message) });
+      const job = { id: 1, source: "1;" };
+      const row = await runTest262Row(compiler as never, job, { request: {}, realmLibraries: [], workerPid: 1 });
+      expect(row.status).toBe("compile_error");
+      return row.recycle === true;
+    };
+    expect(await recyclesAfter("Binary emit error: offset is out of bounds")).toBe(true);
+    expect(await recyclesAfter("Cannot find name 'x'")).toBe(false);
   });
 });

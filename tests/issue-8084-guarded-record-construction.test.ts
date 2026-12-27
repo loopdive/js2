@@ -5,7 +5,7 @@ import * as construction from "../src/backend/wasmgc/program/record-construction
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { isLocalAccess, walkInstructionDag, walkInstructions } from "../src/wasm/model/instruction-walk.js";
@@ -342,6 +342,8 @@ it("returns the initialized record on a false field chain and runs the shared su
       delete options.extra;
       Object.defineProperty(options, "extra", {get: function() { calls++; throw 7; }});
       try { reader.make(8, 80); } catch (error) { calls += error; }
+      // A read by a computed key keeps an entry and its reader general objects, which have records (#9150).
+      if (d[text[0]] !== undefined || reader[text[0]] !== undefined) return -1;
       return inspect(text) + inspect(a) + inspect(b) + inspect(c) + inspect(d) + inspect(e) +
         e.range + f.extra + f.range + calls * 100;
     }

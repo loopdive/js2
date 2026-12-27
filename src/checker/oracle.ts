@@ -26,6 +26,7 @@
  * `{ kind: "unresolvable" }` / `undefined` — never a guess.
  */
 import type { IdentifierWrite } from "../shared/binding-writes.js";
+import { TYPED_ARRAY_NAMES } from "../shared/contracts/value-bridge-abi.js";
 import { perChecker } from "../shared/per-checker.js";
 import { ts } from "../ts-api.js";
 import { symbolShadowsBuiltinGlobal } from "./builtin-shadow.js"; // (#5096) intrinsic-shadow claim gate
@@ -67,6 +68,17 @@ export type TypeFact =
   | { kind: "any" }
   | { kind: "unknown" }
   | { kind: "unresolvable" };
+
+/** What TypeScript's `object` says, which does not exclude a function. */
+export const OBJECT_OR_FUNCTION: TypeFact = {
+  kind: "union",
+  parts: [{ kind: "object" }, { kind: "function" }],
+  nullable: false,
+  undefinable: false,
+};
+
+/** The parts of a union, or the fact itself. */
+export const partsOfFact = (fact: TypeFact): readonly TypeFact[] => (fact.kind === "union" ? fact.parts : [fact]);
 
 /**
  * Opaque type-identity token replacing `ts.Type`-as-Map-key uses
@@ -222,17 +234,7 @@ export const BUILTIN_NAMES = new Set([
   "Symbol",
   "WeakMap",
   "WeakSet",
-  "Int8Array",
-  "Uint8Array",
-  "Uint8ClampedArray",
-  "Int16Array",
-  "Uint16Array",
-  "Int32Array",
-  "Uint32Array",
-  "Float32Array",
-  "Float64Array",
-  "BigInt64Array",
-  "BigUint64Array",
+  ...TYPED_ARRAY_NAMES,
 ]);
 
 const checkerOracles = new WeakMap<ts.TypeChecker, TsCheckerOracle>();
@@ -655,7 +657,7 @@ export class TsCheckerOracle implements TypeOracle {
           undefinable = true;
           continue;
         }
-        parts.push(this.factOfType(p, depth + 1));
+        parts.push(...partsOfFact(this.factOfType(p, depth + 1)));
       }
       // boolean literals present as a 2-part union true|false — collapse.
       if (parts.length > 0 && parts.every((p) => p.kind === "boolean")) {
@@ -708,6 +710,7 @@ export class TsCheckerOracle implements TypeOracle {
       if (name && name !== "__type" && name !== "__object") return { kind: "class", name };
       return { kind: "object" };
     }
+    if (f & ts.TypeFlags.NonPrimitive) return OBJECT_OR_FUNCTION;
     return { kind: "unresolvable" };
   }
 }
@@ -749,19 +752,7 @@ const unwrapExpr = (x: ts.Expression): ts.Expression =>
     ? unwrapExpr(x.expression)
     : x;
 
-const TYPED_ARRAY_NAMES = new Set([
-  "Int8Array",
-  "Uint8Array",
-  "Uint8ClampedArray",
-  "Int16Array",
-  "Uint16Array",
-  "Int32Array",
-  "Uint32Array",
-  "Float32Array",
-  "Float64Array",
-  "BigInt64Array",
-  "BigUint64Array",
-]);
+const TYPED_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_NAMES);
 
 /**
  * (#7156) May a value of this type be a class instance whose keys an unknown
@@ -781,7 +772,7 @@ function mayBeInstanceType(checker: ts.TypeChecker, t: ts.Type, depth = 0): bool
   if (!(f & ts.TypeFlags.Object)) return false;
   const c = checker as ts.TypeChecker & { isArrayType?(t: ts.Type): boolean; isTupleType?(t: ts.Type): boolean };
   if (c.isArrayType?.(t) || c.isTupleType?.(t)) return false;
-  if (t.symbol && TYPED_ARRAY_NAMES.has(t.symbol.name)) return false;
+  if (t.symbol && TYPED_ARRAYS.has(t.symbol.name)) return false;
   // An index-signature-only type is exempt only when its values cannot be
   // anything: a class instance converts to `Record<string, any>` implicitly.
   const indexTypes = [t.getStringIndexType(), t.getNumberIndexType()].filter((x): x is ts.Type => !!x);
@@ -1179,86 +1170,6 @@ function forInKeysOfType(
   return [...indices, ...ordered.filter((k) => !isArrayIndexKey(k))];
 }
 
-/**
- * (#1930 Slice 3 — the Q-TAG syntactic spine) Does this expression
- * SYNTACTICALLY produce a JS boolean? THE single definition of the
- * boolean-producing spine, extracted verbatim from `declarations.ts`'s
- * `isBooleanExpr` kernel-fixpoint closure (#2795) so future edits happen in
- * one place. The accept-set is EXACTLY the extracted matcher's:
- *
- *   - `true` / `false` literals
- *   - `!x` (boolean regardless of operand)
- *   - relational / equality binaries (`< <= > >= == === != !==`) and
- *     `instanceof` / `in`
- *   - `&&` / `||` when BOTH operands qualify
- *   - ternary when BOTH branches qualify
- *   - a call `f(...)` when `isBooleanCallable(f)` says so (the kernel
- *     fixpoint passes live membership of its boolean-kernel set; the default
- *     recognizes only `Boolean(x)`)
- *   - parenthesized / `as` / non-null / type-assertion wrappers recurse
- *
- * Pure function of (AST, hook) — Constraint-A-clean: the hook is an explicit
- * input, so the fixpoint's evolving candidate set stays with its owner.
- * Deliberately SEPARATE from `TypeOracle.isBooleanProducing` (the
- * checker-fact lane): merging them would newly brand kernels whose returns
- * are checker-typed-boolean identifiers the syntactic spine rejects (e.g. a
- * `: boolean` param read) — a behavior change needing its own measured slice
- * (recorded as verdict V6 in the issue's divergence table).
- */
-export function isSyntacticallyBooleanExpr(
-  expr: ts.Expression,
-  isBooleanCallable: (name: string) => boolean = (name) => name === "Boolean",
-  depth = 0,
-): boolean {
-  if (depth > 64) return false;
-  if (ts.isParenthesizedExpression(expr)) {
-    return isSyntacticallyBooleanExpr(expr.expression, isBooleanCallable, depth + 1);
-  }
-  if (ts.isAsExpression(expr) || ts.isTypeAssertionExpression(expr) || ts.isNonNullExpression(expr)) {
-    return isSyntacticallyBooleanExpr(expr.expression, isBooleanCallable, depth + 1);
-  }
-  if (expr.kind === ts.SyntaxKind.TrueKeyword || expr.kind === ts.SyntaxKind.FalseKeyword) return true;
-  if (ts.isPrefixUnaryExpression(expr)) {
-    // `!x` is boolean regardless of operand type.
-    return expr.operator === ts.SyntaxKind.ExclamationToken;
-  }
-  if (ts.isBinaryExpression(expr)) {
-    const op = expr.operatorToken.kind;
-    if (
-      op === ts.SyntaxKind.LessThanToken ||
-      op === ts.SyntaxKind.LessThanEqualsToken ||
-      op === ts.SyntaxKind.GreaterThanToken ||
-      op === ts.SyntaxKind.GreaterThanEqualsToken ||
-      op === ts.SyntaxKind.EqualsEqualsToken ||
-      op === ts.SyntaxKind.ExclamationEqualsToken ||
-      op === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-      op === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
-      op === ts.SyntaxKind.InstanceOfKeyword ||
-      op === ts.SyntaxKind.InKeyword
-    ) {
-      return true;
-    }
-    // `&&` / `||` are boolean only when BOTH operands are boolean.
-    if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
-      return (
-        isSyntacticallyBooleanExpr(expr.left, isBooleanCallable, depth + 1) &&
-        isSyntacticallyBooleanExpr(expr.right, isBooleanCallable, depth + 1)
-      );
-    }
-    return false;
-  }
-  if (ts.isConditionalExpression(expr)) {
-    return (
-      isSyntacticallyBooleanExpr(expr.whenTrue, isBooleanCallable, depth + 1) &&
-      isSyntacticallyBooleanExpr(expr.whenFalse, isBooleanCallable, depth + 1)
-    );
-  }
-  if (ts.isCallExpression(expr) && ts.isIdentifier(expr.expression)) {
-    return isBooleanCallable(expr.expression.text);
-  }
-  return false;
-}
-
 /** Fact → static JS tag, when unambiguous. */
 export function jsTagOfFact(fact: TypeFact): JsTag | undefined {
   switch (fact.kind) {
@@ -1279,9 +1190,10 @@ export function jsTagOfFact(fact: TypeFact): JsTag | undefined {
     case "array":
     case "tuple":
     case "object":
-    case "builtin":
     case "class":
       return "object";
+    case "builtin":
+      return fact.name === "Function" ? "function" : "object";
     case "function":
       return "function";
     default:
@@ -1292,7 +1204,7 @@ export function jsTagOfFact(fact: TypeFact): JsTag | undefined {
 /** (#8391) Every static JS tag a value of `fact` may have: of a union, its parts'. An unknown part adds none. */
 export function jsTagsOfFact(fact: TypeFact): ReadonlySet<JsTag> {
   const tags = new Set<JsTag>();
-  for (const part of fact.kind === "union" ? fact.parts : [fact]) {
+  for (const part of partsOfFact(fact)) {
     const tag = jsTagOfFact(part);
     if (tag !== undefined) tags.add(tag);
   }

@@ -1,9 +1,9 @@
 // Native Messaging host, compiled to standalone WASI by js2wasm — the **node:fs**
 // synchronous-stdio variant.
 //
-//   npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --no-ir --target wasi -o out
+//   npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --target wasi -o out
 //
-// `--target wasi` ALONE (no `--link node:fs`) emits a SELF-CONTAINED WASI
+// `--target wasi` emits a SELF-CONTAINED WASI
 // Preview-1 command module: it imports ONLY `wasi_snapshot_preview1` (fd_read /
 // fd_write), owns + exports its own `memory`, and runs directly under a WASI
 // host such as wasmtime — no node:fs shim, no Node runtime (#2655). This is the
@@ -16,13 +16,6 @@
 // primitives (this is also what Javy uses: `Javy.IO.readSync`). `readSync(0,…)` /
 // `writeSync(1,…)` are fd-based (integer fd 0=stdin, 1=stdout), NOT path-based —
 // no filesystem involved; under real node they call the real fs.
-//
-//   npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --no-ir --target wasi --link node:fs -o out
-//
-// is the VARIANT that lowers the same calls to imported `node:fs` shim calls
-// (`node-fs.wat`, which maps them to WASI fd_read / fd_write) — useful when the
-// same binary should link against an external `node:fs` provider rather than
-// owning the syscalls itself.
 //
 // Native Messaging protocol frames each message as a 4-byte little-endian length
 // prefix followed by a UTF-8 **JSON** body, exchanged over the host process's
@@ -48,8 +41,7 @@
 // browser per-host->extension-message limit). The re-chunk is this variant's
 // deliberate demo: a body > 1 MiB streams back through a single reused 1 MiB
 // buffer as a sequence of valid <=1 MiB JSON frames, so resident memory stays
-// flat (~a couple MiB) regardless of message size. `nm_js2wasm_deno.ts` injects Deno
-// stdio with NO cap (verbatim echo) into the SAME core.
+// flat regardless of message size.
 //
 // The seam is two FUNCTION references (`nodeFsRead` / `nodeFsWrite`), not an
 // object: passing a struct value across the bundled-module boundary traps at
@@ -59,27 +51,30 @@
 // js2wasm support today (#2631):
 //   - stdin  : readSync(0, buf, { offset, length }) does one binary, incremental
 //              fd=0 read into the caller's typed buffer, returning the byte count.
-//   - stdout : writeSync(1, bytes, off) writes raw bytes to fd=1 with NO trailing
-//              newline; the partial-write loop drains the whole buffer.
+//   - stdout : writeSync(1, bytes, off, count) writes raw bytes to fd=1 with NO trailing
+//              newline; the partial-write loop drains all `count` bytes.
 
 import { readSync, writeSync } from "node:fs";
 import { runNmHost } from "./nm_js2wasm_sync_framing.ts";
 
-// ONE incremental fd=0 read filling the WHOLE buffer it is handed (offset 0,
-// length = buf.length); returns the byte count (0 at EOF — the core treats
-// `<= 0` as EOF).
-function nodeFsRead(buf: Uint8Array): number | null {
-  return readSync(0, buf, { offset: 0, length: buf.length });
+// ONE incremental fd=0 read to the place the core asks for; returns the byte count
+// (0 at EOF: the core treats `<= 0` as EOF).
+function nodeFsRead(buf: Uint8Array, at: number, count: number): number | null {
+  return readSync(0, buf, { offset: at, length: count });
 }
 
-// Drain the WHOLE of `buf` to fd 1; the offset form writes from `buf[n..]`.
-function nodeFsWrite(buf: Uint8Array): void {
+// Drain the first `count` bytes of `buf` to `fd`.
+function drain(fd: number, buf: Uint8Array, count: number): void {
   let n = 0;
-  while (n < buf.length) {
-    const w = writeSync(1, buf, n);
+  while (n < count) {
+    const w = writeSync(fd, buf, n, count - n);
     if (w <= 0) return; // error; nothing more we can do on this frame
     n = n + w;
   }
+}
+
+function nodeFsWrite(buf: Uint8Array, count: number): void {
+  drain(1, buf, count);
 }
 
 // Copy the ASCII bytes of a literal `s` into `out` at `pos`; return the new pos.
@@ -132,19 +127,7 @@ function nodeFsLog(declaredLen: number): void {
   p = putUint(scratch, p, declaredLen);
   scratch[p] = 10; // '\n'
   p = p + 1;
-  // Write exactly `p` bytes (writeSync drains buf.length - offset, so size to fit).
-  const bytes = new Uint8Array(p);
-  let k = 0;
-  while (k < p) {
-    bytes[k] = scratch[k];
-    k = k + 1;
-  }
-  let m = 0;
-  while (m < bytes.length) {
-    const w = writeSync(2, bytes, m);
-    if (w <= 0) return;
-    m = m + w;
-  }
+  drain(2, scratch, p);
 }
 
 export function main(): void {

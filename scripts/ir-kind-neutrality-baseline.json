@@ -1,16 +1,16 @@
 {
-  "generated": "2026-12-25",
+  "generated": "2026-12-27",
   "populationRule": "A kind is in scope iff it is the `readonly kind` discriminant of a top-level `export interface` that is an arm of the `IrInstr` or `IrTerminator` union in src/ir/nodes.ts. Excluded: the symbolic-reference types IrFuncRef/IrGlobalRef/IrTypeRef (kinds func/global/type) and every inline union member of a payload type. See scripts/check-ir-kind-neutrality.mjs.",
   "ratchet": {
     "unresolved": 3,
     "jsInCore": 0
   },
   "counts": {
-    "total": 106,
-    "neutral": 60,
+    "total": 114,
+    "neutral": 68,
     "js": 43,
     "unresolved": 3,
-    "core": 63,
+    "core": 71,
     "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
@@ -74,12 +74,33 @@
       "why": "Branch to a named enclosing loop frame in break or continue mode. Labeled break/continue is C-family, not ECMAScript-specific.",
       "evidence": ["src/ir/core/nodes.ts#930bf31541c8"]
     },
+    "buffer.copy": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferCopy",
+      "why": "Moves raw elements between two buffers of the same storage, or within one. The surrounding IR compares the places with the lengths and the order of overlapping ranges with that of the loop.",
+      "evidence": ["src/ir/core/nodes.ts#3869d473c51c"]
+    },
+    "buffer.fill": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferFill",
+      "why": "As many stores of one value as a count says, which all lie in the buffer. The surrounding IR compares the places with the length.",
+      "evidence": ["src/ir/core/nodes.ts#129c7f147218"]
+    },
     "buffer.get": {
       "verdict": "neutral",
       "where": "core",
       "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferGet",
       "why": "A planned in-bounds load of a number at an i32 index into memory that the program allocates once. The surrounding IR compares the index with the length and answers a missing element.",
       "evidence": ["src/ir/core/nodes.ts#752005cf8af0"]
+    },
+    "buffer.matches": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferMatches",
+      "why": "Counts how many of the next int32 elements, which all lie in the buffer, are in an ordered relation to an i32. The surrounding IR proves that they do and that the loop asks for nothing else.",
+      "evidence": ["src/ir/core/nodes.ts#499980345599"]
     },
     "buffer.set": {
       "verdict": "neutral",
@@ -410,7 +431,7 @@
       "where": "dialect",
       "declaredAt": "src/ir/core/dialect/js.ts#IrInstrForOfString",
       "why": "This is `%String.prototype%[@@iterator]` inlined as a statement form. The per-iteration element is a CODE POINT rendered as a one-element string — the intent field resolves to `__str_charAt_cp`, deliberately not the code-unit `string.char_at` next door. Its general sibling `forof.iter` is already in the dialect, so keeping the string specialization in core splits one protocol across the boundary.",
-      "evidence": ["src/ir/core/dialect/js.ts#3e17367e06f8", "src/legacy/ir-bridge/integration.ts#1fe930603d42"]
+      "evidence": ["src/ir/core/dialect/js.ts#3e17367e06f8", "src/ir/lowering/for-of-instructions.ts#1fe930603d42"]
     },
     "forof.vec": {
       "verdict": "neutral",
@@ -549,6 +570,34 @@
       "why": "A value that a loop carries from one pass to the next, of any IR type.",
       "evidence": ["src/ir/core/nodes.ts#f7e6c2f10b21"]
     },
+    "memory.bulk": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryBulk",
+      "why": "Copies or fills a stretch of the same memory, as `memmove` and `memset` of C do.",
+      "evidence": ["src/ir/core/nodes.ts#ab169eb513b1"]
+    },
+    "memory.grow": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryGrow",
+      "why": "More of the same memory, for the allocator that the program brings along.",
+      "evidence": ["src/ir/core/nodes.ts#c8ba16e56bc0"]
+    },
+    "memory.load": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryLoad",
+      "why": "A read from an address that the program computed itself. JavaScript has no addresses; C has.",
+      "evidence": ["src/ir/core/nodes.ts#7effeb4c91d1"]
+    },
+    "memory.store": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryStore",
+      "why": "The store that belongs to `memory.load`.",
+      "evidence": ["src/ir/core/nodes.ts#a813c94b55bc"]
+    },
     "object.get": {
       "verdict": "neutral",
       "where": "core",
@@ -569,6 +618,13 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrObjectSet",
       "why": "Static field write by name. The JS `[[Set]]` path is `dyn.member_set`, which is in the dialect.",
       "evidence": ["src/ir/core/nodes.ts#f4cfaf82cb78", "src/ir/core/dialect/js.ts#9b1a67fe2db2"]
+    },
+    "object.temporary": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrObjectTemporary",
+      "why": "Says how long an object lives, for a backend that manages memory itself. It reads nothing and runs nothing.",
+      "evidence": ["src/ir/core/nodes.ts#9cfb04a6992d"]
     },
     "raw.wasm": {
       "verdict": "neutral",
@@ -667,12 +723,8 @@
       "verdict": "unresolved",
       "where": "core",
       "declaredAt": "src/ir/core/nodes.ts#IrInstrStringLen",
-      "why": "The MEANING is settled and it is not encoding-parameterized: every backend returns the UTF-16 CODE-UNIT count. The linear backend calls `__str_length_utf16` regardless of `inputEncoding`, and the WasmGC native provider reads a field documented as the UTF-16 code-unit length. What is NOT settled is the placement: that commitment is shared verbatim with Java/C#/the whole UTF-16 family, so it is not ECMAScript-specific the way `char_at`'s out-of-range sentinel is, yet it is a language commitment a Rust or Python producer could not use.",
-      "evidence": [
-        "src/ir/core/nodes.ts#df278d698120",
-        "src/legacy/ir-bridge/linear-integration.ts#b4f6fcce6b24",
-        "src/ir/core/string-types.ts#e6c839b278b4"
-      ],
+      "why": "The MEANING is settled and it is not encoding-parameterized: every backend returns the UTF-16 CODE-UNIT count: the native string reads a field documented as the UTF-16 code-unit length. What is NOT settled is the placement: that commitment is shared verbatim with Java/C#/the whole UTF-16 family, so it is not ECMAScript-specific the way `char_at`'s out-of-range sentinel is, yet it is a language commitment a Rust or Python producer could not use.",
+      "evidence": ["src/ir/core/nodes.ts#df278d698120", "src/ir/core/string-types.ts#e6c839b278b4"],
       "settledBy": "A policy call phase 2 has to make anyway: does `js` mean ECMAScript-SPECIFIC, or LANGUAGE-COMMITTED? If the former, `string.len` stays in core with a documented commitment; if the latter it moves — and the same answer then governs a future `utf16-string` dialect shared by the family, which is the third option."
     },
     "string.repeat": {

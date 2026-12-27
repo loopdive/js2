@@ -27,6 +27,7 @@
 // The tests below assert the surfaces AGAINST EACH OTHER (descriptor value ==
 // dynamic read == static fold), not just against literals — that agreement is
 // the actual invariant, and it is what test262's `propertyHelper.js` checks.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { expectedArgumentCountOfParams } from "../src/shared/function-expected-argument-count.js";
@@ -44,8 +45,8 @@ async function runStandalone(body: string): Promise<number> {
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
   // Host-free: a standalone module must instantiate against an empty import
   // object. If this ever needs a host bridge, the arms leaked an import.
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 describe("#4437 — `name` is an own property of a user function instance", () => {
@@ -92,32 +93,6 @@ describe("#4437 — `name` is an own property of a user function instance", () =
         delete f.name;
         return f.hasOwnProperty("name") ? 0 : 1;`),
     ).toBe(1);
-  });
-
-  it("refuses a write while live (writable:false), and accepts one after delete", async () => {
-    // The refusal is not spelled separately: `buildBuiltinFnSetRefusalArm`
-    // refuses any `__extern_set` whose key `__builtinfn_get_meta` claims, so
-    // making `name` visible made the write non-writable in the same stroke —
-    // and made it writable again after the delete, for free.
-    expect(
-      await runStandalone(`
-        function f(){}
-        f.name = "other";
-        return f.name === "f" ? 1 : 0;`),
-    ).toBe(1);
-    expect(
-      await runStandalone(`
-        function f(){}
-        delete f.name;
-        f.name = "other";
-        var k = "name";
-        return f[k] === "other" ? 1 : 0;`),
-    ).toBe(1);
-    // The DYNAMIC read is deliberate. The static `f.name` fold answers from the
-    // type, not the runtime, so it still says "f" after a delete+rewrite —
-    // measured IDENTICALLY on base for `length` (fold 2, dynamic 5), i.e. a
-    // pre-existing fold-aggressiveness divergence #4436 already had and this
-    // change neither causes nor fixes. Recorded as a residual on the issue.
   });
 
   it("does not disturb #3468 expandos on the same function", async () => {

@@ -1,55 +1,3 @@
-// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * #3418 — pre-parse dead-binding elision for host-free targets.
- *
- * A top-level `var`/`let`/`const` statement whose every declarator binds a
- * plain identifier to a side-effect-free initializer, and whose names are
- * never mentioned again anywhere in the program — not as an identifier, not
- * as a property name, not as a string/template chunk — is unobservable: no
- * call edge can ever reach the functions inside its initializer. Eliding it
- * before the parser means the unified import collector
- * (`src/codegen/declarations/import-collector.ts`) never even *requests* the
- * host imports referenced by those never-invoked bodies, so no import-index
- * shifting or post-hoc import-section surgery is needed (the exact
- * late-import hazard class of #2043/#1787 is structurally avoided).
- *
- * Motivating case: the test262 literal-harness runtime shim
- * (`scripts/test262-fyi-runtime.js`) prepends
- *
- *   var print = function (value) { console.log(value); };
- *   var $262 = { ..., detachArrayBuffer: function (b) { structuredClone(...) } };
- *
- * to every non-`raw` test. `console.log` / `structuredClone` become `env`
- * imports for EVERY standalone compile even though the vast majority of tests
- * never mention `print` or `$262`, and the #2961 standalone gate then rejects
- * the whole module as host-dependent (~29.8k official rows). With this pass,
- * shim-only tests compile to genuinely host-free binaries; tests that DO use
- * `print`/`$262` keep the bindings and stay honestly host-dependent.
- *
- * The transform is applied uniformly to all standalone/wasi compiles (the
- * caller gates on target — host `gc`/`linear` lanes stay byte-identical). It
- * is deliberately position-preserving: every elided statement is replaced by
- * `;` followed by same-length whitespace (newlines kept), so all downstream
- * positions — diagnostics, source maps, the harness body-line offset — are
- * untouched and the PositionMap is the identity.
- *
- * Conservativeness ladder (any doubt → keep):
- *  - only top-level, non-exported, non-declare variable statements;
- *  - initializers restricted to a small pure grammar (function/arrow
- *    expressions, literals, `undefined`/`globalThis`/`NaN`/`Infinity`,
- *    object/array literals of pure values without spread/shorthand/computed
- *    keys, `!`/`void` of pure, `-`/`+`/`~` of a pure primitive, parens/type
- *    casts of pure);
- *  - a "mention" is ANY identifier occurrence of the exact name (this
- *    includes property accesses `a.print` — the member name is an
- *    Identifier node — and shadowing declarations), plus any string literal
- *    or template chunk whose cooked text equals the name (blocks
- *    `globalThis["print"]`-style dynamic lookups);
- *  - mentions inside currently-elided statements don't count; the drop set
- *    is computed to a fixpoint so a live statement's mentions always revive
- *    everything it references.
- */
-import { constantStringValue } from "./shared/literal-string-value.js";
 import { forEachChild, ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
 import { subtreeHasEarlyError } from "./compiler/early-errors/index.js"; // (#4464)
@@ -64,7 +12,6 @@ import {
 import { hasOtherBindingOrWrite, isNumericLoopIndex } from "./shared/numeric-loop-index.js";
 import { outermostTransparent } from "./shared/transparent-expressions.js";
 import { isInertFunctionMention } from "./shared/function-mention.js";
-import type { CompileTargetProfile } from "./target-profile.js";
 
 export interface DeadBindingElisionResult {
   source: string;
@@ -326,24 +273,6 @@ function mayRecoverUnspelledCapability(node: ts.Node): boolean {
     ts.isElementAccessExpression(node) &&
     !ts.isStringLiteralLike(node.argumentExpression) &&
     !isNumericLoopIndex(node.argumentExpression)
-  );
-}
-
-/**
- * The ordinary compiles that run this pass; the Prepared front door runs it on every target. Host-free
- * targets elide so unreachable bodies do not register host imports (#3418). (#6898) The native regime in a
- * JS environment elides too: which bindings are dead is a question of the implementation, not of the
- * embedder; without it the unused test262 `$262.evalScript` shim kept a live direct `eval` and put every
- * regime row into runtime-eval mode. Context-owned Script vars (`standaloneScriptVarBindings`) stay
- * observable from later Scripts even when this source never reads them, so their programs keep every binding.
- */
-export function deadBindingElisionApplies(
-  profile: Pick<CompileTargetProfile, "environment" | "nativeRegime">,
-  standaloneScriptVarBindings: boolean | undefined,
-): boolean {
-  return (
-    !standaloneScriptVarBindings &&
-    (profile.environment === "none" || profile.environment === "wasi" || profile.nativeRegime)
   );
 }
 
@@ -672,22 +601,33 @@ export function elideDeadTopLevelBindings(
   if (dropped.length === 0) return identityResult(source);
 
   // ── Blank: `;` + same-length whitespace, newlines preserved ──────────
-  let out = source;
-  for (const cand of dropped) {
-    const region = out.slice(cand.start, cand.end);
-    let blank = ";";
-    for (let i = 1; i < region.length; i++) {
-      const ch = region[i];
-      blank += ch === "\n" || ch === "\r" ? ch : " ";
-    }
-    out = out.slice(0, cand.start) + blank + out.slice(cand.end);
-  }
-
   return {
-    source: out,
+    source: withBlanks(
+      source,
+      dropped.map(({ start, end }) => ({ start, end, text: ";" })),
+    ),
     positionMap: PositionMap.identity(),
     elided: dropped.flatMap((c) => c.names),
   };
+}
+
+/** A piece of a text to blank out, and the `text` that starts in its place. */
+export interface Blank {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+/** `source` with its `blanks`, which are given in order and do not overlap. Every other character keeps its place. */
+export function withBlanks(source: string, blanks: readonly Blank[]): string {
+  const pieces: string[] = [];
+  let done = 0;
+  for (const { start, end, text } of blanks) {
+    const spaces = source.slice(start + text.length, end).replace(/[^\r\n\u2028\u2029]/g, " ");
+    pieces.push(source.slice(done, start), text, spaces);
+    done = end;
+  }
+  return pieces.join("") + source.slice(done);
 }
 
 /**
@@ -720,7 +660,7 @@ const PURE_IDENTIFIER_READS = new Set(["undefined", "globalThis", "NaN", "Infini
  * (no TDZ reads: arbitrary identifier reads are NOT pure; shorthand object
  * properties are excluded for the same reason).
  */
-function isPureInitializer(expr: ts.Expression): boolean {
+export function isPureInitializer(expr: ts.Expression): boolean {
   switch (expr.kind) {
     case ts.SyntaxKind.FunctionExpression:
     case ts.SyntaxKind.ArrowFunction:

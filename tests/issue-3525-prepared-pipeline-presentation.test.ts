@@ -7,36 +7,21 @@ import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource, type MultiTypedAST } from "../src/checker/index.js";
-import { lowerPreparedProgram } from "../src/compiler/prepared-lowering.js";
-import { resolveCompileTargetProfile } from "../src/target-profile.js";
-import { compileMultiSource, runPreparedIrPipelinePresentation } from "../src/compiler.js";
+import { runPreparedIrPipelinePresentation } from "../src/compiler.js";
 import {
   prepareIrProgramPresentation,
   type IrProgramPresentationRequest,
   type IrProgramPresentationResult,
 } from "../src/compiler/ir-program-presentation.js";
-import * as gcCodegen from "../src/codegen/index.js";
-import * as linearCodegen from "../src/codegen-linear/index.js";
-import * as linearIntegration from "../src/legacy/ir-bridge/linear-integration.js";
 import { encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { emitBinary } from "../src/emit/binary.js";
 import * as binaryEmitter from "../src/emit/binary.js";
 import * as preparation from "../src/ir/prepared-program/program-preparation.js";
 import * as consumer from "../src/ir/prepared-program/program-consumer.js";
-import {
-  subscribePreparedIrProgram,
-  type PreparedIrProgramObservation,
-} from "../src/ir/prepared-program/program-observation.js";
-import {
-  preparedIrProgramOwner,
-  type PreparedIrBackendOptions,
-  type PreparedIrProgram,
-} from "../src/ir/prepared-program/program.js";
-import type { WasmModule } from "../src/ir/types.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
+import { type PreparedIrBackendOptions, type PreparedIrProgram } from "../src/ir/prepared-program/program.js";
 import type { CompileOptions } from "../src/index.js";
-import { buildCompiledAdapterImports, instantiateWasm } from "../src/runtime.js";
 import { gcModule } from "./helpers/gc-module.js";
-import { expectPresentedFrom } from "./helpers/presented-program.js";
 
 function backendOptions(backend: Backend): PreparedIrBackendOptions {
   return {
@@ -61,11 +46,6 @@ const TWO_SOURCE = {
   "./math.ts": "export function double(x: number): number { return x * 2; }",
   "./entry.ts": 'import { double } from "./math"; export function main(): number { return double(20) + 2; }',
 };
-const CROSS_SOURCE = {
-  "./math.ts": "export function double(x: number): number { return x * 2; }",
-  "./entry.ts":
-    'import { double } from "./math"; export function calculate(value: number): number { return double(value) + 2; }',
-};
 const VISITS = {
   "./entry.ts":
     "export var visits: number = (visits > 0 ? visits : 0) + 1; export function read(): number { return visits; }",
@@ -88,28 +68,6 @@ const COUNTED_CALLS = [
   { name: "accumulate", args: [-3, 1], value: -3 },
   { name: "accumulate", args: [7, 4], value: 5 },
   { name: "accumulate", args: [-3, 5], value: -1 },
-];
-const FIXTURES = [
-  { name: "counted loop and mutable branch", files: COUNTED_LOOP, calls: COUNTED_CALLS, units: 1 },
-  {
-    name: "scalar",
-    files: SCALAR,
-    calls: [
-      { name: "calculate", args: [7], value: 23 },
-      { name: "calculate", args: [11], value: 35 },
-    ],
-    units: 1,
-  },
-  { name: "two-source 42", files: TWO_SOURCE, calls: [{ name: "main", args: [], value: 42 }], units: 2 },
-  {
-    name: "nonconstant cross-source",
-    files: CROSS_SOURCE,
-    calls: [
-      { name: "calculate", args: [7], value: 16 },
-      { name: "calculate", args: [11], value: 24 },
-    ],
-    units: 2,
-  },
 ];
 
 function input(files: Record<string, string>, backend: Backend, overrides: CompileOptions = {}): Input {
@@ -189,45 +147,6 @@ function instantiate(result: ArtifactResult): WebAssembly.Instance {
   return new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(result.artifacts.binary)));
 }
 
-function poisonGenerators() {
-  const poison = () => {
-    throw new Error("attached prepared presentation legacy poison");
-  };
-  return [
-    vi.spyOn(gcCodegen, "generateModule").mockImplementation(poison),
-    vi.spyOn(gcCodegen, "generateMultiModule").mockImplementation(poison),
-    vi.spyOn(linearCodegen, "generateLinearModule").mockImplementation(poison),
-    vi.spyOn(linearCodegen, "generateLinearMultiModule").mockImplementation(poison),
-  ];
-}
-
-async function directLegacy(files: Record<string, string>, backend: Backend, options: CompileOptions) {
-  const previousLinearIr = process.env.JS2WASM_LINEAR_IR;
-  const hadLinearIr = Object.hasOwn(process.env, "JS2WASM_LINEAR_IR");
-  const generator =
-    backend === "linear"
-      ? vi.spyOn(linearCodegen, "generateLinearMultiModule")
-      : vi.spyOn(gcCodegen, "generateMultiModule");
-  const overlay = vi.spyOn(linearIntegration, "prepareLinearIrOverlay");
-  const compileIr = vi.spyOn(linearIntegration, "compileLinearIr");
-  try {
-    if (backend === "linear") process.env.JS2WASM_LINEAR_IR = "0";
-    const result = await compileMultiSource(files, "./entry.ts", {
-      ...options,
-      experimentalIR: false,
-      disableIrFirst: true,
-    });
-    expect(generator).toHaveBeenCalledOnce();
-    expect(overlay).not.toHaveBeenCalled();
-    expect(compileIr).not.toHaveBeenCalled();
-    expect(result.irCompiledFuncs ?? []).toEqual([]);
-    return result;
-  } finally {
-    if (hadLinearIr) process.env.JS2WASM_LINEAR_IR = previousLinearIr;
-    else Reflect.deleteProperty(process.env, "JS2WASM_LINEAR_IR");
-  }
-}
-
 function nativeCountedValues(): unknown {
   const dir = mkdtempSync(join(tmpdir(), "ir-prepared-presentation-source-"));
   try {
@@ -249,154 +168,6 @@ console.log(JSON.stringify(${JSON.stringify(COUNTED_CALLS)}.map(call => accumula
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}
-
-function physicalSnapshot(module: WasmModule, options: CompileOptions) {
-  return {
-    module,
-    state: structuredClone(module),
-    // The program passes run at the lowering, so the expected bytes are the lowered snapshot's.
-    bytes: emitBinary(lowerPreparedProgram(module, resolveCompileTargetProfile(options), options, false)),
-    collections: {
-      functions: module.functions,
-      types: module.types,
-      globals: module.globals,
-      exports: module.exports,
-      imports: module.imports,
-      tags: module.tags,
-      tables: module.tables,
-      elements: module.elements,
-      memories: module.memories,
-      dataSegments: module.dataSegments,
-      stringPool: module.stringPool,
-      asyncFunctions: module.asyncFunctions,
-      stringLiteralValues: module.stringLiteralValues,
-    },
-    functions: module.functions.map((fn) => ({ fn, body: fn.body, locals: fn.locals })),
-    types: module.types.map((type) => ({
-      type,
-      params: type.kind === "func" ? type.params : undefined,
-      results: type.kind === "func" ? type.results : undefined,
-    })),
-    globals: [...module.globals],
-    exports: [...module.exports],
-  };
-}
-
-function verifyPhysicalSnapshot(before: ReturnType<typeof physicalSnapshot>, result: ArtifactResult): void {
-  const module = result.emission.module;
-  expect(module).toBe(before.module);
-  expect(module).toEqual(before.state);
-  for (const key of Object.keys(before.collections) as (keyof typeof before.collections)[])
-    expect(module[key]).toBe(before.collections[key]);
-  expect(module.functions).toHaveLength(before.functions.length);
-  for (const [index, row] of before.functions.entries()) {
-    expect(module.functions[index]).toBe(row.fn);
-    expect(module.functions[index]!.body).toBe(row.body);
-    expect(module.functions[index]!.locals).toBe(row.locals);
-  }
-  expect(module.types).toHaveLength(before.types.length);
-  for (const [index, row] of before.types.entries()) {
-    const type = module.types[index]!;
-    expect(type).toBe(row.type);
-    if (type.kind === "func") {
-      expect(type.params).toBe(row.params);
-      expect(type.results).toBe(row.results);
-    }
-  }
-  for (const [index, value] of before.globals.entries()) expect(module.globals[index]).toBe(value);
-  for (const [index, value] of before.exports.entries()) expect(module.exports[index]).toBe(value);
-  // Byte equality authenticates this serialization; the separate checks above bind physical identities.
-  expect(result.artifacts.binary).toEqual(before.bytes);
-}
-
-function verifyJoins(
-  program: PreparedIrProgram,
-  result: ArtifactResult,
-  current: Input,
-  backend: Backend,
-  units: number,
-): void {
-  const { emission } = result;
-  expect(program.sealed).toBe(true);
-  expect(Object.isFrozen(program)).toBe(true);
-  const projection = program.runtime.find((row) => row.backend === backend && row.target === "standalone");
-  expect(projection).toBeDefined();
-  if (!projection) throw new Error("missing real projection");
-  expect(emission.emittedUnitIds).toEqual(projection.prepared.functions.map((fn) => fn.unitId));
-  expect(emission.emittedUnitIds).toHaveLength(units);
-  expect(units).toBeGreaterThan(0);
-  expect(program.units.size).toBe(program.inventory.terminalUnits.length);
-  expect([...program.units.keys()]).toEqual(program.inventory.terminalUnits.map((unit) => unit.id));
-  expect(program.units.size).toBeGreaterThanOrEqual(units);
-  const support = consumer.emittedSupportFunctionReceipts(emission);
-  const startupIndex = consumer.emittedStartupAdapterIndex(emission);
-  const supportIndices = new Set(support.map((receipt) => receipt.index));
-  expect(supportIndices.size).toBe(support.length);
-  expect(supportIndices.has(startupIndex!)).toBe(false);
-  expect(emission.module.functions).toHaveLength(units + support.length + (startupIndex === undefined ? 0 : 1));
-  for (const receipt of support) expect(emission.module.functions[receipt.index]).toBeDefined();
-  for (const unit of program.inventory.terminalUnits) {
-    expect(program.units.get(unit.id)?.id).toBe(unit.id);
-    expect(preparedIrProgramOwner(program, unit.id)).toBeDefined();
-  }
-  expect(program.inventory.sources.map((source) => source.originalFileName)).toEqual(
-    current.userSourceFiles.map((source) => source.fileName),
-  );
-  for (const unitId of emission.emittedUnitIds) {
-    const owner = preparedIrProgramOwner(program, unitId);
-    expect(owner).toBeDefined();
-    if (!owner) throw new Error(`unowned emitted unit ${unitId}`);
-    const source = current.userSourceFiles.find((file) => file.fileName === owner.sourceFile);
-    expect(source).toBeDefined();
-    if (!source) throw new Error(`unjoined source ${owner.sourceFile}`);
-    const terminal = program.units.get(unitId);
-    expect(terminal?.id).toBe(unitId);
-    expect(owner.location.declarationStart).toBe(terminal?.declarationStart);
-    expect(owner.location.declarationEnd).toBe(terminal?.declarationEnd);
-    expect(source.text.slice(owner.location.declarationStart, owner.location.declarationEnd).length).toBeGreaterThan(0);
-    expect(owner.location.sourceId).toBe(
-      program.inventory.sources.find((row) => row.originalFileName === owner.sourceFile)?.id,
-    );
-  }
-  for (const entry of program.abi.entries) {
-    if (entry.contract.kind !== "export") continue;
-    const exportContract = entry.contract;
-    const target = program.abi.entries.find((row) => row.plan.id === exportContract.targetId);
-    expect(target).toBeDefined();
-    if (!target || target.contract.kind !== "callable") continue;
-    const index = consumer.emittedProgramBindingIndex(emission, target.plan.id);
-    expect(index?.space).toBe("function");
-    expect(emission.module.exports).toContainEqual({
-      name: entry.contract.externalName,
-      desc: { kind: "func", index: index?.index },
-    });
-    const slot = emission.module.functions[index!.index];
-    expect(slot).toBeDefined();
-    const signature = emission.module.types[slot!.typeIdx];
-    expect(signature?.kind).toBe("func");
-    if (signature?.kind !== "func") throw new Error("export is not a genuine function type");
-    expect(signature.params).toHaveLength(target.contract.params.length);
-    expect(signature.results).toHaveLength(target.contract.results.length);
-  }
-  expect(emission.module.exportSignatures).toBeUndefined();
-  expect(result.artifacts.exportSignatures).toBeUndefined();
-  expect(emission.module.asyncFunctions.size).toBe(0);
-  expect(result.artifacts.imports).toEqual([]);
-  expect(result.artifacts.hostImportInventory).toEqual([]);
-  expect(result.artifacts.capabilityProviderDiagnostics).toEqual([]);
-  expect(result.artifacts.hasTopLevelStatements).toBe(false);
-  expect(result.artifacts.wit).toBeUndefined();
-  expect(result.startup).toEqual({ kind: "none", hasTopLevelStatements: false });
-  for (const key of [
-    "fallbackCounts",
-    "irPostClaimErrors",
-    "irCompiledFuncs",
-    "irFirstSkipped",
-    "irOutcomes",
-    "irBodyRouteAudit",
-  ])
-    expect(result.artifacts).not.toHaveProperty(key);
 }
 
 async function generatedHelperRead(result: ArtifactResult): Promise<{ before: number; after: number }> {
@@ -428,49 +199,6 @@ async function generatedHelperRead(result: ArtifactResult): Promise<{ before: nu
   }
 }
 
-function helperManifestSection(helper: string): { prefix: string; suffix: string; manifest: unknown } {
-  const marker = "const adapterManifest = ";
-  const start = helper.indexOf(marker);
-  expect(start).toBeGreaterThan(0);
-  expect(helper.indexOf(marker, start + marker.length)).toBe(-1);
-  const end = helper.indexOf(";\n\nexport function createImports", start);
-  expect(end).toBeGreaterThan(start);
-  return {
-    prefix: helper.slice(0, start),
-    suffix: helper.slice(end),
-    manifest: JSON.parse(helper.slice(start + marker.length, end)),
-  };
-}
-
-async function generatedHelperCalls(
-  artifact: Pick<ArtifactResult["artifacts"], "importsHelper" | "binary">,
-  calls: readonly { name: string; args: number[]; value: number }[],
-): Promise<unknown> {
-  const dir = mkdtempSync(join(tmpdir(), "ir-prepared-presentation-values-"));
-  try {
-    const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-    const helper = artifact.importsHelper.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(runtime)}`);
-    expect(helper).not.toBe(artifact.importsHelper);
-    writeFileSync(join(dir, "module.imports.mjs"), helper);
-    writeFileSync(join(dir, "module.wasm"), artifact.binary);
-    writeFileSync(
-      join(dir, "run.mjs"),
-      `import { readFileSync } from "node:fs";\nimport { instantiateBytes } from "./module.imports.mjs";\nconst result = await instantiateBytes(readFileSync(new URL("./module.wasm", import.meta.url)));\nconst calls = ${JSON.stringify(calls)};\nconsole.log(JSON.stringify(calls.map(call => result.exports[call.name](...call.args))));\n`,
-    );
-    const child = spawnSync(process.execPath, ["--import", "tsx", join(dir, "run.mjs")], {
-      cwd: join(import.meta.dirname, ".."),
-      encoding: "utf8",
-    });
-    expect(child.error).toBeUndefined();
-    expect(child.signal).toBeNull();
-    expect(child.status, `${child.stdout}\n${child.stderr}`).toBe(0);
-    expect(child.stderr).toBe("");
-    return JSON.parse(child.stdout.trim());
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 afterEach(async () => {
   vi.restoreAllMocks();
   await setImmediate();
@@ -481,112 +209,6 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
     expect(nativeCountedValues()).toEqual(COUNTED_CALLS.map((call) => call.value));
   });
   for (const backend of BACKENDS) {
-    for (const fixture of FIXTURES) {
-      it(`executes ${fixture.name} through real ${backend}/standalone preparation, emission and finalization`, () => {
-        const current = input(fixture.files, backend);
-        const prepare = vi.spyOn(preparation, "prepareWholeIrProgram");
-        const accept = vi.spyOn(consumer, "acceptPreparedIrProgram");
-        const originalEmit = consumer.emitAcceptedIrProgram;
-        let before: ReturnType<typeof physicalSnapshot> | undefined;
-        const emit = vi.spyOn(consumer, "emitAcceptedIrProgram").mockImplementation((accepted) => {
-          const emitted = originalEmit(accepted);
-          before = physicalSnapshot(emitted.module, current.options);
-          return emitted;
-        });
-        const events: PreparedIrProgramObservation[] = [];
-        const unsubscribe = subscribePreparedIrProgram((event) => events.push(event));
-        const poisons = poisonGenerators();
-        try {
-          const result = artifacts(current);
-          const instance = instantiate(result);
-          for (const call of fixture.calls)
-            expect(callable(instance.exports, call.name)(...call.args)).toBe(call.value);
-          verifyJoins(events[0]!.program, result, current, backend, fixture.units);
-          expect(before).toBeDefined();
-          if (!before) throw new Error("missing actual pre-finalizer emission snapshot");
-          verifyPhysicalSnapshot(before, result);
-          expect(prepare).toHaveBeenCalledOnce();
-          expect(accept).toHaveBeenCalledOnce();
-          expect(emit).toHaveBeenCalledOnce();
-          expect(events.map((event) => event.phase)).toEqual(["prepared", "accepted", "emission-started", "emitted"]);
-          for (const event of events) {
-            expectPresentedFrom(result.program, event.program);
-            expect(event.programId).toBe(events[0]!.programId);
-            expect(event.backend).toBe(backend);
-            expect(event.target).toBe("standalone");
-          }
-          const acceptance = accept.mock.results[0]!.value;
-          expect(consumer.isAuthenticAcceptedIrProgram(acceptance)).toBe(true);
-          expectPresentedFrom(result.program, acceptance.program);
-          expect(emit.mock.results[0]!.value).toBe(result.emission);
-          for (const poison of poisons) expect(poison).not.toHaveBeenCalled();
-        } finally {
-          unsubscribe();
-        }
-      });
-      it(`matches genuine legacy ${fixture.name} values and presentation on ${backend}/standalone`, async () => {
-        const current = input(fixture.files, backend);
-        const legacy = await directLegacy(fixture.files, backend, current.options);
-        expect(legacy.success, JSON.stringify(legacy.errors)).toBe(true);
-        expect(legacy.adapterManifest).toBeDefined();
-        if (!legacy.adapterManifest) throw new Error("legacy adapter manifest missing");
-        const imports = buildCompiledAdapterImports(legacy.adapterManifest);
-        const { instance: original } = await instantiateWasm(
-          legacy.binary,
-          imports.env,
-          imports.string_constants,
-          imports.string_constants16,
-        );
-        imports.setInstance?.(original);
-        const referenceValues = fixture.calls.map((call) => callable(original.exports, call.name)(...call.args));
-        expect(referenceValues).toEqual(fixture.calls.map((call) => call.value));
-        if (fixture.files === COUNTED_LOOP)
-          console.info("counted-loop direct legacy", backend, JSON.stringify(referenceValues));
-        const prepared = artifacts(current);
-        const actual = instantiate(prepared);
-        for (const call of fixture.calls) {
-          expect(callable(original.exports, call.name)(...call.args)).toBe(call.value);
-          expect(callable(actual.exports, call.name)(...call.args)).toBe(call.value);
-        }
-        expect(prepared.artifacts.dts).toBe(legacy.dts);
-        expect(prepared.artifacts.imports).toEqual(legacy.imports);
-        expect(prepared.artifacts.stringPool).toEqual([]);
-        // #6979: native strings are always on for the JS target, so the legacy gc compile imports no string constants either.
-        expect(legacy.stringPool).toEqual(prepared.artifacts.stringPool);
-        expect(prepared.artifacts.exportSignatures).toEqual(legacy.exportSignatures);
-        expect(prepared.artifacts.exportBoundaryPolicies).toEqual(legacy.exportBoundaryPolicies);
-        const actualManifest = prepared.artifacts.adapterManifest;
-        expect(actualManifest).toBeDefined();
-        if (!actualManifest) throw new Error("prepared adapter manifest missing");
-        const { stringPool: actualPool, ...actualOtherFields } = actualManifest;
-        const { stringPool: legacyPool, ...legacyOtherFields } = legacy.adapterManifest;
-        expect(actualPool).toEqual(prepared.artifacts.stringPool);
-        expect(legacyPool).toEqual(legacy.stringPool);
-        expect(actualOtherFields).toEqual(legacyOtherFields);
-        const actualHelper = helperManifestSection(prepared.artifacts.importsHelper);
-        const originalHelper = helperManifestSection(legacy.importsHelper);
-        expect(actualHelper.manifest).toEqual(actualManifest);
-        expect(originalHelper.manifest).toEqual(legacy.adapterManifest);
-        expect(actualHelper.prefix).toBe(originalHelper.prefix);
-        expect(actualHelper.suffix).toBe(originalHelper.suffix);
-        // #6979: the gc helpers differed only in the legacy string pool, which native strings removed.
-        expect(prepared.artifacts.importsHelper).toBe(legacy.importsHelper);
-        const values = fixture.calls.map((call) => call.value);
-        expect(await generatedHelperCalls(prepared.artifacts, fixture.calls)).toEqual(values);
-        expect(await generatedHelperCalls(legacy, fixture.calls)).toEqual(values);
-        expect(prepared.artifacts.hasMain).toBe(legacy.hasMain);
-        expect(prepared.artifacts.hasTopLevelStatements).toBe(legacy.hasTopLevelStatements);
-      });
-    }
-    it(`proves the four-generator poison attaches to the legacy ${backend} route`, async () => {
-      const poisons = poisonGenerators();
-      const legacy = await directLegacy(SCALAR, backend, input(SCALAR, backend).options);
-      expect(legacy.success).toBe(false);
-      expect(
-        legacy.errors.some((error) => error.message.includes("attached prepared presentation legacy poison")),
-      ).toBe(true);
-      expect(poisons[backend === "linear" ? 3 : 1]).toHaveBeenCalledOnce();
-    });
     it(`snapshots ${backend} output and backend options before actual preparation observers run`, () => {
       const current = input(SCALAR, backend);
       const accept = vi.spyOn(consumer, "acceptPreparedIrProgram");
@@ -821,25 +443,6 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
     }
   });
 
-  it("keeps an actual located namespace preparation refusal and never enters a generator", () => {
-    const poisons = poisonGenerators();
-    const result = runPreparedIrPipelinePresentation(
-      input(
-        {
-          "./entry.ts":
-            "namespace N { export function f(): number { return 7; } } export function main(): number { return N.f(); }",
-        },
-        "wasmgc",
-      ),
-    );
-    expect(result.kind).toBe("unsupported");
-    if (result.kind !== "unsupported") throw new Error("expected genuine namespace refusal");
-    expect(result.phase).toBe("preparation");
-    expect(result.failure.sourceFile).toBe("entry.ts");
-    expect(result.failure.location.line).toBeGreaterThan(0);
-    for (const poison of poisons) expect(poison).not.toHaveBeenCalled();
-  });
-
   it("rejects contradictory actual entry/checker association before preparing any packet", () => {
     const current = input(SCALAR, "wasmgc");
     const other = input(SCALAR, "wasmgc");
@@ -877,20 +480,17 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
     expectGap(result, "source", "source-association");
     expect(result).not.toHaveProperty("emission");
   });
-  it.each([
-    { name: "optimization request", options: { optimize: true } },
-    { name: "C ABI request", options: { target: "linear", abi: "c" } },
-  ] satisfies { name: string; options: CompileOptions }[])(
-    "refuses nonadmitted $name without an artifact",
-    ({ options }) => {
-      const result = runPreparedIrPipelinePresentation(input(SCALAR, "wasmgc", options));
-      expect(result.kind, JSON.stringify(result)).toBe("presentation-unsupported");
-      if (result.kind !== "presentation-unsupported") throw new Error("expected an explicit option gap");
-      expect(result.gaps.length).toBeGreaterThan(0);
-      expectGap(result, "options", "unproved-output-option");
-      expect(result).not.toHaveProperty("artifacts");
-    },
-  );
+  it.each([{ name: "optimization request", options: { optimize: true } }] satisfies {
+    name: string;
+    options: CompileOptions;
+  }[])("refuses nonadmitted $name without an artifact", ({ options }) => {
+    const result = runPreparedIrPipelinePresentation(input(SCALAR, "wasmgc", options));
+    expect(result.kind, JSON.stringify(result)).toBe("presentation-unsupported");
+    if (result.kind !== "presentation-unsupported") throw new Error("expected an explicit option gap");
+    expect(result.gaps.length).toBeGreaterThan(0);
+    expectGap(result, "options", "unproved-output-option");
+    expect(result).not.toHaveProperty("artifacts");
+  });
 
   it("refuses contradictory backend options associated with the genuine source graph", () => {
     const current = input(SCALAR, "wasmgc");
@@ -928,48 +528,6 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
     expectGap(result, "declaration", "non-numeric-boundary");
     expect(result).not.toHaveProperty("artifacts");
   });
-
-  // (#8116) Passed on the gc target, fails on standalone: expected to fail until the gap is closed.
-  it.fails(
-    "refuses host-Promise async work by name after a genuine Prepared emission, without a legacy generator",
-    () => {
-      const prepare = vi.spyOn(preparation, "prepareWholeIrProgram");
-      const accept = vi.spyOn(consumer, "acceptPreparedIrProgram");
-      const emit = vi.spyOn(consumer, "emitAcceptedIrProgram");
-      const poisons = poisonGenerators();
-      const result = runPreparedIrPipelinePresentation(
-        input(
-          {
-            "./entry.ts":
-              "export async function calculate(value: number): Promise<number> { return await (value * 3 + 2); }",
-          },
-          "wasmgc",
-        ),
-      );
-      expect(prepare).toHaveBeenCalledOnce();
-      expect(accept).toHaveBeenCalledOnce();
-      expect(emit).toHaveBeenCalledOnce();
-      for (const poison of poisons) expect(poison).not.toHaveBeenCalled();
-      // #6979 removed the host Promise semantics this module would import; the native lowering gap is #5385.
-      const retired = [
-        "Promise_new_pending",
-        "Promise_then2",
-        "Promise_resolve",
-        "Promise_settle_resolve",
-        "Promise_settle_reject",
-      ];
-      expect(result.kind).toBe("output-failed");
-      if (result.kind !== "output-failed") throw new Error("expected the retired-host-import refusal");
-      expect(result.errors.map((error) => error.message)).toEqual([
-        `The host-semantic implementation was removed (#6979); this module would need retired host imports: ${retired
-          .map(
-            (name) =>
-              `env::${name} (env builtin '${name}' is not an adapter, capability, lifecycle hook or accelerator)`,
-          )
-          .join(", ")}. The construct has no native lowering yet — a native regime gap belongs to #5385.`,
-      ]);
-    },
-  );
 
   it("preserves a real located acceptance refusal from the consumer", () => {
     const current = input(SCALAR, "wasmgc");

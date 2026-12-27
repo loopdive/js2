@@ -4,9 +4,12 @@ import type { HostImportInventoryEntry } from "./host-import-policy.js";
 import type { WasmModule, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
 import { domCapabilityImportContracts } from "./dom-capability-contract.js";
+import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "./shared/contracts/webgpu-kernels-abi.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
+import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
 import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
 import { DOM_CAPABILITY_HEADERS, type DomCapabilityId } from "./shared/contracts/dom-capability-ops.js";
+import { physicalTypeDefinition } from "./wasm/physical/type-layout.js";
 
 export type CapabilityProviderId = "js-host" | "wasi-preview1" | "node" | "embedder";
 
@@ -121,21 +124,27 @@ const domCapability = (id: DomCapabilityId): PlatformCapabilityDefinition =>
     DOM_CAPABILITY_HEADERS[id].version,
   );
 
+interface EmbedderFunction {
+  readonly providerId: CapabilityProviderId;
+  readonly module: string;
+  readonly name: string;
+}
+
+const f64Provider = (
+  { providerId, module, name }: EmbedderFunction,
+  params: readonly "f64"[],
+  results: readonly "f64"[],
+): CapabilityProviderDefinition =>
+  provider(providerId, ["none", "unknown"], module, [{ name, kind: "func", params, results }], true);
+
 /** A capability that is one function of the embedder. */
 const f64Service = (
-  {
-    capabilityId,
-    providerId,
-    module,
-    name,
-  }: { capabilityId: string; providerId: CapabilityProviderId; module: string; name: string },
+  service: EmbedderFunction & { readonly capabilityId: string },
   permissions: readonly string[],
   params: readonly "f64"[],
   results: readonly "f64"[],
 ): PlatformCapabilityDefinition =>
-  capability(capabilityId, permissions, [
-    provider(providerId, ["none", "unknown"], module, [{ name, kind: "func", params, results }], true),
-  ]);
+  capability(service.capabilityId, permissions, [f64Provider(service, params, results)]);
 
 const TIMER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract[] = Object.freeze([
   Object.freeze({
@@ -199,6 +208,11 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
     ["f64"],
     ["f64"],
   ),
+  [EMBEDDER_WEBGPU_KERNELS.capabilityId]: capability(
+    EMBEDDER_WEBGPU_KERNELS.capabilityId,
+    ["gpu:compute"],
+    [provider(EMBEDDER_WEBGPU_KERNELS.providerId, ["none"], WEBGPU_KERNEL_HOST)],
+  ),
   randomness: capability(
     "randomness",
     ["random:read"],
@@ -206,6 +220,7 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
       provider("wasi-preview1", ["wasi", "none"], "wasi_snapshot_preview1", [
         { name: "random_get", kind: "func", params: ["i32", "i32"], results: ["i32"] },
       ]),
+      f64Provider(EMBEDDER_RANDOM, [], ["f64"]),
     ],
   ),
   timers: capability(
@@ -236,7 +251,7 @@ function importSignature(
 ): Pick<CapabilityImportRequirement, "params" | "results"> {
   const desc = mod.imports[importIndex]?.desc;
   if (!desc || desc.kind !== "func") return {};
-  const type = mod.types[desc.typeIdx];
+  const type = physicalTypeDefinition(mod.types, desc.typeIdx);
   if (!type || type.kind !== "func") return {};
   return {
     params: Object.freeze(type.params.map(valTypeName)),
@@ -286,73 +301,6 @@ function importContractMatches(
     actual.kind === expected.kind &&
     stringArraysEqual(actual.params, expected.params) &&
     stringArraysEqual(actual.results, expected.results)
-  );
-}
-
-/**
- * Prove that one concrete Wasm import is covered by an exact registered
- * capability/provider ABI for the selected target environment.
- *
- * This is intentionally stricter than requirement construction: providers
- * without an explicit import contract return false, so a no-leak backstop can
- * never interpret missing registry evidence as permission.
- */
-export function isValidatedPlatformCapabilityImport(
-  mod: WasmModule,
-  importIndex: number,
-  capabilityId: string,
-  providerId: CapabilityProviderId,
-  environment: CompileEnvironment,
-): boolean {
-  const definition = PLATFORM_CAPABILITY_REGISTRY[capabilityId];
-  const selectedProvider = definition?.providers.find(({ id }) => id === providerId);
-  const entry = mod.imports[importIndex];
-  if (
-    !selectedProvider ||
-    !selectedProvider.environments.includes(environment) ||
-    !selectedProvider.imports ||
-    !entry ||
-    entry.module !== selectedProvider.importNamespace
-  ) {
-    return false;
-  }
-  // A public module import name is not authority: a malformed or repeated
-  // descriptor can share the same `(module, name)` spelling as the
-  // compiler-owned provider entry.  Count every descriptor kind in the
-  // finished import section before authenticating the candidate, and require
-  // the sole occurrence to be the exact index under review.
-  const matchingImportIndexes = mod.imports.flatMap((candidate, index) =>
-    candidate.module === entry.module && candidate.name === entry.name ? [index] : [],
-  );
-  if (matchingImportIndexes.length !== 1 || matchingImportIndexes[0] !== importIndex) return false;
-  const actual: CapabilityImportRequirement = {
-    module: entry.module,
-    name: entry.name,
-    kind: entry.desc.kind,
-    ...importSignature(mod, importIndex),
-  };
-  return selectedProvider.imports.some((expected) => importContractMatches(actual, expected));
-}
-
-/**
- * Authenticate the exact standalone clock provider only after codegen retained
- * a compiler-certified Date snapshot demand. Registry shape alone is not
- * authority: user source may declare an ambient function named `__date_now`.
- */
-export function hasCertifiedStandaloneClockCapabilityProvider(
-  mod: WasmModule,
-  compilerCertifiedDemand: boolean,
-  environment: CompileEnvironment,
-): boolean {
-  if (!compilerCertifiedDemand || environment !== "none") return false;
-  const clockImports = mod.imports
-    .map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => entry.module === "env" && entry.name === "__date_now");
-  return (
-    clockImports.length === 1 &&
-    mod.platformCapabilityImportProvenance?.get(clockImports[0]!.entry)?.capabilityId === "clock" &&
-    mod.platformCapabilityImportProvenance?.get(clockImports[0]!.entry)?.providerId === "embedder" &&
-    isValidatedPlatformCapabilityImport(mod, clockImports[0]!.index, "clock", "embedder", "none")
   );
 }
 

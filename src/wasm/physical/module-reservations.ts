@@ -22,6 +22,7 @@ import type {
   Import,
   ImportDesc,
   GlobalDef,
+  MemoryDef,
   TagDef,
   Table,
   Element,
@@ -65,7 +66,9 @@ export interface PhysicalModuleStorage<I = Instr> {
   elements: Element<I>[];
   exports: WasmExport[];
   stringPool: string[];
-  memories: { min: number; max?: number }[];
+  memories: MemoryDef[];
+  /** (#9566) The module that a thread helping this one runs (`shared/contracts/loop-helpers-abi.ts`). */
+  loopHelpers?: Partial<PhysicalModuleStorage>;
   dataSegments: { offset: number; bytes: Uint8Array; passive?: boolean }[];
   declaredFuncRefs: FuncHandle[];
   funcOrdinalToPosition: number[];
@@ -81,6 +84,8 @@ export interface PhysicalFunctionSignature {
 export interface PhysicalFunctionDefinition {
   readonly locals: LocalDef[];
   readonly body: LoweredInstr[];
+  readonly ofProgram?: true;
+  readonly runsLoopPasses?: true;
 }
 export type PhysicalModuleState = "reserving" | "filling" | "sealed" | "failed";
 
@@ -96,6 +101,7 @@ export interface TypeReservation extends Reservation<"type", TypeDef> {
 }
 /** Only this explicit marker may name the type being reserved. */
 export interface SelfReferentialStructDefinition {
+  readonly role?: "js-object";
   readonly name: string;
   readonly fields: readonly (Pick<FieldDef, "name" | "mutable"> & {
     readonly type:
@@ -575,10 +581,9 @@ export class PhysicalModuleReservations {
 
   reserveType(key: PhysicalResourceKey, definition: TypeDef, owner: ResourceOwner = "runtime"): TypeReservation {
     this.#require("reserving");
-    // Inspect the candidate before consuming a key or publishing any type slot.
-    this.#check(() => assertPhysicalFinalParents([...this.#module.types, definition]));
     const held = this.#claim("type", key, definition, owner);
-    if (held) return held;
+    if (held) return held; // Equal to the library's type, whose parent was checked when the library was made.
+    this.#check(() => assertPhysicalFinalParents([...this.#module.types, definition]));
     const typeIndex = this.#flatTypes().length;
     this.#appendType(definition);
     this.#flatTypes();
@@ -623,7 +628,8 @@ export class PhysicalModuleReservations {
     let resolved: StructTypeDef;
     this.#checkingSelfDefinition = true;
     try {
-      const input = this.#selfDataRecord(definition, ["name", "fields"]);
+      const input = this.#selfDataRecord(definition, ["name", "fields", "role"]);
+      if (Object.hasOwn(input, "role") && input.role !== "js-object") this.#fail("invalid self struct role");
       if (typeof input.name !== "string" || !Array.isArray(input.fields)) this.#fail("invalid self struct");
       const fields = input.fields;
       const fieldCount = Object.getOwnPropertyDescriptor(fields, "length")?.value;
@@ -664,6 +670,7 @@ export class PhysicalModuleReservations {
       resolved = {
         kind: "struct",
         name: input.name,
+        ...(input.role === "js-object" && { role: input.role }),
         fields: resolvedFields,
         ...(extensible ? { superTypeIdx: -1, final: false } : {}),
       };
@@ -1017,6 +1024,15 @@ export class PhysicalModuleReservations {
     return true;
   }
 
+  /**
+   * Whether the library this module started with carries `token`, whose definition follows from the compiler and from
+   * other resources of the library alone. It is filled then, and has no body here.
+   */
+  fillsFromLibrary(token: FunctionReservation): boolean {
+    this.#requireFunctionFill(token);
+    return this.#held?.settlesUnmade(token) ?? false;
+  }
+
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
     if (this.#check(() => this.#settledByLibrary(token, definition))) return;
@@ -1024,6 +1040,8 @@ export class PhysicalModuleReservations {
     this.#validateFunctionDefinition(token.object.name, { locals, body });
     token.object.locals = locals;
     token.object.body = body;
+    if (definition.ofProgram) token.object.ofProgram = true;
+    if (definition.runsLoopPasses) token.object.runsLoopPasses = true;
     this.#filledFunctions.set(token, { locals, body, snapshot: this.#captureFunction(token.object) });
   }
 

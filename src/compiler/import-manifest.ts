@@ -1,19 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "../shared/contracts/host-time.js";
+import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
-import { ts, forEachChild } from "../ts-api.js";
-import type { TypedAST } from "../checker/index.js";
-import type { CompileError, ImportDescriptor, ImportIntent } from "../index.js";
+import type { ImportDescriptor, ImportIntent } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
-import { hasExportModifier } from "./validation.js";
 
-/** The imports that one name says everything about: the clocks, the timer and the page. */
+/** The imports that one name says everything about: the clocks, the timer, the page and the random bits. */
 const HOST_SERVICES: ReadonlyMap<string, ImportIntent> = new Map([
   ["Date_new", { type: "date_new" }],
   ["__date_now", { type: "date_now" }],
   [EMBEDDER_MONOTONIC_CLOCK.name, { type: "monotonic_now" }],
   [EMBEDDER_WAKE.name, { type: "wake_after" }],
   [EMBEDDER_PAGE.name, { type: "page_exchange" }],
+  [EMBEDDER_RANDOM.name, { type: "random_bits" }],
 ]);
 
 function classifyImport(name: string, mod: WasmModule): ImportIntent {
@@ -49,7 +48,7 @@ function classifyImport(name: string, mod: WasmModule): ImportIntent {
   if (name === "number_toPrecision") return { type: "builtin", name };
   if (name === "number_toExponential") return { type: "builtin", name };
 
-  // Date, clock, timers and the page
+  // Date and the services of the host
   const service = HOST_SERVICES.get(name);
   if (service) return service;
   if (name.startsWith("Date_")) return { type: "date_method", method: name.slice(5) };
@@ -374,75 +373,6 @@ function buildImportManifest(mod: WasmModule): ImportDescriptor[] {
   return manifest;
 }
 
-/** Check if TS syntax errors look like the source is plain JavaScript (no type annotations). */
-function looksLikeTsSyntaxOnJs(
-  diagnostics: readonly { code: number; messageText: string | ts.DiagnosticMessageChain }[],
-): boolean {
-  // TS error codes that indicate TS-specific syntax was expected but not found,
-  // or the parser hit JS-only patterns it can't handle in .ts mode.
-  // Common: 1005 (';' expected), 2304 (cannot find name), 2552 (cannot find name, did you mean),
-  // 1109 (expression expected — happens with arrow functions returning JSX-like).
-  // We also check message text for typical TS-on-JS confusion.
-  for (const d of diagnostics) {
-    const msg = typeof d.messageText === "string" ? d.messageText : d.messageText.messageText;
-    // These patterns strongly suggest the user passed JS to the TS parser
-    if (msg.includes("Type annotations can only be used in TypeScript files")) return true;
-    if (msg.includes("types can only be used in a .ts file")) return true;
-    if (msg.includes("'type' modifier cannot be used in a JavaScript file")) return true;
-  }
-  return false;
-}
-
-/**
- * Detect untyped parameters in JS mode and add helpful warnings suggesting JSDoc annotations.
- * Returns warning CompileErrors for each function parameter that resolved to 'any'.
- */
-function checkJsTypeCoverage(ast: TypedAST): CompileError[] {
-  const warnings: CompileError[] = [];
-  const sf = ast.sourceFile;
-
-  function visit(node: ts.Node): void {
-    if (ts.isFunctionDeclaration(node) && node.name && hasExportModifier(node)) {
-      const fnName = node.name.text;
-      for (const param of node.parameters) {
-        const paramType = ast.checker.getTypeAtLocation(param);
-        if (paramType.flags & ts.TypeFlags.Any) {
-          const paramName = ts.isIdentifier(param.name) ? param.name.text : "?";
-          const { line, character } = sf.getLineAndCharacterOfPosition(param.getStart());
-          warnings.push({
-            message:
-              `Parameter '${paramName}' in function '${fnName}' has implicit 'any' type. ` +
-              `Add a JSDoc annotation: /** @param {number} ${paramName} */`,
-            line: line + 1,
-            column: character + 1,
-            severity: "warning",
-          });
-        }
-      }
-      // Check return type
-      const sig = ast.checker.getSignatureFromDeclaration(node);
-      if (sig) {
-        const retType = ast.checker.getReturnTypeOfSignature(sig);
-        if (retType.flags & ts.TypeFlags.Any) {
-          const { line, character } = sf.getLineAndCharacterOfPosition(node.name.getStart());
-          warnings.push({
-            message:
-              `Function '${fnName}' has implicit 'any' return type. ` +
-              `Add a JSDoc annotation: /** @returns {number} */`,
-            line: line + 1,
-            column: character + 1,
-            severity: "warning",
-          });
-        }
-      }
-    }
-    forEachChild(node, visit);
-  }
-
-  visit(sf);
-  return warnings;
-}
-
 /**
  * TypeScript's codes for a name it finds no declaration of. No early error: evaluating the reference throws a
  * ReferenceError (§6.2.5.5 GetValue, step 3.a), and a reference never evaluated does nothing.
@@ -467,6 +397,7 @@ const DOWNGRADE_DIAG_CODES = new Set([
   2533, // "Object is possibly 'null' or 'undefined'" — codegen has null guards (#406)
   2367, // "This comparison appears to be unintentional" (always truthy/falsy)
   2554, // "Expected N arguments, but got M"
+  2810, // the same of a `resolve()` in JavaScript, whose `new Promise` has no type argument
   2683, // "'this' implicitly has type 'any'"
   2695, // "Left side of comma operator is unused and has no side effects"
   2769, // "No overload matches this call"
@@ -609,11 +540,4 @@ const DOWNGRADE_DIAG_CODES = new Set([
   1488, // "Escape sequence '\\8'/'\\9' is not allowed." (NonOctalDecimalEscapeSequence)
 ]);
 
-export {
-  buildImportManifest,
-  checkJsTypeCoverage,
-  classifyImport,
-  DOWNGRADE_DIAG_CODES,
-  looksLikeTsSyntaxOnJs,
-  UNRESOLVED_NAME_DIAG_CODES,
-};
+export { buildImportManifest, classifyImport, DOWNGRADE_DIAG_CODES, UNRESOLVED_NAME_DIAG_CODES };

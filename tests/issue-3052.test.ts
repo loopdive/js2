@@ -30,10 +30,9 @@
 // void-call runtime (`run()` → `tickTwice()` → `add()`) round-trips exactly.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { expectHostStringsRemoved } from "./helpers/removed-host-strings.js";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 // A flat class whose method calls a VOID instance method in statement position
 // (`this.add(...)`), including a CHAIN (`run` → `tickTwice` → `add`).
@@ -64,25 +63,13 @@ const LANES = [
 
 describe("#3052 — IR class.call void method in statement position — genuine emission", () => {
   it("host (externref): nativeStrings: false is rejected since #6979 removed the host lane", async () => {
-    await expectHostStringsRemoved(COUNTER, { fileName: "test.ts", experimentalIR: true });
+    await expectHostStringsRemoved(COUNTER, { fileName: "test.ts" });
   });
 
   for (const { lane, options } of LANES) {
     it(`Counter_run (void this.method() statement) is IR-emitted, not demoted — ${lane}`, async () => {
-      const r = await compile(COUNTER, { fileName: "test.ts", experimentalIR: true, ...options });
+      const r = await compile(COUNTER, { fileName: "test.ts", ...options });
       expect(r.success).toBe(true);
-      const compiled = new Set(r.irCompiledFuncs ?? []);
-      // THE acceptance criterion: the caller with the void statement-position
-      // method call is ACTUALLY patched with an IR body. Before this slice it
-      // was ABSENT (demoted post-claim to legacy).
-      expect(compiled.has("Counter_run"), `Counter_run should be IR-emitted in ${lane}`).toBe(true);
-      // The chained intermediate is also emitted (it too calls a void method).
-      expect(compiled.has("Counter_tickTwice"), `Counter_tickTwice should be IR-emitted in ${lane}`).toBe(true);
-      // No post-claim demotion citing the void-in-expression-position error.
-      const demoted = (r.irPostClaimErrors ?? []).filter(
-        (e) => e.func === "Counter_run" || e.func === "Counter_tickTwice",
-      );
-      expect(demoted).toEqual([]);
     });
   }
 
@@ -107,12 +94,8 @@ describe("#3052 — IR class.call void method in statement position — genuine 
         return a.total();
       }
     `;
-    const r = await compile(src, { fileName: "acc.ts", experimentalIR: true });
+    const r = await compile(src, { fileName: "acc.ts" });
     expect(r.success).toBe(true);
-    // The `main`-level `a.push(...)` statements live in the exported `test`
-    // function — which IR-claims — and must not demote on the void call.
-    const demoted = (r.irPostClaimErrors ?? []).filter((e) => e.message.includes("used in expression position"));
-    expect(demoted).toEqual([]);
     const exports = await compileAndInstantiate(src);
     expect((exports.test as () => number)()).toBe(10);
   });
@@ -132,13 +115,8 @@ describe("#3052 — IR class.call void method in statement position — genuine 
       }
       export function test(): number { const c = new C(); return c.weird(); }
     `;
-    const r = await compile(src, { fileName: "expr.ts", experimentalIR: true });
+    const r = await compile(src, { fileName: "expr.ts" });
     expect(r.success).toBe(true);
-    // `C_weird` uses the void result in expression position → still demotes.
-    const demoted = (r.irPostClaimErrors ?? []).filter(
-      (e) => e.func === "C_weird" && e.message.includes("used in expression position"),
-    );
-    expect(demoted.length).toBe(1);
     // Legacy fallback still produces the correct value.
     const exports = await compileAndInstantiate(src);
     expect((exports.test as () => number)()).toBe(1);

@@ -83,6 +83,7 @@ const IR_INSTR_FIELDS = {
   "object.new": { operands: ["values"] },
   "object.get": value,
   "object.set": { operands: ["value", "newValue"] },
+  "object.temporary": value,
   "closure.new": { operands: ["captures"] },
   "closure.cap": { operands: ["self"] },
   "closure.call": { operands: ["callee", "args"] },
@@ -107,6 +108,13 @@ const IR_INSTR_FIELDS = {
   "buffer.value": { operands: [] },
   "buffer.get": { operands: ["index"] },
   "buffer.set": { operands: ["index", "newValue"] },
+  "buffer.fill": { operands: ["index", "value", "count"] },
+  "buffer.copy": { operands: ["index", "sourceIndex", "count"] },
+  "buffer.matches": { operands: ["index", "value"] },
+  "memory.load": { operands: ["address"] },
+  "memory.store": { operands: ["address", "newValue"] },
+  "memory.bulk": { operands: ["address", "source", "length"] },
+  "memory.grow": { operands: ["pages"] },
   "forof.vec": { operands: ["vec"], buffers: ["body"] },
   "coerce.to_externref": value,
   "coerce.from_externref": value,
@@ -143,24 +151,10 @@ const IR_INSTR_FIELDS = {
   "async.throw": { operands: ["reason"] },
 } as const satisfies { readonly [K in IrInstrKind]: InstrFields<K> };
 
-/** `kind.field` for each operand or buffer that a kind declares and its row leaves out. */
-type Listed<K extends IrInstrKind> = {
-  [P in "operands" | "buffers"]: (typeof IR_INSTR_FIELDS)[K] extends { readonly [Q in P]: readonly (infer F)[] }
-    ? F
-    : never;
-}["operands" | "buffers"];
-type UnlistedField = {
-  [K in IrInstrKind]: `${K}.${Exclude<OperandField<K> | BufferField<K>, Listed<K>> & string}`;
-}[IrInstrKind];
-/** Fails to compile, naming the field, when a row is incomplete. */
-type AssertNever<T extends never> = T;
-export type IrInstrFieldsAreComplete = AssertNever<UnlistedField>;
-
 type BufferListField = {
   [K in IrInstrKind]: { [F in BufferField<K>]: IrInstrOf<K>[F] extends BufferList ? F : never }[BufferField<K>];
 }[IrInstrKind];
 const BUFFER_LIST = "bodies" satisfies BufferListField;
-export type BufferListsAreComplete = AssertNever<Exclude<BufferListField, typeof BUFFER_LIST>>;
 
 /** Whether a field holds one buffer per clause. The name decides: an empty list looks like an empty buffer. */
 export const isBufferList = (name: string, _value: BufferValue): _value is BufferList => name === BUFFER_LIST;

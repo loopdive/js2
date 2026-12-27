@@ -2,11 +2,17 @@
 //
 // #7609 A1 (review r1) — the global object passed as data to a kernel routine: a property descriptor
 // (ToPropertyDescriptor), a descriptor map's entry, a prototype a read walks into. The object holds the Script's vars,
-// so these agree with node. A key the kernel cannot resolve (a function declaration's, the whole key list) still ends
-// at the abort of its own-property find; an ordinary object is the twin that answers.
+// so these agree with node. A key the kernel cannot resolve (a function declaration's) still ends at the abort of its
+// own-property find; (#9603) the whole key list is the object's key table; an ordinary object is the twin that answers.
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  scriptRealmOut,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -72,11 +78,25 @@ describe("#7609 A1 — the global object passed to the realm kernel as data", ()
       "a descriptor with a script `get`",
       "function get(){ return 7; } var o = {}; Object.defineProperty(o, 'k', this);",
     ],
-    ["a descriptor map: Object.defineProperties(o, this)", "var o = {}; Object.defineProperties(o, this);"],
   ])(
     "ends %s at the run-time abort",
     (_label, source) =>
       abortsAtRunTime(`${LIVE_FUNCTIONS} ${source}`, runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+    SLOW,
+  );
+
+  // (#9603) Its enumerable keys are read from its key table, each value a descriptor (`out` is one when it is read).
+  // Node answers in a process of its own: the worker's V8 flags add an enumerable `gc` to every realm.
+  it(
+    "agrees where it is a descriptor map: Object.defineProperties(o, this)",
+    () =>
+      agreesWithNode(
+        `${LIVE_FUNCTIONS} var o = {}; var out = {}; Object.defineProperties(o, this);` +
+          " out = Object.getOwnPropertyNames(o).sort().join();",
+        true,
+        runnerOptions(),
+        scriptRealmOut,
+      ),
     SLOW,
   );
 });

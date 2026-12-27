@@ -13,8 +13,6 @@
 //      TS8017 with faithful OVERLOADS in the injected surface.
 import { describe, expect, it } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";
-import { compile } from "../src/index.js";
-import { isMemberSatisfiable } from "../src/checker/node-capability-map.js";
 
 /** Type-check `src` under Node emulation; return error-category diagnostics. */
 function typeErrors(src: string, fileName = "x.ts"): ts2wasmDiag[] {
@@ -100,41 +98,6 @@ writeSync(1, 12345);
     expect(typeErrors(src).length).toBeGreaterThan(0);
   });
 
-  // ── Capability map: satisfiable vs deliberate-error ───────────────────────
-  it("classifies fd-based members satisfiable, path-based unsatisfiable under wasi", () => {
-    const wasi = { wasi: true };
-    const host = { wasi: false };
-    // fd-based: linkable everywhere.
-    expect(isMemberSatisfiable("node:fs", "readSync", wasi)).toBe(true);
-    expect(isMemberSatisfiable("node:fs", "writeSync", wasi)).toBe(true);
-    expect(isMemberSatisfiable("node:fs", "readSync", host)).toBe(true);
-    // path-based: NOT satisfiable under standalone wasi (no filesystem)…
-    expect(isMemberSatisfiable("node:fs", "openSync", wasi)).toBe(false);
-    expect(isMemberSatisfiable("node:fs", "readFileSync", wasi)).toBe(false);
-    // …nor anywhere else: the JS-host provider (`--allow-fs`) left main (#8057).
-    expect(isMemberSatisfiable("node:fs", "openSync", host)).toBe(false);
-    // unknown member: undefined (caller stays permissive).
-    expect(isMemberSatisfiable("node:fs", "totallyMadeUp", wasi)).toBeUndefined();
-  });
-
-  it("an unsatisfiable member (openSync under --target wasi) raises a deliberate compile error", async () => {
-    const src = `
-import { openSync } from "node:fs";
-export function main(): void {
-  const fd = openSync("/etc/hostname", "r");
-}
-`;
-    const result = await compile(src, { fileName: "x.ts", target: "wasi", link: ["node:fs"] });
-    expect(result.success).toBe(false);
-    const msgs = (result.errors ?? []).map((e) => e.message).join("\n");
-    // Precise, deliberate — names the member and the target, not an opaque crash.
-    expect(msgs).toMatch(/openSync/);
-    // #1772 P2-a — the capability-map-driven gate in `tryCompileNodeFsCall` now
-    // owns this rejection (it consumes the call before the legacy
-    // `PATH_BASED_FS_FNS` gate), so the message is the map gate's precise text.
-    expect(msgs).toMatch(/(un)?available under `?--target wasi`?|no filesystem|filesystem provider|#2631/);
-  });
-
   // ── allowJs / TS8017: faithful OVERLOADS must not trip the transpiled host ─
   it("no TS8017 with overloaded node:fs surface when the import site is a .js host", () => {
     const src = `import { readSync, writeSync } from "node:fs";
@@ -149,22 +112,5 @@ writeSync(1, "hello");
     // import site stays clean.
     const errs = typeErrors(src, "host.js");
     expect(errs.filter((e) => e.code === 8017)).toEqual([]);
-  });
-
-  it("readSync/writeSync still lower + round-trip under wasi (no codegen regression)", async () => {
-    const src = `
-import { readSync, writeSync } from "node:fs";
-export function main(): void {
-  const buf = new Uint8Array(4);
-  const r = readSync(0, buf, { offset: 0, length: 4 });
-  let n = 0;
-  while (n < r) { const w = writeSync(1, buf, n); if (w <= 0) break; n = n + w; }
-}
-`;
-    const result = await compile(src, { fileName: "x.ts", target: "wasi", link: ["node:fs"] });
-    expect(result.success).toBe(true);
-    const wat = result.wat ?? "";
-    expect(wat).toContain('(import "node:fs" "readSync"');
-    expect(wat).toContain('(import "node:fs" "writeSync"');
   });
 });

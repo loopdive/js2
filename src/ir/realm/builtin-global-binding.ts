@@ -11,6 +11,7 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
+import { isPrivateName } from "../eval/written-names.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
@@ -65,10 +66,14 @@ import {
 import {
   argumentKeys,
   askedMemberKey,
+  computedKeys,
+  memberKey,
   namesBesideGlobalObject,
   namesOfOtherRealms,
   patternKeys,
+  replacesByName,
 } from "./global-names-by-key.js";
+import { isMathUnreached } from "./unreached-math.js";
 import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /**
@@ -221,6 +226,8 @@ export type UnboundGlobalName = "absent" | "global-object" | "object-prototype" 
 
 interface BuiltinGlobalFacts {
   readonly rebinds: (name: string) => boolean;
+  /** The global functions a write may replace ({@link replacesGlobalFunction}). */
+  readonly replacesFunction: (name: string) => boolean;
   readonly pristine: (identifier: ts.Identifier) => boolean;
   readonly mayWriteKey: (name: string, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly unboundGlobal: (
@@ -240,6 +247,11 @@ interface BuiltinGlobalFacts {
 export interface GlobalNamesByKey {
   readonly stored: ReadonlySet<string>;
   readonly live: ReadonlySet<string>;
+  /**
+   * (#9588) Those a Script declares and the source reads both off another realm's global object, for whose sake the
+   * built-in is stored, and off the program's own, where the declaration's value belongs.
+   */
+  readonly contested: ReadonlySet<string>;
 }
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
@@ -294,11 +306,24 @@ function builtinGlobalFacts(
     argumentKeys,
     askedMemberKey,
     patternKeys,
+    computedKeys(sourceFiles, replacesByName),
   );
-  const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name) && !lexical.has(name));
-  const live = new Set(replaced.filter((name) => !declaredByScript(name)));
-  const own = new Set([...[...spelled].filter((name) => lexical.has(name) || !declaredByScript(name)), ...live]);
-  const escaped = new Set([...found.escaped, ...own]);
+  const replacedOf = (builtIns: ReadonlyMap<string, unknown>): Set<string> =>
+    new Set([...rebound].filter((name) => builtIns.has(name) && !lexical.has(name) && !declaredByScript(name)));
+  const live = replacedOf(HELD_GLOBALS);
+  // (#9812) The realm seeds each global function's property, so a name of one is live without being asked for.
+  const liveFunctions = replacedOf(GLOBAL_FUNCTION_IDS);
+  const isBuiltinsProperty = (name: string): boolean => lexical.has(name) || !declaredByScript(name);
+  const own = new Set([...[...spelled].filter(isBuiltinsProperty), ...live]);
+  const computed = namesBesideGlobalObject(checker, sourceFiles, HELD_GLOBALS, computedKeys(sourceFiles));
+  const askedByComputedKey = [...computed].filter(isBuiltinsProperty);
+  const ofOtherRealms = namesOfOtherRealms(sourceFiles);
+  const declaredBuiltins = new Set([...ofOtherRealms].filter((name) => !own.has(name) && declaredByScript(name)));
+  const contested =
+    declaredBuiltins.size > 0
+      ? namesBesideGlobalObject(checker, sourceFiles, declaredBuiltins, argumentKeys, memberKey, patternKeys)
+      : declaredBuiltins;
+  const escaped = new Set([...found.escaped, ...own, ...askedByComputedKey]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
   const noUser = makeIrAmbientBindingPredicate(checker, "no-user", repeated);
@@ -337,6 +362,17 @@ function builtinGlobalFacts(
   // One answer per program, before any caller's closed sites are known: literal code counts as code that may write.
   for (const name of own) if (mayWriteKey(name, NO_SITES)) live.add(name);
   let globalsMayEscape: boolean | undefined;
+  // (#8781) Another realm's names are only stored: no bare name reads them, and every member write of the program's
+  // own global object, which could change one, stops (`js.object.set`), so none is live or escaped. (#9730) So does a
+  // write of a name only a computed key asks for: the bare name stays the built-in, as fast as without that key.
+  const stored = new Set([...own, ...askedByComputedKey, ...ofOtherRealms]);
+  let mathIsUnreached: boolean | undefined;
+  const isUnreached = (name: string): boolean =>
+    name === "Math" && (mathIsUnreached ??= isMathUnreached(sourceFiles, stored));
+  const keepsMember = (name: string, member: ts.PropertyAccessExpression): boolean =>
+    writtenKeys?.has(member.name.text) === false &&
+    !escaped.has(name) &&
+    (!(written.has(name) || writesArraysByKey) || isDirectMathCallee(member));
   // The TS binder can expose a cancelled block function as a global in another Script.
   // Its declaration still belongs to that other Script's block, never this read's scope.
   const hasBinding = (id: ts.Identifier): boolean => {
@@ -357,8 +393,10 @@ function builtinGlobalFacts(
       )
     );
   };
+  const isLive = (name: string): boolean => live.has(name) || liveFunctions.has(name);
   const facts: BuiltinGlobalFacts = {
     rebinds: (name) => rebound.has(name),
+    replacesFunction: (name) => liveFunctions.has(name),
     pristine,
     mayWriteKey,
     unboundGlobal: (closedSites, created) => {
@@ -379,19 +417,19 @@ function builtinGlobalFacts(
         const unbound =
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           // (#8762) A live name's write goes to the property the read asks for.
-          (live.has(name) ||
+          (isLive(name) ||
             (!visible.has(name) &&
               (isModuleSourceFile(file) || !visibleInTexts.has(name)) &&
               !declaredHere &&
               (inherited || !realmGlobalMayHold(name)) &&
-              // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
-              // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
+              // (#8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
+              // declares it: a host's (`document`).
               (!hasBinding(identifier) || libOnly(identifier)))) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =
           !runsAfterUnseenCode(file) &&
-          !live.has(name) &&
+          !isLive(name) &&
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
           !mayWriteKey(name, closedSites);
@@ -409,7 +447,8 @@ function builtinGlobalFacts(
             : undefined;
         }
         if (unwritten && !created.includes(name)) return "absent";
-        return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
+        const mayBindUnseen = isLive(name) ? evalMayDeclareAround : enclosingScopeMayBindUnseen;
+        return mayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },
     foldsBuiltinMember: (identifier) => {
@@ -418,16 +457,12 @@ function builtinGlobalFacts(
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
         !runsAfterUnseenCode(identifier.getSourceFile()) &&
-        writtenKeys?.has(member.name.text) === false &&
-        !escaped.has(identifier.text) &&
-        (!(written.has(identifier.text) || writesArraysByKey) || isDirectMathCallee(member)) &&
+        (isUnreached(identifier.text) || keepsMember(identifier.text, member)) &&
         pristine(identifier)
       );
     },
     mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
-    // (#8781) Another realm's names are only stored: no bare name reads them, and every member write of the program's
-    // own global object, which could change one, stops (`js.object.set`), so none is live or escaped.
-    globalNames: { stored: new Set([...own, ...namesOfOtherRealms(sourceFiles)]), live },
+    globalNames: { stored, live, contested },
   };
   byRepeated.set(repeated, facts);
   return facts;
@@ -454,6 +489,7 @@ export function unboundProgramGlobal(
  * function declarations become properties of the global object, which the read asks at run time.
  */
 function enclosingScopeMayBindUnseen(identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>): boolean {
+  if (isPrivateName(identifier.text)) return false;
   return !!ts.findAncestor(identifier, ts.isWithStatement) || evalMayDeclareAround(identifier, closedSites);
 }
 
@@ -500,6 +536,13 @@ export function mayWriteGlobalKey(
   return builtinGlobalFacts(checker, ownSources(sourceFiles)).mayWriteKey(name, closedSites);
 }
 
+/** (#9812) Whether a write that names the global function `name` may replace it: every bare use asks the property. */
+export const replacesGlobalFunction = (
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  name: string,
+): boolean => builtinGlobalFacts(checker, ownSources(sourceFiles)).replacesFunction(name);
+
 /** Whether a declaration or a write by name may replace the global `name` in the program. */
 export const rebindsGlobal = (checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[], name: string): boolean =>
   builtinGlobalFacts(checker, ownSources(sourceFiles)).rebinds(name);
@@ -530,7 +573,8 @@ export function unchangedGlobalMember(
     if (!isScriptThis(object) && !readsGlobalThisObject(object, isPristineGlobal)) return undefined;
     const id = name === "globalThis" ? GLOBAL_OBJECT_ID : (realmConstructorId(name) ?? realmObjectOf(name))?.id;
     if (id === undefined || rebinds(name) || globalNames.live.has(name)) return undefined;
-    return isTableEntry(expr) && mayWriteKey(name, closedSites) ? undefined : id;
+    // (#9218) An object that stores the key, as another realm's may, takes a write that no source spells beside it.
+    return (globalNames.stored.has(name) || isTableEntry(expr)) && mayWriteKey(name, closedSites) ? undefined : id;
   };
 }
 
@@ -571,7 +615,8 @@ export function pristineBuiltinGlobal(
  * define the key `k` on a realm object (`realm-member-writes.ts`). (#8832) Where the program writes another member of
  * `X` by a dot, or (#8890) an array that a constructor made by a key it does not spell, only a call whose direct form
  * covers every argument list folds ({@link isDirectMathCallee}); any other (`Math.hypot(…)`, `JSON.stringify(v)`, whose
- * direct form answers no `undefined`) goes through the realm, which runs calls the direct forms refuse. The writes
+ * direct form answers no `undefined`) goes through the realm, which runs calls the direct forms refuse. (#9631) Every
+ * member of `Math` folds where no code can hold that object ({@link isMathUnreached}), whatever is written. The writes
  * counted, by key unless their receiver is a fresh value (a literal, a function or class expression, what
  * `Object.create(…)` or an array's constructor answers) or a name only ever bound to one:
  * - a store target `o.k` / `o["k"]` (assignment, compound, `++` / `--`, `delete`, destructuring, for-in / for-of);

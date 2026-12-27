@@ -7,9 +7,18 @@ import { readThrownValue } from "../scripts/lib/wasm-exn-render.mjs";
 import { irRootCause } from "../scripts/lib/test262-ir-root-causes.ts";
 import { buildRootCauseMap, rootCauseLines } from "../scripts/lib/test262-root-cause-map.mjs";
 
+/** How a thrown value leaves each backend: a WasmGC object has no name, no message and no conversion to text. */
+const PAYLOADS = {
+  WasmGC: ["externref", Object.create(null)],
+  "linear memory": ["i64", 399432038000n],
+} as const;
+
 /** An instance of the IR path that threw a value with these slots, and the exception that left it. */
-function thrown(slots: Partial<Record<keyof typeof THROWN_SLOT, string>>) {
-  const tag = new WebAssembly.Tag({ parameters: ["externref"] });
+function thrown(
+  slots: Partial<Record<keyof typeof THROWN_SLOT, string>>,
+  [type, payload]: (typeof PAYLOADS)[keyof typeof PAYLOADS] = PAYLOADS.WasmGC,
+) {
+  const tag = new WebAssembly.Tag({ parameters: [type] });
   const bySlot = new Map(Object.entries(slots).map(([name, text]) => [THROWN_SLOT[name as keyof typeof slots], text]));
   let text = "";
   const exports = {
@@ -20,8 +29,7 @@ function thrown(slots: Partial<Record<keyof typeof THROWN_SLOT, string>>) {
     },
     __exn_render_char: (index: number) => text.charCodeAt(index),
   };
-  // Like a WasmGC object: no name, no message and no conversion to text.
-  return { error: new WebAssembly.Exception(tag, [Object.create(null)]), instance: { exports } };
+  return { error: new WebAssembly.Exception(tag, [payload]), instance: { exports } };
 }
 
 const textOf = ({ error, instance }: ReturnType<typeof thrown>) => readThrownValue(error, { instance }).text;
@@ -44,6 +52,18 @@ describe("#9509 the text of what an IR module threw", () => {
 
   it("keeps the label for a value that has none of them", () => {
     expect(textOf(thrown({}))).toBe("uncaught Wasm-GC exception (non-stringifiable payload)");
+  });
+});
+
+describe.each(Object.entries(PAYLOADS))("#9881 an uncaught error on %s", (_backend, payload) => {
+  it("has the kinds that a test may expect, and its text", () => {
+    const { error, instance } = thrown({ constructorName: "Test262Error", message: "stop" }, payload);
+    expect(readThrownValue(error, { instance })).toEqual({ kinds: ["Test262Error"], text: "Test262Error: stop" });
+  });
+
+  it("has no kind where the program threw a text that looks like one", () => {
+    const { error, instance } = thrown({ text: "TypeError: stop" }, payload);
+    expect(readThrownValue(error, { instance })).toEqual({ kinds: [], text: "TypeError: stop" });
   });
 });
 
@@ -114,18 +134,12 @@ describe("#9509 the map of causes", () => {
     ["intl402/Temporal/b.js", "Intl (ECMA-402)"],
   ]);
 
-  it("ranks the causes of the IR path and leaves none unclassified", () => {
-    const map = buildRootCauseMap(records, { target: "standalone", compilerPath: "ir", fileEditions });
+  it("ranks the causes by count, with their editions", () => {
+    const map = buildRootCauseMap(records, { target: "standalone", fileEditions });
     expect(map.buckets.map(({ count, by_edition }) => [count, by_edition])).toEqual([
       [2, { "Intl (ECMA-402)": 2 }],
       [1, { ES2015: 1 }],
     ]);
-    expect(map.unclassified.count).toBe(0);
     expect(rootCauseLines(map)[1]).toBe("     1  Wrong result in built-ins/Map | ES2015 1 | test/built-ins/Map/a.js");
-  });
-
-  it("keeps the curated buckets for the direct path", () => {
-    const map = buildRootCauseMap(records, { target: "standalone", compilerPath: "legacy", fileEditions });
-    expect(map.buckets.map(({ id }) => id)).toContain("map-set-weak-collections");
   });
 });

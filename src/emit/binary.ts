@@ -1,14 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type {
-  GlobalDef,
-  Import,
-  Instr,
-  SourcePos,
-  TypeDef,
-  WasmExport,
-  WasmFunction,
-  WasmModule,
-} from "../ir/types.js";
+import type { GlobalDef, Import, Instr, SourcePos, WasmExport, WasmFunction, WasmModule } from "../ir/types.js";
+import type { MemoryDef } from "../wasm/model/module-records.js";
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
 import { type BranchHint, writeBranchHintSection } from "./branch-hint-section.js";
 import { WasmEncoder } from "./encoder.js";
@@ -66,31 +58,12 @@ export interface RelocatableEmitResult {
 /** How function bodies are encoded: plain (DAG-cached), recorded (source-map offsets), or recorded and relocatable. */
 type BodyEncoding = "plain" | "recorded" | "relocatable";
 
-/** Return flattened inclusive group ranges; ordinary flat inputs retain historical grouping. */
-export function computeRecGroups(
-  types: TypeDef[],
-  forcedGroups: ReadonlyArray<readonly [number, number]> = [],
-): Array<[number, number]> {
-  return planPhysicalTypeSection(indexPhysicalTypes(types), forcedGroups).groups.map(({ start, end }) => [start, end]);
-}
-
 /** How many entries of a module another one carries already (#8635). */
 export type ModuleStart = Readonly<Record<"types" | "functions" | "tags" | "globals" | "declaredFuncRefs", number>>;
 
 /** Emit a complete Wasm binary from an IR module, or what comes after its `start` (for `appendModule`). */
 export function emitBinary(mod: WasmModule, start?: ModuleStart): Uint8Array {
   return emitBinaryInternal(mod, "plain", start).binary;
-}
-
-/**
- * Emit the same module bytes as `emitBinary`, except that every function,
- * global, tag and concrete type immediate in a body is a 5-byte padded LEB
- * that a linker can patch in place, and report those immediates. The
- * relocatable object writer (`emitObject`) adds its linking metadata to this.
- */
-export function emitRelocatableBinary(mod: WasmModule): RelocatableEmitResult {
-  const { binary, relocations, codeSectionIndex, layout } = emitBinaryInternal(mod, "relocatable");
-  return { binary, relocations, codeSectionIndex, layout };
 }
 
 /**
@@ -228,32 +201,23 @@ function emitTableSection(mod: WasmModule, enc: WasmEncoder): void {
   enc.section(SECTION.table, (s) => {
     s.vector(mod.tables, (t, e) => {
       e.byte(t.elementType === "funcref" ? TYPE.funcref : TYPE.externref);
-      if (t.max !== undefined) {
-        e.byte(0x01); // has max
-        e.u32(t.min);
-        e.u32(t.max);
-      } else {
-        e.byte(0x00);
-        e.u32(t.min);
-      }
+      emitLimits(e, t);
     });
   });
+}
+
+/** The limits of a table or a memory. */
+function emitLimits(enc: WasmEncoder, { min, max, shared }: MemoryDef): void {
+  enc.byte((max === undefined ? 0 : 1) | (shared ? 2 : 0));
+  enc.u32(min);
+  if (max !== undefined) enc.u32(max);
 }
 
 function emitMemorySection(mod: WasmModule, enc: WasmEncoder): void {
   if (!mod.memories?.length) return;
   enc.section(SECTION.memory, (s) => {
     s.u32(mod.memories.length);
-    for (const mem of mod.memories) {
-      if (mem.max !== undefined) {
-        s.byte(0x01);
-        s.u32(mem.min);
-        s.u32(mem.max);
-      } else {
-        s.byte(0x00);
-        s.u32(mem.min);
-      }
-    }
+    for (const memory of mod.memories) emitLimits(s, memory);
   });
 }
 
@@ -632,26 +596,11 @@ function encodeImport(imp: Import, enc: WasmEncoder): void {
     case "table":
       enc.byte(0x01);
       enc.byte(imp.desc.elementType === "funcref" ? TYPE.funcref : TYPE.externref);
-      if (imp.desc.max !== undefined) {
-        enc.byte(0x01);
-        enc.u32(imp.desc.min);
-        enc.u32(imp.desc.max);
-      } else {
-        enc.byte(0x00);
-        enc.u32(imp.desc.min);
-      }
+      emitLimits(enc, imp.desc);
       break;
     case "memory":
       enc.byte(0x02); // import kind: memory
-      // limits: flags byte (0x01 = has max) then min[, max]
-      if (imp.desc.max !== undefined) {
-        enc.byte(0x01);
-        enc.u32(imp.desc.min);
-        enc.u32(imp.desc.max);
-      } else {
-        enc.byte(0x00);
-        enc.u32(imp.desc.min);
-      }
+      emitLimits(enc, imp.desc);
       break;
     case "global":
       enc.byte(0x03);

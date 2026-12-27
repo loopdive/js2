@@ -49,7 +49,9 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
           const evaluates = { graphFrom: indexOf(imports.evaluator!), deferred: below(module) };
           return { ...names(target), namespace: homeOf(imports.deferredNamespaces.get(module)!), evaluates };
         }
-        const evaluates = graph ? { graphFrom: indexOf(module) } : imports.evaluationOrder(module).map(indexOf);
+        const evaluates = graph?.modules.includes(module)
+          ? { graphFrom: indexOf(module) }
+          : imports.evaluationOrder(module).map(indexOf);
         return { ...names(target), namespace: homeOf(module), evaluates };
       });
       return { modules, unloadable: unloadable.map(names), takeOptions };

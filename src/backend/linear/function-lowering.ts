@@ -13,10 +13,10 @@ import {
 } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
-import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
-import type { AllocatingCode } from "./allocating-code.js";
+import { memorySignature, numericSignature } from "../../wasm/physical/numeric-signatures.js";
+import type { AllocatingCode, MemoryAtEnd } from "./allocating-code.js";
 import { withNull } from "./declared-types.js";
-import { call, get, I32, i64, op, set, when } from "./emit.js";
+import { call, get, I32, i64, op, set, when, writeGlobal } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
 import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import { type FieldOfLocal, keyOfField, type LoopFields } from "./loop-fields.js";
@@ -59,6 +59,7 @@ export interface NeutralBody {
   readonly body: readonly NeutralInstr[];
   /** A host can call it. */
   readonly exported: boolean;
+  readonly memoryAtEnd: MemoryAtEnd | undefined;
 }
 
 interface Label {
@@ -90,6 +91,10 @@ class FunctionLowering implements FunctionLocals {
   /** The variables with the fields that the loops around keep. */
   readonly #kept = new Map<string, number>();
   #live: ReturnType<typeof liveAtLoops> | undefined;
+  /** How many loops are around the code. */
+  #loops = 0;
+  /** (#9205) The code that gives back each temporary record, whose address is in a local that is 0 until it is made. */
+  readonly #temporaries: Instr[][] = [];
 
   constructor(module: FunctionModule, fn: NeutralBody) {
     this.#module = module;
@@ -109,11 +114,35 @@ class FunctionLowering implements FunctionLocals {
     return this.#locals.push({ kind }) - 1;
   }
 
+  /** Code in a loop can make several, and one local holds only the last. */
+  temporary(giveBack: (address: number) => Instr[]): number | undefined {
+    if (this.#loops > 0) return undefined;
+    const local = this.fresh("i32");
+    this.#temporaries.push(giveBack(local));
+    return local;
+  }
+  /** A return leads behind the function's code, where something is given back. */
+  get #hasEnd(): boolean {
+    return this.#fn.memoryAtEnd !== undefined || this.#temporaries.length > 0;
+  }
+  /** Every way out that is no exception and no tail call leads behind the block. */
+  #withEnd(body: Instr[]): Instr[] {
+    const { memoryAtEnd, signature } = this.#fn;
+    const { heap, regions } = this.#module;
+    const typeIdx = this.#module.signature({ kind: "func", params: [], results: signature.results });
+    const block: Instr = { op: "block", blockType: { kind: "type", typeIdx }, body };
+    if (memoryAtEnd === "gives back") return heap.leavingNothing(block, this.fresh("i32"));
+    const code = [block, ...this.#temporaries.flat()];
+    if (memoryAtEnd === undefined) return code;
+    return regions.collectingAtEnd(code, this.fresh("i32"), signature.results);
+  }
+
   lower(): { locals: ValType[]; body: Instr[] } {
     const { types } = this.#module;
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
-    const body = this.#sequence(this.#fn.body, signature.results);
+    const code = this.#sequence(this.#fn.body, signature.results);
+    const body = this.#hasEnd ? this.#withEnd(code) : code;
     // Wasm initializes locals to zero. Only the public encoding needs explicit nulls.
     const nulls =
       types.encoding.nil === 0n
@@ -164,11 +193,13 @@ class FunctionLowering implements FunctionLocals {
     const states: State[] = [];
     if (instr.op === "loop") {
       this.facts.forgetAssigned(instr.body);
+      this.#loops++;
       const allocates = instr.ofProgram && this.#module.allocating.has(instr.body);
       const fields = this.#fieldsToKeep(instr);
       stack.emit(this.#keep(fields));
       stack.emit(allocates ? this.#region(instr, blockType, results) : [this.#loop(instr, blockType, results)]);
       for (const field of fields) this.#kept.delete(keyOfField(field));
+      this.#loops--;
     } else if (instr.op === "if") {
       const { whenTrue, whenFalse } = this.#objects.popAs(stack, I32).outcome;
       const before = this.facts.snapshot();
@@ -235,7 +266,11 @@ class FunctionLowering implements FunctionLocals {
     const region = regions.passVariables(() => this.fresh("i32"));
     const references = this.#locals.flatMap((type, local) => (types.isReference(type) ? [local] : []));
     this.#live ??= liveAtLoops(this.#fn.body, new Set(references));
-    const live = [...this.#live.get(loop)!].map((local) => ({ type: this.#locals[local]!, read: get(local) }));
+    const live = [...this.#live.get(loop)!].map((local) => ({
+      type: this.#locals[local]!,
+      read: get(local),
+      write: set(local),
+    }));
     const passes = this.#loop(loop, blockType, results, region, regions.pass(region, live));
     return [...regions.beforePasses(region), passes, ...regions.afterPasses(region)];
   }
@@ -294,6 +329,13 @@ class FunctionLowering implements FunctionLocals {
       stack.push(numeric.result, { outcome: outcomeOf(instr.op, outcomes) });
       return true;
     }
+    const memory = memorySignature(instr.op);
+    if (memory) {
+      this.#popAll(stack, memory.params);
+      stack.emit([instr]);
+      if (memory.result) stack.push(memory.result);
+      return true;
+    }
     switch (instr.op) {
       case "i32.const":
       case "i64.const":
@@ -322,9 +364,14 @@ class FunctionLowering implements FunctionLocals {
         return true;
       }
       case "global.set": {
-        const global = this.#module.global(instr.index);
-        this.#objects.popAs(stack, global.type);
-        stack.emit([{ op: "global.set", index: global.index }, ...this.#module.regions.wroteGlobal(global)]);
+        const { index, type } = this.#module.global(instr.index);
+        this.#objects.popAs(stack, type);
+        const { regions, types } = this.#module;
+        if (types.isReference(type)) {
+          const value = this.scratch(types.carrier(type).kind as CoreKind);
+          stack.emit([set(value), ...regions.writtenToGlobal({ type, read: get(value) }), get(value)]);
+        }
+        stack.emit([writeGlobal(index)]);
         return true;
       }
       case "nop":
@@ -426,7 +473,9 @@ class FunctionLowering implements FunctionLocals {
       case "return":
         this.#popAll(stack, this.#fn.signature.results);
         stack.emit(this.#leave(this.#labels.length));
-        break;
+        if (!this.#hasEnd) break;
+        stack.emit([{ op: "br", depth: this.#labels.length - 1 }]);
+        return false;
       case "return_call": {
         const { index, signature } = this.#module.callee(instr.funcIdx);
         this.#popAll(stack, signature.params);

@@ -6,7 +6,7 @@
 // The trap
 // --------
 // Several codegen paths are gated on the callee being a bare IDENTIFIER —
-// e.g. `src/codegen/expressions/new-super.ts` opens with `if
+// e.g. one opens with `if
 // (!ts.isIdentifier(calleeExpr)) return false;` in three separate places. A
 // TypeScript cast around the callee is a **type-level no-op that changes the
 // AST**:

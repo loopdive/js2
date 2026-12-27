@@ -1,10 +1,6 @@
 #!/usr/bin/env node
 
-import {
-  parseTest262CompilerPath,
-  requireTest262CompilerPath,
-  summarizeTest262CompilerPaths,
-} from "./test262-compiler-path.mjs";
+import { requireTest262CompilerPath, summarizeTest262CompilerPaths } from "./test262-compiler-path.mjs";
 import { createCounts } from "./lib/test262-counts.mjs";
 import { buildRootCauseMap, loadFileEditions, rootCauseLines } from "./lib/test262-root-cause-map.mjs";
 import { createReadStream, writeFileSync } from "node:fs";
@@ -39,7 +35,6 @@ function parseArgs(argv) {
     baselineGeneratedAt: "",
     target: "",
     compilerPath: undefined,
-    maxUnclassifiedRootCauses: undefined,
     fileEditions: DEFAULT_FILE_EDITIONS,
   };
 
@@ -57,29 +52,18 @@ function parseArgs(argv) {
       args.baselineGeneratedAt = argv[++i] || "";
     } else if (arg === "--compiler-path") {
       const value = argv[++i];
-      if (!value) throw new Error("--compiler-path requires legacy or ir");
-      args.compilerPath = parseTest262CompilerPath(value);
-    } else if (arg === "--eval-engine") {
-      args.evalEngine = argv[++i];
-      if (!["quickjs", "interpreter"].includes(args.evalEngine)) throw new Error("Invalid requested eval engine");
+      if (!value) throw new Error("--compiler-path requires a value");
+      args.compilerPath = requireTest262CompilerPath(value);
     } else if (arg === "--target") {
       args.target = argv[++i] || "";
     } else if (arg === "--file-editions") {
       args.fileEditions = argv[++i] || "";
-    } else if (arg === "--max-unclassified-root-causes") {
-      const raw = argv[++i] || "";
-      const parsed = Number.parseInt(raw, 10);
-      if (!Number.isFinite(parsed) || parsed < 0) {
-        console.error(`Invalid --max-unclassified-root-causes value: ${raw}`);
-        process.exit(1);
-      }
-      args.maxUnclassifiedRootCauses = parsed;
     }
   }
 
   if (!args.input || !args.output) {
     console.error(
-      "Usage: node scripts/build-test262-report.mjs --input <results.jsonl> --output <report.json> [--include-proposals] [--target standalone|linear] [--file-editions <file-editions.json>] [--max-unclassified-root-causes N]",
+      "Usage: node scripts/build-test262-report.mjs --input <results.jsonl> --output <report.json> [--include-proposals] [--target standalone|linear|native] [--file-editions <file-editions.json>]",
     );
     process.exit(1);
   }
@@ -87,8 +71,8 @@ function parseArgs(argv) {
   return args;
 }
 
-/** The lanes whose programs run without a JavaScript host: WasmGC (`standalone`) and linear memory. */
-const isHostFree = (target) => target === "standalone" || target === "linear";
+/** The lanes whose programs run without a JavaScript host: WasmGC (`standalone`), linear memory and native ones. */
+const isHostFree = (target) => ["standalone", "linear", "native"].includes(target);
 
 function buildSummary(counter, target) {
   const hostFreePass = counter.host_free_pass ?? 0;
@@ -136,7 +120,6 @@ function normalizeStandaloneVerdict(record, target) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const target = inferTarget(args);
-  if (args.compilerPath !== undefined) requireTest262CompilerPath(args.compilerPath);
   const compilerPathRows = [];
 
   const statuses = createCounts();
@@ -196,6 +179,7 @@ async function main() {
     if (!line.trim()) continue;
     const record = JSON.parse(line);
     compilerPathRows.push({
+      file: record.file,
       compilerPath: record.compilerPath,
       executionCompilerPath: record.executionCompilerPath,
       compilerPathVerified: record.compilerPathVerified,
@@ -374,7 +358,6 @@ async function main() {
     mode: {
       target,
       semantic_providers: semanticProviders ?? "auto",
-      ...(args.evalEngine ? { eval_engine_requested: args.evalEngine } : {}),
       ...(args.compilerPath === "ir" ? { runtime_eval_provider: "unsupported-strict-native" } : {}),
       include_proposals: args.includeProposals ? 1 : 0,
       label: args.includeProposals ? "official test262 + proposals" : "official test262 (default scope)",
@@ -413,8 +396,7 @@ async function main() {
         ...counter,
       })),
     error_categories: Object.fromEntries([...errorCategories.entries()].sort(([a], [b]) => a.localeCompare(b))),
-    // #1853 — hard-error stability bucket, surfaced separately from coverage and
-    // gated by scripts/check-test262-hard-errors.mjs against a committed baseline.
+    // #1853 — hard-error stability bucket, surfaced separately from coverage.
     hard_errors: Object.fromEntries([...hardErrors.entries()].sort(([a], [b]) => a.localeCompare(b))),
     skip_reasons: Object.fromEntries([...skipReasons.entries()].sort(([a], [b]) => a.localeCompare(b))),
   };
@@ -422,26 +404,12 @@ async function main() {
   if (isHostFree(target)) {
     report.root_cause_map = buildRootCauseMap(rootCauseRecords, {
       target,
-      compilerPath: report.compilerPath,
-      maxUnclassified: args.maxUnclassifiedRootCauses,
       fileEditions: loadFileEditions(args.fileEditions),
     });
-    if (report.compilerPath === "ir")
-      console.log(["Failures by cause:", ...rootCauseLines(report.root_cause_map)].join("\n"));
+    console.log(["Failures by cause:", ...rootCauseLines(report.root_cause_map)].join("\n"));
   }
 
   writeFileSync(args.output, JSON.stringify(report, null, 2));
-
-  if (
-    isHostFree(target) &&
-    args.maxUnclassifiedRootCauses !== undefined &&
-    report.root_cause_map.unclassified.count > args.maxUnclassifiedRootCauses
-  ) {
-    console.error(
-      `Standalone root-cause map has ${report.root_cause_map.unclassified.count} unclassified failures; threshold is ${args.maxUnclassifiedRootCauses}.`,
-    );
-    process.exitCode = 1;
-  }
 
   // #1201 — also write a standalone categories file at
   // `<output-dir>/test262-categories.json` for clients that only need

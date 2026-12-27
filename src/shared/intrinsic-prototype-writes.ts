@@ -89,7 +89,7 @@ interface PrototypeUse {
   readonly computedStoreKeys: ts.Expression[];
   /** A member of an object which exists may be written, defined or removed under such a name. */
   unspelledChange: boolean;
-  /** Names read, written or called as a member: `x.k`, but for those of `objectIterationStatic`. */
+  /** Names a member access may spell: of `x.k`, but for those of `objectIterationStatic`, and every string's text. */
   readonly memberNames: Set<string>;
   /** `Object.keys`, `.values` or `.entries` is named, of an `Object` the file does not declare. */
   objectIterationStatic: boolean;
@@ -110,7 +110,7 @@ const PATCHABLE: ReadonlySet<string> = new Set<PatchableIntrinsic>([
 ]);
 
 /** Names the global object goes by: the standard one and the hosts' (`$262.global` included). */
-const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", "window", "global"]);
+export const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", "window", "global"]);
 
 /** Names that run source text as code. */
 export const DYNAMIC_CODE_NAMES: ReadonlySet<string> = new Set(["eval", "Function"]);
@@ -145,10 +145,6 @@ const afterUnseenCode = new WeakSet<ts.SourceFile>();
 /** (#8635) Code the program does not hold, a stored library's, has run in its realm: any prototype may be patched. */
 export const markRunsAfterUnseenCode = (sourceFile: ts.SourceFile): void => void afterUnseenCode.add(sourceFile);
 export const runsAfterUnseenCode = (sourceFile: ts.SourceFile): boolean => afterUnseenCode.has(sourceFile);
-
-export function sourceWritesPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
-  return prototypeUse(sourceFile).writes.has(intrinsic);
-}
 
 export function sourceMayPatchPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
   return runsAfterUnseenCode(sourceFile) || prototypeUse(sourceFile).mayPatch.has(intrinsic);
@@ -226,6 +222,16 @@ export function sourceMayWriteBindingUnseen(
 }
 
 /**
+ * (#9417) Whether the source may take the value of a script's function `name` without spelling its name: by code it does
+ * not spell, or as a property of the global object, by a member of that name or a computed one. It does not see that a
+ * method of the global object can give that object back (`this.valueOf()[k]`), whose properties no path reads yet.
+ */
+export function sourceMayTakeScriptFunction(sourceFile: ts.SourceFile, name: string): boolean {
+  const { memberNames, globalObjectEscapes } = prototypeUse(sourceFile);
+  return sourceRunsDynamicCode(sourceFile) || globalObjectEscapes || memberNames.has(name);
+}
+
+/**
  * (#7580) Whether the source hands the constructor `intrinsic` on: a use of its name that is no call, `new`, member
  * access, `typeof`, `instanceof` or equality operand (`var O = Object`, `f(Object)`). Only then can code that
  * does not spell the name reach the constructor's own members.
@@ -280,6 +286,17 @@ export function sourceCreatePrototypes(sourceFile: ts.SourceFile): readonly (ts.
 /** Whether the source writes, deletes or defines a member or binding named `name` (`x.call = f`, `String = v`). */
 export function sourceWritesMemberNamed(sourceFile: ts.SourceFile, name: string): boolean {
   return prototypeUse(sourceFile).writtenNames.has(name);
+}
+
+/** Whether code gives `Object.prototype` a property `name`: `Object.prototype.x`, or both as arguments of one call. */
+export function definesOnObjectPrototype(node: ts.Node, name: string): boolean {
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "prototype" && node.expression.getText() === "Object") {
+    const { parent } = node;
+    if (ts.isPropertyAccessExpression(parent) && parent.name.text === name) return true;
+    if (ts.isCallExpression(parent) && parent.arguments.some((key) => ts.isStringLiteralLike(key) && key.text === name))
+      return true;
+  }
+  return ts.forEachChild(node, (child) => definesOnObjectPrototype(child, name)) === true;
 }
 
 /** Names that give a program a symbol key it does not make itself. */
@@ -411,9 +428,9 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (ofObject) found.objectIterationStatic = true;
         else found.memberNames.add(node.name.text);
       }
-      if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node))) {
+      if (ts.isStringLiteralLike(node)) found.memberNames.add(node.text);
+      if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node)))
         found.spelledNames.add(node.text);
-      }
       const created = createdFrom(node);
       if (created !== undefined) found.createPrototypes.push(created);
       const text = nameText(node);
@@ -810,7 +827,9 @@ function outermost(node: ts.Expression): ts.Expression {
 }
 
 /** The member access whose object is `prototype` (through wrappers), if any. */
-function memberOn(prototype: ts.Expression): ts.PropertyAccessExpression | ts.ElementAccessExpression | undefined {
+export function memberOn(
+  prototype: ts.Expression,
+): ts.PropertyAccessExpression | ts.ElementAccessExpression | undefined {
   const object = outermost(prototype);
   const member = object.parent;
   return member &&

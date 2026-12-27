@@ -28,7 +28,7 @@ export interface StageState {
   readonly allocations: AllocSiteRegistry;
   readonly counters: GvnCounters;
   /** The functions no pass changes any more. */
-  readonly finished: Set<IrFunction>;
+  readonly finished: WeakSet<IrFunction>;
 }
 
 interface StageAnswer {
@@ -44,9 +44,9 @@ const COUNTERS = ["functions", "merged", "poisoned"] as const;
 
 /**
  * `variant` names the stage and everything but the function that its result depends on. The result may not depend on
- * what the function's bytes only number: which identities, names and source places it holds, beyond which of them are
- * equal. A note a pass leaves on a surviving allocation site is not part of the answer: the string encodings are
- * analyzed again after the last stage.
+ * what the function's bytes only number: which identities, names, source places and error messages it holds, beyond
+ * which of them are equal. A note a pass leaves on a surviving allocation site is not part of the answer: the string
+ * encodings are analyzed again after the last stage.
  */
 export function functionStage(
   variant: string,

@@ -390,32 +390,30 @@
 
         <section>
           <h2 id="install"><span class="step">1</span>Install</h2>
-          <p>You need Node.js 22 or newer to follow this guide.</p>
-          <pre><code>npm install -g @loopdive/js2 binaryen
+          <p>Use Node.js with WebAssembly GC and <code>try_table</code> exception handling, such as Node.js 25.9.0.</p>
+          <pre><code>npm install -g @loopdive/js2
 js2wasm --version</code></pre>
           <p>
-            <code>js2wasm</code> is the command; <code>@loopdive/js2</code> is the npm package. <code>binaryen</code> is
-            optional. With it the compiler shrinks its output: the module in the next step goes from more than 10 kB to
-            41 bytes.
+            <code>js2wasm</code> is the command and <code>@loopdive/js2</code> is the npm package.
+            If the compiler cannot find the optional optimizer, it can still emit a module.
+            This guide needs release 0.73.0 or newer.
+            Check the installed command with <code>js2wasm --help</code>.
           </p>
         </section>
 
         <section>
           <h2 id="compile"><span class="step">2</span>Compile your first module</h2>
           <p>Save this as <code>add.ts</code>:</p>
-          <pre><code>export function add(a: number, b: number): number {
+          <pre data-snippet="add.ts"><code>export function add(a: number, b: number): number {
   return a + b;
 }</code></pre>
           <p>Compile it:</p>
           <pre><code>js2wasm add.ts --target standalone</code></pre>
           <p>
-            <code>standalone</code> means pure WebAssembly that imports nothing from a JavaScript host. It is the
-            default after version 0.71.0; naming it works in every version.
+            <code>standalone</code> selects WasmGC without WASI. This example has no imports.
+            Programs using clocks or timers can ask the embedder for services.
           </p>
-          <p>
-            The compiler writes these files to the current directory, or to an existing directory that you name with
-            <code>-o</code>:
-          </p>
+          <p>Files go in the current directory. Use <code>-o dist</code> for a separate output directory.</p>
           <div class="table-wrap">
             <table>
               <thead>
@@ -430,16 +428,16 @@ js2wasm --version</code></pre>
                   <td>The compiled WebAssembly binary</td>
                 </tr>
                 <tr>
-                  <td><code>add.wat</code></td>
-                  <td>The same module as text</td>
-                </tr>
-                <tr>
                   <td><code>add.d.ts</code></td>
                   <td>TypeScript declarations for the module's exports</td>
                 </tr>
                 <tr>
                   <td><code>add.imports.js</code></td>
-                  <td>A loader helper for modules that have imports; not needed here</td>
+                  <td>A loader for strings, arrays and objects</td>
+                </tr>
+                <tr>
+                  <td><code>add.performance.json</code></td>
+                  <td>Static analysis of operations and types when a report is available</td>
                 </tr>
               </tbody>
             </table>
@@ -465,19 +463,16 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
 
   console.log(instance.exports.add(2, 3)); // 5
 &lt;/script&gt;</code></pre>
-          <p>This needs a browser with WebAssembly GC, which current versions of Chrome, Firefox and Safari have.</p>
+          <p>Serve <code>add.wasm</code> with the <code>application/wasm</code> media type for streaming compilation.</p>
           <div class="note">
-            <strong>What you can pass between JavaScript and the module:</strong> numbers. A boolean comes back as
-            <code>0</code> or <code>1</code>. Strings, arrays and objects work normally inside the module, but
-            JavaScript can't pass them in or read them when they come out. To work with text, compile a whole program as
-            in the next step.
+            Call numeric exports directly. For strings, arrays and objects, see <a href="#data">step 6</a>.
           </div>
         </section>
 
         <section>
           <h2 id="program"><span class="step">5</span>Compile a complete program</h2>
           <p>Save this as <code>hello.ts</code>:</p>
-          <pre><code>const names: string[] = ["Ada", "Grace"];
+          <pre data-snippet="hello.ts"><code>const names: string[] = ["Ada", "Grace"];
 
 for (const name of names) {
   console.log("Hello, " + name);
@@ -515,11 +510,30 @@ if (!result.success) throw new Error(result.errors[0].message);
 
 const { instance } = await WebAssembly.instantiate(result.binary, {});
 console.log(instance.exports.add(2, 3)); // 5</code></pre>
-          <p>Install the package in your project for this: <code>npm install @loopdive/js2</code>.</p>
+          <p>Install the package locally with <code>npm install @loopdive/js2</code>.</p>
+          <h3 id="data">Pass strings, arrays and objects</h3>
+          <p>
+            The loader imports <code>@loopdive/js2/runtime</code>. Match the CLI and local package versions.
+            For example, run <code>npm install @loopdive/js2@0.73.0</code> and use <code>npx js2wasm</code>
+            in that project. The 0.71 loader lacks this form of wrapped exports.
+          </p>
+          <p>Save this as <code>greet.ts</code> and run <code>npx js2wasm greet.ts --target standalone</code>.</p>
+          <pre data-snippet="greet.ts"><code>export function greet(names: string[]): { text: string; count: number } {
+  return { text: "Hello, " + names.join(" and "), count: names.length };
+}</code></pre>
+          <p>Run the JavaScript below in Node.js as an ES module.</p>
+          <pre><code>import { readFile } from "node:fs/promises";
+import { instantiateBytes } from "./greet.imports.js";
+
+const { exports } = await instantiateBytes(await readFile("./greet.wasm"));
+
+console.log(exports.greet(["Ada", "Grace"])); // { text: 'Hello, Ada and Grace', count: 2 }</code></pre>
+          <p>The loader copies values across the boundary. Mutations stay local to each side. Functions cannot cross this way.</p>
         </section>
 
         <section>
           <h2 id="flags"><span class="step">7</span>Common CLI flags</h2>
+          <p>The table is for release 0.73.0.</p>
           <div class="table-wrap">
             <table>
               <thead>
@@ -531,11 +545,11 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
               <tbody>
                 <tr>
                   <td><code>-o, --out &lt;dir&gt;</code></td>
-                  <td>Output directory. It must exist; the default is the current directory.</td>
+                  <td>Output directory. Defaults to the current directory.</td>
                 </tr>
                 <tr>
                   <td><code>--target standalone</code></td>
-                  <td>Pure WebAssembly GC with no imports from JavaScript.</td>
+                  <td>WebAssembly GC without WASI.</td>
                 </tr>
                 <tr>
                   <td><code>--target wasi</code></td>
@@ -547,7 +561,7 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
                 </tr>
                 <tr>
                   <td><code>-O1</code> .. <code>-O4</code></td>
-                  <td>Optimizer level. The default is <code>-O3</code>; it needs <code>binaryen</code>.</td>
+                  <td>Optimizer level. The default is <code>-O3</code>.</td>
                 </tr>
                 <tr>
                   <td><code>--no-optimize</code></td>
@@ -558,8 +572,8 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
                   <td>Print the module as text and write no files.</td>
                 </tr>
                 <tr>
-                  <td><code>--wit</code></td>
-                  <td>Also write a WIT interface file for the Component Model.</td>
+                  <td><code>--emit-wat</code></td>
+                  <td>Also write the module as text, <code>add.wat</code>.</td>
                 </tr>
                 <tr>
                   <td><code>--mode production</code></td>
@@ -584,8 +598,8 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
               today.
             </li>
             <li>
-              The <a href="https://github.com/loopdive/js2/blob/main/docs/faq.md">FAQ</a> covers TypeScript types,
-              dynamic code and Test262.
+              The <a href="https://github.com/loopdive/js2/blob/main/docs/faq.md">FAQ</a> covers TypeScript types and dynamic code.
+              <a href="https://github.com/loopdive/js2/blob/main/STATUS.md#test262-conformance">Status</a> explains the Test262 results.
             </li>
           </ul>
         </section>
@@ -623,5 +637,6 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
     </footer>
 
     <script type="module" src="../components/site-nav.js"></script>
+    <script type="module" src="../playground/snippets.ts"></script>
   </body>
 </html>

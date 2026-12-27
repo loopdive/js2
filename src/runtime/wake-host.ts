@@ -25,16 +25,24 @@ export function createWakeHost({ exports: exportsNow, afterCall, toHostError }: 
   const wake = (): void => {
     const exports = exportsNow();
     if (!exports) throw new Error("A timer is due in a program whose imports got no setInstance");
+    /** The error is read before the program runs again (`THROWN_VALUE_EXPORTS`). */
+    const run = (code: () => void): void => {
+      try {
+        code();
+      } catch (error) {
+        throw toHostError(error, exports);
+      }
+    };
     try {
       try {
-        exports[RESUME]!();
+        run(() => exports[RESUME]!());
       } finally {
-        afterCall(exports);
+        run(() => afterCall(exports));
       }
     } catch (error) {
       // Like the callback of any timer, one that throws does not keep the others from running.
       wakeAfter(0);
-      throw toHostError(error, exports);
+      throw error;
     }
   };
   return wakeAfter;

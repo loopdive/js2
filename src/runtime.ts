@@ -14,7 +14,6 @@
  *
  * @module
  */
-import { compileSource } from "./compiler.js";
 import type { CompileResult, ImportDescriptor, ImportIntent, ImportPolicy } from "./index.js";
 import { validateExportBoundaryPolicies } from "./boundary-policy.js";
 import type { BoundaryValuePolicy, ExportBoundaryPolicy } from "./boundary-policy.js";
@@ -27,22 +26,17 @@ import {
 import * as wsh from "./runtime/wasm-struct-host-semantics.js";
 import { STRING_CONSTANTS16_NS } from "./string-surrogate.js";
 import {
-  _GeneratorState,
-  _AsyncGeneratorState,
-  _getGeneratorInstancePrototype,
-  _getAsyncGeneratorInstancePrototype,
   _installIteratorHelperPolyfills,
   _resetIteratorRuntimeIntrinsicsForRealmIsolation,
 } from "./runtime/iterator-polyfills.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import { marshalExports, resolveInitExportImport, type MarshalExportSource } from "./runtime/init-marshal-registry.js"; // (#5193, #5202)
 import { createLinkedProviderMirrorOwnership } from "./runtime/linked-provider-mirror-ownership.js";
-import { createCrossModuleStructOwners } from "./runtime/cross-module-struct-owners.js";
 import { linkedClosureDispatch } from "./runtime/linked-closure-dispatch.js";
 import { rawExportsStructDecodeError } from "./runtime/raw-exports-struct-authority.js"; // (#6438)
-import { wasmDateHostView } from "./runtime/date-host-method.js";
 import { getWasmVecPrototypeMember as vecProtoGet, WASM_VEC_PROTOTYPE_MISS } from "./runtime/wasm-vec-prototype.js";
 export { buildStringConstants, buildStringConstants16 };
+export { linkRegExpModule } from "./runtime/regexp-link.js";
 export { _installIteratorHelperPolyfills, _resetIteratorRuntimeIntrinsicsForRealmIsolation };
 // (#6492 r5 / #5967, #7431) The test262 worker primes the selected Promise
 // installs (keyed statics; Promise.try below Node 23) BEFORE its realm-canary
@@ -60,15 +54,9 @@ import { ASYNC_CALLBACK_EXCEPTION_POLICY } from "./ir/async-runtime-providers.js
 import { vecForMirror, recordVecMirrorElements, vecMirrorElementsChanged } from "./runtime/vec-mirror-writeback.js"; // (#3603 S1) vec-mirror write-back; (#4531) mirror→vec mutation routing
 import {
   arrayIndexForPropertyKey as _asArrayIndex,
-  getOrCreateWasmStructSidecar,
-  readWasmStructSidecar,
   wasmVecOwnKeys,
   wasmVecSidecarDescriptor,
-  writeWasmStructSidecar,
-  type WasmStructSidecarState,
 } from "./runtime/wasm-struct-sidecar.js";
-// (#5370) typed-array brand identity at the host boundary (inbound + `.constructor`)
-import { COMPILED_TYPED_ARRAY_CTORS as _COMPILED_TYPED_ARRAY_CTORS } from "./runtime/typed-array-host-brand.js";
 import * as dynamicCodePolicy from "./runtime/dynamic-code-policy.js"; // (#6779)
 import type { RuntimeEvalNamespace } from "./shared/contracts/runtime-eval-abi.js";
 import { createBoundaryObjectAdapter } from "./runtime/boundary-object-adapter.js";
@@ -127,8 +115,6 @@ import {
   _PRIM_ABSENT,
   _SC_ACCESSOR,
   _SC_CONFIGURABLE,
-  _SC_DEFINED,
-  _SC_ELEM_DEFAULT,
   _SC_ENUMERABLE,
   _SC_WRITABLE,
   _canBeWeakKey,
@@ -169,7 +155,7 @@ import {
 import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } from "./runtime/host-to-primitive.js";
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
-import { hostError, readThrownValue } from "./runtime/thrown-value.js";
+import { hostError, readThrownValue, trapReason } from "./runtime/thrown-value.js";
 import { embedderHostImport } from "./runtime/embedder-hosts.js";
 import { splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
@@ -2424,7 +2410,7 @@ export function moduleExceptionToHost(error: unknown, exports: Record<string, Fu
   const translated = _nativeErrorToHost(payload, exports);
   if (translated !== _MISS) return translated;
   const isOwnValue = payload !== error && (_isWasmStruct(payload) || typeof payload === "bigint");
-  return (isOwnValue ? readThrownValue(payload, exports) : undefined) ?? payload;
+  return (isOwnValue ? readThrownValue(payload, exports) : trapReason(payload, exports)) ?? payload;
 }
 
 function _isNativeOpenObject(value: any, exports: Record<string, Function> | undefined): boolean {
@@ -4537,8 +4523,9 @@ export function wrapExports(
         result = (val as Function).apply(this, marshalled);
         afterCall();
       } catch (error) {
+        const thrown = moduleExceptionToHost(error, exportsForMarshal);
         printConsoleOutput(rawExports);
-        throw moduleExceptionToHost(error, exportsForMarshal);
+        throw thrown;
       }
       if (sig?.result === "boolean") {
         if (typeof result !== "number" || (result !== 0 && result !== 1) || Object.is(result, -0)) {
@@ -4555,12 +4542,10 @@ export function wrapExports(
         if (symbolValue !== _MISS) return symbolValue;
       }
       if (result == null || !_isWasmStruct(result)) return result;
-      const boundaryError = _nativeErrorToHost(result, exportsForMarshal);
-      if (boundaryError !== _MISS) return boundaryError;
-      const boundaryPrimitive = _nativePrimitiveToHost(result, exportsForMarshal);
-      if (boundaryPrimitive !== _MISS) return boundaryPrimitive;
-      const boundaryPromise = _nativePromiseToHost(result, exportsForMarshal);
-      if (boundaryPromise !== _MISS) return boundaryPromise;
+      for (const toHost of [_nativeErrorToHost, _nativePrimitiveToHost, _nativePromiseToHost]) {
+        const converted = toHost(result, exportsForMarshal);
+        if (converted !== _MISS) return converted;
+      }
       const marshalable = looksMarshalable(result);
       const resultMarshal = hasMarshalOverride
         ? marshal
@@ -4628,9 +4613,7 @@ export function wrapCompiledExports(
   });
 }
 
-/** Instantiate a Wasm module, trying native wasm:js-string builtins first
- *  (Chrome 130+, Firefox 135+), falling back to the JS polyfill.
- *  Uses importedStringConstants to provide string literals as globals. */
+/** Try native wasm:js-string builtins with importedStringConstants first, then the JS polyfill. */
 export async function instantiateWasm(
   binary: ArrayBuffer | ArrayBufferView,
   env: Record<string, Function>,
@@ -4715,9 +4698,10 @@ export async function instantiateWasmStreaming(
   return instantiateWasm(bytes, env, sc, sc16);
 }
 
-/** Compile TypeScript source and instantiate the Wasm module. */
-export async function compileAndInstantiate(source: string, deps?: Record<string, any>): Promise<WebAssembly.Exports> {
-  const result = await compileSource(source);
+/** Compiles TypeScript source and starts the module. Values pass its exports as `wrapCompiledExports` does it. */
+export async function compileAndInstantiate(source: string, deps?: Record<string, any>): Promise<Record<string, any>> {
+  const { compileOnIrPath } = await import("./ir-option/compile.js");
+  const result = await compileOnIrPath({ files: { "input.ts": source }, entry: "input.ts" }, {});
   if (!result.success) {
     throw new Error(result.errors.map((e) => e.message).join("\n"));
   }
@@ -4725,5 +4709,5 @@ export async function compileAndInstantiate(source: string, deps?: Record<string
   const binary = new Uint8Array(result.binary);
   const { instance } = await instantiateWasm(binary, imports.env, imports.string_constants, imports.string_constants16);
   imports.setInstance?.(instance);
-  return instance.exports;
+  return wrapCompiledExports(result, instance);
 }

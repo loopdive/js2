@@ -852,6 +852,9 @@ export class PorfforEmitter implements BackendEmitter<PorfforSink> {
       case "i32.shr_u":
         out.push(binary("u32", ">>", unsigned(left!), maskedShift()));
         return;
+      case "i32.mul":
+        out.push(convertExpr("i32", binary("u32", "*", unsigned(left!), unsigned(right!)), 1));
+        return;
     }
   }
 

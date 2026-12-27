@@ -10,7 +10,7 @@ import { localeIdToString, parseLocaleId } from "./locale-id.js";
 import { localeSlots } from "./slots.js";
 
 /** ToLength. */
-function toLength(value: unknown): number {
+export function toLength(value: unknown): number {
   const length = +(value as number);
   return length >= 1 ? truncate(min(length, 9007199254740991)) : 0;
 }

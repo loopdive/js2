@@ -1,16 +1,17 @@
 // The IR standalone test262 measurements the site publishes (#7551, #7616).
 //
-// test262-sharded.yml's "merge complete IR standalone measurement" job uploads one of three artifacts:
-//   test262-ir-standalone-measurement          the FULL corpus (the daily schedule, a full_run dispatch)
+// test262-sharded.yml's "merge complete IR standalone measurement" jobs upload these artifacts:
+//   test262-ir-standalone-measurement          the FULL corpus (the daily schedule, a dispatch)
 //   test262-ir-standalone-edition-measurement  the CURRENT edition only (every merge-queue group, and a
 //                                              direct push the queue did not measure)
-//   test262-ir-linear-measurement              the FULL corpus on linear memory (once a day, #9211)
+//   test262-ir-linear-measurement              the FULL corpus on linear memory, beside the first one (#9668)
+//   test262-ir-native-measurement              those programs of linear memory as native ones (#9904)
 // Only a measurement of a commit on main's first-parent line counts: a queue group that failed or was
 // cancelled never lands there. The newest full measurement supplies every published file and every
 // edition row, so no figure the pages sum or scale mixes two commits. An edition measurement of a
 // LATER commit is published beside them as the envelope's `currentEdition`, with its own commit and
-// date. The linear measurement is published under ir/linear/, with the file names of the WasmGC lane
-// and its own status. The edition history keeps, per kind, the newest measurement of each day.
+// date. The linear and the native measurement are published under ir/linear/ and ir/native/, with the
+// file names of the WasmGC lane and their own status. The edition history keeps, per kind, the newest measurement of each day.
 //
 // Usage (deploy-pages.yml, in a full-history checkout of the deployed main commit):
 //   node scripts/test262-ir-site-measurements.mjs
@@ -21,12 +22,13 @@ import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ghWithRetry } from "./lib/gh-api-retry.mjs";
 import { editionBucket } from "./lib/test262-edition-bucket.mjs";
-import { MEASUREMENT_WORKFLOW, PRODUCER_JOB } from "./test262-ir-site-refresh.mjs";
+import { LINEAR_ARTIFACT, MEASUREMENT_WORKFLOW, NATIVE_ARTIFACT, PRODUCER_JOB } from "./test262-ir-site-refresh.mjs";
 
 export const IR_ARTIFACTS = {
   full: "test262-ir-standalone-measurement",
   edition: "test262-ir-standalone-edition-measurement",
-  linear: "test262-ir-linear-measurement",
+  linear: LINEAR_ARTIFACT,
+  native: NATIVE_ARTIFACT,
 };
 const RESULTS = "benchmarks/results";
 /**
@@ -60,7 +62,7 @@ function listAll(api, path, field) {
 
 /**
  * The completed Test262 Sharded run of this repository whose one IR producer job succeeded, or undefined.
- * `path` identifies the workflow; `name` is the run's title, which a linear measurement sets itself.
+ * `path` identifies the workflow; `name` is the run's title, which a run could set itself.
  */
 function producingRun(api, repository, runId) {
   const execution = api(`repos/${repository}/actions/runs/${runId}`);
@@ -195,8 +197,15 @@ function readEdition({ fs, git }, directory, execution, artifact) {
 
 /**
  * The artifact kinds. A full measurement that cannot be read or contradicts its source run fails
- * the deploy, as before #7616. An edition or a linear one is skipped with a warning.
+ * the deploy, as before #7616. Any other one is skipped with a warning.
  */
+const besideFull = (target) => ({
+  name: IR_ARTIFACTS[target],
+  admits: () => true,
+  publishesFiles: true,
+  read: readFull(target),
+  reject: (context, reason) => context.warn(reason),
+});
 const KINDS = {
   full: {
     name: IR_ARTIFACTS.full,
@@ -207,13 +216,8 @@ const KINDS = {
       throw new Error(reason);
     },
   },
-  linear: {
-    name: IR_ARTIFACTS.linear,
-    admits: () => true,
-    publishesFiles: true,
-    read: readFull("linear"),
-    reject: (context, reason) => context.warn(reason),
-  },
+  linear: besideFull("linear"),
+  native: besideFull("native"),
   edition: {
     name: IR_ARTIFACTS.edition,
     admits: carriesThisPublisher,
@@ -295,12 +299,14 @@ export function publishIrMeasurements({
   const context = { api, gh, git, fs, warn, repository, line: mainLine(git), known, seen };
   const full = dailyMeasurements(context, KINDS.full);
   const editions = dailyMeasurements(context, KINDS.edition);
-  const linear = dailyMeasurements(context, KINDS.linear);
+  const beside = ["linear", "native"].map((target) => ({ target, full: dailyMeasurements(context, KINDS[target]) }));
   // Only what this deploy used: expired artifacts drop out.
   fs.writeFileSync(KNOWN_MEASUREMENTS, JSON.stringify(seen));
   publishLane(fs, { target: "standalone", root: RESULTS, ir: `${RESULTS}/ir`, full, editions });
-  const linearRoot = `${RESULTS}/ir/linear`;
-  publishLane(fs, { target: "linear", root: linearRoot, ir: linearRoot, full: linear, editions: [] });
+  for (const { target, full } of beside) {
+    const root = `${RESULTS}/ir/${target}`;
+    publishLane(fs, { target, root, ir: root, full, editions: [] });
+  }
 }
 
 /** Writes one lane: its report and status under `root`, everything else under `ir`. */

@@ -20,7 +20,15 @@ import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { f64Const as f64, i32Const as i32, ifEmpty, localGet as get } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { isOfContentType } from "./realm-bigint-array-bodies.js";
-import { carrierOf, isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
+import {
+  carrierOf,
+  isBranded,
+  immutableTypeError,
+  viewedBuffer,
+  type CarrierOperands,
+  type Definition,
+} from "./realm-buffer-bodies.js";
+import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
 import { elementHolderArm, recordTypedArrayLink, type TypedArrayChainOperands } from "./realm-typed-array-chain.js";
 import {
   ELEMENT_INDEX,
@@ -133,13 +141,20 @@ export function buildOwnElementDefinition(d: OwnElementOperands): Definition {
 /**
  * `definition`, the kernel's `ownDescriptor` `(object, key) -> (present, word, value, getter, setter)`, behind the
  * answer of `ownElement` ({@link buildOwnElementDefinition}) for a TypedArray's element key.
+ * (#9725) `isImmutable` tells the elements that no write changes, in a realm that can have one.
  */
 export function withOwnElement(
   definition: Definition,
-  ownElement: FuncHandle | undefined,
+  ownElement: { readonly answer: FuncHandle; readonly isImmutable?: FuncHandle } | undefined,
   undefinedValue: NeutralInstr[],
 ): Definition {
   if (ownElement === undefined) return definition;
+  const { answer, isImmutable } = ownElement;
+  const mutable = i32(flags.writable | flags.enumerable | flags.configurable);
+  const word: NeutralInstr[] =
+    isImmutable === undefined
+      ? [mutable]
+      : [i32(flags.enumerable), mutable, get(OBJECT), { op: "call", funcIdx: isImmutable }, { op: "select" }];
   const [status, element] = [2 + definition.locals.length, 3 + definition.locals.length];
   return {
     locals: [
@@ -150,7 +165,7 @@ export function withOwnElement(
     body: [
       get(OBJECT),
       get(KEY),
-      { op: "call", funcIdx: ownElement },
+      { op: "call", funcIdx: answer },
       { op: "local.set", index: element },
       { op: "local.tee", index: status },
       i32(OWN_ELEMENT.ordinary),
@@ -158,7 +173,7 @@ export function withOwnElement(
       ifEmpty([
         get(status),
         // The word of an absent key is 0.
-        i32(flags.writable | flags.enumerable | flags.configurable),
+        ...word,
         i32(0),
         get(status),
         { op: "select" },
@@ -199,6 +214,7 @@ export function buildElementDefineDefinition(
       ...isValidIndex(d, carrierOf(d, OBJECT), index),
       { op: "i32.eqz" },
       ifEmpty(d.throwTypeError(ELEMENT_INDEX)),
+      ...immutableTypeError(d, viewedBuffer(d, carrierOf(d, OBJECT))),
       ...elementSetArm(d, index),
     ],
   };
@@ -217,8 +233,9 @@ export const buildOwnElementCountDefinition = (d: CarrierOperands): Definition =
 
 /**
  * (#8902) `(object, frozen)`: SetIntegrityLevel (§7.3.15) of a TypedArray up to its elements: [[PreventExtensions]], then
- * the TypeError where it has one, as an element's `configurable` cannot be false. Nothing for any other object. The
- * caller has refused a view that is not of a fixed length (`preventExtensionsOf`).
+ * the TypeError where it has one, as an element's `configurable` cannot be false: (#9725) but for one of an immutable
+ * buffer, whose attributes have no other values. Nothing for any other object. The caller has refused a view that is not
+ * of a fixed length (`preventExtensionsOf`).
  */
 export function buildElementIntegrityDefinition(d: RealmTypedArrayOperands, preventExtensions: FuncHandle): Definition {
   const frozen = 1;
@@ -232,6 +249,7 @@ export function buildElementIntegrityDefinition(d: RealmTypedArrayOperands, prev
       get(OBJECT),
       { op: "call", funcIdx: preventExtensions },
       { op: "drop" },
+      ...whereViewsImmutable(d, view, [{ op: "return" }]),
       ...liveElementCount(d, view),
       ifEmpty([
         get(frozen),
@@ -257,7 +275,7 @@ function elementArm(
     case "get":
       return [get(OBJECT), get(index), { op: "call", funcIdx: d.elementGet }];
     case "set":
-      return elementSetArm(d, index);
+      return [...whereViewsImmutable(d, carrierOf(d, OBJECT), [i32(0), { op: "return" }]), ...elementSetArm(d, index)];
     case "has":
     case "has-own":
       return valid;
@@ -311,7 +329,7 @@ export function withTypedArrayAccess(
       ...body.slice(0, ordinaryHits),
       ...test,
       ifEmpty([...elementArm(d, access, index), { op: "return" }]),
-      ...(inherits ? elementHolderArm(d.chain!, access, holder) : []),
+      ...(inherits ? elementHolderArm(d, d.chain!, access, holder) : []),
       ...body.slice(ordinaryHits),
     ],
   };

@@ -266,6 +266,7 @@ it("keeps the original getter property access and its exact Prepared intent", ()
     returnsDynamic: () => false,
     needsDynamicCarrier: () => false,
     realmOwnsLiterals: true,
+    isStruct: () => false,
   });
   expect(ordinary.preparedOrdinaryPropertyRead(stack!)).toEqual({
     key: "stack",
@@ -319,6 +320,8 @@ it("takes the guarded punctuation exit and misses a replaced dispatcher", async 
 export function hit() {
   var scan = new Scanner();
   scan.input = "  (";
+  // The region reads ordinary objects: one whose keys are listed is none of the structs of #9165.
+  Object.keys(scan);
   scan.next();
   return +scan.result;
 }
@@ -376,7 +379,7 @@ export function missWasm(): number { return +miss(); }
   }
 }, 60_000);
 
-it("rejects a shared parent proof after alias effects or reassignment", () => {
+function parentAudit() {
   const mod = neutralModule();
   mod.types.push(
     { kind: "struct", fields: [] },
@@ -421,12 +424,57 @@ it("rejects a shared parent proof after alias effects or reassignment", () => {
     { name: "lookup", typeIdx: 2, exported: false, locals: [], body: [{ op: "call", funcIdx: 1 }] },
   );
   const audit = () => asciiDispatchParent(mod, slots, 0, 1, [0, 1, 2]);
+  return { mod, entry, slots, audit };
+}
+
+it("keeps the parent proof only across calls whose effects cannot reach the continuation", () => {
+  const { mod, entry, audit } = parentAudit();
+  const lookup = mod.functions[2]!.body;
+  mod.functions.push({
+    name: "construct",
+    typeIdx: 2,
+    exported: false,
+    locals: [],
+    body: [{ op: "record.set", type: 1, field: OBJECT_FIELD.flags }],
+  });
+  const create = { op: "call", funcIdx: 3 } as const;
+  const fail = [create, { op: "throw", tagIdx: 0 }] satisfies NeutralInstr[];
+  const blockType = { kind: "empty" } as const;
+  lookup.push({ op: "if", blockType, then: fail });
+  expect(audit()).toEqual({ owner: 1, parent: 2 });
+
+  // One shared instruction, but only the first occurrence exits.
+  lookup.push({ op: "if", blockType, then: [create] });
+  expect(audit()).toBeUndefined();
+  lookup.pop();
+
+  // A catch in the caller can resume after the lookup.
+  const call = entry.pop()!;
+  const caught = (body: NeutralInstr[]): NeutralInstr => ({
+    op: "try_table",
+    blockType,
+    body,
+    catches: [{ kind: "catch_all", depth: 0 }],
+  });
+  entry.push(caught([call]));
+  expect(audit()).toBeUndefined();
+  entry.pop();
+  entry.push(call);
+
+  // Discover a handler after visiting the exit, in another branch.
+  lookup.push({ op: "if", blockType, then: [caught(fail)] });
+  expect(audit()).toBeUndefined();
+});
+
+it("rejects a shared parent proof after alias effects or reassignment", () => {
+  const { mod, entry, slots, audit } = parentAudit();
   expect(audit()).toEqual({ owner: 1, parent: 2 });
   for (const effect of [
     { op: "record.set", type: 1, field: OBJECT_FIELD.proto },
     { op: "record.set", type: 1, field: OBJECT_FIELD.flags },
     { op: "global.set", index: slots.state },
     { op: "function.call", type: 2 },
+    { op: "return_call_indirect", typeIdx: 2, tableIdx: 0 },
   ] satisfies NeutralInstr[]) {
     mod.functions[2]!.body.push(effect);
     expect(audit()).toBeUndefined();

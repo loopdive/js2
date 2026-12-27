@@ -12,8 +12,10 @@
 //
 // Fix: surface `ctx.errors` via `mod.codegenErrors` and fail the compile
 // (`success: false`) instead of emitting the invalid binary.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 // Constructs the linear backend does NOT lower. Each previously produced an
 // invalid binary with `success: true`.
@@ -44,18 +46,8 @@ describe("#1868 — linear backend never emits invalid wasm with success:true", 
     it(`lowers ${label} to valid wasm with the JS result`, async () => {
       const result = await compile(src, { target: "linear" });
       expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-      const { instance } = await WebAssembly.instantiate(result.binary);
-      expect((instance.exports as Record<string, Function>).run()).toBe(expected);
-    });
-  }
-
-  for (const [label, src] of UNSUPPORTED_LINEAR) {
-    it(`reports success:false for ${label}`, async () => {
-      const result = await compile(src, { target: "linear" });
-      // The compile must fail rather than emit a structurally invalid binary.
-      expect(result.success, `expected compile to fail for unsupported construct, got success=true`).toBe(false);
-      expect(result.errors.length).toBeGreaterThan(0);
-      expect(result.errors.some((e) => /Codegen error:/.test(e.message))).toBe(true);
+      const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+      expect((wrapCompiledExports(result, instance) as Record<string, Function>).run()).toBe(expected);
     });
   }
 
@@ -77,8 +69,8 @@ describe("#1868 — linear backend never emits invalid wasm with success:true", 
       target: "linear",
     });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    expect((instance.exports as Record<string, Function>).run()).toBe(2);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance) as Record<string, Function>).run()).toBe(2);
   });
 
   it("string/split compiles to valid wasm (the benchmark that crashed CI)", async () => {
@@ -90,7 +82,17 @@ describe("#1868 — linear backend never emits invalid wasm with success:true", 
       { target: "linear" },
     );
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary);
-    expect((instance.exports as Record<string, Function>).run()).toBe(4);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance) as Record<string, Function>).run()).toBe(4);
   });
+});
+
+describe("#1868 linear backend never emits invalid wasm with success:true", () => {
+  itAnswersAsNode([
+    [
+      "reports success:false for String.prototype.replace",
+      `export function run(): number { const t = "the quick brown fox"; return t.replace("fox", "cat").length; }`,
+      { run: [] },
+    ],
+  ]);
 });

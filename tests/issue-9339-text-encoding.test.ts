@@ -1,17 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9339) `TextDecoder` and `TextEncoder` on the IR path. The same program runs under node, whose output is the reference.
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runWasiCommand } from "./helpers/wasi-command.js";
 
 // A program with the decoder takes 10 to 25 s to compile.
 vi.setConfig({ testTimeout: 120_000 });
-beforeAll(() => {
-  vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
 
 const HELPERS = `
   const bytes = (...values: number[]) => new Uint8Array(values);
@@ -37,6 +31,12 @@ async function answersAsNode(statements: string): Promise<void> {
 }
 
 describe("#9339 TextDecoder and TextEncoder", () => {
+  it("are globals that no loop over the global object shows", () =>
+    answersAsNode(`
+      line(new TextEncoder().encoding + new TextDecoder().encoding);
+      for (const name of ["TextEncoder", "TextDecoder"])
+        line(name + Object.getOwnPropertyDescriptor(globalThis, name)!.enumerable);`));
+
   it("encodes every plane, lone surrogates, and as much as fits", () =>
     answersAsNode(`
       const encoder = new TextEncoder();

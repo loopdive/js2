@@ -2,7 +2,6 @@
 import { expect, it } from "vitest";
 import {
   carryRealmState,
-  receiverViewRealmComparison,
   registerRecordFactory,
   registerReceiverFactory,
 } from "../src/backend/wasmgc/program/realm-state.js";
@@ -105,6 +104,20 @@ it("carries a ready edge across tail calls but a normal initializer return only 
     const x = instance(m);
     expect([x.guarded(), x.initRead(), x.during.value, x.guarded()]).toEqual([-1, 1, 0, 1]);
   }
+});
+it("keeps an unchanged block, and gives a shared one its own version where another fact holds", () => {
+  const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: empty, body });
+  const alone = block([n(1), { op: "drop" }]);
+  const shared: NeutralInstr[] = [n(2), { op: "drop" }];
+  const base = fixture();
+  base.exports.push({ name: "open", desc: { kind: "func", index: 5 } });
+  base.functions[5]!.body = [alone, block(shared), ...ensure, block(shared), ...compare];
+  const body = carryRealmState(base, realm).functions[5]!.body;
+  expect(body[0]).toBe(alone);
+  const versions = body.flatMap((op) => (op.op === "block" && op !== alone ? [op.body] : []));
+  expect(versions).toEqual([shared, shared]);
+  expect(versions[0]).toBe(shared);
+  expect(versions[1]).not.toBe(shared);
 });
 it("keeps failed retries and a trap leaving the state at one distinct from normal completion", () => {
   const failed = instance(carryRealmState(fixture([fail]), realm));
@@ -375,83 +388,5 @@ it("requires identical pure allocation arms, exclusive producers and an identica
     const data = receiverFixture();
     change(data);
     expect(checks(carryRealmState(data.m, realm), 7)).toBe(1);
-  }
-});
-
-function projectedReceiverFixture(
-  change: "none" | "unregistered" | "wrong-type" | "wrong-depth" | "wrong-local" | "mutable-sentinel" | "no-null",
-  interrupted = false,
-) {
-  const { m, body } = receiverFixture(interrupted);
-  const view = { kind: "ref_null", typeIdx: 3 } as const;
-  const get = (index: number): PlainInstr => ({ op: "local.get", index });
-  const reject = (depth = 0): PlainInstr => ({ op: "br_if", depth });
-  const marker = receiverViewRealmComparison(change === "wrong-type" ? 2 : 4, 3, 3);
-  m.functions[7]!.locals.push({ name: "view", type: view }, { name: "other", type: view });
-  const guards: NeutralInstr[] = [
-    get(1),
-    global(3),
-    change === "unregistered" ? { ...marker } : marker,
-    reject(),
-    ...(change === "no-null"
-      ? []
-      : [
-          get(change === "wrong-local" ? 2 : 1),
-          { op: "object.is_null" } as const,
-          reject(change === "wrong-depth" ? 1 : 0),
-        ]),
-  ];
-  body.splice(8, 4, ...guards);
-  body.splice(
-    4,
-    0,
-    get(0),
-    { op: "object.is", type: 4 },
-    {
-      op: "if",
-      blockType: { kind: "val", type: view },
-      then: [get(0), { op: "object.as", type: 4 }, { op: "record.get", type: 4, field: 1 }],
-      else: [global(3)],
-    },
-    { op: "local.set", index: 1 },
-  );
-  if (change === "wrong-depth")
-    m.functions[7]!.body = [{ op: "block", blockType: empty, body: [m.functions[7]!.body[0]!] }, n(0)];
-  if (change === "mutable-sentinel") m.globals[3]!.mutable = true;
-  return m;
-}
-
-it("uses a registered and fully checked receiver view as the existing realm-readiness witness", () => {
-  for (const interrupted of [false, true]) {
-    const before = projectedReceiverFixture("none", interrupted);
-    const after = carryRealmState(before, realm);
-    expect(checks(before, 7)).toBe(1);
-    expect(checks(after, 7)).toBe(0);
-    expect(checks(after, 8)).toBe(0);
-    expect(checks(after, 9)).toBe(1);
-    for (const candidate of [before, after]) {
-      const x = instance(candidate);
-      expect(x.record()).toBe(0);
-      if (interrupted) expect(() => x.initRead()).toThrow();
-      else expect(x.initRead()).toBe(1);
-      expect(x.during.value).toBe(0);
-      expect(x.record()).toBe(interrupted ? 0 : 1);
-    }
-  }
-});
-
-it("retains the realm precheck for a structurally or nominally mismatched receiver view guard", () => {
-  for (const mismatch of [
-    "unregistered",
-    "wrong-type",
-    "wrong-depth",
-    "wrong-local",
-    "mutable-sentinel",
-    "no-null",
-  ] as const) {
-    const before = projectedReceiverFixture(mismatch);
-    const after = carryRealmState(before, realm);
-    expect(checks(after, 7), mismatch).toBe(1);
-    for (const candidate of [before, after]) expect(instance(candidate).record(), mismatch).toBe(0);
   }
 });

@@ -8,19 +8,20 @@
  * field the literal defines finds an own data property, so no prototype and no getter is asked.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
+import { calledIntrinsic, isKindQuestion, suspendsFunction } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
   directUses,
   forEachNestedBuffer,
   mapNestedBuffers,
+  type AllocSiteId,
   type IrFunction,
   type IrInstr,
   type IrInstrCall,
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
-import { KIND_QUESTIONS } from "../core/intrinsics.js";
+import { writeSlot } from "../core/statements.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 
 interface RecordLiteral {
@@ -39,11 +40,15 @@ class FunctionFacts {
   readonly definitionOf = new Map<IrValueId, IrInstr>();
   readonly usersOf = new Map<IrValueId, IrInstr[]>();
   readonly leaving = new Set<IrValueId>();
+  visits = 0;
   readonly creations: IrInstr[] = [];
   /** Where an instruction stands: its buffer, and its number in program order. */
   readonly placeOf = new Map<IrInstr, { readonly buffer: readonly IrInstr[]; readonly order: number }>();
 
-  constructor(fn: IrFunction) {
+  constructor(
+    fn: IrFunction,
+    private readonly callbacks?: ReadonlySet<AllocSiteId>,
+  ) {
     for (const block of fn.blocks) {
       this.read(block.instrs);
       for (const value of collectTerminatorUses(block)) this.leaving.add(value);
@@ -52,9 +57,13 @@ class FunctionFacts {
 
   private read(buffer: readonly IrInstr[]): void {
     for (const instr of buffer) {
-      this.placeOf.set(instr, { buffer, order: this.placeOf.size });
+      this.placeOf.set(instr, { buffer, order: this.visits++ });
       if (instr.result !== null) this.definitionOf.set(instr.result, instr);
-      if (calledIntrinsic(instr) === "js.object.create-default") this.creations.push(instr);
+      if (
+        (instr.kind === "closure.new" && instr.alloc !== undefined && this.callbacks?.has(instr.alloc)) ||
+        calledIntrinsic(instr) === "js.object.create-default"
+      )
+        this.creations.push(instr);
       for (const value of new Set(directUses(instr))) {
         const users = this.usersOf.get(value);
         if (users) users.push(instr);
@@ -78,8 +87,7 @@ class FunctionFacts {
   }
 }
 
-/** The literal `creation` starts: its fields are the definitions that precede every other use of the object. */
-function readLiteral(creation: IrInstr, facts: FunctionFacts): RecordLiteral {
+function literalUses(creation: IrInstr, facts: FunctionFacts) {
   const holders = new Map([[creation.result!, creation]]);
   const uses: IrInstr[] = [];
   // The map grows while it is walked: a copy is a holder, too.
@@ -88,6 +96,12 @@ function readLiteral(creation: IrInstr, facts: FunctionFacts): RecordLiteral {
       if (user.kind === "coerce.to_externref") holders.set(user.result!, user);
       else uses.push(user);
     }
+  return { holders, uses };
+}
+
+/** The fields are the definitions that precede every other use of the object. */
+function readLiteral(creation: IrInstr, facts: FunctionFacts): RecordLiteral {
+  const { holders, uses } = literalUses(creation, facts);
   uses.sort((left, right) => facts.placeOf.get(left)!.order - facts.placeOf.get(right)!.order);
   const { buffer } = facts.placeOf.get(creation)!;
   const definitions = new Map<IrInstr, string>();
@@ -101,9 +115,30 @@ function readLiteral(creation: IrInstr, facts: FunctionFacts): RecordLiteral {
   return { holders, definitions, uses: uses.filter((instr) => !definitions.has(instr)) };
 }
 
+/** Once calls are copied, only optional-call tests and the function's own
+ * initializer may remain. Let ordinary DCE retire the unused closure and casts. */
+function discardInitialization(creation: IrInstr, facts: FunctionFacts, rewrite: RecordRewrite): void {
+  const { holders, uses } = literalUses(creation, facts);
+  for (const id of holders.keys()) if (facts.leaving.has(id)) return;
+  for (const use of uses) {
+    if (
+      use.kind === "call" &&
+      calledIntrinsic(use) === "js.object.init-function" &&
+      use.result === null &&
+      holders.has(use.args[0]!) &&
+      !use.args.slice(1).some((value) => holders.has(value))
+    )
+      continue;
+    if (!isKindQuestion(use)) return;
+  }
+  for (const use of uses) {
+    const callable = use.kind === "intrinsic" && use.id === "js.value.is_function";
+    rewrite.replacement.set(use, use.kind === "call" ? [] : [bitConst(use, callable ? 1 : 0)]);
+  }
+}
+
 function recordUse(instr: IrInstr, holders: RecordLiteral["holders"], facts: FunctionFacts): RecordUse | undefined {
-  if (instr.kind === "unary" && instr.op === "ref.is_null") return { kind: "question" };
-  if (instr.kind === "intrinsic") return KIND_QUESTIONS.has(instr.id) ? { kind: "question" } : undefined;
+  if (isKindQuestion(instr)) return { kind: "question" };
   const feature = calledIntrinsic(instr);
   if (feature !== "js.object.get" && feature !== "js.object.set") return undefined;
   const [target, name, ...rest] = (instr as IrInstrCall).args as [IrValueId, IrValueId, ...IrValueId[]];
@@ -146,7 +181,7 @@ class RecordRewrite {
       const value = (definition as IrInstrCall).args[2]!;
       fieldValue.set(key, value);
       const slotIndex = slotOf.get(key);
-      this.replacement.set(definition, slotIndex === undefined ? [] : [slotWrite(slotIndex, value)]);
+      this.replacement.set(definition, slotIndex === undefined ? [] : [writeSlot(slotIndex, value)]);
     }
     for (const [instr, use] of uses) {
       if (use.kind === "question") this.replacement.set(instr, [bitConst(instr, 0)]);
@@ -169,7 +204,7 @@ class RecordRewrite {
     } else {
       // [[Set]] of a writable own data property succeeds.
       const succeeded = instr.result === null ? [] : [bitConst(instr, 1)];
-      this.replacement.set(instr, [slotWrite(slotIndex, instr.args[2]!), ...succeeded]);
+      this.replacement.set(instr, [writeSlot(slotIndex, instr.args[2]!), ...succeeded]);
     }
   }
 
@@ -178,10 +213,6 @@ class RecordRewrite {
     this.slots.push({ index, name: key, type: { kind: "externref" } });
     return index;
   }
-}
-
-function slotWrite(slotIndex: number, value: IrValueId): IrInstr {
-  return { kind: "slot.write", slotIndex, value, result: null, resultType: null };
 }
 
 function bitConst(instr: IrInstr, value: number): IrInstr {
@@ -212,18 +243,59 @@ function applyRewrite(fn: IrFunction, rewrite: RecordRewrite): IrFunction {
   };
 }
 
-export function scalarizeRecords(fn: IrFunction): IrFunction {
+/**
+ * A returned or passed literal still needs an object. Leave all its computations
+ * in order and put the allocation with the definitions, where the table planner
+ * can see them. A plain own definition on an unobserved, extensible literal
+ * cannot call a setter. Nothing can see a partially built object on a throw.
+ */
+function delayLiteral(creation: IrInstr, literal: RecordLiteral, facts: FunctionFacts, rewrite: RecordRewrite): void {
+  const definitions = [...literal.definitions.keys()];
+  const last = definitions.at(-1);
+  if (!last || definitions.some((d) => d.kind !== "call" || d.result !== null || d.args[0] !== creation.result)) return;
+  const end = facts.placeOf.get(last)!.order;
+  if (end === facts.placeOf.get(creation)!.order + definitions.length) return;
+  // Even an alias before the last definition would lose dominance. Include
+  // uses in nested arms, not just instructions in the literal's buffer.
+  for (const use of facts.usersOf.get(creation.result!) ?? []) {
+    if (!literal.definitions.has(use) && facts.placeOf.get(use)!.order < end) return;
+  }
+  rewrite.replacement.set(creation, []);
+  for (const definition of definitions) rewrite.replacement.set(definition, []);
+  rewrite.replacement.set(last, [creation, ...definitions]);
+}
+
+export function scalarizeRecords(
+  fn: IrFunction,
+  groupDefinitions = false,
+  callbacks?: ReadonlySet<AllocSiteId>,
+): IrFunction {
   if (suspendsFunction(fn)) return fn;
   // A literal in a field of another one is free of it once the outer one is gone.
   for (let current = fn; ; ) {
-    const facts = new FunctionFacts(current);
+    const facts = new FunctionFacts(current, callbacks);
     const rewrite = new RecordRewrite(current.slots ?? []);
+    const pending: [IrInstr, RecordLiteral][] = [];
     for (const creation of facts.creations) {
+      if (creation.kind === "closure.new") {
+        discardInitialization(creation, facts, rewrite);
+        continue;
+      }
       const literal = readLiteral(creation, facts);
       const uses = replaceableUses(literal, facts);
       if (uses) rewrite.replace(literal, uses);
+      else if (groupDefinitions && literal.definitions.size) pending.push([creation, literal]);
     }
-    if (rewrite.replacement.size === 0) return current;
+    if (rewrite.replacement.size === 0) {
+      // A shared instruction has no unique position. In nested buffers an
+      // early break or a caught throw could skip the new allocation site.
+      if (!pending.length || facts.visits !== facts.placeOf.size) return current;
+      const roots = new Set(current.blocks.map((block) => block.instrs));
+      for (const [creation, literal] of pending) {
+        if (roots.has(facts.placeOf.get(creation)!.buffer)) delayLiteral(creation, literal, facts, rewrite);
+      }
+      return rewrite.replacement.size ? applyRewrite(current, rewrite) : current;
+    }
     current = applyRewrite(current, rewrite);
   }
 }

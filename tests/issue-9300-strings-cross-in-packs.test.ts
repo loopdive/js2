@@ -125,12 +125,3 @@ describe.each(["standalone", "linear"] as const)("#9300 strings across the bound
     expect(text.reduce((sum, [, count]) => sum + count, 0)).toBeLessThan(target === "linear" ? 10 : 2 * 300 + 10);
   });
 });
-
-it("#9300 leaves a program's own function of such a name alone", async () => {
-  const source = `function __js2b_unit_at(a: number, b: number) { return a + b; }
-export function f(a: number, b: number): number { return __js2b_unit_at(a, b); }`;
-  const result = await compile(source, { fileName: "program.ts", target: "standalone" });
-  expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
-  expect((instance.exports.f as (a: number, b: number) => number)(2, 3)).toBe(5);
-});

@@ -1,6 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The order startup runs a program's sources in, for the Prepared whole-program path. */
+import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { ts } from "../../ts-api.js";
+
+/**
+ * (#9725) Whether `source` is a bytes module. Its value is made when the program loads (CreateBytesModule), of the
+ * intrinsics, and nothing else of its evaluation shows: startup runs it first, before any code can replace those.
+ */
+export const isMadeAtLoad = (source: ts.SourceFile): boolean => moduleTypeOf(source.fileName) === "bytes";
 
 /**
  * The order of §16.2.1.6.1.3.1 InnerModuleEvaluation: each of `roots` after the modules it requests, which it visits in
@@ -21,7 +28,7 @@ export function evaluationOrder<T>(roots: Iterable<T>, requested: (source: T) =>
 }
 
 /**
- * The {@link evaluationOrder} of a program's `sources` from its entry. The sources that no request reaches follow in the
+ * The {@link evaluationOrder} of a program's `sources` from its entry, after those made at load. The sources that no request reaches follow in the
  * order of `sources`. A Script entry requests nothing, so it keeps its own place there.
  */
 export function moduleEvaluationOrder<T extends { readonly sourceFile: ts.SourceFile; readonly kind: string }>(
@@ -30,5 +37,6 @@ export function moduleEvaluationOrder<T extends { readonly sourceFile: ts.Source
 ): T[] {
   const entry = sources.find(({ kind }) => kind === "entry");
   const first = entry && ts.isExternalModule(entry.sourceFile) ? [entry] : [];
-  return evaluationOrder([...first, ...sources], requested);
+  const atLoad = sources.filter(({ sourceFile }) => isMadeAtLoad(sourceFile));
+  return evaluationOrder([...atLoad, ...first, ...sources], requested);
 }

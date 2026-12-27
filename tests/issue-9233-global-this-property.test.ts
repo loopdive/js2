@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #9233 — the global object holds itself as its property `globalThis` (§19.1.1).
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import { agreesWithNode, runnerOptions, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;

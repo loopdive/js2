@@ -16,7 +16,11 @@ import {
 } from "../runtime/native-async-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
 import type { IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
-import { NATIVE_STDOUT_APPEND_FEATURE, type RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
+import {
+  NATIVE_STDOUT_APPEND_FEATURE,
+  STRING_CONCAT_MANY_NATIVE_ARITIES,
+  type RuntimeProviderDefinition,
+} from "../runtime/contracts/manifest.js";
 import type { PreparedIrProgramFailure } from "./prepared-contracts.js";
 import {
   occurrenceAt,
@@ -295,12 +299,16 @@ function calculate(
     const buffer = occurrenceBuffer(demands, use.occurrence);
     return buffer.view === "projection" && buffer.root.kind !== "async-plan";
   });
-  const batchArities = [...new Set(uses.flatMap((use) => (use.kind === "batched-concat" ? [use.arity] : [])))];
+  // A library holds them all, since it cannot know which ones the programs on it use.
+  const wholeRuntime = demands.program.wholeRuntime === true;
+  const batchArities = wholeRuntime
+    ? STRING_CONCAT_MANY_NATIVE_ARITIES
+    : [...new Set(uses.flatMap((use) => (use.kind === "batched-concat" ? [use.arity] : [])))];
   return Object.freeze({
     demands,
     options: Object.freeze({ ...options }),
     uses: Object.freeze(uses),
-    binaryConcat: uses.length > 0,
+    binaryConcat: wholeRuntime || uses.length > 0,
     batchArities: Object.freeze(batchArities),
     stdout: uses.some((use) => use.kind === "stdout-append"),
   });

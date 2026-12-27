@@ -2,38 +2,44 @@
 
 ## Unreleased
 
-## v0.73.0 - 2026-12-26
+## v0.73.0 - @@DATE@@
 
-**This release has breaking changes.** The compiler has a new core, and it only
-produces modules that run without a JavaScript host. If your compiled code calls
-functions of the browser or of Node.js through imports, stay on 0.71.0 or use the
-branch [`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode).
+**This release has breaking changes.** The compiler is new, the older one is removed, and
+modules run without a JavaScript host. If your compiled code calls functions of the browser
+or of Node.js through imports, stay on 0.71.0 or use the branch
+[`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode).
 
 Version 0.72.0 was prepared but not published. This entry covers everything since 0.71.0.
 
-### Changed: the new compiler core is the default
+### Breaking: one compiler, the IR path
 
-- **`compile()` and the command line use the IR path**, the new compiler core. It passes
-  47,815 of 48,168 official test262 tests, the older compiler 42,562.
-- **`ir: false` or `--no-ir` chooses the older compiler**, also called the direct path or
-  the legacy compiler. It runs only when you ask for it. **A later release removes it**, so
-  please report what only works there.
-- **What the IR path does not support is an error** that names it, its place in the
-  source and `--no-ir`: `--wit`, `--link`, `--utf8-storage`, functions of the host that a
-  program declares and calls, and Node's modules other than `node:path`, and `node:fs`
-  under WASI. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list. With `--ir`
-  (`ir: true`) such a program compiles, and the code that needs what is missing throws
-  when it is reached.
-- **What gets worse compared to the older compiler:**
-  - Modules are larger and compiling takes longer: six playground
-    examples with `-O3` have 64 to 363 KB instead of 3 to 247 KB and take 1 to 10 seconds
-    instead of 0.3 to 2.7 (Node 25, 4 cores).
-  - `Temporal` and `Intl` are refused. `ir: false` has `Temporal` and `Intl.ListFormat`,
-    and with `ir: true` part of `Intl` works, in English only.
-  - Some code works only with the older compiler: 353 official test262 tests fail on the
-    IR path, and the older compiler passes a part of them.
+- **`compile()` and the command line use the IR path**, the new compiler core. **The older
+  compiler is removed**, and `ir: false` and `--no-ir` are errors. 0.71.0 is the last release
+  with it, and branch [`direct-codegen`](https://github.com/loopdive/js2/tree/direct-codegen)
+  keeps its last version.
+- **What only the older compiler had is gone** and stops with an error: `--wit`, `--link`,
+  `--package-linking`, `--utf8-storage`, `--allocator`, `--host-bridge always`,
+  `--no-host-imports`, `--allow-host-imports`, and in the API `compileToObject`,
+  `instantiateLinkedProject`, `abi: "c"`, the `linear*` options, `safe`, `hardened` and
+  `strictJsSyntax`.
+- **Gone from the package with it:** the entries `./runtime/evaluator` and
+  `./runtime/node-eval-worker`; the exports `bundleArtifactHash`, `decodeBundleManifest` and
+  `BUNDLE_MANIFEST_…` with the types of linked modules; and from the result `cHeader`,
+  `linkedModules`, `linkPlan` and `irOutcomes`.
+- **What js2 does not support yet is an error** that names it and its place in the source,
+  for example a function of the host that a program declares and calls, or an exported function
+  that takes or returns a function. With `--ir` (`ir: true`) such a program compiles, and the
+  code that needs what is missing throws when it is reached. [`docs/cli.md`](docs/cli.md#--ir)
+  has the list.
+- **What gets worse:**
+  - @@SIZES@@
   - `instance.exports` holds only functions of numbers. Use `wrapExports` for strings,
     arrays and objects.
+- **Type errors do not stop the compile.** A wrong annotation is a hint, and the program computes
+  what its JavaScript would. `--check-types` reports type errors as `tsc` does.
+- **The command line no longer writes `<name>.wat`.** Pass `--emit-wat` to get it. `--wat`
+  still prints the text and writes no files. `compile()` still returns the text unless you pass
+  `emitWat: false`.
 
 ### Breaking changes
 
@@ -86,24 +92,16 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
 
 ### Test262
 
-| Standalone | v0.71.0 | v0.73.0 | Change |
-| --- | ---: | ---: | ---: |
-| Official tests, default | 33,687 / 48,232 (69.8 %) | **47,815 / 48,168 (99.3 %)** | **+14,128** |
-| Official tests, `ir: false` | 33,687 / 48,232 (69.8 %) | 42,562 / 48,168 (88.4 %) | +8,875 |
-
-The suite had 48,232 official tests at v0.71.0 and has 48,168 now. Sources: v0.71.0 from its
-release notes (snapshot `35d7edf5`), the default from the
-[full run of 2026-12-26](https://github.com/loopdive/js2/actions/runs/51883504573) at `03f906ae`,
-`ir: false` from the [daily run](https://github.com/loopdive/js2/actions/runs/51876085916)
-at `a2ba4c3d`, five merges earlier.
-
-In 4,603 of these tests the test runner adds js2's `Temporal` library to the program.
-`compile()` does that only with `ir: false`: the default refuses `Temporal`.
+@@TEST262@@
 
 ### New
 
-- **Faster number code.** A recursive number function took 7.5 ms instead of 12.1 ms with
-  `ir: false`, and a loop over a `Float64Array` 14.1 ms instead of 19.2 ms (Node 25).
+- **`Temporal` and `Intl`** without an option, compiled from js2's own library. `Intl` has data
+  for 23 locales; any other language gives English, with a warning. A program that uses one of them
+  grows by 1 to 3 MB before the optimizer, and its build takes 10 to 30 seconds longer, on linear
+  memory about a minute.
+- **Node modules**, compiled from Node's own source: @@NODE@@. With `--target wasi` also `node:fs`.
+  `Buffer` and `process` are there in programs made for Node.
 - **Timers**, `queueMicrotask`, `performance.now()` and `setImmediate` in real time. Outside
   WASI the program returns to its host, which calls it again when the next timer is due:
   `imports.setInstance(instance)`.
@@ -113,17 +111,20 @@ In 4,603 of these tests the test runner adds js2's `Temporal` library to the pro
   arguments, environment, exit status, `stdin`, `stdout.write`, reading and writing files.
 - **Native programs:** `js2wasm app.js --native` writes a program for the machine you are
   on. It needs clang 15 or newer to build ([`docs/cli.md`](docs/cli.md#--native)).
-- **Source maps** on the IR path, for WasmGC and linear memory.
-- **`Temporal` without a host** with `ir: false`, for example
-  `Temporal.PlainDate.from("2026-12-24").add({ days: 1 })`.
-- `import path from "node:path"`, `path/posix` and `path/win32` work without a host: the
-  compiled program contains that part of Node's own library, which takes about 80 seconds
-  to compile and adds about 150 KB.
+- **Source maps** for WasmGC and linear memory.
 - `result.performanceReport` lists for every function what the compiler could not prove
   and what that costs. `performanceReport: false` leaves it out.
 - `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
-  and slower, `fast` made them 4 % to 7 % faster.
+  and slower, `fast` made them 4 % to 7 % faster. `quick-build` leaves the optimizers out.
+- **Threads:** with `--target linear --threads`, several threads run the iterations of a long
+  loop where none needs what another one stores ([`docs/cli.md`](docs/cli.md#--threads)).
+- `--beside-linear` writes the program for WasmGC and for linear memory in one build.
+- `--omit-function-source` leaves the texts of functions out of the module, and
+  `--regexp-link separate` puts the regular expression engine into a file of its own.
+- `--hide-time` keeps a program you do not trust from measuring how long its code runs
+  ([`docs/untrusted-code.md`](docs/untrusted-code.md)).
+- `--native-webgpu` gives native programs `navigator.gpu` for calculations.
 - `--js-string-builtins` copies long strings to and from JavaScript faster, in engines that
   have `wasm:js-string`.
 - **Protection of what all code of a program shares.** `--freeze-built-ins` freezes the
@@ -142,28 +143,21 @@ In 4,603 of these tests the test runner adds js2's `Temporal` library to the pro
   24.14 or newer (not on Intel Macs). The output keeps its bytes. For Acorn it takes 4
   instead of 40 seconds on 4 cores. The `binaryen` package is only needed elsewhere.
 - The command line refuses a program that needs a Node module js2 does not have, such as
-  `node:crypto`, and names the module. It wrote a module that could not start.
-  `--no-ir --allow-host-imports` still writes it, for JavaScript code that provides the imports.
+  `node:child_process`, and names the module. It wrote a module that could not start.
 - For other imports that something has to provide, the command line lists them.
 - The folder of `-o` is created if it does not exist.
 
 ### Known limits
 
 - `eval` and `new Function` with a text made at run time throw `Not supported by js2`.
-- `toLocaleString` ignores the language and the options: numbers and dates are written as in
-  US English, dates in UTC.
 - An error that the top level of a module throws reaches JavaScript as a
   `WebAssembly.Exception` without its text.
-- `Temporal`, `Intl`, `structuredClone`, and `process` or `node:fs` without WASI are refused with an
-  error. `fetch` and `crypto.randomUUID` throw when they are called.
+- @@LIMITS@@
 - Exported values that are no functions are left out, with a warning.
 - With `--target wasi` a module is a program: its exports do not take or return
   strings, arrays or objects.
 - `--target linear` runs the same programs as `standalone`, without input or output from
   a file or a terminal.
-- `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the older
-  compiler. It still gives wrong answers for some everyday programs
-  ([issue 8937](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8937-ordinary-pipeline-wrong-results)).
 
 ## Historical sprint tags
 

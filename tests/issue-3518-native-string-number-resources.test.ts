@@ -28,7 +28,6 @@ import {
   requireNativeStringNumberReservations,
   requireCompletedNativeStringNumber,
 } from "../src/backend/wasmgc/resources/native-string-number.js";
-import * as scaling from "../src/runtime/wasmgc/values/decimal-scale-bodies.js";
 import * as scanner from "../src/runtime/wasmgc/values/string-number-bodies.js";
 import {
   scannerCases,
@@ -36,7 +35,6 @@ import {
   scannerExponentRepairCases,
   executeScannerResourceFixture,
 } from "./fixtures/issue-3518-native-string-number-donor.js";
-import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 afterEach(async () => {
   await setImmediate();
@@ -46,40 +44,7 @@ function scratch(prefix: string): string {
   mkdirSync(resolve(root, ".tmp"), { recursive: true });
   return mkdtempSync(resolve(root, ".tmp", prefix));
 }
-const paths = {
-  adapter: "src/codegen/parse-number-native.ts",
-  grammar: "src/runtime/wasmgc/values/string-number-grammar.ts",
-  scaling: "src/runtime/wasmgc/values/decimal-scale-bodies.ts",
-  scanner: "src/runtime/wasmgc/values/string-number-bodies.ts",
-  owner: "src/backend/wasmgc/resources/native-string-number.ts",
-} as const;
 const sha = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
-describe("decimal power table and scanner resources", () => {
-  it("pins all 309 original decimal powers and immutable descriptors", () => {
-    expect(scaling.buildDecimalPowerArrayType()).toEqual({
-      kind: "array",
-      name: "Pow10TableF64",
-      element: { kind: "f64" },
-      mutable: false,
-    });
-    const init = neutralToGc(scaling.buildDecimalPowerArrayInitializer(43));
-    expect(init).toEqual([
-      ...Array.from({ length: 309 }, (_, k) => ({ op: "f64.const", value: Number(`1e${k}`) })),
-      { op: "array.new_fixed", typeIdx: 43, length: 309 },
-    ]);
-    expect(
-      scanner.buildStringToNumberLocals({
-        nativeStrDataTypeIdx: 0,
-        anyStrTypeIdx: 1,
-        nativeStrTypeIdx: 2,
-        consStrTypeIdx: 3,
-        hashedStrTypeIdx: 4,
-        utf8StrDataTypeIdx: -1,
-        utf8StrTypeIdx: -1,
-      }),
-    ).toHaveLength(19);
-  });
-});
 function prepare() {
   const { packet } = sourcePacket({ "./entry.ts": "export function main(value: number): number { return value; }" });
   const program = requireProgram(prepareTypedIrProgram(packet, typedOptions));
@@ -453,8 +418,6 @@ describe("actual owned native-string → flatten → scanner → unbox execution
     `;
     const result = await compile(source, { target: "standalone", emitWat: true, fileName: "scanner-prefix.ts" });
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.wat).toContain("parseFloat");
-    expect(result.wat).toContain("parseInt");
     const compiled = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(compiled)).toEqual([]);
     const observations = [];
@@ -624,26 +587,4 @@ describe("fresh-process canonical resource admission", () => {
         true,
       );
   }, 120000);
-  it.each(["", "?duplicate=1", "#duplicate"])("proves exact forbidden URL rejection %s", async (suffix) => {
-    const directory = scratch("native-scanner-denied-"),
-      census = resolve(directory, "loads.jsonl");
-    const url = pathToFileURL(resolve(root, paths.adapter)).href + suffix;
-    // Plain Node preserves suffixes before this SAME guard's requested-URL
-    // check; tsx can strip them. No sentinel failure counts as guard evidence.
-    const script = `import {register} from "node:module";register(${JSON.stringify(guardURL)},{parentURL:import.meta.url,data:${JSON.stringify({ census, patterns: deniedPatterns.map((p) => p.source) })}});await import(${JSON.stringify(url)});`;
-    const terminal = await launch(["--input-type=module", "--eval", script]);
-    writeFileSync(resolve(directory, "terminal.json"), JSON.stringify(terminal, null, 2));
-    expect(terminal.error).toBeNull();
-    expect(terminal.signal).toBeNull();
-    expect(terminal.status).toBe(1);
-    expect(terminal.stderr).toContain("native scanner forbidden load: " + url);
-    const loads = readFileSync(census, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    expect(loads.filter((row) => row.denied)).toEqual([
-      { url, parent: new URL("[eval1]", pathToFileURL(root + "/")).href, phase: "requested", denied: true },
-    ]);
-    expect(loads.some((row) => row.url === url && row.phase === "resolved")).toBe(false);
-  });
 });

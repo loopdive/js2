@@ -35,8 +35,6 @@
  * every VALIDATOR of the header.
  */
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FieldDef, StructTypeDef } from "../../../wasm/model/module-records.js";
 
 /**
  * Slice 3 / #3214 B0: WasmGC allocation/type info for a closure:
@@ -81,79 +79,13 @@ export function closureArityField(): { name: string; type: { kind: "i32" }; muta
   return { name: "$arity", type: { kind: "i32" }, mutable: false };
 }
 
-/**
- * The `$bag` field definition — shared by every closure-struct mint site.
- * MUTABLE, so a WasmGC subtype must redeclare it with the identical type and
- * mutability (field types are invariant for mutable fields); using this one
- * factory everywhere is what guarantees that. The `$` prefix keeps it out of
- * name enumeration and getter emission, matching `$arity` and `$shape`.
- */
-/**
- * (#4241) The field NAME of the carrier-intrinsic expando bag. Exported so
- * every consumer resolves the slot by NAME rather than by index — the slot does
- * not stay last (`property-access-dispatch.ts` appends fields to already-
- * registered structs) and it sits at different indices in different carrier
- * families (index 2 in the closure header, appended in an instance carrier).
- */
-export const INSTANCE_BAG_FIELD = "$bag";
-
 export function closureBagField(): { name: string; type: { kind: "externref" }; mutable: true } {
   return { name: "$bag", type: { kind: "externref" }, mutable: true };
 }
 
-/**
- * The `struct.new` operand for a freshly-minted closure's `$bag` slot. Sits
- * between the `$arity` i32 and the first capture at EVERY closure allocation
- * site — a missed site is a loud `struct.new` arity/type validation failure,
- * never a silent wrong answer.
- */
-export function closureBagInitInstr(): NeutralInstr {
-  return { op: "value.null" };
-}
-
-/**
- * Does `fields` START with the canonical closure header? True for a bare
- * wrapper root and for any subtype that correctly redeclares the header before
- * its own fields.
- *
- * Checked by KIND rather than by identity with the factories above, because the
- * consumers that ask this question are validating types the allocator already
- * built and canonicalized — a structural question, not a provenance one.
- */
-export function hasClosureHeaderPrefix(fields: readonly (FieldDef | undefined)[]): boolean {
-  return (
-    fields.length >= CLOSURE_CAPTURE_FIELD_BASE &&
-    fields[CLOSURE_FUNC_FIELD_IDX]?.type.kind === "funcref" &&
-    fields[CLOSURE_ARITY_FIELD_IDX]?.type.kind === "i32" &&
-    fields[CLOSURE_BAG_FIELD_IDX]?.type.kind === "externref"
-  );
-}
-
-/**
- * Is `fields` EXACTLY the canonical header and nothing else — i.e. a bare
- * wrapper root / signature wrapper with no captures?
- */
-export function isCanonicalClosureHeader(fields: readonly (FieldDef | undefined)[]): boolean {
-  return fields.length === CLOSURE_CAPTURE_FIELD_BASE && hasClosureHeaderPrefix(fields);
-}
-
-/**
- * The field count a captured subtype must have for `captureCount` captures:
- * the header plus one field per capture.
- */
-export function closureSubtypeFieldCount(captureCount: number): number {
-  return CLOSURE_CAPTURE_FIELD_BASE + captureCount;
-}
-
 export type ClosureAllocationMode = "support" | "ordinary" | "host-one-shot";
 
-export const BFN_STATE_FIELD_IDX = 3;
 export const BFN_ID_FIELD_IDX = 4;
-
-export function createSignatureWrapperType(name: string, superTypeIdx: number): StructTypeDef {
-  const { parent, ...shape } = createSignatureWrapperShape(name, superTypeIdx);
-  return { ...shape, superTypeIdx: parent };
-}
 
 export function createSignatureWrapperShape<P>(name: string, parent: P) {
   const fields = [
@@ -161,15 +93,7 @@ export function createSignatureWrapperShape<P>(name: string, parent: P) {
     closureArityField(),
     closureBagField(),
   ];
-  return { kind: "struct" as const, name, fields, parent };
-}
-
-export function createBuiltinFunctionMetadataType(typeIndex: number, signatureWrapperTypeIndex: number): StructTypeDef {
-  const { parent, ...shape } = createBuiltinFunctionMetadataShape(
-    `__builtinfn_meta_${typeIndex}_struct`,
-    signatureWrapperTypeIndex,
-  );
-  return { ...shape, superTypeIdx: parent };
+  return { kind: "struct" as const, name, fields, parent, role: "js-object" as const };
 }
 
 export function createBuiltinFunctionMetadataShape<N, P>(name: N, parent: P) {
@@ -191,20 +115,4 @@ export function createBuiltinFunctionMetadataShape<N, P>(name: N, parent: P) {
     ],
     parent,
   };
-}
-
-export function buildBuiltinClosureValueInstrs(
-  typeIndex: number,
-  functionHandle: FuncHandle,
-  arity: number,
-  isMetadata: boolean,
-): NeutralInstr[] {
-  const instrs: NeutralInstr[] = [{ op: "function.value", function: functionHandle }];
-  instrs.push({ op: "i32.const", value: arity });
-  instrs.push(closureBagInitInstr()); // (#4241) $bag field 2
-  if (isMetadata) {
-    instrs.push({ op: "i32.const", value: 0 }, { op: "i32.const", value: typeIndex });
-  }
-  instrs.push({ op: "record.new", type: typeIndex });
-  return instrs;
 }

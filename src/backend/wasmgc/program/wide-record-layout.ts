@@ -38,12 +38,15 @@ export interface WideLayout extends NativeReceiverSlots {
   readonly record: number;
   /** The keys of one shape by their slots. */
   readonly keys: number;
-  /** The two slots where a key was found last. */
+  /** Where a key was found last (`wide-record-places.ts`). */
   readonly place: number;
   /** The record's own two fields follow those of the ordinary object. */
   readonly shapeField: number;
   readonly valuesField: number;
 }
+
+/** The two slots where the key was found last, and the shape that an object got with the key last. */
+export const PLACE = { last: 0, before: 1, next: 2 } as const;
 
 /** A shape is its parent and one key more. */
 export const SHAPE = {
@@ -124,7 +127,7 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
       name: "$WidePlace",
       final: true,
       superTypeIdx: -1,
-      fields: [field("last", i32, true), field("before", i32, true)],
+      fields: [field("last", i32, true), field("before", i32, true), field("next", shape, true)],
     },
   ];
 }

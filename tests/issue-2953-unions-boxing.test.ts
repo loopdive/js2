@@ -1,20 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import type { BackendEmitter } from "../src/ir/backend/emitter.js";
-import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
 import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
-import {
-  asBlockId,
-  asValueId,
-  irVal,
-  lowerIrFunctionToWasm,
-  type IrFunction,
-  type IrLowerResolver,
-  type IrType,
-  type IrUnionLowering,
-} from "../src/ir/index.js";
+import { asBlockId, asValueId, irVal, type IrFunction, type IrType } from "../src/ir/nodes.js";
+import { lowerIrFunctionToWasm, type IrLowerResolver, type IrUnionLowering } from "../src/ir/lower.js";
 import type { Instr, ValType } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
@@ -139,22 +129,5 @@ describe("#2953 union lowering WasmGC byte identity", () => {
       { op: "i32.const", value: UNION_TAG_F64 },
       { op: "record.new", type: unionLayout.typeIdx },
     ]);
-  });
-
-  it("rejects union boxing loudly on a backend without a union representation", () => {
-    expect(() =>
-      lowerSingleInstr(
-        F64,
-        UNION,
-        {
-          kind: "box",
-          value: asValueId(0),
-          toType: UNION,
-          result: asValueId(1),
-          resultType: UNION,
-        },
-        new LinearEmitter(),
-      ),
-    ).toThrow(/linear backend legality failed.*box/);
   });
 });

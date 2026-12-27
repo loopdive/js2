@@ -1,23 +1,37 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8531) Which code can allocate. A loop that cannot has no memory to give back and pays nothing.
+// (#8531) Which code can allocate. A loop that cannot has no memory to give back and pays nothing. For its callers a tidy
+// function (`tidy-functions.ts`) does not allocate: it gives its memory back itself.
 
-import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
+import { someInstruction } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import { type CallGraph, mayReach } from "./call-graph.js";
+import { CallGraph, type FunctionSet, mayReach } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
+
+/** (#9466) All of it goes, or (#10017) what is still in use stays, once the heap has grown enough. */
+export type MemoryAtEnd = "gives back" | "collects";
 
 export class AllocatingCode {
   readonly #types: DeclaredTypes;
   readonly #calls: CallGraph;
-  readonly #functions: ReadonlySet<number>;
+  readonly #functions: FunctionSet;
+  readonly #tidy: ReadonlySet<number>;
+  readonly #recursive: ReadonlySet<number>;
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, calls: CallGraph) {
+  constructor(
+    program: PhysicalModuleStorage<NeutralInstr>,
+    types: DeclaredTypes,
+    tidy: ReadonlySet<number>,
+    recursive: ReadonlySet<number>,
+  ) {
     this.#types = types;
-    this.#calls = calls;
-    this.#functions = calls.reaching(
+    this.#tidy = tidy;
+    this.#recursive = recursive;
+    this.#calls = new CallGraph(program, ({ keptByArgument }) => !keptByArgument);
+    this.#functions = this.#calls.reaching(
       program.functions.flatMap(({ body }, index) => (this.#allocates(body) ? [index] : [])),
+      tidy,
     );
   }
 
@@ -25,13 +39,19 @@ export class AllocatingCode {
     return this.#allocates(code) || mayReach(this.#calls.calls(code), this.#functions);
   }
 
-  /** A number or a boolean is no object here. */
+  /** What the function at `index` does with the memory it allocated: nothing where it has none, or leaves it to others. */
+  atEnd(index: number, code: readonly NeutralInstr[]): MemoryAtEnd | undefined {
+    const atEnd = this.#tidy.has(index) ? "gives back" : this.#recursive.has(index) ? "collects" : undefined;
+    return atEnd && this.has(code) ? atEnd : undefined;
+  }
+
+  /**
+   * A number or a boolean is no object here. What an argument keeps is not given back before the argument, and a loop
+   * that makes the argument allocates anyway: the calls of the graph leave it out.
+   */
   #allocates(code: readonly NeutralInstr[]): boolean {
-    let allocates = false;
-    walkInstructionDag(code, (instr) => {
-      if (instr.op === "record.new") allocates ||= this.#types.primitive(instr.type) === undefined;
-      else allocates ||= instr.op.startsWith("sequence.new");
-    });
-    return allocates;
+    return someInstruction(code, (instr) =>
+      instr.op === "record.new" ? this.#types.primitive(instr.type) === undefined : instr.op.startsWith("sequence.new"),
+    );
   }
 }

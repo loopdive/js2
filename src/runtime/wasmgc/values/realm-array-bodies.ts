@@ -32,8 +32,10 @@ import { TABLE_WALK_LOCALS, tableWalkFrom } from "./global-key-bodies.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import {
   abortAtPartialReceivers,
-  eachGlobalObjectName,
+  eachGlobalObjectKey,
   eachOwnKey,
+  type NamedOwnKeyReceiver,
+  namesBesideUnstored,
   type GlobalObjectNameOperands,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
@@ -168,19 +170,32 @@ export function buildOwnKeyListDefinition(
     readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
+    /** (#9787) Those whose names it knows beside the stored ones. */
+    readonly namedReceivers: readonly NamedOwnKeyReceiver[];
     readonly keys: "strings" | "enumerable-strings" | "symbols" | "all";
   } & GlobalObjectNameOperands,
 ): Definition {
   const [keys, array, index, key, word] = [1, 2, 3, 4, 5];
   const enumerableOnly = d.keys === "enumerable-strings";
-  const append = appendToFreshArray(d.arrays, [get(array)], [get(key)]);
-  const enumerable: NeutralInstr[] = [
+  const append = () => appendToFreshArray(d.arrays, [get(array)], [get(key)]);
+  const enumerable = (): NeutralInstr[] => [
     get(word),
     i32(flags.enumerable),
     { op: "i32.and" },
-    { op: "if", blockType: empty, then: append },
+    { op: "if", blockType: empty, then: append() },
   ];
-  const globalObject = d.keys === "strings" ? d.globalObject : undefined;
+  const listed = (): NeutralInstr[] =>
+    d.keys === "all"
+      ? append()
+      : [
+          get(key),
+          { op: "value.to_object" },
+          { op: "object.is", type: d.anyStrTypeIdx },
+          ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
+          { op: "if", blockType: empty, then: enumerableOnly ? enumerable() : append() },
+        ];
+  const globalObject = d.keys === "symbols" ? undefined : d.globalObject;
+  const walked = { keys, index, key, ...(enumerableOnly ? { word } : {}) };
   return {
     locals: [
       { name: "keys", type: { kind: "externref" } },
@@ -201,31 +216,18 @@ export function buildOwnKeyListDefinition(
             { op: "global.get", index: globalObject.object } as const,
             call(d.sameValue),
             ifEmpty([
-              ...eachGlobalObjectName(
+              ...eachGlobalObjectKey(
                 { ...d, globalObject },
                 [get(0)],
-                { walk: tableWalkFrom(key + 1), keys, key },
-                () => appendToFreshArray(d.arrays, [get(array)], [get(key)]),
+                { walk: tableWalkFrom(enumerableOnly ? word + 1 : word), ...walked },
+                listed,
               ),
               get(array),
               { op: "return" },
             ]),
           ]
         : []),
-      ...eachOwnKey(
-        d,
-        [get(0)],
-        { keys, index, key, ...(enumerableOnly ? { word } : {}) },
-        d.keys === "all"
-          ? append
-          : [
-              get(key),
-              { op: "value.to_object" },
-              { op: "object.is", type: d.anyStrTypeIdx },
-              ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
-              { op: "if", blockType: empty, then: enumerableOnly ? enumerable : append },
-            ],
-      ),
+      ...eachOwnKey(d, [get(0)], walked, listed(), namesBesideUnstored(d, d.namedReceivers, [get(0)], walked, append)),
       get(array),
     ],
   };

@@ -13,6 +13,7 @@ import {
   asValueId,
   closureSignatureEquals,
   irVal,
+  irString,
   irDynamic,
   AllocKind,
   AllocSiteId,
@@ -67,6 +68,7 @@ import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer, typedArrayType } from "./core/number-buffers.js";
+import { MEMORY_ACCESSES, type MemoryAccess, type MemoryAlias } from "./core/memory-access.js";
 import { readsCallFrame } from "./core/closure-invocation-callables.js";
 import { IrInvariantError } from "./outcomes.js";
 
@@ -146,7 +148,7 @@ export class IrFunctionBuilder {
     // #1586: module-global allocation-site registry. Optional so test builders
     // and any non-module-driven construction work without one — emitters then
     // simply leave `alloc` unset, which is inert at lowering.
-    private readonly allocRegistry?: AllocSiteRegistry,
+    private allocRegistry?: AllocSiteRegistry,
     // #3954 phase 3 (W5): the tag domain the `dynamic` values built here are
     // interpreted against. Defaults to the producer axis's default
     // (`producer.ts`), so every existing caller is unchanged; a non-JS producer
@@ -506,11 +508,10 @@ export class IrFunctionBuilder {
 
   // --- string ops (#1169a) ------------------------------------------------
 
-  emitStringConst(value: string): IrValueId {
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    const alloc = this.allocId("string", resultType);
-    this.pushInstr({ kind: "string.const", value, result, resultType, alloc });
+  emitStringConst(value: string, message?: true): IrValueId {
+    const result = this.freshValue(irString);
+    const alloc = this.allocId("string", irString);
+    this.pushInstr({ kind: "string.const", value, ...(message && { message }), result, resultType: irString, alloc });
     this.constantTexts.add(result);
     return result;
   }
@@ -526,7 +527,7 @@ export class IrFunctionBuilder {
     encodingEvidence?: IrStringEncoding,
     concatMode: IrStringConcatMode = "immutable",
   ): IrValueId {
-    const resultType: IrType = { kind: "string" };
+    const resultType = irString;
     const result = this.freshValue(resultType);
     const alloc = this.allocId("string", resultType);
     this.pushInstr({ kind: "string.concat", lhs, rhs, result, resultType, alloc, encodingEvidence, concatMode });
@@ -540,15 +541,14 @@ export class IrFunctionBuilder {
     countedStringAppendSite?: IrCountedStringAppendSiteId,
     countedStringAppendTripCount?: number,
   ): IrValueId {
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    const alloc = this.allocId("string", resultType);
+    const result = this.freshValue(irString);
+    const alloc = this.allocId("string", irString);
     this.pushInstr({
       kind: "string.repeat",
       value,
       count,
       result,
-      resultType,
+      resultType: irString,
       alloc,
       encodingEvidence,
       ...(countedStringAppendSite === undefined ? {} : { countedStringAppendSite }),
@@ -576,9 +576,8 @@ export class IrFunctionBuilder {
     inputEncoding: IrStringEncoding,
     encodingEvidence: IrStringEncoding,
   ): IrValueId {
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    const alloc = this.allocId("string", resultType);
+    const result = this.freshValue(irString);
+    const alloc = this.allocId("string", irString);
     this.pushInstr({
       kind: "string.char_at",
       value,
@@ -586,7 +585,7 @@ export class IrFunctionBuilder {
       inputEncoding,
       encodingEvidence,
       result,
-      resultType,
+      resultType: irString,
       alloc,
     });
     return result;
@@ -796,6 +795,16 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** An operation on the dynamic `value` that answers a string. */
+  private pushStringOf(
+    kind: "dyn.typeof" | "dyn.to_string" | "dyn.object_tag" | "dyn.string_carrier",
+    value: IrValueId,
+  ): IrValueId {
+    const result = this.freshValue(irString);
+    this.pushInstr({ kind, value, result, resultType: irString });
+    return result;
+  }
+
   /**
    * Emit `dyn.typeof{value}` — JS `typeof` over every partition of the
    * boxed-any carrier (#7104); result is `string`. Routes to the lane's
@@ -807,10 +816,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynTypeof operand ${value} is not dynamic — static typeof folds inline (#7104) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.typeof", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.typeof", value);
   }
 
   /**
@@ -824,10 +830,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynToString operand ${value} is not dynamic — static ToString folds inline (#7106) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.to_string", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.to_string", value);
   }
 
   /**
@@ -856,10 +859,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynObjectTag operand ${value} is not dynamic (#7106 S1c) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.object_tag", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.object_tag", value);
   }
 
   /** #7106 S1g — Object.prototype.hasOwnProperty / propertyIsEnumerable over the carrier; result bool. */
@@ -960,10 +960,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynStringCarrier operand ${value} is not dynamic (#7106 S1c) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.string_carrier", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.string_carrier", value);
   }
 
   /** #7106 S3a — `new callee(...args)` over dynamic carriers; result dynamic. */
@@ -1170,6 +1167,11 @@ export class IrFunctionBuilder {
       resultType,
     });
     return result;
+  }
+
+  /** (#9568) Nothing reaches the object `value` any more when the function ends. */
+  emitObjectTemporary(value: IrValueId): void {
+    this.pushInstr({ kind: "object.temporary", value, result: null, resultType: null });
   }
 
   /**
@@ -1401,7 +1403,7 @@ export class IrFunctionBuilder {
    * `args[i]` matches `shape.constructorParams[i]`. The arity check below
    * catches mistakes early.
    */
-  emitClassNew(shape: IrClassShape, args: readonly IrValueId[]): IrValueId {
+  emitClassNew(shape: IrClassShape, args: readonly IrValueId[], isTemporary = false): IrValueId {
     if (args.length !== shape.constructorParams.length) {
       throw new Error(
         `IrFunctionBuilder: class.new arg count ${args.length} != constructor arity ${shape.constructorParams.length} (func ${this.id.name}, class ${shape.className})`,
@@ -1415,6 +1417,7 @@ export class IrFunctionBuilder {
     this.pushInstr({
       kind: "class.new",
       shape,
+      ...(isTemporary && { isTemporary }),
       ...(shape.constructorTarget ? { target: shape.constructorTarget } : {}),
       args: [...args],
       result,
@@ -1887,7 +1890,7 @@ export class IrFunctionBuilder {
 
   /** Read `vec.length` (returned as f64 to match JS Number semantics). */
   emitVecLen(vec: IrValueId): IrValueId {
-    const resultType: IrType = irVal({ kind: "f64" });
+    const resultType = irVal({ kind: "f64" });
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "vec.len", vec, result, resultType });
     return result;
@@ -1895,7 +1898,7 @@ export class IrFunctionBuilder {
 
   /** Read a proven vector length without the JavaScript-number promotion. */
   emitVecLenI32(vec: IrValueId): IrValueId {
-    const resultType: IrType = irVal({ kind: "i32" });
+    const resultType = irVal({ kind: "i32" });
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "vec.len", vec, integer: true, result, resultType });
     return result;
@@ -1913,15 +1916,7 @@ export class IrFunctionBuilder {
 
   /** Store one value into a planned dense-vector element. */
   emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId, access: IrVecAccess = {}): void {
-    this.pushInstr({
-      kind: "vec.set",
-      vec,
-      index: indexI32,
-      newValue,
-      ...access,
-      result: null,
-      resultType: null,
-    });
+    this.pushInstr({ kind: "vec.set", vec, index: indexI32, newValue, ...access, result: null, resultType: null });
   }
 
   /** Read an element the number buffer has. */
@@ -1945,37 +1940,51 @@ export class IrFunctionBuilder {
     this.pushInstr({ kind: "buffer.set", buffer, index, newValue, result: null, resultType: null });
   }
 
-  /** Update the logical i32 length of an already-allocated vector. */
-  emitVecSetLength(vec: IrValueId, lengthI32: IrValueId): void {
-    this.pushInstr({
-      kind: "vec.set_length",
-      vec,
-      length: lengthI32,
-      result: null,
-      resultType: null,
-    });
+  /** Read a number `offset` bytes behind `address` in the memory that the program addresses itself. */
+  emitMemoryLoad(access: MemoryAccess, address: IrValueId, offset = 0, alias: MemoryAlias = "any"): IrValueId {
+    const resultType = irVal({ kind: MEMORY_ACCESSES[access].value });
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "memory.load", access, alias, address, offset, result, resultType });
+    return result;
   }
 
-  /** Construct a fixed vec whose result uses the resolver's `vecRefType`, so
-   * downstream `vec.get`/`.length`/`for-of` reads retain the same identity. */
+  emitMemoryStore(
+    access: MemoryAccess,
+    address: IrValueId,
+    newValue: IrValueId,
+    offset = 0,
+    alias: MemoryAlias = "any",
+  ): void {
+    this.pushInstr({ kind: "memory.store", access, alias, address, offset, newValue, result: null, resultType: null });
+  }
+
+  emitMemoryBulk(operation: "copy" | "fill", address: IrValueId, source: IrValueId, length: IrValueId): void {
+    this.pushInstr({ kind: "memory.bulk", operation, address, source, length, result: null, resultType: null });
+  }
+
+  emitMemoryGrow(pages: IrValueId): IrValueId {
+    const resultType = irVal({ kind: "i32" });
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "memory.grow", pages, result, resultType });
+    return result;
+  }
+
+  /** Update the logical i32 length of an already-allocated vector. */
+  emitVecSetLength(vec: IrValueId, lengthI32: IrValueId): void {
+    this.pushInstr({ kind: "vec.set_length", vec, length: lengthI32, result: null, resultType: null });
+  }
+
+  /** `resultType` is the resolver's, so that reads downstream retain the same identity. */
   emitVecNewFixed(
     elements: readonly IrValueId[],
     elementType: IrType,
-    vecRefType: IrType,
+    resultType: IrType,
     capacity = elements.length,
   ): IrValueId {
-    const resultType = vecRefType;
     const result = this.freshValue(resultType);
     const alloc = this.allocId("array", resultType);
-    this.pushInstr({
-      kind: "vec.new_fixed",
-      elements: [...elements],
-      elementType,
-      capacity,
-      result,
-      resultType,
-      alloc,
-    });
+    const kind = "vec.new_fixed";
+    this.pushInstr({ kind, elements: [...elements], elementType, capacity, result, resultType, alloc });
     return result;
   }
 
@@ -2005,6 +2014,21 @@ export class IrFunctionBuilder {
       this.bodyBuffer = previous;
     }
     return buffer;
+  }
+
+  /** Run `emit` for what it answers alone: its slots stay, its instructions and allocation sites do not (#9669). */
+  dryRun<T>(emit: () => T): T {
+    const { allocRegistry } = this;
+    this.allocRegistry = undefined;
+    let answer!: T;
+    try {
+      this.collectBodyInstrs(() => {
+        answer = emit();
+      });
+    } finally {
+      this.allocRegistry = allocRegistry;
+    }
+    return answer;
   }
 
   /**
@@ -2068,10 +2092,7 @@ export class IrFunctionBuilder {
     if (valueType.kind !== "closure" || !closureSignatureEquals(valueType.signature, signature)) {
       throw new Error(`IrFunctionBuilder: callable pack requires an exact closure signature (func ${this.id.name})`);
     }
-    const resultType: IrType = { kind: "callable", signature };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
-    return result;
+    return this.#callable(value, signature);
   }
 
   /**
@@ -2093,9 +2114,18 @@ export class IrFunctionBuilder {
       definition.args.length !== 3
     )
       throw new Error(`IrFunctionBuilder: callable result requires its actual ordinary Get (func ${this.id.name})`);
+    return this.#callable(value, signature);
+  }
+
+  /** (#9173) The dynamic `value` as the function of `signature` that it is known to be. */
+  emitCallableOf(value: IrValueId, signature: IrClosureSignature): IrValueId {
+    return this.#callable(this.emitCoerceToExternref(value), signature, { isKnownCallable: true });
+  }
+
+  #callable(value: IrValueId, signature: IrClosureSignature, known?: { readonly isKnownCallable: true }): IrValueId {
     const resultType: IrType = { kind: "callable", signature };
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
+    this.pushInstr({ kind: "coerce.to_externref", value, ...known, result, resultType });
     return result;
   }
 

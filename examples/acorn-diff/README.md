@@ -1,81 +1,68 @@
-# acorn → Wasm, diffed against node-acorn
+# Compare Acorn syntax trees with Node.js
 
-Two ways to do the same thing. Pick by what you are iterating on.
+These examples demonstrate how to detect a difference. To check many files use
+the [Acorn corpus](../../tests/dogfood/acorn-prepared-standalone-corpus.mjs). A successful build alone tells you nothing about
+the contents of the returned tree.
 
-## One process (`acorn-diff.mjs`)
+## Check files from a checkout
+
+After [installing dependencies](../../CONTRIBUTING.md#development-setup),
+run this command from the repository root.
 
 ```bash
 node --max-old-space-size=4096 --import tsx \
-  examples/acorn-diff/acorn-diff.mjs --wasm .tmp/acorn.wasm src/foo.js src/bar.mjs
+  examples/acorn-diff/acorn-diff.mjs --wasm .tmp/acorn.wasm \
+  tests/dogfood/fixtures/inputs/arith.js tests/dogfood/fixtures/inputs/fn.js
 ```
 
-Compiles the pinned acorn, instantiates it, and diffs its AST against
-node-acorn for each input file. Exits 1 on any real divergence. Use this while
-working on the compiler: one command, and the `.wasm` is optional.
+[The driver](acorn-diff.mjs) verifies and extracts the
+[pinned Acorn tarball](../../tests/dogfood/acorn-pin.json). It compiles the
+same source it uses as the Node.js reference, then compares each syntax
+tree. Replace the input paths with your own JavaScript files. Omit
+`--wasm .tmp/acorn.wasm` to skip saving the binary.
 
-The acorn source is the sha1-checked tarball under `tests/dogfood/` — the same
-extracted module is both the compiled input **and** the oracle, so there is no
-version skew and any divergence is a compiler bug.
+## Inspect one value with the generated loader
 
-## Two steps (CLI, then a plain Node loader)
+Build the local package so Node can resolve `@loopdive/js2/runtime` from
+the generated loader. Keep the loader and binary together.
 
 ```bash
-# 1. compile once
-js2wasm node_modules/acorn/dist/acorn.mjs --skip-semantic-diagnostics -o dist/
-
-# 2. load it — no compiler in the loop
-node --max-old-space-size=4096 dist/run.mjs
+pnpm run build
+node --max-old-space-size=4096 dist/cli.js node_modules/acorn/dist/acorn.mjs \
+  --skip-semantic-diagnostics -o .tmp/acorn-cli
 ```
 
+Save the following as `.tmp/acorn-cli/run.mjs`.
+
 ```js
-// dist/run.mjs
 import { readFileSync } from "node:fs";
 import { instantiateBytes } from "./acorn.imports.js";
 import * as nodeAcorn from "acorn";
 
-const { exports } = await instantiateBytes(readFileSync("./acorn.wasm"));
+const { exports } = await instantiateBytes(readFileSync(new URL("./acorn.wasm", import.meta.url)));
 const opts = { ecmaVersion: 2022, sourceType: "module" };
 const src = readFileSync(process.argv[2], "utf-8");
-
-console.log(exports.parse(src, opts));       // compiled acorn
-console.log(nodeAcorn.parse(src, opts));     // oracle
+console.log("compiled", exports.parse(src, opts)?.type);
+console.log("native", nodeAcorn.parse(src, opts)?.type);
 ```
 
-Use this when you are iterating on the *inputs*, not the compiler: the 230 KB
-parser graph is compiled once instead of on every run.
+```bash
+node .tmp/acorn-cli/run.mjs tests/dogfood/fixtures/inputs/arith.js
+```
 
-Two flags carry this route:
-
-- **`--skip-semantic-diagnostics`** — acorn is plain pre-strict-mode JS. Without
-  it the compile aborts on 5 `Type 'null' is not assignable to type 'undefined'`
-  errors that never reach codegen.
-- **`instantiateBytes`** (from the generated `acorn.imports.js`) returns
-  `exports` already marshalled into plain JS. The raw `instance.exports.parse`
-  returns an opaque WasmGC struct that inspects as `undefined` — every AST node
-  would look empty.
-
-Outside this repo the helper's `import … from "@loopdive/js2/runtime"` resolves to the
-published package. Running it against a source checkout means pointing that
-specifier at `src/index.ts` instead.
+Use the first driver for a complete comparison. The two-step example uses your
+installed Acorn for both calls. The flag `--skip-semantic-diagnostics` skips
+TypeScript diagnostics on the JS input.
 
 ## Reading the output
 
-`acorn-diff.mjs` splits divergences the way `tests/dogfood/acorn-corpus.mjs`
-does:
+The driver groups differences from [the tree comparison](../../tests/dogfood/ast-diff.mjs).
 
-- **QUIRK** — cosmetic host-marshalling artifacts that do not corrupt the tree:
-  the compiled-only `sourceFile` field, and booleans that crossed the boundary
-  as i32 `0`/`1` (`computed`, `static`, `optional`, …). Hidden unless you pass
-  `--show-quirks`.
-- **REAL** — everything else: dropped nodes, missing fields, wrong node kinds.
-  These are the compiler bugs.
+- **QUIRK** covers an extra `sourceFile` field and certain booleans represented
+  as integers. Use `--show-quirks` to include them.
+- **REAL** covers other mismatches, including missing fields and wrong node kinds.
 
-## The committed harnesses
-
-Neither takes a file path; both answer a fixed question and write a report.
-
-| Command | Answers |
-|---------|---------|
-| `pnpm run dogfood:acorn` | compile + validate + diff over the 7 fixtures in `tests/dogfood/fixtures/inputs/` |
-| `node --import tsx tests/dogfood/acorn-corpus.mjs` | the broad per-feature corpus, with a grouped map of distinct real gaps |
-| `tests/dogfood/acorn-standalone-compile.mjs` | the standalone (import-free) lane, via in-module canaries — a JS host cannot construct the native-string carrier `parse` needs, so it cannot be fed real input from outside |
+The [standalone canary harness](../../tests/dogfood/acorn-standalone-compile.mjs)
+instead embeds inputs in the module. That choice avoids testing the host
+bridge in the same step. The [broader corpus](../../tests/dogfood/acorn-corpus.mjs)
+groups differences by feature.

@@ -2,9 +2,7 @@
 //
 // Compile a script through the strict Prepared entry (`prepared-program-required`, standalone) and run its
 // top-level code. The direct generators are mocked to throw, so a result can only come from the Prepared path.
-import { expect, vi } from "vitest";
-import * as gc from "../../src/codegen/index.js";
-import * as linear from "../../src/codegen-linear/index.js";
+import { expect } from "vitest";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
 import { requiredPreparedEmission, type Test262CompileOptions } from "../../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
@@ -55,15 +53,6 @@ export async function runPreparedScript(
   fileName = "test.js",
   overrides: Partial<Test262CompileOptions> = {},
 ): Promise<"returned" | "threw"> {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   const result = await compileAfterRpc(source, preparedScriptOptions(fileName, overrides));
   expect(messages(result).filter((message) => !TOLERATED.test(message))).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();

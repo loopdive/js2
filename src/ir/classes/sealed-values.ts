@@ -7,8 +7,8 @@
  * A dynamic value made of a reference stays known to the builder as such (`boxOperand`). So an instance that goes from
  * a field into an access, an argument or a result is never cast: the dynamic value beside it has no use and is dropped.
  */
-import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { isA } from "../core/node-questions.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeIsBoolean, type IrClassShape, type IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -143,6 +143,15 @@ const agreeOnNull = (from: ReferenceStorage["absent"], to: ReferenceStorage["abs
 const optionalNumber = (builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined =>
   builder.numberContent(value) ?? nullableNumbers.get(builder, value);
 
+/** The f64 of `value`, which is known as a number, or as a number or undefined, with that as a hole. */
+export function knownNumber(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {
+  const operand = builder.boxOperand(value) ?? value;
+  const type = builder.typeOf(operand);
+  return type.kind === "val" && type.val.kind === "f64"
+    ? builder.emitQuietNumber(operand)
+    : builder.numberContent(value);
+}
+
 /**
  * A number, or undefined or null, as a site's value, whose box only the uses make that need one. ToNumber of undefined
  * reads the f64. That of null is another number.
@@ -276,6 +285,19 @@ function isUndefinedInstance(builder: IrFunctionBuilder, content: IrValueId, sto
   return builder.emitRefIsNull(builder.emitClassGet(instance, PROTOTYPE_SLOT, CARRIER));
 }
 
+/** Whether the value, which a slot of `storage` held, is undefined; undefined where the storage excludes that. */
+export function undefinedTest(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  storage: SlotStorage,
+): IrValueId | undefined {
+  if (storage.kind === "optional-f64" || storage.kind === "reference") {
+    if (storage.absent === "never" || storage.absent === "null") return undefined;
+    if (storage.absent === "undefined") return nullishTest(builder, value);
+  } else if (storage.kind !== "dynamic") return undefined;
+  return builder.emitTagTest(value, JS_TAG_IDS.Undefined);
+}
+
 /** Whether the value is null or undefined, where that shows without its dynamic value. */
 export function nullishTest(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {
   const content = optionalNumber(builder, value);
@@ -313,9 +335,6 @@ export function presentReference(builder: IrFunctionBuilder, value: IrValueId): 
 /** Whether the type of the reference says that what it refers to, if anything, is of `shape`. */
 const isKnownAs = (known: ReturnType<typeof referenceOf>, shape: IrClassShape): boolean =>
   known !== undefined && isA(known.storage.target().shape, shape.classId);
-
-const isA = (shape: IrClassShape | undefined, classId: IrClassId): boolean =>
-  shape !== undefined && (shape.classId === classId || isA(shape.parent, classId));
 
 /**
  * Whether two values that are known as references are equal, or undefined where one is not. Null references say it
