@@ -41,7 +41,8 @@ every address, because LLVM's data overlapped the program's.
 - Exceptions: as in native programs, an exception on its way is a value in a global and calls are followed by a test.
   An exported function that may throw gets a function in front of it that really throws.
 - Tail calls between different signatures: `tail-calls.ts`. LLVM keeps a tail call for sure only between equal
-  signatures, so any other goes through a relay with the caller's signature. The arguments that do not fit wait in
+  signatures, so any other goes through a relay with the caller's signature, which calls the function under a second name, because
+  LLVM also makes a plain call where it knows the result. The arguments that do not fit wait in
   globals of the module.
 - `applyOptimize` runs LLVM before Binaryen, which makes the result smaller and adds the branch hints.
 - Quality: no second translation of instructions, no second linker, no second search for clang; native programs keep
@@ -86,8 +87,9 @@ Acorn parsing its own source, median of the last 20 of 40 rounds, two runs: 28 m
   (`tests/issue-9357-native-instructions.test.ts`).
 - An access that the program uses and that lies outside the memory, a division and a conversion trap as before, but
   the message may become `unreachable`. LLVM leaves out what nobody uses: a read or a conversion without a use, a fill
-  or copy of 0 bytes, or a copy of bytes onto themselves does not trap, and what a function wrote shortly before a trap
-  may be missing in the memory. js2's own code relies on none of that.
+  or copy of 0 bytes, or a copy of bytes onto themselves does not trap, what a function wrote shortly before a trap may
+  be missing in the memory, and `(x - 4) + offset 4` is `x`, also for an `x` of 0. The 16 programs, Acorn and the tests
+  gave the same results all the same.
 - The LLVM text of native programs is identical to main's for five modules (JSON, iterators, regular expressions,
   richards, Acorn).
 

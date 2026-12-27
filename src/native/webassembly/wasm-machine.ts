@@ -4,7 +4,7 @@
 // number is an address as it stands, and an instruction of WebAssembly reads or writes a global. LLVM would put globals
 // of its own into the memory, where they could lie on top of the program's data.
 
-import type { ValueType } from "../decode-module.js";
+import { NativeUnsupportedError, type NumericType, type ValueType } from "../decode-module.js";
 import { OP, SIMD } from "../../emit/opcodes.js";
 import { LLVM_NUMBERS, LLVM_TYPES } from "../llvm-constants.js";
 import { intrinsic, VECTOR } from "../llvm-library.js";
@@ -17,6 +17,24 @@ export function cellSymbol(cell: Cell, type: ValueType): string {
   if (cell === "thrown tag") return "thrown";
   if ("global" in cell) return `g${cell.global}`;
   return "handed" in cell ? `handed_${cell.handed}_${type}` : `thrown_${cell.payload}_${type}`;
+}
+
+/** A cell as a global of the joined module. */
+export interface NamedCell {
+  readonly symbol: string;
+  readonly type: NumericType;
+}
+
+export const namedCell = (cell: Cell, type: ValueType): NamedCell => ({
+  symbol: cellSymbol(cell, type),
+  type: numeric(type),
+});
+
+/** `type`, if it is one of a number: LLVM has no value for a reference. */
+export function numeric(type: ValueType): NumericType {
+  if (type === "funcref" || type === "externref" || type === "exnref")
+    throw new NativeUnsupportedError(`a value of the type ${type}`);
+  return type;
 }
 
 /** Conversions and choices that WebAssembly defines for every number, so that LLVM needs no tests around them. */

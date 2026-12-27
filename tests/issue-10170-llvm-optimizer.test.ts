@@ -112,6 +112,28 @@ describe("#10170: LLVM as an optimizer of modules", { timeout: 120_000 }, () => 
       [["even", 3000001]],
     );
     expect(even).toBe(0);
+    // LLVM knows what these return, or that they never do, so that nothing of a call would stand in front of a return.
+    const [constant, never] = await expectSame(
+      `(module
+        (func $one (export "one") (param i32) (result i64)
+          (if (i32.eqz (local.get 0)) (then (return (i64.const 5))))
+          (return_call $other (i32.sub (local.get 0) (i32.const 1)) (i64.const 1)))
+        (func $other (param i32 i64) (result i64)
+          (if (i32.eqz (local.get 0)) (then (return (i64.const 5))))
+          (return_call $one (i32.sub (local.get 0) (i32.const 1))))
+        (tag $tag (export "tag") (param i64))
+        (func $never (export "never") (param i32) (result i64)
+          (if (i32.eqz (local.get 0)) (then (throw $tag (i64.const 8))))
+          (return_call $neither (i32.sub (local.get 0) (i32.const 1)) (i64.const 1)))
+        (func $neither (param i32 i64) (result i64)
+          (if (i32.eqz (local.get 0)) (then (throw $tag (i64.const 9))))
+          (return_call $never (i32.sub (local.get 0) (i32.const 1)))))`,
+      [
+        ["one", 1000001],
+        ["never", 1000001],
+      ],
+    );
+    expect([constant, never]).toEqual([5n, ["throws", 9n]]);
   });
 
   it("keeps such a call where a function returns in several places", async () => {

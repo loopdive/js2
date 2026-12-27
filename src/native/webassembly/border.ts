@@ -6,9 +6,9 @@
 import { WasmEncoder } from "../../emit/encoder.js";
 import { OP, SIMD, TYPE } from "../../emit/opcodes.js";
 import type { ParsedObject } from "../../link/reader.js";
-import { type NativeModule, NativeUnsupportedError, type NumericType, type ValueType } from "../decode-module.js";
+import type { NativeModule, NumericType } from "../decode-module.js";
 import type { ModuleNames } from "../function-to-llvm.js";
-import { cellSymbol } from "./wasm-machine.js";
+import { cellSymbol, type NamedCell, namedCell } from "./wasm-machine.js";
 
 const zeros = (count: number): number[] => Array.from({ length: count }, () => 0);
 /** A type's byte, and the bytes of the instruction for its zero. */
@@ -28,30 +28,10 @@ function expression(write: (code: WasmEncoder) => void): Uint8Array {
   return code.finish();
 }
 
-/** A cell as a global of the joined module. */
-export interface NamedCell {
-  readonly symbol: string;
-  readonly type: NumericType;
-}
-
-/** `type`, if it is one of a number: LLVM has no value for a reference. */
-export function numeric(type: ValueType): NumericType {
-  if (type === "funcref" || type === "externref" || type === "exnref")
-    throw new NativeUnsupportedError(`a value of the type ${type}`);
-  return type;
-}
-
 /** The globals by which an exception travels through LLVM's functions: its tag from 1, and what it carries. */
 export function exceptionCells({ tags, types }: NativeModule): readonly NamedCell[] {
-  const carried = tags.flatMap((tag) =>
-    types[tag]!.params.map(
-      (type, payload): NamedCell => ({ symbol: cellSymbol({ payload }, type), type: numeric(type) }),
-    ),
-  );
-  return [
-    { symbol: cellSymbol("thrown tag", "i32"), type: "i32" },
-    ...new Map(carried.map((cell) => [cell.symbol, cell])).values(),
-  ];
+  const carried = tags.flatMap((tag) => types[tag]!.params.map((type, payload) => namedCell({ payload }, type)));
+  return [namedCell("thrown tag", "i32"), ...new Map(carried.map((cell) => [cell.symbol, cell])).values()];
 }
 
 export function globalsFor(cells: readonly NamedCell[]): ParsedObject["globals"] {

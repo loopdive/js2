@@ -12,8 +12,9 @@ import { IMPORT_SPACES } from "../../link/layout.js";
 import { type ParsedObject, parseObject, SYMBOL_UNDEFINED, SYMTAB_FUNCTION } from "../../link/reader.js";
 import { type NativeModule, NativeUnsupportedError, supported } from "../decode-module.js";
 import type { ModuleNames } from "../function-to-llvm.js";
-import { globalsFor, makeBorder, type NamedCell } from "./border.js";
-import { cellSymbol } from "./wasm-machine.js";
+import { globalsFor, makeBorder } from "./border.js";
+import { relayedFunction } from "./tail-calls.js";
+import { cellSymbol, type NamedCell } from "./wasm-machine.js";
 
 /** Sections about functions and places in the code, which are others now. */
 const OUTDATED: ReadonlySet<string> = new Set(["name", BRANCH_HINT_SECTION]);
@@ -102,7 +103,7 @@ function madeMap(
     if (space === "global") return known(globals, read[index]!.name);
     if (space === "function")
       return index < called.length
-        ? known(functions, `@${called[index]!.name}`)
+        ? known(functions, relayedFunction(`@${called[index]!.name}`))
         : index + own.imports.length - called.length;
     // The only memory and the only table.
     return index;

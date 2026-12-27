@@ -558,7 +558,7 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
  * produced {@link CompileResult}. Only this step of the pipeline is async;
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
  * points and {@link compileSource} all funnel through here so the optimize
- * behavior is defined once. A no-op when neither `options.optimize` nor `options.prefer` asks for it or the
+ * behavior is defined once. A no-op when `requestedOptimization` finds no wish for it or the
  * compile already failed. `anchor` supplies the source file used to attribute a
  * wasm-opt warning diagnostic; a single-source compile has none and reports it at the start.
  */

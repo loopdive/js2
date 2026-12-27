@@ -9,9 +9,9 @@ import { LLVM_TYPES } from "../llvm-constants.js";
 import { BRANCH_WEIGHTS, libraryFor } from "../llvm-library.js";
 import { resultType } from "../signature-text.js";
 import { WASI_FUNCTIONS } from "../wasi-c.js";
-import { exceptionCells, type NamedCell, numeric } from "./border.js";
+import { exceptionCells } from "./border.js";
 import type { TailCalls } from "./tail-calls.js";
-import { cellSymbol } from "./wasm-machine.js";
+import { cellSymbol, type NamedCell, numeric } from "./wasm-machine.js";
 
 /** The text, and the globals that it needs besides the module's own. */
 export function moduleText(
@@ -27,12 +27,12 @@ export function moduleText(
     ...module.globals.map(({ type }, global) => ({ symbol: cellSymbol({ global }, type), type })),
     ...cells,
   ];
-  const kept = keptFunctions(module).map((index) => `ptr ${names.functionName(index)}`);
+  const kept = new Set([...keptFunctions(module).map(names.functionName), ...tailCalls.callees()]);
   const text = `${[
     'target triple = "wasm32-unknown-unknown"',
     ...globals.map(({ symbol, type }) => `module asm ".globaltype ${symbol}, ${type}"`),
-    // Nothing calls these inside the module, or something does through the table.
-    `@llvm.used = appending global [${kept.length} x ptr] [${kept.join(", ")}], section "llvm.metadata"`,
+    // Nothing calls these inside the module, or something does through the table or under another name.
+    `@llvm.used = appending global [${kept.size} x ptr] [${[...kept].map((name) => `ptr ${name}`).join(", ")}], section "llvm.metadata"`,
     ...module.imports.map(({ type }, index) => {
       const { params } = module.types[type]!;
       const taken = params.map((param) => LLVM_TYPES[param]).join(", ");
@@ -47,7 +47,7 @@ export function moduleText(
     "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
     ...libraryFor(functions),
     functions,
-    ...tailCalls.relays(),
+    ...tailCalls.text(),
     WIDE_PRODUCT,
     ...BRANCH_WEIGHTS,
   ].join("\n")}\n`;

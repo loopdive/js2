@@ -1,14 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // Tail calls that stay tail calls. LLVM guarantees one only between equal signatures here. Any other it may turn into a
-// plain call, and does so wherever a function returns in several places. Such a call goes through a relay: a function
-// with the caller's signature that does nothing but the call, and so has a single place to return.
+// plain call where a function returns in several places, or where it knows what the callee returns or that it never does.
+// Such a call goes through a relay: a function with the caller's signature that does nothing but the call. It returns in
+// one place, and it calls the function under a name that LLVM knows nothing about.
 
 import type { Signature, ValueType } from "../decode-module.js";
+import { LLVM_TYPES } from "../llvm-constants.js";
 import type { Cell, Lines, TailCall } from "../machine.js";
 import { parameters, resultType, typed } from "../signature-text.js";
-import { type NamedCell, numeric } from "./border.js";
-import { CELL_ACCESS, cellSymbol } from "./wasm-machine.js";
+import { CELL_ACCESS, type NamedCell, namedCell } from "./wasm-machine.js";
+
+const RELAYED = "@relayed_";
+/** The name under which a relay calls the function `name`, and the way back, which leaves other names as they are. */
+const relayedName = (name: string): string => RELAYED + name.slice(1);
+export const relayedFunction = (name: string): string => name.replace(RELAYED, "@");
 
 /** How a relay gets an argument: as a parameter of its own, or in a cell where the caller has no such parameter. */
 type Way = { readonly parameter: number } | { readonly cell: Cell };
@@ -26,10 +32,15 @@ function waysFor(caller: Signature, wanted: readonly ValueType[]): Way[] {
 export class TailCalls {
   readonly #relays = new Map<string, { readonly name: string; readonly text: string }>();
   readonly #cells = new Map<string, NamedCell>();
+  /** The functions that relays call by name, with a declaration of the other name. */
+  readonly #callees = new Map<string, string>();
 
   /** What the functions that were written so far need. */
-  relays(): string[] {
-    return [...this.#relays.values()].map(({ text }) => text);
+  text(): string[] {
+    return [...this.#callees.values(), ...[...this.#relays.values()].map(({ text }) => text)];
+  }
+  callees(): string[] {
+    return [...this.#callees.keys()];
   }
   cells(): NamedCell[] {
     return [...this.#cells.values()];
@@ -51,8 +62,8 @@ export class TailCalls {
       if ("parameter" in way) given[way.parameter] = values[i]!;
       else {
         const type = wanted[i]!;
-        const symbol = cellSymbol(way.cell, type);
-        this.#cells.set(symbol, { symbol, type: numeric(type) });
+        const cell = namedCell(way.cell, type);
+        this.#cells.set(cell.symbol, cell);
         lines.emit(CELL_ACCESS.write(way.cell, type, values[i]!));
       }
     });
@@ -72,13 +83,16 @@ export class TailCalls {
     if (known) return known.name;
     const name = `@relay${this.#relays.size}`;
     const result = resultType(caller);
+    if (callee) {
+      const types = called.params.map((type) => LLVM_TYPES[type]).join(", ");
+      this.#callees.set(callee, `declare ${convention} ${result} ${relayedName(callee)}(${types}) nounwind`);
+    }
     const taken = ways.map((way, i) => ("parameter" in way ? `%p${way.parameter}` : `%a${i}`));
     const text = [
       `define internal ${convention} ${result} ${name}(${parameters(caller)}) noinline nounwind {`,
       ...ways.flatMap((way, i) => ("cell" in way ? [`  %a${i} = ${CELL_ACCESS.read(way.cell, wanted[i]!)}`] : [])),
       ...(callee ? [] : [`  %callee = inttoptr i32 ${taken.at(-1)} to ptr`]),
-      // With the callee's body in its place, the relay would return in several places too.
-      `  ${result === "void" ? "" : "%r = "}tail call ${convention} ${result} ${callee ?? "%callee"}(${typed(called.params, taken)}) noinline`,
+      `  ${result === "void" ? "" : "%r = "}tail call ${convention} ${result} ${callee ? relayedName(callee) : "%callee"}(${typed(called.params, taken)})`,
       `  ret ${result}${result === "void" ? "" : " %r"}`,
       "}",
     ].join("\n");
