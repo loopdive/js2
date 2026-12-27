@@ -20,6 +20,7 @@ import { hasProgramAccessors } from "../program/program-accessors.js";
 import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
+import { scalarArguments } from "../passes/scalar-arguments.js";
 import { projectStringLengths } from "../passes/project-string-length.js";
 import { guessParameters } from "../passes/guess-parameters.js";
 import { localCallbacks } from "../passes/inline-callbacks.js";
@@ -284,7 +285,7 @@ function finishFunctions(
   const { hygiene, cleanedAfter, unrolled, afterInlining, finished } = passes;
   const widened = (fn: IrFunction) => (controls.checkProofs ? fn : hygiene(widenIntegers(fn, ranges, cleanedAfter)));
   replaceEach(functions, (fn) => widened(unrolled(fn)));
-  const reentryOf = readLengthsOnly(functions, pipeline) ? reentryIn(functions) : reentryOfThem;
+  const reentryOf = specializeDirectCalls(functions, pipeline) ? reentryIn(functions) : reentryOfThem;
   replaceEach(functions, (fn) => {
     const leadsBack = reentryOf(fn);
     const single = afterInlining(staticArrays(fn, leadsBack, allocations));
@@ -293,18 +294,20 @@ function finishFunctions(
 }
 
 /**
- * Gives functions whose texts are only asked for their lengths versions that count, and answers whether there are any.
- * The folded kind tests have exposed those reads, and batched appends would hide them.
+ * Folded kind tests expose length-only uses before append batching. Specialize the resulting calls
+ * too, so counting a string need not allocate an arguments vector. Recompute reentry once for both.
  */
-function readLengthsOnly(
+function specializeDirectCalls(
   functions: IrFunction[],
   { derived, allocations, limits, standalone, nativeBoolean }: Pipeline,
 ): boolean {
-  if (!standalone || !nativeBoolean || !limits.lengthVersionValues) return false;
+  if (!standalone || !nativeBoolean || limits.shrinks) return false;
   const projected = projectStringLengths(functions, allocations, limits.lengthVersionValues);
-  if (projected.functions === functions) return false;
-  replaceFunctions(functions, projected.functions);
+  const scalar = scalarArguments(projected.functions, allocations);
+  if (scalar.functions === functions) return false;
+  replaceFunctions(functions, scalar.functions);
   for (const unit of projected.derivedUnits) derived.add(unit);
+  for (const unit of scalar.derivedUnits) derived.add(unit);
   return true;
 }
 

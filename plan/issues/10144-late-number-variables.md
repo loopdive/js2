@@ -45,10 +45,8 @@ Programs with sealed constructors already type such locals (9099), by facts that
   it goes away.
 - **Quality criterion:** no second rule about stores or reads, and no new module.
 
-A test of this found a fault that main has for `var x = 0`, too: `each(function (k) { var x = 0; x = k; … })` did not
-compile ("assignment to "x" (f64) got dynamic"), where `each` is also called with a function that writes its parameter.
-The lowering takes a parameter's type from the recorded form of the function (9173), and the analysis took it from the
-annotations. Both now ask the record.
+A test of this found a fault that main had for `var x = 0`, too: `each(function (k) { var x = 0; x = k; … })` did not
+compile where `each` is also called with a function that writes its parameter. 9987 has fixed it since; the test stays.
 
 ## Result (2026-12-27, Node 25.9, main 49da0005d against the change)
 
