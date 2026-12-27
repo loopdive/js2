@@ -4,7 +4,7 @@ import { closureSignatureEquals, type IrType, type IrValueId } from "../core/nod
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import {
-  occurrenceAt,
+  occurrencesOfKind,
   type NativeStringValueDemands,
   type NativeStringValueOwnerIndex,
   type NativeStringValueView,
@@ -14,6 +14,7 @@ import {
   indexNativeValueDefinitions,
   nativeValueBufferSelected,
   nativeValueOriginal,
+  type NativeValueDefinitions,
   type NativeValueOccurrence,
 } from "./native-value-definitions.js";
 export type ObjectResultDefinition = NativeValueOccurrence;
@@ -25,9 +26,9 @@ export function objectResultDefinitions(
 ) {
   return indexNativeValueDefinitions(demands, index, unitId, view, () => {
     throw new Error("ordinary Get result proof: ambiguous SSA definition");
-  }).definitions;
+  });
 }
-export function objectResultOriginal(value: IrValueId, definitions: ReadonlyMap<IrValueId, ObjectResultDefinition>) {
+export function objectResultOriginal(value: IrValueId, definitions: NativeValueDefinitions) {
   return nativeValueOriginal(value, definitions, () => {
     throw new Error("ordinary Get result proof: cyclic representation alias");
   });
@@ -127,12 +128,10 @@ export function proveObjectGetterReturns(
   for (const view of ["program", "projection"] as const) {
     const fn = view === "program" ? owner.programFunction : owner.projectedFunction;
     const returns = fn.blocks.flatMap((block) => (block.terminator.kind === "return" ? [block.terminator.values] : []));
-    for (const occurrence of index.occurrences.get(unitId)!) {
-      const row = occurrenceAt(source.demands, occurrence)!;
-      const buffer = source.demands.buffers[row.bufferIndex]!;
+    for (const { bufferIndex, instruction } of occurrencesOfKind(source.demands, ["early.return"], unitId)) {
+      const buffer = source.demands.buffers[bufferIndex]!;
       if (buffer.view !== view || !nativeValueBufferSelected(index, buffer)) continue;
-      if (row.instruction.kind === "early.return")
-        returns.push(row.instruction.value === null ? [] : [row.instruction.value]);
+      returns.push(instruction.value === null ? [] : [instruction.value]);
     }
     if (!returns.length) return undefined;
     for (const values of returns) {
