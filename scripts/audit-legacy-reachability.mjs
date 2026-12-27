@@ -139,6 +139,10 @@ function legacySourceFile(file, text) {
 /** @type {Map<string, {sf: import("typescript").SourceFile, fns: Map<string,{start:number,end:number,exported:boolean}>, imports: Map<string,{file:string,name:string}>, nsImports: Map<string,string>, reexports: {from:string,names:Map<string,string>|null}[], moduleRefs: Set<string>}>} */
 const fileInfo = new Map();
 
+/** TypeScript's parser in src/frontend/typescript-syntax (#9863): JavaScript beside a declaration file, as in a package. */
+const isCopiedPackage = (fromFile, spec) =>
+  rel(path.resolve(path.dirname(fromFile), spec)).startsWith("src/frontend/typescript-syntax/");
+
 function resolveModule(fromFile, spec) {
   if (!spec.startsWith(".")) return null; // external package
   let base = path.resolve(path.dirname(fromFile), spec.replace(/\.js$/, ""));
@@ -647,7 +651,8 @@ function movedRuntimeReport() {
         ts.isImportDeclaration(stmt) &&
         !stmt.importClause?.isTypeOnly &&
         ts.isStringLiteral(stmt.moduleSpecifier) &&
-        stmt.moduleSpecifier.text.startsWith(".")
+        stmt.moduleSpecifier.text.startsWith(".") &&
+        !isCopiedPackage(sf.fileName, stmt.moduleSpecifier.text)
       ) {
         const target = resolveModule(sf.fileName, stmt.moduleSpecifier.text);
         if (!target || !productionFiles.includes(target))
@@ -700,10 +705,13 @@ function movedRuntimeReport() {
     const symbol = checker.getSymbolAtLocation(node);
     return symbol && (symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol);
   };
+  // The graph sees only the declaration file of a package or of the copied one.
+  const isOutside = (decl) => {
+    const source = decl.getSourceFile();
+    return source.isDeclarationFile || program.isSourceFileFromExternalLibrary(source);
+  };
   const hasKnownDeclaration = (symbol) =>
-    symbol?.declarations?.some(
-      (decl) => declarationTarget(decl) || program.isSourceFileFromExternalLibrary(decl.getSourceFile()),
-    );
+    symbol?.declarations?.some((decl) => declarationTarget(decl) || isOutside(decl));
   const moduleLoad = (id, node, argument, kind) => {
     const location = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());
     const siteId = `${rel(node.getSourceFile().fileName)}@${node.getStart()}`;
@@ -798,7 +806,7 @@ function movedRuntimeReport() {
       if (target) {
         resolved = true;
         if (target !== id) edge(id, target, node);
-      } else if (program.isSourceFileFromExternalLibrary(decl.getSourceFile())) {
+      } else if (isOutside(decl)) {
         // A resolved external declaration (e.g. ts-api's TypeScript export)
         // is a package boundary, never a source-function root or a fallback
         // for a missing local export. Keep explicit provenance in the report.

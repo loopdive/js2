@@ -31,14 +31,21 @@ function scenario(id: number, of: SeededPick): string {
     const hole = often(of, 1) ? "1, , 2" : undefined;
     return `[${hole ?? elements.join(", ")}]`;
   };
+  const counted = (): string =>
+    `Array.from({ length: ${of(["0", "3", "2.5", "h.n + 1"])} }, function (_, i) { return ${of(["i", "i * 1.5", "h.n", "show(i)"])}; })`;
   const other = of([literal, literal, literal, () => "null", () => "undefined", () => "new Array(3)"]);
   const places = [`h.a`, `h.b`, `v`, `g(h)`, `id${id}(v)`, `rows[0]`, `(h.n ? h.a : v)`];
+  // Under the largest key the array gets too long to visit every element.
+  const short = (place: string): string => `(${place}.length < 99 ? ${place} : [1, 2])`;
   const read = (place: string): string[] => [
     `log.push(tried(function () { return ${place}.length; }));`,
     `for (var i = 0; i < 4; i++) log.push(tried(function () { return show(${place}[i]); }));`,
     `log.push(tried(function () { return show(${place}[${of(KEYS)}]); }));`,
     `log.push(tried(function () { var [p, , q] = ${place}; return show(p) + show(q); }));`,
     `log.push(tried(function () { return parts${id}(${place}); }));`,
+    `tried(function () { var n = 0; for (var each of ${place}) if (n++ < 9) log.push(show(each)); else break; });`,
+    `log.push(tried(function () { return ${short(place)}.map(function (each, i) { return show(each) + i; }).join("+"); }));`,
+    `log.push(tried(function () { var m = ${short(place)}.map(function (each, i) { return i / 2; }); return show(m[1]) + m.length; }));`,
     `log.push(typeof ${place}, !${place}, ${place} === v, ${place} == null, ${place} === h.a);`,
   ];
   const change = (place: string): string[] => [
@@ -47,12 +54,13 @@ function scenario(id: number, of: SeededPick): string {
     `log.push(tried(function () { return show(${place}.pop()); }));`,
     `tried(function () { ${place}.length = ${of(["0", "1", "5"])}; });`,
     `tried(function () { ${place}[0]++; });`,
+    `tried(function () { for (var each of ${place}) if (${place}.length < 6) ${place}.push(each); else break; });`,
   ];
   const isChanged = often(of, 4);
   const steps = Array.from({ length: 7 }, () => {
     const place = of(places);
     const step = isChanged && often(of, 5) ? of(change(place)) : of(read(place));
-    return often(of, 1) ? `h.a = ${often(of, 5) ? "v" : literal()};` : step;
+    return often(of, 1) ? `h.a = ${of([() => "v", literal, counted])()};` : step;
   });
   return `
 function H${id}(n) { this.n = n; this.a = ${literal()}; this.b = ${other()}; }
@@ -60,7 +68,7 @@ function id${id}(x) { return x; }
 function parts${id}([p, q]) { return show(q) + show(p); }
 function run${id}(n) {
   function g(o) { return o.${of(["a", "b"])}; }
-  var log = [], h = new H${id}(n), v = ${of([() => "h.a", literal, other])()}, rows = [${of(["h.a", "v", literal()])}, ${literal()}];
+  var log = [], h = new H${id}(n), v = ${of([() => "h.a", literal, other, counted])()}, rows = [${of(["h.a", "v", literal()])}, ${literal()}];
   ${steps.join("\n  ")}
   log.push(rows.length, tried(function () { return show(rows[1][0]); }));
   return log.join();
