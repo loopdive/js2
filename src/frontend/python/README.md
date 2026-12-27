@@ -61,6 +61,9 @@ generators, list comprehensions, slices (assigned and deleted ones without a ste
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, empty tuples, closures, and everything else.
 
+An `else` after `for` or `while` runs when the loop finishes normally, even
+after zero iterations. A `break` skips that loop's `else`.
+
 Types come from the annotations of parameters and results and from the first
 assignment of a variable or field, and do not change after that. A file that TypeScript imports can
 [leave the annotations out](#an-imported-file-without-annotations).
@@ -393,7 +396,7 @@ functions of Python's library keep one version for each combination of types and
 | `dynamic.ts` | the operations that `any.ts` asks for |
 | `names.ts` | the built-in functions and types |
 | `prelude.ts` | texts and errors on their way across, in Python |
-| `library.ts` | what a program takes from `third_party/cpython/objects.wasm` |
+| `library.ts` | what a program takes from `third_party/cpython/objects.wasm`, or from `integers.wasm` if it has integers and no other objects ([#10166](../../../plan/issues/10166-python-small-integer-library.md)) |
 
 Not supported yet: objects in fields, in generators, in lists with a declared type and as arguments of the library's
 functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
@@ -415,6 +418,7 @@ Where it differs from CPython:
   thousands of digits raise `NotImplementedError`.
 - Endless recursion and lists nested thousands deep end with the engine's own stack error.
 - An index beyond ±(2^53 − 1) raises `IndexError` with the text that CPython has for one beyond 2^63.
+- `print` writes nothing if the text of one of its arguments raises an exception, where CPython has written those before it.
 - Some messages are worded differently, and none ends with "Did you mean".
 - An exception that is caught leaves objects in the memory: those of the statement that it came from, and the variables of
   every function that it ends.

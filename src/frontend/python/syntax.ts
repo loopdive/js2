@@ -258,12 +258,14 @@ export type Statement =
             readonly kind: "while";
             readonly condition: Expression;
             readonly body: readonly Statement[];
+            readonly otherwise: readonly Statement[];
           }
         | {
             readonly kind: "for";
             readonly target: Expression;
             readonly iterable: Expression;
             readonly body: readonly Statement[];
+            readonly otherwise: readonly Statement[];
           }
         | { readonly kind: "return"; readonly value: Expression | undefined }
         | {
