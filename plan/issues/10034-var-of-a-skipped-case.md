@@ -45,4 +45,4 @@ declaration, so the name had no value of its own there and took what the lowerin
 
 ## Result
 
-`tests/issue-10034-var-of-a-skipped-clause.test.ts` compares eleven shapes with node.
+`tests/issue-10034-var-of-a-skipped-clause.test.ts` compares thirteen shapes with node.

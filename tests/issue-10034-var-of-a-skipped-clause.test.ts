@@ -22,6 +22,11 @@ const ROWS: readonly (readonly [string, string])[] = [
     "L: switch (x) { case 1: if (x) break L; var w = 1; case 2: put(w); default: put(w); } return w;",
   ],
   ["a closure", "switch (x) { case 1: var v = x; case 2: return (function () { return v; })(); }"],
+  ["an update in a later clause", "switch (x) { case 1: var n = 1; case 2: n++; case 3: n += 1; } return n;"],
+  [
+    "`try` and `finally`",
+    "try { switch (x) { case 1: var v = x; case 2: return v; } } finally { put(typeof v); } return 7;",
+  ],
   ["a call of the function itself", "switch (x) { case 1: var v = f(2); case 2: return [v, x]; case 3: return f(1); }"],
   [
     "a `let`, which a later clause cannot read",
