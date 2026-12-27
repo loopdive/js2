@@ -31,6 +31,7 @@ Acceptance: the app trains on the graphics processor of a Mac, draws while it do
 
 - On a Mac with macOS 27.3 (arm64), Swift 6.4.4 and Safari 27.3: `main.swift` compiles as it is, the app has 1.4 MB,
   60 kB of them the program, and trains the 1,251 parameters on WebGPU. Up to step 500 it prints the losses of PyTorch.
-- Open: that run printed nothing after step 500. The screen was locked, and WebKit probably pauses the page of a window
-  that nobody sees; this is not proven. So there is no time for a whole training on a real graphics processor yet.
+- That run finished with a loss of 0.0013 and 100 % of the points right. It stood still for most of an hour after step
+  500 while the screen was locked; WebKit probably pauses the page of a window that nobody sees, which is not proven.
+- Open: the time of a training in a visible window. The 3,314.7 s of that run include the pause.
 - The app's page in Chromium trains to the end: 27.4 s on a software driver of WebGPU, 8.3 to 9.4 s on the processor.
