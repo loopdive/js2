@@ -41,6 +41,7 @@ export const EXAMPLE_GROUPS: readonly ExampleGroup[] = [
         files: ["programs/python/torch-webgpu/model.py"],
       },
       { entry: "programs/python/queue.py" },
+      { entry: "programs/python/dice.py" },
       { entry: "programs/python/readings/main.ts", files: ["programs/python/readings/readings.py"] },
     ],
   },
