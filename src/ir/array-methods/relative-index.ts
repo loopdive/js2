@@ -36,3 +36,17 @@ export function emitRelativeIndex(
   }
   return b.emitUnary("i32.trunc_sat_f64_s", start, I32);
 }
+
+/** The places from the f64 `start` to `end` of an array of the i32 `length`: all, where neither is given. */
+export function emitRelativeRange(
+  b: IrFunctionBuilder,
+  { start, end }: { readonly start: IrValueId | undefined; readonly end: IrValueId | undefined },
+  length: IrValueId,
+): readonly [start: IrValueId, end: IrValueId] {
+  const placeOf = (index: IrValueId): IrValueId => {
+    const place = emitRelativeIndex(b, index, length);
+    return b.emitSelect(b.emitBinary("i32.lt_s", place, length, I32), place, length, I32);
+  };
+  const first = start === undefined ? b.emitConst({ kind: "i32", value: 0 }, I32) : placeOf(start);
+  return [first, end === undefined ? length : placeOf(end)];
+}

@@ -2,13 +2,14 @@
 //
 // (#9558) A Number that is a small integer stays one: positions and code units are moved by a constant, read from a text
 // and used as an index without becoming an f64 in between. Every other value takes the code that was there before.
-import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { projectionRewriter } from "./closed-projection.js";
 import { numericProjection, type NumericProjection } from "./number-projection.js";
+import { seek, type Sought } from "../../../wasm/physical/code-columns.js";
 
 const sameLocal = (a: NeutralInstr, b: NeutralInstr | undefined): boolean =>
   a.op === "local.get" && b?.op === "local.get" && a.index === b.index;
@@ -61,8 +62,12 @@ function useOfLocal(ops: readonly NeutralInstr[], start: number, native: Numeric
 }
 
 /** A shorter way for small integers wherever {@link useOf} or a code unit allows it. */
-function keepsSmallIntegers(fn: WasmFunction<NeutralInstr>, native: NumericProjection): WasmFunction<NeutralInstr> {
-  const rewrite = projectionRewriter((ops, child) => {
+function keepsSmallIntegers(
+  fn: WasmFunction<NeutralInstr>,
+  native: NumericProjection,
+  sought: Sought,
+): WasmFunction<NeutralInstr> {
+  const rewrite = projectionRewriter(sought, (ops, child) => {
     const out: NeutralInstr[] = [];
     for (let i = 0; i < ops.length; i++) {
       const [op, next] = [ops[i]!, ops[i + 1]];
@@ -102,7 +107,9 @@ function keepsSmallIntegers(fn: WasmFunction<NeutralInstr>, native: NumericProje
 export function keepSmallIntegers<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, closed: M): M {
   const native = numericProjection(original, closed);
   if (!native?.canBox) return closed;
+  // An f64 becomes an index, meets a constant, or comes from a code unit.
+  const sought = seek(["i32.trunc_sat_f64_s", "f64.const"], closed, { calls: [native.codeUnitAt] });
   return native.finish(
-    closed.functions.map((fn) => (native.readsNumbers(fn.body) ? keepsSmallIntegers(fn, native) : fn)),
+    closed.functions.map((fn) => (native.readsNumbers(fn.body) ? keepsSmallIntegers(fn, native, sought) : fn)),
   );
 }

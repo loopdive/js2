@@ -1,9 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { containsAny } from "../../../wasm/physical/body-contents.js";
+import { holding, mayContain, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+
+const BLOCKS = seek(["block"]);
+
+const testsReferences = holding("br_on_non_null");
 
 type Block = Extract<NeutralInstr, { op: "block" }>;
 
@@ -103,6 +107,7 @@ function forward(ops: NeutralInstr[], at: number, fallback: NeutralInstr[]) {
 export function fuseBoundTypeTests<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M): M {
   const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
+    if (!mayContain(ops, BLOCKS)) return ops;
     const known = memo.get(ops);
     if (known) return known;
     const out = ops.map((op) => rewriteChildren(op, rewrite));
@@ -117,8 +122,6 @@ export function fuseBoundTypeTests<M extends PhysicalModuleStorage<NeutralInstr>
     }
     return out;
   }
-  const functions = mod.functions.map((fn) =>
-    containsAny(fn.body, "br_on_non_null") ? withBody(fn, rewrite(fn.body)) : fn,
-  );
+  const functions = mod.functions.map((fn) => (testsReferences(fn.body) ? withBody(fn, rewrite(fn.body)) : fn));
   return { ...mod, functions };
 }

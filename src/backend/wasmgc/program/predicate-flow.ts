@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { replaceChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { replaceChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+const CALLS = seek(["call"]);
 
 type Helpers = NonNullable<InvocationContextSlots["booleanDemand"]>;
 const bit = { kind: "i32" } as const;
@@ -21,11 +24,7 @@ export function predicateFlow(
   const box = physicalFunctionIndex(mod, helpers.box);
 
   return (fn: WasmFunction<NeutralInstr>, arity: number): WasmFunction<NeutralInstr> => {
-    let candidate = false;
-    walkInstructionDag(fn.body, (op) => {
-      candidate ||= predicate(op);
-    });
-    if (!candidate) return fn;
+    if (!rowsOf(fn.body, CALLS).some((row) => predicate(siteAt(row).op))) return fn;
 
     // Local storage is private. A set/get is disposable only if *every*
     // read has its own adjacent write, including loop and exceptional exits.

@@ -51,7 +51,7 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
-import { getMethod } from "./dynamic-symbol.js";
+import { getMethod, mayDefineUnder } from "./dynamic-symbol.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { linkedObject, linksByProxy } from "./prototype-chain-links.js";
 import { inheritsFrom } from "./prototype-chain.js";
@@ -580,32 +580,30 @@ function byHasInstance(
  * InstanceofOperator(`value`, `target`) of a `target` that OrdinaryHasInstance does not unwrap. Where the realm holds
  * `Symbol`, a non-object `target` is a TypeError and (#8589) GetMethod(`target`, @@hasInstance) decides: a method other
  * than the realm's own is called, its answer converted by ToBoolean; else OrdinaryHasInstance, whose non-callable
- * `target` is a TypeError only where there is no method (the realm's own, §20.2.3.6, answers false).
+ * `target` is a TypeError only where there is no method (the realm's own, §20.2.3.6, answers false). (#9842) Where the
+ * program cannot reach that symbol there is no other method, so only a non-callable `target` is asked for it.
  */
 function unboundInstanceof(b: Builders, instr: IrInstr, value: IrValueId, target: IrValueId): Arm {
   const notCallable = throwing(b, "Right-hand side of 'instanceof' is not callable", unread);
   if (!b.admitted.includes("symbol")) return hasInstanceSteps(b, instr, value, target, notCallable);
-  const byMethod = byHasInstance(
-    b,
-    instr,
-    target,
-    (absent) =>
-      hasInstanceSteps(b, instr, value, target, (r) => [b.branch(absent, notCallable, notInstance, r, BOOLEAN)]),
-    (method) => askHasInstance(b, instr, value, target, method),
-  );
-  return (r) => {
-    const object = b.holds(instr, target, b.objects);
-    return [
-      ...object.instrs,
-      b.branch(
-        object.cond,
-        byMethod,
-        throwing(b, "Right-hand side of 'instanceof' is not an object", unread),
-        r,
-        BOOLEAN,
-      ),
-    ];
-  };
+  /** By the method of an object `target`; without another than the realm's, `steps` of what refuses a non-callable. */
+  const byMethod =
+    (steps: (refusal: Arm) => Arm): Arm =>
+    (r) => {
+      const object = b.holds(instr, target, b.objects);
+      const answer = byHasInstance(
+        b,
+        instr,
+        target,
+        (absent) => steps((s) => [b.branch(absent, notCallable, notInstance, s, BOOLEAN)]),
+        (method) => askHasInstance(b, instr, value, target, method),
+      );
+      const notObject = throwing(b, "Right-hand side of 'instanceof' is not an object", unread);
+      return [...object.instrs, b.branch(object.cond, answer, notObject, r, BOOLEAN)];
+    };
+  const ordinary = (refusal: Arm): Arm => hasInstanceSteps(b, instr, value, target, refusal);
+  if (mayDefineUnder(b, "hasInstance")) return byMethod(ordinary);
+  return ordinary(byMethod((refusal) => refusal));
 }
 
 /**
