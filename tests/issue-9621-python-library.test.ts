@@ -85,8 +85,6 @@ it("refuses a call at its own place", () => {
     "def f(**k, a) -> None:\n    pass": /arguments cannot follow var-keyword argument/,
     "def f(**k, /) -> None:\n    pass": /arguments cannot follow var-keyword argument/,
     "def f(*a, *b) -> None:\n    pass": /\* argument may appear only once/,
-    "print(3 & 1)": /'&' of numbers is not supported/,
-    "n = 2\nprint(1 << n)": /has to be a constant from 0 to 64/,
   };
   for (const [source, reason] of Object.entries(refused)) expect(() => pythonProgram(source, "m.py")).toThrow(reason);
 });

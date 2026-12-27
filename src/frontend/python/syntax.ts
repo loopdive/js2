@@ -10,6 +10,9 @@ export type BitOperator = "|" | "^" | "&" | "<<" | ">>";
 export type ArithmeticOperator = NumberOperator | BitOperator;
 export type OrderComparison = "<" | "<=" | ">" | ">=";
 export type NumberComparison = OrderComparison | "==" | "!=";
+export const isShift = (op: ArithmeticOperator): op is "<<" | ">>" => op === "<<" || op === ">>";
+export const isBitOperator = (op: ArithmeticOperator): op is BitOperator =>
+  op === "|" || op === "^" || op === "&" || isShift(op);
 export type ComparisonOperator = NumberComparison | "is" | "is not" | "in" | "not in";
 
 export interface Node {

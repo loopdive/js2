@@ -103,7 +103,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     ),
   invert: (run, scope, at) =>
     signed(run, evaluate(run, scope, at.operand), "~", "__invert__", at, (value) =>
-      typeName(value) === "int" ? calculated(run.residual, "-", int(-1), value, at) : undefined,
+      typeName(value) === "float" ? undefined : calculated(run.residual, "-", int(-1), value, at),
     ),
   not: (run, scope, { operand }) => negation(run, truthOf(run, scope, operand)),
   arithmetic: (run, scope, at) =>

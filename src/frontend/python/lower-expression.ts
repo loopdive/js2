@@ -5,6 +5,7 @@ import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { askAny, hasAny, withMethod } from "./any.js";
 import { SUMS } from "./any-code.js";
 import { boundArguments, refuseKeywords } from "./arguments.js";
+import { combined } from "./bits.js";
 import type { Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, type LibraryModule, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
@@ -43,7 +44,14 @@ import { isOwnCode } from "./library.js";
 import { runtimeCall } from "./runtime-calls.js";
 import { callSetMethod, lowerSet, setCall } from "./set-methods.js";
 import { internalSetCall, isSetValue, ofSets } from "./sets.js";
-import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
+import {
+  isBitOperator,
+  type ArithmeticOperator,
+  type ComparisonOperator,
+  type Expression,
+  type ExpressionOf,
+  type Node,
+} from "./syntax.js";
 import { textOf } from "./texts.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
@@ -104,7 +112,11 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   list: lowerList,
   format: (body, { parts }) => formattedText(body, parts, (value) => lowerExpression(body, value)),
   plus: unsupported("'+' in front of a value is"),
-  invert: unsupported("'~' is"),
+  invert: (body, at) => {
+    const value = lowerExpression(body, at.operand);
+    if (value.type !== "int" && value.type !== "bool") refuse(`'~' of a ${value.type} is not supported`, at);
+    return calculated(body, "-", [intConstant(body, -1), value], at);
+  },
   negate: (body, { operand }) => {
     const value = lowerExpression(body, operand);
     if (hasAny(value)) return askAny(body, "_negative", [value], operand);
@@ -260,7 +272,10 @@ export function operated(
 ): PythonValue {
   const ofAny = hasAny(left, right) ? SUMS[operator] : undefined;
   if (ofAny) return askAny(body, ofAny, [left, right], at);
-  if (isNumeric(left.type) && isNumeric(right.type)) return calculated(body, operator, [left, right], at);
+  if (isNumeric(left.type) && isNumeric(right.type)) {
+    if (!isBitOperator(operator)) return calculated(body, operator, [left, right], at);
+    if (left.type !== "float" && right.type !== "float") return combined(body, operator, left, right);
+  }
   if (operator === "+" && left.type === "str" && right.type === "str") return joined(body, [left.id, right.id]);
   if (operator === "+" && isListValue(left) && left.type === right.type)
     return body.callListPrelude("_joined", left, right);

@@ -11,8 +11,8 @@ import type { SetType } from "./sets.js";
 import type { TupleType } from "./tuples.js";
 
 export const F64 = irVal({ kind: "f64" });
-export const I32 = irVal({ kind: "i32" });
 export const I64 = irVal({ kind: "i64" });
+export const I32 = irVal({ kind: "i32" });
 export const EXTERNREF = irVal({ kind: "externref" });
 export const STRING: IrType = { kind: "string" };
 

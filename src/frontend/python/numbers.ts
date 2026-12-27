@@ -10,12 +10,12 @@ import { emitNumberRemainder } from "../../ir/numeric/remainder-fast-path.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { IntRange, PythonBody, PythonValue } from "./body.js";
 import { refuse } from "./diagnostics.js";
-import type { ArithmeticOperator, Expression, NumberComparison } from "./syntax.js";
-import { F64, isNumeric } from "./types.js";
+import type { Expression, NumberComparison, NumberOperator } from "./syntax.js";
+import { F64 } from "./types.js";
 
 export const MAX_INT = Number.MAX_SAFE_INTEGER;
 const ANY_INT: IntRange = { min: -MAX_INT, max: MAX_INT };
-/** The highest exponent of `**`, which is translated into products, and of the powers that `<<` and `>>` stand for. */
+/** The highest exponent of `**`, which is translated into products. */
 const MAX_EXPONENT = 64;
 
 export const rangeOf = (value: PythonValue): IntRange => value.range ?? ANY_INT;
@@ -80,13 +80,18 @@ export function negated(body: PythonBody, operand: PythonValue): PythonValue {
 /** `left operator right` for two numbers. */
 export function calculated(
   body: PythonBody,
-  operator: ArithmeticOperator,
+  operator: NumberOperator,
   given: readonly [PythonValue, PythonValue],
   at: Expression,
 ): PythonValue {
   const left = numberOf(body, given[0]);
   const right = numberOf(body, given[1]);
-  if (left.type === "int" && right.type === "int") return ofInts(body, operator, left, right, at);
+  if (left.type === "int" && right.type === "int")
+    return operator === "**" || operator === "@"
+      ? operator === "@"
+        ? refuse("'@' of numbers is not supported", at)
+        : power(body, left, right, at)
+      : INT_OPERATIONS[operator](body, left, right);
   const float = (id: IrValueId): PythonValue => ({ type: "float", id });
   switch (operator) {
     case "+":
@@ -99,50 +104,18 @@ export function calculated(
       return body.callPrelude("_float_floor_division", float(left.id), float(right.id));
     case "%":
       return body.callPrelude("_float_modulo", float(left.id), float(right.id));
+    case "@":
+      return refuse("'@' of numbers is not supported", at);
     case "**":
       return refuse("'**' is only supported for integers: write a product or math.sqrt", at);
-    default:
-      return refuse(`'${operator}' of numbers is not supported`, at);
   }
-}
-
-function ofInts(
-  body: PythonBody,
-  operator: ArithmeticOperator,
-  left: PythonValue,
-  right: PythonValue,
-  at: Expression,
-): PythonValue {
-  switch (operator) {
-    case "**":
-      return power(body, left, constantOf(right, "the exponent of '**'", at));
-    case "<<":
-      return INT_OPERATIONS["*"](body, left, intConstant(body, 2 ** constantOf(right, "what stands behind '<<'", at)));
-    case ">>":
-      return INT_OPERATIONS["//"](body, left, intConstant(body, 2 ** constantOf(right, "what stands behind '>>'", at)));
-    case "@":
-    case "&":
-    case "^":
-    case "|":
-      return refuse(`'${operator}' of numbers is not supported`, at);
-    default:
-      return INT_OPERATIONS[operator](body, left, right);
-  }
-}
-
-/** The number that `value` always is. */
-function constantOf(value: PythonValue, what: string, at: Expression): number {
-  const { min, max } = rangeOf(value);
-  return min === max && min >= 0 && min <= MAX_EXPONENT
-    ? min
-    : refuse(`${what} has to be a constant from 0 to ${MAX_EXPONENT}`, at);
 }
 
 const BINARY = { "+": "f64.add", "-": "f64.sub", "*": "f64.mul" } as const;
 
 type IntOperation = (body: PythonBody, left: PythonValue, right: PythonValue) => PythonValue;
 
-const INT_OPERATIONS: Readonly<Record<"+" | "-" | "*" | "/" | "//" | "%", IntOperation>> = {
+const INT_OPERATIONS: Readonly<Record<Exclude<NumberOperator, "**" | "@">, IntOperation>> = {
   "+": (body, left, right) => {
     const [a, b] = [rangeOf(left), rangeOf(right)];
     const id = body.builder.emitBinary("f64.add", left.id, right.id, F64);
@@ -222,9 +195,12 @@ function quotient(body: PythonBody, left: PythonValue, right: PythonValue, failu
   };
 }
 
-function power(body: PythonBody, base: PythonValue, exponent: number): PythonValue {
+function power(body: PythonBody, base: PythonValue, exponent: PythonValue, at: Expression): PythonValue {
+  const { min, max } = rangeOf(exponent);
+  if (min !== max || min < 0 || min > MAX_EXPONENT)
+    refuse(`the exponent of '**' has to be a constant from 0 to ${MAX_EXPONENT}`, at);
   let result = intConstant(body, 1);
-  for (let factor = 0; factor < exponent; factor++) result = factor === 0 ? base : product(body, result, base);
+  for (let factor = 0; factor < min; factor++) result = factor === 0 ? base : product(body, result, base);
   return result;
 }
 
