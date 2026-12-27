@@ -5,54 +5,79 @@
  * function's code, so it needs no dispatcher. The syntax of the binding is the whole proof, so the function may be used
  * as a value elsewhere, and it keeps the all-dynamic contract every other caller expects.
  */
-import { hasDynamicScope, identifierValueSymbol } from "../../shared/binding-writes.js";
+import { identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { readsOwnCall } from "../../shared/body-references-own-this.js";
 import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
-import { declaresVarNamed } from "../analysis/ast-scope.js";
-import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
+import { isUnwrittenFunction, unwrittenBindingOf } from "../analysis/ast-scope.js";
+import type { IrFromAstResolver } from "../ast-lowering-plans.js";
+import { irUnitFuncRef } from "../core/callable-bindings.js";
+import type { IrClosureSignature } from "../core/types.js";
+import type { IrFuncRef } from "../core/value-references.js";
+import type { IrUnitId } from "../identity.js";
 import { hasSpreadArgument } from "./counted-arguments.js";
-import { enclosingFunction, enclosingFunctionBody } from "./function-declaration-values.js";
+import { enclosingFunctionBody } from "./function-declaration-values.js";
 
-export type ConstantFunction = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction;
+type ConstantFunction = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction;
 
+interface ConstantTarget {
+  readonly target: IrFuncRef;
+  readonly signature: IrClosureSignature;
+}
+
+/** What {@link constantFunction} answers for a declaration. */
 const functions = new WeakMap<ts.Declaration, ConstantFunction | null>();
 
-/** The function `call` calls, if its callee is constant and the function does not look at how it was called. */
-export function constantCallee(call: ts.CallExpression, checker: ts.TypeChecker): ConstantFunction | undefined {
+/** The code that `call` runs whatever the program does, if the function does not look at how it was called. */
+export function constantTarget(
+  call: ts.CallExpression,
+  {
+    checker,
+    resolver,
+    identityContext,
+  }: {
+    readonly checker?: ts.TypeChecker;
+    readonly resolver?: Pick<IrFromAstResolver, "dynamicClosureSignature">;
+    readonly identityContext?: { readonly unitIdByDeclaration: ReadonlyMap<ts.Node, IrUnitId> };
+  },
+): ConstantTarget | undefined {
   const { expression } = call;
-  if (!ts.isIdentifier(expression) || ts.isOptionalChain(call) || hasSpreadArgument(call)) return undefined;
-  const binding = identifierValueSymbol(checker, expression);
-  if (binding?.declarations?.length !== 1) return undefined;
-  const [declaration] = binding.declarations;
-  let held = functions.get(declaration!);
-  if (held === undefined) functions.set(declaration!, (held = heldFunction(declaration!, checker) ?? null));
+  if (!checker || !ts.isIdentifier(expression) || ts.isOptionalChain(call) || hasSpreadArgument(call)) return undefined;
+  const fn = constantFunction(expression, checker);
+  const signature = fn && resolver?.dynamicClosureSignature?.(fn);
+  const unitId = fn && identityContext?.unitIdByDeclaration.get(fn);
+  return signature && unitId ? { signature, target: irUnitFuncRef({ unitId, name: expression.text }) } : undefined;
+}
+
+/** The function that the binding `name` names holds for as long as it can be read. */
+function constantFunction(name: ts.Identifier, checker: ts.TypeChecker): ConstantFunction | undefined {
+  const declarations = identifierValueSymbol(checker, name)?.declarations;
+  if (declarations?.length !== 1) return undefined;
+  const [declaration] = declarations as [ts.Declaration];
+  // In a parameter's default the checker finds the names of the body, which are not in scope there (§10.2.11).
+  const body = enclosingFunctionBody(declaration);
+  if (!body || name.pos < body.pos) return undefined;
+  let held = functions.get(declaration);
+  if (held === undefined) {
+    const fn = heldFunction(declaration);
+    functions.set(declaration, (held = fn && ignoresItsCall(fn) ? fn : null));
+  }
   return held ?? undefined;
 }
 
-/** The function the binding of `declaration` holds for as long as it can be read. */
-function heldFunction(declaration: ts.Declaration, checker: ts.TypeChecker): ConstantFunction | undefined {
-  const fn = declaredFunction(declaration);
-  if (!fn || hasDynamicScope(declaration.getSourceFile()) || !ignoresItsCall(fn)) return undefined;
-  const name = (declaration as ts.FunctionDeclaration | ts.VariableDeclaration).name as ts.Identifier;
-  const isStoredInto =
-    preparedBindingRewritten(checker, name) || declaresVarNamed(enclosingFunction(declaration)!, name.text);
-  return isStoredInto ? undefined : fn;
-}
-
-function declaredFunction(declaration: ts.Declaration): ConstantFunction | undefined {
-  // The function of a block is a variable of its function as well, which holds nothing before the block runs.
-  if (ts.isFunctionDeclaration(declaration))
-    return declaration.name && declaration.body && declaration.parent === enclosingFunctionBody(declaration)
-      ? declaration
-      : undefined;
+function heldFunction(declaration: ts.Declaration): ConstantFunction | undefined {
+  const body = enclosingFunctionBody(declaration)!;
+  if (ts.isFunctionDeclaration(declaration)) {
+    const { name, parent } = declaration;
+    // The function of a block is a variable of its function as well, which holds nothing before the block runs.
+    return name && declaration.body && parent === body && isUnwrittenFunction(name, body) ? declaration : undefined;
+  }
   if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return undefined;
-  const { initializer, parent } = declaration;
-  const holds = initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer));
-  const isLocal = enclosingFunction(declaration) !== undefined;
-  return holds && isLocal && ts.isVariableDeclarationList(parent) && isConstantDeclarationList(parent)
-    ? initializer
-    : undefined;
+  const { initializer, name, parent } = declaration;
+  const value = initializer && skipOuterExpressions(initializer);
+  const isFunction = value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value));
+  const isConstant = ts.isVariableDeclarationList(parent) && isConstantDeclarationList(parent);
+  return isFunction && isConstant && unwrittenBindingOf(name) === declaration ? value : undefined;
 }
 
 /** It runs to its end in the call, and reads neither its receiver nor how many arguments it got. */

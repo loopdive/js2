@@ -13,9 +13,9 @@ language_feature: functions
 goal: performance
 related: [9173, 9296]
 loc-budget-allow:
-  # 2026-12-27: +19, one more form of call beside the others of `lowerCall`; the proof is in its own module.
+  # 2026-12-27: +13, one more form of call beside the others of `lowerCall`; the proof is in its own module.
   - src/ir/from-ast.ts
-  # 2026-12-27: +22, the names a function's `var`s and block functions store into.
+  # 2026-12-27: +12, the question about a function declaration beside the one about variables.
   - src/ir/analysis/ast-scope.ts
 ---
 # #9360 — Calls of inner functions go through the dispatcher
@@ -63,4 +63,13 @@ A first version (2026-12-25) gave `closure.call` an optional `target`. It never 
 such a call.
 
 Found by the tests: a `var` of a function's name has its own symbol in the checker although it writes the same binding,
-so `var f = …; function f() {}` needs a check of its own (`declaresVarNamed`).
+so `var f = …; function f() {}` is asked of the stores that `ast-scope.ts` records by name, not of the checker.
+
+A call in a parameter's default is left to the dispatcher: the checker finds the names of the body there, which are not
+in scope.
+
+## Review
+
+A reviewer with fresh context compared 151 programs with Node (143 on both backends) and found no answer that this
+change makes wrong. Fixed from the notes: a second walk over the stores of a function, the missing guard for a
+parameter's default, literals in parentheses, and the lookup that stood in `from-ast.ts`.

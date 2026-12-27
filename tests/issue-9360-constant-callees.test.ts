@@ -62,6 +62,18 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
     `function make(f) { const a = f(1); function f(x) { return x + 1; } return a; }`,
     `return make(5);`,
   ],
+  "a constant in parentheses, and a var of its name outside its block": [
+    `function make() { let r; { const f = ((x) => x + 1); r = f(1); } var f = 7; return r * 10 + f; }`,
+    `return make();`,
+  ],
+  "a namesake below another function": [
+    `function make() { function f(x) { return x + 1; } function g() { function f(x) { return x * 5; } return f(3); } return f(1) * 100 + g(); }`,
+    `return make();`,
+  ],
+  "a write in another function": [
+    `function make() { function f(x) { return x + 1; } const set = () => { f = (x) => x * 9; }; const a = f(1); set(); return a * 100 + f(2); }`,
+    `return make();`,
+  ],
   "two functions of one name": [
     `function make() { const a = f(1); function f(x) { return x + 1; } function f(x) { return x * 7; } return a * 10 + f(2); }`,
     `return make();`,

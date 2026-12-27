@@ -679,7 +679,7 @@ import {
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
-import { constantCallee } from "./functions/constant-callees.js";
+import { constantTarget } from "./functions/constant-callees.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
 import {
@@ -6459,7 +6459,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (expr.questionDotToken)
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`);
   const known = cx.resolver?.knownCallSignature?.(expr);
-  const constant = constantTarget(expr, cx);
+  const constant = functionObjects.onPreparedDynamicLane(cx.resolver) ? constantTarget(expr, cx) : undefined;
   const signature = known ?? constant?.signature;
   if (signature) {
     const callee = lowerExpr(expr.expression, cx, irDynamic());
@@ -6748,7 +6748,7 @@ function lowerClosureCall(
   argExprs: readonly ts.Expression[],
   cx: LowerCtx,
   statementPosition = false,
-  /** (#9173, #9360) No function that the call reaches reads how it was called. `target` is the only one, if known. */
+  /** For a call that reaches only functions which do not read how they are called: the code, if it is always the same. */
   known?: { readonly target: IrFuncRef | undefined },
 ): IrValueId | null {
   if (signature.returnType === null && !statementPosition) {
@@ -6798,16 +6798,6 @@ function lowerClosureCall(
     args,
     signature.returnType,
   );
-}
-
-/** (#9360) The code that `expr` runs whatever the program does ({@link constantCallee}), and its signature. */
-function constantTarget(expr: ts.CallExpression, cx: LowerCtx) {
-  const fn =
-    cx.checker && functionObjects.onPreparedDynamicLane(cx.resolver) ? constantCallee(expr, cx.checker) : undefined;
-  const signature = fn && cx.resolver?.dynamicClosureSignature?.(fn);
-  const unitId = fn && cx.identityContext?.unitIdByDeclaration.get(fn);
-  if (!signature || !unitId) return undefined;
-  return { signature, target: irUnitFuncRef({ unitId, name: (expr.expression as ts.Identifier).text }) };
 }
 
 function lowerDroppedDelete(expression: ts.Expression, cx: LowerCtx): boolean {

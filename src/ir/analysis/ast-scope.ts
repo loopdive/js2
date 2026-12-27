@@ -340,7 +340,18 @@ export function unwrittenBindingOf(identifier: ts.Identifier): ts.Node | undefin
 }
 
 /**
- * The same, when nothing stores into it while `region` runs. `region` does not suspend. A store before or after it counts
+ * (#9360) Whether nothing stores into the function that a declaration at the top of the function body `body` binds to
+ * `name`: no write, no `var` and no other function declaration of the name. One below another function has a binding of
+ * its own.
+ */
+export function isUnwrittenFunction(name: ts.Identifier, body: ts.Node): boolean {
+  const isOther = (node: ts.Node): boolean =>
+    ts.isFunctionDeclaration(node) && ts.findAncestor(node.parent, opensVarScope) !== body.parent;
+  return storesInto(body, name.text, name.parent)?.every((node) => node === name.parent || isOther(node)) === true;
+}
+
+/**
+ * The same as {@link unwrittenBindingOf}, when nothing stores into it while `region` runs. `region` does not suspend. A store before or after it counts
  * only in the function that has both the binding and `region`: another function, or a call of the same one that shares
  * the binding, could run in between.
  */
@@ -564,28 +575,6 @@ function moduleEnvironment(module: ts.SourceFile): ReadonlySet<string> {
 export const namesBoundInBody = (scope: VarScope): readonly string[] =>
   scope.body ? [...functionVarEnvironment(scope), ...scopeNames(scope.body)] : [];
 
-const sharedVarNames = new WeakMap<VarScope, ReadonlySet<string>>();
-
-/**
- * (#9360) Whether a `var`, or a block's function (Annex B), of `fn` is the variable `name`. It stores into the binding a
- * parameter or a function declaration of that name has, though the checker gives it a symbol of its own.
- */
-export function declaresVarNamed(fn: VarScope, name: string): boolean {
-  let names = sharedVarNames.get(fn);
-  if (!names) {
-    const own = new Set<string>();
-    if (fn.body) collectVarAndTopLevelDecls(fn.body, own, false, opensVarScope);
-    addBlockFunctionNames(fn, own);
-    sharedVarNames.set(fn, (names = own));
-  }
-  return names.has(name);
-}
-
-/** The names of the block functions of `fn` that write a variable of it when they are evaluated. */
-function addBlockFunctionNames(fn: VarScope, out: Set<string>): void {
-  for (const row of annexBBlockFunctions(fn)) if (row.writesVar) out.add(row.declaration.name.text);
-}
-
 const functionVarEnvironments = new WeakMap<VarScope, ReadonlySet<string>>();
 
 function functionVarEnvironment(fn: VarScope): ReadonlySet<string> {
@@ -593,7 +582,7 @@ function functionVarEnvironment(fn: VarScope): ReadonlySet<string> {
   if (!names) {
     const own = new Set<string>();
     collectFunctionOwnLocals(fn, own, opensVarScope);
-    addBlockFunctionNames(fn, own);
+    for (const row of annexBBlockFunctions(fn)) if (row.writesVar) own.add(row.declaration.name.text);
     functionVarEnvironments.set(fn, (names = own));
   }
   return names;
