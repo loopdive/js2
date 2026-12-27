@@ -146,7 +146,6 @@
       "status": "active",
       "roots": [
         "src/ir/analysis/contracts",
-        "src/ir/analysis/allocation-evidence",
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/memory-kinds.ts",
@@ -276,7 +275,6 @@
         "src/ir/analysis/nested-stackification.ts",
         "src/ir/analysis/contracts/linear-memory-layout.ts",
         "src/ir/analysis/backend-legality.ts",
-        "src/ir/analysis/allocation-evidence/effect-rules.ts",
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/number-homes.ts"
       ],
@@ -2228,6 +2226,10 @@
       "issue": 8896
     },
     {
+      "path": "src/ir/analysis/allocation-evidence/effect-rules.ts",
+      "issue": 10053
+    },
+    {
       "path": "src/ir/analysis/allocation-evidence/metadata.ts",
       "issue": 8896
     },
@@ -3755,6 +3757,26 @@
     },
     {
       "path": "src/ir/core/instruction-fields.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/operation.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/strings.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/arrays.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/sequence-loops.ts",
       "state": "clean",
       "layer": "ir-core"
     },

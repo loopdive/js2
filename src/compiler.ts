@@ -21,6 +21,7 @@ import {
   type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
+import type { LinearOnlyStep } from "./ir/prepared-program/linear-only-steps.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
 import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
@@ -728,7 +729,11 @@ export function runPreparedIrPipelinePresentation(
       markReplacedGlobals(source, library.part.replacedGlobals);
       if (!library.part.isLast) markStartupGoesOn(source);
     }
-  const requested = preparedPipelineRequest(input, unlowerableBodies);
+  const linearLacks = new Set<LinearOnlyStep>();
+  const requested = preparedPipelineRequest(
+    input.besideLinear ? { ...input, tellLinearOnlyStep: (step) => void linearLacks.add(step) } : input,
+    unlowerableBodies,
+  );
   if (requested.kind !== "request") return requested;
   const { request, targetProfile } = requested;
   const { options } = request.output;
@@ -765,6 +770,7 @@ export function runPreparedIrPipelinePresentation(
     startup: prepared.startup,
     artifacts,
     linearArtifacts: linear && preparedPipelineArtifacts(finalizePipelineModule(linear.output, emitted, linear.form)),
+    linearLacks,
     ...(finalization ? { finalization: finalization.receipt! } : {}),
   };
 }

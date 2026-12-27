@@ -206,9 +206,3 @@ export const iterator = (body: PythonBody, iterable: PythonValue): PythonValue =
 /** The next value with a reference, or null at the end and after an exception. */
 export const next = (body: PythonBody, iterator: IrValueId): IrValueId =>
   body.objects!.call(body, "js2_next", iterator);
-
-/** Raise the exception that ended an iteration. */
-export function requireNoException(body: PythonBody): void {
-  const failed = body.objects!.call(body, "js2_has_failed");
-  body.failIf(body.builder.emitBinary("i32.ne", failed, i32(body, 0), irBool()), "_object_error");
-}

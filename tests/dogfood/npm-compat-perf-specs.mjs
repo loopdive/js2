@@ -80,14 +80,15 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
   }),
   eslint: SPEC({
     sampleOp: "Linter.verify(source).length",
-    importPath: "package/lib/api.js",
+    importPath: "eslint/universal",
+    observeFunctions: true,
     staticInput: "var answer = 42",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ Linter }",
-    operation: 'Linter ? new Linter().verify(input, { rules: { semi: ["error", "always"] } }).length : 0',
+    operation: 'new Linter().verify(input, { rules: { semi: ["error", "always"] } }).length',
     nativeOperation: (namespace, input) =>
-      namespace.Linter ? new namespace.Linter().verify(input, { rules: { semi: ["error", "always"] } }).length : 0,
+      new namespace.Linter().verify(input, { rules: { semi: ["error", "always"] } }).length,
   }),
   prettier: SPEC({
     sampleOp: "prettier.version.length + source.length",
