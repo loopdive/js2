@@ -2,6 +2,7 @@
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { IrFunction } from "../nodes.js";
+import { FixedParts } from "../packed/fixed-parts.js";
 import { cleanUp } from "../passes/clean-up.js";
 import { gvnFromEnv, recordLegacyGvnCountersOnce } from "../passes/gvn.js";
 import { createGvnCounters } from "../passes/gvn-core.js";
@@ -13,9 +14,10 @@ import {
 } from "./program-middleend-ir.js";
 import { readEnv } from "../../env.js";
 
-/** The clean-up of the ordinary pipeline. */
-export function runHygienePasses(fn: IrFunction, registry?: AllocSiteRegistry): IrFunction {
-  return cleanUp(fn, { registry, reuseValues: gvnFromEnv });
+/** The clean-up of the ordinary pipeline, for the functions of one program. */
+export function hygienePasses(registry?: AllocSiteRegistry): (fn: IrFunction) => IrFunction {
+  const choices = { registry, reuseValues: gvnFromEnv, parts: new FixedParts() };
+  return (fn) => cleanUp(fn, choices);
 }
 
 /** Resolve legacy environment switches once, before entering typed preparation. */
