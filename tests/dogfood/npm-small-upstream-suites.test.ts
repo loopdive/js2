@@ -261,8 +261,11 @@ describe("small npm package upstream suites", () => {
       deferredRegistrations: 305,
       filesWithoutResult: 0,
     });
-    expect(report.compile.modules).toBe(2);
-    expect(report.results.scored).toBe(13);
+    expect(report.compile).toMatchObject({ modules: 2, succeeded: 2, validated: 2 });
+    for (const detail of report.compile.details) {
+      expect(detail).toMatchObject({ nativeError: null, runtimeError: null });
+    }
+    expect(report.results).toMatchObject({ scored: 13, executed: 13, passed: 13, failed: 0, runtimeFailed: 0 });
     const testsFor = (file: string) => report.results.tests.filter((test: { file: string }) => test.file === file);
     const consoleTests = testsFor("test/api/virtual-console.js");
     expect(consoleTests).toHaveLength(6);

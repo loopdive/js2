@@ -12,6 +12,7 @@ import {
   UPSTREAM_TEST_SHIM,
   cliUpstreamHarness,
   compileAndRunUpstreamModule,
+  runUpstreamFile,
   summarizeUpstreamRuns,
   writeUpstreamReport,
 } from "./upstream-suite-runner.mjs";
@@ -84,10 +85,16 @@ const assert = { equal: strictEqual, deepEqual: deepStrictEqual, ok };
 ${source.slice(start).replace(implementation, implementation.replace("../../lib/", "../../package/lib/"))}`;
 }
 
+const DISPATCHER = "test/api/resources-dispatcher.js";
+
+function compileTimeout(file) {
+  return file === DISPATCHER ? 900_000 : 240_000;
+}
+
 export function jsdomProgram(suite, filePath, packageRoot) {
   const file = suite.relativePath(filePath);
   const input = readFileSync(filePath, "utf-8");
-  const dispatcher = file === "test/api/resources-dispatcher.js";
+  const dispatcher = file === DISPATCHER;
   // A sibling of package/ resolves tough-cookie from jsdom's own dependency directory.
   const generatedPath = join(dispatcher ? packageRoot : GENERATED_ROOT, file.replace(/\.js$/, ".ts"));
   const transformed = dispatcher
@@ -100,7 +107,7 @@ export function jsdomProgram(suite, filePath, packageRoot) {
     // Loading the real dispatcher also loads the complete HTTP implementation.
     privateFs: dispatcher,
     largeGraph: dispatcher,
-    timeoutMs: dispatcher ? 900_000 : 240_000,
+    timeoutMs: compileTimeout(file),
   };
 }
 
@@ -113,8 +120,13 @@ export async function runHarness({ quiet = false } = {}) {
   log(`[dogfood] jsdom@${packageSetup.version} upstream ${suite.pin.tag} (${suite.pin.commit.slice(0, 12)})`);
   for (const filePath of suite.selectedPaths) {
     const file = suite.relativePath(filePath);
-    const result = await compileAndRunUpstreamModule(jsdomProgram(suite, filePath, packageSetup.root));
-    runs.push({ file, result });
+    const run = await runUpstreamFile(
+      file,
+      () => compileAndRunUpstreamModule(jsdomProgram(suite, filePath, packageSetup.root)),
+      { timeoutMs: compileTimeout(file) + 30_000 },
+    );
+    runs.push(run);
+    const { result } = run;
     log(
       `[dogfood] ${file}: ${result.native.statuses.filter(Boolean).length}/${result.native.count} native; ` +
         `${result.wasm?.statuses.filter(Boolean).length ?? 0}/${result.native.count} Wasm`,
