@@ -97,6 +97,21 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
 
 /** By a file of `lib/`: the modules behind getters and functions of its exports, in a program that names one of these. */
 const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
+  [
+    "internal/blob",
+    [
+      { name: "internal/webstreams/readablestream", members: ["stream", "textStream"] },
+      { name: "internal/webstreams/encoding", members: ["textStream"] },
+      { name: "internal/per_context/domexception", members: ["openAsBlob"] },
+    ],
+  ],
+  [
+    "internal/url",
+    [
+      { name: "internal/blob", members: ["createObjectURL"] },
+      { name: "internal/crypto/random", members: ["createObjectURL"] },
+    ],
+  ],
   ["path", [{ name: "internal/fs/glob", members: ["matchesGlob"] }]],
   ["crypto", [{ name: "internal/crypto/webcrypto", members: ["webcrypto", "subtle", "getRandomValues"] }]],
   ["async_hooks", [{ name: "internal/async_local_storage/async_context_frame", members: ["AsyncLocalStorage"] }]],
@@ -186,9 +201,10 @@ const loadsHere = (library: LibraryFiles, id: string): boolean => missingParts(l
 /** What an ordinary use of `file` loads later. */
 function firstUses(library: LibraryFiles, file: LibraryFile, mentions: Mentions, isCut: boolean): string[] {
   const { id, process, requires, lazyExports } = file;
+  const lazy = file.standIn ? [] : (FIRST_USE_OF.get(id) ?? []);
   const later = isCut
     ? requires.filter(({ lazy }) => lazy)
-    : [...lazyExports, ...(FIRST_USE_OF.get(id) ?? [])].filter(({ members }) => members.some(mentions));
+    : [...lazyExports, ...lazy].filter(({ members }) => members.some(mentions));
   return [
     ...(FIRST_USE.get(id) ?? []),
     ...(!id.startsWith("internal/") && process.includes("emitWarning") ? WARNINGS : []),
@@ -235,10 +251,13 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
 }
 
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
-const ownPart = (library: LibraryFiles, parts: readonly string[]): OwnPart => ({
+const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonly LibraryFile[]): OwnPart => ({
   texts: [
-    // `runtime/loader.js` calls it when the module has loaded.
+    // `runtime/loader.js` calls these when the modules have loaded.
     { name: "loader", text: 'requireBuiltin("internal/util/debuglog").initializeDebugEnv;' },
+    ...(files.some(({ id, standIn }) => id === "internal/url" && !standIn)
+      ? [{ name: "object URLs", text: 'requireBuiltin("internal/url").installObjectURLMethods;' }]
+      : []),
     ...parts.map((name) => ({ name, text: library.runtime(name)! })),
   ],
   process: library.runtime("process")!,
@@ -255,13 +274,15 @@ export const shippedFiles = (
   modules: ModuleUses,
   mentions: Mentions,
   parts: readonly string[] = [],
-): CutLibrary =>
-  cutFiles(
-    libraryFiles(library, [...modules.keys()], mentions, cutByMember(library, modules)),
+): CutLibrary => {
+  const files = libraryFiles(library, [...modules.keys()], mentions, cutByMember(library, modules));
+  return cutFiles(
+    files,
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
-    ownPart(library, parts),
+    ownPart(library, parts, files),
   );
+};
 
 /**
  * An expression: the function `(gaps, cwd) => require` for what `taken` has of the public modules. What the program
