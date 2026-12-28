@@ -84,7 +84,7 @@ function usedBuiltins(names: PreludeTarget["names"]) {
   ].filter((builtin) => builtin.used);
 }
 
-export function usedTypedArrays(names: PreludeTarget["names"]) {
+function usedTypedArrays(names: PreludeTarget["names"]) {
   return TYPED_ARRAY_NAMES.filter((name) =>
     names(name === "Uint8Array" ? /\b(?:Uint8Array|TextEncoder)\b/ : new RegExp(`\\b${name}\\b`)),
   );
@@ -162,6 +162,7 @@ function recordHelpers({ helper, annotation }: PreludeTarget): string {
   text += helper("array", {}, "any", `const a${annotation("any[]")} = []; return a;`, "object");
   text += helper("push", { a: "any", v: "any" }, "void", "a.push(v);");
   text += helper("object", {}, "any", `const o${annotation("any")} = {}; return o;`, "object");
+  // The compiler lowers this call as DEFINE_RECORD_FIELD. An own property must bypass inherited setters.
   text += helper("set", { o: "any", k: "any", v: "any" }, "void", "o[k] = v;");
   return text;
 }
@@ -195,6 +196,7 @@ function builtinHelpers({ helper, annotation, names }: PreludeTarget, kinds: Rea
   // A program that only writes literals does without the compiler for patterns that a new RegExp needs.
   if (kinds.has(K.regexp) && names(MAKES_REGEXP)) {
     text += helper("regexp", { p: "any", f: "any" }, "any", "return new RegExp(p, f);");
+    text += helper("regexp_index", { r: "any", i: "any" }, "void", "r.lastIndex = i;");
   }
   if (kinds.has(K.promise)) {
     text += helper(
@@ -211,11 +213,32 @@ function builtinHelpers({ helper, annotation, names }: PreludeTarget, kinds: Rea
 }
 
 function typedArrayHelpers({ helper }: PreludeTarget, typedArrays: readonly string[]): string {
-  let text = "";
+  if (typedArrays.length === 0) return "";
+  const views = typedArrays.map((name) => `if (v instanceof ${name}) return "${name}"; `);
+  const parts = [
+    helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`),
+    helper("new_bytes", { n: "number" }, "any", "return n % 4 ? new Uint8Array(n) : new Uint32Array(n / 4);", "object"),
+    helper("put_bits", { a: "any", i: "number", v: "number" }, "void", "a[i] = v;"),
+    helper("view_buffer", { v: "any" }, "any", "return v.buffer;"),
+    helper(
+      "view_bytes",
+      { b: "any" },
+      "any",
+      "return b.byteLength % 4 ? new Uint8Array(b) : new Uint32Array(b);",
+      "object",
+    ),
+    helper("read_bits", { a: "any", i: "number" }, "number", "return a[i];"),
+  ];
   for (const name of typedArrays) {
-    const element = name.startsWith("Big") ? "any" : "number";
-    text += helper(`new_${name}`, { n: "number" }, "any", `return new ${name}(n);`, "object");
-    text += helper(`put_${name}`, { a: "any", i: "number", v: element }, "void", "a[i] = v;");
+    parts.push(
+      helper(
+        `view_${name}`,
+        { b: "any", o: "number", n: "number" },
+        "any",
+        `return new ${name}(b.buffer, o, n);`,
+        "object",
+      ),
+    );
   }
-  return text;
+  return parts.join("");
 }

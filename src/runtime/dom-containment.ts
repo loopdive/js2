@@ -50,6 +50,11 @@ export class DomSubtree {
     }
   }
 
+  /** Strict membership never grants a different tree just because it is detached. */
+  contains(node: object): boolean {
+    return this.boundary(node) === this.root;
+  }
+
   /** Whether `node` is in the part, or in a tree apart from the page, such as a new element. */
   holds(node: object): boolean {
     if (this.isDocument) return true;

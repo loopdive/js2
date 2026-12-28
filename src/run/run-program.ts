@@ -9,6 +9,7 @@ import { threadedProgram, withPrograms } from "../compiler/worker-programs.js";
 import type { CompileResult } from "../index.js";
 import type { BuildPreference } from "../shared/contracts/build-preference.js";
 import { printedText, thrownKinds, thrownText } from "../shared/contracts/native-output.js";
+import { THROWN_VALUE_EXPORTS, wasmExceptions } from "../shared/contracts/thrown-value-abi.js";
 import {
   compile,
   compileMulti,
@@ -17,7 +18,7 @@ import {
   requiredPreparedFrontendFailure,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
-import { type ProgramFiles, readProgramFiles } from "./program-files.js";
+import { missingModule, type ProgramFiles, readProgramFiles } from "./program-files.js";
 import { threadsOf } from "./thread-cluster.js";
 
 /** What to build, as plain data. */
@@ -102,6 +103,11 @@ function compileFailure(result: CompileResult): string | undefined {
   return `${prefix}${first.message} (${first.file ?? "program"}:${first.line}:${first.column})`;
 }
 
+const failsToParse = (result: CompileResult): boolean => {
+  const failure = requiredPreparedFrontendFailure(result);
+  return failure !== undefined && failure.phase !== "resolution";
+};
+
 /** The code that ended the program because it could not be compiled; undefined: it ended for another reason. */
 function unsupportedCode(error: unknown, program: BuiltProgram, exports: Exports): string | undefined {
   if (!(error instanceof WebAssembly.RuntimeError)) return undefined;
@@ -115,8 +121,8 @@ function unsupportedCode(error: unknown, program: BuiltProgram, exports: Exports
 function uncaught(error: unknown, program: BuiltProgram, exports: Exports): string {
   const unsupported = unsupportedCode(error, program, exports);
   if (unsupported !== undefined) return `${UNSUPPORTED}${unsupported}`;
-  const tag = (exports.__exn_tag ?? exports.__tag) as WebAssembly.Tag | undefined;
-  if (!(error instanceof WebAssembly.Exception)) return `Uncaught ${String(error)}`;
+  const tag = (exports[THROWN_VALUE_EXPORTS.tag] ?? exports.__tag) as object | undefined;
+  if (!(error instanceof wasmExceptions().Exception)) return `Uncaught ${String(error)}`;
   if (!tag || !error.is(tag)) return "Uncaught exception";
   const payload = error.getArg(tag, 0);
   if (payload === null || (typeof payload !== "object" && typeof payload !== "function"))
@@ -128,7 +134,7 @@ function uncaught(error: unknown, program: BuiltProgram, exports: Exports): stri
 }
 
 export const buildProgram = (request: RunRequest): Promise<Build> =>
-  buildFiles(readProgramFiles(request.file), request);
+  buildFiles(readProgramFiles(request.file, request.module), request);
 
 /** Builds the program of `files` with those that it starts on other threads, which are commands. */
 async function buildFiles(files: ProgramFiles, request: RunRequest, within: readonly string[] = []): Promise<Build> {
@@ -141,6 +147,8 @@ async function buildFiles(files: ProgramFiles, request: RunRequest, within: read
     { asksHost: threaded !== undefined, isThread: within.length > 0 },
   );
   const failure = compileFailure(result);
+  // A module links after it was parsed, and all it requests was loaded.
+  if (files.missing !== undefined && !failsToParse(result)) throw missingModule(files.missing);
   if (failure !== undefined) return { failure };
   const programs = threaded?.programs.map(({ binary }) => binary);
   return {

@@ -44,6 +44,11 @@ interface WitRecord {
   fields: { name: string; type: string }[];
 }
 
+interface WitVariant {
+  name: string;
+  cases: { name: string; type?: string }[];
+}
+
 interface WitFunc {
   name: string;
   params: { name: string; type: string }[];
@@ -120,7 +125,17 @@ export function generateWit(ast: TypedAST, options?: WitGeneratorOptions): strin
     }
   }
 
-  // Build the WIT output
+  return renderWitWorld(packageName, worldName, records, funcs, importResources, importFuncs);
+}
+
+export function renderWitWorld(
+  packageName: string,
+  worldName: string,
+  records: readonly (WitRecord | WitVariant)[],
+  funcs: readonly WitFunc[],
+  importResources: ReadonlySet<string> = new Set(),
+  importFuncs: readonly WitImportFunc[] = [],
+): string {
   const lines: string[] = [];
   lines.push(`package ${packageName};`);
   lines.push("");
@@ -133,11 +148,13 @@ export function generateWit(ast: TypedAST, options?: WitGeneratorOptions): strin
     lines.push("");
   }
 
-  // Emit records
   for (const rec of records) {
-    lines.push(`  record ${rec.name} {`);
-    for (const field of rec.fields) {
-      lines.push(`    ${field.name}: ${field.type},`);
+    if ("fields" in rec) {
+      lines.push(`  record ${rec.name} {`);
+      for (const field of rec.fields) lines.push(`    ${field.name}: ${field.type},`);
+    } else {
+      lines.push(`  variant ${rec.name} {`);
+      for (const item of rec.cases) lines.push(`    ${item.name}${item.type ? "(" + item.type + ")" : ""},`);
     }
     lines.push("  }");
     lines.push("");
@@ -504,6 +521,8 @@ const WIT_KEYWORDS = new Set([
 const KNOWN_IMPORT_PARAM_NAMES = new Map<string, string[]>([
   ["wasi_snapshot_preview1.fd_write", ["fd", "iovs", "iovs-len", "nwritten"]],
   ["wasi_snapshot_preview1.fd_read", ["fd", "iovs", "iovs-len", "nread"]],
+  ["wasi_snapshot_preview1.fd_pread", ["fd", "iovs", "iovs-len", "offset", "nread"]],
+  ["wasi_snapshot_preview1.fd_pwrite", ["fd", "iovs", "iovs-len", "offset", "nwritten"]],
   ["wasi_snapshot_preview1.proc_exit", ["code"]],
   ["wasi_snapshot_preview1.random_get", ["buf", "buf-len"]],
   ["wasi_snapshot_preview1.poll_oneoff", ["in", "out", "nsubscriptions", "nevents"]],
@@ -657,7 +676,7 @@ function defaultPackageNameForSource(fileName: string): string {
   return `js2wasm:${toPackageIdentifier(baseNameWithoutExtension(fileName))}`;
 }
 
-function baseNameWithoutExtension(fileName: string): string {
+export function baseNameWithoutExtension(fileName: string): string {
   const normalized = fileName.replace(/\\/g, "/");
   const base = normalized.slice(normalized.lastIndexOf("/") + 1) || "module";
   return base.replace(/\.[^.]+$/, "") || "module";
@@ -713,7 +732,7 @@ export type PreparedWitRenderResult =
 const INVALID_PREPARED_WIT_FIELD = Symbol("invalid prepared WIT data field");
 const PREPARED_WIT_KEYWORDS = new Set([...WIT_KEYWORDS, "async", "map"]);
 
-function preparedWitName(name: string): string {
+export function preparedWitName(name: string): string {
   const normalized = toPackageIdentifier(name);
   return PREPARED_WIT_KEYWORDS.has(normalized) ? `%${normalized}` : normalized;
 }
@@ -737,7 +756,7 @@ function preparedWitArray(value: unknown): value is readonly unknown[] {
   }
   return true;
 }
-function preparedWitIdentifier(value: string): boolean {
+export function preparedWitIdentifier(value: string): boolean {
   const escaped = value.startsWith("%");
   const name = escaped ? value.slice(1) : value;
   return (
@@ -756,7 +775,7 @@ function preparedWitVersion(value: string): boolean {
       parts[4].split(".").every((part) => !/^[0-9]+$/.test(part) || /^(0|[1-9][0-9]*)$/.test(part)))
   );
 }
-function preparedWitPackage(value: string): boolean {
+export function preparedWitPackage(value: string): boolean {
   const parts = value.split("@");
   if (parts.length > 2 || (parts.length === 2 && !preparedWitVersion(parts[1]!))) return false;
   const names = parts[0]!.split(":");
@@ -870,11 +889,8 @@ export function renderPreparedWit(view: PreparedWitView, options: PreparedWitRen
       });
     }
   if (gaps.length) return Object.freeze({ kind: "unsupported", gaps: Object.freeze(gaps) });
-  const lines = [`package ${packageName};`, "", `world ${worldName} {`];
-  for (const fn of functions) {
-    const params = fn.params.map((param) => `${param.name}: ${param.type}`).join(", ");
-    lines.push(`  export ${fn.name}: func(${params})${fn.result === null ? "" : ` -> ${fn.result}`};`);
-  }
-  lines.push("}", "");
-  return Object.freeze({ kind: "wit", text: lines.join("\n") });
+  return Object.freeze({
+    kind: "wit",
+    text: renderWitWorld(packageName as string, worldName as string, [], functions),
+  });
 }

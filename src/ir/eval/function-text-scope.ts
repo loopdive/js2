@@ -26,14 +26,18 @@ export function propertiesBeside(file: ts.SourceFile): StoresProperty {
 /** Whether the function hands `name`'s value to its caller, and does nothing else with it. */
 const isReturned = (name: ts.Identifier): boolean => ts.isReturnStatement(outermostParenthesized(name).parent);
 
+/** Whether `name` is what a parameter or a variable declaration binds. */
+const namesOwnBinding = (name: ts.Identifier): boolean =>
+  (ts.isParameter(name.parent) || ts.isVariableDeclaration(name.parent)) && name.parent.name === name;
+
 /**
  * (#8141) `bindsOrEvaluates` for a dynamic function's own declaration, whose bindings are its own: it reads `eval`, or
  * stores into a global (`resolvesBelowScript`) other than one that `storesProperty` allows (#9143).
  */
 export function leavesOwnScope(node: ts.Node, storesProperty: StoresProperty): boolean {
-  // A sloppy formal binding named eval cannot evaluate code. Strict formals are rejected by the separate early-error
-  // check. Any reference but a plain store, the callee of a written eval and (#9735) a returned value may evaluate.
-  if (ts.isIdentifier(node) && node.text === "eval" && !(ts.isParameter(node.parent) && node.parent.name === node))
+  // A sloppy parameter or variable named eval cannot evaluate code. The separate early-error check rejects strict ones.
+  // Any reference but a plain store, the callee of a written eval and (#9735) a returned value may evaluate.
+  if (ts.isIdentifier(node) && node.text === "eval" && !namesOwnBinding(node))
     return !isGuardedCallee(node) && !isReturned(node) && !(isStoreOnlyTarget(node) && storesProperty("eval"));
   if (identifierWritesOf(node).some(({ target }) => !resolvesBelowScript(target) && !storesProperty(target.text)))
     return true;

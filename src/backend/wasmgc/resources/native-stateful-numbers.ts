@@ -67,7 +67,7 @@ export const reserveStatefulNumbers = (tx: PhysicalModuleReservations, realmKey:
         source,
         state: tx.reserveGlobal(state, state, source.state.type, true),
         next: tx.reserveFunction(next, next, { params: [], results: [{ kind: "f64" }] }),
-      };
+      } as const;
     });
 export type StatefulNumberReservations = ReturnType<typeof reserveStatefulNumbers>;
 

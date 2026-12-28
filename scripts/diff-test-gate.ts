@@ -47,11 +47,9 @@
 //       CURRENT baseline (delta regression attributable to this change)
 //   2 — internal error (missing file, parse error, etc.)
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
+import { type FileResult, type Outcome, type Report, ROOT, readReport } from "./diff-test-report.ts";
 const REPORT_REL = "benchmarks/results/diff-test.json";
 const BASELINE_REL = "benchmarks/results/diff-test-baseline.json";
 
@@ -73,27 +71,6 @@ const HEARTBEAT_DAYS = 7;
  */
 const STALE_DAYS = 21;
 
-type Outcome = "match" | "mismatch" | "compile_error" | "runtime_error" | "v8_error" | "malformed_wasm";
-
-interface FileResult {
-  file: string;
-  // #2143 — `malformed_wasm`: compiler reported success but WebAssembly.validate
-  // rejected the binary. The per-file delta below treats it like any other
-  // non-match outcome, so a corpus program that regresses from `match` to
-  // `malformed_wasm` fails the gate loudly.
-  outcome: Outcome;
-  error?: string;
-}
-
-interface Report {
-  /** #5344 — ISO-8601 measurement stamp. Absent on pre-#5344 artifacts. */
-  generatedAt?: string;
-  total: number;
-  match: number;
-  mismatch: number;
-  results: FileResult[];
-}
-
 /**
  * The committed baseline is a PROJECTION of a report, not a copy of one. A
  * report also carries `ms_v8` / `ms_js2wasm` / `duration_s` / captured stdout,
@@ -108,16 +85,6 @@ interface Baseline {
   match: number;
   mismatch: number;
   results: { file: string; outcome: Outcome }[];
-}
-
-function load<T>(rel: string): T {
-  const path = resolve(ROOT, rel);
-  try {
-    return JSON.parse(readFileSync(path, "utf-8")) as T;
-  } catch (e: unknown) {
-    console.error(`Failed to read ${rel}: ${(e as Error).message}`);
-    process.exit(2);
-  }
 }
 
 /** Age of an ISO-8601 stamp in days, or `null` when it is absent/unparseable. */
@@ -148,7 +115,7 @@ function outcomeKey(results: { file: string; outcome: Outcome }[]): string {
 
 // ── `--update`: refresh the committed baseline from a fresh report ─────────
 function update(): never {
-  const report = load<Report>(REPORT_REL);
+  const report = readReport(REPORT_REL);
   const next = project(report);
   const baselinePath = resolve(ROOT, BASELINE_REL);
   // `--force` writes even when there is nothing to say. That is the ONLY way a
@@ -162,8 +129,8 @@ function update(): never {
   if (!existsSync(baselinePath)) {
     reason = "no committed baseline exists";
   } else {
-    const prev = load<Baseline>(BASELINE_REL);
-    if (outcomeKey(prev.results ?? []) !== outcomeKey(next.results)) {
+    const prev = readReport(BASELINE_REL, "baseline");
+    if (outcomeKey(prev.results) !== outcomeKey(next.results)) {
       reason = `corpus outcomes changed (${prev.match}/${prev.total} → ${next.match}/${next.total} match)`;
     } else {
       const age = ageInDays(prev.generatedAt);
@@ -187,11 +154,11 @@ function update(): never {
 
 // ── default: gate the current report against the committed baseline ────────
 function gate(): never {
-  const baseline = load<Baseline>(BASELINE_REL);
-  const current = load<Report>(REPORT_REL);
+  const baseline = readReport(BASELINE_REL, "baseline");
+  const current = readReport(REPORT_REL);
 
   const baseByFile = new Map<string, { outcome: Outcome }>();
-  for (const r of baseline.results ?? []) baseByFile.set(r.file, r);
+  for (const r of baseline.results) baseByFile.set(r.file, r);
   const curByFile = new Map<string, FileResult>();
   for (const r of current.results) curByFile.set(r.file, r);
 
@@ -200,7 +167,7 @@ function gate(): never {
   for (const [file, was] of baseByFile) {
     if (was.outcome !== "match") continue;
     const now = curByFile.get(file);
-    // Test was deleted from the corpus — not a regression, but worth noting.
+    // The full current corpus was checked above, so this program really was removed.
     if (!now) continue;
     if (now.outcome !== "match") {
       newRegressions.push({ file, was: was.outcome, now: now.outcome, error: now.error });

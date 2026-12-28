@@ -41,3 +41,16 @@ relative import and a resolver request for an unlinked file.
 The original dispatcher graph with 193 files resolves with zero diagnostics.
 Both reads of the external filename use the same guest name. A graph check
 alone does not establish a jsdom test pass.
+
+## Integration with exported CommonJS entries
+
+The loader can rebuild an exported entry when a dependency loads an ES
+module. Assign names on the selected graph after visiting all imports and
+before emitting CommonJS wrappers. Check the entry and an external scoped
+package together, with an in-project directory occupying the usual guest
+prefix. The names in the wrappers must agree with the final graph.
+
+All 27 virtual-path and dependency-filename tests passed on Node 25.9.0
+with one Vitest worker and the system temporary directory. An earlier
+run placed fixtures under this repository, where its module type changed
+how unmarked JavaScript files loaded and five checks failed.

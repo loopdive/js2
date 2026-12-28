@@ -2,6 +2,7 @@
 /** (#10090) Python at a prompt. `fixtures/python/prompt/session.txt` has CPython 3.13's answers, recorded by `record.py`. */
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { needsMore } from "../src/frontend/python/interactive/input.js";
 import { PythonSession } from "../src/frontend/python/interactive/session.js";
@@ -132,6 +133,8 @@ describe("Python at a prompt", () => {
 
   it("runs in a terminal", () => {
     const input = [
+      "import heapq",
+      "list(heapq.merge([1, 3], [2]))",
       "def depth(n):",
       "    return 0 if n == 0 else 1 + depth(n - 1)",
       "",
@@ -140,9 +143,9 @@ describe("Python at a prompt", () => {
       "exit()",
       "1",
     ].join("\n");
-    const script = new URL("../scripts/run-python.mts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("../scripts/run-python.mts", import.meta.url));
     const { stdout, stderr } = spawnSync(process.execPath, ["--import", "tsx", script], { input, encoding: "utf8" });
-    expect(stdout).toBe("990\n");
+    expect(stdout).toBe("[1, 2, 3]\n990\n");
     expect(stderr).toBe("RecursionError: maximum recursion depth exceeded\n");
   }, 60_000);
 });

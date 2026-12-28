@@ -401,6 +401,154 @@
         line-height: 1.72;
       }
 
+      .node-results {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        margin-top: 32px;
+      }
+
+      .node-results .feature-card {
+        padding: clamp(20px, 3vw, 34px);
+      }
+
+      .node-results strong {
+        display: inline-block;
+        margin-right: 0.4rem;
+        color: var(--fg);
+        font-size: clamp(32px, 4vw, 52px);
+        letter-spacing: -0.045em;
+        line-height: 1.1;
+      }
+
+      .node-results progress {
+        display: block;
+        width: 100%;
+        height: 8px;
+        margin: 14px 0 18px;
+        accent-color: #57dba4;
+        color-scheme: dark;
+      }
+
+      .node-workerd {
+        margin-top: 40px;
+        scroll-margin-top: 72px;
+        border-top: 1px solid var(--line);
+        padding-top: 32px;
+        color: var(--fg-soft);
+        line-height: 1.65;
+      }
+
+      .node-workerd h3 {
+        margin: 0;
+        font-size: clamp(24px, 3vw, 32px);
+        letter-spacing: -0.035em;
+        line-height: 1.15;
+        color: var(--fg);
+      }
+
+      .node-workerd p {
+        max-width: 960px;
+      }
+
+      .node-workerd a {
+        color: var(--fg);
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
+
+      .node-workerd table {
+        width: 100%;
+        max-width: 740px;
+        border-collapse: collapse;
+        font-size: 15px;
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .node-workerd caption {
+        text-align: left;
+        padding-top: 18px;
+        color: var(--fg-soft);
+      }
+
+      .node-workerd th,
+      .node-workerd td {
+        padding: 8px 0 8px 12px;
+        text-align: right;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .node-workerd th:first-child {
+        padding-left: 0;
+        text-align: left;
+      }
+
+      .node-workerd tbody th {
+        font-weight: normal;
+      }
+
+      @media (max-width: 420px) {
+        .node-results strong {
+          display: block;
+        }
+
+        .node-workerd table {
+          font-size: 14px;
+        }
+      }
+
+      .wasi-results {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        margin: 36px 0 24px;
+        border: 1px solid var(--line);
+      }
+
+      .wasi-results h3 {
+        font-size: 21px;
+        text-transform: none;
+        letter-spacing: -0.02em;
+        margin-bottom: 6px;
+      }
+
+      .wasi-results strong {
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .wasi-results progress {
+        display: block;
+        width: 100%;
+        height: 10px;
+        margin: 18px 0 8px;
+        accent-color: #7dd3fc;
+      }
+
+      .wasi-notes {
+        color: var(--fg-soft);
+        line-height: 1.65;
+      }
+
+      .node-workerd summary,
+      .wasi-notes summary {
+        color: var(--fg);
+        cursor: pointer;
+      }
+
+      @media (max-width: 900px) {
+        .wasi-results {
+          grid-template-columns: 1fr;
+        }
+
+        .wasi-results .feature-card {
+          padding: 26px;
+          border: none;
+        }
+
+        .wasi-results .feature-card + .feature-card {
+          border-top: 1px solid var(--line);
+        }
+      }
+
       /* Conformance diagrams */
       .conformance-diagrams {
         display: grid;
@@ -752,6 +900,32 @@
         grid-template-columns: 1fr 1fr;
         gap: 72px;
         align-items: center;
+      }
+
+      .ocap-link {
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
+
+      #ocap {
+        gap: clamp(32px, 5vw, 72px);
+      }
+
+      #ocap > * {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      #ocap .how-code {
+        width: 100%;
+        max-width: none;
+        font-size: 13px;
+        white-space: pre-wrap;
+        padding: clamp(16px, 2vw, 28px);
+      }
+
+      #ocap .how-step + .how-step {
+        margin-top: 24px;
       }
 
       .stats-inline {
@@ -1650,6 +1824,7 @@
             <p>
               Reduce supply chain attack surface by isolating JavaScript modules from each other inside the same
               application and keeping filesystem, network, DOM, and globals behind explicit imports.
+              <a class="ocap-link" href="#ocap">See how Web API access works.</a>
             </p>
           </article>
 
@@ -1676,10 +1851,12 @@
           <div class="compatibility-report-actions">
             <span class="compatibility-report-label">Compatibility Test Report:</span>
             <a class="btn-outline" id="conformance-report-link" href="./benchmarks/report.html">ECMAScript</a>
+            <a class="btn-outline" href="#node-compatibility">Node.js</a>
             <a class="btn-outline npm-packages-button" href="./npm-compat.html">
               <img src="./npm-logo-white.svg" alt="npm" />
               <span>packages</span>
             </a>
+            <a class="btn-outline" href="#wasi-compatibility">WASI</a>
           </div>
         </div>
         <nav class="backend-switch" id="backend-switch" aria-label="What the program is compiled to"></nav>
@@ -1929,15 +2106,22 @@ console.log(legacy(1, 2, 3)); // 3
                   <details>
                     <summary></summary>
                     <pre data-snippet="example.js">
-console.log(eval("1 + 2")); // 3
-const source = ["2", "3"].join(" * ");
-console.log(eval(source)); // 6</pre
+// Known at compile time: compiled with the program
+const known = ["2", "3"].join(" * ");
+console.log(eval(known)); // 6
+
+// Known only at run time: QuickJS runs it
+const late = Date.now() + " > 0";
+console.log(eval(late)); // true</pre
                     >
                     <div class="feat-explain">
-                      The compiler works out both texts above and compiles them like the rest of the program, so they
-                      cost nothing extra at runtime. For a text that only exists at runtime, js2 links QuickJS into the
-                      module. It sees the program's variables and objects, but its code runs slower, and the module
-                      grows by 1.5 to 2 MB.
+                      The compiler works out the first text and compiles it like the rest of the program, so it costs
+                      nothing extra at runtime. The second one exists only when the program runs. For that, js2 links
+                      QuickJS into the module, which grows by 1.5 to 2 MB. It sees the program's variables and objects,
+                      but its code runs slower. For code that runs often, a host with js2 can compile the text to a side
+                      module and link it instead. The
+                      <a href="./benchmarks/performance.html#eval">benchmark page</a>
+                      has the figures of each way.
                     </div>
                   </details>
                 </div>
@@ -3623,6 +3807,211 @@ match (value) {
 
       <hr class="divider" />
 
+      <section class="section-pad" id="node-compatibility">
+        <div class="intro">
+          <h2>Node.js compatibility.</h2>
+          <p>
+            On
+            <time datetime="2026-12-28">28 December 2026</time>
+            we ran the js2 port’s unit tests and a sample of the Node.js v24.24.0 test suite for the
+            <code>node:path</code>
+            module.
+          </p>
+        </div>
+        <div class="features-grid node-results">
+          <article class="feature-card">
+            <h3>JS² · Node.js port</h3>
+            <p>
+              <strong>683 / 683</strong>
+              unit tests passed
+            </p>
+            <progress aria-label="Port unit tests passed" value="683" max="683"></progress>
+            <p>
+              These 36 suites cover module loading, files, streams, compression and HTTP servers. Support is partial.
+              For example, programs cannot launch child processes.
+            </p>
+          </article>
+          <article class="feature-card">
+            <h3>Node.js · node:path</h3>
+            <p>
+              <strong>15 / 16</strong>
+              test files passed
+            </p>
+            <progress aria-label="Upstream path test files passed" value="15" max="16"></progress>
+            <p>
+              JS² compiled the original Node.js tests to WasmGC. One Windows-only test skipped itself on the Linux
+              target. The runner counts that skip as a failure.
+            </p>
+          </article>
+        </div>
+        <div class="compatibility-report-actions">
+          <a class="btn-outline" href="./node-compatibility.csv" download>Results by file (CSV)</a>
+          <a class="btn-outline" href="./demos/node/">Try Node.js programs</a>
+        </div>
+        <article class="node-workerd" id="node-workerd">
+          <h3>A Node.js HTTP server on Cloudflare workerd</h3>
+          <p>
+            JS² compiled Node’s HTTP, stream and internal JavaScript modules together with its HTTP parser.
+            Our C compiler built the parser from the unchanged llhttp 9.5.0 sources. We ran the resulting single
+            WebAssembly module locally through WASI with
+            <code>nodejs_compat</code>
+            disabled.
+          </p>
+          <p>
+            The server matched native Node.js on all seven HTTP cases. The parser matched a native Clang build on
+            all 741 inputs, including 344 invalid or incomplete ones.
+          </p>
+          <p>
+            The host supplies a virtual socket for each HTTP/1.0 request. This experiment limits uploads to
+            64&nbsp;KiB and does not support keep-alive or protocol upgrades.
+            Hosted Cloudflare Workers remain untested.
+          </p>
+          <details>
+            <summary>Compare local HTTP performance with native Node.js</summary>
+            <table>
+              <caption>4 KiB echo · response time in milliseconds · lower is faster</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Server</th>
+                  <th scope="col">Median</th>
+                  <th scope="col">p95</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Native Node.js</th>
+                  <td>0.561</td>
+                  <td>1.210</td>
+                </tr>
+                <tr>
+                  <th scope="row">workerd with nodejs_compat</th>
+                  <td>1.268</td>
+                  <td>2.507</td>
+                </tr>
+                <tr>
+                  <th scope="row">Compact HTTP (new instance)</th>
+                  <td>6.288</td>
+                  <td>10.567</td>
+                </tr>
+                <tr>
+                  <th scope="row">Compact HTTP (reused instance)</th>
+                  <td>3.618</td>
+                  <td>5.580</td>
+                </tr>
+                <tr>
+                  <th scope="row">Node modules (JavaScript parser)</th>
+                  <td>3.736</td>
+                  <td>7.040</td>
+                </tr>
+                <tr>
+                  <th scope="row">Node modules (separate llhttp)</th>
+                  <td>3.665</td>
+                  <td>6.871</td>
+                </tr>
+                <tr>
+                  <th scope="row">One module (scalar copies)</th>
+                  <td>3.582</td>
+                  <td>10.150</td>
+                </tr>
+                <tr>
+                  <th scope="row">One module (SIMD copies)</th>
+                  <td>3.682</td>
+                  <td>14.550</td>
+                </tr>
+              </tbody>
+            </table>
+            <p>
+              On 28 December 2026 we timed 400 sequential requests per server after warmup on a shared Apple M4.
+              The first row uses Node.js v25.9.0. All other rows use workerd 1.20261223.1. Each time includes
+              reading the last byte. The p95 column shows the time within which 95% of responses finished.
+            </p>
+            <p>
+              Neither linking llhttp nor using SIMD for WASI copies consistently reduced latency. In a separate
+              five-round test with eight clients and room for eight idle instances per isolate, enabling workerd
+              threads raised median throughput from 614 to 1,163 requests per second. Native Node.js reached 6,252.
+            </p>
+            <a href="https://github.com/loopdive/js2/blob/f799f29ef1e5ff30731faad342fa8919e7d0020e/examples/workerd-node/README.md#local-http-latency">
+              All measurements for GET, 4 KiB and 64 KiB requests
+            </a>
+          </details>
+          <p>
+            <a href="https://github.com/loopdive/js2/blob/f799f29ef1e5ff30731faad342fa8919e7d0020e/examples/workerd-node/README.md#build-the-server-and-llhttp-as-one-module">
+              Build the server and reproduce the benchmarks
+            </a>
+          </p>
+        </article>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="wasi-compatibility">
+        <div class="intro">
+          <h2>WASI compatibility.</h2>
+          <p>
+            Three TypeScript commands compiled by JS² passed on all six targets. They checked exit status,
+            standard streams and flushing output before reading input.
+          </p>
+          <p>
+            The bars compare 72 official Preview 1 programs running directly in Wasmtime (0.1) and through
+            the JS² component adapters (0.2 and 0.3).
+          </p>
+        </div>
+        <div class="wasi-results">
+          <article class="feature-card">
+            <h3>WASI 0.1</h3>
+            <p>Core module · Default</p>
+            <progress aria-label="WASI 0.1 host baseline" value="72" max="72"></progress>
+            <p><strong>72 / 72</strong> passed in Wasmtime</p>
+            <p>No adapter required</p>
+          </article>
+          <article class="feature-card">
+            <h3>WASI 0.2</h3>
+            <p>Component · WIT 0.2.3</p>
+            <progress aria-label="WASI 0.2 adapter" value="63" max="72"></progress>
+            <p><strong>63 / 72</strong> passed after adaptation</p>
+            <p>9 failed at runtime</p>
+          </article>
+          <article class="feature-card">
+            <h3>WASI 0.3</h3>
+            <p>0.3.0 through 0.3.3 (latest)</p>
+            <progress aria-label="WASI 0.3 adapter, each patch" value="13" max="72"></progress>
+            <p><strong>13 / 72</strong> passed on each patch</p>
+            <p>59 could not be linked</p>
+          </article>
+        </div>
+        <details class="wasi-notes">
+          <summary>What the tests cover and where they fail</summary>
+          <p>
+            The official WASI runner checked all 12 AssemblyScript, 14 C and 46 Rust Preview 1 binaries.
+            The 0.2 adapter failed cases involving arguments, environment variables, exit codes, file descriptors
+            and sockets. On each 0.3 patch, 57 programs needed unsupported imports such as
+            <code>fd_fdstat_get</code>. Two more imported <code>fd_write</code> twice.
+          </p>
+          <p>
+            The three TypeScript programs use the official Preview 3 CLI inputs and expectations for
+            <code>cli-exit</code>, <code>cli-stdio-roundtrip</code> and <code>cli-stdout-flush</code>.
+            This run measures command compatibility only. The suite has no separate Preview 2 set.
+          </p>
+          <p>
+            Build with <code>js2wasm main.ts --target wasi --wasi-version latest</code>.
+            Use <code>0.3</code> for 0.3.0 or <code>latest</code> for 0.3.3.
+          </p>
+        </details>
+        <div class="compatibility-report-actions">
+          <span class="compatibility-report-label">28 Dec 2026 · Wasmtime 52.0.1</span>
+          <a class="btn-outline" href="./wasi-compatibility.csv" download>All results (CSV)</a>
+          <a class="btn-outline" href="./demos/native-sandbox/">Try sandbox permissions</a>
+          <a class="btn-outline" href="https://github.com/WebAssembly/wasi-testsuite/tree/de056c60895ff589996da758c91200cda41feebe">
+            Official WASI tests
+          </a>
+          <a class="btn-outline" href="https://github.com/loopdive/js2/blob/main/docs/wasi-compatibility.md">
+            Reproduce the results
+          </a>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
       <section class="section-pad" id="benchmarks">
         <div class="intro">
           <h2>How fast compiled code runs.</h2>
@@ -3772,6 +4161,63 @@ export function main() {
           <a href="./docs/adr/">architecture decisions</a>
           explain the choices behind the compiler.
         </p>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad code-section" id="ocap" aria-labelledby="ocap-title">
+        <div class="code-copy">
+          <h2 id="ocap-title">Object capabilities for Web APIs.</h2>
+          <p>
+            A language widget needs the browser’s language and a place to display it. With object capabilities (OCAP),
+            the JavaScript host gives the compiled module just those two things.
+          </p>
+          <p>
+            Give the widget an empty container. Inside the module,
+            <code>document.body</code>
+            refers to that container. The widget can read and replace its contents, but it can’t reach the account panel
+            next door. If the page moves a child outside the container, even a saved reference to that child stops
+            working.
+          </p>
+          <p>
+            The Web API bridge uses OCAP by default. It hides host prototypes and globals you haven’t granted. Each
+            function you share can still act on the module’s behalf, so check its arguments and limit what it returns.
+            Use
+            <code>pageAccess: "trusted"</code>
+            only for code you trust with the wider browser APIs.
+          </p>
+          <a class="btn-outline" href="./demos/package-sandbox/">Try the package sandbox</a>
+        </div>
+        <div>
+          <div class="how-step">
+            <h3 class="how-step-title">JavaScript host</h3>
+            <pre class="how-code js">
+const { language } = navigator;
+const grants = {
+  domRoot: document.querySelector("#widget"),
+  pageGlobals: { navigator: { language } }
+};
+
+const imports = buildCompiledImports(
+  result, {}, grants
+);</pre
+            >
+          </div>
+          <div class="how-step">
+            <h3 class="how-step-title">Compiled module</h3>
+            <pre class="how-code js">
+const root = document.body;
+root.textContent = navigator.language;
+
+root.parentNode;     // null
+window.localStorage; // undefined
+
+// Outside the widget
+document.querySelector("#account"); // null
+</pre
+            >
+          </div>
+        </div>
       </section>
 
       <hr class="divider" />
@@ -3962,9 +4408,12 @@ export function main() {
               <li><a href="./playground/">Playground</a></li>
               <li><a href="https://github.com/loopdive/js2wasm/blob/main/ROADMAP.md">Roadmap</a></li>
               <li><a href="./benchmarks/report.html">Conformance Report</a></li>
+              <li><a href="#node-compatibility">Node.js Compatibility</a></li>
               <li><a href="./npm-compat.html">Real npm Packages</a></li>
+              <li><a href="#wasi-compatibility">WASI Compatibility</a></li>
               <li><a href="./packages/">Packages to Download</a></li>
               <li><a href="./demos/module-sandbox/">Module Sandbox</a></li>
+              <li><a href="./demos/native-sandbox/">Native Sandbox</a></li>
               <li><a href="./demos/package-sandbox/">Package Sandbox</a></li>
               <li><a href="./demos/python-import/">Python Import</a></li>
               <li><a href="./demos/edge/">Servers and Shop Rules</a></li>
@@ -3983,6 +4432,7 @@ export function main() {
               <li><a href="./wasm-treemap.html">Wasm Treemap</a></li>
               <li><a href="./benchmarks/spec-compliance.html">ECMAScript Spec Compliance</a></li>
               <li><a href="#approach">Approach</a></li>
+              <li><a href="#ocap">Object Capabilities</a></li>
               <li><a href="#faq">FAQ</a></li>
             </ul>
           </div>

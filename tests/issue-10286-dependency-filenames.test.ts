@@ -58,6 +58,30 @@ it("shares only guest names between the private CommonJS wrapper and the compile
   expect((instance.exports.run as () => number)()).toBe(1);
 }, 60000);
 
+it("keeps installed filenames when an ES dependency rebuilds an exported CommonJS entry", () => {
+  const { add, dep, root } = fixture();
+  const entry = add(
+    "project/main.cjs",
+    `const name = require("@scope/lib").name;
+     const value = require("./.dependencies/keep.js");
+     module.exports = [__filename, name, value];`,
+  );
+  writeFileSync(dep, 'exports.name = __filename; exports.other = require("./other");');
+  add("project/.dependencies/keep.js", 'module.exports = require("./value.mjs").value;');
+  const es = add("project/.dependencies/value.mjs", "export const value = 2;");
+  const { program, fileKeys, failures } = resolveProject(entry, options);
+  expect(failures).toEqual([]);
+  expect(fileKeys.has(es)).toBe(true);
+  expect(program.files[program.entry]).toContain('"/main.cjs"');
+  for (const file of ["index.js", "other.js"]) {
+    const key = fileKeys.get(join(dirname(dep), file))!;
+    const name = "/.dependencies_/0/node_modules/@scope/lib/" + file;
+    expect(program.guestFiles?.[key]).toBe(name);
+    expect(program.files[key]).toContain(JSON.stringify(name));
+  }
+  expect(JSON.stringify(program)).not.toContain(root);
+});
+
 it("does not grant path lookups into the store or enable ordinary graphs", () => {
   const { dep, entry, add } = fixture();
   const secret = add("store/snapshot/node_modules/@scope/lib/not-imported.js", "throw 42");

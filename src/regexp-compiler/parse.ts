@@ -986,7 +986,6 @@ class Parser {
         throw new RegexUnsupportedError(`bad \\x escape`);
       }
       case "u": {
-        if (this.peek() === "{") throw new RegexUnsupportedError("\\u{…} code-point escape — #1539 Phase 2c/2d");
         // \uHHHH — exactly four hex digits. Annex B: an incomplete `\u` is an
         // IdentityEscape for the literal `u` (`/\u/` matches `u`). Same
         // read-without-consume fallback; u/v mode stays strict.

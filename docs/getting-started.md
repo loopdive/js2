@@ -25,8 +25,7 @@ js2wasm --version
 compiler cannot find the optional optimizer, it can still emit a module.
 See [optimization flags](cli.md#optimization-flags) for installation choices.
 
-[Release 0.72.0](release-notes/v0.72.0.md) defaults to the standalone target
-and an older compiler, which this checkout no longer has.
+This guide needs release 0.73.0 or newer.
 Check the installed command with `js2wasm --help` before using newer flags.
 
 ## 2. Compile your first module
@@ -142,8 +141,10 @@ Install the package in your project for this: `npm install @loopdive/js2`.
 
 The generated loader imports `@loopdive/js2/runtime`. Use matching versions
 of the CLI and the local package. For example, install
-`npm install @loopdive/js2@0.72.0` and use `npx js2wasm` in that project.
+`npm install @loopdive/js2@0.73.0` and use `npx js2wasm` in that project.
 The 0.71 loader lacks this form of wrapped exports.
+The loader is an ES module: set `"type": "module"` in the project's `package.json`
+(`npm pkg set type=module`), because `npm init` may have written `commonjs` there.
 
 Save this as `greet.ts`, run `npx js2wasm greet.ts --target standalone`
 and run the JavaScript below in Node.js as an ES module.
@@ -168,8 +169,7 @@ Functions cannot cross this way.
 
 ## 7. Common CLI flags
 
-This table reflects the checkout. The `--emit-wat` option
-was added after 0.72.0.
+This table is for release 0.73.0.
 
 | Flag | What it does |
 |------|--------------|
@@ -180,6 +180,9 @@ was added after 0.72.0.
 | `-O1` .. `-O4` | Optimizer level. The default is `-O3`. See step 1 for optimizer setup. |
 | `--no-optimize` | Skip the optimizer. |
 | `--wat` | Print the module as text and write no files. |
+| `--component` | Build a [WebAssembly component](cli.md#--component) as a standalone library or a WASI command (default 0.2). |
+| [`--wasi-version`](cli.md#--wasi-version) | Select `0.1`, `0.2`, `0.3` or `latest` with `--target wasi`. |
+| `--wit` | Write the WIT interface alongside the standalone module or component. |
 | `--emit-wat` | Also write the module as text, `add.wat`. |
 | `--mode production` | Set `process.env.NODE_ENV` to `"production"` at compile time. |
 | `--define K=V` | Replace an identifier with a literal before compiling. |

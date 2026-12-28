@@ -92,7 +92,8 @@
         "src/frontend/typescript-names.ts",
         "src/frontend/typescript-package.ts",
         "src/frontend/typescript-syntax",
-        "src/frontend/function-export-signature.ts"
+        "src/frontend/function-export-signature.ts",
+        "src/ir/classes/shared-accessors.ts"
       ],
       "required": true,
       "entries": [
@@ -246,6 +247,7 @@
         "src/ir/analysis/evaluate-function.ts",
         "src/ir/analysis/fold-machine-operators.ts",
         "src/ir/analysis/operator-results.ts",
+        "src/ir/analysis/number-pairs.ts",
         "src/ir/analysis/stored-reads.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
@@ -503,6 +505,7 @@
         "src/backend/wasmgc/program/receiver-layout-bodies.ts",
         "src/backend/wasmgc/program/receiver-layout.ts",
         "src/backend/wasmgc/program/nested-receiver-fields.ts",
+        "src/backend/wasmgc/program/nested-value-consumers.ts",
         "src/backend/wasmgc/program/nested-field-proof.ts",
         "src/backend/wasmgc/program/bound-groups.ts",
         "src/backend/wasmgc/program/cursor-method-tags.ts",
@@ -877,6 +880,11 @@
     "mixed-needs-split": []
   },
   "externalPackages": [
+    {
+      "name": "@bytecodealliance/jco",
+      "layers": ["compiler"],
+      "reason": "Optional build tool for encoding components and adapting WASI commands."
+    },
     {
       "name": "node:*",
       "layers": ["frontend-ts", "compiler", "legacy-host", "standalone-platform"],
@@ -3310,6 +3318,11 @@
       "nextBoundary": "Frontend lowering of the initializers decorators add (#10131); moves with class-values.ts."
     },
     {
+      "path": "src/ir/classes/shared-accessors.ts",
+      "state": "clean",
+      "layer": "frontend-ts"
+    },
+    {
       "path": "src/ir/classes/class-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4089,6 +4102,14 @@
       "destination": "compiler",
       "owner": "9476",
       "nextBoundary": "The performance report on the command line (#9476): moves with src/cli.ts, its only caller."
+    },
+    {
+      "path": "src/cli/llvm-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10100",
+      "nextBoundary": "Move with src/cli-build-store.ts, which keys finished builds by the same clang."
     },
     {
       "path": "src/cli/source-file.ts",
@@ -6725,6 +6746,11 @@
       "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
+      "path": "src/runtime/page-drawing.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-elements.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -6735,7 +6761,17 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/page-grants.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/page-mount.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
     },
@@ -7462,6 +7498,14 @@
       "destination": "compiler",
       "owner": "10175",
       "nextBoundary": "The code for other realms in the files of a program (#10175); moves with test262-prepared-entry.ts, its one caller."
+    },
+    {
+      "path": "src/test262/runtime-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10350",
+      "nextBoundary": "Move runtime library selection with the Prepared compiler entry when it separates Script analysis from module assembly."
     },
     {
       "path": "src/test262/test262-prepared-entry.ts",

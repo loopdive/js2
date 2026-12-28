@@ -2,7 +2,9 @@
 import { callEffectsIn, type ProgramCode } from "../analysis/program-effects.js";
 import { closedOperation } from "../analysis/runtime-operations.js";
 import { suspendsFunction } from "../core/node-questions.js";
-import { mapArray, mapNestedBuffers, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { mapArray, type IrFunction } from "../core/nodes.js";
+import { recastInstruction } from "../packed/edits.js";
+import { onPacked } from "../packed/reading.js";
 
 /**
  * (#9857) Writes on each call what it does (`program-effects.ts`), so that the passes behind this one, which see one
@@ -13,16 +15,19 @@ export function describeCalls(functions: readonly IrFunction[], program: Program
   const effectsOf = callEffectsIn(functions, program);
   return mapArray(functions, (fn) => {
     if (suspendsFunction(fn)) return fn;
-    const describe = (instr: IrInstr): IrInstr => {
-      const nested = mapNestedBuffers(instr, (buffer) => mapArray(buffer, describe));
-      if (nested.kind !== "call" || closedOperation(nested)) return nested;
-      const effects = effectsOf(fn, nested);
-      return effects ? { ...nested, effects } : nested;
-    };
-    const blocks = mapArray(fn.blocks, (block) => {
-      const instrs = mapArray(block.instrs, describe);
-      return instrs === block.instrs ? block : { ...block, instrs };
+    // Keep the existing columns for union checks and the passes after them.
+    // Recast just the calls so their effect flags change with the annotations.
+    return onPacked(fn, (packed) => {
+      let changed = false;
+      packed.forEachInstruction((row) => {
+        const call = packed.sources[row]!;
+        if (call.kind !== "call" || closedOperation(call)) return;
+        const effects = effectsOf(fn, call);
+        if (!effects) return;
+        recastInstruction(packed, row, { ...call, effects });
+        changed = true;
+      });
+      return changed;
     });
-    return blocks === fn.blocks ? fn : { ...fn, blocks };
   });
 }
