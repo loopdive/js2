@@ -379,6 +379,7 @@
     "stylelint": "17.14.1",
     "tailwindcss": "4.3.3",
     "three": "0.185.1",
+    "tr46": "6.0.0",
     "ts-morph": "^27.0.2",
     "tsx": "4.23.1",
     "typescript": "5.9.3",
