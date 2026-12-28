@@ -108,9 +108,8 @@ bun build --compile --target=node --outfile js2wasm dist/js2wasm-standalone.mjs
 
 `build:standalone-cli` creates a relocatable `dist/js2wasm-standalone.mjs`
 bundle for native-executable workflows. Unlike the normal npm library build, it
-bundles the core compiler dependencies and embeds TypeScript's `lib.*.d.ts`
-declarations, so the generated file does not need to remain next to
-`node_modules/typescript/lib` after it is moved or compiled. The `--ts7`
+bundles the `typescript` package, which `--check-types` uses, so the generated file
+works without `node_modules` after it is moved or compiled. The `--ts7`
 preview backend and Binaryen optimizer remain development/optimization opt-ins
 and are not bundled into this standalone artifact. If you use `-O` with the
 standalone CLI, install `binaryen` next to the runner or put `wasm-opt` on PATH;
@@ -213,9 +212,8 @@ Web APIs, Node.js behaviour or compatibility with an arbitrary npm package.
 Use [real-package tests](tests/dogfood/README.md) to check those workloads.
 
 The [CLI reference](docs/cli.md#--ir) lists options and source patterns
-that js2 cannot handle. In particular, test dynamic code such as
-`eval` and `new Function` with the actual strings your program receives.
-The compiler can resolve [some strings ahead of time](tests/issue-9378-texts-passed-to-eval.test.ts).
+that js2 cannot handle. `eval` and `new Function` with strings that only run time
+knows put QuickJS into the module, which interprets them ([limits](docs/run-time-code.md)).
 For more on types, memory and runtime helpers, see the [FAQ](docs/faq.md).
 
 ## Methodology

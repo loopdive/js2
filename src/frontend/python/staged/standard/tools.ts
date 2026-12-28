@@ -59,6 +59,13 @@ def repeat(value, times):
     return iter([value] * times)
 
 
+def product(*iterables, repeat=1):
+    found = [()]
+    for values in [tuple(values) for values in iterables] * repeat:
+        found = [(*one, value) for one in found for value in values]
+    return iter(found)
+
+
 class _End:
     pass
 
@@ -87,6 +94,8 @@ const OPERATOR = `
 def index(value):
     if isinstance(value, int):
         return value + 0
+    if hasattr(type(value), "__index__"):
+        return value.__index__()
     raise TypeError(f"'{type(value).__name__}' object cannot be interpreted as an integer")
 `;
 

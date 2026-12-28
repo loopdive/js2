@@ -5,8 +5,8 @@
  * own. `shared/passed-as-proven.ts` finds the arguments such parameters take.
  */
 import type { ProvenDeclaration, ProvenType } from "../shared/proven-types.js";
-import { createProgram } from "../type-checker.js";
 import { ts } from "../ts-api.js";
+import { sourceProgram, type OwnProgram } from "./source-program.js";
 
 const { createArrayTypeNode, createKeywordTypeNode, createTypeReferenceNode } = ts.factory;
 const NODES: Readonly<Record<Extract<ProvenType, string>, () => ts.TypeNode>> = {
@@ -32,16 +32,16 @@ function placed<T extends ts.Node>(node: T, parent: ts.Node, pos: number, end: n
 
 /** `program` with the declarations of its own files typed as `proven`. The files are the same objects. */
 export function withDeclaredTypes(
-  program: ts.Program,
+  program: OwnProgram,
   host: ts.CompilerHost,
   proven: readonly ProvenDeclaration[],
-): ts.Program {
+): OwnProgram {
   if (proven.length === 0) return program;
   for (const { declaration, type } of proven) {
     const end = ts.isParameter(declaration) ? declaration.name.end : declaration.parameters.end;
     (declaration as { type?: ts.TypeNode }).type = typeNodeAt(type, end, declaration);
   }
-  return createProgram(program.getRootFileNames(), program.getCompilerOptions(), {
+  return sourceProgram(program.getRootFileNames(), program.getCompilerOptions(), {
     ...host,
     getSourceFile: (name) => program.getSourceFile(name),
   });

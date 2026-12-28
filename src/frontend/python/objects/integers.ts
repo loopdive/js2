@@ -31,6 +31,7 @@ import {
 } from "../syntax.js";
 import { F64, INTEGER, irTypeOf, isInt, isNumeric, type ValueType } from "../types.js";
 import { boxed } from "./conversions.js";
+import { asInt, canBeLong, isInteger } from "./integer-values.js";
 import { comparison } from "./operations.js";
 
 const OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "/" | "**" | "@">, string>> = {
@@ -48,14 +49,6 @@ const OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "/" | "**" | "@">,
 
 /** Each further one needs more code. */
 const MAX_LONG_EXPONENT = 1024;
-
-export const isInteger = ({ type }: PythonValue): boolean => type === INTEGER;
-export const isNumber = (value: PythonValue): boolean => isInteger(value) || isNumeric(value.type);
-
-/** An `int`, or a value that is no integer, as the operations on numbers take it: a long integer is none. */
-const asInt = (value: PythonValue): PythonValue => (isInteger(value) ? { ...value, type: "int" } : value);
-
-const canBeLong = (value: PythonValue): boolean => isInteger(value) && !value.range;
 
 /**
  * What `whenShort` answers for `values` as an `int` each, or `whenLong` if one of them is no number. The references
@@ -297,9 +290,3 @@ export const hashOfInteger = (
     (short) => hash(short!).id,
     () => long(body, "%", value, intConstant(body, 2 ** 31 - 1)),
   );
-
-/** `value` as an `int` if it is an integer. A long one raises an exception with the message of `failure`. */
-export function shortInteger(body: PythonBody, value: PythonValue, failure = "_integer_too_long"): PythonValue {
-  if (canBeLong(value)) body.failIf(isNaNumber(body, value.id), failure);
-  return asInt(value);
-}

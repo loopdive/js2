@@ -2,7 +2,7 @@
 //
 // A program is { name, note, source, lanes }. A lane is one way to run it: a row of benchmark-speed-data.js, sometimes
 // with `size` or `trend`, its runs [{ time, speed }] from the oldest to the newest. Speeds are relative to the section's
-// baseline (V8, except in the eval section).
+// baseline (V8).
 import {
   comparable,
   groupBy,
@@ -129,15 +129,17 @@ const KERNELS = {
   string: ["Text of 1,000 pieces", "Append in a loop"],
 };
 
-function kernels([cold, warm]) {
-  const lane = (rows, id) => {
-    const row = rows.find(({ path }) => path.endsWith(`/${id}.ts`));
-    return relative(row?.jsUs, row?.wasmUs);
+export function kernels([cold, warm]) {
+  const lane = (build, key, id) => {
+    const rowOf = (rows) => rows.find(({ path }) => path.endsWith(`/${id}.ts`));
+    const speed = (row) => relative(row?.jsUs, row?.[`${key}Us`]);
+    const row = rowOf(warm);
+    return { build, cold: speed(rowOf(cold)), warm: speed(row), problem: row?.[`${key}Problem`] };
   };
   const programs = Object.entries(KERNELS).map(([id, [name, note]]) => ({
     name,
     note,
-    lanes: [{ build: "WasmGC", cold: lane(cold, id), warm: lane(warm, id) }],
+    lanes: [lane("WasmGC", "wasm", id), lane("Linear memory", "linear", id)],
     source: () => measuredCode(`../examples/benchmarks/${id}.ts`),
   }));
   return [{ programs: fastestFirst(programs) }];
@@ -172,26 +174,16 @@ function wasmtime([rows, sizes]) {
   return [{ programs }];
 }
 
-const EVAL_ENGINES = {
-  "QuickJS-NG": "QuickJS",
-  "Bytecode interpreter": "js2 interpreter",
-  "AOT side module": "js2 compiler",
+const EVAL_TEXTS = {
+  known: ["A text js2 can work out", "Compiled with the program, without QuickJS"],
+  "run-time": ["A text that only exists at run time", "Runs in QuickJS, which js2 links for it"],
 };
 
-/** QuickJS is the baseline here: V8's own eval is not part of this measurement. */
-function dynamicCode([{ benchmarks }]) {
-  const time = (name, scenario) => benchmarks.find((row) => row.name === name && row.scenario === scenario).value;
-  const speed = (engine, scenario) => relative(time("QuickJS-NG", scenario), time(engine, scenario));
-  const programs = Object.entries(EVAL_ENGINES).map(([engine, name]) => ({
-    name,
-    lanes: [
-      {
-        cold: speed(engine, "cold process"),
-        warm: speed(engine, "hot eval"),
-        prepared: speed(engine, "hot prepared"),
-      },
-    ],
-  }));
+function evalTexts([data]) {
+  const programs = programsOf(SERIES.eval.rows(data)).map(({ name: id, lanes }) => {
+    const [name, note] = EVAL_TEXTS[id];
+    return { name, note, lanes, source: async () => data.programs.find((program) => program.id === id).source.trim() };
+  });
   return [{ programs }];
 }
 
@@ -211,7 +203,7 @@ const SECTIONS = {
     files: ["wasm-host-wasmtime-hot-runtime.json", "wasm-host-wasmtime-module-size-per-test.json"],
     groups: wasmtime,
   },
-  eval: { files: ["runtime-eval-engines.json"], groups: dynamicCode },
+  eval: { files: [SERIES.eval.file], groups: evalTexts },
 };
 
 const loaded = new Map();

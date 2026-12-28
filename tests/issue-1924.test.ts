@@ -226,7 +226,7 @@ describe("#1924 — IR verifier instruction-level type rules", () => {
       valueCount: 64,
     };
     const errors = verifyIrFunction(fn);
-    expect(errors.some((e) => /slot\.write slot index 5 out of bounds/.test(e.message))).toBe(true);
+    expect(errors.some((e) => /slot\.write slotIndex 5 out of bounds/.test(e.message))).toBe(true);
   });
 
   it("accepts a string.len whose resultType is f64", () => {

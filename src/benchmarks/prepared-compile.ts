@@ -24,10 +24,11 @@ import {
   requiredPreparedPerformanceReport,
   requiredPreparedTypedOperations,
 } from "../test262/test262-prepared-entry.js";
+import { optimizeModule } from "../native/webassembly/optimize-module.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
-import type { LaneWidth } from "../shared/contracts/build-preference.js";
+import type { LaneWidth, ModuleOptimizer } from "../shared/contracts/build-preference.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { transpileModule } from "../type-checker.js";
 import { ts } from "../ts-api.js";
@@ -60,7 +61,14 @@ export interface PreparedBenchmarkOptions {
    * same path. The module then has one import, the exchange with the page.
    */
   readonly usesPage?: boolean;
-  /** wasm-opt level; omitted, the binary ships as emitted. */
+  /** (#10176) `CompileOptions.optimizer`. A page's module keeps js2's own code: LLVM refuses its import. */
+  readonly optimizer?: ModuleOptimizer;
+  /**
+   * `"throw"`: a package's code that cannot be compiled throws when it is reached, as in the package's own compile,
+   * and does not refuse the program. For a harness that checks the program's answers.
+   */
+  readonly unsupportedCode?: "throw";
+  /** wasm-opt level; omitted, wasm-opt does not run. */
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
   readonly prefer?: OptimizeOptions["prefer"];
@@ -79,6 +87,9 @@ export interface PreparedBenchmarkOptions {
   /** (#9476) Asks for `reported`. */
   readonly performanceReport?: boolean;
 }
+
+/** (#10176) The linear memory that every published benchmark shows: optimized by LLVM. */
+export const LINEAR_COMPILE = { target: "linear", optimizer: "llvm" } as const satisfies PreparedBenchmarkOptions;
 
 interface PreparedBenchmarkBuildBase {
   readonly compilerPath: typeof PREPARED_COMPILER_PATH;
@@ -198,6 +209,8 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
   const { target, prefer, laneWidth, forcedMisses, performanceReport } = options;
   const common = {
     allowJs: true,
+    // No benchmark reads the text, which takes gigabytes for a program the size of TypeScript.
+    emitWat: false,
     target,
     prefer,
     laneWidth,
@@ -212,7 +225,33 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     ...common,
     wholeProgram,
     ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
+    ...(options.unsupportedCode ? { unsupportedCode: options.unsupportedCode } : {}),
   });
+}
+
+/** `emitted` through the optimizers that `options` ask for: LLVM, then wasm-opt. */
+export async function optimizeBenchmark(emitted: Uint8Array, options: PreparedBenchmarkOptions) {
+  const { target, prefer, optimizeLevel: level } = options;
+  const input = options.optimizer && !options.usesPage ? optimizeModule(emitted, "-O2") : emitted;
+  const requested = options.wasmBranchProfile;
+  const optimized = level
+    ? await optimize(input, {
+        ...requestedOptimization({ optimize: level, prefer, target }),
+        passes: options.optimizePasses,
+        preserveNames: options.preserveNames,
+        isWholeProgram: target !== "linear",
+        wasmBranchProfile: target === "standalone" ? requested : undefined,
+      })
+    : { binary: input, optimized: false, warning: undefined, branchHints: undefined };
+  const profileWarning =
+    requested &&
+    (!level
+      ? "Wasm branch profile was not applied because optimizeLevel was not requested."
+      : target !== "standalone"
+        ? "Wasm branch profiles require the standalone benchmark target."
+        : undefined);
+  const warning = [optimized.warning, profileWarning].filter(Boolean).join("\n");
+  return { ...optimized, warning };
 }
 
 async function buildPrepared(
@@ -220,7 +259,7 @@ async function buildPrepared(
   options: PreparedBenchmarkOptions,
   started: number,
 ): Promise<PreparedBenchmarkBuild> {
-  const { target, prefer, optimizeLevel: level } = options;
+  const { target, optimizeLevel: level } = options;
   if (
     options.truthinessProfiling &&
     (target !== "standalone" || options.usesPage || (level && options.truthinessProfiling.mode === "map"))
@@ -246,7 +285,7 @@ async function buildPrepared(
       stage: "refused",
       error: firstError(result.errors),
     };
-  const aborts = requiredPreparedAbortBodies(result) ?? [];
+  const aborts = options.unsupportedCode ? [] : (requiredPreparedAbortBodies(result) ?? []);
   if (aborts.length > 0) {
     const listed = aborts.slice(0, 3).map((a) => `${a.name}: ${a.code}: ${a.detail}`);
     return {
@@ -258,24 +297,7 @@ async function buildPrepared(
   }
   const report = requiredPreparedPerformanceReport(result);
   const optimizeStarted = performance.now();
-  const requested = options.wasmBranchProfile;
-  const optimized = level
-    ? await optimize(result.binary, {
-        ...requestedOptimization({ optimize: level, prefer, target }),
-        passes: options.optimizePasses,
-        preserveNames: options.preserveNames,
-        isWholeProgram: true,
-        wasmBranchProfile: target === "standalone" ? requested : undefined,
-      })
-    : { binary: result.binary, optimized: false, warning: undefined, branchHints: undefined };
-  const profileWarning =
-    requested &&
-    (!level
-      ? "Wasm branch profile was not applied because optimizeLevel was not requested."
-      : target !== "standalone"
-        ? "Wasm branch profiles require the standalone benchmark target."
-        : undefined);
-  const warning = [optimized.warning, profileWarning].filter(Boolean).join("\n");
+  const optimized = await optimizeBenchmark(result.binary, options);
   const optimizeMs = performance.now() - optimizeStarted;
   const leaked = hostImports(optimized.binary, options);
   if (leaked.length > 0)
@@ -291,7 +313,7 @@ async function buildPrepared(
     binary: optimized.binary,
     optimizeMs,
     optimized: optimized.optimized,
-    ...(warning ? { optimizeWarning: warning } : {}),
+    ...(optimized.warning ? { optimizeWarning: optimized.warning } : {}),
     ...(optimized.branchHints === undefined ? {} : { branchHints: optimized.branchHints }),
     abortSites: requiredPreparedAbortSites(result) ?? [],
     ...(report

@@ -108,7 +108,7 @@ describe("#9526 the middle end finds the words (Prepared standalone)", () => {
   ])("%s keeps its counter in an i32", async (_name, body) => {
     const { run, wat } = await compiled(body);
     expect(run()).toBe(new Function(body)());
-    expect(wat).toMatch(/\(local \$\$loop_i i32\)/);
+    expect(wat).toMatch(/\(local \$\$loop_i#checked i32\)/);
   });
 
   it.each<[string, string]>([

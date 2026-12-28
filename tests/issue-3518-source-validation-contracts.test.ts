@@ -19,7 +19,6 @@ import * as oldStrings from "../src/ir/string-runtime.js";
 import * as strings from "../src/ir/core/string-runtime.js";
 import * as oldSites from "../src/ir/strings/counted-string-append-provenance.js";
 import * as sites from "../src/shared/contracts/ir-counted-string-site-id.js";
-import * as oldSurrogates from "../src/string-surrogate.js";
 import * as surrogates from "../src/shared/contracts/string-surrogate.js";
 import * as oldSymbols from "../src/ir/runtime-symbols.js";
 import * as symbols from "../src/ir/core/runtime-symbols.js";
@@ -48,7 +47,6 @@ const aliases: readonly [string, object, object, readonly string[]][] = [
   ["producer", oldProducer, producer, []],
   ["String semantics", oldStrings, strings, []],
   ["counted site grammar", oldSites, sites, []],
-  ["surrogates", oldSurrogates, surrogates, []],
   ["runtime symbols", oldSymbols, symbols, []],
   ["Date callables", oldDates, dates, []],
 ];
@@ -260,15 +258,14 @@ describe("Phase A source validation contracts", () => {
   });
 
   it.each([
-    ["", false, ""],
-    ["a", false, "0061"],
-    ["😀", false, "d83dde00"],
-    ["\ud800", true, "d800"],
-    ["\udc00", true, "dc00"],
-    ["\ud800a", true, "d8000061"],
-  ] as const)("keeps surrogate identity for %j", (input, lone, hex) => {
+    ["", false],
+    ["a", false],
+    ["😀", false],
+    ["\ud800", true],
+    ["\udc00", true],
+    ["\ud800a", true],
+  ] as const)("keeps surrogate identity for %j", (input, lone) => {
     expect(surrogates.hasLoneSurrogate(input)).toBe(lone);
-    expect(surrogates.hexCodeUnits(input)).toBe(hex);
   });
 
   it.each(["getDate", "getMonth", "getFullYear"] as const)(

@@ -9,10 +9,17 @@ import { sourceFilePath } from "./cli/source-file.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory } from "./cli-cache-directory.js";
+import { PROGRAM_SUFFIX } from "./native/clang.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
+import { isPackageLink, PACKAGE_LINKS, type PackageLink } from "./shared/contracts/package-link.js";
 import { type ReachRequest, reachRequest, runReach } from "./reach/command-line.js";
 import { isLibraryLink, LIBRARY_LINKS, type LibraryLink } from "./shared/contracts/library-link.js";
-import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
+import {
+  BUILD_PREFERENCES,
+  type BuildPreference,
+  isBuildPreference,
+  type ModuleOptimizer,
+} from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
 // the cache only helps modules compiled after it is enabled. Namespace import
@@ -107,6 +114,9 @@ Options:
   --ir              Compile a program without what the compiler does not support
                     yet: that code throws when it is reached (#8980). Without the
                     flag such code is an error.
+  --experimental-decorators
+                    Run the decorators of TypeScript files as TypeScript's older
+                    ones, as the setting experimentalDecorators does (#10162).
   --guard-keys      Let object[key] find only what the program stored, never
                     __proto__, constructor or a member of a built-in, so that
                     data cannot reach what all code shares (#9190).
@@ -125,6 +135,9 @@ Options:
                     Leave the source text of functions out, which makes the
                     module smaller. A function converted to a string is then
                     "function () { [native code] }" (#9894).
+  --no-quickjs      Leave QuickJS out: an eval or Function whose text is known
+                    only at run time then throws an EvalError. By default js2
+                    puts QuickJS into a program with such a call (#10218).
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
@@ -182,6 +195,9 @@ Options:
                     -Oz in place of the -O level, 'quick-build' leaves the
                     optimizers out, for a program that runs once.
                     Default: a balance.
+  --optimizer llvm  With --target linear: LLVM optimizes the module before
+                    wasm-opt does. Often faster, larger, and a longer build.
+                    Needs clang 18 or newer and fails without it.
   --library-link <m>
                     How a program gets js2's own libraries, such as console and
                     URL: whole-program (default) compiles them with it, static
@@ -189,6 +205,12 @@ Options:
                     (default with --cache-dir and -O0 or --prefer
                     quick-build), dynamic writes that library as a file of its
                     own, which many programs share.
+  --package-link <m>
+                    How a program gets its npm packages: whole-program
+                    (default) compiles and optimizes them with it, static
+                    compiles each once and joins the finished parts, so a
+                    build after an edit takes seconds. The program runs
+                    slower where it calls its packages often.
   --cache-dir <dir> Keep this build and its optimized functions here. A later
                     build of the same program takes the whole of it, another
                     one links the functions that did not change. The
@@ -263,13 +285,17 @@ let hostBridge: "auto" | "off" = "auto";
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
 let prefer: BuildPreference | undefined;
 let libraryLink: LibraryLink | undefined;
+let packageLink: PackageLink | undefined;
+let optimizer: ModuleOptimizer | undefined;
 let target: "linear" | "wasi" | "standalone" = "standalone";
 let quiet = false;
 let ir = false;
 let guardKeys = false;
+let experimentalDecorators = false;
 let freezeBuiltIns = false;
 let reach: ReachRequest | undefined;
 let omitFunctionSource = false;
+let hasQuickJs = true;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
@@ -319,6 +345,13 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     prefer = value;
+  } else if (arg === "--optimizer" || arg.startsWith("--optimizer=")) {
+    const value = arg === "--optimizer" ? args[++i] : arg.slice("--optimizer=".length);
+    if (value !== "llvm") {
+      console.error(`Unknown optimizer: ${value} (expected llvm)`);
+      process.exit(1);
+    }
+    optimizer = value;
   } else if (arg === "--check-types") {
     checkTypes = true;
   } else if (arg === "--skip-semantic-diagnostics") {
@@ -349,6 +382,8 @@ for (let i = 0; i < args.length; i++) {
     ir = true;
   } else if (arg === "--guard-keys") {
     guardKeys = true;
+  } else if (arg === "--experimental-decorators") {
+    experimentalDecorators = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
   } else if (["--reach", "--accept-reach", "--check-reach"].includes(arg.split("=")[0]!)) {
@@ -360,6 +395,8 @@ for (let i = 0; i < args.length; i++) {
     reach = request;
   } else if (arg === "--omit-function-source") {
     omitFunctionSource = true;
+  } else if (arg === "--no-quickjs") {
+    hasQuickJs = false;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
@@ -371,6 +408,13 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     libraryLink = value;
+  } else if (arg === "--package-link" || arg.startsWith("--package-link=")) {
+    const value = arg === "--package-link" ? args[++i] : arg.slice("--package-link=".length);
+    if (!isPackageLink(value)) {
+      console.error(`Unknown package link: ${value} (expected ${PACKAGE_LINKS.join(", ")})`);
+      process.exit(1);
+    }
+    packageLink = value;
   } else if (arg === "--beside-linear") {
     besideLinear = true;
   } else if (arg === "--beside-native") {
@@ -493,7 +537,7 @@ if (!inputPath) {
 native ||= !besideNative && Object.keys(nativeOptions).length > 0;
 
 if (native) {
-  const other = args.find((arg) => /^--(target|standalone|wat|emit-wat|host-bridge)\b/.test(arg));
+  const other = args.find((arg) => /^--(target|standalone|wat|emit-wat|host-bridge|optimizer)\b/.test(arg));
   if (other || explainMode !== undefined) {
     console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
     process.exit(1);
@@ -544,21 +588,26 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 // used to dump artifacts into `node_modules` (loopdive/js2wasm#389). Writing to the
 // CWD keeps output in the user's working tree; `-o <dir>` still overrides.
 const dir = outDir ? resolve(outDir) : process.cwd();
-const programPath = resolve(dir, name);
+const programPath = resolve(dir, `${name}${PROGRAM_SUFFIX}`);
 if ((native || besideNative) && programPath === absInput) {
   console.error(`error: the program would replace ${absInput}. Choose another directory with --out`);
   process.exit(1);
 }
 
 // The report names places in the code of a program that is compiled as one.
-if (explainMode !== undefined || cpuProfile) libraryLink = "whole-program";
+if (explainMode !== undefined || cpuProfile) {
+  libraryLink = "whole-program";
+  packageLink = undefined;
+}
 
 const compileOptions = {
   regExpLink,
   emitWat: emitWat || watOnly,
   optimize,
   ...(prefer ? { prefer } : {}),
+  ...(optimizer ? { optimizer } : {}),
   ...(libraryLink ? { libraryLink } : {}),
+  ...(packageLink ? { packageLink } : {}),
   target,
   ...(native
     ? {
@@ -569,9 +618,11 @@ const compileOptions = {
       }
     : {}),
   ...(ir ? { ir } : {}),
+  ...(experimentalDecorators ? { experimentalDecorators: true } : {}),
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(omitFunctionSource ? { omitFunctionSource } : {}),
+  ...(hasQuickJs ? {} : { runtimeEvalProvider: false }),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   ...(besideLinear ? { besideLinear } : {}),
@@ -598,12 +649,15 @@ if (reach) {
 if (cacheDirectory) useFunctionStore(openFunctionStore(cacheDirectory));
 // (#9263) A development build, whose size does not count, goes on finished libraries where nobody chose.
 const isDevelopmentBuild = cacheDirectory && (optimize === false || prefer === "quick-build");
-const usesLibraries = Boolean(libraryLink ? libraryLink !== "whole-program" : isDevelopmentBuild);
+const usesLibraries = Boolean(
+  libraryLink ? libraryLink !== "whole-program" : isDevelopmentBuild || packageLink === "static",
+);
 if (usesLibraries) {
   const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
   useLibraryStore(openLibraryStore(cacheDirectory ?? defaultCacheDirectory(dirname(absInput))));
 }
-if (cacheDirectory) {
+// The store does not know which clang a build with LLVM comes from.
+if (cacheDirectory && !optimizer) {
   const { openBuildStore } = await import("./cli-build-store.js");
   useBuildStore(openBuildStore(cacheDirectory, { usesLibraries }));
 }
@@ -712,7 +766,8 @@ if (watOnly) {
 mkdirSync(dir, { recursive: true });
 /** Builds the program for this machine from its module. */
 async function writeProgram(binary: Uint8Array): Promise<void> {
-  const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
+  const { buildExecutable } = await import("./native/build-executable.js");
+  const { NativeBuildError } = await import("./native/clang.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
     const { compiler } = buildExecutable(binary, programPath, nativeOptions);

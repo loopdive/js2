@@ -42,6 +42,16 @@ export const keyOf = (value: Scalar): string =>
     ? value.name
     : `${value.kind} ${typeof value.value === "string" ? JSON.stringify(value.value) : Object.is(value.value, -0) ? "-0" : value.value}`;
 
+/** A host string holds both text and byte sequences known during translation. */
+export function repeated(value: string, count: number | boolean, at: Node): string {
+  try {
+    return value.repeat(Math.max(0, Number(count)));
+  } catch (error) {
+    if (error instanceof RangeError) return refuse("the repeated sequence is too large to evaluate", at);
+    throw error;
+  }
+}
+
 const isRepetition = (text: Value, count: Value): boolean => typeName(text) === "str" && typeName(count) === "int";
 
 /** `left operator right` for numbers and texts; undefined for other values. */
@@ -61,7 +71,7 @@ export function calculated(
   if (operator === "*") {
     const [text, count] = left.kind === "str" ? [left, right] : [right, left];
     if (text.kind === "str" && (count.kind === "int" || count.kind === "bool"))
-      return str(text.value.repeat(Math.max(0, Number(count.value))));
+      return str(repeated(text.value, count.value, at));
   }
   if (!isText && !(isNumber(left) && isNumber(right))) return undefined;
   if (isBitOperator(operator) && (typeName(left) === "float" || typeName(right) === "float"))
@@ -100,19 +110,27 @@ const COMPARE: Readonly<
   ">=": (left, right) => left >= right,
 };
 
-/** A comparison of numbers or of texts; undefined for other values. */
+/** A comparison of numbers, texts or byte sequences; undefined for other values. */
 export function compared(
   residual: Residual,
   operator: ComparisonOperator,
   left: Value,
   right: Value,
 ): Scalar | undefined {
-  const areNumbers = isNumber(left) && isNumber(right);
-  if (!areNumbers && !(typeName(left) === "str" && typeName(right) === "str")) return undefined;
   const compare = COMPARE[operator];
   if (!compare) return undefined;
+  if (left.kind === "bytes" && right.kind === "bytes") return bool(compare(left.value, right.value));
+  const areNumbers = isNumber(left) && isNumber(right);
+  if (!areNumbers && !(typeName(left) === "str" && typeName(right) === "str")) return undefined;
   const [one, two] = [left as Scalar, right as Scalar];
   const comparable = ({ value }: Constant): number | string => (typeof value === "string" ? value : Number(value));
+  // Python goes by whole characters, JavaScript by halves of those beyond U+FFFF.
+  if (one.kind === "str" && two.kind === "str" && /[\ud800-\udfff]/.test(one.value + two.value)) {
+    const [codes, others] = [one, two].map(({ value }) => [...value].map((char) => char.codePointAt(0)!));
+    const place = codes!.findIndex((code, index) => code !== others![index]);
+    const [first, second] = place < 0 ? [codes!.length, others!.length] : [codes![place]!, others![place] ?? -1];
+    return bool(compare(first, second));
+  }
   if (isConstant(one) && isConstant(two)) return bool(compare(comparable(one), comparable(two)));
   // Not for a float, which can be nan.
   if (typeName(one) === "int" && keyOf(one) === keyOf(two)) return bool(compare(0, 0));

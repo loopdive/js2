@@ -18,7 +18,9 @@ import { joinArrays, joinsLists } from "./proven-array-copies.js";
 import { iteratedArray, provenElements } from "./proven-array-iteration.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
 import { lowerArrayCall, lowerArrayTest, ProvenArrayMember } from "./proven-array-sites.js";
+import { type TypedArrayStructs, typedArrayStructs } from "./proven-typed-arrays.js";
 import type { ElementsByIndex } from "../arrays/place-loops.js";
+import { IndexedInstance } from "./indexed-instances.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import {
   passedStorage,
@@ -156,6 +158,8 @@ export interface SealedSites {
   readonly call: SealedCallLowering;
   readonly addend: SealedAddendLowering;
   member(access: ts.Node): MemberSite | undefined;
+  /** (#10199) Whether `receiver` is a struct, where the call also reaches values with a built-in method. */
+  isStructInCall(call: ts.CallExpression, builder: IrFunctionBuilder, receiver: IrValueId): IrValueId | undefined;
   /** (#9115) The array that `expr` makes, where it is a proven one. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
   /** (#9848) The elements that the loop reads of `iterated`, where that is a proven array. */
@@ -194,6 +198,8 @@ export interface SealedSites {
   /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
   construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
   readonly instanceTest: SealedInstanceTestLowering;
+  /** (#10028) */
+  readonly typedArrays: TypedArrayStructs;
 }
 
 type Primitive = "number" | "boolean" | "string";
@@ -220,13 +226,17 @@ export function sealedSites(
       lowerArrayTest(call, builder, arrays, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
+    typedArrays: typedArrayStructs(shapes),
     member(node) {
       const access = accesses.get(node);
       if (access) return new SealedMember(access, shapes, homes, bodies);
       if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
       const array = arrays.accesses.get(node);
-      return array && new ProvenArrayMember(node, array, shapes);
+      if (array) return new ProvenArrayMember(node, array, shapes);
+      return facts.indexed.has(node) ? new IndexedInstance(shapes.header) : undefined;
     },
+    isStructInCall: (call, builder, receiver) =>
+      facts.mixedCalls.has(call) ? isInstance(builder, receiver, shapes.header) : undefined,
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);
       if (!array) return undefined;

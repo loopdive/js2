@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { evaluateStartup } from "../src/backend/wasmgc/startup/evaluated-startup.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
+import { packModule, unpackModule } from "../src/wasm/physical/packed-code.js";
 import type { StartModule } from "../src/wasm/physical/started-module.js";
 
 /** Its start makes one record with a 7, which `run` reads. */
@@ -69,11 +70,12 @@ const startWith =
   };
 
 it("reads the objects of a start that took all its steps", () => {
+  const program = packModule(PROGRAM, false);
   let steps = 1n;
-  while (evaluateStartup(PROGRAM, startWith(steps)) === PROGRAM) steps++;
+  while (evaluateStartup(program, startWith(steps)) === program) steps++;
   expect(steps).toBeGreaterThan(1n);
 
-  const evaluated = evaluateStartup(PROGRAM, startWith(steps));
+  const evaluated = unpackModule(evaluateStartup(packModule(PROGRAM, false), startWith(steps)));
   // The start of the program is done, so its code is gone.
   expect(evaluated.functions[0]!.body).toEqual([{ op: "unreachable" }]);
   const { run } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(evaluated) as BufferSource)).exports;

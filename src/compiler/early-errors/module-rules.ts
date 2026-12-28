@@ -9,7 +9,7 @@ import { isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
 import type { EarlyErrorContext } from "./context.js";
-import { findInnermostNodeAtPosition, isInYieldParamContext, isStrictMode } from "./predicates.js";
+import { findInnermostNodeAtPosition, isFieldInitializer, isInYieldParamContext, isStrictMode } from "./predicates.js";
 
 /**
  * `export default const/var/let` — always a SyntaxError.
@@ -524,8 +524,9 @@ export function checkReservedIdentifiers(ctx: EarlyErrorContext): void {
         // there even within a module. Walk up to the nearest function
         // boundary to determine the context.
         let reserved = false;
+        let child: ts.Node = node;
         let c: ts.Node | undefined = node.parent;
-        while (c) {
+        while (c && !isFieldInitializer(child)) {
           if (ts.isArrowFunction(c)) {
             // Arrow functions inherit [+Await] from their enclosing context —
             // they do NOT reset it. If async, mark reserved and stop.
@@ -541,12 +542,14 @@ export function checkReservedIdentifiers(ctx: EarlyErrorContext): void {
             // function, it's evaluated in the ENCLOSING scope's [Await] context,
             // not the function's own body. Keep walking up. (#1068)
             if ((c as any).name === node) {
+              child = c;
               c = c.parent;
               continue;
             }
             reserved = !!c.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
             break;
           }
+          child = c;
           c = c.parent;
         }
         // No enclosing function — module top level is [+Await]
@@ -555,9 +558,9 @@ export function checkReservedIdentifiers(ctx: EarlyErrorContext): void {
         }
         // §13.1.1: in a Module `await` is no Identifier at all, inside a plain function too
         // (`function f() { var await; }`). Only an explicit Module goal says so (a syntactic module may be the
-        // runner's synthetic Script wrapper), and only for a binding: TypeScript reads some top-level
+        // runner's synthetic Script wrapper), and at the top level only for a binding: there TypeScript reads some
         // AwaitExpressions (`await /x/`) as an identifier reference.
-        if (ctx.moduleGoal && isBindingName(node)) reserved = true;
+        if (ctx.moduleGoal && (c || isBindingName(node))) reserved = true;
         if (reserved) {
           ctx.addError(
             node,

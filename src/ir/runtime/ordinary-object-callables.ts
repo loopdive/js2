@@ -99,6 +99,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.dense-elements": declaration("js.object.dense-elements", [EXTERNAL], [EXTERNAL]),
   "js.object.dense-length": declaration("js.object.dense-length", [EXTERNAL], [I32]),
   "js.object.dense-number": declaration("js.object.dense-number", [EXTERNAL, I32], [FLAGS]),
+  // (#9598) The element of a dense array at an index, null for a hole, an index past the end and any other value.
+  "js.object.dense-element": declaration("js.object.dense-element", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-backward-mask-scan": declaration(
     "js.object.try-array-backward-mask-scan",
@@ -128,6 +130,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.try-read-symbol-method": declaration("js.object.try-read-symbol-method", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.keep-key-hash": declaration("js.object.keep-key-hash", [EXTERNAL], [EXTERNAL]),
+  // 1 for an own property of an array, 0 for none, 2 where `js.object.has-own` has to answer.
+  "js.object.try-array-has-own": declaration("js.object.try-array-has-own", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#9153) It stores the value where the receiver itself has a writable data property of the key, and says so.
   "js.object.try-write-own-data": declaration(
@@ -309,6 +313,25 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL],
   ),
   "js.object.grow-shared-array-buffer": declaration("js.object.grow-shared-array-buffer", [EXTERNAL, FLAGS], []),
+  // (#10122) Shared buffers in a memory with other programs: a buffer's name in all of them and another buffer by its name;
+  // the write of a converted value where the element holds the bits of another; a waiter for such an element (0 where it is
+  // another value), the number of waiters woken, whether one is, and whether it was when it left; and what tells this
+  // program that one of its waiters is woken, with the wait for that, in milliseconds.
+  "js.object.shared-buffer-name": declaration("js.object.shared-buffer-name", [EXTERNAL], [FLAGS]),
+  "js.object.shared-buffer-named": declaration("js.object.shared-buffer-named", [FLAGS], [EXTERNAL]),
+  "js.object.shared-element-replace": declaration(
+    "js.object.shared-element-replace",
+    [EXTERNAL, FLAGS, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
+  "js.object.shared-element-wait": declaration("js.object.shared-element-wait", [EXTERNAL, FLAGS, EXTERNAL], [FLAGS]),
+  "js.object.shared-element-notify": declaration("js.object.shared-element-notify", [EXTERNAL, FLAGS, FLAGS], [FLAGS]),
+  "js.object.shared-waiter-woken": declaration("js.object.shared-waiter-woken", [FLAGS], [BOOLEAN]),
+  "js.object.shared-waiter-leave": declaration("js.object.shared-waiter-leave", [FLAGS], [BOOLEAN]),
+  "js.object.shared-mail": declaration("js.object.shared-mail", [], [FLAGS]),
+  "js.object.shared-mail-wait": declaration("js.object.shared-mail-wait", [FLAGS, FLAGS], []),
+  // (#10123) A question to the host of the threads (`thread-host.ts`).
+  "js.object.ask-threads": declaration("js.object.ask-threads", [FLAGS, FLAGS, FLAGS], [FLAGS]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (negative for none), the next live index at or after one (-1
   // at the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry where the
@@ -731,6 +754,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
   // (#9168) What a program exchanges with its page (`page-abi.ts`).
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
+  // (#10218) What it exchanges with the QuickJS in it (`engine-abi.ts`).
+  "js.object.engine": declaration("js.object.engine", [FLAGS, FLAGS], [FLAGS]),
   /** (#9387) `() -> bits`: 32 random bits of the host. */
   "js.object.host-random": declaration("js.object.host-random", [], [FLAGS]),
   // (#9314) A whole string between the module and its embedder (`text-copy-abi.ts`).

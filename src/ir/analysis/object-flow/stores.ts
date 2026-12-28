@@ -70,7 +70,7 @@ export class Stores {
   }
 
   #storeUnder(key: Key, target: Access, into: Known, value: Known): void {
-    this.evaluation.flow.store(into, key, value);
+    this.evaluation.flow.store(into, key, value, target);
     // It passes over the accessors that `this` finds before those of the parent.
     if (isThroughSuper(target) && typeof key === "string")
       for (const object of objectsOf(into)) object.definesItself(key, false);
@@ -82,11 +82,11 @@ export class Stores {
     return isThroughSuper(target) ? this.evaluation.self(expression) : this.evaluation.expression(expression);
   }
 
-  bind(symbol: ts.Symbol | undefined, { text }: ts.Identifier, value: Known): void {
-    this.evaluation.names.bind(symbol, value);
-    if (!symbol || !this.evaluation.isOwn(symbol)) this.evaluation.names.writeGlobal(text, value);
+  bind(symbol: ts.Symbol | undefined, name: ts.Identifier, value: Known): void {
+    this.evaluation.names.bind(symbol, value, name);
+    if (!symbol || !this.evaluation.isOwn(symbol)) this.evaluation.names.writeGlobal(name.text, value);
     // Inside `with`, the name may be a property.
-    this.evaluation.flow.store(this.scopeObjects, text, value);
+    this.evaluation.flow.store(this.scopeObjects, name.text, value);
   }
 
   #bindPattern(pattern: ts.BindingPattern, value: Known): void {

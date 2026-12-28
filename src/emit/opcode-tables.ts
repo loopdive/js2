@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr } from "../ir/types.js";
-import type { SOURCE_POS } from "../wasm/model/instructions.js";
+import type { StructuredOp } from "../wasm/model/instruction-operands.js";
 import type { WasmEncoder } from "./encoder.js";
 import { GC, OP, SIMD, TYPE } from "./opcodes.js";
 
@@ -14,12 +14,9 @@ function simd(code: number): number[] {
 
 export type Opcode = number | readonly number[];
 
-/** Instructions that `encodeInstr` spells out: they hold nested code or a list of numbers, or end in a fixed byte. */
-export type StructuredOp = "block" | "loop" | "if" | "try" | "try_table" | "br_table" | "i8x16.shuffle" | "memory.init";
-
 /**
  * The opcode of every other instruction: one byte, or a fixed byte sequence (a prefix plus a sub-opcode, or an opcode
- * plus constant operand bytes). What varies behind it is in `operands.ts`.
+ * plus constant operand bytes). What varies behind it is in `wasm/model/instruction-operands.ts`.
  */
 const OPCODE = {
   br: OP.br,
@@ -227,6 +224,12 @@ const OPCODE = {
   "i32.atomic.rmw.add": [OP.atomic_prefix, 0x1e],
   "i32.atomic.rmw.cmpxchg": [OP.atomic_prefix, 0x48],
   "i64.atomic.rmw.cmpxchg": [OP.atomic_prefix, 0x49],
+  "i32.atomic.load8_u": [OP.atomic_prefix, 0x12],
+  "i32.atomic.load16_u": [OP.atomic_prefix, 0x13],
+  "i32.atomic.store8": [OP.atomic_prefix, 0x19],
+  "i32.atomic.store16": [OP.atomic_prefix, 0x1a],
+  "i32.atomic.rmw8.cmpxchg_u": [OP.atomic_prefix, 0x4a],
+  "i32.atomic.rmw16.cmpxchg_u": [OP.atomic_prefix, 0x4b],
   "v128.load": simd(SIMD.v128_load),
   "v128.store": simd(SIMD.v128_store),
   "v128.not": simd(SIMD.v128_not),
@@ -313,11 +316,6 @@ const OPCODE = {
   "v128.load32_zero": simd(SIMD.v128_load32_zero),
   "v128.load64_zero": simd(SIMD.v128_load64_zero),
 } as const satisfies Record<Exclude<Instr["op"], StructuredOp>, Opcode>;
-
-/** The ops whose instruction carries nothing but the op: only these may be encoded from the table alone. */
-export type BareOp = {
-  [K in Instr["op"]]: Exclude<keyof Extract<Instr, { op: K }>, "op" | typeof SOURCE_POS> extends never ? K : never;
-}[Instr["op"]];
 
 export const OPCODES: ReadonlyMap<string, Opcode> = new Map(Object.entries(OPCODE));
 

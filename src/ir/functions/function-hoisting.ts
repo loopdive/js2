@@ -51,7 +51,7 @@ import { holdsDirectEval } from "../eval/text-at-call.js";
 import { isEntryLexical } from "./entry-lexicals.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { areCaptures, mayBeWritten, sharedStorage } from "./shared-bindings.js";
-import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
+import { directFunctionExit, statementsThroughReturn } from "../../shared/function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 import { isFunctionScopeBoundary, parametersOf, type VarScope } from "../../shared/var-scopes.js";
 
@@ -111,12 +111,13 @@ export function executableStatements(
   // code or hoisted declaration needs its entry cell. Dynamic lookup can name it unseen.
   let staticScope: boolean | undefined;
   const unobserved = (d: ts.VariableDeclaration): boolean => {
-    if (nested || !cx.checker || cx.objectEnvironment || !ts.isIdentifier(d.name)) return false;
+    const { checker } = cx;
+    if (nested || !checker || cx.objectEnvironment) return false;
     const statement = d.parent.parent;
     if (!ts.isVariableStatement(statement) || statement.parent !== enclosingFunctionBody(d)) return false;
+    const names = ts.isIdentifier(d.name) ? [d] : [...patternLeaves(d.name)];
     return (
-      cx.checker.getSymbolAtLocation(d.name) !== undefined &&
-      !isEntryLexical(d, cx.checker) &&
+      names.every((name) => checker.getSymbolAtLocation(name.name) !== undefined && !isEntryLexical(name, checker)) &&
       (staticScope ??= !hasWithStatement(statement.parent) && !holdsDirectEval(statement.parent))
     );
   };

@@ -2,6 +2,7 @@
 //
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
+import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
@@ -59,9 +60,11 @@ export class Cell extends Fact implements Known {
   }
 }
 
-/** A property the file names, or one it does not: an array index, or any key at all. */
-export type Key = string | typeof INDEX | typeof ANY;
+/** A property the file names, or one it does not: an array index, a name that ends in a digit, or any key at all. */
+export type Key = string | typeof INDEX | typeof NUMBERED | typeof ANY;
 export const INDEX: unique symbol = Symbol("index");
+/** (#10154) What `text + i` spells, where `i` is an int32. The language calls no method of such a name by itself. */
+export const NUMBERED: unique symbol = Symbol("name that ends in a digit");
 /** Taken to be no property that the language gives every object, such as `constructor`. */
 export const ANY: unique symbol = Symbol("any key");
 /** The reasons to `list` an object where the file reads or stores an index, or a key that it does not spell. */
@@ -87,12 +90,28 @@ export function oneObject({ types, open }: Known): AbstractObject | undefined {
   return isOne ? object : undefined;
 }
 
+/** The key is the private name of a class, which only its own code can spell. */
+export const isPrivate = (key: Key): boolean => typeof key === "string" && key.startsWith("#");
+/** The key of an ordinary property. One that looks like a private name counts as one that the file does not spell. */
+export const ordinaryKey = (key: Key): Key => (isPrivate(key) ? ANY : key);
+
 /** Whether an ordinary key can be that of a slot: no index, nor `__proto__`, nor (#9530) one that a private name has. */
-export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !key.startsWith("#");
+export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !isPrivate(key);
+/** Whether it can be the key of an element. */
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
-const spells = (key: Key, name: string): boolean =>
-  key === ANY ? !name.startsWith("@@") : key === INDEX ? isIndexName(name) : key === name;
+function spells(key: Key, name: string): boolean {
+  if (typeof key === "string") return key === name;
+  if (key === INDEX) return isIndexName(name);
+  // `i` can be undefined where the analysis does not say so.
+  return !name.startsWith("@@") && !isPrivate(name) && (key === ANY || /(\d|undefined)$/.test(name));
+}
+
+/** Whether code that spells the one and code that spells the other can mean the same property. */
+export function canMeet(one: Key, other: Key): boolean {
+  if (typeof one === "string") return one === other || (typeof other !== "string" && canMeet(other, one));
+  return one === ANY || typeof other !== "string" || spells(one, other);
+}
 
 export type Accessor = "get" | "set";
 
@@ -140,7 +159,7 @@ export interface Shape {
   /** Names that can be such properties, where the language gives only these. */
   readonly inherentNames?: readonly string[];
   /** What a key that the file does not spell can give of those properties. */
-  readonly unspelled?: () => Known | undefined;
+  readonly unspelled?: (key: typeof ANY | typeof NUMBERED) => Known | undefined;
   /** An array, or another object that the language iterates by itself. */
   readonly isIterable?: boolean;
   /**
@@ -149,6 +168,8 @@ export interface Shape {
    */
   readonly element?: Known;
   readonly isBuiltIn?: boolean;
+  /** (#10161) It stands for one of several objects of the language, and what is stored in one is not in the other. */
+  readonly isOneOfMany?: boolean;
   /** (#9859) The global object as `this` of a sloppy function that other code calls without an object. */
   readonly isByMistake?: boolean;
 }
@@ -158,7 +179,8 @@ export interface Progress {
   readonly growth: Growth;
   readonly clock: Clock;
   readonly audit?: Audit;
-  readonly outside: { readonly builtIns?: AbstractObject };
+  readonly work?: AnalysisWork;
+  readonly outside: { alsoIn(builtIn: AbstractObject): readonly AbstractObject[] };
 }
 
 /** Where an object comes from. */
@@ -178,8 +200,10 @@ export class AbstractObject {
   readonly #state: Fact;
   readonly #properties: PropertyValues;
   readonly #accessors: Record<Accessor, Map<string, Cell>> = { get: new Map(), set: new Map() };
-  /** Values stored under an index, and under a key the file does not spell. */
+  /** Values stored under an index or, where `#elementKey` says so, a name that ends in a digit. */
   readonly elements: Cell;
+  #elementKey: typeof INDEX | typeof NUMBERED = INDEX;
+  /** Values stored under a key the file does not spell. */
   readonly #others: Cell;
   readonly prototypes: Cell;
   readonly #iterated: Cell;
@@ -195,6 +219,10 @@ export class AbstractObject {
   listed?: Pick<Open, "reason" | "at">;
   /** Something needs all of its properties, and not only those under some index. */
   enumerated = false;
+  /** The keys without a name under which the file's own accesses read and store. */
+  readonly #indexedBy = new Set<Key>();
+  /** Something else than such accesses needs more than its properties by name. */
+  #isListedOtherwise = false;
   /** The first moment at which it can exist. */
   born = AFTER_THE_FILE;
   #shortest = Number.POSITIVE_INFINITY;
@@ -238,6 +266,10 @@ export class AbstractObject {
     return this.shape.isBuiltIn === true;
   }
 
+  get isOneOfMany(): boolean {
+    return this.shape.isOneOfMany === true;
+  }
+
   get isByMistake(): boolean {
     return this.shape.isByMistake === true;
   }
@@ -265,16 +297,23 @@ export class AbstractObject {
 
   /** The key is that of an element of a typed array and nothing else, whatever the prototypes have. */
   #isOfElement(key: Key): boolean {
-    return this.shape.element !== undefined && isIndex(key) && key !== ANY;
+    return this.shape.element !== undefined && (key === INDEX || (typeof key === "string" && isIndexName(key)));
   }
 
   store(key: Key, value: Known, run: Run): void {
     if (this.#isOfElement(key)) return;
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
+    if (key === NUMBERED) this.#nameElements();
     if (typeof key === "string") this.#properties.add(key, value);
-    else (key === INDEX ? this.elements : this.#others).add(value);
+    else (key === ANY ? this.#others : this.elements).add(value);
     this.runSetters(key, run);
+  }
+
+  #nameElements(): void {
+    if (this.#elementKey === NUMBERED) return;
+    this.#elementKey = NUMBERED;
+    this.#state.changed();
   }
 
   runSetters(key: Key, run: Run): void {
@@ -301,9 +340,11 @@ export class AbstractObject {
     return this.#shortest === Number.POSITIVE_INFINITY ? undefined : this.#shortest;
   }
 
-  define(accessor: Accessor, key: Key, fn: Known): void {
+  define(accessor: Accessor, key: Key, fn: Known, at: ts.Node): void {
     if (isNothing(fn)) return;
-    this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
+    const cell = this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "");
+    cell.add(fn);
+    this.progress.work?.defines(cell, fn, key, at);
   }
 
   /**
@@ -359,12 +400,30 @@ export class AbstractObject {
     this.#state.changed();
   }
 
-  /** `at` needs the list of its properties, or one whose name the file does not spell there. */
-  list(reason: string, at: ts.Node): void {
+  /**
+   * `at` needs the list of its properties, or one whose name the file does not spell there. `key`: what an access of the
+   * file's own code spells.
+   */
+  list(reason: string, at: ts.Node, key?: Key): void {
     this.enumerated ||= reason !== UNSPELLED.read && reason !== UNSPELLED.store;
+    if (key === INDEX || key === NUMBERED) this.#indexedBy.add(key);
+    else this.#isListedOtherwise = true;
     if (this.listed) return;
     this.listed = { reason, at };
     this.#state.changed();
+  }
+
+  /**
+   * (#10187) Whether each name that it is used under is spelled or that of an element, which no spelled one of `names`
+   * can be.
+   */
+  tellsElementsFrom(names: readonly string[]): boolean {
+    return !this.#isListedOtherwise && !names.some((name) => this.isIndexedUnder(name));
+  }
+
+  /** Whether an access that spells no name can mean `name`. */
+  isIndexedUnder(name: string): boolean {
+    return [...this.#indexedBy].some((key) => canMeet(key, name));
   }
 
   /** A property that a store does not change, or not in the usual way. */
@@ -422,7 +481,7 @@ export class AbstractObject {
   /** Whether an object that inherits from this one can find something here under `name`. */
   offers(name: string): boolean {
     const isStored = this.#properties.get(name) !== undefined || this.isFixed(name);
-    const unspelled = isIndexName(name) ? [this.#others, this.elements] : [this.#others];
+    const unspelled = canMeet(this.#elementKey, name) ? [this.#others, this.elements] : [this.#others];
     const others = !unspelled.every(isNothing);
     return isStored || others || this.shape.inherent?.(name) !== undefined;
   }
@@ -486,15 +545,16 @@ export class AbstractObject {
     for (const getter of getters) found.add(run(getter));
     if (setters.length > getters.length) found.add(UNDEFINED);
     found.add(this.#others);
-    if (isIndex(key)) found.add(this.elements);
-    if (key === ANY) found.add(this.shape.unspelled?.() ?? NONE);
-    const others = this.isBuiltIn ? this.progress.outside.builtIns : this.#anyHandedOut;
-    others?.read(key, run, found, NONE, seen);
+    if (canMeet(this.#elementKey, key)) found.add(this.elements);
+    if (key === ANY || key === NUMBERED) found.add(this.shape.unspelled?.(key) ?? NONE);
+    const others = this.#standIns();
+    for (const other of others) other.read(key, run, found, NONE, seen);
     if (typeof key === "string" && this.isAlways(key)) return;
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
     if (inherent) {
       found.add(inherent);
-      if (!this.isRemoved(key as string) && !others?.isRemoved(key as string)) return;
+      // Where even the name is unknown, as on the global object, it can be a prototype's.
+      if (!inherent.open && ![this, ...others].some((each) => each.isRemoved(key as string))) return;
     }
     const above = objectsOf(this.prototypes);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);
@@ -503,17 +563,31 @@ export class AbstractObject {
     if (above.length === 0 || this.prototypes.types.has("null") || typeof key !== "string") found.add(absent);
   }
 
+  /** What is stored in these can be in this object too. */
+  #standIns(): readonly AbstractObject[] {
+    if (this.isBuiltIn) return this.progress.outside.alsoIn(this);
+    return this.#anyHandedOut ? [this.#anyHandedOut] : [];
+  }
+
   /** `object.__proto__ = …` gives it another prototype. */
   get hasSetPrototype(): boolean {
     return this.prototypes.open !== undefined || this.inheritsFrom("Object.prototype");
   }
 
-  /** What a read of `name` can find that the file stored, and not the language. */
-  added(name: string): Known {
-    const { builtIns } = this.progress.outside;
-    const places = [...this.chain()].flatMap((each) => (each.isBuiltIn && builtIns ? [each, builtIns] : [each]));
+  /** What a read of `name` can find that the file stored, and not the language; `run` says what a getter counts as. */
+  added(name: string, run?: Run): Known {
+    return join(...[...this.chain()].map((each) => each.gained(name, run)));
+  }
+
+  /** The same without what the object inherits. */
+  gained(name: string, run: Run = (getter) => getter): Known {
+    const places = this.isBuiltIn ? [this, ...this.#standIns()] : [this];
     return join(
-      ...places.flatMap((each) => [...each.#held(name), each.#others, ...each.#found(each.#accessors.get, name)]),
+      ...places.flatMap((each) => [
+        ...each.#held(name),
+        each.#others,
+        ...each.#found(each.#accessors.get, name).map(run),
+      ]),
     );
   }
 
@@ -577,15 +651,16 @@ export class AbstractObject {
     this.#state.read();
     for (const name of this.#properties.names()) yield [name, this.#properties.get(name)!];
     yield [ANY, join(this.#others, ...this.#accessors.get.values())];
-    yield [INDEX, this.elements];
+    yield [this.#elementKey, this.elements];
   }
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */
   names(): string[] | undefined {
-    return isNothing(this.elements) ? this.#namesBesideElements() : undefined;
+    return isNothing(this.elements) ? this.namesBesideElements() : undefined;
   }
 
-  #namesBesideElements(): string[] | undefined {
+  /** The same where only elements can have other names. */
+  namesBesideElements(): string[] | undefined {
     this.#state.read();
     const names = [...this.#properties.names(), ...this.#accessors.get.keys()];
     const others = this.#anyHandedOut ? this.#anyHandedOut.names() : [];
@@ -595,16 +670,16 @@ export class AbstractObject {
   }
 
   /**
-   * What names its own properties but those under symbols, where the file spells all but the indexes. The language gives
-   * some objects more.
+   * What names its own properties but those under symbols, where the file spells all but those of the elements. The
+   * language gives some objects more.
    */
   spelledKeys(): ReadonlySet<Key> | undefined {
-    const names = this.#namesBesideElements();
+    const names = this.namesBesideElements();
     // What only has a setter is not among the names.
     const setters = [...this.#accessors.set.keys()];
     if (!names || setters.includes("")) return undefined;
     const keys = new Set<Key>([...names, ...setters].filter((name) => name !== SYMBOL));
-    return isNothing(this.elements) ? keys : keys.add(INDEX);
+    return isNothing(this.elements) ? keys : keys.add(this.#elementKey);
   }
 
   /** The same for all names it has, also those that `for … in` leaves out: undefined where the language gives it many. */

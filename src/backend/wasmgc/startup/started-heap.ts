@@ -3,12 +3,11 @@
 // (#9059) The objects that the globals of a started program lead to, in a form that can be written into a module.
 
 import type { ValType } from "../../../wasm/model/instructions.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { PackedFunction, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { LiveCode } from "../../../wasm/physical/started-module.js";
 import { readsThrownValue } from "../../../shared/contracts/thrown-value-abi.js";
 import type { StateReader } from "./object-readers.js";
-import { nullOf, numberBytes, type ObjectTypes, slotAt } from "./object-types.js";
+import { nullOf, numberBytes, type ObjectType, type ObjectTypes, slotAt } from "./object-types.js";
 
 /** What a slot holds. */
 export type StartedValue =
@@ -26,22 +25,29 @@ export interface StartedObject {
 /** What a program that has started can still use. */
 export interface StartedHeap {
   /** (#9181) Without the reader of thrown values where no `throw` is left. */
-  readonly exports: PhysicalModuleStorage["exports"];
+  readonly exports: PackedStorage["exports"];
   /** By global index. The other globals are not needed any more. */
   readonly globals: ReadonlyMap<number, StartedValue>;
   readonly objects: readonly StartedObject[];
   /** All functions of the program. The ones that were only for its start have no code. */
-  readonly functions: readonly WasmFunction[];
+  readonly functions: readonly PackedFunction[];
+  /** The globals that they write. */
+  readonly written: ReadonlySet<number>;
 }
 
 /** What a value takes in the module, about, except in an array of numbers. */
 export const VALUE_BYTES = 3;
 
+export function startedObjectBytes(definition: ObjectType, length: number): number {
+  const inArray = definition.kind === "array" ? numberBytes(slotAt(definition, 0).type) : undefined;
+  return VALUE_BYTES + length * (inArray ?? VALUE_BYTES);
+}
+
 /** Nothing when a slot holds what no code can make, or when the values take more than `room` bytes. */
 export function readStartedHeap(
   reader: StateReader,
   types: ObjectTypes,
-  module: PhysicalModuleStorage,
+  module: PackedStorage,
   room: number,
 ): StartedHeap | undefined {
   const globals = new Map<number, StartedValue>();
@@ -89,8 +95,7 @@ export function readStartedHeap(
     const type = reader.typeOf(object);
     const definition = types.get(type)!;
     const length = reader.lengthOf(type, object);
-    const inArray = definition.kind === "array" ? numberBytes(slotAt(definition, 0).type) : undefined;
-    left -= VALUE_BYTES + length * (inArray ?? VALUE_BYTES);
+    left -= startedObjectBytes(definition, length);
     if (left < 0) return false;
     const values: StartedValue[] = [];
     for (let position = 0; position < length; position++) {
@@ -114,6 +119,6 @@ export function readStartedHeap(
     } else if (code.throws && exports.length < module.exports.length) {
       publish(module.exports.filter(({ name }) => readsThrownValue(name)));
       exports = module.exports;
-    } else return { exports, globals, objects, functions: code.withoutOthers() };
+    } else return { exports, globals, objects, functions: code.withoutOthers(), written: code.written };
   }
 }

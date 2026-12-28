@@ -50,6 +50,7 @@ import {
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
   SHARED_BUFFER_RESIZE_CONTRACTS,
+  SHARED_MEMORY_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
   BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
@@ -448,10 +449,22 @@ const OBJECT_LINKS: readonly string[] = ["constructor", "prototype"];
 const SPELLED_VALUES: ReadonlySet<string> = new Set(
   [...SPELLED_SYMBOL_KEYED_VALUES.values()].flatMap((values) => [...values.values()]),
 );
+/** Whether the key of `use` may name any property. */
+const hasUnknownKey = ({ constantKey, isNumberKey }: Use): boolean => constantKey === undefined && !isNumberKey;
+/**
+ * (#10221) Added to the uses of a page program that builds keys (`AskedKeys`), whose member accesses don't count as
+ * computed: the families then hold their methods as for a computed key, and constructors hold all of their functions.
+ */
+const ANY_KEY: Use = {
+  occurrence: -1,
+  semanticOccurrence: -1,
+  ownerUnitId: "" as Use["ownerUnitId"],
+  feature: "js.object.has-own",
+};
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
-  const computed = uses.filter((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
+  const computed = uses.filter((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && hasUnknownKey(use));
   /** (#9574) The map of a define may hold a key the source does not spell, and the root is a target any program reaches. */
   const definesMap = uses.some((use) => use.feature === "js.object.descriptors-define");
   return (id: string, mode: "named" | "computed" | "static", always: readonly string[] = []) => {
@@ -486,14 +499,12 @@ const pinnedMembers =
   (prototypes: readonly PinnedPrototype[]) =>
   (uses: readonly Use[], named: ReadonlySet<string>): readonly string[] => {
     const methods = pinDataMethods(uses);
+    const asksAnyKey = uses.includes(ANY_KEY);
     const queriesPrototype = uses.some(
-      (use) =>
-        use.feature === "js.object.has-own" && (use.constantKey === "prototype" || use.constantKey === undefined),
+      (use) => use.feature === "js.object.has-own" && (use.constantKey === "prototype" || hasUnknownKey(use)),
     );
     const isRead = (use: Use) => use.feature === "js.object.get" || use.feature === "js.object.own-descriptor";
-    const readsPrototype = uses.some(
-      (use) => isRead(use) && (use.constantKey === "prototype" || use.constantKey === undefined),
-    );
+    const readsPrototype = uses.some((use) => isRead(use) && (use.constantKey === "prototype" || hasUnknownKey(use)));
     return prototypes.flatMap(({ name, creates, always }) => {
       const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
       if (!uses.some(creates) && !named.has(prototype)) {
@@ -515,7 +526,11 @@ const pinnedMembers =
       return [
         ctor,
         prototype,
-        ...methods(ctor, name === "Object" && usesSelector(uses, MUTABLE_OBJECT_SELECTOR) ? "static" : "named", always),
+        ...methods(
+          ctor,
+          asksAnyKey || (name === "Object" && usesSelector(uses, MUTABLE_OBJECT_SELECTOR)) ? "static" : "named",
+          always,
+        ),
         ...methods(prototype, "computed", always),
       ];
     });
@@ -532,8 +547,7 @@ const withoutUnreachedStatics =
       !usesSelector(uses, REGEXP_WITHOUT_STATICS_SELECTOR) &&
       (named.has(REGEXP_ID) ||
         uses.some(
-          ({ feature, constantKey }) =>
-            constantKey === "constructor" || (constantKey === undefined && COMPUTED_KEY_CONTRACTS.has(feature)),
+          (use) => use.constantKey === "constructor" || (hasUnknownKey(use) && COMPUTED_KEY_CONTRACTS.has(use.feature)),
         ));
     return reached ? ids : ids.filter((id) => !REGEXP_LEGACY_STATIC_IDS.includes(id));
   };
@@ -793,7 +807,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
-  bufferFamily(SHARED_BUFFER_CREATION, [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS], BUFFER_FAMILY),
+  bufferFamily(
+    SHARED_BUFFER_CREATION,
+    [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS, ...SHARED_MEMORY_CONTRACTS],
+    BUFFER_FAMILY,
+  ),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone. (#8402) Math holds
   // every member the realm calls natively, because a key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any
   // of them.
@@ -1296,8 +1314,11 @@ function globalObjectKeys(
   if (stored.length || readsUnstored || bindingKeys.length || makesRealms) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
   // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
-  if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
-    for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
+  // (#10175) So does code that reads the value of every key, for which every other built-in is stored.
+  const readsFunction = uses.some(
+    ({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey),
+  );
+  if (readsFunction || names.length === HELD_GLOBALS.size) for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
   if (!readsUnstored && !uses.some(({ feature }) => WALKS_GLOBAL_KEYS.has(feature)))
     return { declared: stored, builtins: names, live, unseeded };
   const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;
@@ -1321,6 +1342,10 @@ const spellsPrepareStackTrace = (uses: readonly Use[]): boolean => {
     !named.some(({ feature, selector }) => feature === "js.object.unheld" && selector === UNHELD_ACCESS.write)
   );
 };
+/** (#10122) No program that shares its buffers' bytes is on a compiled library, so that holds none of those functions. */
+const WHOLE_RUNTIME_FEATURES = ORDINARY_OBJECT_RUNTIME_FEATURES.filter(
+  (feature) => !(SHARED_MEMORY_CONTRACTS as readonly string[]).includes(feature),
+);
 function calculate(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
@@ -1338,7 +1363,7 @@ function calculate(
     !!source &&
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
   const numbers = convertsNumbers(access);
-  const families = heldFamilies(access.uses, program);
+  const families = heldFamilies(program.askedKeys === "any" ? [...access.uses, ANY_KEY] : access.uses, program);
   const whole = program.wholeRuntime === true;
   const held = new Set(
     whole
@@ -1355,7 +1380,7 @@ function calculate(
     key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
-    features: whole ? ORDINARY_OBJECT_RUNTIME_FEATURES : [...new Set(access.uses.map(({ feature }) => feature))],
+    features: whole ? WHOLE_RUNTIME_FEATURES : [...new Set(access.uses.map(({ feature }) => feature))],
     intrinsicSelectors: whole
       ? [...NATIVE_INTRINSIC_SELECTORS.keys()]
       : [...new Set(access.uses.flatMap((use) => selectorOf(use) ?? []))],

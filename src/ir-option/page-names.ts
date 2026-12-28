@@ -1,9 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9553) Where a program may ask an object of its page about members whose names it does not write out. */
-import { isDomDeclaration } from "../checker/index.js";
+import { isDomDeclaration } from "../checker/library-text.js";
+import { isStoreTarget } from "../shared/binding-writes.js";
+import { anyNode } from "../shared/identifier-positions.js";
 import { ts } from "../ts-api.js";
 
-const UNTYPED = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.NonPrimitive;
+/** (#10225) js2's own checker says `NonPrimitive` of an object that the program or a built-in makes, never of the page's. */
+const OWN_OBJECT = ts.TypeFlags.NonPrimitive;
+const UNTYPED = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter;
 
 export const partsOf = (type: ts.Type): readonly ts.Type[] => (type.isUnionOrIntersection() ? type.types : [type]);
 
@@ -27,9 +31,24 @@ function methodCall(node: ts.Node) {
   return { object, realmObject: ts.isIdentifier(object) ? object.text : "", name: name.text, args: node.arguments };
 }
 
+/** Whether `node` may give an object of the program a prototype of the page's: `Object.create(element)`. */
+function givesPrototype(node: ts.Node): boolean {
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "prototype") return isStoreTarget(node);
+  if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return false;
+  if (node.text === "setPrototypeOf" || node.text === "__proto__") return true;
+  const call = methodCall(node.parent?.parent);
+  return node.text === "create" && call?.args[0]?.kind !== ts.SyntaxKind.NullKeyword;
+}
+
 /** The questions about `checker`'s types, for a page whose objects have the members that `isPageMember` knows. */
-export function runTimeNames(checker: ts.TypeChecker, isPageMember: (name: string) => boolean) {
+export function runTimeNames(
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+  isPageMember: (name: string) => boolean,
+) {
   const typeOf = (node: ts.Node): ts.Type => checker.getTypeAtLocation(node);
+  /** The types that an object may have without naming the page, from which it takes or inherits its members. */
+  const unnamed = files.some((file) => anyNode(file, givesPrototype)) ? UNTYPED | OWN_OBJECT : UNTYPED;
 
   /** A type that the program declares may describe the page's object, as long as it names nothing that none has. */
   const describesPage = (type: ts.Type): boolean => {
@@ -41,7 +60,7 @@ export function runTimeNames(checker: ts.TypeChecker, isPageMember: (name: strin
     return isDescription === true && type.getProperties().every(({ name }) => isPageMember(name));
   };
   const mayBeOfPage = (type: ts.Type): boolean =>
-    isOfPage(type) || partsOf(type).some((part) => part.flags & UNTYPED || describesPage(part));
+    isOfPage(type) || partsOf(type).some((part) => part.flags & unnamed || describesPage(part));
 
   /** Whether `key` may stand for a name. A number does so only where an object of the page takes any name. */
   const mayBeName = (key: ts.Expression, object: ts.Type): boolean =>

@@ -8,7 +8,7 @@ import type { SourceNumberVectors } from "../dynamic/source-number-vectors.js";
 import { type IrType, irVal, irVec, type IrValueId } from "../nodes.js";
 import type { InPlaceContext, InPlaceHost } from "../lowering/in-place-callback-lowering.js";
 import { emitThrowRangeErrorIf } from "../realm/throw-type-error.js";
-import { toF64, toNumber } from "./number-buffer-lowering.js";
+import { toFloat } from "./number-buffer-lowering.js";
 import { I32, i32 } from "./place-loops.js";
 import { callVectorHelper } from "./vector-method-lowering.js";
 import { lowerCheckedLength } from "./typed-array-allocation-lowering.js";
@@ -25,7 +25,7 @@ export function lowerSizedVector<C extends InPlaceContext<C>>(
   if (!isSizedArray(node) || !cx.resolver?.numberVectors?.isVector(node)) return undefined;
   const b = cx.builder;
   // The length of an array of the realm is a number in a box.
-  const length = toF64(toNumber(host.lowerExpr(node.arguments![0]!, cx, F64), b), b);
+  const length = toFloat(host.lowerExpr(node.arguments![0]!, cx, F64), b);
   const isFraction = b.emitBinary("f64.ne", length, b.emitUnary("f64.trunc", length, F64), I32);
   emitThrowRangeErrorIf(b, isFraction, LENGTHS.message);
   const places = lowerCheckedLength(length, LENGTHS, b);

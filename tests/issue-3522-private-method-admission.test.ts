@@ -264,9 +264,7 @@ describe("#3522 W1-A class members of other kinds", () => {
       { fileName: "w1a-object-private.ts" },
     );
     expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join("\n")).toContain(
-      "Private identifiers are not allowed outside class bodies",
-    );
+    expect(result.errors.map((error) => error.message).join("\n")).toContain("Private name '#x' is only valid");
   });
 });
 

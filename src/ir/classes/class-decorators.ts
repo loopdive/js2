@@ -9,17 +9,19 @@
  * answer a function that maps the field's initial value; the class's record keeps it for the initializer unit
  * ({@link decoratedInitialValue}).
  *
- * The context a decorator gets has `kind`, `name` and, for an element, `static` and `private`. `addInitializer`,
- * `access` and `metadata` are not made: select refuses a program that names one, a decorated auto-accessor and
- * TypeScript's decorators of parameters ({@link decoratorRefusal}). A name the program computes is not found there and
- * reads `undefined`.
+ * (#10131) An auto-accessor (`auto-accessor-text.ts`) is decorated as one element: its decorators may answer an object with
+ * another getter, setter or function for the initial value. What each decorator gets as its context is in
+ * `decorator-context.ts`, what it adds there in `extra-initializers.ts`. TypeScript's decorators of parameters are
+ * refused ({@link decoratorRefusal}).
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { decoratorsOf, hasDecorators, isDecorated, isStaticElement } from "../../shared/class-syntax.js";
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { isPropertyKeyName } from "../../shared/identifier-positions.js";
+import { decoratorsOf, isDecorated, isStaticElement, type ClassPlacement } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { coerceIrValueToExternref } from "../dynamic/value-coercion.js";
+import { isFunction, isUndefined, not } from "../dynamic/value-tests.js";
+import type { BuiltInFunctionHost } from "../functions/built-in-function.js";
 import {
   callFunctionObject,
   dynamicMemberRead,
@@ -27,18 +29,16 @@ import {
 } from "../functions/function-object-lowering.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
-import { boxedBoolean, boxedString } from "../objects/boxed-constants.js";
-import { emitDefineDataProperty } from "../objects/define-data-property.js";
+import { boxedString } from "../objects/boxed-constants.js";
 import { createLiteralObject } from "../objects/literal-descriptors.js";
 import { recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { superReference, type SuperReferenceHost } from "../objects/super-references.js";
-import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
+import { IS_OBJECT_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
-import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { isAccessorStorage } from "./auto-accessor-text.js";
+import { decoratorContext, defineProperty, type Decorated } from "./decorator-context.js";
+import { emitDecorationState, emitInitializerList, finishDecoration } from "./extra-initializers.js";
 import { privateReference, type PrivateReferenceHost } from "./private-elements.js";
-
-const STRING = irDynamic(JS_TAG_IDS.String);
-const STRICT = { loose: false, negate: false };
 
 /** What a decorator's expression evaluated to: its function, and the `this` of its call. */
 export interface EvaluatedDecorator {
@@ -46,16 +46,8 @@ export interface EvaluatedDecorator {
   readonly thisValue: IrValueId;
 }
 
-export interface DecoratorHost {
-  readonly builder: IrFunctionBuilder;
+export interface DecoratorHost extends BuiltInFunctionHost {
   evaluateDecorator(expression: ts.Expression): EvaluatedDecorator;
-}
-
-/** What is decorated, as its context says it; `name` is a property key or a string. */
-interface Decorated {
-  readonly kind: "class" | "method" | "getter" | "setter" | "field";
-  readonly name: IrValueId;
-  readonly element?: ts.ClassElement;
 }
 
 /** DecoratorEvaluation: the value of `expression`, and the object it is a member of as its `this`. */
@@ -85,41 +77,85 @@ export interface ElementDefinition {
 /** Defines the elements in the order their decorators are called: methods and accessors before fields, static ones first. */
 export function defineInDecorationOrder(definitions: readonly ElementDefinition[]): void {
   const order = ({ element }: ElementDefinition) =>
-    (ts.isPropertyDeclaration(element) ? 2 : 0) + (isStaticElement(element) ? 0 : 1);
+    (ts.isPropertyDeclaration(element) && !isAccessorStorage(element) ? 2 : 0) + (isStaticElement(element) ? 0 : 1);
   for (const { define } of [...definitions].sort((left, right) => order(left) - order(right))) define();
 }
 
 /** `value`, or the function that the last of `decorators` to answer one put in its place. */
 export function decorateValue(
-  b: IrFunctionBuilder,
+  cx: BuiltInFunctionHost,
   decorators: readonly EvaluatedDecorator[],
   value: IrValueId,
   decorated: Decorated,
 ): IrValueId {
-  return decorators.reduceRight((current, decorator) => {
-    const answer = callDecorator(b, decorator, current, decorated);
-    return b.emitIfElseValue(
-      b.emitTagTest(answer, JS_TAG_IDS.Undefined),
-      () => current,
-      () => answer,
-      irDynamic(),
-    );
-  }, value);
+  return decorators.reduceRight(
+    (current, decorator) => orElse(cx.builder, functionAnswer(cx, decorator, current, decorated), current),
+    value,
+  );
 }
 
-/** Calls the `decorators` of `field` and keeps what each answers in the class's `record`. */
+/** Calls the `decorators` of `field` and keeps what each answers in the class's record. */
 export function decorateField(
-  b: IrFunctionBuilder,
+  cx: BuiltInFunctionHost,
   decorators: readonly EvaluatedDecorator[],
   field: ts.PropertyDeclaration,
-  name: IrValueId,
-  record: IrValueId,
+  decorated: Decorated,
 ): void {
+  const { builder: b } = cx;
   for (const [index, decorator] of [...decorators.entries()].reverse()) {
-    const answer = callDecorator(b, decorator, b.emitDynUndefined(), { kind: "field", name, element: field });
-    setRecordSlot(b, record, initializerSlot(field, index), answer);
+    const answer = functionAnswer(cx, decorator, b.emitDynUndefined(), decorated);
+    setRecordSlot(b, decorated.element!.record, initializerSlot(field, index), answer);
   }
 }
+
+/** The function objects of an auto-accessor. */
+export interface AccessorPair {
+  readonly get: IrValueId;
+  readonly set: IrValueId;
+}
+
+/**
+ * Calls the `decorators` of the auto-accessor whose value `storage` holds. Each gets an object with the functions so far
+ * and may answer one with others, and with an `init` for the initial value, which the class's record keeps.
+ */
+export function decorateAccessor(
+  cx: BuiltInFunctionHost,
+  decorators: readonly EvaluatedDecorator[],
+  storage: ts.PropertyDeclaration,
+  pair: AccessorPair,
+  decorated: Decorated,
+): AccessorPair {
+  const { builder: b } = cx;
+  return [...decorators.entries()].reduceRight((current, [index, decorator]) => {
+    const value = createLiteralObject(b);
+    defineProperty(b, value, "get", current.get);
+    defineProperty(b, value, "set", current.set);
+    const answer = callDecorator(cx, decorator, value, decorated);
+    requireUndefinedOr(b, isObject, answer, "A decorator of an accessor must return an object or undefined");
+    const [get, set, init] = ["get", "set", "init"].map((name) => {
+      const member = whereDefined(b, answer, () => b.emitDynMemberGet(answer, boxedString(b, name)));
+      return requireUndefinedOr(b, isFunction, member, `The \`${name}\` of a decorated accessor must be a function`);
+    });
+    setRecordSlot(b, decorated.element!.record, initializerSlot(storage, index), init!);
+    return { get: orElse(b, get!, current.get), set: orElse(b, set!, current.set) };
+  }, pair);
+}
+
+const isObject = (b: IrFunctionBuilder, value: IrValueId): IrValueId =>
+  b.emitCall(irRuntimeFuncRef(IS_OBJECT_HELPER), [value], irBool())!;
+
+/** What `read` gives where `value` is not `undefined`, else `undefined`. */
+const whereDefined = (b: IrFunctionBuilder, value: IrValueId, read: () => IrValueId): IrValueId =>
+  b.emitIfElseValue(isUndefined(b, value), () => b.emitDynUndefined(), read, irDynamic());
+
+/** `value`, or `other` where it is `undefined`. */
+const orElse = (b: IrFunctionBuilder, value: IrValueId, other: IrValueId): IrValueId =>
+  b.emitIfElseValue(
+    isUndefined(b, value),
+    () => other,
+    () => value,
+    irDynamic(),
+  );
 
 /** The initial `value` of `field` on `receiver`, mapped by what its decorators answered, the outermost first. */
 export const decoratedInitialValue = (
@@ -132,7 +168,7 @@ export const decoratedInitialValue = (
   decoratorsOf(field).reduce((current, _decorator, index) => {
     const initializer = recordSlot(b, record!, initializerSlot(field, index));
     return b.emitIfElseValue(
-      b.emitTagTest(initializer, JS_TAG_IDS.Undefined),
+      isUndefined(b, initializer),
       () => current,
       () => callFunctionObject(b, initializer, receiver, [b.emitCoerceToExternref(current)]),
       irDynamic(),
@@ -143,71 +179,75 @@ export const decoratedInitialValue = (
 const initializerSlot = (field: ts.PropertyDeclaration, index: number): string =>
   `${field.parent.members.indexOf(field)}@${index}`;
 
-/** The answer of a decorator on `value`, a TypeError where it is neither `undefined` nor a function. */
-function callDecorator(
+/** The record's slot of the initializers added for `owner`: a field, or all methods and accessors of a placement. */
+const initializersSlot = (owner: ts.PropertyDeclaration | ClassPlacement): string =>
+  `initializers of ${typeof owner === "string" ? owner : owner.parent.members.indexOf(owner)}`;
+
+/** A new list of the initializers added for `owner`, kept in the class's `record`. */
+export function makeInitializerList(
   b: IrFunctionBuilder,
+  record: IrValueId,
+  owner: ts.PropertyDeclaration | ClassPlacement,
+): IrValueId {
+  const list = emitInitializerList(b);
+  setRecordSlot(b, record, initializersSlot(owner), list);
+  return list;
+}
+
+export const initializerList = (
+  b: IrFunctionBuilder,
+  record: IrValueId,
+  owner: ts.PropertyDeclaration | ClassPlacement,
+): IrValueId => recordSlot(b, record, initializersSlot(owner));
+
+/** The answer of a decorator on `value`; its context's `addInitializer` ends with the call. */
+function callDecorator(
+  cx: BuiltInFunctionHost,
   { callee, thisValue }: EvaluatedDecorator,
   value: IrValueId,
   decorated: Decorated,
 ): IrValueId {
-  const answer = callFunctionObject(b, callee, thisValue, [b.emitCoerceToExternref(value), context(b, decorated)]);
-  const isAccepted = b.emitIfElseValue(
-    b.emitTagTest(answer, JS_TAG_IDS.Undefined),
-    () => b.emitConst({ kind: "bool", value: true }, irBool()),
-    () => b.emitDynEq(b.emitBox(b.emitDynTypeof(answer), STRING), boxedString(b, "function"), STRICT),
-    irBool(),
-  );
-  const message = "A decorator must return a function or undefined";
-  emitThrowTypeErrorIf(b, b.emitUnary("i32.eqz", isAccepted, irBool()), message, REALM_TYPE_ERROR);
+  const { builder: b } = cx;
+  const state = emitDecorationState(b, decorated.initializers);
+  const operands = [coerceIrValueToExternref(b, value), decoratorContext(cx, decorated, state)];
+  const answer = callFunctionObject(b, callee, thisValue, operands);
+  finishDecoration(b, state);
   return answer;
 }
 
-/** CreateDecoratorContextObject: a fresh ordinary object for each call. */
-function context(b: IrFunctionBuilder, { kind, name, element }: Decorated): IrValueId {
-  const object = createLiteralObject(b);
-  const define = (key: string, value: IrValueId) =>
-    emitDefineDataProperty(
-      b,
-      object,
-      b.emitCoerceToExternref(b.emitStringConst(key)),
-      b.emitCoerceToExternref(value),
-      FULL_DATA_DESCRIPTOR,
-    );
-  define("kind", boxedString(b, kind));
-  define("name", name);
-  if (element) {
-    define("static", boxedBoolean(b, isStaticElement(element)));
-    define("private", boxedBoolean(b, element.name !== undefined && ts.isPrivateIdentifier(element.name)));
-  }
-  return object;
+/** The function a decorator answers, or `undefined`; a TypeError for anything else. */
+const functionAnswer = (
+  cx: BuiltInFunctionHost,
+  decorator: EvaluatedDecorator,
+  value: IrValueId,
+  decorated: Decorated,
+): IrValueId =>
+  requireUndefinedOr(
+    cx.builder,
+    isFunction,
+    callDecorator(cx, decorator, value, decorated),
+    "A decorator must return a function or undefined",
+  );
+
+/** `value`, a TypeError with `message` where it is not `undefined` and fails the `test`. */
+function requireUndefinedOr(
+  b: IrFunctionBuilder,
+  test: typeof isFunction,
+  value: IrValueId,
+  message: string,
+): IrValueId {
+  const isAccepted = b.emitIfElseValue(
+    isUndefined(b, value),
+    () => b.emitConst({ kind: "bool", value: true }, irBool()),
+    () => test(b, value),
+    irBool(),
+  );
+  emitThrowTypeErrorIf(b, not(b, isAccepted), message, REALM_TYPE_ERROR);
+  return value;
 }
 
-/** The members of a decorator's context the path does not make. */
-const UNMADE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set(["addInitializer", "access", "metadata"]);
-
-/** What of the decorators of `node`, one of the program's `sources`, the path does not run; else `undefined`. */
-export function decoratorRefusal(node: ts.ClassLikeDeclaration, sources: readonly ts.SourceFile[]): string | undefined {
-  if (node.members.some((member) => ts.isFunctionLike(member) && member.parameters.some(isDecorated)))
-    return "a decorator of a parameter";
-  if (node.members.some((member) => ts.isAutoAccessorPropertyDeclaration(member) && isDecorated(member)))
-    return "a decorator of an auto-accessor";
-  if (!hasDecorators(node)) return undefined;
-  for (const source of sources) {
-    const named = unmadeMemberNamed(source);
-    if (named) return `a decorator in a program that names \`${named}\`, which its context does not have`;
-  }
-  return undefined;
-}
-
-/** The first property key or string in `node` that is one of them. */
-function unmadeMemberNamed(node: ts.Node): string | undefined {
-  const key = ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && isPropertyKey(node)) ? node.text : undefined;
-  if (key !== undefined && UNMADE_CONTEXT_MEMBERS.has(key)) return key;
-  return ts.forEachChild(node, unmadeMemberNamed);
-}
-
-/** `access` in `c.access`, `{ access: a }` and the shorthand `{ access }`, a pattern's or a literal's. */
-const isPropertyKey = (node: ts.Identifier): boolean =>
-  isPropertyKeyName(node) ||
-  ts.isShorthandPropertyAssignment(node.parent) ||
-  (ts.isBindingElement(node.parent) && ts.isObjectBindingPattern(node.parent.parent) && !node.parent.propertyName);
+/** What of the decorators of `node` the path does not run; else `undefined`. */
+export const decoratorRefusal = (node: ts.ClassLikeDeclaration): string | undefined =>
+  node.members.some((member) => ts.isFunctionLike(member) && member.parameters.some(isDecorated))
+    ? "a decorator of a parameter"
+    : undefined;

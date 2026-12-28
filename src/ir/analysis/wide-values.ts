@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Which numbers of a function are computed as an i64 (#8964): an integer past int32 that f64 holds exactly, such as the
- * index `x * 15 + i` of two int32, and an integer or NaN, such as an element of a typed array that may be missing.
+ * index `x * 15 + i` of two int32, an integer or NaN, such as an element of a typed array that may be missing, and what
+ * `index-numbers.ts` finds.
  *
  * NaN is an i64 far below every safe integer. Adding to it leaves it there, and most comparisons answer for it what they
  * answer for NaN. A number that some user takes as an f64 stays one, unless a loop counts it and that user is outside of
@@ -16,6 +17,7 @@ import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf, usersIn } from "../packed/reading.js";
 import type { Users } from "../packed/users.js";
 import { indexConversionsOf } from "./index-conversions.js";
+import { IndexNumbers } from "./index-numbers.js";
 import { int32Range, integersOf, safeRange, type NumberRange } from "./integer-range.js";
 import { NumberedQuestions } from "./numbered-questions.js";
 import type { IntegerRanges } from "./value-ranges.js";
@@ -59,6 +61,7 @@ export class WideValues extends NumberedQuestions {
   private readonly defs: Definitions;
   private readonly uses: Users;
   private readonly isIndexConversion: Uint8Array;
+  private readonly indexNumbers: IndexNumbers;
   private readonly loops: LoopAccesses;
 
   constructor(
@@ -71,6 +74,7 @@ export class WideValues extends NumberedQuestions {
     this.defs = defs;
     this.uses = usersIn(fn);
     this.isIndexConversion = indexConversionsOf(fn, defs);
+    this.indexNumbers = new IndexNumbers(this.packed, ranges, this.uses, this.isIndexConversion);
     this.loops = new LoopAccesses(this.packed, defs.range);
     for (let value = 0 as IrValueId; value < defs.range; value++) if (defs.isF64(value)) this.ask(defs.range + value);
     for (let slot = 0; slot < this.uses.isPlainSlot.length; slot++) this.ask(3 * defs.range + slot);
@@ -167,7 +171,8 @@ export class WideValues extends NumberedQuestions {
 
   private hasToBeNumber(number: IrValueId): boolean {
     const { defs } = this;
-    if (!defs.isF64(number) || !isExact(this.ranges.numbersOf(number))) return true;
+    if (!defs.isF64(number)) return true;
+    if (!isExact(this.ranges.numbersOf(number)) && !this.indexNumbers.has(number)) return true;
     if (this.isEitherWay(number)) return false;
     const kind = defs.kindOf(number);
     if (kind === NONE || (!this.isReadOutsideLoops(number) && this.isReadAsNumber(number))) return true;

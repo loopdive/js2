@@ -18,6 +18,7 @@
 // nested scopes, default-value destructuring, `require(...).foo` chained
 // access) is left untouched.
 
+import { isWrapperName } from "./cjs-wrapper-names.js";
 import { ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
 import { isNodeBuiltin, normalizeNodeBuiltin } from "./import-resolver.js";
@@ -129,12 +130,7 @@ export function rewriteCjsRequireWithMap(
   const wrapModuleExports = directDefaultExport === null && shouldWrapModuleExports(sf);
   if (wrapModuleExports) {
     const visit = (node: ts.Node): void => {
-      if (
-        ts.isPropertyAccessExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === "module" &&
-        node.name.text === "exports"
-      ) {
+      if (isModuleExports(node, sf)) {
         rewrites.push({
           start: node.getStart(sf),
           end: node.end,
@@ -192,6 +188,17 @@ export function rewriteCjsRequireWithMap(
 }
 
 /**
+ * `module.exports` of the file itself. (#10226) A bundle hands each CommonJS module in it a `module` and `exports` of
+ * its own, such as parameters of a function: these are names like any other.
+ */
+const isModuleExports = (node: ts.Node, sf: ts.SourceFile): boolean =>
+  ts.isPropertyAccessExpression(node) && node.name.text === "exports" && isWrapperName(node.expression, "module", sf);
+
+/** The file's `module` or `exports`. A UMD library may only ask whether they are there and hand them on. */
+const isExportReference = (node: ts.Node, sf: ts.SourceFile): boolean =>
+  isWrapperName(node, "module", sf) || isWrapperName(node, "exports", sf);
+
+/**
  * Rewrite a source whose entire CommonJS surface is one top-level
  * `module.exports = expression` assignment to an ESM default export.
  */
@@ -200,14 +207,7 @@ function tryRewriteSingleModuleExportsAssignment(sf: ts.SourceFile): RequireRewr
   let exportReferences = 0;
 
   const visit = (node: ts.Node): void => {
-    const isModuleExports =
-      ts.isPropertyAccessExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "module" &&
-      node.name.text === "exports";
-    const isExportsMember =
-      ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "exports";
-    if (isModuleExports || isExportsMember) exportReferences++;
+    if (isExportReference(node, sf)) exportReferences++;
     ts.forEachChild(node, visit);
   };
   visit(sf);
@@ -217,14 +217,7 @@ function tryRewriteSingleModuleExportsAssignment(sf: ts.SourceFile): RequireRewr
     if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression)) continue;
     const assignment = statement.expression;
     if (assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken) continue;
-    if (
-      !ts.isPropertyAccessExpression(assignment.left) ||
-      !ts.isIdentifier(assignment.left.expression) ||
-      assignment.left.expression.text !== "module" ||
-      assignment.left.name.text !== "exports"
-    ) {
-      continue;
-    }
+    if (!isModuleExports(assignment.left, sf)) continue;
     candidate = { statement, assignment };
     break;
   }
@@ -312,7 +305,7 @@ function namedExportsOf(sf: ts.SourceFile, value: ts.Expression): string {
   return specifiers.length === 0 ? "" : `\nexport { ${specifiers.join(", ")} };`;
 }
 
-/** True for a script that mutates the ambient CommonJS `module.exports`. */
+/** True for a script that uses the ambient CommonJS `module` or `exports`. */
 function shouldWrapModuleExports(sf: ts.SourceFile): boolean {
   // A genuine ESM source owns its module surface already. Rewriting an
   // incidental `module.exports` reference there would invent a second default
@@ -347,50 +340,20 @@ function shouldWrapModuleExports(sf: ts.SourceFile): boolean {
     }
   }
 
-  let found = false;
-  const visit = (node: ts.Node): void => {
-    if (found) return;
-    if (
-      (ts.isPropertyAccessExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === "module" &&
-        node.name.text === "exports") ||
-      (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "exports")
-    ) {
-      found = true;
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return found;
+  const refersToExports = (node: ts.Node): boolean =>
+    isExportReference(node, sf) || ts.forEachChild(node, refersToExports) === true;
+  return refersToExports(sf);
 }
 
 /**
  * #6751 — true when `module` is read as a value anywhere other than the
  * literal `module.exports` spelling (e.g. `var freeModule = … && module`), so a
- * `module.exports` write can reach the module object through an alias. A
- * shadowing local named `module` over-approximates, which only costs the
- * footer's identity check.
+ * `module.exports` write can reach the module object through an alias.
  */
 function moduleIsAliased(sf: ts.SourceFile): boolean {
-  let aliased = false;
-  const visit = (node: ts.Node): void => {
-    if (aliased) return;
-    if (ts.isIdentifier(node) && node.text === "module") {
-      const parent = node.parent;
-      const isExportsAccess =
-        ts.isPropertyAccessExpression(parent) && parent.expression === node && parent.name.text === "exports";
-      const isNameSlot =
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node);
-      if (!isExportsAccess && !isNameSlot) aliased = true;
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return aliased;
+  const isAlias = (node: ts.Node): boolean =>
+    (isWrapperName(node, "module", sf) && !isModuleExports(node.parent, sf)) || ts.forEachChild(node, isAlias) === true;
+  return isAlias(sf);
 }
 
 /**

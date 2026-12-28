@@ -6,7 +6,7 @@
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND, UNHELD_ACCESS, type UnheldKeys } from "../../contracts/native-realm-catalog.js";
-import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
+import { isOneOf, keyHashes } from "./held-in-part-miss.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   clearObjectFlag,
@@ -640,34 +640,9 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
   };
 }
 
-/** The hash of each name in `unheld`, as `hashKey` answers it: without the bit that marks a kept one. */
-export function unheldKeyHashes(unheld: UnheldKeys): readonly number[] {
-  const names = [...unheld.error, ...unheld.boundFunction, ...unheld.objects.flatMap(({ keys }) => keys)];
-  return names.map((name) => nativeStringLiteralHash(name) & 0x7fffffff);
-}
-
-/** Whether the word in `local` is one of `constants`, by halves. */
-function isOneOf(local: number, constants: readonly number[]): NeutralInstr[] {
-  const search = (sorted: readonly number[]): NeutralInstr[] => {
-    if (sorted.length <= 1)
-      return sorted.length === 0
-        ? [{ op: "i32.const", value: 0 }]
-        : [{ op: "local.get", index: local }, { op: "i32.const", value: sorted[0]! }, { op: "i32.eq" }];
-    const middle = sorted.length >> 1;
-    return [
-      { op: "local.get", index: local },
-      { op: "i32.const", value: sorted[middle]! },
-      { op: "i32.lt_s" },
-      {
-        op: "if",
-        blockType: { kind: "val", type: { kind: "i32" } },
-        then: search(sorted.slice(0, middle)),
-        else: search(sorted.slice(middle)),
-      },
-    ];
-  };
-  return search([...new Set(constants)].sort((a, b) => a - b));
-}
+/** The hash of each name in `unheld`, as `hashKey` answers it. */
+export const unheldKeyHashes = (unheld: UnheldKeys): readonly number[] =>
+  keyHashes([...unheld.error, ...unheld.boundFunction, ...unheld.objects.flatMap(({ keys }) => keys)]);
 
 /**
  * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer

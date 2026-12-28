@@ -7,6 +7,7 @@ import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { GlobalVariableSlots } from "./global-variable-cells.js";
 import { globalVariableSlots } from "./global-variable-slots.js";
+import { stringMethodSlots } from "./string-method-slots.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots, type RecordField } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
@@ -18,6 +19,7 @@ import {
 import type { BuiltinSingletonReadSlots } from "./builtin-singleton-reads.js";
 import {
   arrayMethodFeatures,
+  isArrayMethod,
   cursorFeatures,
   functionInitializers,
   hintedLookupFeatures,
@@ -1286,7 +1288,8 @@ export function requireCompletedNativeRuntimeSlots(
   const usesLayout =
     (receiver && (methods || records || cursors.length > 0)) ||
     hintedLookups.length > 0 ||
-    intrinsicIndices(arrayMethodFeatures).length > 0;
+    intrinsicIndices(arrayMethodFeatures).length > 0 ||
+    (k?.arrays && pack?.requirements.description.intrinsics.some(isArrayMethod));
   const sourceCallProbe = intrinsicIndex("js.object.try-read-function-prototype-data");
   // (#8327) A program calls the functions with a text, where it has any.
   const sourceTextInit = intrinsicIndex("js.object.init-source-function");
@@ -1326,6 +1329,7 @@ export function requireCompletedNativeRuntimeSlots(
         getters: new Map(
           k.kernel.entries.map(({ getter, singleton }) => [tx.physicalIndex(getter), tx.physicalIndex(singleton)]),
         ),
+        stringMethods: stringMethodSlots(tx, pack, k, intrinsicIndex),
         ...(sourceTypes?.closures &&
           initFunctions.length > 0 && {
             functionObjects: {
@@ -1393,6 +1397,7 @@ export function requireCompletedNativeRuntimeSlots(
           ...(k.arrays && {
             arrays: {
               ...arrayReadSlots(tx, k.arrays, k.kernel.objects),
+              boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
               dense: k.arrays.dense.types,
               tail: intrinsicIndex("js.object.try-array-tail-read"),
             },

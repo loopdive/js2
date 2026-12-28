@@ -10,6 +10,7 @@ import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-
 import { denseArrayFieldIndex, nullable } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
+  buildDenseElement,
   buildDenseElements,
   buildDenseLength,
   buildDenseNumber,
@@ -86,9 +87,9 @@ import { APPEND_RANGE_PARAMETERS, buildAppendRange } from "../../../runtime/wasm
 import {
   buildNumberIndexKeyDefinition,
   buildStringIndexKeyDefinition,
-  SMALL_INDEX_KEY_COUNT,
+  KEPT_INDEX_TEXTS,
+  KEPT_INDEX_TEXT_COUNT,
 } from "../../../runtime/wasmgc/values/string-index-key-body.js";
-import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
 
 /**
  * The canonical index-key formatter and its cache of small keys, which array own-key lists and (#7350 B3c) a String
@@ -115,17 +116,19 @@ const EXTERNREF = { kind: "externref" } as const;
 export interface ArrayReadSlots {
   readonly type: number;
   readonly lengthEntry: number;
+  readonly create?: number;
   readonly prototype?: number;
 }
 export function arrayReadSlots(
   tx: PhysicalModuleReservations,
-  { dense }: NativeRealmArrays,
+  { dense, create }: NativeRealmArrays,
   objects: readonly { readonly id: string; readonly global: GlobalReservation }[],
 ): ArrayReadSlots {
   const prototype = objects.find(({ id }) => id === "%Array.prototype%");
   return {
     type: dense.type.typeIndex,
     lengthEntry: denseArrayFieldIndex(dense.types, "lengthEntry"),
+    create: tx.physicalIndex(create),
     ...(prototype && { prototype: tx.physicalIndex(prototype.global) }),
   };
 }
@@ -164,12 +167,12 @@ export function reserveNativeIndexKeys(
   const type = tx.reserveType(key + ":arrays:index-cache-type", {
     kind: "array",
     name: "ArrayIndexKeys",
-    element: { kind: "ref", typeIdx: stringType },
-    mutable: false,
+    element: { kind: "ref_null", typeIdx: stringType },
+    mutable: true,
   });
   const global = tx.reserveGlobal(
     key + ":arrays:index-cache",
-    "__array_index_keys",
+    KEPT_INDEX_TEXTS.keys,
     { kind: "ref", typeIdx: type.typeIndex },
     false,
   );
@@ -245,26 +248,16 @@ export function fillNativeIndexKeys(
   kernel: NativeBuiltinFunctionReservations,
 ): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-  const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index) =>
-    buildNativeWtf16LiteralInitializer(layout, String(index)),
-  );
   const arrayType = indexCache.type.typeIndex;
   tx.fillGlobal(indexCache.global, [
-    ...keys.flat(),
-    { op: "sequence.new_fixed", type: arrayType, length: keys.length },
+    { op: "i32.const", value: KEPT_INDEX_TEXT_COUNT },
+    { op: "sequence.new_default", type: arrayType },
   ]);
   tx.fillFunction(
     indexKey,
-    buildStringIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, {
-      arrayType,
-      global: tx.physicalIndex(indexCache.global),
-    }),
+    buildStringIndexKeyDefinition(layout, { arrayType, global: tx.physicalIndex(indexCache.global) }),
   );
-  if (numberKey)
-    tx.fillFunction(
-      numberKey,
-      buildNumberIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, indexKey.handle),
-    );
+  if (numberKey) tx.fillFunction(numberKey, buildNumberIndexKeyDefinition(layout, indexKey.handle));
 }
 
 /** The realm's held receivers, the realm root included, each with its row's named abort where the realm has one. */
@@ -447,6 +440,7 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.dense-elements"
   | "js.object.dense-length"
   | "js.object.dense-number"
+  | "js.object.dense-element"
   | "js.object.try-array-tail-read"
   | "js.object.try-array-backward-mask-scan"
   | "js.object.try-scope-scan-guard"
@@ -472,6 +466,7 @@ export const ARRAY_ACCESS_ROWS: Record<
     ({ types }, _, values) => buildDenseNumber(types, values.types.boxedNumber.typeIndex),
     { type: F64, miss: { op: "f64.const", value: Number.NaN } },
   ),
+  "js.object.dense-element": arrayOperation([EXTERNREF, F64], ({ types }) => buildDenseElement(types)),
   "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
     buildFieldTailRead(operands(), types),
   ),

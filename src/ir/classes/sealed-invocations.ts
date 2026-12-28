@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9045) The calls that run one of a few known functions for certain: a method that every receiver finds on its
- * prototypes, where it stays for good, from before the first instance or (#9454) once the program stores it. (#9117) Also a function that the program keeps at one
- * place for good (`Vector.prototype.add(a, b)`), and both through `call`, or `apply` with the caller's own arguments.
+ * prototypes, where it stays for good, from before the first instance or (#9454) once the program stores it. (#9117) Also
+ * a function that the program keeps at one place for good (`Vector.prototype.add(a, b)`, or (#9609) `check(node)`), and
+ * both through `call`, or `apply` with the caller's own arguments.
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
@@ -56,13 +57,17 @@ export interface SealedInvocations {
   addend(operand: ts.Expression): readonly SealedTarget[] | undefined;
 }
 
-/** `accessAt`: what is known of a member access in the current context. */
+/**
+ * `accessAt`: what is known of a member access in the current context. `hasText`: whether `+` on the instance is a direct
+ * call (`hasDirectText`).
+ */
 export function sealedInvocations(
   known: KnownTypes,
   { functionOf }: Pick<SealedLayouts, "functionOf">,
   constructors: SealedConstructors,
   accessAt: (node: Access) => SealedAccess | undefined,
   callables: Callables,
+  hasText: (instance: AbstractObject) => boolean,
 ): SealedInvocations {
   /** Whether it is the `arguments` of the function around it, which is no arrow function's. */
   const isOwnArguments = (node: ts.Expression | undefined): boolean => {
@@ -79,8 +84,9 @@ export function sealedInvocations(
     return !open && others.length === 0 && typeof found === "object" && found.isBuiltIn ? found.origin.at : undefined;
   };
 
-  /** `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. */
+  /** `f(…)`, `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. A function that `f(…)` runs has no object as `this`. */
   const formOf = ({ expression: callee, arguments: args }: ts.CallExpression): Form | undefined => {
+    if (api.isIdentifier(callee)) return { callee, self: undefined, args, isPlain: true };
     if (!isAccess(callee)) return undefined;
     const path = builtInAt(callee);
     const [self, ...others] = args;
@@ -171,7 +177,9 @@ export function sealedInvocations(
     return { ...run, access: callee, mayBeNullish: access.mayBeNullish, self, args };
   };
   const addend = (operand: ts.Expression): readonly SealedTarget[] | undefined => {
-    const instances = objectsOf(known.expression(operand)).filter((object) => constructors.of(object));
+    const instances = objectsOf(known.expression(operand)).filter(
+      (object) => constructors.of(object) && hasText(object),
+    );
     for (const instance of instances) constructors.reach(instance, "toString");
     const receivers = instances.map((instance) => constructors.of(instance)!);
     return targetsOf({ key: "toString", receivers, hasOtherReceivers: false })?.targets;

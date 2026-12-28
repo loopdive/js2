@@ -66,8 +66,6 @@ import {
   type ProgramObjects,
 } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
-import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
-import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
 import {
   nativeObjectStaticCall,
   objectTagCallReceiver,
@@ -107,8 +105,8 @@ import {
   type RealmObject,
   IMMUTABLE_BUFFER_METHODS,
   MAX_BYTE_LENGTH_KEY,
-  holdsWaiters,
 } from "../program/builtin-prototype-keys.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { MAP_GROUP_BY, SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import {
   rootFamiliesRead,
@@ -147,7 +145,7 @@ import { builtinMethodName } from "../../runtime/contracts/method-aliases.js";
 import { KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { makesRealms } from "../realm/realm-entry.js";
-import { emulatesUndefined } from "../realm/undefined-emulation-entry.js";
+import { type AgentLane, entryFacts, namesSharedBytes, whereTrue } from "./entry-facts.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { copiesDataProperties, destructuring, takenPropertyName } from "../bindings/destructuring-pattern-shape.js";
 import { OWN_KEY_LISTS, ownKeyListOf } from "../runtime/contracts/manifest.js";
@@ -306,7 +304,7 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       const text = builtinMethodName(node.text);
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       const named = VALUE_BUILTIN_NAMES.has(text) || (crossRealm && CONSTRUCTOR_NAMES.has(text));
-      // A call by an older name (`text.trimLeft()`) takes the method as a value: only the newer name has a direct call.
+      // A call by an older name (`date.toGMTString()`) may take the method as a value: only the newer name is a method of its own.
       const isOlderName = text !== node.text;
       if (!named || (!crossRealm && !isOlderName && isCalledOrDefinedMember(node))) return;
       // `{ at = () => 1 }` names the function and takes the member.
@@ -494,7 +492,7 @@ const mayNameBuiltinMember = (
   isNameOrText(node) && !namesOnlyVariable(node) && !namesOwnKey(node, declaresMember);
 
 /** What `programObjects` reads of the program's lane, each documented there. */
-export interface ProgramLane {
+export interface ProgramLane extends AgentLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
@@ -510,13 +508,8 @@ export interface ProgramLane {
   /** (#9654) The built-ins the global object stores by name (`GlobalNamesByKey.stored`). */
   readonly storedGlobals?: ReadonlySet<string>;
   readonly mayReadRoot?: (name: MemberKey) => boolean;
-  readonly moduleNamespaces?: boolean;
   /** (#9021) Code that is not supported throws an Error. */
   readonly throwsErrors?: boolean;
-  /** (#9157) `ProgramObjects.isCommand`. */
-  readonly isCommand?: boolean;
-  /** (#9257) The program returns to its host instead of waiting: `ProgramObjects.yieldsToHost` where it has waiters. */
-  readonly yieldsToHost?: boolean;
   readonly onlyRegExpPatterns?: () => boolean;
   readonly mayReadIteratorMember?: (name: ts.Node) => boolean;
   /** (#9999) What the analysis of the whole program rules out, where there is one. */
@@ -753,24 +746,6 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
   NATIVE_STRING_METHOD_NAMES.has(node.name.text) &&
   !namesOwnKey(node.name, declaresMember);
 
-/** What the `identifiers` and `families` of a program say about how its agent runs. */
-const entryFacts = (
-  sourceFiles: readonly ts.SourceFile[],
-  identifiers: ReadonlySet<string>,
-  families: ReadonlySet<RealmFamily>,
-  { isCommand = false, moduleNamespaces = false, yieldsToHost = false }: ProgramLane,
-) =>
-  whereTrue({
-    isCommand,
-    moduleNamespaces,
-    schedulesAgents: identifiers.has(AGENT_ENTRIES.scheduler),
-    cannotBlock: identifiers.has(AGENT_ENTRIES.cannotBlock),
-    tracksRejections: identifiers.has(TRACK_REJECTIONS_ENTRY),
-    carriesAsyncContext: identifiers.has(ASYNC_CONTEXT_ENTRY),
-    emulatesUndefined: emulatesUndefined(identifiers, sourceFiles),
-    yieldsToHost: yieldsToHost && (identifiers.has("queueMicrotask") || holdsWaiters(families)),
-  });
-
 /** A literal key calls a String method that takes a pattern too (`s["match"](…)`). */
 const namesPatternMethod = (memberNames: ReadonlySet<string>): boolean =>
   [...REGEXP_STRING_METHODS].some((name) => memberNames.has(name));
@@ -994,6 +969,7 @@ export function programObjects(
   if (rootless || derivedClasses || methods.reads(PROTO_KEY)) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
+  if (namesSharedBytes(identifiers)) realmFamilies.add("sharedBuffer");
   // A fresh realm's global object also supplies its own eval.
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject || methods.crossRealm);
   iteratorKey = (iterates && reserveTrappedIteration(realmFamilies, computedRead, methods)) || iteratorKey;
@@ -1101,7 +1077,8 @@ export function programObjects(
  * (#7354 G1) The realm constructor or (#7709) plain object a name reads as the unchanged global (`identifier-read.ts`
  * reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a label,
  * a type or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
- * which reaches no object. `notesFoldedStatic` hears of each folded static of `Object`.
+ * which reaches no object. `notesFoldedStatic` hears of each folded static of `Object` in the program, whose folds need
+ * an `Object` nobody writes; (#10220) those of the compiler's own files hold beside a write.
  */
 const realmReader =
   (globals: RealmGlobals, isolatedSymbolBinding: (node: ts.Identifier) => boolean, notesFoldedStatic: () => void) =>
@@ -1113,7 +1090,13 @@ const realmReader =
     // (#7934) The proven `Symbol.iterator` key and `typeof Symbol` are folded: they reach no object.
     if (isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node)) return undefined;
     const { folded, member } = realmReceiverRead(node, globals);
-    if (folded && ctor?.family === "object" && member !== "prototype") notesFoldedStatic();
+    if (
+      folded &&
+      ctor?.family === "object" &&
+      member !== "prototype" &&
+      !isValueBridgeFile(node.getSourceFile().fileName)
+    )
+      notesFoldedStatic();
     return folded ? undefined : { ctor, object, member };
   };
 type RealmRead = NonNullable<ReturnType<ReturnType<typeof realmReader>>>;
@@ -1134,12 +1117,6 @@ const mayParseJson = (node: ts.Node, read?: { readonly object?: RealmObject; rea
   read?.object?.family === "json" &&
   (read.member === undefined || read.member === "parse" || read.member === "rawJSON") &&
   !ts.isTypeOfExpression(outermostParenthesized(node as ts.Identifier).parent);
-
-/** The facts that hold, as the properties a {@link ProgramObjects} has only then. */
-const whereTrue = <Fact extends string>(facts: Readonly<Record<Fact, boolean>>): { readonly [F in Fact]?: true } =>
-  Object.fromEntries(Object.entries(facts).filter(([, holds]) => holds)) as {
-    readonly [F in Fact]?: true;
-  };
 
 function holdWrapper(
   wrappers: Set<PrimitiveObjectConstructor>,

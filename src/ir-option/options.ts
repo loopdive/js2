@@ -52,8 +52,9 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   hostServices: refused(INTERNAL),
   jsStringBuiltins: "read",
   hideTime: "forwarded",
+  isThread: refused("Leave it out: it is for the programs that a `Worker` starts.", false),
   strictNoHostImports: "no effect", // What a module imports follows from its program alone.
-  runtimeEvalProvider: "no effect", // Code from a text made at run time throws.
+  runtimeEvalProvider: "read",
 
   // One realm out of several modules.
   standaloneScriptVarBindings: refused(undefined, false),
@@ -63,6 +64,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   allowJs: "read",
   checkTypes: "read",
   skipSemanticDiagnostics: "forwarded",
+  experimentalDecorators: "read",
   enforceJsEarlyErrors: "forwarded",
   strictJsSyntax: refused("Use 'enforceJsEarlyErrors', which stops on every early error.", false),
   safe: refused(undefined, false),
@@ -75,6 +77,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // The output's form.
   prefer: "forwarded",
+  optimizer: "read",
   laneWidth: "forwarded",
   threads: "forwarded",
   optimize: "read",
@@ -98,6 +101,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   fieldOrderProfile: "forwarded",
   regExpLink: "forwarded",
   libraryLink: "forwarded",
+  packageLink: "read",
   experimentalCompactRecordParentCache: "forwarded",
 
   // What left main with the JS-host mode.

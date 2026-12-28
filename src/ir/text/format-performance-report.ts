@@ -4,12 +4,13 @@
 
 import { formatUnknowns } from "./unknowns.js";
 import type { PerformanceReport, ReportedFunction, ReportedPlace, ReportedTotal } from "./performance-report.js";
+import { percent } from "./source-place.js";
 
 const FUNCTIONS = 20;
 const PLACES = 5;
 const TOTALS = 10;
 
-const percent = (share: number): string => `${(share * 100).toFixed(1)} %`.padStart(8);
+const padded = (share: number): string => percent(share).padStart(8);
 const counted = (count: number, what: string): string => `${count} ${what}${count === 1 ? "" : "s"}`;
 const heading = ({ file, line, name }: ReportedFunction): string => `${name} (${file}:${line})`;
 const isMeasured = ({ functions }: PerformanceReport): boolean => functions.some(({ time }) => time !== undefined);
@@ -25,7 +26,7 @@ function placeLines({ line, work, reason, fix, count }: ReportedPlace): string[]
 const totalLines = (title: string, totals: readonly ReportedTotal[]): string[] => [
   "",
   title,
-  ...totals.slice(0, TOTALS).map(({ name, count, cost }) => `${percent(cost)}  ${name} (${counted(count, "place")})`),
+  ...totals.slice(0, TOTALS).map(({ name, count, cost }) => `${padded(cost)}  ${name} (${counted(count, "place")})`),
 ];
 
 function omitted(rest: number, what: string): string[] {
@@ -84,7 +85,7 @@ function formatFunctions(report: PerformanceReport): string {
     ...functions
       .slice(0, FUNCTIONS)
       .flatMap((fn) => [
-        `${percent(fn.time ?? fn.cost)}  ${heading(fn)}`,
+        `${padded(fn.time ?? fn.cost)}  ${heading(fn)}`,
         ...fn.places.slice(0, PLACES).flatMap(placeLines),
         ...omitted(fn.placeCount - fn.places.slice(0, PLACES).reduce((sum, { count }) => sum + count, 0), "place"),
       ]),

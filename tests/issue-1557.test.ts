@@ -41,7 +41,13 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { compileProject } from "../src/index.js";
-import { ESLINT_DEV_DEPENDENCY_SKIP, requireEslintFile, resolveEslintFile } from "./helpers/eslint.js";
+import {
+  ESLINT_DEV_DEPENDENCY_SKIP,
+  ESLINT_FILE_MS,
+  expectProjectCompiles,
+  requireEslintFile,
+  resolveEslintFile,
+} from "./helpers/eslint.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -136,10 +142,8 @@ s3.validate(42);
     `emits valid Wasm for compileProject(node_modules/eslint/lib/config/config.js) ${ESLINT_DEV_DEPENDENCY_SKIP}`,
     async () => {
       const eslintConfig = requireEslintFile(ESLINT_CONFIG, "lib/config/config.js");
-      const r = await compileProject(eslintConfig, { allowJs: true });
-      expect(r.success, r.errors.map((error) => error.message).join("\n")).toBe(true);
-      if (!r.success) return;
-      expect(WebAssembly.validate(r.binary)).toBe(true);
+      await expectProjectCompiles(eslintConfig);
     },
+    ESLINT_FILE_MS,
   );
 });

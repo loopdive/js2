@@ -120,14 +120,13 @@ function digestOf({ files, aliases }: PackageFiles): string {
 
 /** What the code reaches through values: by the global object, by a prototype, or by running a text. */
 function noteFindings(
-  { program, sources, entry, sloppy }: LinkedPackage,
+  { checker, sources, entry, sloppy }: LinkedPackage,
   isKeyGuarded: boolean,
   notes: Collected,
 ): void {
   const audit = new Audit(isKeyGuarded, isHostName);
-  const checker = program.getTypeChecker();
   const modules = auditedModules(sources, checker, createModuleExports(checker, sources), sloppy);
-  if (!knownTypesWhile(() => true, entry, checker, { audit, modules, mostCalls: MOST_CALLS }))
+  if (!knownTypesWhile(() => () => true, entry, checker, { audit, modules, mostCalls: MOST_CALLS }))
     notes.unknown("the package is too large to follow its values");
   for (const finding of audit.findings) noteFinding(finding, notes);
 }

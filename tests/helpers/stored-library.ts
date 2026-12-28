@@ -10,6 +10,8 @@ export interface LibraryUses {
   readonly asksHost?: boolean;
   /** Its programs can be for linear memory. */
   readonly besideLinear?: boolean;
+  /** Its programs are WASI commands. */
+  readonly isForCommands?: boolean;
   /** The names of the libraries of js2 whose code its text has. */
   readonly holds?: readonly string[];
 }

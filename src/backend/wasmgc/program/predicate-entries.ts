@@ -1,24 +1,31 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { ValType } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { isTailCall, isLocalAccess, walkChildren, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { STABLE_FUNC_BASE } from "../../../wasm/physical/function-handles.js";
+import type { TypedStorage } from "./closed-projection.js";
 
 type Helpers = NonNullable<InvocationContextSlots["booleanDemand"]>;
 const bit: ValType = { kind: "i32" };
 
-export function predicateUndefinedSource(mod: PhysicalModuleStorage<NeutralInstr>, global: number | undefined) {
+/** Tells the instructions that give the undefined of `global`. `bodyOf` has the instructions of a function. */
+function undefinedSource(
+  mod: TypedStorage & { readonly globals: readonly { readonly mutable: boolean }[] },
+  global: number | undefined,
+  bodyOf: (position: number) => readonly LoweredInstr[],
+) {
   if (global === undefined || mod.globals[global]?.mutable !== false) return () => false;
   const types = indexPhysicalTypes(mod.types).entries;
   const originalCount = mod.functions.length + mod.imports.filter(({ desc }) => desc.kind === "func").length;
-  const constant = (op: NeutralInstr | undefined) => op?.op === "global.get" && op.index === global;
+  const constant = (op: LoweredInstr | undefined) => op?.op === "global.get" && op.index === global;
   const known = new Map<number, boolean>();
-  return (op: NeutralInstr | undefined) => {
+  return (op: LoweredInstr | undefined) => {
     if (constant(op)) return true;
     if (op?.op !== "call" || (op.funcIdx >= originalCount && op.funcIdx < STABLE_FUNC_BASE)) return false;
     const target = physicalFunctionIndex(mod, op.funcIdx);
@@ -26,17 +33,27 @@ export function predicateUndefinedSource(mod: PhysicalModuleStorage<NeutralInstr
     if (previous !== undefined) return previous;
     const fn = mod.functions[target];
     const type = fn && types[fn.typeIdx]?.definition;
+    const [only, ...others] = type?.kind === "func" ? bodyOf(target) : [];
     const matches =
-      fn !== undefined &&
       type?.kind === "func" &&
       type.params.length === 0 &&
       type.results.length === 1 &&
       type.results[0]?.kind === "anyref" &&
-      fn.body.length === 1 &&
-      constant(fn.body[0]);
+      others.length === 0 &&
+      constant(only);
     known.set(target, matches);
     return matches;
   };
+}
+
+export const predicateUndefinedSource = (mod: PhysicalModuleStorage<NeutralInstr>, global: number | undefined) =>
+  undefinedSource(mod, global, (position) => mod.functions[position]!.body);
+
+/** {@link predicateUndefinedSource} for the rows of code in columns. */
+export function undefinedRows(mod: PackedStorage, global: number | undefined): (row: number) => boolean {
+  const { code, functions } = mod;
+  const isUndefined = undefinedSource(mod, global, (position) => code.shallowOps(functions[position]!.list));
+  return (row) => (code.is(row, "call") || code.is(row, "global.get")) && isUndefined(code.shallow(row));
 }
 
 function fitsTruthProjection(body: NeutralInstr[]): boolean {
@@ -69,6 +86,7 @@ export function predicateShape(
   const parameters = new Set<number>();
   const invalid = new Set<number>();
   const repeated = new Set<number>();
+  const needsBit = new Set<number>();
   let returns = 0,
     boxedReturns = 0,
     forwardedReturns = 0,
@@ -86,6 +104,10 @@ export function predicateShape(
         if (op.op === "local.get" && calls(ops[j + 1], check)) {
           if (parameters.has(op.index)) repeated.add(op.index);
           parameters.add(op.index);
+          // Branches and eqz distinguish zero from nonzero exactly like the
+          // interned Boolean constructor. Other uses may need a canonical 1.
+          const use = ops[j + 2]?.op;
+          if (use !== "if" && use !== "br_if" && use !== "i32.eqz") needsBit.add(op.index);
         } else invalid.add(op.index);
       }
       if (op.op === "return") {
@@ -112,6 +134,7 @@ export function predicateShape(
   if (!result && !truthOnly && !parameters.size) return;
   return {
     parameters,
+    needsBit,
     repeated: [...parameters].some((i) => repeated.has(i)),
     result,
     truthOnly,
@@ -122,12 +145,77 @@ export function predicateShape(
     isBox: (op: NeutralInstr | undefined) => op?.op === "call" && (op.funcIdx === box || op.funcIdx === helpers.box),
     check,
     box,
-    boxedInput: (arity: number, prev?: NeutralInstr) => parameters.has(arity) && calls(prev, box),
     consumes: (op?: NeutralInstr) => (result || truthOnly) && calls(op, check),
   };
 }
 
 export type PredicateShape = NonNullable<ReturnType<typeof predicateShape>>;
+
+function boxedConstant(shape: PredicateShape, ops: NeutralInstr[], assignment: number): NeutralInstr | undefined {
+  const source = ops[assignment - 2];
+  if (source?.op === "i32.const" && shape.isBox(ops[assignment - 1]))
+    return { op: "i32.const", value: Number((source.value | 0) !== 0) };
+}
+
+// Only an earlier assignment in this same instruction list dominates the
+// read. Calls cannot write a caller's Wasm locals. A write in any nested
+// arm (including a loop or handler) kills the fact for the whole join.
+function savedBoolean(shape: PredicateShape, ops: NeutralInstr[], at: number, index: number) {
+  const writes = (op: NeutralInstr) => (op.op === "local.set" || op.op === "local.tee") && op.index === index;
+  let budget = 48;
+  function preserves(op: NeutralInstr): boolean {
+    if (--budget < 0 || writes(op)) return false;
+    let clean = true;
+    walkChildren(op, (body) => {
+      clean &&= body.every(preserves);
+    });
+    return clean;
+  }
+  for (let j = at - 1; j >= 2; j--) {
+    const op = ops[j]!;
+    if (writes(op)) return boxedConstant(shape, ops, j);
+    if (!preserves(op)) return;
+  }
+}
+
+/** Return one-based source parameters carried as bits by this call. Walk only
+ * a straight suffix of independent stack producers. Each box occupies one
+ * argument position. Normalize there only when a consumer needs 0 or 1.
+ * A tee can have later readers. Preserve its boxed assignment even when
+ * the immediate argument and rereads all use the known bit. */
+export function projectPredicateInputs(shape: PredicateShape | undefined, arity: number, out: NeutralInstr[]) {
+  const inputs: number[] = [];
+  if (!shape?.parameters.size) return inputs;
+  let j = out.length - 1;
+  for (let i = arity; i > 0 && j >= 0; i--) {
+    const op = out[j]!;
+    if (shape.isBox(op)) {
+      if (shape.parameters.has(i)) {
+        inputs.push(i);
+        if (shape.needsBit.has(i)) out.splice(j, 1, { op: "i32.eqz" }, { op: "i32.eqz" });
+        else out.splice(j, 1);
+      }
+      const source = out[--j];
+      if (source?.op !== "local.get" && source?.op !== "i32.const") break;
+    } else if (op.op === "local.tee") {
+      const bit = boxedConstant(shape, out, j);
+      if (!bit) break;
+      if (shape.parameters.has(i)) {
+        inputs.push(i);
+        out.splice(j, 1, { op: "local.set", index: op.index }, bit);
+      }
+      j -= 2;
+    } else if (op.op === "local.get") {
+      const bit = shape.parameters.has(i) && savedBoolean(shape, out, j, op.index);
+      if (bit) {
+        inputs.push(i);
+        out[j] = bit;
+      }
+    } else if (op.op !== "global.get" && op.op !== "object.null") break;
+    j--;
+  }
+  return inputs;
+}
 
 /** Keep the original table/closure ABI at its original index. Move the
  * already-rewritten body to a private entry. The interned box selects a

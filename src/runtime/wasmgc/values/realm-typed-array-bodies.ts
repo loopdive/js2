@@ -23,6 +23,7 @@ import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } fr
 import {
   allocate,
   byteBufferOf,
+  byteLengthOf,
   byElement,
   bySelector,
   carrierLocal,
@@ -217,8 +218,7 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
       ...carrierOf(d, 0),
       set(view),
       ...detachedTypeErrorWhere(d, detached(d, viewedBuffer(d, [get(view)]))),
-      ...viewedBuffer(d, carrierOf(d, 0)),
-      slotOf(d, "byteLength"),
+      ...byteLengthOf(d, viewedBuffer(d, carrierOf(d, 0))),
       set(bufferLength),
       get(view),
       slotOf(d, "byteOffset"),

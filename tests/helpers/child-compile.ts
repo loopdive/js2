@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { deserialize } from "node:v8";
+import type { AgentCommands } from "./compile-with-agents.js";
 import type { CompileOptions, CompileResult } from "../../src/index.js";
 
 /** What the program `helper` of this folder writes for `input` on its stdin. */
@@ -25,3 +26,15 @@ export const answerOf = async (source: string): Promise<string> => `${await outp
 /** (#9387) The result of `compile`, without `importObject`, whose functions cannot leave a process. */
 export const compileApart = async (source: string, options: CompileOptions): Promise<CompileResult> =>
   deserialize(await outputOf("./compile-apart.mjs", source, JSON.stringify(options)));
+
+/** (#10124) A script with the agents of test262 as commands for WasmGC and linear memory. */
+export const compileWithAgentsApart = async (source: string): Promise<AgentCommands> =>
+  deserialize(await outputOf("./compile-with-agents.ts", source));
+
+/** (#10188) {@link compileApart} of several files, by their name (`compileMulti`). */
+export const compileFilesApart = async (
+  files: Readonly<Record<string, string>>,
+  entry: string,
+  options: CompileOptions,
+): Promise<CompileResult> =>
+  deserialize(await outputOf("./compile-apart.mjs", JSON.stringify(files), JSON.stringify(options), entry));

@@ -78,7 +78,10 @@ const NEED_DATE_SLOTS = ["Date", ...globalsThat(readsClock)];
  * (#9595) How many slots of its library a program can ask, and undefined where that may be all. Its text tells, with what
  * the libraries it can obtain ask: the realm brings a clock with things that never read it, such as every `constructor`.
  */
-function neededSlots({ sourceFiles, checker }: MultiTypedAST, sources: readonly SourceSupply[]): number | undefined {
+export function neededSlots(
+  { sourceFiles, checker }: MultiTypedAST,
+  sources: readonly SourceSupply[],
+): number | undefined {
   const mayObtain = obtainableGlobals(sourceFiles, checker);
   if (NEED_ALL_SLOTS.some(mayObtain)) return undefined;
   if (NEED_TIME_SLOTS.some(mayObtain)) return TIME_SLOTS;
@@ -105,5 +108,6 @@ export function imageOf(
   if (image.source.actsUnasked) return { ...image.load(), globals: image.source.globals };
   // The libraries pick no built-in by a value that the program has not obtained already, so only the program counts.
   const onlyReached = !namesBuiltinsAtRunTime(ast.sourceFiles, ast.checker);
-  return { ...image.load(), globals: image.source.globals, onlyReached, neededSlots: neededSlots(ast, sources) };
+  // What the library says of itself comes last: who cuts a program into parts has counted the slots of all.
+  return { globals: image.source.globals, onlyReached, neededSlots: neededSlots(ast, sources), ...image.load() };
 }

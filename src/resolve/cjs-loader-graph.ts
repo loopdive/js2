@@ -29,6 +29,7 @@ import { isPythonFile } from "../compiler/python-files.js";
 import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
 import { shippedModule } from "../node-library/shipped-modules.js";
+import { linksVm } from "../node-library/vm-methods.js";
 import type { ModuleResolver } from "../resolve.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
@@ -244,19 +245,24 @@ class CjsLoaderGraph {
   }
 
   /** What the graph has of the modules a file requires: its file, or null for one that `joinNodeModules` adds. */
-  private requiredModules(uses: RequireUses, filePath: string): ReadonlyMap<string, string | null> {
+  private requiredModules(
+    uses: RequireUses,
+    filePath: string,
+    source?: ts.SourceFile,
+  ): ReadonlyMap<string, string | null> {
     const modules = new Map<string, string | null>();
     for (const specifier of requiredSpecifiers(uses)) {
       const target = this.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target)) modules.set(specifier, target);
-      else if (shippedModule(specifier, this.hasSystem) !== undefined) modules.set(specifier, null);
+      else if (shippedModule(specifier, this.hasSystem) !== undefined || linksVm(specifier, source))
+        modules.set(specifier, null);
     }
     return modules;
   }
 
   private linkRequires(filePath: string, file: LoadedFile): void {
     const { source, imports, linked, loads } = file;
-    const modules = this.requiredModules(wrapperNames(source), filePath);
+    const modules = this.requiredModules(wrapperNames(source), filePath, source);
     for (const [specifier, target] of modules) if (target === null) linked.add(specifier);
     const leading = leadingCode(source, (specifier) => modules.has(specifier));
     file.isTimeless = leading.isWholeFile;

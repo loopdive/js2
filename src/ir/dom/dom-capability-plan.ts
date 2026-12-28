@@ -6,7 +6,6 @@
 // this module holds no logic, so its consumers do not import them.
 
 import type { ts } from "../../ts-api.js";
-import type { DomCapabilityActionImportName } from "../../shared/contracts/dom-capability-ops.js";
 
 /**
  * A certified handle's family, which is the `className` of its
@@ -23,20 +22,20 @@ export type IrStandaloneDomArgumentBoundary = "native-string" | "dom-handle" | "
 export type IrStandaloneDomOperation =
   | {
       readonly kind: "global-get";
-      readonly importName: DomCapabilityActionImportName<"global">;
+      readonly importName: string;
       readonly identifier: ts.Identifier;
       readonly resultFamily: "Document";
     }
   | {
       readonly kind: "member-get";
-      readonly importName: DomCapabilityActionImportName<"get">;
+      readonly importName: string;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverFamily: IrStandaloneDomFamily;
       readonly resultFamily: IrStandaloneDomFamily;
     }
   | {
       readonly kind: "member-set";
-      readonly importName: DomCapabilityActionImportName<"set">;
+      readonly importName: string;
       readonly assignment: ts.BinaryExpression;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverFamily: IrStandaloneDomFamily;
@@ -45,7 +44,7 @@ export type IrStandaloneDomOperation =
     }
   | {
       readonly kind: "member-call";
-      readonly importName: DomCapabilityActionImportName<"method">;
+      readonly importName: string;
       readonly call: ts.CallExpression;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverFamily: IrStandaloneDomFamily;

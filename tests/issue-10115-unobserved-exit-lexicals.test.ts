@@ -25,7 +25,11 @@ it.each(["standalone", "linear"] as const)(
         throw 5;
         const unused = ++calls;
       }
-      const value = work(4);
+      function unpack() {
+        return 1;
+        const { left, inner: [right] } = { left: ++calls, inner: [++calls] };
+      }
+      const value = work(4) + unpack();
       try { fail(); } catch (error) { return value * 10 + calls + error; }
       return -1;
     `;
@@ -40,6 +44,7 @@ it.each(["standalone", "linear"] as const)(
 it.each([
   ["a direct read", "return x; let x;"],
   ["an earlier write", "x = 2; return 3; let x;"],
+  ["a captured read of an unpacked name", "return get(); const { x } = {}; function get() { return x; }"],
   ["a captured read", "return get(); let x; function get() { return x; }"],
   ["a shadowed name", "const x = 7; function inner() { return x; let x; } return inner();"],
   ["a direct eval", 'return eval("x"); let x;'],

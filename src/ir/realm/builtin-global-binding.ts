@@ -32,7 +32,7 @@ import type { LibraryRole } from "../program/prepared-contracts.js";
 import { GLOBAL_FUNCTION_IDS, GLOBAL_OBJECT_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
-import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { checkerOracleOf, makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import {
   identifierValueSymbol,
@@ -68,13 +68,15 @@ import {
   askedMemberKey,
   computedKeys,
   memberKey,
+  describedKeys,
   namesBesideGlobalObject,
   namesOfOtherRealms,
   patternKeys,
   replacesByName,
 } from "./global-names-by-key.js";
 import { isMathUnreached } from "./unreached-math.js";
-import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
+import { globalsReplacedAround, libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /**
  * (#7608) `node` reads the global object through the unchanged `globalThis`, as a value: the read #7609's script-level
@@ -186,6 +188,7 @@ function bindingFacts(
       ts.forEachChild(node, visit);
     };
     visit(file);
+    for (const name of globalsReplacedAround(file)) rebound.add(name);
     // (#8551) A read by a computed name may answer any built-in.
     if (sourceComputedGlobalReads(file).length) REALM_GLOBAL_NAMES.forEach((name) => escaped.add(name));
   };
@@ -307,6 +310,7 @@ function builtinGlobalFacts(
     askedMemberKey,
     patternKeys,
     computedKeys(sourceFiles, replacesByName),
+    describedKeys,
   );
   const replacedOf = (builtIns: ReadonlyMap<string, unknown>): Set<string> =>
     new Set([...rebound].filter((name) => builtIns.has(name) && !lexical.has(name) && !declaredByScript(name)));
@@ -455,7 +459,10 @@ function builtinGlobalFacts(
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
         !runsAfterUnseenCode(identifier.getSourceFile()) &&
-        (isUnreached(identifier.text) || keepsMember(identifier.text, member)) &&
+        // (#10220) The compiler's own files mean the built-in, whatever the program stores.
+        (isValueBridgeFile(identifier.getSourceFile().fileName) ||
+          isUnreached(identifier.text) ||
+          keepsMember(identifier.text, member)) &&
         pristine(identifier)
       );
     },
@@ -532,6 +539,17 @@ export function mayWriteGlobalKey(
   closedSites: ReadonlySet<ts.Node>,
 ): boolean {
   return builtinGlobalFacts(checker, ownSources(sourceFiles)).mayWriteKey(name, closedSites);
+}
+
+/** (#10129) The built-in globals that code of the program may replace, also by a name it gives the global object. */
+export function globalsReplacedBy(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): readonly string[] {
+  const sources = ownSources(sourceFiles);
+  const { globalNames, replacesFunction, mayWriteKey } = builtinGlobalFacts(checker, sources);
+  const besideObject = namesBesideGlobalObject(checker, sources, GLOBAL_FUNCTION_IDS, argumentKeys, askedMemberKey);
+  const functions = [...GLOBAL_FUNCTION_IDS.keys()].filter(
+    (name) => replacesFunction(name) || (besideObject.has(name) && mayWriteKey(name, NO_SITES)),
+  );
+  return [...globalNames.live, ...functions].sort();
 }
 
 /** (#9812) Whether a write that names the global function `name` may replace it: every bare use asks the property. */

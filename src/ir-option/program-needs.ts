@@ -4,7 +4,8 @@
  * a wake-up call and the page.
  * Read from the checked program before anything is compiled: the errors name what the program asks for and where.
  */
-import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
+import type { MultiTypedAST } from "../checker/index.js";
+import { isDomDeclaration } from "../checker/library-text.js";
 import {
   GLOBAL_VALUE_NAMES,
   HOST_ONLY_GLOBAL_NAMES,
@@ -77,10 +78,24 @@ function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
   return global?.declarations?.some(isDomDeclaration) === true;
 }
 
+/** (#10188) Whether `node` hands on the imported `name`, which is a value or of a module that is not there: `export { name }`. */
+function handsOnValue(node: ts.Node, name: string, checker: ts.TypeChecker): boolean {
+  if (
+    !ts.isExportSpecifier(node) ||
+    node.isTypeOnly ||
+    node.parent.parent.moduleSpecifier ||
+    (node.propertyName ?? node.name).text !== name
+  )
+    return false;
+  const local = checker.getExportSpecifierLocalTargetSymbol(node);
+  return local !== undefined && (checker.getAliasedSymbol(local).flags & ts.SymbolFlags.Value) !== 0;
+}
+
 /** Whether `file` reads the imported `name` as a value: in TypeScript an import that only names types leaves no trace. */
 function readsValue(file: ts.SourceFile, name: string, checker: ts.TypeChecker): boolean {
   const reads = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && node.text === name && valueSymbol(node, checker) !== "none") ||
+    handsOnValue(node, name, checker) ||
     (!ts.isImportDeclaration(node) && ts.forEachChild(node, reads) === true);
   return reads(file);
 }
@@ -134,13 +149,13 @@ const NEEDS_OF_NODE: ReadonlySet<string> = new Set(["'process'", "'Buffer'"]);
 export const isMetInNode = ({ what }: { readonly what: string }): boolean => NEEDS_OF_NODE.has(what);
 
 /** What the use of a page's global asks beyond its value, a call, `new` and `instanceof`. */
-function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | undefined {
+function lacksOfPage(name: ts.Identifier, symbol: ts.Symbol, checker: ts.TypeChecker): string | undefined {
   const { parent } = name;
   if (ts.isExpressionWithTypeArguments(parent)) return `a class that extends '${name.text}'`;
   const isOwnMember =
     ts.isPropertyAccessExpression(parent) &&
     parent.expression === name &&
-    checker.getTypeAtLocation(name).getConstructSignatures().length > 0;
+    checker.getTypeOfSymbolAtLocation(symbol, name).getConstructSignatures().length > 0;
   return isOwnMember ? `'${name.text}.${parent.name.text}'` : undefined;
 }
 
@@ -197,8 +212,8 @@ export function programNeeds(
     if (ts.isIdentifier(node) && isCandidate(node.text)) {
       const symbol = valueSymbol(node, checker);
       // A property of `globalThis` has no symbol: the page's globals are names only.
-      const isOfPage = symbol !== undefined && joined.page?.has(node.text) === true;
-      const what = isOfPage ? lacksOfPage(node, checker) : `'${node.text}'`;
+      const ofPage = symbol !== "none" && joined.page?.has(node.text) ? symbol : undefined;
+      const what = ofPage ? lacksOfPage(node, ofPage, checker) : `'${node.text}'`;
       const isServed = (system && isBareProcess(node)) || (webgpu && isWebgpuName(node));
       if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node, checker))
         add({ what, at: node });

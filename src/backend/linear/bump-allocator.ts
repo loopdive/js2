@@ -8,6 +8,7 @@ import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import { get, I32, i32, op, readGlobal, set, trapIf, when, writeGlobal } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 
+const TOP = "__heap_top";
 const PAGE_BITS = 16;
 /** Memory grows by this many pages more than it must, so that growth stays rare. */
 const SPARE_PAGES = 16;
@@ -16,7 +17,6 @@ export class BumpAllocator {
   readonly #sink: ModuleSink;
   readonly #firstFree: number;
   readonly #room: number | undefined;
-  #index: number | undefined;
 
   /** Static data ends at `firstFree`. Memory grows for the blocks, unless they have a fixed `room` behind that. */
   constructor(sink: ModuleSink, firstFree: number, room?: number) {
@@ -27,7 +27,7 @@ export class BumpAllocator {
 
   /** Whether the program allocates at all; one that does not gets no allocator. */
   get used(): boolean {
-    return this.#index !== undefined;
+    return this.#sink.hasVariable(TOP);
   }
   /** Where the memory has to end at least when the program starts. */
   get firstEnd(): number {
@@ -35,11 +35,10 @@ export class BumpAllocator {
   }
   /** The global that holds the pointer, where `used`. */
   get pointer(): number | undefined {
-    return this.#index;
+    return this.used ? this.#top() : undefined;
   }
   #top(): number {
-    const init = [i32(this.#firstFree)];
-    return (this.#index ??= this.#sink.addGlobal({ name: "__heap_top", type: I32, mutable: true, init }));
+    return this.#sink.variable(TOP, this.#firstFree);
   }
   get #setTop(): Instr {
     return writeGlobal(this.#top());

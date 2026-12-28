@@ -1,78 +1,31 @@
-// #1484 — WASI timer diagnostic + poll_oneoff helper.
-//
-// #2632 Phase 1 UPDATE: under `--target wasi`, setTimeout/setInterval/
-// clearTimeout/clearInterval/queueMicrotask are now LOWERED onto the standalone
-// event-loop reactor (timer heap + run loop driven by poll_oneoff /
-// clock_time_get) — they COMPILE and RUN rather than being rejected. The
-// `__wasi_sleep_ms` helper this diagnostic introduced (#1484) is the blocking
-// sleep the reactor uses. Only `setImmediate` remains rejected (its Node
-// check-phase ordering is a later-phase concern). End-to-end timer ordering is
-// covered by `tests/issue-2632-event-loop.test.ts` (run under wasmtime).
+/** #1484, #2632: the timers and jobs of a command (`--target wasi`), and the polyfill of `poll_oneoff` that they wait on. */
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
 import { buildWasiPolyfill } from "../src/runtime.js";
+import { runWasiCommand } from "./helpers/wasi-command.js";
 
-describe("WASI timers (#1484 → #2632 Phase 1) — now lowered, not rejected", () => {
-  it("setTimeout under --target wasi compiles and emits the run loop", async () => {
-    const src = `setTimeout(() => { console.log("late"); }, 100);`;
-    const result = await compile(src, { target: "wasi", skipSemanticDiagnostics: true });
-    expect(result.success, result.success ? "" : result.errors?.[0]?.message).toBe(true);
-    expect(result.wat!).toContain("$__run_event_loop");
-    expect(result.wat!).toContain("$__timer_add");
-  });
+describe("timers of a command", () => {
+  it("run in the order of their time, after the jobs", async () => {
+    const { out, status } = await runWasiCommand(`
+      setTimeout(() => { console.log("late"); }, 30);
+      setTimeout(() => { console.log("early"); }, 5);
+      let ticks = 0;
+      const timer = setInterval(() => { console.log("tick"); if (++ticks === 2) clearInterval(timer); }, 1);
+      queueMicrotask(() => { console.log("job"); });
+      console.log("start");
+    `);
+    expect(status).toBe(0);
+    expect(out.split("\n").filter((line) => line !== "tick")).toEqual(["start", "job", "early", "late", ""]);
+    expect(out.match(/tick/g)).toHaveLength(2);
+  }, 120_000);
 
-  it("setInterval under --target wasi compiles", async () => {
-    const src = `setInterval(() => {}, 50);`;
-    const result = await compile(src, { target: "wasi", skipSemanticDiagnostics: true });
-    expect(result.success, result.success ? "" : result.errors?.[0]?.message).toBe(true);
-    expect(result.wat!).toContain("$__timer_add");
-  });
-
-  it("setImmediate under --target wasi remains rejected (out of Phase-1 scope)", async () => {
-    const src = `setImmediate(() => {});`;
-    const result = await compile(src, { target: "wasi" });
-    expect(result.success).toBe(false);
-    const msg = result.errors.map((e) => e.message).join("\n");
-    expect(msg).toMatch(/setImmediate/);
-  });
-
-  it("queueMicrotask under --target wasi compiles and enqueues onto the microtask queue", async () => {
-    const src = `queueMicrotask(() => {});`;
-    const result = await compile(src, { target: "wasi", skipSemanticDiagnostics: true });
-    expect(result.success, result.success ? "" : result.errors?.[0]?.message).toBe(true);
-    expect(result.wat!).toContain("$__microtask_enqueue");
-  });
-
-  it("does NOT reject when setTimeout appears as a member name (e.g. obj.setTimeout)", async () => {
-    // Member-name positions must not false-positive (the rejection is for
-    // bare-identifier global lookups only).
-    const src = `
-      class Scheduler { setTimeout(_fn: any, _ms: number): void {} }
-      const s = new Scheduler();
-      s.setTimeout(() => {}, 10);
-    `;
-    const result = await compile(src, { target: "wasi" });
-    if (!result.success) {
-      // If compile fails for other reasons (e.g. class support), at least
-      // ensure the failure is NOT the WASI timer diagnostic.
-      const msg = result.errors.map((e) => e.message).join("\n");
-      expect(msg).not.toMatch(/'setTimeout' is not available under --target wasi/);
-    } else {
-      expect(result.success).toBe(true);
-    }
-  });
-
-  it("does NOT reject setTimeout outside --target wasi", async () => {
-    // In non-WASI mode, setTimeout falls through to the env-host import
-    // path. We only assert the diagnostic does not fire — full lowering
-    // behaviour is covered elsewhere.
-    const src = `setTimeout(() => {}, 1);`;
-    const result = await compile(src, {});
-    if (!result.success) {
-      const msg = result.errors.map((e) => e.message).join("\n");
-      expect(msg).not.toMatch(/is not available under --target wasi/);
-    }
-  });
+  it("leave a method of the same name alone", async () => {
+    const { out } = await runWasiCommand(`
+      class Scheduler { setTimeout(fn: () => void, _ms: number): void { fn(); } }
+      new Scheduler().setTimeout(() => { console.log("own"); }, 10);
+      console.log("end");
+    `);
+    expect(out).toBe("own\nend\n");
+  }, 120_000);
 });
 
 describe("WASI timers (#1484) — buildWasiPolyfill poll_oneoff", () => {

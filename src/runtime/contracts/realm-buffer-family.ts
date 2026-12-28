@@ -4,6 +4,7 @@
  * the catalog (`native-realm-catalog.ts`), the IR and the backend share. Semantic data only.
  */
 
+import { THREAD_HOST_CONTRACT } from "../../shared/contracts/thread-host.js";
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 
 /** The buffers, `ArrayBuffer` and `DataView`. */
@@ -281,6 +282,20 @@ export const SHARED_BUFFER_RESIZE_CONTRACTS = Object.freeze([
   "js.object.grow-shared-array-buffer",
 ] as const);
 export type SharedBufferResizeContract = (typeof SHARED_BUFFER_RESIZE_CONTRACTS)[number];
+/** (#10122) What a program calls whose shared buffers lie in a memory with other programs; any other calls none of them. */
+export const SHARED_MEMORY_CONTRACTS = Object.freeze([
+  "js.object.shared-buffer-name",
+  "js.object.shared-buffer-named",
+  "js.object.shared-element-replace",
+  "js.object.shared-element-wait",
+  "js.object.shared-element-notify",
+  "js.object.shared-waiter-woken",
+  "js.object.shared-waiter-leave",
+  "js.object.shared-mail",
+  "js.object.shared-mail-wait",
+  THREAD_HOST_CONTRACT,
+] as const);
+export type SharedMemoryContract = (typeof SHARED_MEMORY_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...BUFFER_CONTRACTS,
   ...BUFFER_BIGINT_CONTRACTS,
@@ -291,6 +306,7 @@ export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...IMMUTABLE_BUFFER_CONTRACTS,
   ...BUFFER_RESIZE_CONTRACTS,
   ...SHARED_BUFFER_RESIZE_CONTRACTS,
+  ...SHARED_MEMORY_CONTRACTS,
 ]);
 export type BufferFamilyContract = (typeof BUFFER_FAMILY_CONTRACTS)[number];
 

@@ -14,6 +14,7 @@ import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primiti
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
+import type { IrClassShape } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
@@ -407,6 +408,8 @@ export interface ProgramObjects {
   readonly yieldsToHost?: true;
   /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
   readonly cannotBlock?: true;
+  /** (#10122) The source names or takes the bytes of a shared buffer: they lie in a memory with other programs. */
+  readonly sharesBytes?: true;
 }
 
 /**
@@ -476,6 +479,8 @@ export interface LegalizationProgram {
   readonly sourceBuiltins?: () => SourceBuiltinCalls;
   /** Program-private call target and the retained lowering products that use it. */
   readonly propertyReadBase?: { readonly ref: IrFuncRef; readonly usedBy: WeakSet<IrFunction> };
+  /** (#10199) The class of all structs, where an operator or a key may convert one (`sealed-method-holder.ts`). */
+  readonly convertedStructs?: IrClassShape;
   /** (#7557) Module-init installs the realm's built-in caller; (#8720) without it a built-in reached by value aborts. */
   readonly sharedBuiltinCaller?: boolean;
   /** The native source realm can try a guarded read and write group. */
@@ -484,6 +489,8 @@ export interface LegalizationProgram {
   readonly objects: ProgramObjects;
   /** (#8624) A String.prototype method read off a string is the realm's (`pristine-prototypes.ts`). */
   readonly stringMethodsArePristine?: boolean;
+  /** (#9598) Every array is iterated by index, as the realm iterates it (`pristine-prototypes.ts`). */
+  readonly arrayIterationIsRealms?: boolean;
   /** (#8624) No object of the program has a member of this name but the ones the realm made. */
   readonly memberIsRealms?: (name: string) => boolean;
   /** Whether the program reads a catch binding (not only rethrows it): a value thrown here is read back as dynamic. */
@@ -703,6 +710,7 @@ export function carrierKindOf(
     feature === "js.object.get" ||
     feature === "js.object.promise-result" ||
     feature === "js.object.get-index" ||
+    feature === "js.object.dense-element" ||
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||

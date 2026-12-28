@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
+import type { SourceProgram } from "./source-program.js";
 
 /**
  * The user files of a graph, dependencies before importers and the entry last.
@@ -9,7 +10,7 @@ import { ts } from "../ts-api.js";
  * dropping back-edges (first-seen wins). A root the entry does not reach comes just before the entry.
  */
 export function inEvaluationOrder(
-  program: ts.Program,
+  program: SourceProgram,
   entry: ts.SourceFile,
   roots: readonly string[],
   resolve: (specifier: ts.StringLiteral, importer: string) => string | undefined,

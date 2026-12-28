@@ -26,6 +26,10 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
   `./runtime/node-eval-worker`; the exports `bundleArtifactHash`, `decodeBundleManifest` and
   `BUNDLE_MANIFEST_…` with the types of linked modules; and from the result `cHeader`,
   `linkedModules`, `linkPlan` and `irOutcomes`.
+- **Gone from `@loopdive/js2/runtime`,** because no module of today asks for it: `buildStringConstants`,
+  `jsString`, `checkPolicy`, `validateExportBoundaryPolicies`, `marshal: "live"`, `string_constants` and
+  `string_constants16` of the import object, and the options `globalSandbox`, `ambientCompatibility`,
+  `dynamicCode` and `jsxRuntime`.
 - **What js2 does not support yet is an error** that names it and its place in the source,
   for example a function of the host that a program declares and calls, or an exported function
   that takes or returns a function. With `--ir` (`ir: true`) such a program compiles, and the
@@ -38,6 +42,9 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
     arrays and objects.
 - **Type errors do not stop the compile.** A wrong annotation is a hint, and the program computes
   what its JavaScript would. `--check-types` reports type errors as `tsc` does.
+- **`typescript` is no longer a dependency.** js2 reads TypeScript files itself. Install `typescript` 5.9
+  beside js2 only for `--check-types` (`checkTypes`). `preloadLibFiles` is gone: in a web page the
+  compiler needs no declaration files any more.
 - **The command line no longer writes `<name>.wat`.** Pass `--emit-wat` to get it. `--wat`
   still prints the text and writes no files. `compile()` still returns the text unless you pass
   `emitWat: false`.
@@ -63,8 +70,10 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
   and `linear`.
 - **`nativeStrings: false` is an error** on the WasmGC backend. Strings are
   always native.
-- **A module does not run code strings in the host.** `eval` and `new Function` with a
-  text that is known when compiling work. With a text made at run time they throw.
+- **A module does not run code strings in the host.** `eval` and `new Function` with a text that is known
+  when compiling are compiled like the rest. For a text that only run time knows, js2 puts QuickJS into the
+  module, with a warning ([`docs/run-time-code.md`](docs/run-time-code.md)). `--no-quickjs` leaves it out, and
+  such a call then throws an `EvalError`.
 - **An invalid module is a compile error.** `compile()` checks the binary with
   the engine and returns `success: false`. Turn it off with `validate: false`.
   `CompileError.code` can now be a string.
@@ -113,17 +122,25 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
   error that nothing handles. It has the part of `process` and `node:fs` that commands use:
   arguments, environment, exit status, `stdin`, `stdout.write`, reading and writing files.
 - **Native programs:** `js2wasm app.js --native` writes a program for the machine you are
-  on. It needs clang 15 or newer to build ([`docs/cli.md`](docs/cli.md#--native)).
+  on, with Linux, macOS or Windows. It needs clang 15 or newer to build ([`docs/cli.md`](docs/cli.md#--native)).
+- **`Worker`** of `node:worker_threads` in WASI and native programs, with `SharedArrayBuffer` and `Atomics`
+  on shared memory. js2 has to know the worker's program when it compiles, and Node runs such a module with
+  `runCommand` of the new entry `@loopdive/js2/threads` ([`docs/cli.md`](docs/cli.md#worker)).
+- **Decorators** of the ECMAScript proposal. `--experimental-decorators` takes TypeScript's older ones instead.
+- A program can catch the `RangeError` of a recursion that goes too deep.
 - **Source maps** for WasmGC and linear memory.
 - `result.performanceReport` lists for every function what the compiler could not prove
-  and what that costs. `performanceReport: false` leaves it out.
+  and what that costs. `performanceReport: false` leaves it out. `--explain` also names the code that takes
+  js2 the longest to analyse.
 - `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
   and slower, `fast` made them 4 % to 7 % faster. `quick-build` leaves the optimizers out.
 - **Threads:** with `--target linear --threads`, several threads run the iterations of a long
   loop where none needs what another one stores ([`docs/cli.md`](docs/cli.md#--threads)).
 - **Precompiled libraries:** `--library-link` builds a program against a compiled library, which is
-  faster to build and slower to run ([`docs/cli.md`](docs/cli.md)).
+  faster to build and slower to run ([`docs/cli.md`](docs/cli.md)). `--package-link static` does the same
+  for the npm packages of a program: after an edit only your own files are compiled again.
+- `--optimizer llvm` lets LLVM optimize a module for linear memory: often faster, larger, slower to build.
 - `--beside-linear` writes the program for WasmGC and for linear memory in one build, and
   `--beside-native` adds the program for the machine you are on.
 - `--reach` lists what each npm package in the program can reach, such as network, files and
@@ -159,11 +176,12 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
 
 ### Known limits
 
-- `eval` and `new Function` with a text made at run time throw, unless the
-  compiler can work the text out.
+- Code from a text that only run time knows is interpreted, and each step between it and the program is
+  slow. [`docs/run-time-code.md`](docs/run-time-code.md) lists what it cannot do.
 - An error that the top level of a module throws reaches JavaScript as a
   `WebAssembly.Exception` without its text.
-- `fetch` without a web page, and the Node modules `http`, `child_process` and `worker_threads` are not supported.
+- `fetch` without a web page and the Node module `child_process` are not supported. `http` and `net` need
+  `--target wasi` and a host with sockets.
 - Exported values that are no functions are left out, with a warning.
 - With `--target wasi` a module is a program: its exports do not take or return
   strings, arrays or objects.

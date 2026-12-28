@@ -191,37 +191,21 @@ export function collectBindingNamesWithDuplicateCheck(
   out: Set<string>,
   dupes: Set<string>,
 ): void {
-  if (ts.isIdentifier(name)) {
-    if (out.has(name.text)) dupes.add(name.text);
-    out.add(name.text);
-  } else if (ts.isObjectBindingPattern(name)) {
-    for (const el of name.elements) {
-      collectBindingNamesWithDuplicateCheck(el.name, out, dupes);
-    }
-  } else if (ts.isArrayBindingPattern(name)) {
-    for (const el of name.elements) {
-      if (ts.isBindingElement(el)) {
-        collectBindingNamesWithDuplicateCheck(el.name, out, dupes);
-      }
-    }
+  for (const { text } of boundIdentifiers(name)) {
+    if (out.has(text)) dupes.add(text);
+    out.add(text);
   }
 }
 
+/** The names that a binding, which may be a pattern, declares. */
+export const boundIdentifiers = (name: ts.BindingName): readonly ts.Identifier[] =>
+  ts.isIdentifier(name)
+    ? [name]
+    : name.elements.flatMap((element) => (ts.isBindingElement(element) ? boundIdentifiers(element.name) : []));
+
 /** Collect all identifier names from a binding pattern (identifier, array, object destructuring). */
 export function collectBindingNames(name: ts.BindingName, out: Set<string>): void {
-  if (ts.isIdentifier(name)) {
-    out.add(name.text);
-  } else if (ts.isObjectBindingPattern(name)) {
-    for (const el of name.elements) {
-      collectBindingNames(el.name, out);
-    }
-  } else if (ts.isArrayBindingPattern(name)) {
-    for (const el of name.elements) {
-      if (ts.isBindingElement(el)) {
-        collectBindingNames(el.name, out);
-      }
-    }
-  }
+  for (const { text } of boundIdentifiers(name)) out.add(text);
 }
 
 /**
@@ -744,12 +728,27 @@ export function isInsideAsyncParams(node: ts.Node): boolean {
   return false;
 }
 
+/** Whether `node` is the value of a class field, which is parsed without [Await] and [Yield] (§15.7 FieldDefinition). */
+export const isFieldInitializer = (node: ts.Node): boolean =>
+  node.parent && ts.isPropertyDeclaration(node.parent) && node.parent.initializer === node;
+
+/** Whether `node` is code of the value of a class field, and of no function in it. */
+export function isInsideFieldInitializer(node: ts.Node): boolean {
+  let current = node;
+  while (!isFieldInitializer(current)) {
+    if (!current.parent || ts.isFunctionLike(current)) return false;
+    current = current.parent;
+  }
+  return true;
+}
+
 /** Check if a node is inside an async function (including async generators). */
 export function isInsideAsyncFunction(node: ts.Node): boolean {
   const chain: ts.Node[] = [];
   let result: boolean | undefined;
+  let child = node;
   let current: ts.Node | undefined = node.parent;
-  while (current) {
+  while (current && !isFieldInitializer(child)) {
     const cached = insideAsyncFunctionCache.get(current);
     if (cached !== undefined) {
       result = cached;
@@ -761,14 +760,16 @@ export function isInsideAsyncFunction(node: ts.Node): boolean {
       result = false;
       break;
     }
-    if (ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current) || ts.isMethodDeclaration(current)) {
+    if (
+      ts.isFunctionDeclaration(current) ||
+      ts.isFunctionExpression(current) ||
+      ts.isMethodDeclaration(current) ||
+      ts.isArrowFunction(current)
+    ) {
       result = current.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
       break;
     }
-    if (ts.isArrowFunction(current)) {
-      result = current.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
-      break;
-    }
+    child = current;
     current = current.parent;
   }
   const final = result ?? false;
