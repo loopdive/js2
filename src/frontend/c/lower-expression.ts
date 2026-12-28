@@ -66,6 +66,7 @@ export function lowerExpression(body: FunctionBody, expression: Expression): CVa
         body,
         expression,
         expression.arguments.map((argument) => lowerExpression(body, argument)),
+        () => lowerExpression(body, expression.callee),
       );
     case "cast":
       return code.converted(lowerExpression(body, expression.value), expression.type, expression);
@@ -107,6 +108,12 @@ export function placeOf(body: FunctionBody, expression: Expression): Place {
       const size = sizeOf(type);
       if (size === undefined) refuse(`the size of ${describe(type)} is not known`, expression);
       return { type, address: code.moved(address, index, size, "+", expression), offset: 0, shared };
+    }
+    case "call":
+    case "conditional": {
+      const value = lowerExpression(body, expression);
+      if (value.type.kind === "struct") return { type: value.type, address: value.id, offset: 0 };
+      break;
     }
     case "member": {
       const { name, arrow } = expression;
@@ -204,7 +211,7 @@ function lowerLogical(body: FunctionBody, { left, right }: Of<"binary">, isAnd: 
 
 /** It costs nothing to have both of two such values and to choose one, and a loop without branches can be made faster. */
 const isAtHand = (body: FunctionBody, value: Expression): boolean =>
-  value.kind === "number" || (value.kind === "name" && !("address" in body.find(value)));
+  value.kind === "number" || (value.kind === "name" && value.local !== undefined && !("address" in body.find(value)));
 
 function lowerConditional(body: FunctionBody, expression: Of<"conditional">): CValue {
   const { code } = body;

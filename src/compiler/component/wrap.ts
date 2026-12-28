@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** #639. Plan the boundary before erasing TypeScript, link it after core optimization. */
+import type { MultiTypedAST } from "../../checker/index.js";
+import { adapterFor } from "./adapter.js";
+import { withBoundaryMemory } from "./memory.js";
+import { componentWorld, type ComponentWorld } from "./world.js";
+import type { CompileOptions, CompileResult } from "../../index.js";
+import { isWasiCommand, requestedCompileTarget } from "../../target-profile.js";
+import type { ts } from "../../ts-api.js";
+import type { BridgedExport } from "../../value-bridge-exports.js";
+
+export interface ComponentPlan {
+  handles?: ReadonlySet<string>;
+  finish: (binary: Uint8Array) => Promise<Pick<CompileResult, "component" | "wit">>;
+}
+
+export function planComponent(
+  ast: MultiTypedAST,
+  targets: readonly BridgedExport[],
+  lost: readonly ts.Symbol[],
+  options: CompileOptions,
+): ComponentPlan {
+  if (
+    options.besideNative ||
+    options.libraryLink === "dynamic" ||
+    options.besideLinear ||
+    options.deferTopLevelInit ||
+    options.jsStringBuiltins ||
+    options.regExpLink === "separate"
+  )
+    throw new Error("requires one self-initializing module without separate imports");
+  if (isWasiCommand(options)) {
+    if (!options.component) throw new Error("use --component --wit to describe a WASI Preview 2 command");
+    if (typeof options.wit === "object") throw new Error("the WASI command defines its own WIT package and world");
+    return { finish: (binary) => wrapComponent(binary, "wasi") };
+  }
+  if (requestedCompileTarget(options) !== "standalone")
+    throw new Error("use --target standalone for libraries or --target wasi for commands");
+  const world = componentWorld(ast, targets, lost, options.wit);
+  // A narrower inferred result can use a numeric core export (e.g. number or
+  // undefined). Ask for the existing handle entry as well when WIT needs it.
+  const handles = new Set(world.functions.filter((fn) => !fn.direct).map((fn) => fn.coreName));
+  if (handles.size && options.hostBridge === "off")
+    throw new Error("this component requires the value bridge, remove --host-bridge off");
+  return {
+    handles: options.component ? handles : undefined,
+    finish: async (binary) => {
+      checkImports(binary, false);
+      return options.component ? wrapComponent(binary, world) : { wit: world.wit };
+    },
+  };
+}
+
+function checkImports(binary: Uint8Array, command: boolean) {
+  const core = new WebAssembly.Module(binary as BufferSource);
+  const unsupported = WebAssembly.Module.imports(core).filter(
+    ({ module }) => !command || module !== "wasi_snapshot_preview1",
+  );
+  if (unsupported.length)
+    throw new Error(
+      `Unmapped component imports: ${unsupported.map(({ module, name }) => module + "." + name).join(", ")}`,
+    );
+}
+
+async function wrapComponent(
+  binary: Uint8Array,
+  world: ComponentWorld | "wasi",
+): Promise<{ component: Uint8Array; wit: string }> {
+  // Like Binaryen, jco is an optional tool. Keep its Wasm files out of the compiler bundles.
+  const specifier = "@bytecodealliance/jco";
+  const jco: typeof import("@bytecodealliance/jco") = await import(/* @vite-ignore */ specifier).catch((cause) => {
+    throw new Error(`--component requires @bytecodealliance/jco@1.17.6 (${cause.message})`);
+  });
+  if (world === "wasi") {
+    checkImports(binary, true);
+    // The existing Preview 1 command owns _start. Use the same adapter as scripts/wasi-p2-component.mjs.
+    const { readFile } = await import("node:fs/promises");
+    const command = await readFile(jco.preview1AdapterCommandPath());
+    const component = await jco.componentNew(binary, [["wasi_snapshot_preview1", command]]);
+    return { component, wit: await jco.componentWit(component) };
+  }
+  const { memory, wat } = adapterFor(world);
+  const adapter = await jco.componentEmbed({
+    binary: await jco.parse(wat),
+    witSource: world.wit,
+    stringEncoding: "utf16",
+  });
+  const component = await jco.componentNew(memory ? withBoundaryMemory(binary) : binary, [["bindings", adapter]]);
+  return { component, wit: world.wit };
+}
