@@ -42,10 +42,10 @@ interface Ending {
 /** The run has taken all the steps it may. */
 class Exhausted extends Error {}
 
-/** Runs `file`, and then each of its functions that nothing called. */
-export function tryOut(file: ts.SourceFile, reach: Reach): void {
+/** Runs `file`, and by default each of its functions that nothing called. */
+export function tryOut(file: ts.SourceFile, reach: Reach, includeUncalled = true): void {
   try {
-    new TrialRun(reach, file).runFile();
+    new TrialRun(reach, file).runFile(includeUncalled);
   } catch (error) {
     // What was reached until then is worth as much.
     if (!(error instanceof Exhausted)) throw error;
@@ -69,12 +69,13 @@ class TrialRun implements Run {
     this.expressions = new Expressions(this, file);
   }
 
-  runFile(): void {
+  runFile(includeUncalled: boolean): void {
     const { file, global: scope } = this;
     this.declareVars(file, scope);
     this.hoist(file.statements, scope);
     // The run goes on after a statement of the script that ends it.
     for (const statement of file.statements) this.apart(() => this.statement(statement, scope));
+    if (!includeUncalled) return;
     // A Map takes what is added while it is walked: the functions that these make.
     for (const fn of this.uncalled.values()) this.apart(() => this.runFunction(fn, [], UNKNOWN));
   }

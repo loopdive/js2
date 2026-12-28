@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>Native sandbox demo · js2</title>
+    <meta
+      name="description"
+      content="Change the files and environment a compiled JavaScript program can reach. Run the Wasm module in your browser and compare recorded native checks on macOS and Linux."
+    />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../../shared/demo.css" />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../../"
+      links='[{"label":"Home","href":"../../"},{"label":"Get Started","href":"../../getting-started/"},{"label":"Playground","href":"../../playground/"},{"label":"Blog","href":"../../blog/"}]'
+    ></site-nav>
+    <header>
+      <div class="eyebrow">
+        <a href="../../">js2</a>
+        <span>/</span>
+        Demos
+      </div>
+      <h1>Native sandbox</h1>
+      <p>
+        What can a compiled program reach? Switch permissions to rerun the same JavaScript program as WebAssembly. Then
+        compare the
+        <a href="#native">native test results ↓</a>
+      </p>
+    </header>
+    <main>
+      <section class="workbench" aria-label="Run the WebAssembly example">
+        <div class="controls">
+          <h2>
+            <i></i>
+            Live in your browser
+          </h2>
+          <div class="presets" role="group" aria-label="Permission presets">
+            <button type="button" id="deny" aria-pressed="true" disabled>Block all</button>
+            <button type="button" id="allow" aria-pressed="false" disabled>Allow all</button>
+          </div>
+        </div>
+        <div class="experiment">
+          <div class="policy">
+            <div class="map">
+              <div class="guest">
+                <svg viewBox="0 0 124 136" fill="none" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="top" x1="0" x2="1" y1="0" y2="1">
+                      <stop stop-color="#b5caff" />
+                      <stop offset="1" stop-color="#6780ff" />
+                    </linearGradient>
+                    <linearGradient id="left" x1="0" x2="0.8" y1="0" y2="1">
+                      <stop stop-color="#617efe" />
+                      <stop offset="1" stop-color="#3039aa" />
+                    </linearGradient>
+                  </defs>
+                  <path d="M5 99 62 68 119 99 62 131Z" fill="#627fff" opacity=".14" stroke="#799aff" />
+                  <path d="M5 89 62 58 119 89 62 121Z" fill="#637efe" opacity=".26" stroke="#799aff" />
+                  <g stroke="#99b4ff" stroke-width="1.2" stroke-linejoin="round">
+                    <path d="M11 33 62 6 113 33 62 61Z" fill="url(#top)" />
+                    <path d="M11 33 62 61V111L11 83Z" fill="url(#left)" />
+                    <path d="M62 61 113 33V83L62 111Z" fill="#293396" />
+                  </g>
+                  <g stroke="#95acff" stroke-width="3" stroke-linecap="round">
+                    <path d="m75 71 24-13m-24 22 15-8m-15 17 24-13" />
+                  </g>
+                  <text x="21" y="58" transform="skewY(28)" fill="white" font-size="24" font-weight="750">JS²</text>
+                </svg>
+                <span>probe.js</span>
+              </div>
+              <svg class="paths" viewBox="0 0 100 240" preserveAspectRatio="none" fill="none" aria-hidden="true">
+                <path d="M0 120H22Q34 120 34 108V52Q34 40 46 40H100" />
+                <path d="M0 120H100" />
+                <path d="M0 120H22Q34 120 34 132V188Q34 200 46 200H100" />
+              </svg>
+              <fieldset disabled>
+                <legend class="sr">Permissions for the sample resources</legend>
+                <label>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="8" cy="15" r="5" />
+                    <path d="m12 11 8-8m-4 4 3 3m-6 0 2 2" />
+                  </svg>
+                  <span>
+                    Environment
+                    <small>DEMO_KEY</small>
+                  </span>
+                  <input id="env" type="checkbox" role="switch" />
+                </label>
+                <label>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 4a1 1 0 0 1 1-1h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1zM14 3v6h5M9 13h6m-6 4h4" />
+                  </svg>
+                  <span>
+                    Read file
+                    <small>input.txt</small>
+                  </span>
+                  <input id="read" type="checkbox" role="switch" />
+                </label>
+                <label>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      d="M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7m-9 3 1-4L19 3l3 3-8 8-4 1Zm7-10 3 3"
+                    />
+                  </svg>
+                  <span>
+                    Write file
+                    <small>output.txt</small>
+                  </span>
+                  <input id="write" type="checkbox" role="switch" />
+                </label>
+              </fieldset>
+            </div>
+            <div class="input-line">
+              <label for="input">input.txt</label>
+              <input id="input" type="text" maxlength="64" value="hello" autocomplete="off" disabled />
+            </div>
+          </div>
+          <div class="terminal">
+            <div class="bar">
+              <strong>
+                <span aria-hidden="true">❯_</span>
+                Output
+              </strong>
+              <button type="button" id="run" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7" /></svg>
+                Run again
+              </button>
+            </div>
+            <div role="status" aria-atomic="true">
+              <div id="status">Loading probe.wasm…</div>
+              <pre id="stdout"></pre>
+              <div class="file">
+                <span>output.txt</span>
+                <strong id="file">Waiting</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+        <details id="source">
+          <summary>
+            View source
+            <span>probe.js</span>
+          </summary>
+          <pre id="code" tabindex="0">Loading source…</pre>
+          <div class="downloads">
+            <a href="./probe.js" download>Download JavaScript</a>
+            <a href="./probe.wasm" download>Download Wasm</a>
+          </div>
+        </details>
+      </section>
+      <p class="note">
+        Each run starts with a fresh in-memory file system. The page uses sample data only. It never requests your files
+        or environment.
+      </p>
+      <noscript>Enable JavaScript to run the example. The native results below are available without it.</noscript>
+      <section id="native">
+        <div class="eyebrow">
+          Recorded tests
+          <span>/</span>
+          28 Dec 2026
+        </div>
+        <h2>What happened on the host?</h2>
+        <p>
+          We used an experimental js2 build to compile the same Wasm module into three macOS executables on an Apple M5
+          Max. All three printed 2 + 3 = 5. Only the unrestricted build could read the sample variable and input file or
+          create the output file.
+        </p>
+        <div class="table" tabindex="0" role="region" aria-label="macOS test results">
+          <table>
+            <thead>
+              <tr>
+                <th>Native build</th>
+                <th>DEMO_KEY</th>
+                <th>Read input.txt</th>
+                <th>Write output.txt</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">
+                  <code>--native</code>
+                  <span>Process permissions</span>
+                </th>
+                <td>demo-42</td>
+                <td>hello</td>
+                <td>hello from js2</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <code>--native-restricted</code>
+                  <span>Runtime permissions</span>
+                </th>
+                <td>Hidden</td>
+                <td>Denied</td>
+                <td>Denied</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <code>--native-sandbox</code>
+                  <span>Runtime + OS isolation</span>
+                </th>
+                <td>Hidden</td>
+                <td>Denied</td>
+                <td>Denied</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>Why do the last two rows match?</h3>
+        <p>
+          Both builds deny these requests in the js2 runtime. The sandbox build also asks the operating system to
+          enforce a policy before the program starts. We checked that second layer separately with direct system calls.
+        </p>
+        <ul>
+          <li>
+            <strong>macOS</strong>
+            denied attempts to open an external file and bind a local network port under App Sandbox. Removing the
+            entitlement stopped the program before it ran.
+          </li>
+          <li>
+            <strong>Linux ARM64</strong>
+            denied file access, socket creation and executable memory in a VM with Landlock and seccomp. We raised the
+            required Landlock version above the one in the VM and verified that the program refused to start.
+          </li>
+          <li>
+            <strong>Windows x64 and Linux x64</strong>
+            builds compiled and linked. We have no execution results for these platforms.
+          </li>
+        </ul>
+        <p>
+          The sandbox build sets a 10-second CPU budget, 256 MiB of linear memory and 1 MiB of combined guest output.
+          The browser switches model individual permissions. They do not activate an OS sandbox or enforce these native
+          limits.
+        </p>
+        <p>
+          The new flags are experimental and may be absent from your installed CLI. This work has not been audited for
+          hostile workloads.
+        </p>
+      </section>
+    </main>
+    <footer>
+      <a href="../module-sandbox/">Module sandbox</a>
+      ·
+      <a href="../package-sandbox/">Package sandbox</a>
+      ·
+      <a href="https://github.com/loopdive/js2/blob/main/docs/native-sandbox-demo.md">Build the browser module</a>
+    </footer>
+    <script type="module" src="../../components/site-nav.js"></script>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>
