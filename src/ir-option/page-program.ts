@@ -2,8 +2,7 @@
 /** (#9168, #9298) Finds what a program uses of its page, and joins the page library to it. */
 import type { MultiTypedAST } from "../checker/index.js";
 import { isDomDeclaration } from "../checker/library-text.js";
-import { CALL_BACK } from "../shared/contracts/page-abi.js";
-import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
+import { CALL_BACK, PAGE_LIBRARY } from "../shared/contracts/page-abi.js";
 import { ts } from "../ts-api.js";
 import { GLOBAL_VALUE_NAMES, HOST_ONLY_GLOBAL_NAMES } from "../shared/contracts/provided-global-name.js";
 import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
@@ -17,8 +16,6 @@ const ITERATED = new Set(["entries", "keys", "values"]);
 
 /** What gives an object a text or a number of its own. */
 const CONVERTED = new Set(["toString", "valueOf", "toPrimitive", "Date"]);
-
-const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
 
 /** What joins a program that needs its page. */
 interface JoinedPage extends PageNames {
@@ -209,7 +206,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const isPageClass = (name: ts.Identifier): boolean =>
     declarationOf(name.text) !== undefined &&
     (mirrored.has(name.text) || checker.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
-  const needsNames = runTimeNames(checker, (name) => all.has(name));
+  const needsNames = runTimeNames(checker, own, (name) => all.has(name));
   // A prototype can reach an untyped delete or an alias of Reflect.deleteProperty.
   let mayDelete = false;
   const visitUseOfObjects = (node: ts.Node): void => {
@@ -264,12 +261,12 @@ export function joinPage({ files, nameOf }: JavaScriptProgram, use: JoinedPage):
   for (const [file, globals] of use.files) {
     const names = [...globals].map((name) => `${pageGlobal(name)} as ${name}`).join(", ");
     // Behind the program's own text, whose lines stay where they are.
-    files[nameOf(file)] += `\nimport { ${names} } from "${LIBRARY}";\n`;
+    files[nameOf(file)] += `\nimport { ${names} } from "${PAGE_LIBRARY}";\n`;
   }
-  files[LIBRARY] = pageLibrary(use);
+  files[PAGE_LIBRARY] = pageLibrary(use);
 }
 
 /** The typed export through which the page calls a function of the program. */
-export const PAGE_ENTRY = `import { ${CALLED_BY_PAGE} } from "${LIBRARY}";
+export const PAGE_ENTRY = `import { ${CALLED_BY_PAGE} } from "${PAGE_LIBRARY}";
 export function ${CALL_BACK}(number: number): void { ${CALLED_BY_PAGE}(number); }
 `;

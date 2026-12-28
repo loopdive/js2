@@ -470,6 +470,27 @@ export function hidesNameByBlockFunction(
   );
 }
 
+/**
+ * The function that `name` means from outside the block that declares it, by the `var` that it gives the function or file
+ * around the block. `declared` is the declaration that strict code finds, which counts where it is nearer.
+ */
+export function blockFunctionNamed(
+  name: ts.Identifier,
+  declared: ts.Node | undefined,
+): AnnexBBlockFunction["declaration"] | undefined {
+  // The name of a function belongs to the code around it.
+  const isOwnName = ts.isFunctionLike(name.parent) && name.parent.name === name;
+  let scope = enclosingVarScope(isOwnName ? name.parent : name);
+  for (; scope; scope = enclosingVarScope(scope)) {
+    if (declared && ts.findAncestor(declared.parent, (node) => node === scope)) return undefined;
+    const found = annexBBlockFunctions(scope).find(
+      ({ declaration, writesVar, varExists }) => writesVar && !varExists && declaration.name.text === name.text,
+    );
+    if (found) return found.declaration;
+  }
+  return undefined;
+}
+
 /** Whether a script-level declaration contributes a name to its var scope. */
 export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.FunctionDeclaration): boolean {
   return annexBDeclaringRange(declaration) === null || writesVar(declaration, source);

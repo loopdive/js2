@@ -62,7 +62,6 @@ a layout now, 992 accesses beside 2,994 on general objects, so the rule of #9445
 many) took them for worth it, and the bodies for direct calls have none of the caches of the general objects. The rule asks for at
 most twice as many now: Acorn is back at 23.4 ms against 22.6. The Octane programs have at most 0.14 times as many (Box2D).
 
-**The merge queue** (2026-12-28): `{ function f() { return 1; } } return f();` gave undefined. The checker finds no declaration
-for `f` outside of the block, and the analysis (#9115) took it for a name that nothing declares, whose read throws: the
-function around it returned nothing. That did no harm until calls of plain names became direct (#9609). `Names.undeclared` says
-"unknown" for such a name now, by the same list of functions that `created` (#10165) goes by.
+**The merge queue** (2026-12-28) found `{ function f() { return 1; } } return f();` giving undefined. #10230 repairs it: the
+analysis finds the function of a block from outside of it. So `Locals` and `created` (#10165) need no rule of their own for
+such names.

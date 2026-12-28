@@ -2,12 +2,7 @@
 //
 // (#8869) The value of each expression, which `program-flow.ts` gets to know.
 import type ts from "typescript";
-import {
-  identifierValueSymbol,
-  importedSymbol,
-  outermostParenthesized,
-  skipOuterExpressions,
-} from "../../../shared/binding-writes.js";
+import { importedSymbol, outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { type ImportCall, importPhase, isImportExpression } from "../../../shared/import-calls.js";
 import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
@@ -59,6 +54,7 @@ import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toI
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import { type Audit, isGlobalObjectName } from "./audit.js";
 import type { CallLimit } from "./call-limit.js";
+import { symbolNamed } from "./name-symbols.js";
 import type { Names } from "./names.js";
 import { placedArgument } from "./passed-names.js";
 import { Walk } from "./facts.js";
@@ -175,7 +171,7 @@ export class Evaluation {
     if (!this.#symbols.has(node))
       this.#symbols.set(
         node,
-        (isDeclared ? undefined : identifierValueSymbol(this.checker, node)) ?? this.checker.getSymbolAtLocation(node),
+        (isDeclared ? undefined : symbolNamed(this.checker, node)) ?? this.checker.getSymbolAtLocation(node),
       );
     const symbol = this.#symbols.get(node);
     return isDeclared ? symbol : this.imported(symbol);
@@ -341,12 +337,7 @@ export class Evaluation {
     const { types, open } = this.valueOf(node);
     if (api.isPropertyAccessExpression(node) && api.isIdentifier(node.name))
       return !open && types.size === 1 && types.has("undefined");
-    return (
-      api.isIdentifier(node) &&
-      isNothing({ types, open }) &&
-      this.names.isMissing(this.symbolOf(node), node.text) &&
-      !this.names.isDeclaredSomewhere(node.text)
-    );
+    return api.isIdentifier(node) && isNothing({ types, open }) && this.names.isMissing(this.symbolOf(node), node.text);
   }
 
   /**

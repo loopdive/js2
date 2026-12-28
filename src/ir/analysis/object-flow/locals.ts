@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10049) The places of a file that mean one variable or parameter. */
 import type ts from "typescript";
-import { type IdentifierWrite, identifierValueSymbol } from "../../../shared/binding-writes.js";
+import type { IdentifierWrite } from "../../../shared/binding-writes.js";
 import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { isNonPropertyIdentifier } from "../../../shared/identifier-positions.js";
 import { catchParameterIsRedeclared } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
+import { symbolNamed } from "./name-symbols.js";
 
 export interface Local {
   readonly symbol: ts.Symbol;
@@ -37,7 +38,7 @@ export class Locals {
     if (known) return known;
     const uses = new Map<ts.Symbol, Set<ts.Identifier>>();
     for (const node of this.mentions.get(name) ?? []) {
-      const symbol = isNonPropertyIdentifier(node) ? identifierValueSymbol(this.checker, node) : undefined;
+      const symbol = isNonPropertyIdentifier(node) ? symbolNamed(this.checker, node) : undefined;
       if (symbol) uses.set(symbol, (uses.get(symbol) ?? new Set()).add(node));
     }
     this.#uses.set(name, uses);

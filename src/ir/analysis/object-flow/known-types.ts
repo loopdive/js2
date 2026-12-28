@@ -4,7 +4,6 @@
 // that reach its names, properties, parameters and results. It starts from the types the compiler proves and trusts no
 // annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
 import type ts from "typescript";
-import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
@@ -13,6 +12,7 @@ import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
 import { isPrimitive, join, type Known, NONE, only } from "./known.js";
+import { symbolNamed } from "./name-symbols.js";
 import { Names } from "./names.js";
 import { isOnlyInt32 } from "./numbers.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -245,7 +245,7 @@ function knownTypesOf(
     isAtTop: index.isAtTop,
     isInitialized: (name) => names.isInitialized(name),
     onlyValue(name) {
-      const symbol = evaluation.imported(identifierValueSymbol(checker, name));
+      const symbol = evaluation.imported(symbolNamed(checker, name));
       const declaration = symbol?.valueDeclaration;
       return declaration && api.isVariableDeclaration(declaration) && names.hasOneValue(symbol, name)
         ? declaration.initializer

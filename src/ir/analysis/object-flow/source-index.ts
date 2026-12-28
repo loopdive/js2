@@ -8,7 +8,6 @@ import { GLOBAL_CONSTANTS } from "../../../shared/ambient-intrinsics.js";
 import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-block-functions.js";
 import {
   type IdentifierWrite,
-  identifierValueSymbol,
   identifierWritesOf,
   isTypePosition,
   isStoreTarget,
@@ -22,6 +21,7 @@ import { type DynamicCode, dynamicCodeOf, NO_DYNAMIC_CODE } from "./dynamic-code
 import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { isStoredBeforeRead } from "./first-store.js";
 import { Locals } from "./locals.js";
+import { symbolNamed } from "./name-symbols.js";
 import type { ProgramModules } from "./program-modules.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 import { NO_PARTS, variableParts } from "./variable-parts.js";
@@ -113,7 +113,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     )
       (isApplied(node) ? applying : aliased).add(own);
     for (const write of identifierWritesOf(node)) {
-      const symbol = identifierValueSymbol(checker, write.target);
+      const symbol = symbolNamed(checker, write.target);
       if (symbol) push(stores, symbol, write);
       else undeclared.add(write.target.text);
     }

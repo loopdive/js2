@@ -3,6 +3,7 @@
 // (#10220) The compiler's own code for a page doesn't bring in the methods of all built-ins.
 import { afterEach, describe, expect, it } from "vitest";
 import { build, run, type Target } from "./helpers/web-page.js";
+import { answerOf, asking, heldMethods, WAYS } from "./helpers/asked-keys.js";
 
 // A compile keeps the worker busy for seconds; its reports need a turn.
 afterEach(() => new Promise((resolve) => setImmediate(resolve)));
@@ -26,28 +27,10 @@ export function own() {
   return [value, writable, enumerable, configurable, element.title, seen.length, Object.hasOwn({ a: 1 }, "a"), seen].join();
 }`;
 
-/** Ways to ask for a member with a key that no text of the program holds. */
-const ASKING: readonly (readonly [way: string, answer: string])[] = [
-  ["a read", "typeof { a: 1 }[own]"],
-  ["a read off a constructor", "typeof constructor[entries]"],
-  ["a pattern", "(({ [own]: taken }) => typeof taken)({ a: 1 })"],
-  ["a store", "(({ stored }) => ((stored[own] = 1), Object.keys(stored).join()))({ stored: {} })"],
-  ["a list for JSON.stringify", 'JSON.stringify({ a: 1 }, ["a", own])'],
-  ["Reflect.get with a list", "typeof Reflect.get(...[{ a: 1 }, own])"],
-  ["Reflect.get as a value", "(({ get }) => typeof get({ a: 1 }, own))(globalThis.Reflect)"],
-];
-const asking = (answer: string): string => `
-const built = (reversed) => reversed.split("").reverse().join("");
-const own = built("ytreporPnwOsah"), entries = built("seirtne"), constructor = Object;
-document.body.className = "page";
-export function asked() { return ${answer}; }`;
-const answerOf = (answer: string): unknown =>
-  new Function("own", "entries", "constructor", `return ${answer};`)("hasOwnProperty", "entries", Object);
-
 describe.each<Target>(["standalone", "linear"])("built-ins beside a page (%s)", (target) => {
   it("are only those that the program can reach", async () => {
     const { wat } = await build(PAGE, target, { fileName: "main.js", emitWat: true });
-    const methods = new Set([...wat.matchAll(/builtins:%(\w+\.prototype\.\w+)%/g)].map(([, name]) => name));
+    const methods = heldMethods(wat);
     expect(methods.size).toBeGreaterThan(0);
     expect(methods.size).toBeLessThan(60);
     for (const name of ["String.prototype.padStart", "Array.prototype.copyWithin"]) expect(methods).not.toContain(name);
@@ -59,7 +42,9 @@ describe.each<Target>(["standalone", "linear"])("built-ins beside a page (%s)", 
   });
 });
 
-it.each(ASKING)("the methods of built-ins are all there for %s", async (_, answer) => {
-  const { api } = run(await build(asking(answer), "standalone", { fileName: "main.js" }));
+it.each(WAYS)("the methods of built-ins are all there for %s", async (_, answer) => {
+  const { api } = run(
+    await build(asking(answer, 'document.body.className = "page";'), "standalone", { fileName: "main.js" }),
+  );
   expect(api.asked!()).toBe(answerOf(answer));
 });
