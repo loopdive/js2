@@ -11,6 +11,9 @@ export function channelImport(c: Channel, op: string, local: string, signature: 
 export function readChannel(c: Channel, i: number, imports: string[], values: ValueCode) {
   const stream = c.kind === "stream";
   imports.push(channelImport(c, "read", "readEnd" + i, `(param i32 i32 ${stream ? "i32" : ""})(result i32)`));
+  // A read can deliver its last item and report closure together. Encode the final
+  // handle as -2-h. Reserve -1 for a closed endpoint without a value.
+  const read = `(call $read${values.id(c.element)} (local.get $p))`;
   return `(func $receive${i} (param $end i32)(result f64) (local $p i32) (local $status i32) (local $mark i32)
     (local.set $mark (global.get $next))
     (local.set $p (call $alloc (i32.const ${layout(c.element).size})(i32.const 1)))
@@ -18,7 +21,8 @@ export function readChannel(c: Channel, i: number, imports: string[], values: Va
     (global.set $next (local.get $mark))
     (if (i32.eq (local.get $status)(i32.const 1)) (then (return (f64.const -1))))
     (if ${stream ? "(i32.ne (i32.shr_u (local.get $status) (i32.const 4)) (i32.const 1))" : "(local.get $status)"} (then unreachable))
-    (call $read${values.id(c.element)} (local.get $p)))`;
+    (if (result f64) ${stream ? "(i32.eq (local.get $status) (i32.const 16))" : "(i32.const 0)"}
+      (then ${read})(else (f64.sub (f64.const -2) ${read}))))`;
 }
 
 /** Return the readable end before the first blocking write so the caller can start reading. */

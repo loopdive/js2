@@ -294,7 +294,7 @@ describe("Component Model on the IR path", () => {
         `
       ${marker}
       export async function source():Promise<Wit${kind}<number>>{
-        let i=0;return {read(){return ${stream ? "i++<3 ? i : undefined" : "42"}}}
+        let i=0;return {read(){return ${stream ? "i<1000 ? ++i : undefined" : "42"}}}
       }
     `,
         { component: true },
@@ -308,14 +308,14 @@ describe("Component Model on the IR path", () => {
       declare function source():Promise<Wit${kind}<number>>;
       export async function run():Promise<number>{
         const reader=await source();
-        return ${stream ? "(reader.read()??0)+(reader.read()??0)+(reader.read()??0)" : "reader.read()"}
+        ${stream ? "let sum=0; for(let i=0;i<1002;i++)sum+=reader.read()??0; return sum;" : "return reader.read();"}
       }
     `,
         { component: { link: { source: provider.component! } } },
       );
       expect(app.errors).toEqual([]);
       expect(await componentWit(app.component!)).toContain("export run: async func() -> f64");
-      invoke(app.component!, "run()", stream ? "6" : "42");
+      invoke(app.component!, "run()", stream ? "500500" : "42");
     },
     120000,
   );

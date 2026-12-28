@@ -14,7 +14,7 @@ export function componentBridge({ imports, functions, wide, resources, character
     const channels = resources.some((r) => typeof r !== "string");
     if (imports.length || channels) {
       code.push(`function ${COMPONENT_CALL}(id, args) { return 0; }`);
-      if (imports.length) code.push(`function ${B}forgetImport(from){${FORGET}}`);
+      code.push(`function ${B}forgetImport(from){${FORGET}}`);
       imports.forEach(({ params, async }, i) => {
         const args = params.map((_, j) => "p" + j).join(", ");
         code.push(`export function ${B}host${i}(${args}) {
@@ -85,10 +85,13 @@ export function componentBridge({ imports, functions, wide, resources, character
           const e=${B}tokens.get(this);
           if(!e)throw new Error("Closed component endpoint");
           if(e.done)return undefined;
+          const from=${B}kept;
           const index=${COMPONENT_CALL}(-1-e.id,+e.rep);
-          if(index<0){e.done=true;return undefined;}
-          if(${resources.flatMap((r, i) => (typeof r !== "string" && r.kind === "future" ? ["e.id===" + i] : [])).join("||") || "false"})e.done=true;
-          return ${B}values[index];
+          if(index<0)e.done=true;
+          if(index===-1)return undefined;
+          const item=${B}values[index<0?-2-index:index];
+          ${B}forgetImport(from);
+          return item;
         }`);
       }
       helper(
