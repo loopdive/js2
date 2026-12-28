@@ -97,6 +97,8 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
         str(`}${close}`),
       ]);
     }
+    case "NotImplementedType":
+      return str("NotImplemented");
     case "set":
       return value.cells.size ? several(elementsOf(value, at), "{", "}") : str("set()");
     case "frozenset":

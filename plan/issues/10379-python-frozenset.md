@@ -48,9 +48,14 @@ components. Frozen keys compare independently of insertion order.
 The bundled source matches both CPython 3.13.18 and 3.14.6 byte for byte.
 Both predicates matched CPython on 203 inputs using linear memory, Wasm
 GC and native ARM64. Each Wasm backend also ran one binary on all 203
-runtime inputs. All 213 tests across nine project suites passed.
+runtime inputs. After integrating the ABC changes from #10352, all 231
+tests across ten focused project suites passed. Both modules now use
+the same immutable set representation. The combined test uses a set
+of abstract methods as a key and checks abstract class instantiation
+alongside the keyword predicates.
 
 Direct evaluation of the upstream `test_keyword` now gets as far as
-`unittest` and its import of `abc` on this base. The existing limit on
-runtime text above U+FFFF still applies. These AOT probes use no
-interpreter fallback.
+`unittest` and its import of `io`. The next unsupported import there
+is `_collections_abc._check_methods`. The existing limit on runtime
+text above U+FFFF still applies. These AOT probes use no interpreter
+fallback.

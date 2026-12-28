@@ -29,6 +29,34 @@ print(iskeyword("eggs"), issoftkeyword("spam"), issoftkeyword("_"))`,
     );
   });
 
+  it("uses frozen abstract methods as keys alongside the keyword predicates", async () => {
+    await check(
+      `from abc import ABC, abstractmethod
+from keyword import iskeyword
+
+class Base(ABC):
+    @abstractmethod
+    def run(self):
+        pass
+
+methods = Base.__abstractmethods__
+contains = methods.__contains__
+print(contains("run"), contains("while"), iskeyword("while"))
+print({methods: "base"}[frozenset(["run"])])
+try:
+    Base()
+except TypeError:
+    print("abstract")
+
+class Ready(Base):
+    def run(self):
+        return "ready"
+
+print(Ready().run(), len(Ready.__abstractmethods__))`,
+      "True False True\nbase\nabstract\nready 0\n",
+    );
+  });
+
   it("preserves identity and separates mutable and immutable methods", async () => {
     await check(
       `source = {1, 2}
