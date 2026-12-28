@@ -34,9 +34,10 @@ Since #10218 the variable alone brings QuickJS (0.5 MB, and as much of js2's run
 ## Implementation Plan
 
 - `src/ir/eval/run-time-text.ts`: the places where a program only asks what a value is (`typeof`, a comparison, `instanceof`, a
-  statement) become one predicate, `goesOn`, for the constructor itself and for the variable that has it. The variable counts
-  only if one of its uses goes on. Uses are found with `referencesTo` and `bindingScope`.
-- `src/ir-option/compile.ts`: only the program's own files are asked. `primordials.Function = Function` in Node's library brought
+  statement) become one predicate, `isOnlyAsked`, for the constructor itself and for the variable that has it. The variable counts
+  only if one of its uses goes on. Uses are found with `referencesTo`; a namesake
+  counts too unless a scope certainly binds it (`resolvesBelow`).
+- `src/compiler/run-time-code-library.ts`: only the program's own files are asked (`filesOfProgram`, which replaces two equal filters). `primordials.Function = Function` in Node's library brought
   QuickJS into every program that has `util.inspect`, such as one with `node:stream`.
 - A variable that others can see counts as before: an exported one, one of a script, and any in a file with a direct `eval` or
   `with`.
@@ -52,3 +53,6 @@ A bundle of 1 MB with `readable-stream` contains no QuickJS any more, and `--pac
 imports `node:stream` had the engine because of Node's own `primordials`, which hold every constructor.
 
 Tests: `tests/issue-10274-compared-function-constructors.test.ts`; `tests/issue-10218-run-time-texts.test.ts` still answers as Node.
+
+Limit: `value.constructor === AsyncFunction ? value.constructor(text) : …` brought the engine by the variable alone. It throws now,
+as `value.constructor(text)` without a variable always did (`docs/run-time-code.md`).

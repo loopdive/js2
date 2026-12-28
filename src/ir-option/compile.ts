@@ -39,13 +39,7 @@ import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
 import { withPythonModules } from "../compiler/python-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
-import {
-  isTypeScriptName,
-  javaScriptProgram,
-  type JavaScriptProgram,
-  ownSources,
-  runsAtStart,
-} from "./javascript-program.js";
+import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { packageOfFile } from "../resolve/module-specifiers.js";
@@ -584,7 +578,7 @@ async function prepareForIr(
   // Behind a bridge the program is a module, so a Script keeps its goal only without one.
   const opened = openWholeFileFunction(javaScript.files[javaScript.entry]!, hasBridgeEntry);
   if (opened) javaScript.files[javaScript.entry] = opened.text;
-  const evals = isPython ? undefined : await runTimeCode(ownSources(ast), options.runtimeEvalProvider !== false);
+  const evals = isPython ? undefined : await runTimeCode(ast.sourceFiles, options.runtimeEvalProvider !== false);
   const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
   const entry = hasBridgeEntry
     ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options)

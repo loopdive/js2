@@ -3,7 +3,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
-import { isNodeLibraryFile, moduleFile } from "../shared/contracts/node-library-files.js";
+import { filesOfProgram, isNodeLibraryFile, moduleFile } from "../shared/contracts/node-library-files.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import type { SourceEdits } from "../checker/source-edits.js";
@@ -14,9 +14,8 @@ const TYPESCRIPT = /(?<!\.d)\.(m?)tsx?$/;
 
 export const isTypeScriptName = (name: string): boolean => TYPESCRIPT.test(name);
 
-/** The program's own sources: a declaration has no code, and Node's library brings what it asks for. */
-export const ownSources = ({ sourceFiles }: Pick<MultiTypedAST, "sourceFiles">): ts.SourceFile[] =>
-  sourceFiles.filter(({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName));
+/** The program's own sources: Node's library brings what it asks for. */
+export const ownSources = ({ sourceFiles }: MultiTypedAST): ts.SourceFile[] => filesOfProgram(sourceFiles);
 
 /** The name of a file of the program in its JavaScript form. */
 const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");

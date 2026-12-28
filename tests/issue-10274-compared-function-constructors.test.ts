@@ -4,7 +4,6 @@
 import { describe, expect, it } from "vitest";
 import { runTimeCode } from "../src/compiler/run-time-code-library.js";
 import { compile } from "../src/index.js";
-import { ownSources } from "../src/ir-option/javascript-program.js";
 import { holdsTextRunner } from "../src/ir/eval/run-time-text.js";
 import { parseModule } from "../src/resolve/module-specifiers.js";
 import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
@@ -32,6 +31,10 @@ const HANDED_ON = [
   `${ASYNC} export { A as B };`,
   `${ASYNC} export default A;`,
   `export ${ASYNC}`,
+  // Names that an inner function has too, but not there.
+  "const A = Function; export function run(text, made = A(text)) { var A; return made; }",
+  "const A = Function; export function run(text) { { function A() {} } return A(text); }",
+  "const A = Function; export function run(text, made = () => A(text)) { var A = 1; return made(); }",
   // The other files of a program see the variables of a script.
   "var A = (async () => {}).constructor;",
 ];
@@ -65,14 +68,19 @@ describe("#10274 constructors of functions that a program only compares", () => 
     expect(await quickJsIn(program)).toEqual([]);
   }, 120_000);
 
-  // Compiling a program with `util.inspect`, which needs that line, takes a minute.
+  const files = (text: string) =>
+    Object.entries({ "/entry.js": text, [LIBRARY_FILE]: "primordials.Function = Function; new Uint8Array(1);" }).map(
+      ([name, source]) => parseModule(name, source),
+    );
+
+  // Compiling a program with `util.inspect`, whose library has that line, takes a minute.
   it("Node's library runs no text", async () => {
-    const files = {
-      "/entry.js": "export {};",
-      [LIBRARY_FILE]: "primordials.Function = Function;",
-    };
-    const sourceFiles = Object.entries(files).map(([name, text]) => parseModule(name, text));
-    expect(sourceFiles.map(holdsTextRunner)).toEqual([false, true]);
-    expect(await runTimeCode(ownSources({ sourceFiles }), true)).toBeUndefined();
+    expect(files("").map(holdsTextRunner)).toEqual([false, true]);
+    expect(await runTimeCode(files("export {};"), true)).toBeUndefined();
+  });
+
+  it("a text gets the classes of Node's library", async () => {
+    const { library } = (await runTimeCode(files("export const run = (text) => eval(text);"), true))!;
+    expect(library.text).toContain("SHARED = [Uint8Array]");
   });
 });
