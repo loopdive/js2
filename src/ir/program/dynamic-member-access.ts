@@ -11,6 +11,7 @@
  * and a write calls a setter on it, or fails (§10.1.9.2 step 2.b). A
  * String object's index keys are virtual: the realm's own-property lookup answers them (#7350 B3c).
  */
+import { probeElement, probeRead, type ReadProbe } from "./dynamic-read-probes.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -418,8 +419,6 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   return namedRead(b, member, constant, result);
 }
 
-type ReadProbe = Extract<Parameters<typeof realmCall>[0], `js.object.try-read-${string}`>;
-
 /** The read of a constant key off a receiver of any kind. */
 function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: ConstantKey, result: IrValueId): IrInstr[] {
   const { key, name, prelude } = constant;
@@ -434,18 +433,6 @@ function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: Constan
     return [...prelude, ...ordinary(result)];
   }
   return [...prelude, ...probeRead(b, probe, member.recv, key, ordinary)(result)];
-}
-
-/** Only a non-null hit finishes the read. A miss leaves both evaluated operands available to the full access. */
-function probeRead(b: MemberAccessBuilders, probe: ReadProbe, recv: IrValueId, key: IrValueId, fallback: Arm): Arm {
-  return (r) => {
-    const [value, miss] = [b.fresh(), b.fresh()];
-    return [
-      realmCall(probe, [recv, key], value),
-      { kind: "unary", op: "ref.is_null", rand: value, result: miss, resultType: BOOLEAN },
-      b.branch(miss, fallback, (t) => [carried(value, t)], r, b.carrier),
-    ];
-  };
 }
 
 /** (#9600) The body of the shared function of the read of the property `name`, whose call is `instr`. */
@@ -544,7 +531,12 @@ function constantRead(
   if (element) {
     // (#8552) Only a primitive's realm object reads an element by its key: the primitive is the receiver.
     const read: Arm = (r) => [getBy(instr.recv, element, instr.recv, r)];
-    return [...element.instrs, ...memberAccess(b, site, { ...access, object: read, function: read }, result, kinds)];
+    const indexed = { ...access, object: read, function: read };
+    const dispatch =
+      (held: readonly CarrierKind[]): Arm =>
+      (r) =>
+        memberAccess(b, site, indexed, r, held);
+    return [...element.instrs, ...probeElement(b, instr, name, element.index, kinds, dispatch, result)];
   }
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
   // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys, (#8659) a Symbol's

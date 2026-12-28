@@ -6,8 +6,10 @@ import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import { testEachKey } from "./builtin-function-property-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
+import { guardOrdinaryObject } from "./fresh-ordinary-record-body.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
+  FROZEN_OBJECT,
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   storeOwnDataValue,
@@ -18,8 +20,13 @@ import { localGet as get, localSet as set, localTee as tee, i32Const as i32, nul
 const empty = { kind: "empty" } as const;
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 
-/** The entire group requires ordinary, unmarked storage. */
-function admitOrdinaryReceiver(d: BuiltinFunctionPrototypeOperands, owner: number, receiver: number): NeutralInstr[] {
+/** Only single reads allow integrity flags. All writes still require unmarked ordinary storage. */
+function admitOrdinaryReceiver(
+  d: BuiltinFunctionPrototypeOperands,
+  owner: number,
+  receiver: number,
+  allowed = 0,
+): NeutralInstr[] {
   return [
     { op: "global.get", index: d.state },
     i32(BUILTIN_REALM_INITIALIZED),
@@ -33,12 +40,13 @@ function admitOrdinaryReceiver(d: BuiltinFunctionPrototypeOperands, owner: numbe
     miss,
     get(receiver),
     { op: "object.as", type: d.objectTypeIdx },
-    tee(owner),
-    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
-    miss,
-    ...(d.stringWrapperType === undefined
-      ? []
-      : [get(owner), { op: "object.is", type: d.stringWrapperType } as const, miss]),
+    set(owner),
+    ...guardOrdinaryObject(
+      { objectType: d.objectTypeIdx, stringWrapperType: d.stringWrapperType },
+      owner,
+      miss,
+      allowed,
+    ),
   ];
 }
 
@@ -85,7 +93,7 @@ export function buildOrdinaryOwnDataAccess(
         op: "block",
         blockType: empty,
         body: [
-          ...admitOrdinaryReceiver(d, owner, scratch),
+          ...admitOrdinaryReceiver(d, owner, scratch, writing ? 0 : FROZEN_OBJECT),
           get(1),
           { op: "value.to_object" },
           tee(scratch),
