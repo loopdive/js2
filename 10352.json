@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "",
-  "reserved_at": "2026-12-28T09:36:40Z",
-  "claimed_at": "2026-12-28T09:36:40Z",
-  "updated_at": "2026-12-28T09:36:40Z",
-  "write_id": "44023-k29d3f5y",
-  "pr_scan": "ok"
+  "branch": "codex/10352-python-abc",
+  "claimed_at": "2026-12-28T09:39:04Z",
+  "updated_at": "2026-12-28T09:39:04Z",
+  "write_id": "50285-zm1gwwrt"
 }
