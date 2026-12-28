@@ -14,6 +14,7 @@ area: frontend
 language_feature: python
 goal: npm-library-support
 related: [10242, 10326]
+depends_on: [10326]
 loc-budget-allow:
   # 2026-12-28. Two unmodified CPython sources (340 lines) and six generated table lines.
   - src/stdlib/generated/python-library.ts

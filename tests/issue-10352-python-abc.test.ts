@@ -96,6 +96,24 @@ except TypeError: print('bad option')`;
       });
     }
   });
+  it("preserves keyword labels alongside private class, member and argument names", async () => {
+    const binary = build(`from abc import ABC, abstractmethod
+class Hook:
+    def __init_subclass__(cls, **opts):
+        print(cls.__name__, opts)
+class Owner:
+    __value = 7
+    class __Reader(Hook, ABC, __option=__value):
+        @abstractmethod
+        def __private(self): pass
+R = Owner._Owner__Reader
+print(R.__name__, sorted(R.__abstractmethods__))`);
+    expect(await runPython(binary)).toMatchObject({
+      output: "__Reader {'__option': 7}\n__Reader ['_Reader__private']\n",
+      error: undefined,
+    });
+  });
+
   it("uses the immutable set of missing methods as a key regardless of order", async () => {
     const binary = build(`from abc import ABC, abstractmethod
 class Base(ABC):

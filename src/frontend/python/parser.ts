@@ -130,7 +130,14 @@ class StatementParser extends ExpressionParser {
     if (this.accept("import")) {
       for (;;) {
         const module = this.dottedName();
-        items.push({ kind: "import", module, ...(this.accept("as") && { local: this.name() }), position });
+        const first = module.split(".")[0]!;
+        const root = this.mangle(first);
+        const binding = this.accept("as")
+          ? { local: this.name() }
+          : root === first
+            ? {}
+            : { local: root, bindRoot: true };
+        items.push({ kind: "import", module, ...binding, position });
         if (!this.accept(",")) break;
         position = this.token.position;
       }
@@ -140,9 +147,9 @@ class StatementParser extends ExpressionParser {
   }
 
   private dottedName(): string {
-    const names = [this.name()];
-    while (this.accept(".")) names.push(this.name());
-    return names.join(".");
+    const names = [this.identifier()];
+    while (this.accept(".")) names.push(this.identifier());
+    return this.mangle(names.join("."));
   }
 
   private importedNames(at: Node): Statement {
@@ -261,12 +268,19 @@ class StatementParser extends ExpressionParser {
     return { kind: "try", body, handlers, otherwise, last, ...at };
   }
 
+  /** A private definition keeps its own __name__ even when its binding changes. */
+  private definitionName() {
+    const declaredName = this.identifier();
+    const name = this.mangle(declaredName);
+    return { name, ...(name !== declaredName && { declaredName }) };
+  }
+
   /** `className`: the class whose method this is. */
   private definition(at: Node, className?: string): FunctionDefinition {
-    const name = this.name();
+    const binding = this.definitionName();
     this.expect("(");
     if (className !== undefined && !this.atA("name"))
-      refuse(`the method '${name}' needs a parameter for the instance`, at);
+      refuse(`the method '${binding.name}' needs a parameter for the instance`, at);
     let instance = className;
     const parameters = this.parameters(")", () => {
       const parameter = instance === undefined ? this.parameter(true) : this.instance(instance);
@@ -281,7 +295,7 @@ class StatementParser extends ExpressionParser {
     this.yields = outside;
     return {
       kind: "function",
-      name,
+      ...binding,
       parameters,
       returns,
       body,
@@ -301,30 +315,44 @@ class StatementParser extends ExpressionParser {
   }
 
   private classDefinition(at: Node): ClassDefinition {
-    const name = this.name();
+    const binding = this.definitionName();
     const classKeywords: { name: string; value: Expression }[] = [];
     const bases = !this.accept("(")
       ? []
       : this.listUntil(")", () => {
+          const first = this.token;
           const base = this.expression();
           if (!this.accept("=")) {
             if (classKeywords.length) refuse("a positional argument follows a keyword argument", base);
             return [base];
           }
-          if (base.kind !== "name") return refuse("a class keyword needs a name", base);
-          if (classKeywords.some(({ name }) => base.name === name))
-            refuse(`keyword argument repeated: ${base.name}`, base);
-          classKeywords.push({ name: base.name, value: this.expression() });
+          if (base.kind !== "name" || first.kind !== "name") return refuse("a class keyword needs a name", base);
+          if (classKeywords.some(({ name }) => first.text === name))
+            refuse(`keyword argument repeated: ${first.text}`, base);
+          classKeywords.push({ name: first.text, value: this.expression() });
           return [];
         }).flat();
-    const body = this.statements(false, name);
+    // Bases and decorators belong to the outer scope. Nested functions in the suite inherit its class.
+    const outer = this.privateClass;
+    this.privateClass = binding.declaredName ?? binding.name;
+    const body = this.statements(false, binding.name);
+    this.privateClass = outer;
     const fields = body.flatMap((statement): Declaration[] =>
       statement.kind === "declaration" && statement.target.kind === "name"
         ? [{ name: statement.target.name, annotation: statement.annotation, position: statement.position }]
         : [],
     );
     const methods = body.filter((statement): statement is FunctionDefinition => statement.kind === "function");
-    return { kind: "class", name, bases, ...(classKeywords.length && { classKeywords }), fields, methods, body, ...at };
+    return {
+      kind: "class",
+      ...binding,
+      bases,
+      ...(classKeywords.length && { classKeywords }),
+      fields,
+      methods,
+      body,
+      ...at,
+    };
   }
 
   protected override annotation(): Annotation {

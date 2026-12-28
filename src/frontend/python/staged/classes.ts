@@ -58,7 +58,7 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Clas
   const classes = baseClasses(run, bases, at);
   const meta = metaclassOf(run, classes, keywords.get("metaclass"), at);
   keywords.delete("metaclass");
-  const name = at.name;
+  const name = at.declaredName ?? at.name;
   const qualified = scope.qualified(name);
   const maker = meta?.find("__new__");
   const body = (cells: Scope["cells"]) =>
