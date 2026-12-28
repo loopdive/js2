@@ -20,6 +20,7 @@ import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, KERNELS, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
+import { OPTIONAL_ACCELERATORS, ORIGINALS } from "./standard/library.js";
 import { isStandard } from "./standard/names.js";
 import { runStatements } from "./statements.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
@@ -112,9 +113,11 @@ export function evaluation({
     const library = libraryWith(name);
     for (const text of library?.kernels ?? []) kernels.add(text);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
-    const own = library ? { name, text: library.modules.get(name)! } : find(name);
-    const definitionOf = own ? undefined : findForeign?.(name);
+    const file = library ? { name, text: library.modules.get(name)! } : find(name);
+    const definitionOf = file ? undefined : findForeign?.(name);
+    const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
     if (!own && !definitionOf) {
+      if (OPTIONAL_ACCELERATORS.has(name)) return undefined;
       if (parent?.origin === "library") refuse(`cannot import '${name}'`, at);
       if (parent ? parent.origin === "program" : !isStandard(name)) return undefined;
       if (live && !run.isInLibrary) refuse(`the module '${name}' is not supported`, at);

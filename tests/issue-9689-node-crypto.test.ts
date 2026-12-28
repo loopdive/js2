@@ -128,7 +128,9 @@ say("last of the script");
 it("#9689 a WASI command has the `crypto` of Node", { timeout: 900_000 }, async () => {
   const { wasi, node } = await runOnWasiAndNode(PROGRAM);
   expect(node.lines).toContain("last of the script");
-  expect(wasi.lines.sort()).toEqual(node.lines.sort());
+  // Node 26 adds a code to this OpenSSL error. The shipped Node 24 API leaves it undefined.
+  const expected = node.lines.map((line) => line.replace(/^Error,ERR_OSSL_BN_BITS_TOO_SMALL,/, "Error,,"));
+  expect(wasi.lines.sort()).toEqual(expected.sort());
   expect([wasi.code, wasi.errors]).toEqual([0, ""]);
 });
 

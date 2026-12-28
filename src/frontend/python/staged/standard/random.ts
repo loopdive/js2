@@ -38,6 +38,18 @@ def __getattr__(name):
     assert name == "fork", f"os.{name} is not supported"
     raise AttributeError("module 'os' has no attribute 'fork'")
 
+def fspath(path):
+    if isinstance(path, (str, bytes)):
+        return path
+    kind = type(path)
+    convert = getattr(kind, "__fspath__", None)
+    if convert is None:
+        raise TypeError("expected str, bytes or os.PathLike object, not " + kind.__name__)
+    value = convert(path)
+    if not isinstance(value, (str, bytes)):
+        raise TypeError("expected " + kind.__name__ + ".__fspath__() to return str or bytes, not " + type(value).__name__)
+    return value
+
 def urandom(size):
     assert False, "os.urandom() is not supported"
 `;

@@ -14,6 +14,9 @@ importers:
       '@bytecodealliance/componentize-js':
         specifier: ^0.20.0
         version: 0.20.0(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)
+      '@bytecodealliance/jco':
+        specifier: 1.17.6
+        version: 1.17.6
       '@types/lodash':
         specifier: ^4.17.24
         version: 4.17.24
