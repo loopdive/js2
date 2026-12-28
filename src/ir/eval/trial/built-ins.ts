@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The built-in functions of a trial run: those that programs put texts together with. */
 import { TYPED_ARRAY_NAMES } from "../../../shared/contracts/value-bridge-abi.js";
+import { WORKER_THREADS_GLOBAL } from "../../../shared/contracts/thread-host.js";
 import { CREATE_REALM_ENTRY } from "../../program/host-realm-entry.js";
 import { MAX_ROUNDS, MAX_TEXT } from "./limits.js";
 import { computed } from "./operators.js";
@@ -33,7 +34,7 @@ export interface Caller {
 const GLOBALS: ReadonlySet<string> = new Set(
   "eval Function String Number Boolean Object Array JSON Math Reflect Symbol ShadowRealm parseInt parseFloat escape unescape encodeURIComponent decodeURIComponent"
     .split(" ")
-    .concat(TYPED_ARRAY_NAMES, CREATE_REALM_ENTRY),
+    .concat(TYPED_ARRAY_NAMES, CREATE_REALM_ENTRY, WORKER_THREADS_GLOBAL),
 );
 
 export const builtInGlobal = (name: string): Value => (GLOBALS.has(name) ? new BuiltIn(name) : UNKNOWN);
@@ -45,7 +46,7 @@ export const OTHER_REALM = "%realm%";
 export const SHADOW_REALM = "%shadow realm%";
 
 /** The globals of {@link GLOBALS} that are no functions, and so have no name. */
-const NAMESPACES: ReadonlySet<string> = new Set(["JSON", "Math", "Reflect"]);
+const NAMESPACES: ReadonlySet<string> = new Set(["JSON", "Math", "Reflect", WORKER_THREADS_GLOBAL]);
 
 /** The name of the function that `path` leads to; unknown where that may be no function. */
 export const builtInName = (path: string): Value => {

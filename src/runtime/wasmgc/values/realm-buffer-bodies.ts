@@ -67,6 +67,16 @@ export const REALM_BUFFER_LITERALS = Object.freeze({
 /** ToIndex's upper bound, 2^53 - 1 (§7.1.22). */
 const MAX_INDEX = Number.MAX_SAFE_INTEGER;
 
+/** (#10122) The access to the bytes of any buffer or view, and the byte length of any buffer. */
+export interface SharedMemoryAccess {
+  readonly read: FuncHandle;
+  readonly write: FuncHandle;
+  readonly copy: FuncHandle;
+  readonly byteLength: FuncHandle;
+  /** The maximum length of a block. */
+  readonly maxByteLength: FuncHandle;
+}
+
 export interface RealmBufferOperands {
   readonly objectTypeIdx: number;
   readonly mapTypeIdx: number;
@@ -90,6 +100,8 @@ export interface RealmBufferOperands {
   readonly viewByteLength?: FuncHandle;
   /** (#9725) The realm can make an immutable buffer. */
   readonly immutables?: boolean;
+  /** (#10122) Where the shared buffers lie in a memory with other programs: `shared-memory-bodies.ts`. */
+  readonly shared?: SharedMemoryAccess;
   readonly throwTypeError: (message: string) => NeutralInstr[];
   readonly throwRangeError: (message: string) => NeutralInstr[];
 }
@@ -101,7 +113,7 @@ const I64: ValType = { kind: "i64" };
 /** What an access to the carrier's slots needs: its type, where they start and the size of what `element` names. */
 export type CarrierOperands = Pick<
   RealmBufferOperands,
-  "bufferTypeIdx" | "firstSlot" | "elementSizes" | "viewByteLength" | "immutables"
+  "bufferTypeIdx" | "firstSlot" | "elementSizes" | "viewByteLength" | "immutables" | "shared"
 >;
 
 /** The carrier the externref in `local` is, as a non-null reference. */
@@ -150,6 +162,11 @@ export const viewOutOfBounds = (d: CarrierOperands, view: NeutralInstr[]): Neutr
   d.viewByteLength === undefined
     ? detached(d, viewedBuffer(d, view))
     : [...view, { op: "call", funcIdx: d.viewByteLength }, i32(0), { op: "i32.lt_s" }];
+/** The byte length (an i32) of the buffer carrier `buffer` pushes. */
+export const byteLengthOf = (d: CarrierOperands, buffer: NeutralInstr[]): NeutralInstr[] => [
+  ...buffer,
+  d.shared === undefined ? slotOf(d, "byteLength") : { op: "call", funcIdx: d.shared.byteLength },
+];
 /** The byte length (an i32) of the view carrier `view` pushes, which is in bounds. */
 export const viewLength = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
   ...view,
@@ -460,7 +477,7 @@ export function buildArrayBufferTransferDefinition(d: RealmBufferOperands): Defi
  */
 export function buildDataViewCreateDefinition(d: RealmBufferOperands): Definition {
   const buffer = 2;
-  const byteLength = [get(buffer), slotOf(d, "byteLength")];
+  const byteLength = byteLengthOf(d, [get(buffer)]);
   return {
     locals: [carrierLocal(d, "buffer")],
     body: [
@@ -527,7 +544,7 @@ export interface ElementLayout {
  * The integer `number` modulo 2^64 as an i64, whose low bits are ToInt8 … ToUint32 of it (§7.1.6-11): truncation
  * where it fits an i64, +0 for NaN and the infinities, and above 2^63 the remainder by 2^32, exact there.
  */
-function modularBits(number: number): NeutralInstr[] {
+export function modularBits(number: number): NeutralInstr[] {
   return [
     get(number),
     { op: "f64.abs" },
@@ -812,25 +829,89 @@ const byteShift = (at: number, size: number, little: NeutralInstr[]): NeutralIns
 export const LITTLE_ENDIAN = [i32(1)];
 
 /**
+ * (#10122) `shared` where the element of the view in the local `view` lies in the memory with other programs, else `own`;
+ * its byte array is empty then.
+ */
+export const inSharedMemory = (
+  d: CarrierOperands,
+  view: number,
+  blockType: BlockType,
+  shared: (access: SharedMemoryAccess) => NeutralInstr[],
+  own: NeutralInstr[],
+): NeutralInstr[] =>
+  d.shared === undefined
+    ? own
+    : [
+        get(view),
+        slotOf(d, "data"),
+        { op: "sequence.length" },
+        { op: "if", blockType, then: own, else: shared(d.shared) },
+      ];
+
+type ByteOperands = CarrierOperands & Pick<RealmBufferOperands, "bytesTypeIdx">;
+
+/** The byte (an i32) at the place `at` pushes of the buffer that the view in the local `view` is on. */
+export const getByte = (d: ByteOperands, view: number, at: NeutralInstr[]): NeutralInstr[] =>
+  d.shared === undefined
+    ? [get(view), slotOf(d, "data"), ...at, { op: "sequence.get_unsigned", type: d.bytesTypeIdx }]
+    : [get(view), ...at, i32(1), { op: "call", funcIdx: d.shared.read }, { op: "i32.wrap_i64" }];
+/** {@link getByte}'s opposite. */
+export const setByte = (d: ByteOperands, view: number, at: NeutralInstr[], byte: NeutralInstr[]): NeutralInstr[] =>
+  d.shared === undefined
+    ? [get(view), slotOf(d, "data"), ...at, ...byte, { op: "sequence.set", type: d.bytesTypeIdx }]
+    : [...[get(view), ...at, i32(1), ...byte], { op: "i64.extend_i32_u" }, { op: "call", funcIdx: d.shared.write }];
+
+/**
+ * Whether (an i32) two buffers have the same bytes, where `same` tells it by the realm's objects. (#10122) Two may be on
+ * one block.
+ */
+export function sameBytes(
+  d: CarrierOperands,
+  a: NeutralInstr[],
+  b: NeutralInstr[],
+  same: NeutralInstr[],
+): NeutralInstr[] {
+  if (d.shared === undefined) return same;
+  const [blockA, blockB] = [a, b].map((buffer): NeutralInstr[] => [...buffer, slotOf(d, "byteOffset")]);
+  const sameBlock: NeutralInstr[] = [...blockA!, ...blockB!, { op: "i32.eq" }];
+  return [...same, i32(0), ...blockA!, { op: "i32.ne" }, ...sameBlock, { op: "i32.and" }, { op: "i32.or" }];
+}
+
+/** A range of bytes: the carrier of a buffer or a view, and the place of the first one in the buffer. */
+type ByteRange = readonly [carrier: NeutralInstr[], start: NeutralInstr[]];
+/** Copies the `count` bytes at `from` to `to`, as they were before. */
+export function copyBytes(
+  d: RealmBufferOperands,
+  to: ByteRange,
+  from: ByteRange,
+  count: NeutralInstr[],
+): NeutralInstr[] {
+  const range = ([carrier, start]: ByteRange) => [...carrier, ...(d.shared ? [] : [slotOf(d, "data")]), ...start];
+  const copy: NeutralInstr = d.shared
+    ? { op: "call", funcIdx: d.shared.copy }
+    : { op: "sequence.copy", to: d.bytesTypeIdx, from: d.bytesTypeIdx };
+  return [...range(to), ...range(from), ...count, copy];
+}
+
+/**
  * The raw bits (an i64) of the `size` bytes from the index in the i32 local `start` of the carrier in the local
  * `view`'s byte array, in the order `little` pushes.
  */
 export function readBits(d: RealmBufferOperands, view: number, start: number, size: number, little: NeutralInstr[]) {
-  return [
+  const composed = (byteOf: RealmBufferOperands): NeutralInstr[] => [
     { op: "i64.const", value: 0n },
     ...Array.from({ length: size }, (_, at): NeutralInstr[] => [
-      get(view),
-      slotOf(d, "data"),
-      get(start),
-      i32(at),
-      { op: "i32.add" },
-      { op: "sequence.get_unsigned", type: d.bytesTypeIdx },
+      ...getByte(byteOf, view, [get(start), i32(at), { op: "i32.add" }]),
       { op: "i64.extend_i32_u" },
       ...byteShift(at, size, little),
       { op: "i64.shl" },
       { op: "i64.or" },
     ]).flat(),
-  ] satisfies NeutralInstr[];
+  ];
+  // An element of a TypedArray is read at once, so that nobody sees half of it.
+  const shared = ({ read }: SharedMemoryAccess): NeutralInstr[] =>
+    little === LITTLE_ENDIAN ? [get(view), get(start), i32(size), { op: "call", funcIdx: read }] : composed(d);
+  return inSharedMemory(d, view, value(I64), shared, composed({ ...d, shared: undefined }));
 }
 
 /** {@link readBits}' inverse: the low `size` bytes of the i64 local `bits`, written in the order `little` pushes. */
@@ -842,18 +923,20 @@ export function writeBits(
   bits: number,
   little: NeutralInstr[],
 ): NeutralInstr[] {
-  return Array.from({ length: size }, (_, at): NeutralInstr[] => [
-    get(view),
-    slotOf(d, "data"),
-    get(start),
-    i32(at),
-    { op: "i32.add" },
-    get(bits),
-    ...byteShift(at, size, little),
-    { op: "i64.shr_u" },
-    { op: "i32.wrap_i64" },
-    { op: "sequence.set", type: d.bytesTypeIdx },
-  ]).flat();
+  const composed = (byteOf: RealmBufferOperands): NeutralInstr[] =>
+    Array.from({ length: size }, (_, at): NeutralInstr[] =>
+      setByte(
+        byteOf,
+        view,
+        [get(start), i32(at), { op: "i32.add" }],
+        [get(bits), ...byteShift(at, size, little), { op: "i64.shr_u" }, { op: "i32.wrap_i64" }],
+      ),
+    ).flat();
+  const shared = ({ write }: SharedMemoryAccess): NeutralInstr[] =>
+    little === LITTLE_ENDIAN
+      ? [get(view), get(start), i32(size), get(bits), { op: "call", funcIdx: write }]
+      : composed(d);
+  return inSharedMemory(d, view, empty, shared, composed({ ...d, shared: undefined }));
 }
 
 /**
@@ -900,6 +983,15 @@ const isView = (brand: RealmBrand) => brand === REALM_BRAND.dataView || brand ==
 /** What a getter answers from its carrier: one of its window's numbers, its buffer, or (#8571) a buffer's state. */
 export type BufferSlot = "buffer" | "byteLength" | "byteOffset" | "length" | NamedBufferAccessor;
 
+/** The maximum byte length (an i32) of the buffer in the carrier local `buffer`. */
+const maxByteLengthOf = (d: RealmBufferOperands, buffer: number): NeutralInstr[] => {
+  const own: NeutralInstr[] = [get(buffer), slotOf(d, "data"), { op: "sequence.length" }];
+  if (d.shared === undefined) return own;
+  const block: NeutralInstr[] = [get(buffer), slotOf(d, "byteOffset")];
+  const ofBlock: NeutralInstr[] = [...block, { op: "call", funcIdx: d.shared.maxByteLength }];
+  return [...block, { op: "if", blockType: value({ kind: "i32" }), then: ofBlock, else: own }];
+};
+
 /** The value (an externref) of `slot` of the carrier in the local `carrier`, past {@link outOfBoundsView}'s answer. */
 function slotValue(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot, carrier: number): NeutralInstr[] {
   const number = (count: NeutralInstr[]): NeutralInstr[] => [
@@ -931,11 +1023,11 @@ function slotValue(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot, 
           op: "if",
           blockType: value({ kind: "i32" }),
           then: [i32(0)],
-          else: [get(carrier), slotOf(d, "data"), { op: "sequence.length" }],
+          else: maxByteLengthOf(d, carrier),
         },
       ]);
     case "byteLength":
-      return number(isView(brand) ? viewLength(d, [get(carrier)]) : [get(carrier), slotOf(d, slot)]);
+      return number((isView(brand) ? viewLength : byteLengthOf)(d, [get(carrier)]));
     default:
       return number([get(carrier), slotOf(d, slot)]);
   }
@@ -977,8 +1069,7 @@ export function buildBufferSliceLength(d: RealmBufferOperands): Definition {
     locals: [],
     body: [
       ...detachedTypeErrorWhere(d, detached(d, carrierOf(d, 0))),
-      ...carrierOf(d, 0),
-      slotOf(d, "byteLength"),
+      ...byteLengthOf(d, carrierOf(d, 0)),
       { op: "f64.convert_i32_u" },
     ],
   };
@@ -989,10 +1080,8 @@ export function buildBufferSliceLength(d: RealmBufferOperands): Definition {
  * leaves fewer bytes than the range has (§25.1.6.6 steps 23-25).
  */
 export function buildBufferSliceCopy(d: RealmBufferOperands): Definition {
-  const bytes = (local: number): NeutralInstr[] => [...carrierOf(d, local), slotOf(d, "data")];
   const left: NeutralInstr[] = [
-    ...carrierOf(d, 0),
-    slotOf(d, "byteLength"),
+    ...byteLengthOf(d, carrierOf(d, 0)),
     { op: "f64.convert_i32_u" },
     get(2),
     { op: "f64.sub" },
@@ -1005,26 +1094,24 @@ export function buildBufferSliceCopy(d: RealmBufferOperands): Definition {
     body: [
       ...detachedTypeErrorWhere(d, detached(d, carrierOf(d, 1))),
       ...immutableTypeError(d, carrierOf(d, 1)),
-      ...carrierOf(d, 0),
-      ...carrierOf(d, 1),
-      { op: "object.same" },
-      ...carrierOf(d, 1),
-      slotOf(d, "byteLength"),
+      ...sameBytes(d, carrierOf(d, 0), carrierOf(d, 1), [
+        ...carrierOf(d, 0),
+        ...carrierOf(d, 1),
+        { op: "object.same" },
+      ]),
+      ...byteLengthOf(d, carrierOf(d, 1)),
       get(3),
       { op: "i32.trunc_sat_f64_u" },
       { op: "i32.lt_u" },
       { op: "i32.or" },
       { op: "if", blockType: empty, then: d.throwTypeError(REALM_BUFFER_LITERALS.slice) },
       ...detachedTypeErrorWhere(d, detached(d, carrierOf(d, 0))),
-      ...bytes(1),
-      i32(0),
-      ...bytes(0),
-      get(2),
-      { op: "i32.trunc_sat_f64_u" },
-      get(3),
-      ...(d.viewByteLength === undefined ? [] : left),
-      { op: "i32.trunc_sat_f64_u" },
-      { op: "sequence.copy", to: d.bytesTypeIdx, from: d.bytesTypeIdx },
+      ...copyBytes(
+        d,
+        [carrierOf(d, 1), [i32(0)]],
+        [carrierOf(d, 0), [get(2), { op: "i32.trunc_sat_f64_u" }]],
+        [get(3), ...(d.viewByteLength === undefined ? [] : left), { op: "i32.trunc_sat_f64_u" }],
+      ),
     ],
   };
 }

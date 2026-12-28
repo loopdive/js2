@@ -25,6 +25,8 @@ export type Expression = Node &
     | { readonly kind: "float"; readonly value: number }
     | { readonly kind: "bool"; readonly value: boolean }
     | { readonly kind: "none" }
+    /** One code unit per byte, including zeros. Never a Python str. */
+    | { readonly kind: "bytes"; readonly value: string }
     | { readonly kind: "str"; readonly value: string }
     | { readonly kind: "name"; readonly name: string }
     | { readonly kind: "ellipsis" }

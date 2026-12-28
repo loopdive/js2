@@ -50,6 +50,7 @@ import {
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
   SHARED_BUFFER_RESIZE_CONTRACTS,
+  SHARED_MEMORY_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
   BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
@@ -806,7 +807,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
-  bufferFamily(SHARED_BUFFER_CREATION, [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS], BUFFER_FAMILY),
+  bufferFamily(
+    SHARED_BUFFER_CREATION,
+    [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS, ...SHARED_MEMORY_CONTRACTS],
+    BUFFER_FAMILY,
+  ),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone. (#8402) Math holds
   // every member the realm calls natively, because a key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any
   // of them.
@@ -1337,6 +1342,10 @@ const spellsPrepareStackTrace = (uses: readonly Use[]): boolean => {
     !named.some(({ feature, selector }) => feature === "js.object.unheld" && selector === UNHELD_ACCESS.write)
   );
 };
+/** (#10122) No program that shares its buffers' bytes is on a compiled library, so that holds none of those functions. */
+const WHOLE_RUNTIME_FEATURES = ORDINARY_OBJECT_RUNTIME_FEATURES.filter(
+  (feature) => !(SHARED_MEMORY_CONTRACTS as readonly string[]).includes(feature),
+);
 function calculate(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
@@ -1371,7 +1380,7 @@ function calculate(
     key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
-    features: whole ? ORDINARY_OBJECT_RUNTIME_FEATURES : [...new Set(access.uses.map(({ feature }) => feature))],
+    features: whole ? WHOLE_RUNTIME_FEATURES : [...new Set(access.uses.map(({ feature }) => feature))],
     intrinsicSelectors: whole
       ? [...NATIVE_INTRINSIC_SELECTORS.keys()]
       : [...new Set(access.uses.flatMap((use) => selectorOf(use) ?? []))],
