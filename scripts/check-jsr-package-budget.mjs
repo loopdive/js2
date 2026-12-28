@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-// JSR refuses 20 MB.
+// JSR takes less than 20 MB of unpacked files: https://jsr.io/docs/quotas-and-limits#other-limits
 const budgetBytes = 19_500_000;
 const files = ["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "package.json", "jsr.json"];
 const directories = ["dist"];
