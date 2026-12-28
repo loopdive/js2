@@ -69,7 +69,7 @@ export interface PhysicalModuleStorage<I = Instr> {
   memories: MemoryDef[];
   /** (#9566) The module that a thread helping this one runs (`shared/contracts/loop-helpers-abi.ts`). */
   loopHelpers?: Partial<PhysicalModuleStorage>;
-  dataSegments: { offset: number; bytes: Uint8Array; passive?: boolean }[];
+  dataSegments: { offset: number; bytes: Uint8Array; passive?: boolean; memory?: number }[];
   declaredFuncRefs: FuncHandle[];
   funcOrdinalToPosition: number[];
   startFuncIdx?: FuncHandle;

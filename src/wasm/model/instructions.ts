@@ -446,6 +446,12 @@ export type AtomicOp =
   | "i32.atomic.rmw.add"
   | "i32.atomic.rmw.cmpxchg"
   | "i64.atomic.rmw.cmpxchg"
+  | "i32.atomic.load8_u"
+  | "i32.atomic.load16_u"
+  | "i32.atomic.store8"
+  | "i32.atomic.store16"
+  | "i32.atomic.rmw8.cmpxchg_u"
+  | "i32.atomic.rmw16.cmpxchg_u"
   | "memory.atomic.notify"
   | "memory.atomic.wait32";
 

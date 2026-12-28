@@ -19,13 +19,15 @@ import { indexOf } from "./items.js";
 import { counting, gathered, iteratorOf, membersOf, valuesOf } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
-import { calledLater } from "./scalars.js";
+import { calledLater, repeated } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { keyBy, sorted } from "./sorting.js";
 import { fixed, formatted, joined, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
   bool,
+  bytes,
+  byteUnit,
   type Builtin,
   type Descriptor,
   DictObject,
@@ -260,7 +262,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       : refuse("only a number known at compile time is supported here", at),
   ),
   ord: takes(1, (_, [value], at) => {
-    const letters = [...name(value, at)];
+    const letters = [...(value?.kind === "bytes" ? value.value : name(value, at))];
     if (letters.length !== 1)
       raise("TypeError", `ord() expected a character, but string of length ${letters.length} found`, at);
     return int(letters[0]!.codePointAt(0)!);
@@ -433,9 +435,21 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       : (run.builtins.get(value!.kind === "class" ? "type" : typeName(value!)) ??
         refuse(`type() of a ${typeName(value!)} is not supported`, at)),
   ),
-  // Nothing here is of these types, which a program can ask for.
   NoneType: takes(0, () => NONE),
-  bytes: takes(0, (_, __, at) => refuse("bytes() is not supported", at)),
+  bytes: takes([0, 1], (run, [source], at) => {
+    if (!source) return bytes("");
+    if (source.kind === "bytes") return source;
+    if (source.kind === "str") return raise("TypeError", "string argument without an encoding", at);
+    if (source.kind === "int" || source.kind === "bool") {
+      if (Number(source.value) < 0) return raise("ValueError", "negative count", at);
+      return bytes(repeated("\0", source.value, at));
+    }
+    const units = run.iterate(source, at).map((item) => {
+      if (item.kind !== "int" && item.kind !== "bool") return refuse("bytes needs known integers here", at);
+      return byteUnit(item.value, "bytes", at);
+    });
+    return bytes(units.join(""));
+  }),
   bytearray: takes(0, (_, __, at) => refuse("bytearray() is not supported", at)),
   issubclass: takes(2, (_, [type, wanted], at) => bool(isSubclassOf(type!, wanted!, at))),
   divmod: takes(2, (run, [left, right], at) =>

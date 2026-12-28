@@ -550,6 +550,16 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
 }
 
 /**
+ * Whether the optimizer may change the types of the module: no other js2 module shares objects with it. (#10227) In linear
+ * memory there are none. The types would only move into a group, which engines and the native build without garbage
+ * collection can't read.
+ */
+const ownsItsTypes = (
+  { regExpModule, libraryModule, runtimeRecGroupFingerprint }: CompileResult,
+  { target }: CompileOptions,
+): boolean => target !== "linear" && !regExpModule && !libraryModule && !runtimeRecGroupFingerprint;
+
+/**
  * #1927 — apply the optional optimizers, LLVM (#10170) and Binaryen's wasm-opt, to an already
  * produced {@link CompileResult}. Only this step of the pipeline is async;
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
@@ -562,6 +572,7 @@ export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
   anchor?: ts.SourceFile | Pick<CompileError, "line" | "column">,
+  isWholeProgram = true,
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
@@ -593,7 +604,7 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
-    isWholeProgram: !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
+    isWholeProgram: isWholeProgram && ownsItsTypes(result, options),
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
@@ -643,7 +654,7 @@ export interface PipelineInput {
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
   /** Adds what a frontend of another language needs in the module once all passes have run. */
-  completeModule?: (module: WasmModule) => CompletedModule;
+  completeModule?: (module: WasmModule) => CompletedModule | undefined;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */

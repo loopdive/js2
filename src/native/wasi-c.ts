@@ -4,6 +4,7 @@
 // or what `system/windows-c.ts` gives in its place. A program that imports anything
 // else is refused while it is compiled.
 
+import { THREAD_ERROR_STREAM } from "../shared/contracts/thread-host.js";
 import { HOST_CALL_PARAMETERS, hostParameterType } from "../shared/contracts/system-calls.js";
 
 /** The parameters of every call; all but `proc_exit` answer an error number, an `i32`. */
@@ -71,8 +72,21 @@ static u32 wasi_done(const memory *m, ssize_t done, u32 done_at) {
   store_u32(wasi_at(m, done_at, 4), (u32)done);
   return WASI_OK;
 }
+#ifdef JS2_THREADS
+void js2_keep_error(const void *text, size_t length);
+#endif
 u32 js2_fd_write(const memory *m, u32 fd, u32 list, u32 count, u32 done) {
   vector all = wasi_vector(m, list, count);
+#ifdef JS2_THREADS
+  if (fd == ${THREAD_ERROR_STREAM}) {
+    ssize_t size = 0;
+    for (int i = 0; i < all.count; i++) {
+      js2_keep_error(all.parts[i].iov_base, all.parts[i].iov_len);
+      size += (ssize_t)all.parts[i].iov_len;
+    }
+    return wasi_done(m, size, done);
+  }
+#endif
   return wasi_done(m, writev((int)fd, all.parts, all.count), done);
 }
 u32 js2_fd_read(const memory *m, u32 fd, u32 list, u32 count, u32 done) {
@@ -316,7 +330,11 @@ u32 js2_random_get(const memory *m, u32 at, u32 length) {
   return WASI_OK;
 }
 u32 js2_sched_yield(const memory *m) { (void)m; sched_yield(); return WASI_OK; }
-__attribute__((noreturn)) void js2_proc_exit(const memory *m, u32 code) { (void)m; exit((int)code); }
+__attribute__((noreturn)) void js2_proc_exit(const memory *m, u32 code) {
+  (void)m;
+  if (when_ended) when_ended(code, 0);
+  exit((int)code);
+}
 /* Clocks and readable or writable files; one event at least when it returns. */
 u32 js2_poll_oneoff(const memory *m, u32 in, u32 out, u32 count, u32 count_at) {
   struct pollfd files[1024];

@@ -107,7 +107,8 @@ class PartCompiler {
     const known = restored(this.store.read(question));
     if (known) return async () => known;
     const job = this.#job(part, { isFirst, isLast: false });
-    const begun = threads?.compile(job);
+    // What joins the sources of Python files is code, which cannot go to a thread.
+    const begun = job.options.joinSources ? undefined : threads?.compile(job);
     return async () => {
       const answer = await begun;
       const result = answer ? linkable(answer) : await this.#compile(job);

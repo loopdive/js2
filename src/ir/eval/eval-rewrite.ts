@@ -3,6 +3,7 @@
 import { ts } from "../../ts-api.js";
 import type { OptionalVars } from "./optional-vars.js";
 import type { ParameterVars } from "./parameter-eval-vars.js";
+import type { RunTimeText } from "./run-time-text.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 /** What the caller knows of the program the evals run in. */
@@ -21,6 +22,8 @@ export interface InlineEvalFacts {
   readonly runsScript: (call: ts.CallExpression) => boolean;
   /** The host's own `eval` of what such a call passes. Its text is unknown, but none reaches it: the program ends first. */
   readonly isHostsEval: (node: ts.Node) => boolean;
+  /** (#10218) How the program runs a text that only run time knows; undefined where it cannot. */
+  readonly runTimeText?: RunTimeText;
 }
 
 export interface EvalRewrite {

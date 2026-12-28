@@ -16,8 +16,7 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { crossesRealms, holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
-/** The function of the texts, at the end of the Script. */
-export const REALM_CODE = "__js2wasm_realm_code";
+export { REALM_CODE } from "../../shared/contracts/realm-code-file.js";
 /** Its parameters after the built-in's id: the count of the call's arguments, and those, `undefined` past the last. */
 export const REALM_CODE_COUNT = "count";
 export const REALM_CODE_ARGUMENTS = ["a", "b", "c"] as const;

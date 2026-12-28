@@ -3068,6 +3068,14 @@
       "nextBoundary": "Frontend source scan for the objects a program needs (#9345: an Array method called on a string); moves with source-plain-objects.ts, its one user."
     },
     {
+      "path": "src/ir/objects/entry-facts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend source scan for how a program's agent runs (#10122: whether it shares bytes); moves with source-plain-objects.ts, its one user."
+    },
+    {
       "path": "src/ir/objects/realm-record.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3527,6 +3535,14 @@
     },
     {
       "path": "src/stdlib/web/body.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/web/cloneable.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -8363,6 +8379,16 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/shared-bytes.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/thread-host.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/runtime/platform/embedder/host-services.ts",
       "state": "clean",
       "layer": "standalone-platform"
@@ -8379,6 +8405,26 @@
     },
     {
       "path": "src/runtime/platform/text-memory.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/shared-bytes/connect-program.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/shared-bytes/shared-bytes-bodies.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/shared-bytes/shared-words.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/shared-bytes/waiter-list.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -9565,6 +9611,22 @@
       "nextBoundary": "Moves with src/run/run-program.ts; the module graph it reads is the frontend's."
     },
     {
+      "path": "src/run/thread-cluster.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/run-program.ts; it is the host of that program's threads."
+    },
+    {
+      "path": "src/run/wasi-command.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/thread-cluster.ts, whose threads are such commands."
+    },
+    {
       "path": "src/shared/contracts/native-output.ts",
       "state": "clean",
       "layer": "foundation"
@@ -9659,6 +9721,14 @@
     },
     {
       "path": "src/ir-option/on-stored-image.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9263",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls."
+    },
+    {
+      "path": "src/ir-option/threaded-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

@@ -19,6 +19,7 @@ import {
   type Selection,
 } from "../link/library.js";
 import {
+  type CodeEntry,
   type ParsedObject,
   R_WASM_FUNCTION_INDEX_LEB,
   R_WASM_GLOBAL_INDEX_LEB,
@@ -42,10 +43,23 @@ const VALUE_TYPES: Readonly<Record<number, ValType>> = {
   [TYPE.f32]: { kind: "f32" },
   [TYPE.f64]: { kind: "f64" },
 };
-const valueType = (code: number): ValType => VALUE_TYPES[code]!;
+export const valueType = (code: number): ValType => VALUE_TYPES[code]!;
+
+/** The value of a constant expression `i32.const`. */
+export const numberAt = (expression: Uint8Array): number => new ByteReader(expression, 1).i32();
 
 /** The body of a function that the program does without. */
 const STOP = new Uint8Array([0, OP.unreachable, OP.end]);
+
+/** The start of a function's code: its locals. */
+export function bodyWith({ locals }: Pick<CodeEntry, "locals">): WasmEncoder {
+  const out = new WasmEncoder();
+  out.vector(locals, ({ count, type }, each) => {
+    each.u32(count);
+    each.byte(type);
+  });
+  return out;
+}
 
 /** `program` belongs to the result afterwards. */
 export function joinLibrary<M extends PhysicalModuleStorage>(
@@ -117,11 +131,7 @@ class Joining {
   encoded({ index, references, names }: FunctionPart): Uint8Array {
     const code = this.object.code[index - this.object.imports.length];
     if (!code) return STOP;
-    const out = new WasmEncoder();
-    out.vector(code.locals, ({ count, type }, each) => {
-      each.u32(count);
-      each.byte(type);
-    });
+    const out = bodyWith(code);
     rewritten(code.body, references, out, ({ type, target }, source) => {
       switch (type) {
         case R_WASM_MEMORY_ADDR_LEB:
@@ -189,7 +199,7 @@ class Joining {
   private global(index: number): number {
     return placed(this.globals, index, () => {
       const { type, mutable, init } = this.object.globals[index]!;
-      const value = new ByteReader(init, 1).i32();
+      const value = numberAt(init);
       const global = { name: "", type: valueType(type), mutable, init: [{ op: "i32.const" as const, value }] };
       return this.module.globals.push(global) - 1;
     });
