@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -500,19 +500,25 @@ describe("Component Model on the IR path", () => {
         consumer,
         "/** @witImport */\ndeclare function addOne(n:number):number; export function run(n:number):number{return addOne(n)}",
       );
-      execFileSync(process.execPath, [
-        "--import",
-        "tsx",
-        resolve("src/cli.ts"),
-        consumer,
-        "--component-jspi",
-        "--component-link",
-        "add-one=" + join(dir, "math.wasm"),
-        "--wit",
-        "--out",
-        dir,
-        "--quiet",
-      ]);
+      const cli = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          resolve("src/cli.ts"),
+          consumer,
+          "--component-jspi",
+          "--component-link",
+          "add-one=" + join(dir, "math.wasm"),
+          "--wit",
+          "--out",
+          dir,
+          "--quiet",
+        ],
+        { encoding: "utf8" },
+      );
+      expect(cli.status, cli.stderr).toBe(0);
+      expect(cli.stderr).not.toContain("bindings.invoke");
       expect(JSON.parse(readFileSync(join(dir, "app.jspi.json"), "utf8"))).toEqual({
         asyncMode: "jspi",
         asyncImports: [],

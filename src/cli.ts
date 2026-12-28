@@ -917,10 +917,12 @@ if (ownModule) await writeProgram(ownModule.binary);
 // configuration" and exits before running anything (#2511). Suppress with
 // --quiet for scripted use.
 const { libraryModule } = result;
-// A program beside its library asks its host through that.
-const imported = libraryModule
-  ? result.imports
-  : WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource));
+// A component links core imports internally. Its external dependencies are in its WIT.
+const imported = component
+  ? []
+  : libraryModule
+    ? result.imports
+    : WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource));
 const toProvide = imported
   .filter(({ module }) => module !== "wasi_snapshot_preview1")
   .map(({ module, name }) => `${module}.${name}`);

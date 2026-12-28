@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { COMPONENT_ADAPTER, VALUE_BRIDGE_PREFIX } from "../../shared/contracts/value-bridge-abi.js";
 import { WasmEncoder } from "../../emit/encoder.js";
-import { SECTION } from "../../emit/opcodes.js";
+import { typeCount } from "../../emit/moved-entries.js";
+import { startBody } from "../../emit/join-parts.js";
+import { SECTION, TYPE } from "../../emit/opcodes.js";
 import { readSections, readU32 } from "../../emit/wasm-sections.js";
 
 export const COMPONENT_START = VALUE_BRIDGE_PREFIX + "start_component";
@@ -16,6 +18,8 @@ export function packageCore(binary: Uint8Array, memory: boolean, bind: boolean) 
   const out = new WasmEncoder();
   out.bytes(binary.subarray(0, 8));
   let insert = memory;
+  let startType = 0;
+  let startIndex = 0;
   for (const section of sections) {
     const { id, content } = section;
     if (memory && id === SECTION.memory) throw new Error("Component data requires a memoryless standalone core");
@@ -25,7 +29,21 @@ export function packageCore(binary: Uint8Array, memory: boolean, bind: boolean) 
     }
     if (section === start) continue;
     out.section(id, (s) => {
-      if (id === SECTION.export) {
+      // Optimization can leave the old start's () -> () type in a recursive GC
+      // group. Export a small wrapper with a standalone signature so the adapter
+      // can import it. Append entries to preserve every existing index.
+      if (start && (id === SECTION.type || id === SECTION.function || id === SECTION.code)) {
+        const { value, next } = readU32(content, 0, "section count");
+        s.u32(value + 1);
+        s.bytes(content.subarray(next));
+        if (id === SECTION.type) {
+          startType = typeCount(content);
+          s.bytes([TYPE.func, 0, 0]);
+        } else if (id === SECTION.function) {
+          startIndex += value;
+          s.u32(startType);
+        } else s.bytes(startBody([readU32(start.content, 0, "start").value]).bytes);
+      } else if (id === SECTION.export) {
         const { value, next } = readU32(content, 0, "exports");
         s.u32(value + Number(memory) + Number(!!start));
         s.bytes(content.subarray(next));
@@ -36,12 +54,13 @@ export function packageCore(binary: Uint8Array, memory: boolean, bind: boolean) 
         if (start) {
           s.name(COMPONENT_START);
           s.bytes([0]);
-          s.bytes(start.content);
+          s.u32(startIndex);
         }
       } else if (id === SECTION.import && bind) {
         // checkImports has restricted the core to adapter functions. Keep the
         // original field names, order and type indices when routing them.
         const { value, next } = readU32(content, 0, "imports");
+        startIndex = value;
         s.u32(value);
         let pos = next;
         for (let i = 0; i < value; i++) {
