@@ -12,6 +12,7 @@
 #endif
 
 PyMODINIT_FUNC PyInit__hashlib(void);
+PyMODINIT_FUNC PyInit__ssl(void);
 PyMODINIT_FUNC PyInit_mmap(void);
 PyMODINIT_FUNC PyInit_zlib(void);
 PyMODINIT_FUNC PyInit__bz2(void);
@@ -22,6 +23,7 @@ PyMODINIT_FUNC PyInit__sqlite3(void);
 
 static struct _inittab builtins[] = {
   {"_hashlib", PyInit__hashlib},
+  {"_ssl", PyInit__ssl},
   {"mmap", PyInit_mmap},
   {"zlib", PyInit_zlib},
   {"_bz2", PyInit__bz2},
