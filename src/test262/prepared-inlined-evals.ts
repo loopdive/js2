@@ -190,13 +190,12 @@ export function withWrittenForms(
 
 /**
  * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`). The texts join the program
- * there, so the result says whether code may replace the global `eval`; then each call asks for it where it runs, if the
- * program is one script or QuickJS runs its other texts: a module compares with the `eval` that it finds at its start.
+ * there, so the result says whether code may replace the global `eval`; then each call asks for it where it runs. A module
+ * compares with the `eval` that it finds at its start.
  */
 function withInlinedEvals(asBefore: Graph, facts: Omit<InlineEvalFacts, "mayReplaceEval">, rewrite: Rewrite): Graph {
   const inlined = (mayReplaceEval: boolean) =>
     rewrite(asBefore, (source) => inlinedEvalEdits(source, { ...facts, mayReplaceEval })) ?? asBefore;
   const plain = inlined(false);
-  if (!mayReplaceEval(plain.ast)) return plain;
-  return facts.isOnlyScript || facts.runTimeText ? inlined(true) : asBefore;
+  return mayReplaceEval(plain.ast) ? inlined(true) : plain;
 }
