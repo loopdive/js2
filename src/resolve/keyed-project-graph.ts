@@ -5,6 +5,12 @@
 import * as path from "path";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { ModuleResolver } from "../resolve.js";
+import { virtualFilename } from "../shared/contracts/virtual-filename.js";
+
+/** A private guest sees the original project boundary even if key collisions move the internal graph root. */
+export function projectGuestFilename(root: string, file: string): string | undefined {
+  return virtualFilename(path.relative(root, file).split(path.sep).join("/"));
+}
 
 /** A resolved import graph in the shape the multi-file compilers take (see `keyedProjectGraph`). */
 export interface KeyedProjectGraph {
