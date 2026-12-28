@@ -170,6 +170,16 @@ export async function check(source: string, sealed: readonly string[]): Promise<
   expect(await run(source)).toEqual({ answer: engineAnswerOf(source), sealed });
 }
 
+/** (#10133) The same for a program without `export`, in which functions are sloppy: it throws a wrong answer itself. */
+export async function checkScript(source: string, sealed: readonly string[]): Promise<void> {
+  const answer = JSON.stringify(engineAnswerOf(source));
+  const script = `${source}\nvar answer = test();\nif (answer !== ${answer}) throw new Error(answer);`;
+  const { binary } = await compiledWith("real", () => compile(script, { ...OPTIONS, fileName: "sealed.js" } as never));
+  const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
+  (exports.__module_init as (() => void) | undefined)?.();
+  expect(structs.names).toEqual(sealed);
+}
+
 /** The program answers as in the JS engine, with the objects of exactly these `literals` as structs. */
 export async function checkLiterals(source: string, literals: readonly string[]): Promise<void> {
   expect(await answerOf(source, "real")).toBe(engineAnswerOf(source));

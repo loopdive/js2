@@ -2,6 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
+import { spelledKey } from "../classes/general-uses.js";
 import {
   allocateSealedInstance,
   constructedBy,
@@ -793,7 +794,6 @@ export function lowerDynamicMemberCall(
   }
   const receiver = evaluateReceiver();
   const read = () => dynamicMemberRead(access, receiver, cx);
-  const callee = range ? readRangeMethod(cx.builder, receiver, read) : read();
   const ordinary = (method: IrValueId) =>
     nativeClosureCall(
       method,
@@ -802,6 +802,16 @@ export function lowerDynamicMemberCall(
       cx,
       prototypeMethodCandidate(access) ?? borrowedMethodCandidate(access),
     );
+  // (#10199) A built-in method is told by the read of its name, which is another one for a struct.
+  const isStruct = cx.sealedSites?.isStructInCall(expr, cx.builder, receiver);
+  if (isStruct !== undefined)
+    return cx.builder.emitIfElseValue(
+      isStruct,
+      () => ordinary(read()),
+      () => ordinary(namedMemberRead(cx.builder, receiver, spelledKey(access)!)),
+      irDynamic(),
+    );
+  const callee = range ? readRangeMethod(cx.builder, receiver, read) : read();
   if (ts.isPropertyAccessExpression(access) && access.name.text === "replace") {
     const fast = lowerRegExpLiteralReplaceNoMatch(cx.builder, expr.arguments, receiver, callee, () => ordinary(callee));
     if (fast !== undefined) return fast;

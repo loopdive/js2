@@ -7,6 +7,8 @@
  * result marshalling as part of the package workload.
  */
 
+import { popularSpecs } from "./popular/operations.mjs";
+
 const valueOf = (namespace) => namespace?.default ?? namespace;
 
 const dynamicComment = (staticInput, seed, index) =>
@@ -37,6 +39,7 @@ function reactElement(input, createElement, cloneElement, isValidElement) {
 const SPEC = (spec) => Object.freeze(spec);
 
 export const NPM_COMPAT_PERF_SPECS = Object.freeze({
+  ...popularSpecs,
   acorn: SPEC({
     sampleOp: "parse(source).body.length",
     importPath: "package/dist/acorn.mjs",

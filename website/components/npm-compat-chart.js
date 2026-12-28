@@ -571,9 +571,21 @@ class NpmCompatChart extends HTMLElement {
   _card(pkg, history) {
     const compiles = pkg.compile?.success;
     const validates = compiles === true ? pkg.validation?.validates : undefined;
-    const compileLabel = compiles === true ? "compiles" : compiles === false ? "compile failed" : "compile unknown";
-    const validationLabel =
-      validates === true ? "validates" : validates === false ? "validation failed" : "not validated";
+    const declarations = pkg.shape === "declarations";
+    const compileLabel = declarations
+      ? "types only"
+      : compiles === true
+        ? "compiles"
+        : compiles === false
+          ? "compile failed"
+          : "compile unknown";
+    const validationLabel = declarations
+      ? "no Wasm target"
+      : validates === true
+        ? "validates"
+        : validates === false
+          ? "validation failed"
+          : "not validated";
     const npmPackageUrl = this._npmUrl(pkg);
     const npmCodeUrl = this._npmUrl(pkg, true);
     const playgroundUrl = `./playground/?npm=${encodeURIComponent(String(pkg.name ?? ""))}`;
@@ -587,7 +599,9 @@ class NpmCompatChart extends HTMLElement {
       const value = this._speedFactor(ratio);
       return `<span class="speed-value ${value.cls}">${pkg.refresh?.status === "stale" ? "previous speed" : "speed"} ${value.text}</span>`;
     };
-    const speed = `
+    const speed = declarations
+      ? ""
+      : `
       <span class="speed-factor mono">
         <span class="speed-standalone-dynamic">${speedFactor(lanes.standaloneDynamic)}</span>
         <span class="speed-standalone-static">${speedFactor(lanes.standalone)}</span>
@@ -632,7 +646,9 @@ class NpmCompatChart extends HTMLElement {
     // Tests — the "own test suite" vs "differential ops" distinction is
     // load-bearing, so it is the row's own label, never blurred into one number.
     let tests;
-    if (!pkg.tests) {
+    if (declarations) {
+      tests = this._row("TypeScript consumer", this._esc(pkg.tests?.reason ?? "not checked"));
+    } else if (!pkg.tests) {
       const reason = compiles ? "runtime not verified" : "compile blocked";
       tests = this._row("tests", `<span class="muted">n/a — ${reason}</span>`);
     } else {
@@ -666,7 +682,9 @@ class NpmCompatChart extends HTMLElement {
               ? "selected upstream unit"
               : kind === "upstream-api-vectors"
                 ? "upstream API vectors"
-                : "differential ops";
+                : kind === "api-workload"
+                  ? "API vs Node"
+                  : "differential ops";
       // The pass count is over the SCORED set — tests the native oracle also
       // passes, so a failure is attributable to the compiler. React's suite is
       // welded to Jest/ReactDOM/jsdom, so most of it runs but cannot be scored.
@@ -747,7 +765,8 @@ class NpmCompatChart extends HTMLElement {
     // Perf — historical ratios stay split by input knowledge and placement;
     // full methodology lives below the dashboard.
     let perf;
-    if (!pkg.perf) {
+    if (declarations) perf = this._row("perf vs node", "not applicable");
+    else if (!pkg.perf) {
       perf = this._row("perf vs node", `<span class="muted">not measured</span>`);
     } else {
       const operation = this._operationLabel(pkg.perf.sampleOp);
@@ -795,8 +814,12 @@ class NpmCompatChart extends HTMLElement {
         }</div>
         <div class="rows">${refreshNotice}${correctness}${tests}${perf}${bugs}</div>
         <div class="card-links">
-          <a class="playground-link" href="${playgroundUrl}"
-            title="Open ${this._esc(pkg.name)} test files in the playground">Open tests in playground&nbsp;↗</a>
+          ${
+            declarations || pkg.playground?.kind === "unavailable"
+              ? ""
+              : `<a class="playground-link" href="${playgroundUrl}"
+            title="Open ${this._esc(pkg.name)} test files in the playground">Open tests in playground&nbsp;↗</a>`
+          }
           <a class="entry mono" href="${npmCodeUrl}" target="_blank" rel="noopener"
             title="View ${this._esc(pkg.entryFile)} in ${this._esc(pkg.name)} ${this._esc(pkg.version)} on npm">${this._esc(pkg.entryFile)}</a>
         </div>
@@ -812,7 +835,9 @@ class NpmCompatChart extends HTMLElement {
         (right.weeklyDownloads ?? Number.NEGATIVE_INFINITY) - (left.weeklyDownloads ?? Number.NEGATIVE_INFINITY) ||
         left.name.localeCompare(right.name),
     );
-    const failToRun = pkgs.filter((pkg) => pkg.compile?.success && !pkg.validation?.validates);
+    const types = pkgs.filter((pkg) => pkg.shape === "declarations");
+    const runtime = pkgs.filter((pkg) => pkg.shape !== "declarations");
+    const failToRun = runtime.filter((pkg) => pkg.compile?.success && !pkg.validation?.validates);
     const groups = [
       {
         label: "Compiles and validates",
@@ -821,8 +846,9 @@ class NpmCompatChart extends HTMLElement {
       ...(failToRun.length ? [{ label: "Fail to run", packages: failToRun }] : []),
       {
         label: "Fail to compile",
-        packages: pkgs.filter((pkg) => !pkg.compile?.success),
+        packages: runtime.filter((pkg) => !pkg.compile?.success),
       },
+      ...(types.length ? [{ label: "Type declarations", packages: types }] : []),
     ];
     const compiling = pkgs.filter((p) => p.compile?.success).length;
     const validating = pkgs.filter((p) => p.validation?.validates).length;
@@ -856,10 +882,10 @@ class NpmCompatChart extends HTMLElement {
       </section>
       <div class="metrics" aria-live="polite">
         ${metric(pkgs.length, "packages")}
-        ${metric(`${compiling}/${pkgs.length}`, "compile")}
-        ${metric(`${validating}/${pkgs.length}`, "validate")}
+        ${metric(`${compiling}/${runtime.length}`, "compile")}
+        ${metric(`${validating}/${runtime.length}`, "validate")}
       </div>
-      <div class="coverage" aria-label="Current package results" aria-live="polite">${this._coverage(pkgs)}</div>
+      <div class="coverage" aria-label="Current package results" aria-live="polite">${this._coverage(runtime)}</div>
       ${this._editionStrip(data, pkgs)}
       <div class="chart-dashboard" data-precompilation="off">
         <div class="benchmark-toolbar">
@@ -910,9 +936,10 @@ class NpmCompatChart extends HTMLElement {
       });
       const values = this.shadowRoot.querySelectorAll(".metric .value");
       values[0].textContent = visible.length;
-      values[1].textContent = `${visible.filter((pkg) => pkg.compile?.success).length}/${visible.length}`;
-      values[2].textContent = `${visible.filter((pkg) => pkg.validation?.validates).length}/${visible.length}`;
-      this.shadowRoot.querySelector(".coverage").innerHTML = this._coverage(visible);
+      const runtime = visible.filter((pkg) => pkg.shape !== "declarations");
+      values[1].textContent = `${visible.filter((pkg) => pkg.compile?.success).length}/${runtime.length}`;
+      values[2].textContent = `${visible.filter((pkg) => pkg.validation?.validates).length}/${runtime.length}`;
+      this.shadowRoot.querySelector(".coverage").innerHTML = this._coverage(runtime);
       let empty = this.shadowRoot.querySelector(".edition-empty");
       if (!empty) {
         empty = document.createElement("p");
