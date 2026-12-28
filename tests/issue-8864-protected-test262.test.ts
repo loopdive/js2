@@ -1,6 +1,7 @@
 // #8864 — a test262 test that was ever green on the standalone IR path stays
-// green: through ES2015 in the merge queue, the rest on main after the merge. The
+// green: all numbered editions in the merge queue, the rest on main after the merge. The
 // scopes, the ever-green list, what is judged a loss, who is charged, and the lane's workflow.
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,6 +15,7 @@ import {
   gatedScope,
   protectedScope,
   readCurrentEdition,
+  readScope,
   renderSummary,
   scopePaths,
 } from "../scripts/test262-edition-scope.ts";
@@ -24,6 +26,13 @@ const ES5 = "test/built-ins/Object/create/15.2.3.5-1-1.js";
 const ES2015 = "test/built-ins/Map/constructor.js";
 const ES2022_GREEN = "test/built-ins/Array/prototype/at/length.js";
 const ES2022_RED = "test/built-ins/Array/prototype/at/name.js";
+const DRAFT = "test/built-ins/Atomics/pause/name.js";
+const INTL = "test/intl402/DateTimeFormat/name.js";
+const PROPOSAL = "test/language/import/source.js";
+const STAGING = "test/staging/sm/Array/example.js";
+const UNCLASSIFIED = "test/built-ins/Object/unclassified.js";
+const NUMBERED = [ES5, ES2015, ES2022_GREEN, ES2022_RED, DRAFT].sort();
+const OTHER = [INTL, PROPOSAL, STAGING, UNCLASSIFIED].sort();
 
 let root: string;
 beforeAll(() => {
@@ -33,6 +42,11 @@ beforeAll(() => {
     [ES2015]: "es6id: 23.1.1.1\nfeatures: [Map]",
     [ES2022_GREEN]: "features: [Array.prototype.at]",
     [ES2022_RED]: "features: [Array.prototype.at]",
+    [DRAFT]: "features: [Atomics.pause]",
+    [INTL]: "es5id: 15.2.3.5-1-1",
+    [PROPOSAL]: "features: [source-phase-imports]",
+    [STAGING]: "features: [Map]",
+    [UNCLASSIFIED]: "esid: sec-example",
   };
   for (const [file, header] of Object.entries(yaml)) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -44,14 +58,23 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 describe("#8864 scopes", () => {
   const evergreen = new Set([ES5, ES2015, ES2022_GREEN, "test/removed-upstream.js"]);
 
-  it("the queue gates ES5 and ES2015 whole; later ever-green tests are measured after the merge", () => {
-    expect(readCurrentEdition()).toMatchObject({ edition: "ES5", gatedThrough: "ES2015", gatedYear: 2015 });
+  it("gates every numbered edition including the draft and keeps the site and protected scopes distinct", () => {
+    const { gatedYear, gatedThrough } = readCurrentEdition();
+    expect(gatedThrough).toBe("all");
+    expect(scopePaths(root, readScope("gated"))).toEqual(NUMBERED);
+    expect(readScope("gated").includes("future.js", 2099)).toBe(true);
+    expect(scopePaths(root, readScope("current"))).toEqual([ES5]);
+    expect(scopePaths(root, readScope("rest"))).toEqual(OTHER);
+    expect(scopePaths(root, protectedScope(gatedYear, new Set([...evergreen, INTL])))).toEqual([INTL]);
+  });
+
+  it("can reproduce the previous boundary for a historical comparison", () => {
     expect(scopePaths(root, gatedScope("", 2015))).toEqual([ES2015, ES5].sort());
     expect(scopePaths(root, protectedScope(2015, evergreen))).toEqual([ES2022_GREEN]);
   });
 
   it("no ever-green test falls between the two", () => {
-    for (const year of [5, 2015, 2022]) {
+    for (const year of [5, 2015, 2022, readCurrentEdition().gatedYear]) {
       const covered = [...scopePaths(root, gatedScope("", year)), ...scopePaths(root, protectedScope(year, evergreen))];
       expect(covered, String(year)).toEqual(expect.arrayContaining([ES5, ES2015, ES2022_GREEN]));
     }
@@ -79,6 +102,77 @@ describe("#8864 scopes", () => {
     expect(widened.diff).toMatchObject({ regressions: [{ file: ES5, now: "fail" }], unbaselined: 1 });
     expect(renderSummary(widened)).toContain("ES5 through ES2015");
     expect(compare(at("ES2015"), at("ES5")).baseline).toBeNull();
+  });
+});
+
+describe("#10335 switching to all numbered editions", () => {
+  function verdict(scope: "gated" | "protected", loss: string, history: string[], previous?: string[]) {
+    const dir = mkdtempSync(join(root, "transition-"));
+    const protectedRun = scope === "protected";
+    const file = (name: string) => join(dir, name);
+    const meta = {
+      scope: "edition",
+      edition: protectedRun ? "ever-green tests outside the merge queue" : "ES5",
+      gatedThrough: protectedRun ? undefined : "all",
+      sourceSha: "head",
+      test262Sha: "pin",
+    };
+    const rows = (paths: string[], red?: string) =>
+      paths.map((file) => JSON.stringify({ file, status: file === red ? "fail" : "pass" })).join("\n");
+    writeFileSync(file("meta.json"), JSON.stringify(meta));
+    writeFileSync(file("run.jsonl"), rows(protectedRun ? OTHER : NUMBERED, loss));
+    writeFileSync(file(EVERGREEN_FILE), JSON.stringify({ files: history }));
+    if (previous) {
+      const before = { ...meta, sourceSha: "base", gatedThrough: protectedRun ? undefined : "ES2015" };
+      writeFileSync(file("scope.json"), JSON.stringify(before));
+      writeFileSync(file("results.jsonl"), rows(previous));
+    }
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "scripts/test262-edition-scope.ts",
+        "report",
+        "--editions",
+        scope,
+        "--test262",
+        root,
+        "--baseline-dir",
+        dir,
+        "--meta",
+        file("meta.json"),
+        "--results",
+        file("run.jsonl"),
+        "--summary",
+        file("report.md"),
+        "--json",
+        file("report.json"),
+      ],
+      { encoding: "utf8", env: { ...process.env, TEST262_EVERGREEN_FILE: file(EVERGREEN_FILE) } },
+    );
+    return { ...result, report: () => JSON.parse(readFileSync(file("report.json"), "utf8")) };
+  }
+
+  it("compares the old gate and the added editions on the first run, even after expiry", () => {
+    for (const previous of [[ES5, ES2015], undefined]) {
+      const result = verdict("gated", DRAFT, previous ? [ES2022_GREEN, ES2022_RED, DRAFT] : NUMBERED, previous);
+      expect(result.status, result.stderr).toBe(3);
+      expect(result.stdout).toContain("all numbered ES editions");
+      expect(result.report().historyRows).toBe(previous ? 3 : 5);
+      expect(result.report().diff).toMatchObject({ unbaselined: 0, regressions: [{ file: DRAFT, now: "fail" }] });
+    }
+  });
+
+  it("fails closed when the old scope and pass history leave a gap on the same pin", () => {
+    const result = verdict("gated", DRAFT, [ES2022_GREEN, ES2022_RED], [ES5, ES2015]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Incomplete pass history for 1 gated tests");
+  });
+
+  it("removes only transferred files from the protected baseline and still catches an Intl loss", () => {
+    const result = verdict("protected", INTL, [...NUMBERED, ...OTHER], [ES2022_GREEN, DRAFT, ...OTHER]);
+    expect(result.status, result.stderr).toBe(3);
+    expect(result.report().diff.regressions).toEqual([{ file: INTL, now: "fail" }]);
   });
 });
 
