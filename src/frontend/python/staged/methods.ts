@@ -43,7 +43,23 @@ const EDGES = new RegExp(`^${SPACE}|${SPACE}$`, "g");
 
 type TextMethods = Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "str" }>>>>>;
 
+function textCodec(method: "encode" | "decode"): Signature<MethodOf<Value>> {
+  return takes(
+    [0, 2],
+    (run, self, args, at, keywords) => {
+      const codecs = run.importModule("_codecs", at);
+      const result = run.callMethod(codecs, "_text_" + method, [self, ...args], at, keywords);
+      if (result.kind !== (method === "encode" ? "bytes" : "str"))
+        return refuse("a text codec must convert between str and bytes", at);
+      return result;
+    },
+    "encoding",
+    "errors",
+  );
+}
+
 const TEXT: TextMethods = {
+  encode: textCodec("encode"),
   "%": takes(1, (run, self, [values], at) => percentFormatted(run, self.value, values!, at)),
   format: takes(
     [0, Infinity],
@@ -185,6 +201,12 @@ const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
 };
 
 const BYTES: Readonly<Record<string, Signature<MethodOf<Extract<Value, { kind: "bytes" }>>>>> = {
+  decode: textCodec("decode"),
+  startswith: takes(1, (_, self, [prefix], at) =>
+    prefix?.kind === "bytes"
+      ? bool(self.value.startsWith(prefix.value))
+      : refuse("bytes.startswith needs a bytes prefix here", at),
+  ),
   hex: takes(0, (_, { value }) => str([...value].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join(""))),
 };
 
