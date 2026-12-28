@@ -99,13 +99,10 @@ function openExports(
 
 /** The text of the module that `statement` takes as an object. The object's own name may be a text without a symbol. */
 function objectModule(statement: ts.Statement): ts.Expression | undefined {
-  if (ts.isExportDeclaration(statement))
-    return statement.exportClause && ts.isNamespaceExport(statement.exportClause)
-      ? statement.moduleSpecifier
-      : undefined;
-  if (!ts.isImportDeclaration(statement)) return undefined;
-  const bindings = statement.importClause?.namedBindings;
-  return bindings && ts.isNamespaceImport(bindings) ? statement.moduleSpecifier : undefined;
+  if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return undefined;
+  const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : statement.exportClause;
+  const isObject = bindings && (ts.isNamespaceImport(bindings) || ts.isNamespaceExport(bindings));
+  return isObject ? statement.moduleSpecifier : undefined;
 }
 
 /** `import()` and `require()` read the exports of a module that no name says. */
