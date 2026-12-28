@@ -13,8 +13,14 @@ const LITERALS: ReadonlyMap<ts.SyntaxKind, ts.Type> = new Map([
   [ts.SyntaxKind.TrueKeyword, FOUND_TYPES.boolean],
   [ts.SyntaxKind.FalseKeyword, FOUND_TYPES.boolean],
 ]);
-const isSigned = (node: ts.Expression): node is ts.PrefixUnaryExpression =>
-  ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken;
+const isNegative = (node: ts.Expression): node is ts.PrefixUnaryExpression =>
+  ts.isPrefixUnaryExpression(node) &&
+  node.operator === ts.SyntaxKind.MinusToken &&
+  (ts.isNumericLiteral(node.operand) || ts.isBigIntLiteral(node.operand));
+
+/** The type of a literal, or of a negative number. */
+export const literalType = (node: ts.Expression): ts.Type | undefined =>
+  LITERALS.get(isNegative(node) ? node.operand.kind : node.kind);
 
 const isNamedFunction = (node: ts.Node): node is ts.FunctionDeclaration | ts.MethodDeclaration | ts.MethodSignature =>
   ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isMethodSignature(node);
@@ -29,7 +35,7 @@ export function declaredValueTypes(
     const node = skipOuterExpressions(expression);
     if (ts.isFunctionExpression(node) || ts.isArrowFunction(node)) return functionType(node);
     if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) return ofTarget(node);
-    return LITERALS.get(isSigned(node) ? node.operand.kind : node.kind) ?? ANY;
+    return literalType(node) ?? ANY;
   };
   const ofTarget = (name: ts.Expression): ts.Type => {
     const symbol = target(name);

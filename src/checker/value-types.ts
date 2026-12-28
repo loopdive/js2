@@ -4,6 +4,7 @@ import type { FoundType, FoundTypes } from "../shared/found-types.js";
 import { someReturnedValue } from "../shared/function-returns.js";
 import { knownClosureOf } from "../shared/known-closures.js";
 import { ts } from "../ts-api.js";
+import { literalType } from "./declared-value-types.js";
 import { ANY, FOUND_TYPES, VOID, writtenType } from "./own-types.js";
 
 export interface ValueTypes {
@@ -31,6 +32,9 @@ export function valueTypes(
     return type === "undefined" && !returnsValue(fn) ? VOID : typed(type);
   };
   const ofExpression = (node: ts.Expression): ts.Type => {
+    // (#10233) The flow takes seconds in a large program: a literal is no reason to run it.
+    const shown = ts.isVoidExpression(node) ? FOUND_TYPES.undefined : literalType(node);
+    if (shown) return shown;
     // Whatever the function answers, a call hands it over in the form that all of its calls share.
     const closure = knownClosureOf(node);
     if (closure) return closure.result === "number" ? FOUND_TYPES.number : ANY;
