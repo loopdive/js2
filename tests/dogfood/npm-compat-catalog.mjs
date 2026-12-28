@@ -1,8 +1,8 @@
+import { popularNames } from "./popular/setup.mjs";
 import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { popularNames } from "./popular/setup.mjs";
 import { setupPinnedPackage } from "./setup-pinned-package.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
