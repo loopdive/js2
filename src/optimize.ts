@@ -15,6 +15,7 @@
  * @module
  */
 
+import { FLATTEN_OMITTED } from "./shared/contracts/optimizer-warning.js";
 import { inlineHintArgs } from "./inline-hints.js";
 import { buildLimits, type BuildPreference, type ModuleOptimizer } from "./shared/contracts/build-preference.js";
 import {
@@ -968,11 +969,7 @@ function optimizeWithSystemBinary(
         try {
           const retryTimeout = timeoutCoversRetry ? Math.max(1, timeoutMs - (Date.now() - firstRunStarted)) : timeoutMs;
           n.execFileSync(wasmOptPath, [...args, "--skip-pass=flatten"], { ...execOptions, timeout: retryTimeout });
-          return reshape(
-            failure.brOnOnly
-              ? "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for br_on_non_null output; all remaining O4 passes completed."
-              : "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for standardized try_table output; all remaining O4 passes completed.",
-          );
+          return reshape(failure.brOnOnly ? FLATTEN_OMITTED.brOn : FLATTEN_OMITTED.tryTable);
         } catch (retryError) {
           // (#6732) The retry's failure is the actionable one: put it first
           // so the 800-char cut below cannot drop it.
