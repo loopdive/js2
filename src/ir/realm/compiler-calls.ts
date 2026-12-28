@@ -7,6 +7,7 @@
  *   what a call queued.
  * - (#9257) `RESUME_REALM()` runs what is due: the host of a program with timers calls it.
  * - (#9168) `EXCHANGE_CALL(unit)` hands a number to the page and answers its reply.
+ * - (#10218) `ENGINE_CALL(operation, number)` calls the QuickJS in the program.
  * - (#9387) `RANDOM_CALL()` answers random bits of the host.
  * - (#9287) `host-io.ts` and `system-calls.ts` name those that ask the host of a command.
  * - (#9300) `TEXT_CALLS` fill and read a string one code unit at a time, without a string per unit.
@@ -15,6 +16,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { HOST_RANDOM, RANDOM_CALL } from "../../shared/contracts/host-random.js";
+import { ENGINE, ENGINE_CALL } from "../../shared/contracts/engine-abi.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
 import { systemFunctions } from "../../shared/contracts/system-calls.js";
@@ -113,7 +115,12 @@ const jobsCall = (helper: string): CompilerCall => ({
 });
 
 /** What the program's host answers: numbers for numbers. */
-const HOST_CALLS = { [EXCHANGE_CALL]: PAGE_EXCHANGE, [RANDOM_CALL]: HOST_RANDOM, ...ENDING_FUNCTIONS };
+const HOST_CALLS = {
+  [EXCHANGE_CALL]: PAGE_EXCHANGE,
+  [ENGINE_CALL]: ENGINE,
+  [RANDOM_CALL]: HOST_RANDOM,
+  ...ENDING_FUNCTIONS,
+};
 
 /** `ir-option/compile.ts` may add these to a source of the program. */
 const JOB_CALLS: ReadonlyMap<string, CompilerCall> = new Map([

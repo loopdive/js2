@@ -456,8 +456,10 @@ function emitDataSection(mod: PackedModule, enc: WasmEncoder): void {
         // it into a destination it owns via `memory.init`.
         s.byte(0x01);
       } else {
-        // Active data segment for memory 0
-        s.byte(0x00); // active, memory index 0
+        if (seg.memory) {
+          s.byte(0x02); // active, with the index of a memory
+          s.u32(seg.memory);
+        } else s.byte(0x00); // active, memory index 0
         // Offset expression: i32.const <offset>; end
         s.byte(OP.i32_const);
         s.i32(seg.offset);

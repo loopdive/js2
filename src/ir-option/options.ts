@@ -54,7 +54,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   hideTime: "forwarded",
   isThread: refused("Leave it out: it is for the programs that a `Worker` starts.", false),
   strictNoHostImports: "no effect", // What a module imports follows from its program alone.
-  runtimeEvalProvider: "no effect", // Code from a text made at run time throws.
+  runtimeEvalProvider: "read",
 
   // One realm out of several modules.
   standaloneScriptVarBindings: refused(undefined, false),

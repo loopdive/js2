@@ -113,7 +113,7 @@ export interface WasmModule<I = Instr> {
    * 16384 all land inside them). `offset` is ignored for passive segments and
    * is kept only so the array element type stays uniform.
    */
-  dataSegments: { offset: number; bytes: Uint8Array; passive?: boolean }[];
+  dataSegments: { offset: number; bytes: Uint8Array; passive?: boolean; memory?: number }[];
   /** Whether the module has top-level executable statements (module init code) */
   hasTopLevelStatements?: boolean;
   /** Wasm start function index — runs automatically on instantiation (#907) */

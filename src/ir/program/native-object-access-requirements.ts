@@ -11,6 +11,8 @@ import {
 } from "../../shared/contracts/ordinary-record-layout.js";
 import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
 import { takesIndex } from "../../shared/contracts/index-operations.js";
+import { calledIntrinsic } from "../core/node-questions.js";
+import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
 import { createsObject, irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { WHOLE_KEY_LIST_CONTRACTS, type OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
@@ -50,6 +52,8 @@ export interface NativeObjectAccessUse {
   readonly descriptorMask?: number;
   /** (#7354 P1) The property key, when the program spells it as a string constant. */
   readonly constantKey?: string;
+  /** (#10221) The key is the text of a number, in a program whose other keys are spelled. */
+  readonly isNumberKey?: true;
   /** (#7354 G1) A selector contract's constant selector, its last argument (`js.object.intrinsic`'s id). */
   readonly selector?: number;
   /** Direct realm intrinsic receiver of a potential `prototype` read or a constant write/delete of it. */
@@ -408,12 +412,15 @@ function readOwner(
         fail("accessor descriptor has no explicit getter/setter presence");
     }
     let constantKey: string | undefined;
+    let isNumberKey = false;
     // An element index is its own canonical key.
     if (!createsObject(feature) && !takesIndex(feature)) {
       const binding = feature === "js.object.global-binding-object";
       const key = original(call.args[binding ? 0 : 1]!, definitions)?.instruction;
       if (binding && key?.kind !== "string.const") fail("global binding key requires a literal name");
       if (key?.kind === "string.const") constantKey = key.value;
+      isNumberKey =
+        demands.program.askedKeys === "spelled" && !!key && calledIntrinsic(key) === IR_ASYNC_NUMBER_TO_STRING_FN;
       const keyType = key?.resultType;
       if (
         key?.kind !== "string.const" &&
@@ -445,6 +452,7 @@ function readOwner(
       ...(creationOccurrence === undefined ? {} : { creationOccurrence }),
       ...(descriptorMask === undefined ? {} : { descriptorMask }),
       ...(constantKey === undefined ? {} : { constantKey }),
+      ...(isNumberKey ? { isNumberKey } : {}),
       ...(selector === undefined ? {} : { selector }),
       ...(receiverIntrinsicSelector === undefined ? {} : { receiverIntrinsicSelector }),
     };
