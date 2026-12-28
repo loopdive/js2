@@ -16,10 +16,14 @@ export const parentOf = (module: string): string => module.slice(0, Math.max(mod
 export const packageOf = (name: string, file: string): string =>
   /((^|[/\\])__init__\.py|\/)$/.test(file) ? name : parentOf(name);
 
-export function runImport(run: Evaluator, scope: Scope, { module, local, ...at }: StatementOf<"import">): void {
+export function runImport(
+  run: Evaluator,
+  scope: Scope,
+  { module, local, bindRoot, ...at }: StatementOf<"import">,
+): void {
   const imported = run.importModule(module, at);
   const [first] = module.split(".") as [string];
-  bind(run, scope, local ?? first, local ? imported : run.importModule(first, at));
+  bind(run, scope, local ?? first, local && !bindRoot ? imported : run.importModule(first, at));
 }
 
 export function runFrom(run: Evaluator, scope: Scope, at: ImportedNames): void {
