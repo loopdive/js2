@@ -7,16 +7,86 @@ import { suspends } from "../analysis/loop-counter.js";
 import { numericLiteralValue } from "../analysis/i32-slots.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
 import { binary } from "../analysis/property-patterns.js";
-import type { ModuleVariables } from "./module-number-buffers.js";
+import { calledFunction } from "../functions/calls-in-sight.js";
+import type { NumberVectorProgram } from "./source-number-vectors.js";
 import type { Row } from "./projected-tables.js";
 
 const K = ts.SyntaxKind;
 
+/** Resolve the only call to a setter whose entire body is a single write.
+ * Its parameter list and RHS must not give the receiver another route out. */
+function forwardedStore(through: ts.Expression, program: NumberVectorProgram) {
+  const call = through.parent;
+  if (!ts.isCallExpression(call) || call.questionDotToken || !ts.isExpressionStatement(call.parent)) return;
+  const fn = calledFunction(call, program.calls(), (n) => program.oracle.aliasedValueDeclarationOf(n));
+  if (
+    !fn ||
+    fn.getSourceFile() !== call.getSourceFile() ||
+    fn.body.statements.length !== 1 ||
+    fn.parameters.length !== call.arguments.length ||
+    call.arguments.some(ts.isSpreadElement)
+  )
+    return;
+  const calls = program.calls().get(fn);
+  if (calls?.length !== 1 || calls[0] !== call) return;
+  const params = new Map<string, ts.Expression>();
+  for (const [i, p] of fn.parameters.entries()) {
+    if (!ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || params.has(p.name.text)) return;
+    params.set(p.name.text, call.arguments[i]!);
+  }
+  const only = fn.body.statements[0]!;
+  if (!ts.isExpressionStatement(only)) return;
+  const store = binary(only.expression, K.EqualsToken);
+  if (
+    !store ||
+    !ts.isElementAccessExpression(store.left) ||
+    !ts.isIdentifier(store.left.expression) ||
+    params.get(store.left.expression.text) !== through ||
+    !ts.isIdentifier(store.right) ||
+    !params.has(store.right.text) ||
+    params.get(store.right.text) === through
+  )
+    return;
+  const key = store.left.argumentExpression;
+  const position = ts.isIdentifier(key) ? params.get(key.text) : key;
+  if (position && position !== through) return { cell: store.left, position };
+}
+
+/** At a write through a parameter, find the actual receiver. The table
+ * proof has to have accepted this exact write before it gets any update. */
+export function writtenRow(cell: ts.ElementAccessExpression, program: NumberVectorProgram) {
+  let base: ts.Expression = cell.expression;
+  if (ts.isIdentifier(base)) {
+    const p = program.oracle.valueDeclarationOf(base);
+    if (p && ts.isParameter(p) && ts.isFunctionDeclaration(p.parent)) {
+      const sites = program.calls().get(p.parent);
+      if (sites?.length !== 1) return;
+      const actual = sites[0]!.arguments[p.parent.parameters.indexOf(p)];
+      if (!actual) return;
+      base = actual;
+    }
+  }
+  const row = ts.isIdentifier(base) ? program.oracle.variableDeclarationOf(base)?.initializer : base;
+  if (row && ts.isElementAccessExpression(row)) return row;
+}
+
 /** Only simple stores to an existing cell. The reference cannot escape,
  * change the length or hit a setter. Keep writes outside hot loops. */
-function cellWrite(row: ts.ElementAccessExpression, through: ts.Expression, rows: readonly Row[]) {
-  const cell = through.parent;
-  if (!ts.isElementAccessExpression(cell) || cell.expression !== through || cell.questionDotToken) return;
+function cellWrite(
+  row: ts.ElementAccessExpression,
+  through: ts.Expression,
+  rows: readonly Row[],
+  program: NumberVectorProgram,
+) {
+  const parent = through.parent;
+  const target =
+    ts.isElementAccessExpression(parent) && parent.expression === through
+      ? { cell: parent, position: parent.argumentExpression }
+      : forwardedStore(through, program);
+  if (!target || target.cell.questionDotToken) return;
+  const { cell } = target;
+  // The emitter must be able to recover the same declaration from this store.
+  if (writtenRow(cell, program) !== row) return;
   const store = cell.parent;
   if (
     !ts.isBinaryExpression(store) ||
@@ -30,7 +100,7 @@ function cellWrite(row: ts.ElementAccessExpression, through: ts.Expression, rows
   )
     return;
   const index = numericLiteralValue(row.argumentExpression);
-  const position = numericLiteralValue(cell.argumentExpression);
+  const position = numericLiteralValue(target.position);
   if (index === undefined || position === undefined || !Number.isInteger(index) || !Number.isInteger(position)) return;
   if (index < 0 || index >= rows.length || position < 0) return;
   const cells = rows[index];
@@ -66,12 +136,12 @@ export function cellUpdates(writes: readonly Write[], column: IrNumberBuffer, te
 export function addCellWrites(
   row: ts.ElementAccessExpression,
   rows: readonly Row[],
-  program: ModuleVariables,
+  program: NumberVectorProgram,
   writes: Write[],
 ) {
   const alias = row.parent;
   if (!ts.isVariableDeclaration(alias)) {
-    const write = cellWrite(row, row, rows);
+    const write = cellWrite(row, row, rows, program);
     if (!write) return false;
     writes.push(write);
     return true;
@@ -89,7 +159,7 @@ export function addCellWrites(
   for (const name of uses) {
     if (name === alias.name) continue;
     if (program.oracle.variableDeclarationOf(name) !== alias) return false;
-    const write = cellWrite(row, name, rows);
+    const write = cellWrite(row, name, rows, program);
     if (!write) return false;
     writes.push(write);
   }

@@ -39,7 +39,8 @@ function write(value){
  rows[0][1]=value;
  selected[1]=value;
 }
-function replace(value){rows[0][0]=value;}
+function set(row,key,value){row[key]=value;}
+function replace(value){set(rows[0],0,value);}
 function read(){
  let n=0;
  for(let i=0;i<3;i++)n=n*10+count(rows[i]);
@@ -76,7 +77,7 @@ const escaped =
   `
 const rows=[["x"],[";",":"]];
 const alias=rows[1];
-function alter(a){a[0]="x";}
+function alter(a){a[0]="x";return a;}
 export function run(){
  alter(alias);
  let n=0;
@@ -84,6 +85,18 @@ export function run(){
  return n;
 }`;
 
+const twoCalls =
+  counter +
+  `
+const rows=[[";","x"],[";",":"]];
+function change(a,i,v){a[i]=v;}
+export function run(){
+ change(rows[0],0,"x");
+ change(rows[1],1,"x");
+ let n=0;
+ for(let i=0;i<2;i++)n=n*10+count(rows[i]);
+ return n;
+}`;
 const changed =
   counter +
   table +
@@ -144,7 +157,8 @@ describe.each<Backend>(["wasmgc", "linear"])("#10347 dense array scans on %s", (
     ["numeric keys run once on hits and misses", measured],
     ["aliases and writes keep ordinary reads", changed],
     ["length-changing stores keep ordinary reads", outside],
-    ["row aliases passed to other functions escape", escaped],
+    ["row aliases returned from another function escape", escaped],
+    ["a writer with multiple callers keeps ordinary reads", twoCalls],
     ["an inherited getter can rewrite the private table", inherited],
     ["side effects in the counter stay observable", changedCount],
   ] as const)(

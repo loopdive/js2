@@ -121,7 +121,7 @@ n=1000000 for work (internal elapsed ms). Use seed 31 * (round + 15)
 with rounds starting at zero. Verify warmup and timed results each round.
 These are separate measurements from Wasm thread CPU time.
 
-## Final results
+## Results before following the closed writer
 
 Median milliseconds per million iterations. Each native executable ran
 the same source as Node. Warmup and timed checksums agreed throughout.
@@ -165,3 +165,50 @@ side effects, UTF-16, multiple writes to the same cell, throwing stores,
 private and escaping row aliases, proxy traps, inherited getters, length
 changes and early exits. Forced misses leave the original scan path.
 The numeric loop tests still pass after sharing the storage checks.
+
+## Closed writer follow-up plan
+
+For the remaining helper case, use calls-in-sight to prove a single caller
+of a plain store function. Trace the row and numeric key back to that call.
+Reject additional calls, escaping parameters, nonliteral positions and
+suspension. Share the existing post-store update. Exercise both targets
+and a second control in which the helper really leaks a reference.
+
+The store function above has exactly one call site and performs one
+assignment. Recover its actual arguments in both directions. The row
+identified by the store must match the one established by the table
+proof. The call stays in place. A second call site, a nonliteral key,
+an unknown receiver or an additional statement rejects the proof.
+
+Repeat the comparison with the same helper and add a conservative
+control by returning the row after the write. The caller discards the
+result, but the helper no longer satisfies the single-store proof.
+
+## Closed writer results
+
+Median milliseconds per million iterations. Each native executable ran
+the same source as Node. Warmup and timed checksums agreed throughout.
+
+| Workload | Node V8 | Bun AOT | js2 native | Faster than both, rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Closed single-store writer | 21.166 | 33.968 | 2.505 | 9/9 |
+| Writer returning the row | 18.067 | 34.416 | 172.387 | 0/9 |
+
+Range of median startup times across the two cases in milliseconds.
+
+- Node 74.44–78.95
+- Bun AOT 28.56–49.66
+- js2 native 11.56–11.71
+
+Separate Prepared comparison against the same parent using the initial
+Wasm protocol above, in nanoseconds per scan.
+
+| Case | Node JS | WasmGC parent → new | Linear parent → new |
+| --- | ---: | ---: | ---: |
+| Closed single-store writer | 17.08 | 97.50 → 5.41 | 93.29 → 6.25 |
+| Writer returning the row | 15.83 | 95.79 → 48.73 | 93.71 → 54.17 |
+
+The follow-up had competing builds on the machine. Interpret the elapsed
+times within each rotation only. The closed writer won every measured
+round. Returning the row kept the ordinary scan, where V8 and Bun AOT
+both remain faster. These results concern short table scans only.

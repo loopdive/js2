@@ -4,7 +4,7 @@
 import { stripParens } from "../../shared/binding-writes.js";
 import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
-import { addCellWrites, cellUpdates, type Write } from "./projected-cell-writes.js";
+import { addCellWrites, cellUpdates, writtenRow, type Write } from "./projected-cell-writes.js";
 import { binary } from "../analysis/property-patterns.js";
 import { detectCountedLoopSafeIndex } from "../control-flow/fixed-literal-loop-proof.js";
 import { type NamedFunction, calledFunction } from "../functions/calls-in-sight.js";
@@ -136,7 +136,11 @@ export function projectedScans(
     let repeated = false;
     for (const row of table.accesses) {
       const site = row.parent;
-      if (ts.isElementAccessExpression(site) || ts.isVariableDeclaration(site)) {
+      if (
+        ts.isElementAccessExpression(site) ||
+        ts.isVariableDeclaration(site) ||
+        (ts.isCallExpression(site) && site.arguments.length > 1)
+      ) {
         if (!addCellWrites(row, table.rows, program, writes)) return;
         continue;
       }
@@ -186,9 +190,8 @@ export function projectedScans(
       if (result) return { row, column: result.column, length: result.length };
     },
     scanWrite(cell: ts.ElementAccessExpression) {
-      const base = cell.expression;
-      const row = ts.isIdentifier(base) ? oracle.variableDeclarationOf(base)?.initializer : base;
-      if (!row || !ts.isElementAccessExpression(row)) return;
+      const row = writtenRow(cell, program);
+      if (!row) return;
       const updates = forRow(row)?.updates;
       const change = updates?.changes.get(cell);
       if (change && updates) return { ...change, column: updates.column, flags: updates.flags, texts: updates.texts };
