@@ -47,6 +47,9 @@ export type BuildImportsOptions = PageOptions;
 /** Functions of the embedder: `dateNow` tells the time in milliseconds, as `Date.now` does. */
 export type EmbedderFunctions = Readonly<Record<string, unknown>>;
 
+const ownClock = (deps?: EmbedderFunctions): unknown =>
+  deps && Object.hasOwn(deps, "dateNow") ? deps.dateNow : undefined;
+
 /** An import object that `WebAssembly.instantiate` takes as it is, with two functions for the instance it gives. */
 export type BuildImportsResult = WebAssembly.Imports & {
   env: Record<string, Function>;
@@ -68,11 +71,11 @@ export function buildImports(
   _stringPool?: readonly string[],
   options?: BuildImportsOptions,
 ): BuildImportsResult {
-  const env: Record<string, Function> = {};
+  const env: Record<string, Function> = Object.create(null);
   let exports: Record<string, Function> | undefined;
   const embedder = {
     page: options,
-    clock: embedderClock(deps),
+    clock: embedderClock(ownClock(deps)),
     exports: () => exports,
     toHostError: moduleExceptionToHost,
   };
@@ -82,8 +85,13 @@ export function buildImports(
   };
   const setInstance = (instance: WebAssembly.Instance): void =>
     setExports(instance.exports as Record<string, Function>);
-  const imports: WebAssembly.Imports & { env: typeof env } = { env };
-  return Object.assign(imports, { setExports, setInstance });
+  // Wasm looks up both the module and its field through ordinary JS property access.
+  // Even the lifecycle hooks can be named as modules, so keep their prototypes out too.
+  const imports: BuildImportsResult = Object.create(null);
+  imports.env = env;
+  imports.setExports = Object.setPrototypeOf(setExports, null);
+  imports.setInstance = Object.setPrototypeOf(setInstance, null);
+  return imports;
 }
 
 /** {@link buildImports} for a compile result, whose embedder has to give every service that the program asks of it. */
@@ -122,7 +130,7 @@ export function buildCompiledAdapterImports(
   const manifest = createJavaScriptAdapterManifest(given);
   const diagnostics = validateJavaScriptAdapterManifest(manifest);
   if (diagnostics.length > 0) throw new Error(`Invalid JavaScript adapter manifest: ${diagnostics.join("; ")}`);
-  const dateNow = deps?.dateNow;
+  const dateNow = ownClock(deps);
   if (manifest.imports.some(({ intent }) => intent.type === "date_now") && typeof dateNow !== "function")
     throw new Error("Explicit embedder capability 'clock' requires deps.dateNow for 'env::__date_now'");
   return buildImports(manifest.imports, { dateNow }, undefined, options);

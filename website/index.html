@@ -835,6 +835,32 @@
         align-items: center;
       }
 
+      .ocap-link {
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
+
+      #ocap {
+        gap: clamp(32px, 5vw, 72px);
+      }
+
+      #ocap > * {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      #ocap .how-code {
+        width: 100%;
+        max-width: none;
+        font-size: 13px;
+        white-space: pre-wrap;
+        padding: clamp(16px, 2vw, 28px);
+      }
+
+      #ocap .how-step + .how-step {
+        margin-top: 24px;
+      }
+
       .stats-inline {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1731,6 +1757,7 @@
             <p>
               Reduce supply chain attack surface by isolating JavaScript modules from each other inside the same
               application and keeping filesystem, network, DOM, and globals behind explicit imports.
+              <a class="ocap-link" href="#ocap">See how Web API access works.</a>
             </p>
           </article>
 
@@ -3976,6 +4003,63 @@ export function main() {
 
       <hr class="divider" />
 
+      <section class="section-pad code-section" id="ocap" aria-labelledby="ocap-title">
+        <div class="code-copy">
+          <h2 id="ocap-title">Object capabilities for Web APIs.</h2>
+          <p>
+            A language widget needs the browser’s language and a place to display it. With object capabilities (OCAP),
+            the JavaScript host gives the compiled module just those two things.
+          </p>
+          <p>
+            Give the widget an empty container. Inside the module,
+            <code>document.body</code>
+            refers to that container. The widget can read and replace its contents, but it can’t reach the account panel
+            next door. If the page moves a child outside the container, even a saved reference to that child stops
+            working.
+          </p>
+          <p>
+            The Web API bridge uses OCAP by default. It hides host prototypes and globals you haven’t granted. Each
+            function you share can still act on the module’s behalf, so check its arguments and limit what it returns.
+            Use
+            <code>pageAccess: "trusted"</code>
+            only for code you trust with the wider browser APIs.
+          </p>
+          <a class="btn-outline" href="./demos/package-sandbox/">Try the package sandbox</a>
+        </div>
+        <div>
+          <div class="how-step">
+            <h3 class="how-step-title">JavaScript host</h3>
+            <pre class="how-code js">
+const { language } = navigator;
+const grants = {
+  domRoot: document.querySelector("#widget"),
+  pageGlobals: { navigator: { language } }
+};
+
+const imports = buildCompiledImports(
+  result, {}, grants
+);</pre
+            >
+          </div>
+          <div class="how-step">
+            <h3 class="how-step-title">Compiled module</h3>
+            <pre class="how-code js">
+const root = document.body;
+root.textContent = navigator.language;
+
+root.parentNode;     // null
+window.localStorage; // undefined
+
+// Outside the widget
+document.querySelector("#account"); // null
+</pre
+            >
+          </div>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
       <section class="section-pad" id="faq">
         <div class="intro">
           <h2 id="faq-title">Frequently asked questions.</h2>
@@ -4186,6 +4270,7 @@ export function main() {
               <li><a href="./wasm-treemap.html">Wasm Treemap</a></li>
               <li><a href="./benchmarks/spec-compliance.html">ECMAScript Spec Compliance</a></li>
               <li><a href="#approach">Approach</a></li>
+              <li><a href="#ocap">Object Capabilities</a></li>
               <li><a href="#faq">FAQ</a></li>
             </ul>
           </div>

@@ -23,7 +23,7 @@ export async function linearProgramOnPage(source: string): Promise<() => LoadedP
   const module = new WebAssembly.Module(result.binary as BufferSource);
   return () => {
     const root = new JSDOM("<main></main>").window.document.querySelector("main")!;
-    const imports = buildCompiledImports(result, {}, { domRoot: root });
+    const imports = buildCompiledImports(result, {}, { pageAccess: "trusted", domRoot: root });
     const instance = new WebAssembly.Instance(module, imports as unknown as WebAssembly.Imports);
     imports.setInstance!(instance);
     const memory = instance.exports[VALUE_BRIDGE_PREFIX + TEXT_MEMORY] as WebAssembly.Memory;
