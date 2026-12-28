@@ -3,6 +3,7 @@
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
 import type { AnalysisWork } from "./analysis-work.js";
+import type { CallLimit } from "./call-limit.js";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
@@ -176,6 +177,7 @@ export interface Shape {
 
 /** What has been found so far, and when the code runs that is walked. */
 export interface Progress {
+  readonly limit: CallLimit;
   readonly growth: Growth;
   readonly clock: Clock;
   readonly audit?: Audit;
@@ -534,6 +536,7 @@ export class AbstractObject {
   /** Adds to `found` the values a read can give, from the object or its prototypes, or `absent`. */
   read(key: Key, run: Run, found: Cell, absent = UNDEFINED, seen = new Set<AbstractObject>()): void {
     if (seen.has(this)) return;
+    this.progress.limit.visit();
     seen.add(this);
     if (this.#isOfElement(key)) {
       found.add(join(this.elements, absent));
