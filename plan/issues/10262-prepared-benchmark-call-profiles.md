@@ -33,8 +33,8 @@ Keep the original unprofiled builds and published series available.
 
 ## Reproduction
 
-Run from the checkout with the dependencies in the lockfile. The first
-command needs a new, empty destination name. The second runs the existing
+Run from the checkout with the dependencies in the lockfile. The build
+command needs a new destination name. The loop runs the existing
 website child with its usual warmup and sample counts.
 
 ```sh

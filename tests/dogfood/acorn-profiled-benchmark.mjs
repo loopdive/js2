@@ -2,6 +2,7 @@
 // Build the two inputs to scripts/acorn-bench-child.mjs without touching any published result.
 // node --import tsx tests/dogfood/acorn-profiled-benchmark.mjs <new output directory>
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acornProgram } from "../../scripts/lib/acorn-benchmark.mjs";
@@ -14,13 +15,20 @@ import { recordTruthinessProfile } from "./wasmgc-truthiness.ts";
 const output = process.argv[2];
 assert(output, "Specify a new output directory");
 const { entryModulePath } = setupAcorn();
-const program = acornProgram(readFileSync(entryModulePath, "utf8"));
+const source = readFileSync(entryModulePath);
+assert.equal(
+  createHash("sha256").update(source).digest("hex"),
+  "efb0124a960b34d53f9928c4926bfcfd300bb6a3d7ab64ee949b3a8bed1c7e5f",
+  "Expected the original Acorn 8.16.0 module",
+);
+const program = acornProgram(source.toString("utf8"));
 const workloads = externalAcornWorkloads(undefined, "parseSource");
 mkdirSync(output);
 
 async function emit(options) {
   const build = await compilePreparedBenchmark(program, { target: "standalone", ...options });
   assert(build.ok, build.error);
+  assert(!build.optimizeWarning, build.optimizeWarning);
   return build.binary;
 }
 
@@ -55,10 +63,10 @@ const wasmBranchProfile = recordExternalAcornProfile(named, "branch", true, true
 assert(wasmBranchProfile.functions.length);
 const trained = await optimize(raw, { wasmBranchProfile });
 const control = await optimize(await emit({}));
-writeFileSync(
-  join(output, "profiles.json"),
-  JSON.stringify({ callTargetProfiling, truthinessProfiling, wasmBranchProfile }),
-);
+const profiles = join(output, "profiles.json");
+writeFileSync(profiles, JSON.stringify({ callTargetProfiling, truthinessProfiling, wasmBranchProfile }));
+const replay = await emit({ ...JSON.parse(readFileSync(profiles, "utf8")), optimizeLevel: 3 });
+assert(Buffer.from(trained).equals(replay), "Saved profiles did not reproduce the optimized module");
 writeFileSync(join(output, "control.wasm"), control);
 writeFileSync(join(output, "trained.wasm"), trained);
 console.log({ ...coverage, conditions: profile.sites.length, control: control.length, trained: trained.length });
