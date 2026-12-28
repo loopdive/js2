@@ -162,6 +162,12 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.30.2 --activate
 
+      # A queued data PR may cover only the first of two npm reports (#10389).
+      - name: Include completed npm measurements from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/npm-compat-site-measurements.mjs
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
 

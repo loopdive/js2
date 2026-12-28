@@ -7,6 +7,7 @@ import {
   i32Local,
   ifEmpty,
   localGet as get,
+  localSet as set,
   localSlotTable,
   localTee as tee,
   nullableRef,
@@ -53,11 +54,10 @@ export type WideAccess =
 /** The parameters of every operation start with the object and the key. The value and the last operand follow. */
 const [OBJECT, KEY, VALUE, LAST] = [0, 1, 2, 3];
 
-/** The locals of an access: the record, the key as a hashed text and its hash, the place of its value, the next shape. */
+/** The locals of an access: the record, the key hash, the place of its value, the next shape. */
 export function accessLocals(d: WideLayout, first: number) {
   return localSlotTable(first, {
     owner: { name: "wide", type: nullableRef(d.record) },
-    key: { name: "wideKey", type: nullableRef(d.hashedString) },
     hash: i32Local("wideHash"),
     slot: i32Local("wideSlot"),
     next: { name: "wideNext", type: nullableRef(d.shape) },
@@ -65,7 +65,7 @@ export function accessLocals(d: WideLayout, first: number) {
 }
 type Locals = ReturnType<typeof accessLocals>["at"];
 
-/** Leaves with `hit` for a key of the record. A key that only its text can find leaves `uncertain` blocks. */
+/** Leaves with `hit` for a key of the record. A hash collision leaves `uncertain` blocks. */
 const findSlot = (
   d: WideLayout,
   at: Locals,
@@ -74,7 +74,7 @@ const findSlot = (
   uncertain: number,
 ): NeutralInstr[] => [
   ...shapeOf(d, at.owner),
-  get(at.key),
+  get(KEY),
   get(at.hash),
   call(calls.slot),
   tee(at.slot),
@@ -119,7 +119,7 @@ function guardAppend(
   return [
     get(at.owner),
     get(at.next),
-    get(at.key),
+    get(KEY),
     get(at.hash),
     call(calls.appends),
     ifEmpty<NeutralInstr>(
@@ -154,13 +154,11 @@ export function writeBody(
     recordGet(d.shape, SHAPE.last),
     tee(at.next),
     isNull,
-    ifEmpty<NeutralInstr>(
-      [],
-      [get(at.next), recordGet(d.shape, SHAPE.key), get(at.key), same, { op: "br_if", depth: 1 }],
-    ),
+    ifEmpty<NeutralInstr>([], [get(at.next), recordGet(d.shape, SHAPE.key), get(KEY), same, { op: "br_if", depth: 1 }]),
     ...findSlot(d, at, calls, [...found, ...storeWideValue(d, at.owner, at.slot, VALUE), ...answer], 1),
     ...shapeOf(d, at.owner),
-    get(at.key),
+    get(KEY),
+    get(at.hash),
     call(calls.step),
     tee(at.next),
     isNull,
@@ -187,20 +185,20 @@ const LAST_OPERAND = {
   define: () => [get(LAST), { op: "f64.const", value: FULL_DATA_DESCRIPTOR }, { op: "f64.ne" }, miss],
 } satisfies Record<WideAccess["kind"], (d: WideLayout) => NeutralInstr[]>;
 
-/** Leaves for a key that is not hashed yet. */
-export const hashedKey = (d: WideLayout, at: Locals): NeutralInstr[] => [
-  get(KEY),
-  objectIs(d.hashedString),
-  eqz,
-  miss,
-  get(KEY),
-  objectAs(d.hashedString),
-  tee(at.key),
-  hashOf(d),
-  tee(at.hash),
-  eqz,
-  miss,
-];
+/** Literal accesses only take hashed strings. A computed symbol keeps its identity and uses the ordinary table's hash. */
+export function hashedKey(d: WideLayout, at: Locals, symbol?: WideLayout["symbolKey"]): NeutralInstr[] {
+  const string: NeutralInstr[] = [get(KEY), objectAs(d.hashedString), hashOf(d), tee(at.hash), eqz];
+  if (!symbol) return [get(KEY), objectIs(d.hashedString), eqz, miss, ...string, miss];
+  const leave = { op: "br_if", depth: 1 } as const;
+  return [
+    get(KEY),
+    objectIs(d.hashedString),
+    ifEmpty<NeutralInstr>(
+      [...string, leave],
+      [get(KEY), objectIs(symbol.type), eqz, leave, get(KEY), call(symbol.hash), set(at.hash)],
+    ),
+  ];
+}
 
 /** The access in one block in front of `fn`: leaving the block takes the general operation. */
 export function wideAccess(
@@ -217,7 +215,12 @@ export function wideAccess(
     ...fn,
     locals: [...fn.locals, ...locals],
     body: [
-      block([...guardLiveRecord(d, OBJECT, at.owner), ...LAST_OPERAND[access.kind](d), ...hashedKey(d, at), ...body]),
+      block([
+        ...guardLiveRecord(d, OBJECT, at.owner),
+        ...LAST_OPERAND[access.kind](d),
+        ...hashedKey(d, at, d.symbolKey),
+        ...body,
+      ]),
       ...fn.body,
     ],
   };

@@ -1393,6 +1393,7 @@ export function requireCompletedNativeRuntimeSlots(
           receiver: receiver && tx.physicalIndex(receiver),
           ...storage,
           findOwn: tx.physicalIndex(k.lookup.findOwn),
+          symbolKey: { type: k.symbols.types.symbol.typeIndex, hash: tx.physicalIndex(k.lookup.hash) },
           state: tx.physicalIndex(k.kernel.globals.state),
           initialize: tx.physicalIndex(k.kernel.functions.initialize),
           stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
