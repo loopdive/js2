@@ -5,6 +5,9 @@ import { PACKAGE_ENTRY_LIMITS } from "../../tests/dogfood/package-entry-harness.
 // (#10048) Both inputs ran out of wall time or stack on these graphs. ESLint
 // also needs several minutes once the driver sees the installed package.
 const largeGraphs = new Set([
+  // Both workers reached 120 s in Prepared code generation for each package (#10282).
+  "esbuild",
+  "ws",
   "eslint",
   "jest",
   "jsdom",
