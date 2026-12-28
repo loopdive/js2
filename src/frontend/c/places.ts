@@ -35,6 +35,7 @@ export function addressOf(code: Code, place: Place, at: Node): IrValueId {
 
 export function read(code: Code, place: Place, at: Node): CValue {
   const { type } = place;
+  if (type.kind === "function") return { type: pointerTo(type), id: addressOf(code, place, at) };
   if (type.kind === "array") return { type: pointerTo(type.of), id: addressOf(code, place, at) };
   if (type.kind === "struct") return { type, id: addressOf(code, place, at) };
   if (!isScalar(type)) refuse(`${describe(type)} has no value`, at);
