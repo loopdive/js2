@@ -46,7 +46,7 @@ async function compile(truthinessProfiling) {
 }
 
 // Let the real npm policy supply the static hints for both controls.
-// Named modules are only used to collect profiles for the next builds.
+// Training requires names. Applying a branch profile also keeps them in the output.
 async function optimize(raw, preserveNames, wasmBranchProfile) {
   const options = { requestedLevel: 4, preserveNames };
   if (preserveNames || wasmBranchProfile) {
@@ -63,7 +63,7 @@ async function emit(name, raw, profile) {
   const module = new WebAssembly.Module(binary);
   assert.deepEqual(WebAssembly.Module.imports(module), []);
   const { exports } = new WebAssembly.Instance(module);
-  const parse = npmParse(exports);
+  const parse = npmParse(exports, module);
   loadNpmInput(exports, source, parse);
   assert.equal(parse(), 422);
   const codeBytes = readSections(binary, name).find((part) => part.id === 10).content.length;
