@@ -13,7 +13,7 @@ reasoning_effort: high
 task_type: performance
 area: ir
 goal: npm-library-support
-related: [9151, 9433]
+related: [9151, 9433, 10010]
 ---
 
 ## Problem
@@ -84,3 +84,56 @@ a shared machine. Treat them as observations. The separate regular npm
 harness reported 0.024× and 0.468× Node on its two nine-round runs.
 The implementation still trails Node. No package code, benchmark inputs
 or published results were changed.
+
+## Queue regression on 2026-12-28
+
+On Node 25.9.0 with one Vitest worker, the 25 object-loop tests in
+`tests/issue-10010-threads-for-objects.test.ts` pass on main 1f69e085.
+At 9e41b685 the seven partial-family tests still pass, but two object
+loops run serially. For both Shape and Square the answer matches Node,
+yet the loop counter advances by zero instead of one.
+
+Compare the inferred receivers inside the two overridden getters with
+the field read in their caller. Keep the most specific proven receiver
+when no dispatch alternatives need merging. Check that sharing a field
+among only some receivers still saves tests, that overridden getters
+keep their behavior, and that eligible loops still run across threads.
+
+The reduced case showed that an inlined `this.k` in the Shape getter
+cast to SealedFamily, even though its receiver was known to be Shape.
+The loop analysis could no longer match the reference cast to the class
+checked by that arm. Restoring the concrete receivers alone let both
+loops open to helpers, with answers 3 and 27 as in Node.
+
+`SealedMember.placesOf` now returns the closest common shape directly
+for an already resolved field or accessor. Only split dispatch groups
+fields by the ancestor that declares their slot. This removes the
+per-access accessor set and avoids constructing duplicate alternatives.
+The new test checks that reading and writing a known receiver uses one
+struct type even when a separate site groups some rows by a shared key.
+Before the fix the same test saw two types.
+
+All 116 tests in seven files passed on Node 25.9.0 with one Vitest
+worker (#9151 shared slots, #9512, #9589, #10010, #10028, #10123 and
+#10383). The partial-read case still uses one type test and two struct
+reads. The timing table above predates this correction.
+
+## Recheck after the thread fix
+
+On 2026-12-28 the same eight-process comparison against main `1f69e085`
+ran 2,720 paired batches with Node 25.9.0. All 84 controls per Wasm
+instance matched, as did the timed checksum of 33,110. Both standalone
+O4 modules passed three API inputs and imported nothing.
+
+| Per operation | Main | Corrected | Node |
+| --- | ---: | ---: | ---: |
+| Wall time (ns) | 972.55 | 32.26 | 14.87 |
+| Thread CPU (ns) | 460.21 | 24.56 | 10.07 |
+| Wasm bytes | 500,745 | 476,195 | — |
+
+Other tasks ran concurrently. Prefer the paired CPU reduction of
+94.54% (block bootstrap interval 94.45% to 94.67%) over comparing
+wall times to earlier runs. This lookup still trails Node. The separate
+standard dynamic harness reported 0.031× and 0.591× Node.
+The SHA-256 prefixes of the measured modules are `9722d7dfefaa` and
+`0e814beb8f4f`. The two family kinds now use the same group key helper.

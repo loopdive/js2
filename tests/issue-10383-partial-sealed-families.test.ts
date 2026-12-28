@@ -57,6 +57,27 @@ describe("partial families of sealed receivers", { timeout: 120_000 }, () => {
     expect(text.match(/struct\.get/g)).toHaveLength(2);
   });
 
+  it("keeps a known receiver for reads and writes to a field shared at another site", async () => {
+    const source = `
+      function bump(a) {
+        for (var i = 1; i <= 2; i++) a.k += i * a.side;
+        return a.k + a.side;
+      }
+      function test() {
+        var a = {k:1, side:4}, rows = [a, {k:2, other:7}, {a:5}], log = [];
+        for (var i = 0; i < rows.length; i++) log.push(rows[i].k);
+        log.push(bump(a), a.k);
+        return log.join();
+      }`;
+    const { answer, text } = await answerAndTextOf(source, "bump");
+    expect(answer).toBe(engineAnswerOf(source));
+    // Both k and side are available through a's own type, including the store.
+    const writes = text.match(/struct\.set (\d+)/);
+    expect(writes).toBeTruthy();
+    const reads = Array.from(text.matchAll(/struct\.get (\d+)/g), ([, shape]) => shape);
+    expect(new Set(reads)).toEqual(new Set([writes![1]]));
+  });
+
   it("keeps a deep sequence of optional fields within the engine subtype limit", async () => {
     const keys = Array.from({ length: 68 }, (_, i) => "k" + i);
     const rows = keys.map(

@@ -58,16 +58,16 @@ export function sealedFamilies(facts: Pick<SealedFacts, "accesses" | "bodies">):
     if (!ids.has(maker)) ids.set(maker, ids.size);
     return ids.get(maker)!;
   };
+  const groupKey = (members: Iterable<SealedConstructor>) => Array.from(members, idOf).sort().join();
   for (const { accesses } of new Set([facts, ...facts.bodies.values()]))
     for (const { receivers, key } of accesses.values()) {
       if (receivers.length < 2) continue;
       const members = new Set(receivers);
-      groups.set([...members].map(idOf).sort().join(), members);
+      groups.set(groupKey(members), members);
       if (members.size < 3) continue;
       // A lookup can see both rows with the field and rows where it is inherited or missing.
       const holders = receivers.filter(({ layout }) => layout.fields.some(({ name }) => name === key));
-      if (holders.length > 1 && holders.length < members.size)
-        partial.set(holders.map(idOf).sort().join(), new Set(holders));
+      if (holders.length > 1 && holders.length < members.size) partial.set(groupKey(holders), new Set(holders));
     }
   const families: SealedFamily[] = [];
   // Existing shared prefixes take precedence over a subset that would cross them.
