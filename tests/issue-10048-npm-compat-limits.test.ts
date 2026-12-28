@@ -19,6 +19,10 @@ describe("#10048 bounded npm performance children", () => {
     expect(timeoutMs).toBeGreaterThan(PACKAGE_ENTRY_LIMITS.timeoutMs);
     expect(packagePerfLimits("typescript")).toEqual({ ...PACKAGE_ENTRY_LIMITS, timeoutMs });
   });
+  it.each(["esbuild", "ws"])("uses the bounded entry worker after both %s drivers timed out", (name) => {
+    expect(NPM_COMPAT_ALL_PACKAGE_NAMES).toContain(name);
+    expect(packagePerfLimits(name)).toEqual(PACKAGE_ENTRY_LIMITS);
+  });
   it.each(["lodash-es", "clsx", "marked", "react", "new-package"])("keeps the short budget for %s", (name) => {
     expect(packagePerfLimits(name)).toEqual({ timeoutMs: 120_000, nodeArgs: [] });
   });
