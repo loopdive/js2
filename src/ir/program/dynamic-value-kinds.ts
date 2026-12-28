@@ -20,7 +20,7 @@ import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { SourceBuiltinCalls } from "./dynamic-builtin-call.js";
-import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
+import { isLiteralCall } from "./dynamic-realm-calls.js";
 import {
   FUNCTION_KINDS,
   FUNCTION_PROTOTYPE_METHODS,
@@ -685,7 +685,7 @@ export function carrierKindOf(
   const produced = (id: IntrinsicId) => definition?.kind === "intrinsic" && definition.id === id;
   if (boxTag === JS_TAG_IDS.Boolean || produced("js.boolean.box")) return "boolean";
   if (boxTag === JS_TAG_IDS.Null || (definition?.kind === "const" && definition.value.kind === "null")) return "null";
-  if (isArrayLiteralCall(definition) || definition?.kind === "dyn.global_object") return "object";
+  if (isLiteralCall(definition) || definition?.kind === "dyn.global_object") return "object";
   if (type?.kind === "dynamic") return type.tag === JS_TAG_IDS.Function ? "function" : "dynamic";
   if (type?.kind === "string") return type.kind;
   // (#8948) A sealed instance is an object. A nullable reference to one, and what its slot holds on the carrier, is any value.

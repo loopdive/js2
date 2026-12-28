@@ -170,6 +170,8 @@ export interface SealedSites {
     builder: IrFunctionBuilder,
     lower: (value: ts.Expression) => IrValueId,
   ): IrValueId | undefined;
+  /** Whether the literal makes a struct or a proven array, by {@link literal} or {@link array}. */
+  hasLayout(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): boolean;
   /** The primitive type that every value of `expr` has by the facts, also where the checker says `any`. */
   primitiveOf(expr: ts.Expression): Primitive | undefined;
   /** Whether every value of `expr` is a number, or a number or undefined where the program has arrays of them. */
@@ -264,6 +266,7 @@ export function sealedSites(
       const site = { ...shape, prototypeHome: homes.prototype(maker), isTemporary: false };
       return allocateSealedInstance(builder, site, () => literalPrototype(builder), given);
     },
+    hasLayout: (literal) => facts.literals.has(literal) || arrays.madeAt(literal) !== undefined,
     constantOf: facts.constantOf,
     isInitialized: facts.isInitialized,
     numericOf(expr) {

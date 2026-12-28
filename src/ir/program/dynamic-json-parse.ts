@@ -73,6 +73,15 @@ export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall,
   ];
 }
 
+/** (#10304) The front end's large literal of constants (`CONSTANT_LITERAL_HELPER`): the value of its text. */
+export function constantLiteral(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const text = b.fresh();
+  return [
+    carried(instr.args[0]!, text),
+    ...b.selectorCall("js.object.json-parse", [text], JSON_RESULT.value, instr.result!),
+  ];
+}
+
 /** CreateDataProperty(`object`, `key`, `value`) (§7.3.5) of the reviver's answer, into a Boolean nothing asks. */
 function storeRevived(
   b: ObjectStaticBuilders,

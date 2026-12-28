@@ -22,7 +22,7 @@ import { operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
+import { isLiteralCall } from "./dynamic-realm-calls.js";
 import {
   admittedKinds,
   carrierKindOf,
@@ -256,7 +256,7 @@ function definedFact({ types, definitions, prepared, made }: FlowBody, i: IrInst
       ? carrierKindOf(i.value, types, definitions, i.toType.tag)
       : projected !== undefined
         ? carrierKindOf(projected, types, definitions)
-        : i.kind === "global.get" || isArrayLiteralCall(i) || i.kind === "dyn.global_object"
+        : i.kind === "global.get" || isLiteralCall(i) || i.kind === "dyn.global_object"
           ? carrierKindOf(i.result!, types, definitions)
           : i.kind === "dyn.undefined"
             ? "undefined"

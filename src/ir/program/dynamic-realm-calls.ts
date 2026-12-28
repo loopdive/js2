@@ -380,6 +380,11 @@ export const ARRAY_LITERAL_HELPER = "__ir_array_literal";
 /** Whether `instr` calls the front end's helper `symbol`. */
 export const isRuntimeCall = (instr: IrInstr | undefined, symbol: string): instr is IrInstrCall =>
   instr?.kind === "call" && instr.target.binding.kind === "runtime" && instr.target.binding.symbol === symbol;
+/** (#10304) The front end's helper symbol for a large literal of constants, whose operand is its JSON text. */
+export const CONSTANT_LITERAL_HELPER = "__ir_constant_literal";
+/** Whether `instr` makes the object of a literal by one of the front end's helpers. */
+export const isLiteralCall = (instr: IrInstr | undefined): boolean =>
+  isArrayLiteralCall(instr) || isRuntimeCall(instr, CONSTANT_LITERAL_HELPER);
 /** Whether `instr` is the front end's array literal call. */
 export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean => isRuntimeCall(instr, ARRAY_LITERAL_HELPER);
 

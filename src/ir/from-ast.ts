@@ -278,6 +278,7 @@ export type { IrFunctionSourceMapContext, IrSourceMapNodeProjection } from "./lo
 import type { AstToIrOptions, LowerCtx, LoweredFunctionResult, ObjectEnvironment } from "./lowering/ast-context.js";
 export type { AstToIrOptions, LoweredFunctionResult } from "./lowering/ast-context.js";
 import { lowerDelete, lowerDeleteStatement } from "./objects/delete-lowering.js";
+import { lowerConstantLiteral } from "./objects/constant-literal-text.js";
 import { emitOrdinaryLiteral } from "./objects/literal-descriptors.js";
 import {
   type DynamicPatternHost,
@@ -4394,7 +4395,7 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
     );
   }
   if (cx.resolver?.preparedRealmLiteral?.(expr) === true)
-    return lowerPreparedArrayLiteral(expr, functionObjectLoweringHost(cx));
+    return lowerConstantLiteral(expr, cx) ?? lowerPreparedArrayLiteral(expr, functionObjectLoweringHost(cx));
   // Elision stays out of scope. Spread is adopted (#4487) only for operands
   // whose element count is provable at compile time — see
   // `planArrayLiteralSpread`; a `null` plan means at least one operand needs a
@@ -5212,15 +5213,9 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
 }
 
 /**
- * Lower an object literal to an IR `object.new`. The shape is derived
- * from the literal's properties: each PropertyAssignment /
- * ShorthandPropertyAssignment contributes one field. Field types come
- * from the lowered initializer's IrType (no TS-checker introspection
- * — we're already past type resolution by the time we lower).
- *
- * The shape is sorted by name AFTER lowering so the canonical form
- * compares equal across literals with different syntactic ordering. The
- * value list is reordered to match.
+ * Lower an object literal to an IR `object.new`. Each PropertyAssignment / ShorthandPropertyAssignment gives the shape
+ * one field, with the IrType of its lowered initializer. The shape is sorted by name AFTER lowering, and the values with
+ * it, so that literals with different syntactic ordering compare equal.
  */
 function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint?: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
@@ -5234,7 +5229,10 @@ function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint
   // (#7354 O1) The Prepared backend has no closed object struct: a literal it owns is an ordinary object, and (#8492)
   // like its array the dynamic value, so every use reads it alike: where it is made, through a binding or a capture.
   if (cx.resolver?.preparedRealmLiteral?.(expr) === true)
-    return cx.builder.emitBox(lowerOrdinaryObjectLiteral(expr, cx), irDynamic(JS_TAG_IDS.Object));
+    return (
+      lowerConstantLiteral(expr, cx) ??
+      cx.builder.emitBox(lowerOrdinaryObjectLiteral(expr, cx), irDynamic(JS_TAG_IDS.Object))
+    );
   if (
     expr.properties.some((property) => ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property))
   )

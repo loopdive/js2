@@ -116,7 +116,7 @@ import {
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { sharedArrayToLocaleString, sharedArrayToString } from "./dynamic-array-join.js";
 import { sharedRegExpToString } from "./regexp-to-string.js";
-import { sharedJsonRevive } from "./dynamic-json-parse.js";
+import { constantLiteral, sharedJsonRevive } from "./dynamic-json-parse.js";
 import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-stringify.js";
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
@@ -240,6 +240,7 @@ import {
   builtinOfHelper,
   ARRAY_APPEND_HELPER,
   ARRAY_SPREAD_HELPER,
+  CONSTANT_LITERAL_HELPER,
   isArrayLiteralCall,
   realmCall,
   realmConstructorOf,
@@ -413,6 +414,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [PREPARED_FOR_IN_OBJECT, dynamicForInObject],
   [IR_DYNAMIC_IN, dynamicHasProperty],
   [PREPARED_WITH_BINDING, dynamicWithBinding],
+  [CONSTANT_LITERAL_HELPER, constantLiteral],
   [ARRAY_APPEND_HELPER, appendArrayElement],
   [ARRAY_SPREAD_HELPER, spreadArrayElements],
   [APPEND_ITERATED_HELPER, appendIterated],
