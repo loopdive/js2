@@ -2,7 +2,7 @@
 
 [server.js](server.js) serves JSON and echoes a binary upload. The same file
 runs under Node, under [Cloudflare's node:http](https://developers.cloudflare.com/workers/runtime-apis/nodejs/http/)
-and compiled to Wasm with two different HTTP libraries.
+and compiled to Wasm with either compact HTTP or Node’s own modules.
 
 | Mode | HTTP implementation in workerd | Lifetime |
 | --- | --- | --- |
@@ -10,8 +10,9 @@ and compiled to Wasm with two different HTTP libraries.
 | `fresh` | js2's compact `node:http` in `command.wasm` | New instance per request |
 | `persistent` (default) | Same `command.wasm` | Reuse one idle instance |
 | `original` (optional) | Node's own JavaScript HTTP and stream modules in `original.wasm` | Reuse one idle instance |
+| `llhttp` (optional) | Node's HTTP modules with the original C request parser in a second Wasm module | Reuse a server and parser together |
 
-All WASI modes explicitly turn off `nodejs_compat`. The two builds share
+All WASI modes explicitly turn off `nodejs_compat`. The builds share
 js2's existing [WASI socket bindings](../../scripts/node-lib/runtime/wasi/bindings/net/).
 [original.js](original.js) asks for Node's `Server` class. That selects
 Node's `lib/http.js`, `_http_server`, `net`, `buffer` and internal modules
@@ -51,6 +52,36 @@ after `node` to validate the module.
 ```sh
 node --stack-size=4000 --max-old-space-size=9600 --import tsx src/cli.ts examples/workerd-node/original.js --target wasi --no-optimize --no-dts -o examples/workerd-node
 ```
+
+## Run the original C parser
+
+From the repository root, first build `command.wasm` as above. Then run
+
+```sh
+node --stack-size=4000 --import tsx examples/workerd-node/llhttp/build.mjs --check
+node --stack-size=4000 --max-old-space-size=9600 --import tsx --import ./examples/workerd-node/llhttp/binding.mjs src/cli.ts examples/workerd-node/original.js --target wasi --no-optimize --no-dts -o examples/workerd-node/llhttp
+npx --yes --package=workerd@1.20261223.1 -- node tests/dogfood/workerd-node-test.mjs --llhttp
+npx --yes workerd@1.20261223.1 serve examples/workerd-node/llhttp.capnp
+```
+
+[build.mjs](llhttp/build.mjs) fetches four files from the [pinned Node revision](../../scripts/node-tests/pin.json)
+or reads them from a Node source directory supplied as a positional argument.
+It checks SHA-256 digests and compiles llhttp 9.5.0 unchanged with js2.
+The optional `--check` requires Clang and compares the events and error codes
+with a native build on 16 messages. Whole messages, one-byte chunks and
+every two-part split give 741 runs, including 344 invalid or incomplete inputs.
+
+The preload changes only the HTTP message binding in this compiler process.
+The [C callbacks](llhttp/callbacks.c) report URL, fields, body spans and
+message boundaries to the compiled Node server. The worker passes bytes and
+events through descriptor 5, private to each server instance. Both modules
+import only WASI Preview 1. This bridge handles the example's strict HTTP/1.0
+requests, one per connection. It lacks upgrades, keep-alive and the full set
+of Node parser errors. It adds a second linear memory and copies bytes.
+
+Pass `--llhttp` to the benchmark to include this mode. Add `--original`
+to compare with the JS parser after building the separate `original.wasm`
+above. The historical table below predates the C option.
 
 ## How reuse and streaming work
 

@@ -37,6 +37,7 @@ export function staticAddress(expression: Expression, places: StaticPlaces): Pla
     }
     default: {
       const place = staticPlace(expression, places);
+      if (place?.type.kind === "function") return { type: { kind: "pointer", to: place.type }, address: place.address };
       return place?.type.kind === "array" ? { type: decayed(place.type), address: place.address } : undefined;
     }
   }
