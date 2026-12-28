@@ -22,7 +22,8 @@ related: [10120, 10330]
 The standard interpreter excludes test-only C modules. The official
 traceback suite needs `_testcapi.exception_print`, and the pkgutil suite
 skips on import without `_testmultiphase`. Tests that use the limited API
-also need `_testlimitedcapi`.
+also need `_testlimitedcapi`. Monitoring and interpreter tests need
+`_testinternalcapi`. The buffer suite uses `_testbuffer`.
 
 ## Implementation Plan
 
@@ -38,9 +39,8 @@ also need `_testlimitedcapi`.
 
 ## Result
 
-`build.sh <work> --test-modules` compiles the 39, 23 and 1 C translation
-units of `_testcapi`, `_testlimitedcapi` and `_testmultiphase` into separate
-Wasm libraries with the WASI SDK. Their sources come from the release's
+`build.sh <work> --test-modules` compiles 70 C translation units across
+five Wasm libraries with the WASI SDK. Their sources come from the release's
 Modules/Setup.stdlib.in. The test build alone exports `__assert_fail` and
 `raise`. The shipped interpreter and standard library are untouched.
 
@@ -51,25 +51,35 @@ The default and incomplete-build controls are in
 `tests/issue-10323-cpython-reports.test.ts`. All 17 tests across the report,
 native and extension suites passed.
 
-For CPython 3.14.6 on macOS ARM64, both targets gave the same passing test
-IDs in each of these comparisons. All previous passes were retained.
+The first three extensions enabled the previously skipped bytes and
+pkgutil suites. Adding `_testinternalcapi` and `_testbuffer` reached the
+class, monitoring, getpath and buffer tests. In a separate ten-module
+preview with the initial three and the filesystem changes from issue
+10330, both targets recorded 1,873 successes and one remaining error in
+`ctypes.pythonapi.PyBytes_FromFormat`.
 
 | Runtime | Cases started | Successes | Errors | Assertion failures | Skip events |
 |---|---:|---:|---:|---:|---:|
-| Standard | 1,589 | 1,317 | 114 | 0 | 235 |
-| C test modules | 1,927 | 1,863 | 41 | 0 | 95 |
-| Local preview with the filesystem changes from issue 10330 | 1,927 | 1,873 | 1 | 0 | 95 |
+| Standard | 1,684 | 1,332 | 114 | 0 | 315 |
+| Five C test modules | 2,254 | 2,196 | 41 | 0 | 89 |
 
-These are focused results from the C interpreter, with multiple events
-possible per case. The new modules enable the previously skipped bytes and
-pkgutil suites. The combined preview still lacks symbol lookup for
-`ctypes.pythonapi.PyBytes_FromFormat` in test_bytes. The runner correctly
-returns a nonzero exit status for an incomplete selection.
+The table covers the 19 modules below on CPython 3.14.6. Wasm and native
+ARM64 returned identical passing case IDs. All previous passes remain,
+with 864 more cases passing per target. Counts include only returned
+suites. A case can have multiple events. The code suite
+fails to import because of missing ctypes symbol lookup. In a diagnostic
+Wasm run, the last case started before the C API suite stopped was
+`test_critical_sections_gc`. It starts three threads and waits for them,
+which the single-threaded WASI guest cannot do. The runner records the
+aborted module, continues with the remaining modules and returns a
+nonzero exit status.
 
 ```sh
 bash scripts/cpython-interpreter/build.sh "$work" --test-modules
 pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" \
   --timeout-ms 90000 test.test_bool test.test_pkgutil test.test_bytes \
   test.test_traceback test.test_array test.test_dict test.test_list \
-  test.test_tuple test.test_range test.test_struct
+  test.test_tuple test.test_range test.test_struct test.test_class \
+  test.test_fileutils test.test_monitoring test.test_capi test.test_buffer \
+  test.test_code test.test_getpath test.test_opcache test.test_optimizer
 ```

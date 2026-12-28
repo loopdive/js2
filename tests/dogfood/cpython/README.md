@@ -48,12 +48,17 @@ pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" \
   test.test_pkgutil test.test_bytes test.test_traceback
 ```
 
-The build takes the source lists for `_testcapi`, `_testlimitedcapi` and
-`_testmultiphase` from CPython's Modules/Setup.stdlib.in. The runner links
-the three Wasm libraries before Python starts. Both targets use the same
-snapshot. The `testModules` field lists the registered extensions and is
+The build takes the source lists for `_testcapi`, `_testlimitedcapi`,
+`_testmultiphase`, `_testinternalcapi` and `_testbuffer` from CPython's
+Modules/Setup.stdlib.in. The runner links the five Wasm libraries before
+Python starts. Both targets use the same snapshot. The `testModules`
+field lists the registered extensions and is
 empty for ordinary runs. An incomplete test build fails before discovery.
 The same skip, failure and timeout rules apply to both modes.
+
+The WASI build lacks threads. In this configuration the critical section
+test in `test.test_capi` can stop the guest. The runner reports a
+`runner-error` for that module and continues in a fresh guest.
 
 ## Read the results
 

@@ -1,3 +1,5 @@
 _testcapi
 _testlimitedcapi
 _testmultiphase
+_testinternalcapi
+_testbuffer
