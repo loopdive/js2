@@ -51,7 +51,7 @@ int fchmodat(int fd, const char *path, mode_t mode, int flags) {
   fd = relative_to(fd, &path, buffer);
   if (fd < 0) return -1;
   struct inode *inode = NULL;
-  int error = js2_path_metadata(fd, path, &inode);
+  int error = js2_path_metadata(fd, path, !(flags & AT_SYMLINK_NOFOLLOW), &inode);
   return set_mode(error, inode, mode);
 }
 
@@ -70,7 +70,7 @@ static int open_file(int fd, const char *path, int flags, va_list args) {
   fd = relative_to(fd, &path, buffer);
   if (fd < 0) return -1;
   struct inode *inode;
-  bool creating = (flags & O_CREAT) && js2_path_metadata(fd, path, &inode) == ENOENT;
+  bool creating = (flags & O_CREAT) && js2_path_metadata(fd, path, true, &inode) == ENOENT;
   int file = __wasilibc_nocwd_openat_nomode(fd, path, flags);
   if (file >= 0 && creating && !js2_fd_metadata(file, &inode)) inode->mode = va_arg(args, mode_t) & 07777 & ~mask;
   return file;
@@ -107,7 +107,8 @@ __attribute__((export_name("__wasilibc_nocwd_fstatat")))
 int __wrap___wasilibc_nocwd_fstatat(int fd, const char *path, struct stat *info, int flags) {
   int result = __real___wasilibc_nocwd_fstatat(fd, path, info, flags);
   struct inode *inode;
-  if (!result && !js2_path_metadata(fd, path, &inode)) info->st_mode = (info->st_mode & S_IFMT) | inode->mode;
+  if (!result && !js2_path_metadata(fd, path, !(flags & AT_SYMLINK_NOFOLLOW), &inode))
+    info->st_mode = (info->st_mode & S_IFMT) | inode->mode;
   return result;
 }
 
