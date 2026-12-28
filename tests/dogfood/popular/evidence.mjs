@@ -1,6 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { NPM_COMPAT_PERF_BENCHMARK_EXPORT } from "../npm-compat-perf-specs.mjs";
+
+// A trap can leave globals or memory partially updated. Keep the usual instance
+// until a trap, then isolate each remaining input using the same compiled module.
+export function compareModuleSamples(lane, module, wasmBatch) {
+  return compareSamples(lane.sampleCount, lane.nodeOperation, wasmBatch, () => {
+    const { exports } = new WebAssembly.Instance(module, {});
+    if (typeof exports.__module_init === "function") exports.__module_init();
+    lane.prepareRuntimeInput?.(exports);
+    const batch = exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT];
+    if (typeof batch !== "function") throw new Error("missing " + NPM_COMPAT_PERF_BENCHMARK_EXPORT + " export");
+    return batch;
+  });
+}
+
 // (#10244) Compare one call per input, never a sum that could hide a pair of errors.
-export function compareSamples(count, node, wasm) {
+export function compareSamples(count, node, wasm, restart) {
   const cases = [];
   for (let seed = 0; seed < count; seed++) {
     let expected;
@@ -10,11 +25,20 @@ export function compareSamples(count, node, wasm) {
     } catch (error) {
       return { kind: "api-workload", status: "blocked", reason: "Node reference failed: " + String(error), cases };
     }
+    let batch = wasm;
+    if (!batch && restart) {
+      try {
+        batch = restart();
+      } catch (error) {
+        return { kind: "api-workload", status: "blocked", reason: "Wasm setup failed: " + String(error), cases };
+      }
+    }
     try {
-      const actual = wasm(1, seed);
+      const actual = batch(1, seed);
       cases.push({ seed, expected, actual, match: actual === expected });
     } catch (error) {
       cases.push({ seed, expected, match: false, error: String(error) });
+      if (restart) wasm = undefined;
     }
   }
   return {
