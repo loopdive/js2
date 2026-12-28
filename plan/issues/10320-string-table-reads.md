@@ -36,6 +36,11 @@ constant key followed by a read of element zero takes 31 ns. Freezing an
 array exposes its dense elements to the descriptor table. Check the
 current own array data entry after a dense miss, including the length.
 
+For shared library builds pass the existing wholeRuntime flag from
+native-realm.ts to fillNativeIndexKeys in native-realm-arrays.ts.
+Do not collect application literals there. Exercise the same library
+with and without digit keys in the existing image comparison.
+
 ## Implementation
 
 After a dense miss the constant-index path now reuses the ordinary
@@ -81,3 +86,13 @@ descriptors, sealed writes, frozen arrays, proxies, getters, inherited
 holes and computed strings. All four changed root suites passed
 (49 tests), as did the focused computed-access, length and proxy
 suites. TS7, staged lint, budgets, layering and dead exports passed.
+
+## Compiled library correction
+
+On 2026-12-28 the library check in merge group 52275071698 reported
+a different body for native-realm:arrays:index-key in all 24 Temporal
+and Intl cases. A new host image case with the key "7" reproduced the
+same rejection on c2446d070c even though its output was correct. With
+the whole-runtime guard the case uses the image without a diagnostic
+and agrees with the independent build. The common formatter keeps
+its numeric index cache. Only per-program code uses literal identity.

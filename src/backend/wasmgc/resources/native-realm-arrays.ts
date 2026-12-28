@@ -247,11 +247,12 @@ export function fillNativeIndexKeys(
   tx: PhysicalModuleReservations,
   { indexKey, numberKey, indexCache }: NativeIndexKeys,
   kernel: NativeBuiltinFunctionReservations,
+  wholeRuntime: boolean,
 ): void {
   const { layout, literals } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-  // Only reuse existing canonical keys. Limit the cold dispatch to the ten single digits.
+  // A shared image must keep the same formatter body across consumers with different literals.
   const digits = new Map<number, GlobalHandle>();
-  for (const literal of literals) {
+  for (const literal of wholeRuntime ? [] : literals) {
     if (literal.kind === "global" && /^[0-9]$/.test(literal.text))
       digits.set(Number(literal.text), tx.physicalIndex(literal.global));
   }
