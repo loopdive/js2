@@ -80,6 +80,7 @@ export default defineConfig(async () => {
           packageSandbox: resolve(websiteRoot, "demos/package-sandbox/index.html"),
           notebook: resolve(websiteRoot, "demos/notebook/index.html"),
           operatingSystem: resolve(websiteRoot, "demos/operating-system/index.html"),
+          drownedGate: resolve(websiteRoot, "demos/drowned-gate/index.html"),
           pythonScene: resolve(websiteRoot, "demos/python-scene/index.html"),
           pythonImport: resolve(websiteRoot, "demos/python-import/index.html"),
         },
