@@ -181,6 +181,7 @@ Options:
   --no-wat          Undo an earlier --emit-wat
   --no-dts          Skip .d.ts output
   --component       Write a WebAssembly component, a Preview 2 command with --target wasi.
+  --component-link <name=file>  Bind a WIT import to a component. Implies --component.
   --wit             Write the WIT interface alongside the binary.
   --wit-package <p> Set the WIT package (ns:name[@version]). Implies --wit.
   -v, --verbose     Accepted without effect
@@ -270,6 +271,8 @@ let outDir: string | undefined;
 let emitWat = false;
 let emitDts = true;
 let component = false;
+const providers = new Map<string, Uint8Array>();
+const providerFiles = new Map<string, Uint8Array>();
 let wit: boolean | { packageName: string } = false;
 let emitPerformanceReport = true;
 let cpuProfile: string | undefined;
@@ -366,6 +369,29 @@ for (let i = 0; i < args.length; i++) {
   } else if (arg === "--no-dts") {
     emitDts = false;
   } else if (arg === "--component") {
+    component = true;
+  } else if (arg === "--component-link" || arg.startsWith("--component-link=")) {
+    const pair = arg === "--component-link" ? args[++i] : arg.slice("--component-link=".length);
+    const split = pair?.indexOf("=") ?? -1;
+    if (
+      !pair ||
+      split < 1 ||
+      split === pair.length - 1 ||
+      pair.startsWith("-") ||
+      providers.has(pair.slice(0, split))
+    ) {
+      console.error("error: --component-link requires a unique name=file");
+      process.exit(1);
+    }
+    const path = resolve(pair.slice(split + 1));
+    try {
+      const data = providerFiles.get(path) ?? readFileSync(path);
+      providers.set(pair.slice(0, split), data);
+      providerFiles.set(path, data);
+    } catch (error) {
+      console.error("error: --component-link: " + String(error));
+      process.exit(1);
+    }
     component = true;
   } else if (arg === "--wit") {
     wit ||= true;
@@ -623,7 +649,7 @@ if (explainMode !== undefined || cpuProfile) {
 
 const compileOptions = {
   regExpLink,
-  ...(component && { component }),
+  ...(component && { component: providers.size ? { link: Object.fromEntries(providers) } : true }),
   ...(wit && { wit }),
   emitWat: emitWat || watOnly,
   optimize,

@@ -26,7 +26,20 @@ files:
 ---
 # #639 — Full Component Model adapter (canonical ABI)
 
-## Implementation on the public IR path (2026-12-27)
+## Follow-up on the public IR path (2026-12-28)
+
+The same checked signature and canonical layout now drive exports and
+imports. The adapter handles fixed-width scalars, tuples, enums, flags,
+imported and exported resources, async tasks, futures, streams and error results.
+`@witImport` declares host functions. `--component-link` binds providers
+and validates the composed world. See [the CLI guide](../../docs/cli.md#--component)
+for the supported signatures, resource ownership and scheduling limits.
+
+Set `WASMTIME` to the Wasmtime 44 executable to exercise the async and
+composition cases in `tests/issue-639-component.test.ts`. The suite also
+checks WIT extraction and runs synchronous bindings through jco.
+
+## Initial implementation on the public IR path (2026-12-27)
 
 `--component` writes a component to the usual Wasm path. The API keeps
 `binary` usable as a core module and adds `component` and `wit`. The WIT
@@ -47,7 +60,7 @@ on the same program that the compiler analyzed.
   options and tagged unions. The two tags `ok` and `err` describe an explicit
   result. Uncaught exceptions trap. See [the CLI guide](../../docs/cli.md#--component)
   for signatures and restrictions. Async library functions and resources
-  remain deferred.
+  were deferred in this first implementation.
 - WASI commands use the Preview 2 command world extracted from the linked
   component. The GC runtime continues to use core linking internally.
 

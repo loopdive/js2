@@ -470,7 +470,9 @@ export interface CompileOptions extends PreparedProfileOptions {
   /** Skip semantic diagnostics for faster compilation (checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
   /** Build a standalone library or WASI Preview 2 command with @bytecodealliance/jco. */
-  component?: boolean;
+  component?:
+    | boolean
+    | { /** Closed provider components by WIT import name. */ link: Readonly<Record<string, Uint8Array>> };
   /** Generate a WIT (WebAssembly Interface Types) file from exported functions.
    *  When set, the result will include a `wit` field with the WIT interface definition.
    *  Value can be true (derive package name from fileName/moduleName) or an object with

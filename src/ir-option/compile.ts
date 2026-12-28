@@ -314,7 +314,7 @@ function addBridge(
   queues: (word: RegExp) => boolean,
   { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
-  handles?: ReadonlySet<string>,
+  component?: import("../compiler/component/wrap.js").ComponentPlan["bridge"],
 ): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
@@ -323,8 +323,9 @@ function addBridge(
     queues,
     requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
     callsMain,
-    handles,
+    component,
   );
+  if (component?.declarations) program.files[program.entry] += "\n" + component.declarations;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
   return `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
@@ -573,7 +574,11 @@ async function prepareForIr(
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
   // A command has no page: what it asks of one is an error, not a call that no host answers.
   const { joined: page, warnings }: PageUse = isCommand ? { warnings: [] } : pageUse(ast, options.platform === "web");
-  const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
+  const provides = [
+    ...(component?.bridge?.names ?? []),
+    ...(library?.library.globals ?? []),
+    ...(program.onGlobalObject ?? []),
+  ];
   const joined = { page: page?.globals, library: provides };
   const unbridged = hasBridge(options) ? lost.filter(isFunction) : [];
   const lacks = options.ir ? [] : programLacks(ast, unbridged, joined, libraries);
@@ -615,7 +620,7 @@ async function prepareForIr(
       );
   const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
   const entry = hasBridgeEntry
-    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options, component?.handles)
+    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options, component?.bridge)
     : javaScript.entry;
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
   const fitsNone = !fitsImage || isCommand || page !== undefined;

@@ -31,7 +31,7 @@ export function withBoundaryMemory(binary: Uint8Array): Uint8Array {
   return out.finish();
 }
 
-// All allocations belong to one synchronous call. The module cannot be reentered while
+// Scratch allocations belong to the current call. The module cannot be reentered while
 // lifting its result. The next call can reuse the storage after the host copies the result.
 // Every allocation is aligned to eight (the largest alignment of any supported type).
 export const ARENA = `

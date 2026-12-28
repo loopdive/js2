@@ -8,16 +8,36 @@ import { describe, expect, it } from "vitest";
 import { compile, compileMulti } from "../src/index.js";
 
 // Execute the actual component through jco, including canonical lowering and lifting.
-async function instantiate(component: Uint8Array) {
+async function instantiate(component: Uint8Array, imports: Record<string, unknown> = {}) {
   const { files } = await transpile(component, { name: "test", instantiation: "async", base64Cutoff: 0 });
   const url = "data:text/javascript;base64," + Buffer.from(files["test.js"]).toString("base64");
   const bindings = await import(/* @vite-ignore */ url);
-  return bindings.instantiate((file: string) => WebAssembly.compile(files[file]), {});
+  return bindings.instantiate((file: string) => WebAssembly.compile(files[file]), imports);
 }
 
 // Extraction assigns root:component/root. Everything in the world must match.
 function surface(wit: string) {
   return wit.slice(wit.indexOf("{")).replace(/\s+/g, "");
+}
+
+// The pinned jco can extract these worlds. Exercise async tasks and cross-component copies
+// with WASMTIME set to the Wasmtime binary on hosts with Component Model async support.
+function invoke(component: Uint8Array, call: string, expected: string) {
+  if (!process.env.WASMTIME) return;
+  const dir = mkdtempSync(join(tmpdir(), "js2-linked-"));
+  try {
+    const path = join(dir, "linked.wasm");
+    writeFileSync(path, component);
+    const features =
+      "gc=y,function-references=y,tail-call=y,exceptions=y,component-model-async=y,component-model-async-builtins=y,component-model-async-stackful=y";
+    const output = execFileSync(process.env.WASMTIME, ["run", "-W", features, "--invoke", call, path], {
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    expect(output.trim()).toBe(expected);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 describe("Component Model on the IR path", () => {
@@ -90,7 +110,7 @@ describe("Component Model on the IR path", () => {
       export function echoChoice(input:Choice):Choice {return input}
       export type Reply = {tag:"err", val: string} | {tag:"ok",val:number}
       export function reply(input:Reply):Reply {return input}
-      export function getReply(x:number):Reply {return x<0 ? {tag:"err",val:"negative"} : {tag:"ok", val:x}}
+      export function getReply(x:number):Reply {if(x===-2)throw new Error("failed");return x<0 ? {tag:"err",val:"negative"} : {tag:"ok", val:x}}
     `,
       { component: true },
     );
@@ -108,8 +128,197 @@ describe("Component Model on the IR path", () => {
       expect(api.echoChoice(choice)).toEqual(choice);
     expect(api.reply({ tag: "ok", val: 11 })).toBe(11);
     expect(() => api.getReply(-1)).toThrow("negative");
+    expect(() => api.getReply(-2)).toThrow("failed");
     expect(api.getReply(5)).toBe(5);
   }, 90000);
+
+  it("preserves scalar widths, tuples, Unicode scalars, enums and flags", async () => {
+    const result = await compile(
+      `
+      type i8=number; type u16=number; type f32=number; type u64=bigint; type i64=bigint;
+      type char=string; type Color="red"|"darkBlue";
+      /** @witFlags */
+      interface Modes { fast:boolean; safe:boolean }
+      export function sum(x:i8,y:u16,z:f32):f32 {return x+y+z}
+      export function unsigned(x:u64):u64{return x}
+      export function signed(x:i64):i64{return x}
+      export function echo(x:[char,Color,Modes]):[char,Color,Modes]{return x}
+    `,
+      { component: true },
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.wit).toContain("tuple<char, color, modes>");
+    expect(result.wit).toContain("x: s8, y: u16, z: f32");
+    const api = await instantiate(result.component!);
+    expect(api.sum(-10, 65535, 0.125)).toBe(65525.125);
+    expect(api.unsigned(18446744073709551615n)).toBe(18446744073709551615n);
+    expect(api.signed(-9223372036854775808n)).toBe(-9223372036854775808n);
+    const tuple = ["🚀", "dark-blue", { fast: true, safe: false }];
+    expect(api.echo(tuple)).toEqual(tuple);
+  }, 90000);
+
+  it("passes borrowed handles, moves ownership once and drops unreturned resources", async () => {
+    const result = await compile(
+      `
+      interface File {} type Own<T>=T; type Borrow<T>=T;
+      export function pass(f:Own<File>):Own<File>{return f}
+      export function read(f:Borrow<File>):number{return 3}
+      export function consume(f:Own<File>):void{}
+    `,
+      { component: true },
+    );
+    expect(result.errors).toEqual([]);
+    let dropped = 0;
+    class File {
+      [Symbol.dispose]() {
+        dropped++;
+      }
+    }
+    const api = await instantiate(result.component!, { file: { default: File } });
+    const file = new File();
+    expect(api.read(file)).toBe(3);
+    expect(api.pass(file)).toBe(file);
+    expect(dropped).toBe(0);
+    api.consume(file);
+    expect(dropped).toBe(1);
+  }, 90000);
+
+  it("keeps a component resource alive across calls, moves it and drops it", async () => {
+    const provider = await compile(
+      `
+      /** @witResource */
+      interface Counter { n:number }
+      type Own<T>=T; type Borrow<T>=T;
+      export function make(n:number):Own<Counter>{return {n}}
+      export function inc(counter:Borrow<Counter>):number{return ++counter.n}
+      export function move(counter:Own<Counter>):Own<Counter>{return counter}
+    `,
+      { component: true },
+    );
+    expect(provider.errors).toEqual([]);
+    const { objects } = await instantiate(provider.component!);
+    const counter = objects.make(3);
+    expect(objects.inc(counter)).toBe(4);
+    expect(objects.inc(counter)).toBe(5);
+    const moved = objects.move(counter);
+    expect(objects.inc(moved)).toBe(6);
+    moved[Symbol.dispose]();
+    expect(() => objects.inc(moved)).toThrow();
+
+    const app = await compile(
+      `
+      interface Counter {}
+      type Own<T>=T;type Borrow<T>=T;
+      /** @witImport objects */
+      declare function make(n:number):Own<Counter>;
+      /** @witImport objects */
+      declare function inc(counter:Borrow<Counter>):number;
+      /** @witImport objects */
+      declare function move(counter:Own<Counter>):Own<Counter>;
+      export function run():number{const counter=make(3);inc(counter);inc(counter);return inc(move(counter))}
+    `,
+      { component: { link: { objects: provider.component! } } },
+    );
+    expect(app.errors).toEqual([]);
+    expect(app.wit).not.toContain("import ");
+    invoke(app.component!, "run()", "6");
+  }, 120000);
+
+  it("lowers a host interface and a free function and links both to one provider", async () => {
+    const source = `
+      /** @witImport env */
+      declare function shout(x:string):string;
+      /** @witImport */
+      declare function twice(x:number):number;
+      export function run(x:string):string {return shout(shout(x))+twice(2);}
+    `;
+    const host = await compile(source, { component: true });
+    expect(host.errors).toEqual([]);
+    const api = await instantiate(host.component!, {
+      env: { shout: (s: string) => s.toUpperCase() + "!" },
+      twice: { default: (x: number) => x * 2 },
+    });
+    expect(api.run("hi😊")).toBe("HI😊!!4");
+    const provider = await compile(
+      'export function shout(x:string):string{return x+"+";} export function twice(x:number):number{return x*2}',
+      { component: true },
+    );
+    expect(provider.errors).toEqual([]);
+    const link = { env: provider.component!, twice: provider.component! };
+    const app = await compile(source, { component: { link } });
+    expect(app.errors).toEqual([]);
+    expect(await componentWit(app.component!)).not.toContain("import ");
+    invoke(app.component!, 'run("hello")', '"hello++4"');
+  }, 150000);
+
+  it("uses a shared record in versioned host imports and component links", async () => {
+    const point = "interface Point { x:number; name:string }";
+    const source = `${point}
+      /** @witImport acme:tools/env@1.2.3 */
+      declare function change(p:Point):Point;
+      export function run(p:Point):Point {return change(p)}
+    `;
+    const provider = await compile(point + " export function change(p:Point):Point{return {x:p.x+1,name:p.name}}", {
+      component: true,
+    });
+    expect(provider.errors).toEqual([]);
+    const app = await compile(source, { component: { link: { "acme:tools/env@1.2.3": provider.component! } } });
+    expect(app.errors).toEqual([]);
+    expect(app.wit).toContain("record point");
+    invoke(app.component!, 'run({x:2,name:"hi"})', '{x: 3, name: "hi"}');
+  }, 120000);
+
+  it("converts Promise rejection to the error arm and flattens async results", async () => {
+    const app = await compile(
+      `
+      type Reply={tag:"ok",val:number}|{tag:"err",val:string};
+      export async function run(x:number):Promise<Reply> {
+        if(x<0) throw new Error("no");
+        return {tag:"ok",val:await Promise.resolve(x)};
+      }
+    `,
+      { component: true },
+    );
+    expect(app.errors).toEqual([]);
+    expect(await componentWit(app.component!)).toContain("async func(x: f64) -> result<f64, string>");
+    invoke(app.component!, "run(-1)", 'err("Error: no")');
+    invoke(app.component!, "run(3)", "ok(3)");
+  }, 90000);
+
+  it.each(["Stream", "Future"])(
+    "transfers Wit%s between independent async components",
+    async (kind) => {
+      const stream = kind === "Stream";
+      const marker = `interface Wit${kind}<T>{read(): T${stream ? " | undefined" : ""}}`;
+      const provider = await compile(
+        `
+      ${marker}
+      export async function source():Promise<Wit${kind}<number>>{
+        let i=0;return {read(){return ${stream ? "i++<3 ? i : undefined" : "42"}}}
+      }
+    `,
+        { component: true },
+      );
+      expect(provider.errors).toEqual([]);
+      expect(await componentWit(provider.component!)).toContain("async func() -> " + kind.toLowerCase() + "<f64>");
+      const app = await compile(
+        `
+      ${marker}
+      /** @witImport */
+      declare function source():Promise<Wit${kind}<number>>;
+      export async function run():Promise<number>{
+        const reader=await source();
+        return ${stream ? "(reader.read()??0)+(reader.read()??0)+(reader.read()??0)" : "reader.read()"}
+      }
+    `,
+        { component: { link: { source: provider.component! } } },
+      );
+      expect(app.errors).toEqual([]);
+      expect(await componentWit(app.component!)).toContain("export run: async func() -> f64");
+      invoke(app.component!, "run()", stream ? "6" : "42");
+    },
+    120000,
+  );
 
   it("supports re-exports, escaped WIT names, and the 16-flat-parameter cutoff", async () => {
     const params = Array.from({ length: 17 }, (_, i) => "x" + i + ":number").join(", ");
@@ -145,8 +354,10 @@ describe("Component Model on the IR path", () => {
     ["export function f(x?: number): void {}", "fixed"],
     ["export function fooBar() {} export function foo_bar() {}", "foo-bar"],
     ["export interface R { child:R } export function use(r:R):void {}", "Recursive"],
+    ["type NodeTuple=[NodeTuple];export function visit(n:NodeTuple):void{}", "Recursive"],
+    ["/** @witImport */\nfunction foo(){} export function bar():void{foo()}", "declare function"],
     ["export const n = 1", "'n'"],
-    ["export async function f(): Promise<number> { return 1 }", "Unsupported"],
+    ["interface File {} type Borrow<T>=T; export function f(x:Borrow<File>): Borrow<File>{return x}", "borrowed"],
   ])("rejects incomplete worlds for %s", async (source, reason) => {
     const result = await compile(source, { component: true });
     expect(result.success).toBe(false);
@@ -191,6 +402,26 @@ describe("Component Model on the IR path", () => {
       expect(readdirSync(dir)).not.toContain("math.imports.js");
       expect(readdirSync(dir)).not.toContain("math.d.ts");
       expect((await instantiate(bytes)).addOne(2)).toBe(3);
+      const consumer = join(dir, "app.ts");
+      writeFileSync(
+        consumer,
+        "/** @witImport */\ndeclare function addOne(n:number):number; export function run(n:number):number{return addOne(n)}",
+      );
+      execFileSync(process.execPath, [
+        "--import",
+        "tsx",
+        resolve("src/cli.ts"),
+        consumer,
+        "--component-link",
+        "add-one=" + join(dir, "math.wasm"),
+        "--wit",
+        "--out",
+        dir,
+        "--quiet",
+      ]);
+      const linked = readFileSync(join(dir, "app.wasm"));
+      expect(await componentWit(linked)).not.toContain("import ");
+      invoke(linked, "run(1)", "2");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

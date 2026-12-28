@@ -28,6 +28,8 @@ import {
   TEXT_TO_MAILBOX,
 } from "../../shared/contracts/text-copy-abi.js";
 import {
+  COMPONENT_CALL,
+  COMPONENT_INVOKE,
   BUILT_IN_KEYS,
   BUILT_IN_LINK,
   BUILT_INS,
@@ -118,6 +120,7 @@ const jobsCall = (helper: string): CompilerCall => ({
 const HOST_CALLS = {
   [EXCHANGE_CALL]: PAGE_EXCHANGE,
   [ENGINE_CALL]: ENGINE,
+  [COMPONENT_CALL]: COMPONENT_INVOKE,
   [RANDOM_CALL]: HOST_RANDOM,
   ...ENDING_FUNCTIONS,
 };

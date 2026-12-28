@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #639. Plan the boundary before erasing TypeScript, link it after core optimization. */
 import type { MultiTypedAST } from "../../checker/index.js";
+import { COMPONENT_ADAPTER } from "../../shared/contracts/value-bridge-abi.js";
+import { compose } from "./compose.js";
+import { componentBridge } from "./bridge.js";
 import { adapterFor } from "./adapter.js";
 import { withBoundaryMemory } from "./memory.js";
 import { componentWorld, type ComponentWorld } from "./world.js";
@@ -10,7 +13,7 @@ import type { ts } from "../../ts-api.js";
 import type { BridgedExport } from "../../value-bridge-exports.js";
 
 export interface ComponentPlan {
-  handles?: ReadonlySet<string>;
+  bridge?: ReturnType<typeof componentBridge>;
   finish: (binary: Uint8Array) => Promise<Pick<CompileResult, "component" | "wit">>;
 }
 
@@ -30,6 +33,7 @@ export function planComponent(
   )
     throw new Error("requires one self-initializing module without separate imports");
   if (isWasiCommand(options)) {
+    if (typeof options.component === "object") throw new Error("WASI commands define their own imports");
     if (!options.component) throw new Error("use --component --wit to describe a WASI Preview 2 command");
     if (typeof options.wit === "object") throw new Error("the WASI command defines its own WIT package and world");
     return { finish: (binary) => wrapComponent(binary, "wasi") };
@@ -39,22 +43,26 @@ export function planComponent(
   const world = componentWorld(ast, targets, lost, options.wit);
   // A narrower inferred result can use a numeric core export (e.g. number or
   // undefined). Ask for the existing handle entry as well when WIT needs it.
-  const handles = new Set(world.functions.filter((fn) => !fn.direct).map((fn) => fn.coreName));
-  if (handles.size && options.hostBridge === "off")
+  const bridge = componentBridge(world);
+  if (bridge.handles.size && options.hostBridge === "off")
     throw new Error("this component requires the value bridge, remove --host-bridge off");
   return {
-    handles: options.component ? handles : undefined,
+    bridge: options.component || world.imports.length ? bridge : undefined,
     finish: async (binary) => {
-      checkImports(binary, false);
-      return options.component ? wrapComponent(binary, world) : { wit: world.wit };
+      checkImports(binary, false, world.imports.length > 0 || world.resources.some((r) => typeof r !== "string"));
+      return options.component
+        ? wrapComponent(binary, world, typeof options.component === "object" ? options.component.link : undefined)
+        : { wit: world.wit };
     },
   };
 }
 
-function checkImports(binary: Uint8Array, command: boolean) {
+function checkImports(binary: Uint8Array, command: boolean, linked = false) {
   const core = new WebAssembly.Module(binary as BufferSource);
-  const unsupported = WebAssembly.Module.imports(core).filter(
-    ({ module }) => !command || module !== "wasi_snapshot_preview1",
+  const unsupported = WebAssembly.Module.imports(core).filter(({ module, name }) =>
+    command
+      ? module !== "wasi_snapshot_preview1"
+      : !(linked && module === COMPONENT_ADAPTER.module && name === COMPONENT_ADAPTER.name),
   );
   if (unsupported.length)
     throw new Error(
@@ -65,6 +73,7 @@ function checkImports(binary: Uint8Array, command: boolean) {
 async function wrapComponent(
   binary: Uint8Array,
   world: ComponentWorld | "wasi",
+  links?: Readonly<Record<string, Uint8Array>>,
 ): Promise<{ component: Uint8Array; wit: string }> {
   // Like Binaryen, jco is an optional tool. Keep its Wasm files out of the compiler bundles.
   const specifier = "@bytecodealliance/jco";
@@ -86,5 +95,6 @@ async function wrapComponent(
     stringEncoding: "utf16",
   });
   const component = await jco.componentNew(memory ? withBoundaryMemory(binary) : binary, [["bindings", adapter]]);
+  if (links) return compose(jco, world, component, links);
   return { component, wit: world.wit };
 }

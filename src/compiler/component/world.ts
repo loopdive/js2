@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** One checked boundary for the WIT text and the core adapter, before TypeScript erasure. */
+import { type Channel, type Convert, type Field, type Value, boundaryTypes, namespace, spelling } from "./types.js";
 import { programTypeChecker } from "../../checker/program-type-checker.js";
 import type { MultiTypedAST } from "../../checker/index.js";
 import type { CompileOptions } from "../../index.js";
@@ -10,31 +11,14 @@ import {
   preparedWitIdentifier,
   preparedWitName,
   preparedWitPackage,
+  qualifiedWitInterface,
   renderWitWorld,
 } from "../../wit-generator.js";
 
-interface Field {
-  key: string;
-  name: string;
-  type: Value;
-}
-
-interface Case {
-  tag: string;
-  name: string;
-  payload?: Value;
-}
-
-export type Value =
-  | { kind: "number" }
-  | { kind: "boolean" }
-  | { kind: "string" }
-  | { kind: "list"; element: Value }
-  | { kind: "option"; some: Value; none: "null" | "undefined" }
-  | { kind: "variant"; name: string; cases: Case[]; result: boolean }
-  | { kind: "record"; name: string; fields: Field[] };
-
-interface BoundaryFunction {
+export interface BoundaryFunction {
+  types: ReadonlySet<string>;
+  async: boolean;
+  group?: string;
   name: string;
   coreName: string;
   direct: boolean;
@@ -44,42 +28,41 @@ interface BoundaryFunction {
 
 export interface ComponentWorld {
   wit: string;
+  named: Value[];
+  guest: Set<string>;
+  owners: Map<string, string>;
+  imports: BoundaryFunction[];
+  wide: boolean;
+  character: boolean;
+  resources: (string | Channel)[];
+
   functions: BoundaryFunction[];
 }
 
-function spelling(type: Value): string {
+// A resource belongs to exactly one interface. WIT also forbids returning
+// borrows hidden inside options, tuples, records or variant payloads.
+function walk(type: Value, visit: (item: Value) => void, seen = new Set<Value>()) {
+  if (seen.has(type)) return;
+  seen.add(type);
+  visit(type);
+  const next = (item: Value) => walk(item, visit, seen);
   switch (type.kind) {
-    case "number":
-      return "f64";
-    case "boolean":
-      return "bool";
-    case "string":
-      return "string";
-    case "variant": {
-      if (!type.result) return type.name;
-      const ok = type.cases[0]!.payload;
-      const err = type.cases[1]!.payload;
-      if (err) return `result<${ok ? spelling(ok) : "_"}, ${spelling(err)}>`;
-      return ok ? `result<${spelling(ok)}>` : "result";
-    }
     case "record":
-      return type.name;
+      for (const field of type.fields) next(field.type);
+      break;
+    case "tuple":
+      type.items.forEach(next);
+      break;
     case "list":
-      return `list<${spelling(type.element)}>`;
+      next(type.element);
+      break;
     case "option":
-      return `option<${spelling(type.some)}>`;
+      next(type.some);
+      break;
+    case "variant":
+      for (const arm of type.cases) if (arm.payload) next(arm.payload);
+      break;
   }
-}
-
-function namespace() {
-  const used = new Set<string>();
-  return (key: string) => {
-    const name = preparedWitName(key);
-    if (!/[a-zA-Z0-9]/.test(key) || !preparedWitIdentifier(name)) throw new Error(`Invalid WIT name '${key}'`);
-    if (used.has(name)) throw new Error(`Duplicate WIT name '${name}' after normalizing '${key}'`);
-    used.add(name);
-    return name;
-  };
 }
 
 export function componentWorld(
@@ -97,150 +80,167 @@ export function componentWorld(
   if (lost.length) throw new Error(`Cannot expose '${lost[0]!.name}' as a component function`);
   if (!targets.length) throw new Error("A standalone component requires an exported function");
   const nameOf = namespace();
-  const named: Extract<Value, { kind: "record" | "variant" }>[] = [];
-  const resolved = new Map<ts.Type, Value>();
-  const active = new Set<ts.Type>();
-  const typeOf = (symbol: ts.Symbol) => checker.getTypeOfSymbolAtLocation(symbol, entryFile);
-  function fields(symbols: readonly ts.Symbol[], path: string): Field[] {
-    const unique = namespace();
-    return symbols.map((symbol) => {
-      const key = symbol.name;
-      if (key === "__proto__" || symbol.flags & ts.SymbolFlags.Optional || key.startsWith("__@"))
-        throw new Error(`Unsupported field or parameter '${path}.${key}'`);
-      return { key, name: unique(key), type: value(typeOf(symbol), `${path}.${key}`) };
-    });
-  }
-  function value(type: ts.Type, path: string): Value {
-    const known = resolved.get(type);
-    if (known) return known;
-    if (active.has(type)) throw new Error(`Recursive WIT type at '${path}'`);
-    active.add(type);
-    const result = describe(type, path);
-    active.delete(type);
-    resolved.set(type, result);
-    return result;
-  }
-  // jco represents variants as { tag } or { tag, val }. Never guess a tag for a bare union.
-  function variant(type: ts.UnionType, path: string): Value {
-    const unique = namespace();
-    const cases = type.types.map((member): Case => {
-      const tag = member.getProperty("tag");
-      const val = member.getProperty("val");
-      const literal = tag && typeOf(tag);
-      if (
-        !literal?.isStringLiteral() ||
-        member.getProperties().length !== (val ? 2 : 1) ||
-        member.getProperties().some((field) => field.flags & ts.SymbolFlags.Optional) ||
-        checker.getIndexInfosOfType(member).length ||
-        member.getCallSignatures().length
-      )
-        throw new Error(`Unsupported component union '${checker.typeToString(type)}' at '${path}'`);
-      return {
-        tag: literal.value,
-        name: unique(literal.value),
-        payload: val ? value(typeOf(val), path + "." + literal.value) : undefined,
-      };
-    });
-    if (cases.length > 256) throw new Error(`More than 256 cases at '${path}'`);
-    const result = cases.length === 2 && cases.some((c) => c.tag === "ok") && cases.some((c) => c.tag === "err");
-    if (result && cases[0]!.tag === "err") cases.reverse();
-    const entry = {
-      kind: "variant" as const,
-      name: result ? "" : nameOf(type.aliasSymbol?.name ?? path),
-      cases,
-      result,
-    };
-    if (!result) named.push(entry);
-    return entry;
-  }
-  function describe(type: ts.Type, path: string): Value {
-    const flags = ts.TypeFlags;
-    if (type.flags & flags.NumberLike) return { kind: "number" };
-    if (type.flags & flags.BooleanLike) return { kind: "boolean" };
-    if (type.flags & flags.StringLike) return { kind: "string" };
-    if (type.isUnion()) {
-      const nullable = type.types.filter((part) => part.flags & (flags.Null | flags.Undefined));
-      if (nullable.length === 1)
-        return {
-          kind: "option",
-          none: nullable[0]!.flags & flags.Null ? "null" : "undefined",
-          some: value(checker.getNonNullableType(type), path),
-        };
-      return variant(type, path);
-    }
-    if (checker.isArrayType(type) && !checker.isTupleType(type)) {
-      const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
-      if (element) return { kind: "list", element: value(element, path + "[]") };
-    }
-    const declaration = (type.aliasSymbol ?? type.getSymbol())?.declarations?.[0];
-    if (
-      declaration &&
-      (ts.isInterfaceDeclaration(declaration) ||
-        ts.isTypeAliasDeclaration(declaration) ||
-        ts.isTypeLiteralNode(declaration)) &&
-      !type.getCallSignatures().length &&
-      !type.getConstructSignatures().length &&
-      !checker.getIndexInfosOfType(type).length &&
-      type.getProperties().length
-    ) {
-      const key = ts.isTypeLiteralNode(declaration) ? path : declaration.name.text;
-      const record = { kind: "record" as const, name: nameOf(key), fields: fields(type.getProperties(), path) };
-      named.push(record);
-      return record;
-    }
-    throw new Error(`Unsupported component type '${checker.typeToString(type)}' at '${path}'`);
-  }
-
+  const types = boundaryTypes(checker, entryFile, nameOf);
+  const { resources, resourceNames, handle, fields, value, typeOf, named } = types;
   const module = checker.getSymbolAtLocation(entryFile)!;
   const symbols = new Map(checker.getExportsOfModule(module).map((symbol) => [symbol.name, symbol]));
-  const functions = targets.map((target): BoundaryFunction => {
-    const coreName = target.exportName;
-    const [call, overload] = typeOf(symbols.get(coreName)!).getCallSignatures();
+  const owners = new Map<string, string>();
+
+  function signature(coreName: string, symbol: ts.Symbol, target?: BridgedExport, group?: string): BoundaryFunction {
+    const [call, overload] = typeOf(symbol).getCallSignatures();
     if (
       !call ||
       overload ||
       call.thisParameter ||
       call.typeParameters?.length ||
-      target.hasRest ||
-      call.parameters.length !== target.required
+      (target && (target.hasRest || call.parameters.length !== target.required)) ||
+      call.parameters.some(
+        (p) =>
+          p.valueDeclaration &&
+          ts.isParameter(p.valueDeclaration) &&
+          (p.valueDeclaration.initializer || p.valueDeclaration.dotDotDotToken),
+      )
     )
       throw new Error(`Expected one fixed, non-generic signature for '${coreName}'`);
-    const returned = call.getReturnType();
-    const result = returned.flags & ts.TypeFlags.Void ? undefined : value(returned, coreName + ".result");
-    const params = fields(call.parameters, coreName);
+    const name = group ? namespace()(coreName) : nameOf(coreName);
+    let channelIndex = 0;
+    const boundary: Convert = (type, path, annotation) => {
+      const marker = type.getSymbol()?.name;
+      if (marker !== "WitStream" && marker !== "WitFuture") return value(type, path, annotation);
+      const kind = marker === "WitStream" ? "stream" : "future";
+      const [item] = checker.getTypeArguments(type as ts.TypeReference);
+      if (!item) throw new Error("Missing " + kind + " element at " + path);
+      const element = value(
+        item,
+        path + "-item",
+        annotation && ts.isTypeReferenceNode(annotation) ? annotation.typeArguments?.[0] : undefined,
+      );
+      const module = target ? "[export]$root" : (group?.replace(/^%/, "") ?? "$root");
+      const suffix = `${channelIndex++}]${name.replace(/^%/, "")}`;
+      return handle(kind + "<" + spelling(element) + ">", { kind, element, module, suffix });
+    };
+    const params = fields(call.parameters, coreName, boundary);
+    const signatureResult = call.getReturnType();
+    const async = signatureResult.getSymbol()?.name === "Promise";
+    const node = call.getDeclaration()?.type;
+    const annotation = node && ts.isTypeNode(node) ? node : undefined;
+    const returned = async ? checker.getAwaitedType(signatureResult)! : signatureResult;
+
+    const result =
+      returned.flags & ts.TypeFlags.Void
+        ? undefined
+        : boundary(
+            returned,
+            coreName + ".result",
+            annotation && async && ts.isTypeReferenceNode(annotation) ? annotation.typeArguments?.[0] : annotation,
+          );
+    const references = new Set<string>();
+    function check(item: Value, output: boolean) {
+      if ("name" in item && item.kind !== "handle" && item.kind !== "numeric" && item.name) references.add(item.name);
+      if (item.kind !== "handle") return;
+      if (output && item.borrow) throw new Error("Cannot return a borrowed resource");
+      const resource = resources[item.id]!;
+      if (typeof resource !== "string") {
+        walk(resource.element, (element) => check(element, true));
+        return;
+      }
+      if (types.guest.has(item.name)) return;
+      const owner = group ?? "$root";
+      if (owners.has(item.name) && owners.get(item.name) !== owner)
+        throw new Error("Resource crosses WIT interfaces: " + item.name);
+      owners.set(item.name, owner);
+    }
+    for (const param of params) walk(param.type, (v) => check(v, false));
+    if (result) walk(result, (v) => check(v, true));
+
     const direct =
+      !!target &&
+      imports.length === 0 &&
+      !async &&
       takesOnlyNumbers(target) &&
       !target.mayBeAbsent &&
       !target.mayAnswerOther &&
       target.scalars?.result === (result?.kind ?? "void") &&
       params.every(({ type }, index) => type.kind === target.scalars?.params[index]);
     return {
-      name: nameOf(coreName),
+      name,
+      types: references,
+      async,
+      group,
       coreName,
       direct,
       params,
       result,
     };
-  });
+  }
+  const imports: BoundaryFunction[] = [];
+  const groups = new Map<string, Set<string>>();
+  for (const statement of entryFile.statements) {
+    if (!ts.isFunctionDeclaration(statement)) continue;
+    const tag = ts.getJSDocTags(statement).find((tag) => tag.tagName.text === "witImport");
+    if (!tag) continue;
+    if (statement.body || !statement.name || !(ts.getCombinedModifierFlags(statement) & ts.ModifierFlags.Ambient))
+      throw new Error("@witImport requires declare function");
+    const group = typeof tag.comment === "string" ? tag.comment.trim() : undefined;
+    const fn = signature(statement.name.text, checker.getSymbolAtLocation(statement.name)!, undefined, group);
+    if (group) {
+      if (!preparedWitIdentifier(group) && !qualifiedWitInterface(group))
+        throw new Error("Invalid WIT interface name " + group);
+      if (!groups.has(group)) {
+        if (!group.includes("/")) nameOf(group);
+        groups.set(group, new Set());
+      }
+      const names = groups.get(group)!;
+      if (names.has(fn.name)) throw new Error("Duplicate WIT import " + fn.name);
+      names.add(fn.name);
+    }
+    imports.push(fn);
+  }
+  if (types.guest.size) throw new Error("@witResource belongs to the exported interface");
+  const functions = targets.map((target) => signature(target.exportName, symbols.get(target.exportName)!, target));
+  if (types.guest.size) {
+    for (const entry of resources)
+      if (typeof entry !== "string" && entry.module === "[export]$root") entry.module = "[export]objects";
+  }
   const render = ({ name, type }: Field) => ({ name, type: spelling(type) });
+  const renderFunction = ({ name, params, result, async, group, types }: BoundaryFunction) => ({
+    name,
+    types,
+    params: params.map(render),
+    result: result ? spelling(result) : null,
+    async,
+    group,
+  });
   return {
     functions,
+    imports,
+    wide: types.wide,
+    named: named.filter(
+      (t) =>
+        imports.some((fn) => fn.types.has(t.name)) ||
+        (!types.guest.size && functions.some((fn) => fn.types.has(t.name))),
+    ),
+    owners,
+    guest: types.guest,
+    resources,
+    character: types.character,
     wit: renderWitWorld(
       pkg,
       world,
       named.map((item) =>
-        item.kind === "record"
-          ? { name: item.name, fields: item.fields.map(render) }
+        item.kind === "record" || item.kind === "flags"
+          ? { name: item.name, fields: item.fields.map(render), flags: item.kind === "flags" }
           : {
               name: item.name,
+              enumeration: item.kind === "enum",
               cases: item.cases.map(({ name, payload }) => ({ name, type: payload && spelling(payload) })),
             },
       ),
-      functions.map(({ name, params, result }) => ({
-        name,
-        params: params.map(render),
-        result: result ? spelling(result) : null,
-      })),
+      functions.map(renderFunction),
+      new Set([...resourceNames.values()].filter((n) => !types.guest.has(n))),
+      imports.map(renderFunction),
+      types.guest,
+      owners,
     ),
   };
 }
