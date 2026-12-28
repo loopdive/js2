@@ -33,6 +33,7 @@ beforeAll(async () => {
 }, 400_000);
 beforeEach(() => {
   made = 0;
+  parts.clear();
 });
 afterAll(() => {
   usePartThreads(undefined);
@@ -120,7 +121,6 @@ job of shapes true
 describe.each(["standalone", "linear"] as const)("packageLink for %s", { timeout: 240_000 }, (name) => {
   beforeAll(() => {
     target = name;
-    parts.clear();
   });
 
   it("gives the same program, and compiles only the part that changed", async () => {
@@ -193,7 +193,6 @@ console.log([n, k, new Map().is, isNaN(1), parseInt("1"), typeof WeakRef, typeof
   });
 
   it("#10212 gives the same bytes and warnings when threads compile the parts, also when one fails", async () => {
-    parts.clear();
     write({
       "node_modules/words/index.js": `${LARGE}export const at = [PLACE, () => /a{10001}/];\n`,
       "node_modules/shapes/index.js": `${LARGE}export function area({ width, height }) { return width * height; }\n`,
