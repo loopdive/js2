@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
+import { consoleLibrary } from "../src/compiler/console-library.js";
 import { GLOBAL_LIBRARIES } from "../src/compiler/global-libraries.js";
 import { demandedLibraries } from "../src/compiler/realm-library-supply.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
@@ -117,14 +118,82 @@ console.log("50% done", 1); console.debug("%x", 2); console.log("a", "b%s");`);
   }, 120_000);
 });
 
+function linksLibrary(name: string, source: string): boolean {
+  const ast = analyzeMultiSource({ "main.mjs": source }, "main.mjs", undefined, { allowJs: true });
+  return demandedLibraries(GLOBAL_LIBRARIES, ast, false, []).sources.some(({ library }) => library.name === name);
+}
+
+describe("#10271 standalone console assertions", () => {
+  it("only links assertions for a program that names the method and the realm console", () => {
+    const linked = (source: string) => linksLibrary("console-assert", source);
+    expect(linked("console.log(1); console.createTask('task');")).toBe(false);
+    expect(linked("const console = { assert() {} }; console.assert(false)")).toBe(false);
+    expect(linked("const { assert } = console; assert(true)")).toBe(true);
+    expect(linked("globalThis.console['assert'](false)")).toBe(true);
+  });
+
+  it("types hostless calls and selects formatting from the message arguments", () => {
+    const inspect = (source: string) => {
+      const ast = analyzeMultiSource({ "main.ts": source }, "main.ts", undefined, { platform: "none" });
+      expect(ast.diagnostics.map(({ messageText }) => messageText)).toEqual([]);
+      return consoleLibrary(ast);
+    };
+    expect(inspect("console.assert(); console.assert({}, 'plain');")).toBeUndefined();
+    expect(inspect("console.assert(0, '%s', 42);")).toBeDefined();
+    expect(inspect("console.assert(...[false, { x: 1 }]);")).toBeDefined();
+  });
+
+  it("prints failed assertions only, keeping missing and non-string messages distinct", async () => {
+    await printsAsNode(`console.assert(true, "hidden"); console.assert("yes"); console.assert({});
+console.assert(); console.assert(false); console.assert(null, ""); console.assert(false, undefined, "extra");
+console.assert(0, 3, "more"); console.assert(NaN, "bad", 1);`);
+  }, 120_000);
+
+  it("passes the prefixed format string and remaining arguments through warn", async () => {
+    await printsAsNode(`console.assert(false, "%s = %d", "n", 42);
+console.assert(false, { value: 7 }, "extra");`);
+  }, 120_000);
+
+  for (const target of ["standalone", "linear"] as const) {
+    it(
+      target + " detached assert observes the current warn, including replacements and exceptions",
+      async () => {
+        const source = `var d = Object.getOwnPropertyDescriptor(console, "assert"), check = d.value;
+if (!d.enumerable || !d.configurable || !d.writable || check.length !== 0 || check.name !== "assert") throw 1;
+var calls = 0, token = {};
+Reflect.apply = Array.prototype.unshift = function () { throw 7; };
+console.warn = function (message, value) {
+  if (this !== console || message !== "Assertion failed" || value !== token || arguments.length !== 2) throw 2;
+  calls++;
+  return 7;
+};
+if (check.call({}, false, token) !== undefined || calls !== 1) throw 3;
+console.warn = function (message, value) {
+  if (this !== console || message !== "Assertion failed: %s" || value !== token || arguments.length !== 2) throw 4;
+  throw token;
+};
+check(true, "hidden");
+var caught;
+try { check(0, "%s", token); } catch (e) { caught = e; }
+if (caught !== token) throw 5;
+console.assert = function () { return 42; };
+if (console.assert(true) !== 42) throw 6;`;
+        expect(
+          await runPrepared(source, {
+            ...preparedOptions(),
+            target,
+            backend: target === "linear" ? "linear" : "wasmgc",
+          }),
+        ).toBe("returned");
+      },
+      120_000,
+    );
+  }
+});
+
 describe("#9761 standalone console tasks", () => {
   it("only links tasks when both the realm console and its task method are used", () => {
-    const linked = (source: string) => {
-      const ast = analyzeMultiSource({ "main.mjs": source }, "main.mjs", undefined, { allowJs: true });
-      return demandedLibraries(GLOBAL_LIBRARIES, ast, false, []).sources.some(
-        ({ library }) => library.name === "console-tasks",
-      );
-    };
+    const linked = (source: string) => linksLibrary("console-tasks", source);
     expect(linked("console.log(1)")).toBe(false);
     expect(linked("const console = { createTask() {} }; console.createTask()")).toBe(false);
     expect(linked("const { createTask } = console; createTask('a')")).toBe(true);

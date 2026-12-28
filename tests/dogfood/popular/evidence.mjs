@@ -1,6 +1,64 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { abortSiteOf, renderHarnessThrownText, safeStringifyThrown } from "../../../scripts/lib/wasm-exn-render.mjs";
+import { NPM_COMPAT_PERF_BENCHMARK_EXPORT } from "../npm-compat-perf-specs.mjs";
+
+const UNREADABLE_GUEST_ERROR = "WebAssembly.Exception (guest payload unavailable)";
+
+// A trap can name the dynamic operation the Prepared path could not perform (#7486).
+export function laneRuntimeError(error, instance, abortSites) {
+  const site = abortSiteOf(instance, abortSites);
+  const text = renderHarnessThrownText(error, instance);
+  const reason = text === "[object WebAssembly.Exception]" ? UNREADABLE_GUEST_ERROR : text;
+  return reason + (site ? ` (abort site in ${site.name}: ${site.detail})` : "");
+}
+
+// A trap can leave globals or memory partially updated. Keep the usual instance
+// until a trap, then isolate each remaining input using the same compiled module.
+export function compareModuleSamples(lane, module, instance, abortSites) {
+  const restart = () => {
+    instance = new WebAssembly.Instance(module, {});
+    const { exports } = instance;
+    if (typeof exports.__module_init === "function") exports.__module_init();
+    lane.prepareRuntimeInput?.(exports);
+    const batch = exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT];
+    if (typeof batch !== "function") throw new Error("missing " + NPM_COMPAT_PERF_BENCHMARK_EXPORT + " export");
+    return batch;
+  };
+  // Each instance has its own exception tag. Read the payload before discarding it.
+  const describe = (error) => {
+    const reason = laneRuntimeError(error, instance, abortSites);
+    instance = undefined;
+    return reason;
+  };
+  return compareSamples(
+    lane.sampleCount,
+    lane.nodeOperation,
+    instance?.exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT],
+    restart,
+    describe,
+  );
+}
+
+// A measured binary need not export its exception tag. A separate diagnostic
+// build may explain an opaque failure. Its score, bytes and timings are never published.
+export async function replaySampleErrors(lane, tests, compile) {
+  const opaque = tests?.cases.filter((input) => input.error === UNREADABLE_GUEST_ERROR);
+  if (!opaque?.length) return [];
+  const build = await compile(lane.program, {
+    target: "standalone",
+    unsupportedCode: "throw",
+    exceptionKindExport: true,
+  });
+  if (!build.ok) throw new Error(build.error);
+  const replay = compareModuleSamples(lane, new WebAssembly.Module(build.binary), undefined, build.abortSites);
+  return opaque.map(({ seed }) => {
+    const input = replay.cases.find((entry) => entry.seed === seed);
+    return { seed, reason: input?.error ?? replay.reason ?? "the throw did not recur" };
+  });
+}
+
 // (#10244) Compare one call per input, never a sum that could hide a pair of errors.
-export function compareSamples(count, node, wasm) {
+export function compareSamples(count, node, wasm, restart, describe = safeStringifyThrown) {
   const cases = [];
   for (let seed = 0; seed < count; seed++) {
     let expected;
@@ -8,13 +66,33 @@ export function compareSamples(count, node, wasm) {
       expected = node(seed, 0);
       if (!Number.isFinite(expected)) throw new Error("non-finite result");
     } catch (error) {
-      return { kind: "api-workload", status: "blocked", reason: "Node reference failed: " + String(error), cases };
+      return {
+        kind: "api-workload",
+        status: "blocked",
+        reason: "Node reference failed: " + safeStringifyThrown(error),
+        cases,
+      };
+    }
+    let batch = wasm;
+    if (!batch && restart) {
+      try {
+        batch = restart();
+      } catch (error) {
+        return {
+          kind: "api-workload",
+          status: "blocked",
+          phase: "setup",
+          reason: "Wasm setup failed: " + describe(error),
+          cases,
+        };
+      }
     }
     try {
-      const actual = wasm(1, seed);
+      const actual = batch(1, seed);
       cases.push({ seed, expected, actual, match: actual === expected });
     } catch (error) {
-      cases.push({ seed, expected, match: false, error: String(error) });
+      cases.push({ seed, expected, match: false, error: describe(error) });
+      if (restart) wasm = undefined;
     }
   }
   return {

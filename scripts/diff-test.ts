@@ -20,15 +20,14 @@
 // CI gate: `.github/workflows/diff-test.yml` — delta gate (no new mismatches).
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import { compile } from "../src/index.ts";
 import { printedText } from "../src/shared/contracts/native-output.ts";
 
-const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
-const CORPUS_DIR = resolve(ROOT, "tests/differential/corpus");
+import { CORPUS_DIR, ROOT, corpusFiles, type Outcome } from "./diff-test-report.ts";
 
 // #1941 — optimize lane. When DIFF_TEST_OPTIMIZE=1, every corpus program is
 // compiled with `{ optimize: true }` (Binaryen wasm-opt post-pass) and its
@@ -55,7 +54,7 @@ interface FileResult {
   /** Compile-error or runtime-error message (only set on `error` outcome) */
   error?: string;
   /** Outcome bucket */
-  outcome: "match" | "mismatch" | "compile_error" | "runtime_error" | "v8_error" | "malformed_wasm";
+  outcome: Outcome;
   /** Wall-clock millis spent on each lane (for triage) */
   ms_v8: number;
   ms_js2wasm: number;
@@ -112,22 +111,6 @@ function normalize(s: string): string {
 /** Compare two normalized outputs. Currently exact match; future: float tolerance. */
 function outputsMatch(a: string, b: string): boolean {
   return normalize(a) === normalize(b);
-}
-
-/** Recursively collect `.js` files under `dir`, sorted by relative path. */
-function collectCorpusFiles(dir: string): string[] {
-  if (!existsSync(dir)) return [];
-  const out: string[] = [];
-  function walk(d: string): void {
-    for (const entry of readdirSync(d)) {
-      const full = resolve(d, entry);
-      const st = statSync(full);
-      if (st.isDirectory()) walk(full);
-      else if (entry.endsWith(".js")) out.push(full);
-    }
-  }
-  walk(dir);
-  return out.sort();
 }
 
 /** Run a JS file under Node and return its stdout (lane A — V8 reference). */
@@ -215,8 +198,8 @@ export async function runJs2wasm(file: string): Promise<{
 }
 
 /** Run one file end-to-end and produce a result. */
-async function runOne(corpusFile: string): Promise<FileResult> {
-  const rel = relative(CORPUS_DIR, corpusFile).replaceAll("\\", "/");
+async function runOne(rel: string): Promise<FileResult> {
+  const corpusFile = resolve(CORPUS_DIR, rel);
   const category = rel.split("/")[0] ?? "uncategorized";
 
   const v8 = runV8(corpusFile);
@@ -263,7 +246,7 @@ async function runOne(corpusFile: string): Promise<FileResult> {
 
 async function main(): Promise<void> {
   const startMs = Date.now();
-  const files = collectCorpusFiles(CORPUS_DIR);
+  const files = corpusFiles();
   if (files.length === 0) {
     console.error(`No corpus files found in ${CORPUS_DIR}. Aborting.`);
     process.exit(2);

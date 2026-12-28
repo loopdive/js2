@@ -1,8 +1,8 @@
 name: Test262 protected tests
 
 # #8864 (project-lead decision 2026-12-23): a test262 test that was ever green
-# on the standalone IR path stays green. The merge queue gates every edition up
-# to ES2015 (`gatedThrough` in scripts/test262-current-edition.json); this lane
+# on the standalone IR path stays green. The merge queue gates every numbered
+# edition, including the draft (#10335). This lane
 # measures the ever-green tests of everything else on main after the merge.
 #
 # One run at a time, the newest merge next: a waiting run that a newer merge

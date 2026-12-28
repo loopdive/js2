@@ -237,7 +237,7 @@ printf '\x0d\x00\x00\x00{"ping":true}' |
 
 The component asks its host for `wasi:cli` 0.3.0 only: no WASI 0.1, no JavaScript engine
 inside. Any host with a 0.3.x release takes it; Wasmtime has had one since version 46. The
-layer between, [`calls.wat`](../../scripts/wasi-p3/calls.wat), adds 11 KB and turns each
+layer between, [`calls.ts`](../../src/compiler/component/preview3/calls.ts), adds 11 KB and turns each
 read and write into one on a stream of the host.
 
 Measured on 2026-12-25 with [`bench-wasi.mjs`](./bench-wasi.mjs) (main at `756cc85d98`,

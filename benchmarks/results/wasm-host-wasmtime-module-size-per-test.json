@@ -9,7 +9,7 @@
   {
     "name": "Linear memory",
     "path": "fib",
-    "value": 91,
+    "value": 110,
     "label": "0.1 kB",
     "jsUs": 98
   },
@@ -23,7 +23,7 @@
   {
     "name": "Engine",
     "path": "fib",
-    "value": 14792100,
+    "value": 14792157,
     "label": "14.8 MB",
     "jsUs": 98
   },
@@ -51,7 +51,7 @@
   {
     "name": "Engine",
     "path": "fib-recursive",
-    "value": 14794831,
+    "value": 14794840,
     "label": "14.8 MB",
     "jsUs": 86
   },
@@ -65,7 +65,7 @@
   {
     "name": "Linear memory",
     "path": "array-sum",
-    "value": 459,
+    "value": 469,
     "label": "0.5 kB",
     "jsUs": 143
   },
@@ -79,7 +79,7 @@
   {
     "name": "Engine",
     "path": "array-sum",
-    "value": 14793946,
+    "value": 14793955,
     "label": "14.8 MB",
     "jsUs": 143
   },
@@ -93,8 +93,8 @@
   {
     "name": "Linear memory",
     "path": "string-hash",
-    "value": 15227,
-    "label": "15.2 kB",
+    "value": 10118,
+    "label": "10.1 kB",
     "jsUs": 238
   },
   {
@@ -107,7 +107,7 @@
   {
     "name": "Engine",
     "path": "string-hash",
-    "value": 14797568,
+    "value": 14797543,
     "label": "14.8 MB",
     "jsUs": 238
   }

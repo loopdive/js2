@@ -24,14 +24,8 @@ import {
 } from "./shared/contracts/value-bridge-abi.js";
 import { ADDRESS_CALL, MAILBOX_CALLS } from "./shared/contracts/text-copy-abi.js";
 import { RUNS_LATER } from "./compiler/global-libraries.js";
-import type { BridgedExport } from "./value-bridge-exports.js";
-import {
-  type HelperWriter,
-  type ParamType,
-  preludeTarget,
-  type PreludeTarget,
-  usedTypedArrays,
-} from "./value-bridge-helpers.js";
+import { type BridgedExport, takesOnlyNumbers } from "./value-bridge-exports.js";
+import { type HelperWriter, type ParamType, preludeTarget, type PreludeTarget } from "./value-bridge-helpers.js";
 import { valuePrelude } from "./value-bridge-prelude.js";
 
 export interface HandleBridge {
@@ -208,6 +202,7 @@ export function handleBridge(
   names: PreludeTarget["names"],
   texts: TextWay = "packs",
   callsMain = false,
+  requiredHandles?: ReadonlySet<string>,
 ): HandleBridge {
   const sources = new BridgeSources();
   const program = JSON.stringify(specifiers.program);
@@ -224,7 +219,9 @@ export function handleBridge(
     names(QUEUES_JOBS) || names(RUNS_LATER) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
-  const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
+  const bridged = targets.filter(
+    (target) => target.mayAnswerOther || !takesOnlyNumbers(target) || requiredHandles?.has(target.exportName),
+  );
   if (bridged.length > 0) addValueFunctions(sources, bridged, names, texts);
   return sources.finish(specifiers.bridge);
 }
@@ -241,9 +238,6 @@ function addValueFunctions(
   // Untyped code takes any value as it is. What `valuePrelude` returns are the lines between the helpers.
   const untyped = targets.map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
   sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper, text }));
-  // The IR path tells typed arrays apart, so the caller need not know the declared type.
-  const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
-  if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
   // Every handle (even for undefined) is nonnegative. Report a hole with -1 in the same call as a read.
   sources.number(
     `${B}array_at`,
@@ -284,14 +278,4 @@ function addNumberFunction(
     sources.number(absent, [], "number", `return ${absent};`);
   } else if (result === "void") sources.number(exportName, names, "void", asTask(call));
   else sources.number(exportName, names, "number", asTask(`return ${call}`));
-}
-
-/** Only numbers and booleans cross, and none is optional: JavaScript can call the export without the bridge. */
-export function takesOnlyNumbers({ scalars, slots, required }: BridgedExport): boolean {
-  return (
-    scalars !== undefined &&
-    required === slots.length &&
-    scalars.result !== "string" &&
-    !scalars.params.includes("string")
-  );
 }

@@ -32,6 +32,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "readline",
   "readline/promises",
   "stream",
+  "stream/consumers",
   "stream/promises",
   "stream/web",
   "string_decoder",

@@ -37,6 +37,7 @@ import { sloppyScriptOrError } from "../frontend/eval/script.js";
 import { realmCodeHolder, withRealmTexts } from "./realm-texts-in-files.js";
 import { REALM_CODE_FILE } from "../shared/contracts/realm-code-file.js";
 import { elideDeadCode } from "./prepared-dead-bindings.js";
+import { withRuntimeEval } from "./runtime-eval.js";
 import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inlined-evals.js";
@@ -675,6 +676,7 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
+        entryIsScript: scriptGoal,
         ...ofTarget,
         prepareSource: (source, isEntry) => {
           markSuppliedSource(source, analysis.libraries);
@@ -742,7 +744,7 @@ function present(
     const ast = checked ?? analyze(files);
     if (!standalone || options.allowJs !== true) return plan({ files, ast, writtenOver: new Map() });
     // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
-    const inlined = withWrittenForms(files, ast, (graph) => analyze(graph, true), options);
+    const inlined = withWrittenForms(files, ast, (graph) => analyze(graph, true), options, importable);
     if (inlined.writtenOver.size) fallback = { files, ast, writtenOver: new Map() };
     return plan(inlined);
   };
@@ -1195,7 +1197,9 @@ export async function compile(
   if (captured.fileName !== undefined && typeof captured.fileName !== "string")
     invalidRequest("fileName must be a string");
   const file = captured.fileName ?? "input.ts";
-  return present({ [file]: source }, file, captured, true, elide, unlowerableBodies, pipeline);
+  if (typeof source !== "string") invalidRequest(`source must be a string: ${file}`);
+  const prepared = await withRuntimeEval(source, file, captured);
+  return present({ [file]: source }, file, prepared, true, elide, unlowerableBodies, pipeline);
 }
 /** `located`: the user's places in what `unsupportedCode` throws and lists. No option, because options are data only. */
 export async function compileMulti(

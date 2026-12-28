@@ -149,7 +149,8 @@ export interface SealedFacts extends SealedView {
    * (#9445) Whether there are structs and they are worth it: general objects with known fields have at most
    * `MOST_GENERAL` times as many accesses. The backends remember where the methods of a general object find its fields,
    * but not in the bodies for direct calls: a few structs beside a large general class, as in Acorn's parser (one in
-   * four), cost more than they gain. (#10098) In a program without structs the accesses of its arrays count instead.
+   * four), cost more than they gain. (#10098) In a program without structs the accesses of its arrays count instead,
+   * and (#10261) such programs still gain beside three times as many general ones.
    */
   readonly areWorthStructs: boolean;
   /** (#10199) Whether an operator, a key or a template can convert one of the instances. */
@@ -161,7 +162,7 @@ export interface SealedFacts extends SealedView {
   readonly temporaryConstructions: ReadonlySet<ts.Node>;
 }
 
-const MOST_GENERAL = 2;
+const MOST_GENERAL = { besideStructs: 2, besideArrays: 4 } as const;
 
 const NONE_RUNS: Running = new Map();
 
@@ -446,7 +447,9 @@ function factsWith(
   const general = [...places.accesses, ...places.parts].filter(isGeneral);
   const isOfArray = ({ expression }: Access): boolean => arrays.kindOf(known.expression(expression)) !== undefined;
   const hasStructs = constructors.all.length > 0;
-  const gaining = hasStructs ? all.accesses.size : places.accesses.filter(isOfArray).length;
+  const mostGeneral = hasStructs
+    ? MOST_GENERAL.besideStructs * all.accesses.size
+    : MOST_GENERAL.besideArrays * places.accesses.filter(isOfArray).length;
   return {
     ...all,
     constructors: constructors.all,
@@ -456,7 +459,7 @@ function factsWith(
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
     },
     receivesObject,
-    areWorthStructs: !uses.areAll && (hasStructs || arrays.exist) && general.length <= MOST_GENERAL * gaining,
+    areWorthStructs: !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral,
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };

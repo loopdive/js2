@@ -7,7 +7,7 @@
 // innermost handler, or returns to a caller that tests in turn. Entering a `try` costs nothing.
 
 import type { BranchHint } from "../emit/branch-hint-section.js";
-import { OP, SIMD } from "../emit/opcodes.js";
+import { GC, OP, SIMD } from "../emit/opcodes.js";
 import { CodeReader } from "./code-reader.js";
 import {
   type DecodedFunction,
@@ -81,7 +81,8 @@ interface Label {
   readonly handler?: string;
   /** Of a loop: the values at its start, and the line in front of which they are defined. */
   readonly start?: { readonly names: readonly string[]; readonly line: number };
-  otherwise?: true;
+  /** An if goes straight to its end on false unless we encounter an else. */
+  fork?: { readonly line: number; readonly from: string; readonly condition: string; readonly usually: Usually };
 }
 
 export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): LlvmFunction {
@@ -110,6 +111,9 @@ class FunctionTranslation {
   readonly #labels: Label[] = [];
   /** What the locals hold here, as far as this stretch of code has read or written them. */
   readonly #held = new Map<number, Operand>();
+  // Only a read after a join needs storage. Keep the positions of earlier writes until we know.
+  readonly #slots = new Set<number>();
+  readonly #writes: { local: number; line: number; value: string }[] = [];
   #stack: Operand[] = [];
   #next = 0;
   #block = "entry";
@@ -137,12 +141,18 @@ class FunctionTranslation {
       params: [],
       height: 0,
     });
+    const initial = (i: number) => (i < params.length ? `%p${i}` : zero(this.#localTypes[i]!));
+    this.#localTypes.forEach((type, i) => this.#held.set(i, { type, value: initial(i) }));
     while (this.#labels.length) this.#instruction(this.#code.byte());
+    for (const { local, line, value } of this.#writes) {
+      if (this.#slots.has(local))
+        this.#lines[line] = `  store ${LLVM_TYPES[this.#localTypes[local]!]} ${value}, ptr %v${local}`;
+    }
     const parameters = received(this.#signature, this.#machine.handed);
-    const locals = this.#localTypes.flatMap((type, i) => [
-      `  %v${i} = alloca ${LLVM_TYPES[type]}`,
-      `  store ${LLVM_TYPES[type]} ${i < params.length ? `%p${i}` : zero(type)}, ptr %v${i}`,
-    ]);
+    const locals = [...this.#slots].flatMap((i) => {
+      const type = LLVM_TYPES[this.#localTypes[i]!];
+      return [`  %v${i} = alloca ${type}`, `  store ${type} ${initial(i)}, ptr %v${i}`];
+    });
     // A memory never moves, so its start is read once.
     const memories = [...this.#memories].map(
       (memory) => `  %m${memory} = load ptr, ptr @memory${memory}, !invariant.load !1`,
@@ -208,6 +218,7 @@ class FunctionTranslation {
     let held = this.#held.get(local);
     if (!held) {
       const type = this.#localTypes[local]!;
+      this.#slots.add(local);
       held = { type, value: this.#define(`load ${LLVM_TYPES[type]}, ptr %v${local}`) };
       this.#held.set(local, held);
     }
@@ -215,7 +226,8 @@ class FunctionTranslation {
   }
   #write(local: number, value: string): void {
     const type = this.#localTypes[local]!;
-    this.#emit(`store ${LLVM_TYPES[type]} ${value}, ptr %v${local}`);
+    this.#writes.push({ local, value, line: this.#lines.length });
+    this.#lines.push("");
     this.#held.set(local, { type, value });
   }
   #memory(index: number): string {
@@ -241,14 +253,14 @@ class FunctionTranslation {
   #hint(): Usually {
     return this.#usually.get(this.#code.pos - 1);
   }
-  #fork(condition: string, holds: string, fails: string, usually: Usually): void {
+  #fork(condition: string, holds: string, fails: string, usually: Usually): string {
     const weights = usually === undefined ? "" : `, ${usually ? USUALLY : RARELY}`;
-    this.#emit(`br i1 ${condition}, label %${holds}, label %${fails}${weights}`);
+    return `  br i1 ${condition}, label %${holds}, label %${fails}${weights}`;
   }
   /** Leaves for `target` when the `i1` holds, and carries on here otherwise. */
   #leaveIf(condition: string, target: string, usually: Usually): void {
     const next = this.#fresh();
-    this.#fork(condition, target, next, usually);
+    this.#lines.push(this.#fork(condition, target, next, usually));
     this.#start(next, false);
   }
   #trapIf(condition: string, reason: Trap): void {
@@ -256,7 +268,8 @@ class FunctionTranslation {
     this.#leaveIf(condition, trapLabel(reason), 0);
   }
   #arrive(target: Label, values: readonly string[], from = this.#block): void {
-    if (target.carried.length) target.incoming.push({ from, values });
+    // For a void block we only need to know whether any branch targets its end.
+    if (target.carried.length || !target.incoming.length) target.incoming.push({ from, values });
   }
   #branch(target: Label, values: readonly string[]): void {
     this.#arrive(target, values);
@@ -317,14 +330,21 @@ class FunctionTranslation {
       label.results.forEach((type) => this.#push(type, zero(type)));
       return;
     }
-    if (reached) this.#branch(label, this.#popMany(label.results.length));
-    if (label.kind === "if" && !label.otherwise) {
-      this.#start(`E${label.name}`, true);
-      this.#branch(
+    if (label.fork) {
+      const { from, line, condition, usually } = label.fork;
+      this.#lines[line] = this.#fork(condition, `T${label.name}`, label.name, usually);
+      this.#arrive(
         label,
         label.params.map(({ value }) => value),
+        from,
       );
     }
+    // A block without other predecessors just continues here, keeping the stack and known locals.
+    if (reached && !label.incoming.length) {
+      if (label.kind === "function") this.#return();
+      return;
+    }
+    if (reached) this.#branch(label, this.#popMany(label.results.length));
     this.#start(label.name, true);
     this.#stack.length = label.height;
     label.results.forEach((type, i) =>
@@ -369,7 +389,9 @@ class FunctionTranslation {
   #otherwise(reached: boolean): void {
     const label = this.#labels.at(-1)!;
     if (reached) this.#branch(label, this.#popMany(label.results.length));
-    label.otherwise = true;
+    const { line, condition, usually } = label.fork!;
+    this.#lines[line] = this.#fork(condition, `T${label.name}`, `E${label.name}`, usually);
+    label.fork = undefined;
     this.#start(`E${label.name}`, true);
     this.#stack.length = label.height;
     this.#stack.push(...label.params);
@@ -525,9 +547,10 @@ class FunctionTranslation {
         const usually = this.#hint();
         const type = blockType(this.#code, module.types);
         const condition = this.#condition();
-        const { name } = this.#enter("if", type);
-        this.#fork(condition, `T${name}`, `E${name}`, usually);
-        this.#start(`T${name}`, false);
+        const label = this.#enter("if", type);
+        label.fork = { from: this.#block, line: this.#lines.length, condition, usually };
+        this.#lines.push("");
+        this.#start(`T${label.name}`, false);
         return;
       }
       case OP.else:
@@ -691,6 +714,9 @@ class FunctionTranslation {
       case OP.ref_as_non_null:
         this.#trapIf(this.#define(`icmp eq ${this.#identity(this.#stack.at(-1)!)}, 0`), "null reference");
         return;
+      case GC.prefix:
+        this.#referenceTest(this.#code.u32());
+        return;
       case OP.misc_prefix:
         this.#bulk(this.#code.u32());
         return;
@@ -702,6 +728,21 @@ class FunctionTranslation {
         return;
     }
     throw new NativeUnsupportedError(`the instruction 0x${op.toString(16)}`);
+  }
+  /** CPython tests a C function pointer before choosing which indirect call to make. */
+  #referenceTest(op: number): void {
+    if (op !== GC.ref_test && op !== GC.ref_test_null)
+      throw new NativeUnsupportedError(`the GC instruction 0x${op.toString(16)}`);
+    const type = Number(this.#code.signed());
+    if (type < 0) throw new NativeUnsupportedError("ref.test of an abstract heap type");
+    // All indexed types the decoder admits are final function types. Zero is reserved for null.
+    const signature = this.#identity(this.#operand());
+    let value = this.#define(`icmp eq ${signature}, ${this.#names.signatureId(type)}`);
+    if (op === GC.ref_test_null) {
+      const empty = this.#define(`icmp eq ${signature}, 0`);
+      value = this.#define(`or i1 ${value}, ${empty}`);
+    }
+    this.#stack.push({ type: "i32", value, test: true });
   }
   #numeric(op: number): Operation | undefined {
     return this.#machine.numbers.get(op) ?? NUMERIC_OPERATIONS.get(op);

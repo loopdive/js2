@@ -56,6 +56,12 @@ denial runs independently of the prototype of a guest ChildProcess handle.
 The in-memory Node library passed 15 valid and invalid calls, both fork
 paths and the ref/unref check on an unstarted handle.
 
+The integration review also exercised disposal of an unstarted handle.
+Match the pinned ProcessWrap for a handle without a pid by returning
+the existing UV_ESRCH constant. Check kill(0) and disposal on the same
+unused guest instance. Select command modules through shippedModule
+once, including process, which is already in SHIPPED_MODULES.
+
 ## Verification
 
 The dynamic Stylelint 17.14.1 performance driver on the 10040 branch plus
@@ -71,3 +77,9 @@ entry can ask for the clock and a timer, with no host process calls.
 All eight checks including promisify, shell, invalid file, argument and
 range validation passed. The two resolution tests and both Stylelint
 native driver tests passed as well.
+
+After integrating main at 1f69e085 the generated library reproduced with
+the pinned checkout. Node 25.9.0 passed the three tests including all
+nine standalone cases. On the guest handle, kill(0) returned false and
+disposal left killed false. The in-memory library also tolerated repeated
+disposal. The Stylelint measurements above predate this integration.

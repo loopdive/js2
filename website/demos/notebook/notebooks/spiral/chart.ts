@@ -6,11 +6,6 @@ const COLORS = [
 const SIZE = 360;
 const SIDE = 40;
 
-document.body.innerHTML = `
-  <canvas id="chart" width="${SIZE}" height="${SIZE + 110}"></canvas>
-  <label>Learning rate <input id="rate" type="range" min="-4" max="-1" step="0.1" value="-2">
-  <output id="shown">0.0100</output></label>`;
-
 function pencil(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   return canvas.getContext("2d")!;
 }
@@ -20,13 +15,19 @@ function sheet(width: number, height: number): HTMLCanvasElement {
   canvas.height = height;
   return canvas;
 }
-const chart = document.getElementById("chart") as HTMLCanvasElement;
+const chart = sheet(SIZE, SIZE + 110);
 // A picture is drawn out of sight and shown when it is complete.
 const hidden = sheet(chart.width, chart.height);
 const map = pencil(hidden);
 const places = sheet(SIDE, SIDE);
-const slider = document.getElementById("rate") as HTMLInputElement;
-const shown = document.getElementById("shown")!;
+const slider = document.createElement("input");
+slider.min = "-4";
+slider.max = "-1";
+slider.step = "0.1";
+slider.value = "-2";
+const shown = document.createElement("span");
+shown.textContent = "0.0100";
+document.body.append(chart, document.createTextNode("Learning rate "), slider, shown);
 const losses: number[] = [];
 let xs: number[] = [];
 let ys: number[] = [];

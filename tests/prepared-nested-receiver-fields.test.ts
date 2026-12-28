@@ -3,7 +3,7 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/ir/types.js";
 import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
@@ -45,6 +45,9 @@ const script = `
     note("other"); return false;
   };
   C.prototype.send = function() { return this.accept(this.config.policy !== "never"); };
+  C.prototype.emit = function() {
+    if (this.config.notify) { note("present"); this.config.notify(this); }
+  };
   C.prototype.end = function(x) {
     if (this.config.active) note("first");
     if (this.config.extra) note("second");
@@ -111,6 +114,38 @@ const script = `
     note("inherited-root"); host.config = child; host.check1(); return stable;
   }});
   inherited.check0(); delete C.prototype.config;
+  function callback(self) { note("called"); note(self.config.level); self.config.notify = null; }
+  function options(v, notify) {
+    var o = Object.create({notify:callback});
+    o.active=false; o.extra=false; o.level=v; o.notify=notify;
+    return o;
+  }
+  var a=options(31,null), b=options(32,false);
+  function warmed(o) {
+    var instance=new C(o);
+    instance.touch(); note(instance.current()); note(instance.current());
+    instance.emit(); instance.emit(); instance.emit(); instance.emit();
+    return instance;
+  }
+  var emitter=warmed(a);
+  a.level=34; a.notify=callback; emitter.emit(); emitter.emit();
+  emitter=warmed(b);
+  delete b.notify; emitter.emit(); emitter.emit();
+  var c=options(33,false);
+  emitter=warmed(c);
+  Object.defineProperty(c,"notify",{configurable:true,get:function(){
+    note("leaf"); emitter.config=a; a.notify=callback; return callback;
+  }});
+  emitter.emit(); emitter.emit();
+  var d=options(41,null);
+  emitter=warmed(d);
+  Object.defineProperty(emitter,"config",{configurable:true,get:function(){
+    note("root"); delete this.config; this.config=b; b.notify=callback; a.notify=callback; return a;
+  }});
+  emitter.emit(); emitter.emit();
+  var e=options(50,null), f=options(51,callback);
+  emitter=warmed(e);
+  emitter.config=f; emitter.emit(); emitter.emit();
 `;
 
 it("retains live nested own data across rehash and resumes at the leaf on mutations", async () => {
@@ -223,9 +258,42 @@ it("retains live nested own data across rehash and resumes at the leaf on mutati
         inlined++;
       });
     expect(inlined).toBeGreaterThan(0);
+    const mask = mod.globals.findIndex((g) => g.name === "checkedNestedPredicates");
+    expect(mask).toBeGreaterThanOrEqual(0);
+    const optionalHits = counter(mod, "optionalHits"),
+      optionalMisses = counter(mod, "optionalMisses");
+    const index = mod.globals.length;
+    counter(mod, "optionalTrace");
+    const record = (value: number): Instr[] => [
+      { op: "global.get", index },
+      { op: "i32.const", value: 1 },
+      { op: "i32.shl" },
+      { op: "i32.const", value },
+      { op: "i32.or" },
+      { op: "global.set", index },
+    ];
+    const visited = new Set<Instr[]>();
+    const countChecks = (ops: Instr[]) => {
+      if (visited.has(ops)) return;
+      visited.add(ops);
+      for (const [i, op] of ops.entries()) {
+        const load = ops[i - 4];
+        if (op.op === "if" && load?.op === "global.get" && load.index === mask && op.else) {
+          op.then.unshift(...optionalHits, ...record(1));
+          op.else.unshift(...optionalMisses, ...record(0));
+        }
+        walkChildren(op, countChecks);
+      }
+    };
+    for (const fn of mod.functions) countChecks(fn.body);
     const wasm = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
     const exports = new WebAssembly.Instance(wasm).exports;
     (exports.__module_init as () => void)();
+    // A cold binding, three warm hits and two post-mutation misses per case.
+    const trace = (exports.optionalTrace as WebAssembly.Global).value as number;
+    expect(trace.toString(2).padStart(30, "0")).toBe("011100".repeat(5));
+    expect((exports.optionalHits as WebAssembly.Global).value).toBe(15);
+    expect((exports.optionalMisses as WebAssembly.Global).value).toBe(15);
     expect((exports.values as WebAssembly.Global).value).toBeGreaterThanOrEqual(3);
     expect((exports.checkedArgument as WebAssembly.Global).value).toBeGreaterThanOrEqual(2);
     expect((exports.retiredArgument as WebAssembly.Global).value).toBeGreaterThan(0);

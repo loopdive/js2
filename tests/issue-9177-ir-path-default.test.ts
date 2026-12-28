@@ -44,6 +44,12 @@ describe("#9177 the IR path is the default", () => {
     }
   });
 
+  it("describes public exports in WIT without changing the core module", async () => {
+    const result = await compile(PROGRAM, { wit: true });
+    expect(result.wit).toContain("export f: func(a: f64) -> f64;");
+    expect(Buffer.from(result.binary).toString("base64")).toBe(await bytes(PROGRAM));
+  });
+
   it("makes a source map (#9194)", async () => {
     const result = await compile(PROGRAM, { sourceMap: true });
     expect(result.sourceMap).toBe((await compile(PROGRAM, { sourceMap: true, ir: true })).sourceMap);
@@ -51,7 +57,6 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it.each<[string, CompileOptions, string]>([
-    ["WIT", { wit: true }, "the option 'wit'"],
     ["UTF-8 storage", { utf8Storage: true }, "the option 'utf8Storage'"],
     ["the bridge", { hostBridge: "always" }, `the option 'hostBridge' with the value "always"`],
   ])("refuses an option the IR path lacks and names the last release that has it: %s", async (_name, options, lack) => {

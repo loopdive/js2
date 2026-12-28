@@ -4,7 +4,7 @@
 /** The files of a program by name, the one that starts it first. */
 export type LinkedProgram = Readonly<Record<string, string>>;
 
-const FILE_NAME = /^[\w-]+\.(?:js|ts|py)$/;
+export const isSourceName = (name: string): boolean => /^[\w-]+\.(?:js|ts|py)$/.test(name);
 
 /** The address of `program` in the playground at `playground`. */
 export function programLink(playground: string, program: LinkedProgram): string {
@@ -22,7 +22,7 @@ export function linkedProgram(hash: string): LinkedProgram | undefined {
   const names = values.getAll("file");
   const texts = values.getAll("code");
   if (texts.length === 0) return undefined;
-  if (names.length === texts.length && names.every((name) => FILE_NAME.test(name)))
+  if (names.length === texts.length && names.every(isSourceName))
     return Object.fromEntries(names.map((name, at) => [name, texts[at]!]));
   return { "program.ts": texts[0]! };
 }

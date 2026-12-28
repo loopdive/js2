@@ -31,14 +31,22 @@ const SERVICES = {
   [EMBEDDER_RANDOM.name]: () => (randomBits ??= createRandomHost())(),
 };
 
+/** Host services for instantiating the same compiled Python module repeatedly. */
+export const PYTHON_IMPORTS = { [EMBEDDER_RANDOM.module]: SERVICES };
+
 /** With a `device` the program can use kernels for the graphics processor, for whose results it waits. */
 export async function runPython(module: Uint8Array, device?: GPUDevice): Promise<PythonRun> {
   const host: WebgpuKernelHost | undefined =
     device && webgpuKernelHost(device, (): WebAssembly.Memory => instance.exports.memory as WebAssembly.Memory);
   const { instance }: WebAssembly.WebAssemblyInstantiatedSource = await WebAssembly.instantiate(
     module as BufferSource,
-    { [EMBEDDER_RANDOM.module]: SERVICES, ...(host && kernelImports(host)) },
+    { ...PYTHON_IMPORTS, ...(host && kernelImports(host)) },
   );
+  return runPythonInstance(instance, host);
+}
+
+/** Start an instance after its host has supplied any inputs in memory. */
+export async function runPythonInstance(instance: WebAssembly.Instance, host?: WebgpuKernelHost): Promise<PythonRun> {
   const exports = instance.exports as PythonRun["exports"];
   const start = exports.__module_init!;
   try {

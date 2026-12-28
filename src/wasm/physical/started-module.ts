@@ -165,11 +165,22 @@ const [CALL, RETURN_CALL, FUNCTION, THROW] = [
 ];
 const INDIRECT = [opNumber("call_indirect"), opNumber("return_call_indirect")];
 const [GLOBAL_GET, GLOBAL_SET] = [opNumber("global.get"), opNumber("global.set")];
+const [I32_CONST, I64_CONST] = [opNumber("i32.const"), opNumber("i64.const")];
+
+/** Hears what else code names, each as often as it does. */
+export interface NamedByCode {
+  /** `by`: the index of the function, unless the code was only given to `look`. */
+  global?(index: number, by?: number): void;
+  /** An `i32.const` or an `i64.const`. */
+  integer?(value: number | bigint): void;
+  /** Any instruction, by its row. */
+  instruction?(row: number): void;
+}
 
 /** The functions that can still run, found from the ones that something outside the code names. */
 export class LiveCode {
   readonly #module: PackedStorage;
-  readonly #useGlobal: (index: number) => void;
+  readonly #named: NamedByCode;
   readonly #functions = new Set<number>();
   readonly #pending: number[] = [];
   /** By type index, a number that types share when Wasm takes one for the other. */
@@ -179,10 +190,10 @@ export class LiveCode {
   readonly #written = new Set<number>();
   #throws = false;
 
-  /** `useGlobal` hears of the globals that this code names, each as often as it does. */
-  constructor(module: PackedStorage, useGlobal: (index: number) => void = () => {}) {
+  /** `named` hears of what this code names. */
+  constructor(module: PackedStorage, named: NamedByCode) {
     this.#module = module;
-    this.#useGlobal = useGlobal;
+    this.#named = named;
     this.#types = module.elements.length ? canonicalTypes(module.types, new Map(), { id: 0 }) : [];
     for (const handle of module.elements.flatMap(({ funcIndices }) => funcIndices)) {
       const type = this.#types[module.functions[physicalFunctionIndex(module, handle)]!.typeIdx]!;
@@ -207,17 +218,19 @@ export class LiveCode {
     this.#pending.push(index);
   }
 
-  /** Looks at the code of a list. */
-  look(list: number): void {
+  /** Looks at the code of a list, that of the function `by`. */
+  look(list: number, by?: number): void {
     const { code } = this.#module;
     code.walk(list, (row) => {
+      this.#named.instruction?.(row);
       const [op, operand] = [code.op[row]!, code.first[row]!];
       if (op === THROW) this.#throws = true;
       else if (op === CALL || op === RETURN_CALL || op === FUNCTION) this.reach(operand);
       else if (op === GLOBAL_GET || op === GLOBAL_SET) {
         if (op === GLOBAL_SET) this.#written.add(operand);
-        this.#useGlobal(operand);
-      } else if (INDIRECT.includes(op))
+        this.#named.global?.(operand, by);
+      } else if (op === I32_CONST || op === I64_CONST) this.#named.integer?.(code.operand(row, 0));
+      else if (INDIRECT.includes(op))
         for (const target of this.#tables.get(this.#types[operand]!) ?? []) this.reach(target);
     });
   }
@@ -226,7 +239,7 @@ export class LiveCode {
   next(): boolean {
     const index = this.#pending.pop();
     if (index === undefined) return false;
-    this.look(this.#module.functions[index]!.list);
+    this.look(this.#module.functions[index]!.list, index);
     return true;
   }
 

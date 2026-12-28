@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
-# Compiles CPython with its interpreter to third_party/cpython/interpreter.wasm (README.md). Usage: build.sh <work folder>
+# Usage: build.sh <work folder> [--test-modules]. See README.md for the two output locations.
 set -euo pipefail
+if [[ $# != 1 && ( $# != 2 || ${2-} != --test-modules ) ]]; then
+  echo "Usage: build.sh <work folder> [--test-modules]" >&2
+  exit 2
+fi
 PYTHON=3.14.6
 SDK=29
 ZLIB=1.3.1
 BZIP2=1.0.8
 LIBFFI=3.5.2
 here=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$1"
+work=$(cd "$1" && pwd -P)
 out=$here/../../third_party/cpython
-work=$(realpath -m "$1")
+tests=false
+if [[ ${2-} == --test-modules ]]; then
+  tests=true
+  out=$work/test-modules
+  mkdir -p "$out"
+fi
 source=$work/cpython-$PYTHON
 sdk=$work/wasi-sdk
 build=$work/interpreter
@@ -21,14 +32,25 @@ fetch() { # <folder> <address>
   fi
 }
 fetch "$source" "https://codeload.github.com/python/cpython/tar.gz/refs/tags/v$PYTHON"
-fetch "$sdk" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$SDK/wasi-sdk-$SDK.0-$(uname -m)-linux.tar.gz"
+platform=linux
+in_place=(-i)
+if [[ $(uname -s) == Darwin ]]; then
+  platform=macos
+  in_place+=("")
+fi
+arch=$(uname -m)
+if [[ $arch == aarch64 ]]; then arch=arm64; fi
+fetch "$sdk" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$SDK/wasi-sdk-$SDK.0-$arch-$platform.tar.gz"
 fetch "$work/zlib" "https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v$ZLIB"
 fetch "$work/bzip2" "https://gitlab.com/bzip2/bzip2/-/archive/bzip2-$BZIP2/bzip2-bzip2-$BZIP2.tar.gz"
 fetch "$work/libffi" "https://codeload.github.com/libffi/libffi/tar.gz/refs/tags/v$LIBFFI"
 
-# Calls that check how many arguments a function takes (calls.s), which CPython has for Emscripten only.
-sed -i 's/defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE)/defined(PY_CALL_TRAMPOLINE)/' \
-  "$source"/Include/internal/pycore_{emscripten_trampoline,object}.h
+# Enable CPython's argument-count checks (calls.s) without invalidating the cached objects on every rebuild.
+for header in "$source"/Include/internal/pycore_{emscripten_trampoline,object}.h; do
+  if grep -Fq 'defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE)' "$header"; then
+    sed "${in_place[@]}" 's/defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE)/defined(PY_CALL_TRAMPOLINE)/' "$header"
+  fi
+done
 
 mkdir -p "$build" "$compiled"
 clang="$sdk/bin/clang --target=wasm32-wasip1"
@@ -42,7 +64,8 @@ if [ ! -e "$build/Makefile" ]; then
   printf '#define HAVE_DUP 1\n#define HAVE_DUP3 1\n#define dup3(from, to, flags) dup2(from, to)\n%s\n' \
     'int dup(int); int dup2(int, int);' >>"$build/pyconfig.h"
 fi
-make -C "$build" -j "$(nproc)" OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
+jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
+make -C "$build" -j "$jobs" OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
   Modules/_decimal/libmpdec/libmpdec.a Modules/_hacl/libHacl_{HMAC,Hash_{BLAKE2,MD5,SHA1,SHA2,SHA3}}.a >"$build/make.log" 2>&1
 
 compile() { # <source files> -- <options>
@@ -78,7 +101,8 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
   nm --defined-only "$compiled"/{files,rust-calls,system}.o | awk '$3 ~ /^wasi_snapshot/ {print $3}'
   # Names with an underscore are the C library's own, but its headers bring some into the library of C++.
   comm -12 <(nm --defined-only "${c[@]}" | awk '$2 ~ /[TW]/ && $3 ~ /^_/ {print $3}' | sort -u) \
-    <(nm --undefined-only "$libraries"/{libc++,libc++abi}.a | awk '{print $2}' | sort -u)
+    <(nm --undefined-only "$libraries/libc++.a" "$libraries/libc++abi.a" | awk '{print $2}' | sort -u)
+  if $tests; then printf '%s\n' __assert_fail raise; fi
 } | sort -u | sed 's/^/--export=/' >"$work/interpreter-exports.txt"
 
 # The first definition of a function counts, so files.c and system.c take the place of wasi-libc's calls to a host.
@@ -89,5 +113,20 @@ $clang -mexec-model=reactor "$compiled"/*.o "$build/libpython3.14.a" "$build"/Mo
   "-Wl,--growable-table,--export-table,--export=__stack_pointer,@$work/interpreter-exports.txt" \
   -o "$out/interpreter.wasm"
 
-node "$here/library.mjs" "$source/Lib" "$out/interpreter-library.json.br"
+# Use CPython's release-specific lists. Several modules have translation units with the same basename.
+test_module() {
+  local name=$1 file files=()
+  while read -r file; do files+=("$source/Modules/$file"); done < <(
+    awk -v name="$name" '$1 ~ ("@" name "$") { for (i=2; i<=NF; i++) if ($i ~ /\.c$/) print $i }' "$source/Modules/Setup.stdlib.in"
+  )
+  if [[ ${#files[@]} == 0 ]]; then echo "Missing CPython sources for $name" >&2; exit 1; fi
+  bash "$here/compiler.sh" "$work" clang -I"$source/Include" -I"$source/Include/internal" -I"$build" \
+    -I"$source/Modules" -shared "${files[@]}" -o "$out/$name.so"
+}
+
+if $tests; then
+  while read -r module; do test_module "$module"; done < "$here/test-modules.txt"
+else
+  node "$here/library.mjs" "$source/Lib" "$out/interpreter-library.json.br"
+fi
 ls -l "$out"/interpreter*
