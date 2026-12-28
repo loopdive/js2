@@ -8,7 +8,7 @@ import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { typeofAnswer, typeofComparison } from "./dynamic-typeof.js";
 import { withSense } from "./dynamic-value-types.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
-import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
+import { memberBuffers } from "./dynamic-member-runs.js";
 import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
 /**
@@ -97,7 +97,6 @@ import {
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { atPlaceOf } from "./expansion-places.js";
-import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
 import { REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
 import { dynamicCurrentThis, sloppyThis } from "./dynamic-this-binding.js";
@@ -350,6 +349,7 @@ function valueUses(
     const read = definitions.get(value);
     return subjects.has(value) || (read?.kind === "slot.read" && subjectSlots.has(read.slotIndex));
   };
+  let readsLiteral = false;
   let keyUses: Map<IrValueId, number> | undefined;
   const updatedSlots = new Set<number>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
@@ -367,6 +367,7 @@ function valueUses(
           if (read?.kind === "slot.read") subjectSlots.add(read.slotIndex);
         }
         if (instr.kind === "dyn.member_get" || instr.kind === "dyn.member_set") {
+          if (instr.kind === "dyn.member_get" && isArrayLiteralCall(definitions.get(instr.recv))) readsLiteral = true;
           keyUses ??= new Map();
           keyUses.set(instr.key, (keyUses.get(instr.key) ?? 0) + 1);
         }
@@ -394,7 +395,7 @@ function valueUses(
     const count = keyUses?.get(id);
     return count !== undefined && count > 1 && count === useCounts.get(id);
   };
-  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey };
+  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey, readsLiteral };
 }
 
 /**
@@ -577,7 +578,7 @@ export function legalizeDynamicValues(
   const admitted = admittedKinds(program);
   const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const uses = valueUses(fn, definitions, program, boxedNumber);
-  const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = uses;
+  const { useCounts, sourceEntries, guardSourceEntries } = uses;
   const typeofs = typeofComparisons(fn, useCounts);
   const forwarded = forwardedArguments(fn, program, definitions, useCounts);
   const kinds = knownKinds(fn, types, definitions, program, typeofs.comparisons);
@@ -837,14 +838,7 @@ export function legalizeDynamicValues(
   );
   const lower = (instr: IrInstr): IrInstr[] =>
     atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
-  // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
-  const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
-  const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
-    program.ownDataGroups
-      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, isLoopIndex, strings.isCallee)
-      : run.flatMap(lower);
-  const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);
+  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, strings.isCallee);
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, mapBuffer),
     valueCount: builders.valueCount(),
