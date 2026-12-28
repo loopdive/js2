@@ -9,9 +9,11 @@ import { keyName } from "./dicts.js";
 import { hasKey } from "./items.js";
 import { knownLength } from "./iteration.js";
 import { comparedLater, elementOf, isSequence, itemsOf, knownItems } from "./lists.js";
-import { calculated, compared } from "./scalars.js";
+import { calculated, compared, repeated } from "./scalars.js";
 import {
   bool,
+  bytes,
+  byteUnit,
   int,
   isConstant,
   isNumber,
@@ -95,11 +97,14 @@ export function operated(
   if (
     operator === "*" &&
     (left.kind === "int" || left.kind === "bool") &&
-    ["str", "tuple", "list"].includes(right.kind)
+    ["str", "bytes", "tuple", "list"].includes(right.kind)
   )
     return operated(run, operator, right, left, at, sign);
   if (operator === "|" && (isType(left) || isType(right)))
     return { kind: "annotation", name: "Union", union: [left, right] };
+  if (operator === "+" && left.kind === "bytes" && right.kind === "bytes") return bytes(left.value + right.value);
+  if (operator === "*" && left.kind === "bytes" && (right.kind === "int" || right.kind === "bool"))
+    return bytes(repeated(left.value, right.value, at));
   if (operator === "+" && left.kind === "tuple" && right.kind === "tuple")
     return { ...left, items: [...left.items, ...right.items] };
   if (operator === "+" && left.kind === "list" && right.kind === "list") {
@@ -232,7 +237,8 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
   if (left.kind === "method" && right.kind === "method")
     return bool(isSame(left.self, right.self) && isSame(left.callee, right.callee));
   if (BY_IDENTITY.has(left.kind) || BY_IDENTITY.has(right.kind)) return bool(isSame(left, right));
-  const isKnown = (value: Value): boolean => isScalar(value) || value.kind === "tuple" || value.kind === "list";
+  const isKnown = (value: Value): boolean =>
+    isScalar(value) || value.kind === "bytes" || value.kind === "tuple" || value.kind === "list";
   if (isKnown(left) && isKnown(right) && typeName(left) !== typeName(right)) return bool(false);
   return refuse(`'==' of a ${typeName(left)} and a ${typeName(right)} is not supported`, at);
 }
@@ -258,6 +264,11 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
     return hasKey(run, container, value, at);
   if (container.kind === "dict" || container.kind === "set") return bool(container.cells.has(keyName(value, at)));
   if (container.kind === "str" && value.kind === "str") return bool(container.value.includes(value.value));
+  if (container.kind === "bytes") {
+    if (value.kind === "bytes") return bool(container.value.includes(value.value));
+    if (value.kind === "int" || value.kind === "bool")
+      return bool(container.value.includes(byteUnit(value.value, "byte", at)));
+  }
   const own = run.special(container, "__contains__", [value], at);
   if (own) return truth(run, own, at);
   if (isSequence(container) && isScalar(value) && elementOf(container) === typeName(value)) {
@@ -273,7 +284,7 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
 /** The truth of `value`, of the type `bool`. */
 export function truth(run: Evaluator, value: Value, at: Node): Scalar {
   if (isScalar(value) && typeName(value) === "bool") return value;
-  if (isConstant(value)) return bool(Boolean(value.value));
+  if (isConstant(value) || value.kind === "bytes") return bool(Boolean(value.value));
   if (isNumber(value)) return compared(run.residual, "!=", value, int(0))!;
   if (isScalar(value)) return truth(run, lengthOf(run, value, at), at);
   if (value.kind === "none") return bool(false);
@@ -288,6 +299,8 @@ export function truth(run: Evaluator, value: Value, at: Node): Scalar {
 
 export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
   switch (value.kind) {
+    case "bytes":
+      return int(value.value.length);
     case "str":
       return int([...value.value].length);
     case "tuple":

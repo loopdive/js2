@@ -71,13 +71,17 @@ function printsPrimitives(name: ts.Expression, checker: ts.TypeChecker, spellsDi
   if (isTested(name)) return true;
   const method = name.parent;
   if (!ts.isPropertyAccessExpression(method) || method.expression !== name) return false;
-  if (!CONSOLE_METHOD_NAMES.has(method.name.text) || isTested(method)) return true;
+  const assertion = method.name.text === "assert";
+  if ((!assertion && !CONSOLE_METHOD_NAMES.has(method.name.text)) || isTested(method)) return true;
   const call = method.parent;
   if (!ts.isCallExpression(call) || call.expression !== method) return false;
-  const [first, ...rest] = call.arguments;
+  // assert consumes its condition before forwarding the remaining arguments to warn.
+  if (assertion && call.arguments.length && ts.isSpreadElement(call.arguments[0])) return false;
+  const printed = assertion ? call.arguments.slice(1) : call.arguments;
+  const [first, ...rest] = printed;
   if (first === undefined) return true;
   const formats = rest.length > 0 && mayBeFormat(first, checker, spellsDirective);
-  return !formats && call.arguments.every((value) => isPrimitive(value, checker));
+  return !formats && printed.every((value) => isPrimitive(value, checker));
 }
 
 /** `typeof v`, `!v`, `v && …`, `v === w`, `if (v)`, `v;`: the value itself goes nowhere. */

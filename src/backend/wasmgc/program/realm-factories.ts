@@ -3,6 +3,7 @@
  * The types whose objects show that the realm is there, for `realm-state.ts`: every allocation of one runs behind a test
  * of the state, or in a factory that `realm-state.ts` puts behind one.
  */
+import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { NeutralInstr, RecordFactory } from "../../../wasm/model/neutral-instructions.js";
 import type { PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -83,11 +84,25 @@ function promotion({ code, functions }: PackedStorage, d: RecordFactory): number
   if (!fn || d.view === undefined || d.view === d.record) return;
   const body = new Pattern(code, fn.list);
   const test = body.onlyArm(3);
-  const arm = test?.onlyArm(4);
-  if (!test || !arm || test.length !== 5) return;
-  if (!body.is(0, "local.get") || !body.is(1, "object.is_null") || !body.is(2, "i32.eqz")) return;
-  if (!test.is(0, "local.get") || !test.is(1, "record.get") || !test.is(2, "i32.const") || !test.is(3, "i32.ge_u"))
+  const arm = test?.onlyArm(-1);
+  if (!test || !arm || !test.is(-2, "i32.ge_u")) return;
+  // A secondary prototype may use a smaller threshold. Only this pure
+  // selection on the already non-null prototype can precede promotion.
+  if (
+    test.length !== 5 &&
+    !(
+      test.length === 10 &&
+      test.is(3, "i32.const") &&
+      test.is(4, "local.get", 0) &&
+      test.is(5, "record.get", d.object) &&
+      code.word(test.row(5), 1) === OBJECT_FIELD.proto &&
+      test.is(6, "object.is_null") &&
+      test.is(7, "select")
+    )
+  )
     return;
+  if (!body.is(0, "local.get") || !body.is(1, "object.is_null") || !body.is(2, "i32.eqz")) return;
+  if (!test.is(0, "local.get") || !test.is(1, "record.get") || !test.is(2, "i32.const")) return;
   if (
     !arm.is(-1, "return") ||
     !arm.is(-2, "record.new", d.record) ||
@@ -103,7 +118,7 @@ function promotion({ code, functions }: PackedStorage, d: RecordFactory): number
     if (!HEADER.has(code.name(row)) && code.name(row) !== "if") return;
     if (!isSame(code, row, arm.row(at))) return;
   }
-  return test.row(4);
+  return test.row(-1);
 }
 
 /** Whether the `if` in `row` makes the record of `d` or, with the same prototype, the ordinary object. */

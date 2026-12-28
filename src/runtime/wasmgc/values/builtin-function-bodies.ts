@@ -270,12 +270,15 @@ export const isBoundFunction = (d: BuiltinFunctionBodyOperands, local: number): 
   },
 ];
 /** `then`, which takes an i32, after the test of the closure in `candidate` for each builtin metadata layout. */
+const metadataTypes = (d: Pick<BuiltinFunctionBodyOperands, "entries">) =>
+  new Set(d.entries.map((entry) => entry.metadataTypeIdx));
+
 const testBuiltinMetadata = (
   d: Pick<BuiltinFunctionBodyOperands, "entries">,
   candidate: number,
   then: readonly NeutralInstr[],
 ): NeutralInstr[] =>
-  [...new Set(d.entries.map((entry) => entry.metadataTypeIdx))].flatMap((typeIdx): NeutralInstr[] => [
+  [...metadataTypes(d)].flatMap((typeIdx): NeutralInstr[] => [
     get(candidate),
     { op: "object.is", type: typeIdx },
     ...structuredClone(then),
@@ -310,7 +313,7 @@ function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): NeutralInstr[] 
   const size = 2 ** Math.min(6, Math.ceil(Math.log2(Math.max(1, d.entries.length))));
   const buckets = Array.from({ length: size }, (): NeutralInstr[] => []);
   const select: NeutralInstr[] = [];
-  for (const typeIdx of new Set(d.entries.map((entry) => entry.metadataTypeIdx))) {
+  for (const typeIdx of metadataTypes(d)) {
     select.push(
       get(1),
       { op: "object.is", type: typeIdx },
@@ -352,6 +355,34 @@ function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): NeutralInstr[] 
   }
   return [{ op: "block", blockType: { kind: "empty" }, body: code }];
 }
+const candidateLocal = (): LocalDef => ({ name: "candidate", type: { kind: "anyref" } });
+const returnZero = (): NeutralInstr[] => [{ op: "i32.const", value: 0 }, { op: "return" }];
+
+/** The common input of the ordinal and source-layout tests, saved in the first local after parameter zero. */
+function requireClosure(d: BuiltinFunctionBodyOperands, miss: NeutralInstr[]): NeutralInstr[] {
+  return [
+    ...ensureBuiltinRealm(d),
+    get(0),
+    { op: "value.to_object" },
+    { op: "local.tee", index: 1 },
+    { op: "object.is", type: d.rootTypeIdx },
+    { op: "i32.eqz" },
+    { op: "if", blockType: { kind: "empty" }, then: miss },
+  ];
+}
+
+/** All metadata layouts fail the source test, regardless of which realm owns the singleton. */
+export function buildSourceClosureLayoutDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
+  return {
+    locals: [candidateLocal()],
+    body: [
+      ...requireClosure(d, returnZero()),
+      ...testBuiltinMetadata(d, 1, [{ op: "if", blockType: { kind: "empty" }, then: returnZero() }]),
+      { op: "i32.const", value: 1 },
+    ],
+  };
+}
+
 /**
  * The function-object ordinal of a value: a builtin entry's (1..n) when it is that entry's own singleton of this
  * realm, {@link sourceClosureOrdinal} for a source closure, 0 otherwise. A source closure is the closure root without
@@ -360,18 +391,9 @@ function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): NeutralInstr[] 
  */
 export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
   return {
-    locals: [
-      { name: "candidate", type: { kind: "anyref" } },
-      { name: "closure", type: { kind: "ref_null", typeIdx: d.rootTypeIdx } },
-    ],
+    locals: [candidateLocal(), { name: "closure", type: { kind: "ref_null", typeIdx: d.rootTypeIdx } }],
     body: [
-      ...ensureBuiltinRealm(d),
-      get(0),
-      { op: "value.to_object" },
-      { op: "local.tee", index: 1 },
-      { op: "object.is", type: d.rootTypeIdx },
-      { op: "i32.eqz" },
-      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      ...requireClosure(d, returnZero()),
       get(1),
       { op: "object.as", type: d.rootTypeIdx },
       set(2),
@@ -742,19 +764,31 @@ export function buildBuiltinFunctionSlotDefinition(
           { op: "if", blockType: { kind: "empty" }, then: [...ensureBuiltinRealm(d), get(0), { op: "return" }] },
         ]
       : [];
-  const body: NeutralInstr[] = [
-    ...ordinaryBag,
-    get(0),
-    call(d.match),
-    { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: builtinFailure(d) },
-  ];
-  body.push(...builtinRoot(d), {
-    op: "record.get",
-    type: d.rootTypeIdx,
-    field: slot === "bag" ? CLOSURE_BAG_FIELD_IDX : CLOSURE_ARITY_FIELD_IDX,
-  });
-  return { locals: [], body };
+  // The root test proves a source closure unless the value carries builtin metadata.
+  // A metadata carrier still needs the realm's exact singleton check.
+  return {
+    locals: [candidateLocal()],
+    body: [
+      ...ordinaryBag,
+      {
+        op: "block",
+        blockType: { kind: "empty" },
+        body: [
+          ...requireClosure(d, [{ op: "br", depth: 1 }]),
+          ...branchOnForgedBuiltin(d, 1),
+          get(1),
+          { op: "object.as", type: d.rootTypeIdx },
+          {
+            op: "record.get",
+            type: d.rootTypeIdx,
+            field: slot === "bag" ? CLOSURE_BAG_FIELD_IDX : CLOSURE_ARITY_FIELD_IDX,
+          },
+          { op: "return" },
+        ],
+      },
+      ...builtinFailure(d),
+    ],
+  };
 }
 
 /** The ids of the accessors `RegExp["$&"]`, `$+`, `` $` `` and `$'`, whose names a NativeFunction text cannot spell. */

@@ -13,11 +13,14 @@ import vm from "node:vm";
 import { loadRuntimeInput } from "../../tests/dogfood/acorn-runtime-input.mjs";
 import { SCRIPT_GLOBAL } from "./script.mjs";
 
+/** The clock that a module with QuickJS asks its host for, `EMBEDDER_CLOCK`. */
+const CLOCK = { env: { __date_now: Date.now } };
+
 /** How each kind of program is loaded and started. Both return the program's exports. */
 const START = {
   wasm(bytes, page) {
     const module = new WebAssembly.Module(bytes);
-    const { exports } = page ? page.startOnPage(module) : new WebAssembly.Instance(module, {});
+    const { exports } = page ? page.startOnPage(module) : new WebAssembly.Instance(module, CLOCK);
     exports.__module_init?.();
     return exports;
   },

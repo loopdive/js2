@@ -1,0 +1,12 @@
+b'A\x00\xff\\n\\\\' 7 4100ff5c6e5c5c
+65 92 b'\\n\xffA' b'\xff\\' b''
+b'line\nbreak' b"'" b'\t\n\r' b'"\''
+b'\\u0061\\U00000061\\N{SPACE}' b'linebreak'
+b'\x7f\x80\xff' b'\x00\xff\\n\\\\' False True
+b'abc' b'aa' b'zzz' b''
+True False True
+True True True True True
+b'' b'\x00\x00' b'\x00\xff' b'A\x00\xff\\n\\\\' [65, 0, 255, 92, 110, 92, 92]
+1 2
+255 True False
+b'\x00\xff' b'\x7f' b'\x80' b'\x07\x08\x0c\x0b'

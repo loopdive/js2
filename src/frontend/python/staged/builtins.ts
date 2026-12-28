@@ -15,17 +15,20 @@ import { exact, type NumberConstant, summed, toInteger } from "./arithmetic.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
+import { importByName } from "./imports.js";
 import { indexOf } from "./items.js";
-import { counting, gathered, iteratorOf, membersOf, valuesOf } from "./iteration.js";
+import { counting, gathered, iteratorOf, membersOf, iterValue, nextValue, valuesOf } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
-import { calledLater } from "./scalars.js";
+import { calledLater, repeated } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { keyBy, sorted } from "./sorting.js";
 import { fixed, formatted, joined, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
   bool,
+  bytes,
+  byteUnit,
   type Builtin,
   type Descriptor,
   DictObject,
@@ -249,7 +252,16 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     if (step && isConstant(step) && !step.value) raise("ValueError", "range() arg 3 must not be zero", at);
     return { kind: "range", start: start as Scalar, stop: stop as Scalar, step: (step ?? int(1)) as Scalar };
   }),
-  str: takes([0, 1], (run, [value = str("")], at) => textOf(run, value, at)),
+  str: takes(
+    [0, 3],
+    (run, [value = str(""), ...args], at, keywords) => {
+      if (!args.length && !keywords.size) return textOf(run, value, at);
+      if (value.kind !== "bytes") return refuse("str with an encoding needs bytes here", at);
+      return run.callMethod(value, "decode", args, at, keywords);
+    },
+    "encoding",
+    "errors",
+  ),
   chr: takes(1, (_, [value], at) =>
     value?.kind === "int"
       ? value.value >= 0 && value.value < 0x110000
@@ -260,7 +272,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       : refuse("only a number known at compile time is supported here", at),
   ),
   ord: takes(1, (_, [value], at) => {
-    const letters = [...name(value, at)];
+    const letters = [...(value?.kind === "bytes" ? value.value : name(value, at))];
     if (letters.length !== 1)
       raise("TypeError", `ord() expected a character, but string of length ${letters.length} found`, at);
     return int(letters[0]!.codePointAt(0)!);
@@ -334,12 +346,9 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     return new ListObject(values ? run.iterate(values, at) : []);
   }),
   tuple: takes([0, 1], (run, [values], at) => tuple(values ? run.iterate(values, at) : [])),
-  iter: takes(1, (run, [values], at) => iteratorOf(run, values!, at)),
-  next: takes([1, 2], (run, [iterator, otherwise], at) => {
-    if (iterator?.kind !== "iterator")
-      return raise("TypeError", `'${typeName(iterator!)}' object is not an iterator`, at);
-    return iterator.next(at) ?? otherwise ?? run.raiseText("StopIteration", str(""), at, { args: [] });
-  }),
+  iter: takes(1, (run, [values], at) => iterValue(run, values!, at)),
+  next: takes([1, 2], (run, [iterator, otherwise], at) => nextValue(run, iterator!, at, otherwise)),
+  __import__: takes(1, importByName, "fromlist", "level"),
   sorted: takes(
     1,
     (run, [values], at, keywords) => sorted(run, gathered(run, values!, at), keywords, at),
@@ -433,9 +442,31 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       : (run.builtins.get(value!.kind === "class" ? "type" : typeName(value!)) ??
         refuse(`type() of a ${typeName(value!)} is not supported`, at)),
   ),
-  // Nothing here is of these types, which a program can ask for.
   NoneType: takes(0, () => NONE),
-  bytes: takes(0, (_, __, at) => refuse("bytes() is not supported", at)),
+  bytes: takes(
+    [0, 3],
+    (run, [source, ...args], at, keywords) => {
+      if (args.length || keywords.size) {
+        if (source?.kind !== "str" || (!args.length && !keywords.has("encoding")))
+          return refuse("bytes with an encoding needs a string here", at);
+        return run.callMethod(source, "encode", args, at, keywords);
+      }
+      if (!source) return bytes("");
+      if (source.kind === "bytes") return source;
+      if (source.kind === "str") return raise("TypeError", "string argument without an encoding", at);
+      if (source.kind === "int" || source.kind === "bool") {
+        if (Number(source.value) < 0) return raise("ValueError", "negative count", at);
+        return bytes(repeated("\0", source.value, at));
+      }
+      const units = run.iterate(source, at).map((item) => {
+        if (item.kind !== "int" && item.kind !== "bool") return refuse("bytes needs known integers here", at);
+        return byteUnit(item.value, "bytes", at);
+      });
+      return bytes(units.join(""));
+    },
+    "encoding",
+    "errors",
+  ),
   bytearray: takes(0, (_, __, at) => refuse("bytearray() is not supported", at)),
   issubclass: takes(2, (_, [type, wanted], at) => bool(isSubclassOf(type!, wanted!, at))),
   divmod: takes(2, (run, [left, right], at) =>

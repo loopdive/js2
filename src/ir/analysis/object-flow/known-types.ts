@@ -4,16 +4,19 @@
 // that reach its names, properties, parameters and results. It starts from the types the compiler proves and trusts no
 // annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
 import type ts from "typescript";
-import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
+import { CallLimit } from "./call-limit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
+import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
 import { isPrimitive, join, type Known, NONE, only } from "./known.js";
+import { symbolNamed } from "./name-symbols.js";
 import { Names } from "./names.js";
 import { isOnlyInt32 } from "./numbers.js";
 import type { ProgramFlow } from "./program-flow.js";
+import type { Key } from "./objects.js";
 import { onlyModule, type ProgramModules } from "./program-modules.js";
 import { indexSources, isBinding, isFunction, type Solved } from "./source-index.js";
 
@@ -25,14 +28,20 @@ export interface KnownTypes {
   /** What an expression, a name or a function has over all contexts; inside `flow.contexts.within`, in that one. */
   expression(node: ts.Expression): Known;
   declared(node: Solved): Known;
+  /** The keys that the access can spell: none where no value reaches it. */
+  keysOf(node: ts.ElementAccessExpression): readonly Key[];
   /** The initializer that gives the variable the only value it ever gets. A read before it finds undefined. */
   onlyValue(name: ts.Identifier): ts.Expression | undefined;
   /** (#9178) `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
   isInitialized(name: ts.Identifier): boolean;
   /** What the file declares the name with. */
   declarationOf(name: ts.Identifier): ts.Declaration | undefined;
+  /** Whether the program declares the name in any scope. */
+  isDeclaredSomewhere(name: string): boolean;
   /** Whether there is one binding of the declaration, which all code of the file can reach. */
   isAtTop(declaration: ts.Declaration): boolean;
+  /** (#10233) Whether the names of the file count as open only because another file runs code that it does not spell. */
+  isDynamicOnlyElsewhere(source: ts.SourceFile): boolean;
 }
 
 export interface Assumptions {
@@ -66,7 +75,7 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * (#10151) `hasLibrary`: a library's code runs with the file, and may store in the objects that it gets.
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
-  knownTypesWhile(() => true, source, checker, assumptions)!;
+  knownTypesWhile(() => () => true, source, checker, assumptions)!;
 
 /**
  * (#9554) Of 800 files in npm packages, analysed on their own on 2026-12-26, none took over 730,000 calls, and Acorn's
@@ -79,31 +88,77 @@ export const knownTypesInTime = (
   source: ts.SourceFile,
   checker: ts.TypeChecker,
   assumptions: Assumptions,
-): KnownTypes | undefined => knownTypesWhile(() => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS });
+): KnownTypes | undefined =>
+  knownTypesWhile(() => () => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS });
+
+/** Whether the analysis goes on: false as soon as it is known that nothing the caller wants will come of it. */
+type IsUseful = (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean;
 
 /**
- * The same, or undefined as soon as `isUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
+ * The same, or undefined as soon as `IsUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
  * long before the end that nothing it wants will come of it. It is asked after each round; what only an export reaches
- * has run after those from outside.
+ * has run after those from outside. `start` gives it for each analysis: there can be several
+ * (#10182, #10161).
  */
 export function knownTypesWhile(
-  isUseful: (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean,
+  start: () => IsUseful,
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  assumptions: Assumptions = {},
+): KnownTypes | undefined {
+  const { isScript = !api.isExternalModule(source), modules = onlyModule(source), audit } = assumptions;
+  const { mostCalls = Number.POSITIVE_INFINITY } = assumptions;
+  const run = (goesOn: () => IsUseful, runsDynamicCode: boolean, followsKeys = true): KnownTypes | undefined => {
+    const limit = new CallLimit(mostCalls, followsKeys);
+    const found = knownTypesOf(goesOn(), source, checker, {
+      ...assumptions,
+      isScript,
+      modules,
+      runsDynamicCode,
+      limit,
+    });
+    return limit.endedByKeys ? run(goesOn, runsDynamicCode, false) : found;
+  };
+  const dynamic = audit ? undefined : functionsWithDynamicCode(modules.sources, isScript);
+  if (!dynamic) return run(start, true);
+  let doesRun = false;
+  // (#10182) The first analysis leaves such code out, and goes on until it turns out to run.
+  const untilItRuns = (): IsUseful => {
+    const isUseful = start();
+    return (flow, hasRunFromOutside) => {
+      doesRun = dynamic.some((fn) => flow.functions.isEverReached(fn));
+      return !doesRun && isUseful(flow, hasRunFromOutside);
+    };
+  };
+  const found = run(untilItRuns, false);
+  return doesRun ? run(start, true) : found;
+}
+
+/** What differs between the analyses of one program. */
+interface Attempt {
+  readonly runsDynamicCode: boolean;
+  readonly limit: CallLimit;
+}
+
+function knownTypesOf(
+  isUseful: IsUseful,
   source: ts.SourceFile,
   checker: ts.TypeChecker,
   {
     proven,
     isCompiled = false,
-    isScript = !api.isExternalModule(source),
-    modules = onlyModule(source),
+    isScript,
+    modules,
+    runsDynamicCode,
     guardsKeys = false,
     suppliedGlobals = [],
     hasLibrary = false,
     audit,
-    mostCalls = Number.POSITIVE_INFINITY,
+    limit,
     work,
-  }: Assumptions = {},
+  }: Assumptions & Required<Pick<Assumptions, "isScript" | "modules">> & Attempt,
 ): KnownTypes | undefined {
-  const index = indexSources(source, checker, isScript, modules, audit !== undefined);
+  const index = indexSources(source, checker, isScript, modules, { isAudit: audit !== undefined, runsDynamicCode });
   const refine = (node: ts.Node, value: Known): Known => {
     const type = proven?.(node);
     if (type === undefined) return value;
@@ -120,11 +175,12 @@ export function knownTypesWhile(
     (flow) => new Names(flow, checker, index, refine, isCompiled, new Set(suppliedGlobals)),
     isScript,
     guardsKeys,
+    limit,
     audit,
   );
   const { flow, names } = evaluation;
-  flow.callsLeft = mostCalls;
   flow.outside.mayStore = hasLibrary;
+  work?.startOver();
   flow.work = work;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
@@ -136,7 +192,7 @@ export function knownTypesWhile(
       flow.growth.round++;
       if (audit) flow.outside.gatherShared();
       evaluation.round(functions, audit !== undefined || (isFull && isFirst));
-      if (flow.callsLeft <= 0 || !isUseful(flow, hasRunFromOutside)) return false;
+      if (limit.left <= 0 || !isUseful(flow, hasRunFromOutside)) return false;
     }
     return true;
   };
@@ -166,14 +222,16 @@ export function knownTypesWhile(
     if (!settle(isFull)) return undefined;
     if (isFull && before === flow.growth.count) break;
     isFull = runFromOutside();
-    if (flow.callsLeft <= 0) return undefined;
-    if (isFull && audit) break;
+    if (limit.left <= 0) return undefined;
+    if (isFull && audit && evaluation.tested.hasAll) break;
+    evaluation.tested.hasAll ||= isFull;
   }
   return {
     flow,
     sources: modules.sources,
     covers: (node) => modules.sources.has(node.getSourceFile()),
     expression: (node) => evaluation.valueHere(node),
+    keysOf: (node) => evaluation.keysHere(node.argumentExpression),
     declared: (node) => {
       const declared = (): Known | undefined => {
         if (isFunction(node)) return flow.functions.isReached(node) ? flow.functions.resultOf(node) : undefined;
@@ -185,10 +243,12 @@ export function knownTypesWhile(
       const symbol = evaluation.symbolOf(name);
       return symbol && evaluation.isOwn(symbol) ? symbol.valueDeclaration : undefined;
     },
+    isDeclaredSomewhere: (name) => names.isDeclaredSomewhere(name),
     isAtTop: index.isAtTop,
+    isDynamicOnlyElsewhere: index.isDynamicOnlyElsewhere,
     isInitialized: (name) => names.isInitialized(name),
     onlyValue(name) {
-      const symbol = evaluation.imported(identifierValueSymbol(checker, name));
+      const symbol = evaluation.imported(symbolNamed(checker, name));
       const declaration = symbol?.valueDeclaration;
       return declaration && api.isVariableDeclaration(declaration) && names.hasOneValue(symbol, name)
         ? declaration.initializer

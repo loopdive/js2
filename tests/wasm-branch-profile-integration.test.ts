@@ -8,8 +8,14 @@ import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/p
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { compile, compileMulti, type WasmBranchProfile } from "../src/index.js";
+import { readBranchHints } from "../src/emit/branch-hint-section.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
-import { inspectWasmCode, trainWasmBranchContexts } from "../src/emit/branch-hints.js";
+import {
+  applyWasmBranchContexts,
+  inspectWasmCode,
+  trainWasmBranchContexts,
+  withoutBranchHints,
+} from "../src/emit/branch-hints.js";
 
 const i32 = { kind: "i32" } as const;
 const literal = (value: number): Instr => ({ op: "i32.const", value });
@@ -137,6 +143,64 @@ it("keeps the stripped output and warns when contexts have insufficient support"
     expect(result).toMatchObject({ binary: input, optimized: true, warning: expect.stringMatching(/did not match/) });
     expect(result.branchHints).toBeUndefined();
   });
+});
+
+it("uses unique function directions only when requested, without names or executable changes", async () => {
+  const input = module(false, "");
+  const matched = trainWasmBranchContexts(profile, { matchFunctions: true });
+  expect(trainWasmBranchContexts(profile)).not.toHaveProperty("bodies");
+  await usingOptimizer([], async (calls) => {
+    const result = await optimizeBinaryAsync(input, { wasmBranchContexts: matched });
+    expect(result.branchHints).toBe(1);
+    expect(calls()).toEqual([{ names: false, hints: 0 }]);
+    expect(withoutBranchHints(result.binary)).toEqual(input);
+    const wasm = new WebAssembly.Module(result.binary as BufferSource);
+    expect(WebAssembly.Module.customSections(wasm, "name")).toHaveLength(0);
+    const { branch } = new WebAssembly.Instance(wasm).exports as { branch: (value: number) => number };
+    expect([branch(1), branch(0)]).toEqual([7, 11]);
+  });
+});
+
+it("keeps ambiguous training on aggregate votes and respects a matched abstention", () => {
+  const input = module(false, "");
+  const sample = profile.functions[0]!;
+  const duplicate = { ...sample, name: "another" };
+  const directions = (functions: WasmBranchProfile["functions"]) => {
+    const training = trainWasmBranchContexts({ ...profile, functions }, { matchFunctions: true });
+    const { binary } = applyWasmBranchContexts(input, training);
+    return readBranchHints(new WebAssembly.Module(binary as BufferSource))
+      .get(0)
+      ?.map((h) => h.usually);
+  };
+  expect(directions([sample, duplicate])).toBeUndefined();
+  const related = Array.from({ length: 4 }, (_, i) => ({
+    ...sample,
+    name: `other-${i}`,
+    opcodes: [1, ...sample.opcodes],
+  }));
+  expect(directions(related)).toEqual([1]);
+  expect(directions([...related, { ...sample, directions: [null] }])).toBeUndefined();
+  expect(directions([...related, { ...sample, directions: [0] }])).toEqual([0]);
+  expect(directions([...related, sample, duplicate])).toEqual([1]);
+});
+
+it("rejects invalid counts in a consulted vote bucket", () => {
+  const input = module(false, "");
+  const key = [...contexts.votes.keys()][0]!;
+  for (const counts of [[], [-1, 5], [0, NaN], [0.5, 5], [Number.MAX_SAFE_INTEGER, 1]]) {
+    const votes = new Map(contexts.votes);
+    votes.set(key, counts as [number, number]);
+    expect(() => applyWasmBranchContexts(input, { ...contexts, votes })).toThrow(/invalid Wasm branch votes/);
+  }
+});
+
+it("rejects malformed or incomplete directions before writing a matched hint", () => {
+  const input = module(false, "");
+  const key = profile.functions[0]!.opcodes.join(",");
+  for (const bits of [[], [2], Array(1)]) {
+    const bodies = new Map([[key, bits]]);
+    expect(() => applyWasmBranchContexts(input, { ...contexts, bodies })).toThrow(/invalid Wasm branch profile/);
+  }
 });
 
 it("retains optimized bytes on stale or malformed profiles and preserves ordinary defaults", async () => {

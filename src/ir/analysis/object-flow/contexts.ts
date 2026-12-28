@@ -88,13 +88,13 @@ export class Contexts {
   }
 
   /** The same for a variable: a `var` in a loop, or a function there, is one for all turns. */
-  copyOfVariable(symbol: ts.Symbol, declaration: ts.Declaration): object {
+  copyOfVariable(variable: object, declaration: ts.Declaration): object {
     const isOfTurn = isBlockScoped(declaration);
     const code = isOfTurn ? undefined : codeAround(declaration);
     const holder = outward(this.at(declaration)).find(
       (each) => !isTurn(each) || isOfTurn || codeAround(each.loop) !== code,
     );
-    return copyIn(holder, symbol);
+    return copyIn(holder, variable);
   }
 
   /** `item` and its copies in this turn of a loop and in what is around it: what one turn does, the code around does. */

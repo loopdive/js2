@@ -23,6 +23,11 @@ export class AnalysisWork {
   readonly #definitions = new Map<Known, Map<AbstractObject, Set<ts.Node>>>();
   readonly #unspelled = new Set<ts.Node>();
 
+  /** Another analysis of the program follows, which counts alone: what the last one did shows nothing of the program. */
+  startOver(): void {
+    for (const counted of [this.byExpression, this.byDefinition, this.#definitions, this.#unspelled]) counted.clear();
+  }
+
   evaluates(at: ts.Node): void {
     add(this.byExpression, at, EVALUATION);
   }

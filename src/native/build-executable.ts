@@ -5,9 +5,13 @@
 import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { sharedBytesModule } from "./shared-bytes-module.js";
+import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
 import { findClang, madeFor, NativeBuildError, run } from "./clang.js";
 import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
+import { SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
 
@@ -70,6 +74,42 @@ function webgpuFlags(folder: string, system: string): string[] {
   return [`-I${include}`, `-L${lib}`, "-lwgpu_native", ...[beside, lib].map((path) => `-Wl,-rpath,${path}`)];
 }
 
+/** The module behind the shared buffers of a program, with functions that the program and C can call. */
+const sharedBytesToLlvm = (system: string): string =>
+  moduleToLlvm(sharedBytesModule(), { names: Object.keys(SHARED_BYTES), prefix: SHARED_BYTES_PREFIX }, system);
+
+/** The files that make up the program for the system that clang names, by their names. */
+export function nativeSources(
+  binary: Uint8Array,
+  system: string,
+  main: ProgramMain = COMMAND,
+  { webgpu, library }: Pick<NativeOptions, "webgpu" | "library"> = {},
+): Record<string, string> {
+  const text = moduleToLlvm(binary, main.entries, system, library?.module);
+  const shares = text.includes(`@${SHARED_BYTES_PREFIX}`);
+  if (shares && system.includes("windows"))
+    throw new NativeBuildError(
+      "native programs that share memory between threads can be built on Linux and macOS, not on Windows yet",
+    );
+  const threads = text.includes("@js2_ask_threads(") ? nativeThreads(binary, system) : undefined;
+  const modules = { "program.ll": text, ...threads?.modules };
+  if (webgpu === undefined && Object.values(modules).some((module) => module.includes("@js2_webgpu(")))
+    throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
+  return {
+    ...modules,
+    ...(shares ? { "shared-bytes.ll": sharedBytesToLlvm(system) } : {}),
+    "runtime.c": [
+      ...(threads ? [HAS_THREADS_C] : []),
+      RUNTIME_C,
+      WASI_RUNTIME_C,
+      ...(shares ? [SHARED_BYTES_C] : []),
+      ...(threads ? [threads.host] : []),
+      ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
+      main.text,
+    ].join("\n"),
+  };
+}
+
 /**
  * Writes `binary`, which keeps its objects in linear memory, as a program for this machine. It is a WASI command unless
  * `main` starts it in another way.
@@ -86,19 +126,14 @@ export function buildExecutable(
     );
   const compiler = findClang(wanted);
   const system = madeFor(compiler);
-  const text = moduleToLlvm(binary, main.entries, system, library?.module);
-  if (webgpu === undefined && text.includes("@js2_webgpu("))
-    throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
+  const parts = nativeSources(binary, system, main, { webgpu, library });
   // Beside the result, so that it appears there finished or not at all.
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
   try {
-    const program = join(folder, "program.ll");
-    const runtime = join(folder, "runtime.c");
-    writeFileSync(program, text);
-    writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, ...(webgpu ? [WEBGPU_RUNTIME_C] : []), main.text].join("\n"));
+    for (const [name, part] of Object.entries(parts)) writeFileSync(join(folder, name), part);
     const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu, system) : [])];
-    const inputs = [program, runtime, ...(library?.link ?? [])];
+    const inputs = [...Object.keys(parts).map((name) => join(folder, name)), ...(library?.link ?? [])];
     runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);
     renameSync(unfinished, output);
   } finally {

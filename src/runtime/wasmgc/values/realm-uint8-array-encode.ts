@@ -18,7 +18,7 @@ import {
   shifted,
   whileLoopInstrs,
 } from "./emit-idioms.js";
-import { carrierLocal, carrierOf, slotOf, viewLength, type Definition } from "./realm-buffer-bodies.js";
+import { carrierLocal, carrierOf, getByte, slotOf, viewLength, type Definition } from "./realm-buffer-bodies.js";
 import {
   ALPHABET,
   PAD,
@@ -58,17 +58,14 @@ export function buildUint8ArrayEncodeDefinition(d: Uint8ArrayTextOperands): Defi
     i32(delta),
     { op: "i32.gt_u" },
     i32If(
-      [
-        get(L.view),
-        slotOf(d, "data"),
+      getByte(d, L.view, [
         get(L.view),
         slotOf(d, "byteOffset"),
         get(L.at),
         { op: "i32.add" },
         i32(delta),
         { op: "i32.add" },
-        { op: "sequence.get_unsigned", type: d.bytesTypeIdx },
-      ],
+      ]),
       [i32(0)],
     ),
   ];

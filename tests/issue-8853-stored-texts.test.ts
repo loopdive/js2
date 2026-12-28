@@ -35,6 +35,12 @@ describe("#8853 — the bytes of long texts", () => {
     expect(store.bytes).toHaveLength(bytes(outer) + others.reduce((sum, text) => sum + bytes(text), 0));
   });
 
+  it("are there once from the length of the shortest message (#10258)", () => {
+    const whole = letters.slice(0, 200);
+    const parts = Array.from({ length: 160 }, (_, at) => whole.slice(at, at + 33));
+    expect(storeTexts([whole, ...parts]).bytes).toHaveLength(storeTexts([whole]).bytes.length);
+  });
+
   it("begin and end inside a character of two units", () => {
     const whole = `${"a".repeat(70)}😀${"b".repeat(70)}`;
     const store = storeTexts([whole, whole.slice(0, 71), whole.slice(71)]);

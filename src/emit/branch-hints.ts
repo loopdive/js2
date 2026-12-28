@@ -1,4 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  centers,
+  contextDirections,
+  type Direction,
+  recordUnique,
+  trainContexts,
+  verifyDirections,
+  type WasmBranchContextProfile,
+} from "./branch-contexts.js";
 import { WasmEncoder } from "./encoder.js";
 import { isUncalledBody } from "./inlining-budget.js";
 import {
@@ -9,7 +18,7 @@ import {
   opensBlock,
   type CodeImmediate,
 } from "../wasm/code-immediates.js";
-import { inlineHotCalls, type HotCall } from "./hot-calls.js";
+import { inlineHotCalls, type HotCall, type HotPath } from "./hot-calls.js";
 import { specializeTypedBranches, type TypedBranch } from "./typed-branches.js";
 import { outlineColdArms } from "./cold-arms.js";
 import { customName } from "./cold-arm-types.js";
@@ -23,7 +32,7 @@ import {
   writeBranchHintSection,
 } from "./branch-hint-section.js";
 
-export type Direction = 0 | 1 | null;
+export type { Direction, WasmBranchContextProfile } from "./branch-contexts.js";
 type Body = { readonly name: string; readonly opcodes: readonly number[] };
 type Sample = Body & {
   readonly directions: readonly Direction[];
@@ -37,6 +46,8 @@ export interface WasmBranchProfile {
   readonly schema: "wasmgc-branch-hints-v1";
   readonly functions: readonly Sample[];
   readonly hotCalls?: readonly HotCall[];
+  /** Absent on older profiles. An empty list authorizes only the first level. */
+  readonly hotPaths?: readonly HotPath[];
   /** Call offsets after cold arms have moved to helpers. */
   readonly outlinedCalls?: readonly HotCall[];
   readonly typedBranches?: readonly TypedBranch[];
@@ -98,7 +109,7 @@ function decodeCode(bytes: Uint8Array, branches: boolean, names?: ReadonlyMap<nu
     section.payload,
     (offset, op, sub, j) => {
       const f = functions[j]!;
-      if (op === 4 || (branches && op === 13)) f.offsets.push(offset - f.start);
+      if (op === OP.if || (branches && op === OP.br_if)) f.offsets.push(offset - f.start);
       if (!branches) return;
       if (op === OP.br || op === OP.br_if) {
         immediate.pos = offset + 1;
@@ -118,12 +129,6 @@ function decodeCode(bytes: Uint8Array, branches: boolean, names?: ReadonlyMap<nu
   return { parts, functions, codeOffset: section.offset + 8 };
 }
 
-function centers({ opcodes }: Pick<Body, "opcodes">) {
-  const sites: number[] = [];
-  for (const [i, op] of opcodes.entries()) if (op === 4 || op === 13) sites.push(i);
-  return sites;
-}
-
 function check(condition: unknown): asserts condition {
   if (!condition) throw new Error("invalid Wasm branch profile");
 }
@@ -139,6 +144,15 @@ function validateProfile(profile: WasmBranchProfile) {
     check(Array.isArray(sites));
     for (const edge of sites)
       check(Array.isArray(edge) && edge.length === width && edge.every((i) => Number.isSafeInteger(i) && i >= 0));
+  }
+  if (profile.hotPaths !== undefined) {
+    check(Array.isArray(profile.hotPaths) && (profile.hotPaths.length === 0 || profile.hotCalls?.length));
+    for (const route of profile.hotPaths)
+      check(
+        Array.isArray(route) &&
+          (route.length === 5 || route.length === 7) &&
+          route.every((i) => Number.isSafeInteger(i) && i >= 0),
+      );
   }
   for (const f of profile.functions) {
     check(
@@ -162,18 +176,18 @@ function validateProfile(profile: WasmBranchProfile) {
             (op >= 0xd0 && op <= 0xd6) ||
             (op >= 256 && isDecodedPrefixedOpcode(op % 256, Math.floor(op / 256) - 1))),
       );
-      if (op === 4 || op === 13) {
+      if (op === OP.if || op === OP.br_if) {
         if (f.coldArms) {
           const mask = f.coldArms[hints]!;
-          check(Number.isInteger(mask) && mask >= 0 && mask <= (op === 4 ? 3 : 0));
+          check(Number.isInteger(mask) && mask >= 0 && mask <= (op === OP.if ? 3 : 0));
         }
         hints++;
       }
       if (opensBlock(op)) depth++;
       if (closesBlock(op)) depth--;
     }
-    check(!depth && hints === f.directions.length);
-    for (const bit of f.directions) check(bit === 0 || bit === 1 || bit === null);
+    check(!depth);
+    verifyDirections(f.directions, hints);
   }
 }
 const key = (f: Body) => JSON.stringify([f.name, f.opcodes]);
@@ -183,8 +197,8 @@ function index<T extends Body>(functions: readonly T[], training = false) {
   for (const f of functions) {
     const id = key(f);
     if (training && exact.has(id)) throw new Error("duplicate Wasm branch profile entry");
-    exact.set(id, exact.has(id) ? null : f);
-    names.set(f.name, names.has(f.name) ? null : f);
+    recordUnique(exact, id, f);
+    recordUnique(names, f.name, f);
   }
   return { exact, names };
 }
@@ -224,7 +238,9 @@ export function applyWasmBranchProfile(
   validateProfile(profile);
   const samples = index(profile.functions, true);
   const input = inspectWasmCode(binary);
-  const expanded = profile.hotCalls?.length ? inlineHotCalls(binary, input, profile.hotCalls) : binary;
+  const expanded = profile.hotCalls?.length
+    ? inlineHotCalls(binary, input, profile.hotCalls, { hotPaths: profile.hotPaths })
+    : binary;
   const inlined = expanded === binary ? input : inspectWasmCode(expanded);
   const typed = profile.typedBranches?.length
     ? specializeTypedBranches(expanded, inlined, profile.typedBranches)
@@ -239,15 +255,15 @@ export function applyWasmBranchProfile(
     const id = key(fn);
     const directions = samples.exact.get(id)?.directions;
     if (directions && targets.exact.get(id) === fn) {
-      const removed = split?.removed.get(j);
-      return removed?.size ? directions.filter((_, i) => !removed.has(i)) : directions;
+      const sources = split?.sources.get(j);
+      return sources ? sources.map((i) => (i === null ? null : directions[i]!)) : directions;
     }
     const source = samples.names.get(fn.name);
     if (source && targets.names.get(fn.name) === fn) return matchWindows(source, fn);
   });
   if (split && profile.outlinedCalls?.length) {
     const copied = new Map<number, Direction[]>();
-    const late = inlineHotCalls(split.binary, output, profile.outlinedCalls, { directions, copied });
+    const late = inlineHotCalls(split.binary, output, profile.outlinedCalls, { outlined: { directions, copied } });
     if (late !== split.binary)
       return writeBranchHints(late, inspectWasmCode(late), ({ j }) => copied.get(j) ?? directions[j]);
   }
@@ -268,61 +284,26 @@ export function outlineProfiledArms(
   return outlineColdArms(binary, code, masks);
 }
 
-const contextWindows = [12, 6, 3, 1] as const;
-type Votes = [zero: number, one: number];
-
-export interface WasmBranchContextProfile {
-  readonly schema: "wasmgc-branch-context-v1";
-  readonly votes: ReadonlyMap<string, Readonly<Votes>>;
-}
-
-function contextKey(opcodes: readonly number[], center: number, before: number) {
-  const start = Math.max(0, center - before);
-  return [before, center - start, ...opcodes.slice(start, center + 1 + Math.ceil(before / 2))].join(":");
-}
-
-/** Aggregate observed directions across named training code, without retaining its function names. */
-export function trainWasmBranchContexts(profile: WasmBranchProfile): WasmBranchContextProfile {
+/** Aggregate directions without retaining names. For related builds, also match
+ * unique whole opcode sequences. These predictions never select a code rewrite. */
+export function trainWasmBranchContexts(
+  profile: WasmBranchProfile,
+  { matchFunctions = false }: { matchFunctions?: boolean } = {},
+): WasmBranchContextProfile {
   validateProfile(profile);
   index(profile.functions, true);
-  const votes = new Map<string, Votes>();
-  for (const { opcodes, directions } of profile.functions) {
-    for (const [i, center] of centers({ opcodes }).entries()) {
-      const bit = directions[i]!;
-      if (bit === null) continue;
-      for (const before of contextWindows) {
-        const id = contextKey(opcodes, center, before);
-        let counts = votes.get(id);
-        if (!counts) votes.set(id, (counts = [0, 0]));
-        counts[bit]++;
-      }
-    }
-  }
-  return { schema: "wasmgc-branch-context-v1", votes };
+  return trainContexts(profile.functions, matchFunctions);
 }
 
-/** Apply aggregate training hints to a stripped standalone module. The first
- * context with enough votes decides whether to add a hint or abstain. */
+/** Apply metadata to a stripped standalone program. */
 export function applyWasmBranchContexts(binary: Uint8Array, profile: WasmBranchContextProfile) {
   check(profile?.schema === "wasmgc-branch-context-v1" && profile.votes instanceof Map);
+  check(profile.bodies === undefined || profile.bodies instanceof Map);
   const mod = standaloneModule(binary, true);
   if (WebAssembly.Module.customSections(mod, "name").length)
     throw new Error("expected stripped module without a name section");
   const target = decodeCode(binary, true);
-  return writeBranchHints(binary, target, (fn) =>
-    centers(fn).map((center): Direction => {
-      for (const before of contextWindows) {
-        const counts = profile.votes.get(contextKey(fn.opcodes, center, before));
-        if (!counts) continue;
-        const [zero, one] = counts;
-        const total = zero + one;
-        if (total < 4) continue;
-        if (Math.max(zero, one) < 0.9 * total) return null;
-        return one > zero ? 1 : 0;
-      }
-      return null;
-    }),
-  );
+  return writeBranchHints(binary, target, contextDirections(target.functions, profile));
 }
 
 /** Hints for an optimized module without a trained profile. Imports and names do not matter. What the module already

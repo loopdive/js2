@@ -27,6 +27,7 @@ import type { JsTag } from "../../checker/oracle.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { isStoredBeforeRead } from "../analysis/object-flow/first-store.js";
+import { localOf } from "../analysis/object-flow/locals.js";
 import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
 import { type BindingLeaf, bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
 import { literalLeafSource } from "../bindings/literal-pattern-plan.js";
@@ -108,11 +109,9 @@ export function sourceDynamicLocals(
     if (!ts.isVariableDeclarationList(list) || ts.isForInStatement(list.parent) || ts.isForOfStatement(list.parent))
       return false;
     const stores = laterStores(declaration);
-    return (
-      !!stores?.length &&
-      !stores.some((write) => storeRetypes("number", write)) &&
-      isStoredBeforeRead(declaration, checker)
-    );
+    if (!stores?.length || stores.some((write) => storeRetypes("number", write))) return false;
+    const local = localOf(declaration, stores, checker);
+    return local !== undefined && isStoredBeforeRead(declaration, local);
   });
   const mayCarry = solved((declaration: LocalDeclaration): boolean => {
     const initializer = createdWith(declaration);

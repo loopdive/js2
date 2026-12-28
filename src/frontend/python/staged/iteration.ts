@@ -2,7 +2,7 @@
 /** What a `for` loop, an unpacking or a function such as `zip` takes its values from. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { raise } from "./errors.js";
+import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { itemOf } from "./items.js";
 import { isSequence, itemsOf, knownItems, type Sequence } from "./lists.js";
@@ -10,6 +10,7 @@ import { comparison, lengthOf } from "./operators.js";
 import {
   Cells,
   type DictObject,
+  type Instance,
   int,
   IteratorObject,
   isNumber,
@@ -23,6 +24,49 @@ import {
   type Value,
   type View,
 } from "./values.js";
+
+/** The same bound applies whether a loop or list() consumes a user-defined iterator. */
+export const MAX_PASSES = 1_000_000;
+
+/** Both next(it) and a saved it.__next__ advance the very same iterator. */
+export function nextItem(run: Evaluator, iterator: IteratorObject, at: Node, otherwise?: Value): Value {
+  return iterator.next(at) ?? otherwise ?? run.raiseText("StopIteration", str(""), at, { args: [] });
+}
+
+/** Keep Python's object identity for iter(), adapting it only where a loop consumes it. */
+export function iterValue(run: Evaluator, value: Value, at: Node): IteratorObject | Instance {
+  if (value.kind !== "instance") return iteratorOf(run, value, at);
+  const own = run.special(value, "__iter__", [], at);
+  if (!own && value.type.find("__getitem__")) refuse("a loop over an instance needs __iter__", at);
+  if (!own) return raise("TypeError", `'${typeName(value)}' object is not iterable`, at);
+  if (own.kind === "iterator" || (own.kind === "instance" && own.type.find("__next__"))) return own;
+  return raise("TypeError", `iter() returned non-iterator of type '${typeName(own)}'`, at);
+}
+
+function advance(run: Evaluator, object: Instance, at: Node, stop: boolean): Value | undefined {
+  run.live?.proceed(at);
+  try {
+    return run.special(object, "__next__", [], at);
+  } catch (error) {
+    if (stop && error instanceof Raised) {
+      const end = run.builtins.get("StopIteration");
+      if (
+        error.value
+          ? end?.kind === "class" && error.value.type.order.includes(end)
+          : error.exception === "StopIteration"
+      )
+        return undefined;
+    }
+    throw error;
+  }
+}
+
+export function nextValue(run: Evaluator, object: Value, at: Node, otherwise?: Value): Value {
+  if (object.kind === "iterator") return nextItem(run, object, at, otherwise);
+  if (object.kind === "instance" && object.type.find("__next__"))
+    return advance(run, object, at, otherwise !== undefined) ?? otherwise!;
+  return raise("TypeError", `'${typeName(object)}' object is not an iterator`, at);
+}
 
 const ENDED = -1;
 
@@ -71,6 +115,10 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
         (index, node) => itemsOf(value, node)[index],
         placesOf(run, value),
       );
+    case "bytes":
+      return counting(run, "bytes_iterator", (index) =>
+        index < value.value.length ? int(value.value.charCodeAt(index)) : undefined,
+      );
     case "str": {
       const letters = [...value.value];
       return counting(run, "str_iterator", (index) => (index < letters.length ? str(letters[index]!) : undefined));
@@ -89,11 +137,13 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
       );
     }
     case "instance": {
-      const own = run.special(value, "__iter__", [], at);
-      if (own?.kind === "instance") return refuse("an instance as an iterator is not supported", at);
-      if (own) return iteratorOf(run, own, at);
-      if (value.type.find("__getitem__")) refuse("a loop over an instance needs __iter__", at);
-      break;
+      const own = iterValue(run, value, at);
+      if (own.kind === "iterator") return own;
+      let steps = 0;
+      return new IteratorObject(typeName(own), (node) => {
+        if (!run.live && steps++ >= MAX_PASSES) refuse("an iterator at compile time has too many steps", node);
+        return advance(run, own, node, true);
+      });
     }
   }
   return value.kind === "range" || (value.kind === "dynamic" && !isNumber(value))

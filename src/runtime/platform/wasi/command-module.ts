@@ -13,6 +13,8 @@ import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
 import { HOST_EXIT, HOST_FLUSH, HOST_STATUS, STREAM } from "../../../shared/contracts/host-io.js";
+import { sharedBytesStub } from "../../../shared/contracts/shared-bytes.js";
+import { THREAD_ERROR_STREAM } from "../../../shared/contracts/thread-host.js";
 import {
   SHARED_MEMORY_COPIES,
   SYSTEM_CONTRACTS,
@@ -50,6 +52,7 @@ const CHAR = "__stdout_char";
 const CLOSED_EXPORTS: readonly string[] = [START_UP, PREPARE, CHAR, ...Object.values(THROWN_VALUE_EXPORTS)];
 /** Where it keeps the text: as it prints, and as `PREPARE` leaves it for `CHAR`. */
 const TEXT = ["__stdout_acc", "__stdout_flat"];
+const SLEEP = sharedBytesStub("sleep");
 /** What a WASI host looks for. */
 const START = "_start";
 const MEMORY = "memory";
@@ -83,17 +86,30 @@ export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): nu
   return hasLibrary ? system.start + system.size : end;
 }
 
+export interface CommandOptions {
+  /** (#9503) Its clocks stand still while it runs. */
+  readonly hidesTime: boolean;
+  /** (#10123) Another program starts it on a thread, and learns what it throws. */
+  readonly isThread: boolean;
+}
+
+const ORDINARY: CommandOptions = { hidesTime: false, isThread: false };
+
 /** `program` belongs to its command afterwards: the functions its instructions name are renumbered in place. */
-export const toWasiCommand = <M extends PhysicalModuleStorage>(program: M, hidesTime: boolean): M =>
-  commandOf(program, hidesTime);
+export const toWasiCommand = <M extends PhysicalModuleStorage>(program: M, options: CommandOptions): M =>
+  commandOf(program, options);
 
 /** The command of `program` on a library that {@link withCommandSlots} made. Also what that holds is in its memory. */
-export const onCommandSlots = <M extends PhysicalModuleStorage>(program: M): M => commandOf(program, false, SLOTS);
+export const onCommandSlots = <M extends PhysicalModuleStorage>(program: M): M => commandOf(program, ORDINARY, SLOTS);
 
-function commandOf<M extends PhysicalModuleStorage>(program: M, hidesTime: boolean, slots?: readonly HostCall[]): M {
+function commandOf<M extends PhysicalModuleStorage>(
+  program: M,
+  options: CommandOptions,
+  slots?: readonly HostCall[],
+): M {
   const module = openModule(program);
   if (!module.memories.length) module.memories = [{ min: Math.ceil(hostAreaEnd(module) / PAGE_BYTES) }];
-  new CommandModule(module, hidesTime, slots).build();
+  new CommandModule(module, options, slots).build();
   return module;
 }
 
@@ -103,7 +119,7 @@ function commandOf<M extends PhysicalModuleStorage>(program: M, hidesTime: boole
  */
 export function withCommandSlots<M extends PhysicalModuleStorage>(library: M): M {
   const module = openModule(library);
-  new CommandModule(module, false, SLOTS).connectLibrary();
+  new CommandModule(module, ORDINARY, SLOTS).connectLibrary();
   fillSlots(module, 0);
   return module;
 }
@@ -127,7 +143,7 @@ class CommandModule {
 
   constructor(
     module: PhysicalModuleStorage,
-    private readonly hidesTime: boolean,
+    private readonly options: CommandOptions,
     /** Of a library and of a program on one: the calls it imports, in this order. Any other imports those it needs. */
     private readonly slots?: readonly HostCall[],
   ) {
@@ -173,9 +189,11 @@ class CommandModule {
     const writeBytes = this.#prints || this.#thrown ? this.#writeBytes(call) : undefined;
     const flush = this.#prints ? this.#flush(writeBytes!) : undefined;
     const flushed: Instr[] = flush === undefined ? [] : [i32Const(STREAM.output), { op: "call", funcIdx: flush }];
-    const time = this.hidesTime && this.#asksTime ? new StillTime(module, hostTime(call("clock_time_get"))) : undefined;
+    const time =
+      this.options.hidesTime && this.#asksTime ? new StillTime(module, hostTime(call("clock_time_get"))) : undefined;
     this.#connectTime(call, flushed, time);
     this.#connectHost(call, flush, flushed, time);
+    this.#flushBeforeSleep(flushed);
     return { call, writeBytes, flushed, time };
   }
 
@@ -329,6 +347,22 @@ class CommandModule {
     });
   }
 
+  /** (#10123) What was printed can be read while the program sleeps until another thread wakes it. */
+  #flushBeforeSleep(flushed: Instr[]): void {
+    const { functions } = this.#module;
+    const at = position(functions, SLEEP, (name) => name.endsWith(SLEEP));
+    if (at === undefined || flushed.length === 0) return;
+    const stub = functions[at]!;
+    // The new function is what the host's stands for; whoever calls the old one prints first.
+    const sleep = this.#define(stub.name, signatureAt(this.#module, stub.typeIdx), stub);
+    functions[at] = {
+      ...stub,
+      name: "__flush_and_sleep",
+      locals: [],
+      body: [...flushed, localGet(0), localGet(1), { op: "call", funcIdx: sleep }],
+    };
+  }
+
   /** (#9485) Lets arrays of bytes and the shared memory exchange their contents. */
   #connectCopies(): void {
     const { types, functions } = this.#module;
@@ -419,7 +453,11 @@ class CommandModule {
       open: this.#own(kind),
       writeText: this.#writeText("__write_thrown", unit, writeBytes),
     };
-    const { locals, body, unreadable } = thrownReportBody(writeBytes, reader);
+    const { locals, body, unreadable } = thrownReportBody(
+      writeBytes,
+      reader,
+      this.options.isThread ? THREAD_ERROR_STREAM : STREAM.error,
+    );
     // Reading a value may run a getter of the program, which may throw.
     const guarded = this.#catching([...body, { op: "return" }], [{ op: "drop" }, ...unreadable, { op: "return" }]);
     const report = this.#define("__report_thrown", { params: thrown, results: [] }, { locals, body: guarded });

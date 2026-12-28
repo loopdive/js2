@@ -7,7 +7,7 @@ import type { PackedFunction, PackedStorage } from "../../../wasm/physical/packe
 import { LiveCode } from "../../../wasm/physical/started-module.js";
 import { readsThrownValue } from "../../../shared/contracts/thrown-value-abi.js";
 import type { StateReader } from "./object-readers.js";
-import { nullOf, numberBytes, type ObjectTypes, slotAt } from "./object-types.js";
+import { nullOf, numberBytes, type ObjectType, type ObjectTypes, slotAt } from "./object-types.js";
 
 /** What a slot holds. */
 export type StartedValue =
@@ -37,6 +37,11 @@ export interface StartedHeap {
 
 /** What a value takes in the module, about, except in an array of numbers. */
 export const VALUE_BYTES = 3;
+
+export function startedObjectBytes(definition: ObjectType, length: number): number {
+  const inArray = definition.kind === "array" ? numberBytes(slotAt(definition, 0).type) : undefined;
+  return VALUE_BYTES + length * (inArray ?? VALUE_BYTES);
+}
 
 /** Nothing when a slot holds what no code can make, or when the values take more than `room` bytes. */
 export function readStartedHeap(
@@ -90,8 +95,7 @@ export function readStartedHeap(
     const type = reader.typeOf(object);
     const definition = types.get(type)!;
     const length = reader.lengthOf(type, object);
-    const inArray = definition.kind === "array" ? numberBytes(slotAt(definition, 0).type) : undefined;
-    left -= VALUE_BYTES + length * (inArray ?? VALUE_BYTES);
+    left -= startedObjectBytes(definition, length);
     if (left < 0) return false;
     const values: StartedValue[] = [];
     for (let position = 0; position < length; position++) {

@@ -129,15 +129,17 @@ const KERNELS = {
   string: ["Text of 1,000 pieces", "Append in a loop"],
 };
 
-function kernels([cold, warm]) {
-  const lane = (rows, id) => {
-    const row = rows.find(({ path }) => path.endsWith(`/${id}.ts`));
-    return relative(row?.jsUs, row?.wasmUs);
+export function kernels([cold, warm]) {
+  const lane = (build, key, id) => {
+    const rowOf = (rows) => rows.find(({ path }) => path.endsWith(`/${id}.ts`));
+    const speed = (row) => relative(row?.jsUs, row?.[`${key}Us`]);
+    const row = rowOf(warm);
+    return { build, cold: speed(rowOf(cold)), warm: speed(row), problem: row?.[`${key}Problem`] };
   };
   const programs = Object.entries(KERNELS).map(([id, [name, note]]) => ({
     name,
     note,
-    lanes: [{ build: "WasmGC", cold: lane(cold, id), warm: lane(warm, id) }],
+    lanes: [lane("WasmGC", "wasm", id), lane("Linear memory", "linear", id)],
     source: () => measuredCode(`../examples/benchmarks/${id}.ts`),
   }));
   return [{ programs: fastestFirst(programs) }];
@@ -172,6 +174,28 @@ function wasmtime([rows, sizes]) {
   return [{ programs }];
 }
 
+/** `compile` stands where compiling the text costs no time while the program runs. */
+const EVAL_TEXTS = {
+  known: { name: "Text known at compile time", note: "js2 compiles it with the program", compile: "in the build" },
+  "run-time": { name: "Text known only at run time: QuickJS", note: "js2 links the interpreter", compile: "none" },
+  "side-module": {
+    name: "Text known only at run time: side module",
+    note: "The host compiles it with js2 and links the module",
+  },
+};
+
+function evalTexts([data]) {
+  const programs = programsOf(SERIES.eval.rows(data)).map(({ name: id, lanes }) => {
+    const { compile, ...labels } = EVAL_TEXTS[id];
+    return {
+      ...labels,
+      lanes: lanes.map((lane) => ({ ...lane, compile: lane.compile ?? compile })),
+      source: async () => data.programs.find((program) => program.id === id).source.trim(),
+    };
+  });
+  return [{ programs }];
+}
+
 const RESULTS = "./results/";
 
 /** Every section: the files CI publishes, and how they become groups of programs. */
@@ -188,6 +212,7 @@ const SECTIONS = {
     files: ["wasm-host-wasmtime-hot-runtime.json", "wasm-host-wasmtime-module-size-per-test.json"],
     groups: wasmtime,
   },
+  eval: { files: [SERIES.eval.file], groups: evalTexts },
 };
 
 const loaded = new Map();

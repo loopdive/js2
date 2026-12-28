@@ -177,13 +177,14 @@ interface RecordAccess extends RecordKey {
 
 /** Match only exact live own keys. Callers establish a live compact record
  * and a non-null key before checking its immutable shape. */
-export function scanOwnRecordKeys(
+function scanOwnRecordKeys(
   d: RecordLayout,
   owner: number,
   key: number,
   hit: (position: number) => NeutralInstr[],
+  order = slots,
 ): NeutralInstr[] {
-  return slots.flatMap((position): NeutralInstr[] => [
+  return order.flatMap((position): NeutralInstr[] => [
     get(key),
     get(owner),
     ...readKey(d, position),
@@ -209,25 +210,47 @@ function guardNoRecordHashMatch(
   ]);
 }
 
-export function guardCompactFieldAbsence(
-  d: RecordLayout,
+export interface CompactFields {
+  layout: RecordLayout;
+  absent: number;
+  unique?: ReadonlySet<number>;
+}
+
+// Predicates often test flags appended after the constructor's fields.
+// Prefer the most recent inline slots, keeping spilled values last.
+const predicateOrder = [...slots.slice(0, lastInline + 1).reverse(), ...slots.slice(lastInline + 1)];
+
+export function readCompactPredicate(
+  { layout: d, absent, unique }: CompactFields,
   owner: number,
   key: number,
   length: number,
   keyHash: number,
-  absent: number,
   depth: number,
 ): NeutralInstr[] {
   return [
-    get(owner),
-    recordGet(d.object, O.count),
-    set(length),
+    ...scanOwnRecordKeys(
+      d,
+      owner,
+      key,
+      (position) => [...loadValue(d, owner, position), { op: "br", depth }],
+      predicateOrder,
+    ),
     get(key),
     hash(d),
     tee(keyHash),
     eqz,
     brIf(depth),
-    ...guardNoRecordHashMatch(d, owner, length, keyHash, depth),
+    // The literal caller admits only proven identities when a closed pool
+    // is available. The prototype can change independently of the shape.
+    ...(unique
+      ? []
+      : [
+          get(owner),
+          recordGet(d.object, O.count),
+          set(length),
+          ...guardNoRecordHashMatch(d, owner, length, keyHash, depth),
+        ]),
     get(owner),
     get(key),
     get(keyHash),

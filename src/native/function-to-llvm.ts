@@ -7,7 +7,7 @@
 // innermost handler, or returns to a caller that tests in turn. Entering a `try` costs nothing.
 
 import type { BranchHint } from "../emit/branch-hint-section.js";
-import { OP, SIMD } from "../emit/opcodes.js";
+import { GC, OP, SIMD } from "../emit/opcodes.js";
 import { CodeReader } from "./code-reader.js";
 import {
   type DecodedFunction,
@@ -20,6 +20,7 @@ import {
 } from "./decode-module.js";
 import { EXPLICIT_MEMORY } from "../link/instructions.js";
 import { blockType, catchClause, opensBlock, skipImmediates } from "./immediates.js";
+import { ATOMIC_OPERATIONS } from "./atomic-operations.js";
 import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
 import type { LlvmFunction } from "./llvm-definitions.js";
 import type { Cell, Lines, Machine } from "./machine.js";
@@ -690,14 +691,35 @@ class FunctionTranslation {
       case OP.ref_as_non_null:
         this.#trapIf(this.#define(`icmp eq ${this.#identity(this.#stack.at(-1)!)}, 0`), "null reference");
         return;
+      case GC.prefix:
+        this.#referenceTest(this.#code.u32());
+        return;
       case OP.misc_prefix:
         this.#bulk(this.#code.u32());
         return;
       case OP.simd_prefix:
         this.#vector(this.#code.u32());
         return;
+      case OP.atomic_prefix:
+        this.#atomic(this.#code.u32());
+        return;
     }
     throw new NativeUnsupportedError(`the instruction 0x${op.toString(16)}`);
+  }
+  /** CPython tests a C function pointer before choosing which indirect call to make. */
+  #referenceTest(op: number): void {
+    if (op !== GC.ref_test && op !== GC.ref_test_null)
+      throw new NativeUnsupportedError(`the GC instruction 0x${op.toString(16)}`);
+    const type = Number(this.#code.signed());
+    if (type < 0) throw new NativeUnsupportedError("ref.test of an abstract heap type");
+    // All indexed types the decoder admits are final function types. Zero is reserved for null.
+    const signature = this.#identity(this.#operand());
+    let value = this.#define(`icmp eq ${signature}, ${this.#names.signatureId(type)}`);
+    if (op === GC.ref_test_null) {
+      const empty = this.#define(`icmp eq ${signature}, 0`);
+      value = this.#define(`or i1 ${value}, ${empty}`);
+    }
+    this.#stack.push({ type: "i32", value, test: true });
   }
   #numeric(op: number): Operation | undefined {
     return this.#machine.numbers.get(op) ?? NUMERIC_OPERATIONS.get(op);
@@ -801,6 +823,26 @@ class FunctionTranslation {
         return;
     }
     throw new NativeUnsupportedError(`the instruction 0xfc ${op}`);
+  }
+
+  /** An atomic instruction: LLVM's own in the one order of all threads, the waiting ones from the C beside the module. */
+  #atomic(op: number): void {
+    const operation = ATOMIC_OPERATIONS.get(op);
+    if (!operation) throw new NativeUnsupportedError(`the instruction 0xfe ${op}`);
+    const { type, bits, operands, text } = operation;
+    const place = this.#place();
+    const [address, ...values] = this.#popMany(1 + operands.length) as [string, ...string[]];
+    const at = this.#address(place, address);
+    if (bits > 8) {
+      const low = this.#define(`and i64 ${this.#define(`ptrtoint ptr ${at} to i64`)}, ${bits / 8 - 1}`);
+      this.#trapIf(
+        this.#define(`icmp ne i64 ${low}, 0`),
+        "atomic access to an address that is no multiple of its size",
+      );
+    }
+    const result = text(at, values, (line) => this.#define(line));
+    if (type) this.#push(type, result);
+    else this.#emit(result);
   }
 
   #vector(op: number): void {

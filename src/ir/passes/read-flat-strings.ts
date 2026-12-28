@@ -2,7 +2,7 @@
 
 import type { IrLoop } from "../analysis/slot-ssa.js";
 import type { Definitions } from "../analysis/speculation.js";
-import { calledIntrinsic, isPlainCarrier } from "../core/node-questions.js";
+import { calledIntrinsic } from "../core/node-questions.js";
 import {
   asValueId,
   type IrFunction,
@@ -19,6 +19,7 @@ import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { conditionBuffer, placesOf } from "../packed/places.js";
 import { onPacked, readingOf } from "../packed/reading.js";
+import { guardedSearches, projectedText, reuseGuardedSearches } from "./guarded-searches.js";
 
 /**
  * (#9133) A loop reads the units of a flat string without a call: a test that it is flat, a test of the index and a
@@ -26,9 +27,15 @@ import { onPacked, readingOf } from "../packed/reading.js";
  * for everything is smaller.
  */
 export function readFlatStrings(fn: IrFunction): IrFunction {
-  const reads = readsInLoops(readingOf(fn));
-  if (reads.size === 0) return fn;
+  const packed = readingOf(fn);
+  if (!packed.inOrder().some((instr) => packed.flagsOf(instr) & Part.isLoop)) return fn;
+  const places = placesOf(packed);
+  const { reads, searches } = readsInLoops(packed, places);
+  const plan = guardedSearches(packed, places, searches);
+  if (!reads.size && !plan) return fn;
   return onPacked(fn, (packed) => {
+    if (plan) reuseGuardedSearches(packed, plan);
+    if (!reads.size) return true;
     const fresh = (): IrValueId => asValueId(packed.newValue());
     rewriteInstructions(packed, (instr, out) => {
       if (reads.has(instr)) {
@@ -41,18 +48,20 @@ export function readFlatStrings(fn: IrFunction): IrFunction {
 }
 
 /** The calls in loops that read a unit of a string. */
-function readsInLoops(packed: PackedFunction): ReadonlySet<number> {
+function readsInLoops(packed: PackedFunction, { rows, around }: ReturnType<typeof placesOf>) {
   const reads = new Set<number>();
-  if (!packed.inOrder().some((instr) => packed.flagsOf(instr) & Part.isLoop)) return reads;
-  const { rows, around } = placesOf(packed);
+  const searches: number[] = [];
   const repeats = new Uint8Array(packed.instrCount);
   for (const instr of rows) {
     const outer = around[instr]!;
     if (outer === NONE) continue;
     if (repeats[outer] || packed.flagsOf(outer) & Part.isLoop) repeats[instr] = 1;
-    if (repeats[instr] && calledIntrinsic(packed.sources[instr]!) === "js.object.string-char-code-at") reads.add(instr);
+    if (!repeats[instr]) continue;
+    const name = calledIntrinsic(packed.sources[instr]!);
+    if (name === "js.object.string-char-code-at") reads.add(instr);
+    if (name === "js.object.string-index-of") searches.push(instr);
   }
-  return reads;
+  return { reads, searches };
 }
 
 function unitOrNaN({ args, result, site }: IrInstrCall, fresh: () => IrValueId): readonly IrInstr[] {
@@ -113,13 +122,7 @@ function measuredText(bound: IrValueId, defs: Definitions): IrValueId | undefine
   if (size?.kind !== "unary" || size.op !== "i32.trunc_sat_f64_s") return;
   const length = defs.get(size.rand);
   if (length?.kind !== "string.len" || length.inputEncoding !== undefined) return;
-  const text = defs.get(length.value);
-  if (text?.kind !== "intrinsic" || text.id !== "js.value.as_string") return length.value;
-  const carrier = text.args[0]!;
-  const copy = defs.get(carrier);
-  return copy?.kind === "coerce.to_externref" && isPlainCarrier(defs.get(copy.value)?.resultType)
-    ? copy.value
-    : carrier;
+  return projectedText(length.value, defs) ?? length.value;
 }
 
 function isCountFromZero(loop: IrLoop, index: IrValueId, defs: Definitions): boolean {

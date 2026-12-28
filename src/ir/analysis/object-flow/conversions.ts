@@ -56,6 +56,10 @@ const LEAVES_HELD: readonly RegExp[] = [
   /^RegExp\.prototype\.(exec|test)$/,
 ];
 
+/** (#10199) Whether the built-in function only turns the object into text, and of what it holds the elements of an array. */
+const makesText = (path: string, { code, isIterable }: AbstractObject): boolean =>
+  path === "Function.prototype.toString" ? code !== undefined : path === "Array.prototype.toString" && isIterable;
+
 /** The position of the first argument that is an index, for those of them that take one. */
 const FIRST_INDEX: Readonly<Record<string, number>> = {
   at: 0,
@@ -79,6 +83,15 @@ const isOnlyArray = ({ types, open }: Known): boolean =>
 
 const isNoFunction = (type: Type): boolean => typeof type === "string" || type.code === undefined;
 
+const JOIN = "Array.prototype.join";
+
+/**
+ * (#9979) What the built-in function at `path` makes a text of as an operator does: each element, also one that a
+ * prototype has where the array has a hole.
+ */
+export const joinedBy = (path: string, self: Known): Known =>
+  path === JOIN ? join(...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed()))) : NONE;
+
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
@@ -91,13 +104,7 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
   if (ON_PROMISES.test(path)) return self;
   if (REPLACES.test(path)) return join(self, argument(args, 0), keep(argumentsFrom(args, 1), isNoFunction));
-  // (#9979) It makes a text of each element, also of one that a prototype has where the array has a hole.
-  if (path === "Array.prototype.join")
-    return join(
-      likeArrays(self),
-      argument(args, 0),
-      ...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed())),
-    );
+  if (path === JOIN) return join(likeArrays(self), argument(args, 0));
   if (CONVERTS.test(path)) return argumentsFrom(args, 0);
   // (#10028) It takes the numbers of a typed array as they are.
   if (path === "%TypedArray%.prototype.set") return join(withoutTypedArrays(argument(args, 0)), argumentsFrom(args, 1));
@@ -119,22 +126,27 @@ const HAS_OWN_TEXT: ReadonlySet<unknown> = new Set(["Object.prototype", "Functio
 
 export class Conversions {
   readonly #roots: Cell;
-  readonly #addends: Cell;
-  /** What built-ins get that can also convert what it holds. */
+  readonly #operands: Cell;
+  /** Those of them that a built-in function gets. */
+  readonly #given: Cell;
+  /** What such a function gets that can also convert what it holds. */
   readonly #unpacked: Cell;
   /** The function that a bound one calls. */
   readonly #targets = new Map<AbstractObject, Known>();
 
   constructor(private readonly flow: ProgramFlow) {
     this.#roots = new Cell(flow.growth);
-    this.#addends = new Cell(flow.growth);
+    this.#operands = new Cell(flow.growth);
+    this.#given = new Cell(flow.growth);
     this.#unpacked = new Cell(flow.growth);
   }
 
   /** `builtIn`: the path of the built-in function that gets them. */
   add(values: Known, builtIn?: string): void {
     this.#roots.add(values);
-    if (builtIn !== undefined && !LEAVES_HELD.some((path) => path.test(builtIn))) this.#unpacked.add(values);
+    if (builtIn === undefined) return;
+    this.#given.add(keep(values, (type) => typeof type === "string" || !makesText(builtIn, type)));
+    if (!LEAVES_HELD.some((path) => path.test(builtIn))) this.#unpacked.add(values);
   }
 
   /** Each of the functions gives what `target` gives. */
@@ -142,44 +154,55 @@ export class Conversions {
     for (const object of objectsOf(functions)) this.#targets.set(object, target);
   }
 
-  /** (#9117) The operands of `+`, which runs their own `toString` or `valueOf` and takes nothing else out of them. */
-  addAddends(values: Known): void {
-    this.#addends.add(values);
-  }
-
-  get addends(): ReadonlySet<AbstractObject> {
-    return new Set(objectsOf(this.#addends));
+  /**
+   * (#9117) What an operator, a key or a template converts: it runs the value's own `toString` or `valueOf` and takes
+   * nothing else out of it.
+   */
+  addOperands(values: Known): void {
+    this.#operands.add(values);
   }
 
   /**
-   * What is converted, with all that a built-in could take out of it: what it holds, and what its functions give.
-   * `isApart`: leaves out such an object as long as only `+` converts it.
+   * What is converted, and all that a built-in could take out of what it gets: what that holds, and what its functions
+   * give. (#10050) An operator or a key only calls the conversion methods, and takes out nothing else.
+   * `isApart`: leaves out such an object as long as only operators, keys and templates convert it.
    */
-  reached(isApart: (object: AbstractObject) => boolean = () => false): ReadonlySet<AbstractObject> {
-    const found = new Set(objectsOf(join(this.#roots, this.flow.thrown)));
-    for (const object of this.addends) if (!isApart(object)) found.add(object);
-    return this.#withHeld(found);
+  reached(isApart?: (object: AbstractObject) => boolean): ReadonlySet<AbstractObject> {
+    // Code outside the file only gets at what a thrown object holds by handing it back.
+    const thrown = this.flow.outside.canHandIn ? this.flow.thrown : NONE;
+    const given = this.#withHeld(new Set(objectsOf(join(this.#given, thrown))));
+    return new Set([...this.becomeText(isApart), ...given]);
   }
 
-  /** What each of them holds and what its functions give is among them too. */
+  /**
+   * What each of them holds and what its functions give is among them too. Of what the file stores in a built-in object,
+   * `Outside.mayRead` leaves only the elements to find here.
+   */
   #withHeld(found: Set<AbstractObject>): ReadonlySet<AbstractObject> {
-    return closure(found, (object) => join(object.held(), this.#targets.get(object) ?? this.#resultsOf(object)));
+    return closure(found, (object) =>
+      object.isBuiltIn ? object.indexed() : join(object.held(), this.#targets.get(object) ?? this.#resultsOf(object)),
+    );
   }
 
   /** (#9902) The objects that become text, with those that others among them hold and take theirs from. */
-  #becomeText(): ReadonlySet<AbstractObject> {
-    const found = new Set(objectsOf(join(this.#roots, this.#addends, this.flow.thrown)));
-    return closure(found, (object) => (convertsHeld(object) ? heldByChain(object) : NONE));
+  becomeText(isApart: (object: AbstractObject) => boolean = () => false): ReadonlySet<AbstractObject> {
+    const others = (values: Known): Known => keep(values, (type) => typeof type === "string" || !isApart(type));
+    const found = new Set(objectsOf(join(this.#roots, this.flow.thrown, others(this.#operands))));
+    return closure(found, (object) => {
+      if (object.isBuiltIn || !convertsHeld(object)) return NONE;
+      // The text of an array is that of its elements, which it converts as an operator does.
+      return object.isIterable ? others(heldByChain(object)) : heldByChain(object);
+    });
   }
 
   /** Those of them whose getters a conversion can run, which no read in the file tells. */
   runGetters(): readonly AbstractObject[] {
-    return [...this.#becomeText()].filter(convertsHeld);
+    return [...this.becomeText()].filter(convertsHeld);
   }
 
   /** Whether an object made by `code`, a function or class of the file, can become text. So can one handed out. */
   textsOfFunctions(): (code: ts.Node) => boolean {
-    const converted = new Set([...this.#becomeText(), ...this.#withHeld(new Set(objectsOf(this.#unpacked)))]);
+    const converted = new Set([...this.becomeText(), ...this.#withHeld(new Set(objectsOf(this.#unpacked)))]);
     const kept = new Set<ts.Node | string>();
     // The text of an instance is not that of its class. Code outside the file finds the class through one that it gets.
     for (const object of this.flow.objects())
@@ -218,8 +241,8 @@ function convertsHeld(object: AbstractObject): boolean {
 const heldByChain = (object: AbstractObject): Known =>
   join(...[...object.chain()].filter(({ isBuiltIn }) => !isBuiltIn).map((each) => each.held()));
 
-/** `found`, and all that `taken` gives for one of them that the file makes. */
+/** `found`, and all that `taken` gives for one of them. */
 function closure(found: Set<AbstractObject>, taken: (object: AbstractObject) => Known): ReadonlySet<AbstractObject> {
-  for (const object of found) if (!object.isBuiltIn) for (const each of objectsOf(taken(object))) found.add(each);
+  for (const object of found) for (const each of objectsOf(taken(object))) found.add(each);
   return found;
 }

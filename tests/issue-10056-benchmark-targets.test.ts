@@ -9,14 +9,23 @@ import { measureCold } from "../benchmarks/cold/measure.mjs";
 import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.js";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { groupsFor } from "../website/components/benchmark-programs.js";
-import { comparable, lanesFor, SERIES, TARGETS } from "../website/components/benchmark-speed-data.js";
+import {
+  comparable,
+  lanesFor,
+  SERIES,
+  targetIn,
+  TARGETS,
+  withTarget,
+} from "../website/components/benchmark-speed-data.js";
 import { runtimeInputDriver } from "./dogfood/acorn-runtime-input.mjs";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
 
-async function compiled(program: Parameters<typeof compilePreparedBenchmark>[0]) {
-  const build = await compilePreparedBenchmark(program, NATIVE_COMPILE);
+// Match the published microbenchmarks (4) and Acorn (3). An unoptimized module hid the type regression in #10227.
+async function compiled(program: Parameters<typeof compilePreparedBenchmark>[0], optimizeLevel: 3 | 4) {
+  const build = await compilePreparedBenchmark(program, { ...NATIVE_COMPILE, optimizeLevel });
   if (!build.ok) throw new Error(build.error);
+  expect(build.optimized, build.optimizeWarning).toBe(true);
   return build.binary;
 }
 
@@ -30,7 +39,7 @@ describe("native benchmark programs", () => {
   it("time their export, warm and cold, and tell its result", async () => {
     const program = typedEntryProgram("export function run(n) { return n / 8; }", [{ name: "run", arity: 1 }]);
     const native = join(folder, "number");
-    buildNativeBenchmark(await compiled(program), native, { entry: "run", takesNumber: true });
+    buildNativeBenchmark(await compiled(program, 4), native, { entry: "run", takesNumber: true });
     const run = runNativeBenchmark(native, { argument: 21, warmup: 2, samples: 3, sampleUs: 50 });
     expect(Number(run.result)).toBe(2.625);
     expect(run.samplesUs).toHaveLength(3);
@@ -49,7 +58,7 @@ export function check(): number { if (calls !== 3) throw new Error("not three ca
     const textFile = join(folder, "text.utf16");
     writeFileSync(textFile, Buffer.from("größer 😀 ".repeat(20), "utf16le"));
     const program = { files: { "entry.ts": source }, entry: "entry.ts" };
-    buildNativeBenchmark(await compiled(program), native, { entry: "size", takesText: true, last: "check" });
+    buildNativeBenchmark(await compiled(program, 3), native, { entry: "size", takesText: true, last: "check" });
     expect(runNativeBenchmark(native, { textFile, samples: 2 })).toMatchObject({ result: "200", batchSize: 1 });
     expect(() => runNativeBenchmark(native, { textFile, samples: 1 })).toThrow("the program stopped");
   });
@@ -65,6 +74,14 @@ describe("the filter of the website", () => {
     expect(lanesFor(null, all)).toEqual(all);
     expect(builds(lanesFor("native", all))).toEqual(["Native"]);
     expect(builds(lanesFor("linear", all))).toEqual(["Linear memory, Node.js", "Linear memory, Wasmtime"]);
+  });
+
+  it("starts with linear memory, and the address keeps any other choice (#10176)", () => {
+    const page = "https://example.org/performance.html";
+    expect(targetIn(page)).toBe("linear");
+    expect(targetIn(`${page}?target=unknown`)).toBe("linear");
+    for (const target of [null, ...Object.keys(TARGETS)]) expect(targetIn(withTarget(page, target))).toBe(target);
+    expect(withTarget(`${page}?target=native#octane`, "linear")).toBe(`${page}#octane`);
   });
 
   it("keeps other runtimes beside the chosen target, but not alone", () => {

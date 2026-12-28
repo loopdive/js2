@@ -66,7 +66,7 @@ export function isValueBridgeName(name: string): boolean {
 
 /** Whether a file is one that the compiler joins to the program for the bridge (`value-bridge-handles.ts`). */
 export function isValueBridgeFile(fileName: string): boolean {
-  return isValueBridgeName(fileName.slice(fileName.lastIndexOf("/") + 1));
+  return isValueBridgeName(fileName.slice(Math.max(fileName.lastIndexOf("/"), fileName.lastIndexOf("\\")) + 1));
 }
 
 /** Answers of the module's `kind(value)`. */

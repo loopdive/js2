@@ -2,6 +2,8 @@
 
 import { canonicalTypes } from "../../src/backend/wasmgc/program/canonical-gc-types.js";
 import { absoluteFuncIndex } from "./absolute-func-index.js";
+import type { NeutralInstr, PlainInstr } from "../../src/wasm/model/neutral-instructions.js";
+import type { PhysicalModuleStorage } from "../../src/wasm/physical/module-reservations.js";
 import type { Instr, WasmModule } from "../../src/ir/types.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../src/runtime/wasmgc/values/closure-layouts.js";
 import { PROP_ENTRY_FIELD } from "../../src/runtime/wasmgc/values/object-layouts.js";
@@ -9,7 +11,10 @@ import { indexPhysicalTypes } from "../../src/wasm/physical/type-layout.js";
 import { walkInstructionDag } from "../../src/wasm/model/instruction-walk.js";
 
 /** Increment an exported counter on a diagnostic copy of a closed Prepared module. */
-export function counter(mod: WasmModule, name: string): Instr[] {
+export function counter(
+  mod: Pick<PhysicalModuleStorage<NeutralInstr | Instr>, "imports" | "globals" | "exports">,
+  name: string,
+): PlainInstr[] {
   if (mod.imports.some((entry) => entry.desc.kind === "global")) throw new Error("Expected no imported globals");
   const index = mod.globals.length;
   mod.globals.push({ name, type: { kind: "i32" }, mutable: true, init: [{ op: "i32.const", value: 0 }] });

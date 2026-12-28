@@ -45,15 +45,18 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // What the module offers its host.
   hostBridge: refused("Leave it out: wrapCompiledExports() carries strings, arrays and objects.", "auto", "off"),
-  wit: refused(undefined, false),
+  wit: "read",
+  component: "read",
+  wasiVersion: "read",
   link: refused(),
   deferTopLevelInit: "forwarded",
   exceptionKindExport: refused(undefined, false),
   hostServices: refused(INTERNAL),
   jsStringBuiltins: "read",
   hideTime: "forwarded",
+  isThread: refused("Leave it out: it is for the programs that a `Worker` starts.", false),
   strictNoHostImports: "no effect", // What a module imports follows from its program alone.
-  runtimeEvalProvider: "no effect", // Code from a text made at run time throws.
+  runtimeEvalProvider: "read",
 
   // One realm out of several modules.
   standaloneScriptVarBindings: refused(undefined, false),

@@ -4,6 +4,7 @@
 // or what `system/windows-c.ts` gives in its place. A program that imports anything
 // else is refused while it is compiled.
 
+import { THREAD_ERROR_STREAM } from "../shared/contracts/thread-host.js";
 import { HOST_CALL_PARAMETERS, hostParameterType } from "../shared/contracts/system-calls.js";
 
 /** The parameters of every call; all but `proc_exit` answer an error number, an `i32`. */
@@ -71,8 +72,21 @@ static u32 wasi_done(const memory *m, ssize_t done, u32 done_at) {
   store_u32(wasi_at(m, done_at, 4), (u32)done);
   return WASI_OK;
 }
+#ifdef JS2_THREADS
+void js2_keep_error(const void *text, size_t length);
+#endif
 u32 js2_fd_write(const memory *m, u32 fd, u32 list, u32 count, u32 done) {
   vector all = wasi_vector(m, list, count);
+#ifdef JS2_THREADS
+  if (fd == ${THREAD_ERROR_STREAM}) {
+    ssize_t size = 0;
+    for (int i = 0; i < all.count; i++) {
+      js2_keep_error(all.parts[i].iov_base, all.parts[i].iov_len);
+      size += (ssize_t)all.parts[i].iov_len;
+    }
+    return wasi_done(m, size, done);
+  }
+#endif
   return wasi_done(m, writev((int)fd, all.parts, all.count), done);
 }
 u32 js2_fd_read(const memory *m, u32 fd, u32 list, u32 count, u32 done) {
@@ -298,6 +312,18 @@ COLD int wasi_clock(u32 id, u64 *now) {
   *now = (u64)time.tv_sec * 1000000000u + (u64)time.tv_nsec;
   return 1;
 }
+/* The embedder ABI uses milliseconds and unsigned 32-bit samples, both as doubles. */
+static double milliseconds(u32 id) {
+  u64 now;
+  if (!wasi_clock(id, &now)) trap("clock unavailable");
+  return id ? (double)now / 1000000.0 : (double)(now / 1000000u);
+}
+double js2___date_now(void) { return milliseconds(0); }
+double js2___monotonic_now(void) { return milliseconds(1); }
+double js2___random_bits(void) {
+  u32 bits;
+  return getentropy(&bits, sizeof(bits)) ? __builtin_nan("") : (double)bits;
+}
 u32 js2_clock_time_get(const memory *m, u32 id, u64 precision, u32 at) {
   u64 now;
   (void)precision;
@@ -316,7 +342,11 @@ u32 js2_random_get(const memory *m, u32 at, u32 length) {
   return WASI_OK;
 }
 u32 js2_sched_yield(const memory *m) { (void)m; sched_yield(); return WASI_OK; }
-__attribute__((noreturn)) void js2_proc_exit(const memory *m, u32 code) { (void)m; exit((int)code); }
+__attribute__((noreturn)) void js2_proc_exit(const memory *m, u32 code) {
+  (void)m;
+  if (when_ended) when_ended(code, 0);
+  exit((int)code);
+}
 /* Clocks and readable or writable files; one event at least when it returns. */
 u32 js2_poll_oneoff(const memory *m, u32 in, u32 out, u32 count, u32 count_at) {
   struct pollfd files[1024];

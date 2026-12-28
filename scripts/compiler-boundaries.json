@@ -92,7 +92,8 @@
         "src/frontend/typescript-names.ts",
         "src/frontend/typescript-package.ts",
         "src/frontend/typescript-syntax",
-        "src/frontend/function-export-signature.ts"
+        "src/frontend/function-export-signature.ts",
+        "src/ir/classes/shared-accessors.ts"
       ],
       "required": true,
       "entries": [
@@ -246,6 +247,7 @@
         "src/ir/analysis/evaluate-function.ts",
         "src/ir/analysis/fold-machine-operators.ts",
         "src/ir/analysis/operator-results.ts",
+        "src/ir/analysis/number-pairs.ts",
         "src/ir/analysis/stored-reads.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
@@ -443,6 +445,7 @@
         "src/backend/wasmgc/program/cold-branches.ts",
         "src/backend/wasmgc/program/fused-property-numbers.ts",
         "src/backend/wasmgc/program/fused-property-read.ts",
+        "src/backend/wasmgc/program/empty-array-creation.ts",
         "src/backend/wasmgc/program/global-variable-cells.ts",
         "src/backend/wasmgc/program/global-variable-slots.ts",
         "src/backend/wasmgc/program/string-method-slots.ts",
@@ -482,6 +485,7 @@
         "src/backend/wasmgc/program/record-shadowing.ts",
         "src/backend/wasmgc/program/sloppy-receiver-prologue.ts",
         "src/backend/wasmgc/program/global-locals.ts",
+        "src/backend/wasmgc/program/cursor-context-fields.ts",
         "src/backend/wasmgc/program/cursor-guard-proofs.ts",
         "src/backend/wasmgc/program/cursor-descriptor-proof.ts",
         "src/backend/wasmgc/program/source-closure-call-proof.ts",
@@ -501,6 +505,7 @@
         "src/backend/wasmgc/program/receiver-layout-bodies.ts",
         "src/backend/wasmgc/program/receiver-layout.ts",
         "src/backend/wasmgc/program/nested-receiver-fields.ts",
+        "src/backend/wasmgc/program/nested-value-consumers.ts",
         "src/backend/wasmgc/program/nested-field-proof.ts",
         "src/backend/wasmgc/program/bound-groups.ts",
         "src/backend/wasmgc/program/cursor-method-tags.ts",
@@ -875,6 +880,11 @@
     "mixed-needs-split": []
   },
   "externalPackages": [
+    {
+      "name": "@bytecodealliance/jco",
+      "layers": ["compiler"],
+      "reason": "Optional build tool for encoding components and adapting WASI commands."
+    },
     {
       "name": "node:*",
       "layers": ["frontend-ts", "compiler", "legacy-host", "standalone-platform"],
@@ -3068,6 +3078,14 @@
       "nextBoundary": "Frontend source scan for the objects a program needs (#9345: an Array method called on a string); moves with source-plain-objects.ts, its one user."
     },
     {
+      "path": "src/ir/objects/entry-facts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend source scan for how a program's agent runs (#10122: whether it shares bytes); moves with source-plain-objects.ts, its one user."
+    },
+    {
       "path": "src/ir/objects/realm-record.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3300,6 +3318,11 @@
       "nextBoundary": "Frontend lowering of the initializers decorators add (#10131); moves with class-values.ts."
     },
     {
+      "path": "src/ir/classes/shared-accessors.ts",
+      "state": "clean",
+      "layer": "frontend-ts"
+    },
+    {
       "path": "src/ir/classes/class-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3527,6 +3550,14 @@
     },
     {
       "path": "src/stdlib/web/body.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/web/cloneable.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -6707,6 +6738,11 @@
       "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
+      "path": "src/runtime/page-drawing.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-elements.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -6717,7 +6753,17 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/page-grants.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/page-mount.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
     },
@@ -7008,6 +7054,22 @@
       "destination": "frontend-ts",
       "owner": "9227",
       "nextBoundary": "JSDoc types of Node's modules (#9227); moves with module-files.ts."
+    },
+    {
+      "path": "src/node-library/vm-context.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10245",
+      "nextBoundary": "Move the standalone context emitter with vm-module.ts and separate its realm implementation from frontend script parsing."
+    },
+    {
+      "path": "src/node-library/vm-methods.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10245",
+      "nextBoundary": "Move the vm import eligibility check with outline.ts and shipped-modules.ts."
     },
     {
       "path": "src/node-library/vm-module.ts",
@@ -8363,6 +8425,16 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/shared-bytes.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/thread-host.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/runtime/platform/embedder/host-services.ts",
       "state": "clean",
       "layer": "standalone-platform"
@@ -8379,6 +8451,26 @@
     },
     {
       "path": "src/runtime/platform/text-memory.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/shared-bytes/connect-program.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/shared-bytes/shared-bytes-bodies.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/shared-bytes/shared-words.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/shared-bytes/waiter-list.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -9565,6 +9657,22 @@
       "nextBoundary": "Moves with src/run/run-program.ts; the module graph it reads is the frontend's."
     },
     {
+      "path": "src/run/thread-cluster.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/run-program.ts; it is the host of that program's threads."
+    },
+    {
+      "path": "src/run/wasi-command.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/thread-cluster.ts, whose threads are such commands."
+    },
+    {
       "path": "src/shared/contracts/native-output.ts",
       "state": "clean",
       "layer": "foundation"
@@ -9635,6 +9743,14 @@
     },
     {
       "path": "src/ir-option/on-stored-image.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9263",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls."
+    },
+    {
+      "path": "src/ir-option/threaded-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

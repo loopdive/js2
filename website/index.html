@@ -401,6 +401,87 @@
         line-height: 1.72;
       }
 
+      .node-results {
+        grid-template-columns: repeat(2, 1fr);
+        margin-top: 32px;
+      }
+
+      .node-results strong {
+        display: inline-block;
+        margin-right: 0.4rem;
+        color: var(--fg);
+        font-size: clamp(32px, 4vw, 52px);
+        letter-spacing: -0.045em;
+        line-height: 1.1;
+      }
+
+      @media (max-width: 420px) {
+        .node-results strong {
+          display: block;
+        }
+      }
+
+      .node-results progress {
+        display: block;
+        width: 100%;
+        height: 8px;
+        margin: 14px 0 18px;
+        accent-color: #57dba4;
+        color-scheme: dark;
+      }
+
+      .wasi-results {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        margin: 36px 0 24px;
+        border: 1px solid var(--line);
+      }
+
+      .wasi-results h3 {
+        font-size: 21px;
+        text-transform: none;
+        letter-spacing: -0.02em;
+        margin-bottom: 6px;
+      }
+
+      .wasi-results strong {
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .wasi-results progress {
+        display: block;
+        width: 100%;
+        height: 10px;
+        margin: 18px 0 8px;
+        accent-color: #7dd3fc;
+      }
+
+      .wasi-notes {
+        color: var(--fg-soft);
+        line-height: 1.65;
+      }
+
+      .wasi-notes summary {
+        color: var(--fg);
+        cursor: pointer;
+      }
+
+      @media (max-width: 900px) {
+        .wasi-results {
+          grid-template-columns: 1fr;
+        }
+
+        .wasi-results .feature-card {
+          padding: 26px;
+          border: none;
+        }
+
+        .wasi-results .feature-card + .feature-card {
+          border-top: 1px solid var(--line);
+        }
+      }
+
       /* Conformance diagrams */
       .conformance-diagrams {
         display: grid;
@@ -752,6 +833,32 @@
         grid-template-columns: 1fr 1fr;
         gap: 72px;
         align-items: center;
+      }
+
+      .ocap-link {
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
+
+      #ocap {
+        gap: clamp(32px, 5vw, 72px);
+      }
+
+      #ocap > * {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      #ocap .how-code {
+        width: 100%;
+        max-width: none;
+        font-size: 13px;
+        white-space: pre-wrap;
+        padding: clamp(16px, 2vw, 28px);
+      }
+
+      #ocap .how-step + .how-step {
+        margin-top: 24px;
       }
 
       .stats-inline {
@@ -1636,11 +1743,12 @@
             <h3>No Embedded Runtime</h3>
             <p>
               Modules run in standalone WebAssembly runtimes such as Wasmtime, with no JavaScript host and no engine
-              inside.
+              inside. The one exception is
               <code>eval</code>
-              and
+              or
               <code>new Function</code>
-              work where the compiler can work out the text. Code that only exists at runtime is not supported yet.
+              with code that only exists at runtime. For that, js2 links QuickJS, a small interpreter, and only into
+              programs that need it.
             </p>
           </article>
           <article class="feature-card">
@@ -1649,6 +1757,7 @@
             <p>
               Reduce supply chain attack surface by isolating JavaScript modules from each other inside the same
               application and keeping filesystem, network, DOM, and globals behind explicit imports.
+              <a class="ocap-link" href="#ocap">See how Web API access works.</a>
             </p>
           </article>
 
@@ -1675,10 +1784,12 @@
           <div class="compatibility-report-actions">
             <span class="compatibility-report-label">Compatibility Test Report:</span>
             <a class="btn-outline" id="conformance-report-link" href="./benchmarks/report.html">ECMAScript</a>
+            <a class="btn-outline" href="#node-compatibility">Node.js</a>
             <a class="btn-outline npm-packages-button" href="./npm-compat.html">
               <img src="./npm-logo-white.svg" alt="npm" />
               <span>packages</span>
             </a>
+            <a class="btn-outline" href="#wasi-compatibility">WASI</a>
           </div>
         </div>
         <nav class="backend-switch" id="backend-switch" aria-label="What the program is compiled to"></nav>
@@ -1922,17 +2033,28 @@ console.log(legacy(1, 2, 3)); // 3
                 <div class="feat-row" data-t262-paths="language/eval-code,built-ins/eval">
                   <span class="feat-badge partial">⚠</span>
                   <span class="feat-name">eval()</span>
-                  <span class="feat-desc">Dynamic code evaluation — only for texts the compiler can work out</span>
+                  <span class="feat-desc">
+                    Dynamic code evaluation — compiled where the text is known, else run by QuickJS
+                  </span>
                   <details>
                     <summary></summary>
                     <pre data-snippet="example.js">
-console.log(eval("1 + 2")); // 3
-const source = ["2", "3"].join(" * ");
-console.log(eval(source)); // 6</pre
+// Known at compile time: compiled with the program
+const known = ["2", "3"].join(" * ");
+console.log(eval(known)); // 6
+
+// Known only at run time: QuickJS runs it
+const late = Date.now() + " > 0";
+console.log(eval(late)); // true</pre
                     >
                     <div class="feat-explain">
-                      The compiler works out both texts above and compiles them like the rest of the program, so they
-                      cost nothing extra at runtime. A text that only exists at runtime is not supported yet.
+                      The compiler works out the first text and compiles it like the rest of the program, so it costs
+                      nothing extra at runtime. The second one exists only when the program runs. For that, js2 links
+                      QuickJS into the module, which grows by 1.5 to 2 MB. It sees the program's variables and objects,
+                      but its code runs slower. For code that runs often, a host with js2 can compile the text to a side
+                      module and link it instead. The
+                      <a href="./benchmarks/performance.html#eval">benchmark page</a>
+                      has the figures of each way.
                     </div>
                   </details>
                 </div>
@@ -3618,6 +3740,115 @@ match (value) {
 
       <hr class="divider" />
 
+      <section class="section-pad" id="node-compatibility">
+        <div class="intro">
+          <h2>Node.js compatibility.</h2>
+          <p>
+            On
+            <time datetime="2026-12-28">28 December 2026</time>
+            we ran the js2 port’s unit tests and a sample of the Node.js v24.24.0 test suite for the
+            <code>node:path</code>
+            module.
+          </p>
+        </div>
+        <div class="features-grid node-results">
+          <article class="feature-card">
+            <h3>js2 Node.js port</h3>
+            <p>
+              <strong>683 / 683</strong>
+              tests passed
+            </p>
+            <progress aria-label="Port unit tests passed" value="683" max="683"></progress>
+            <p>All 36 suites passed, including tests for module loading, file access, HTTP servers and streams.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Node.js · node:path</h3>
+            <p>
+              <strong>15 / 16</strong>
+              files passed
+            </p>
+            <progress aria-label="Upstream path test files passed" value="15" max="16"></progress>
+            <p>
+              js2 compiled the original Node.js test files to WasmGC. One Windows-only test skipped itself on the Linux
+              target. The runner counts that skip as a failure.
+            </p>
+          </article>
+        </div>
+        <div class="compatibility-report-actions">
+          <a class="btn-outline" href="./node-compatibility.csv" download>Results by file (CSV)</a>
+          <a class="btn-outline" href="./demos/node/">Try Node.js programs</a>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="wasi-compatibility">
+        <div class="intro">
+          <h2>WASI compatibility.</h2>
+          <p>
+            Three TypeScript commands compiled by JS² passed on all six targets. They checked exit status,
+            standard streams and flushing output before reading input.
+          </p>
+          <p>
+            The bars compare 72 official Preview 1 programs running directly in Wasmtime (0.1) and through
+            the JS² component adapters (0.2 and 0.3).
+          </p>
+        </div>
+        <div class="wasi-results">
+          <article class="feature-card">
+            <h3>WASI 0.1</h3>
+            <p>Core module · Default</p>
+            <progress aria-label="WASI 0.1 host baseline" value="72" max="72"></progress>
+            <p><strong>72 / 72</strong> passed in Wasmtime</p>
+            <p>No adapter required</p>
+          </article>
+          <article class="feature-card">
+            <h3>WASI 0.2</h3>
+            <p>Component · WIT 0.2.3</p>
+            <progress aria-label="WASI 0.2 adapter" value="63" max="72"></progress>
+            <p><strong>63 / 72</strong> passed after adaptation</p>
+            <p>9 failed at runtime</p>
+          </article>
+          <article class="feature-card">
+            <h3>WASI 0.3</h3>
+            <p>0.3.0 through 0.3.3 (latest)</p>
+            <progress aria-label="WASI 0.3 adapter, each patch" value="13" max="72"></progress>
+            <p><strong>13 / 72</strong> passed on each patch</p>
+            <p>59 could not be linked</p>
+          </article>
+        </div>
+        <details class="wasi-notes">
+          <summary>What the tests cover and where they fail</summary>
+          <p>
+            The official WASI runner checked all 12 AssemblyScript, 14 C and 46 Rust Preview 1 binaries.
+            The 0.2 adapter failed cases involving arguments, environment variables, exit codes, file descriptors
+            and sockets. On each 0.3 patch, 57 programs needed unsupported imports such as
+            <code>fd_fdstat_get</code>. Two more imported <code>fd_write</code> twice.
+          </p>
+          <p>
+            The three TypeScript programs use the official Preview 3 CLI inputs and expectations for
+            <code>cli-exit</code>, <code>cli-stdio-roundtrip</code> and <code>cli-stdout-flush</code>.
+            This run measures command compatibility only. The suite has no separate Preview 2 set.
+          </p>
+          <p>
+            Build with <code>js2wasm main.ts --target wasi --wasi-version latest</code>.
+            Use <code>0.3</code> for 0.3.0 or <code>latest</code> for 0.3.3.
+          </p>
+        </details>
+        <div class="compatibility-report-actions">
+          <span class="compatibility-report-label">28 Dec 2026 · Wasmtime 52.0.1</span>
+          <a class="btn-outline" href="./wasi-compatibility.csv" download>All results (CSV)</a>
+          <a class="btn-outline" href="https://github.com/WebAssembly/wasi-testsuite/tree/de056c60895ff589996da758c91200cda41feebe">
+            Official WASI tests
+          </a>
+          <a class="btn-outline" href="https://github.com/loopdive/js2/blob/main/docs/wasi-compatibility.md">
+            Reproduce the results
+          </a>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
       <section class="section-pad" id="benchmarks">
         <div class="intro">
           <h2>How fast compiled code runs.</h2>
@@ -3633,7 +3864,7 @@ match (value) {
           </p>
           <p>
             js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear
-            memory, or to a native executable.
+            memory, or to a native executable. LLVM optimizes the last two.
           </p>
         </div>
         <benchmark-targets></benchmark-targets>
@@ -3771,6 +4002,63 @@ export function main() {
 
       <hr class="divider" />
 
+      <section class="section-pad code-section" id="ocap" aria-labelledby="ocap-title">
+        <div class="code-copy">
+          <h2 id="ocap-title">Object capabilities for Web APIs.</h2>
+          <p>
+            A language widget needs the browser’s language and a place to display it. With object capabilities (OCAP),
+            the JavaScript host gives the compiled module just those two things.
+          </p>
+          <p>
+            Give the widget an empty container. Inside the module,
+            <code>document.body</code>
+            refers to that container. The widget can read and replace its contents, but it can’t reach the account panel
+            next door. If the page moves a child outside the container, even a saved reference to that child stops
+            working.
+          </p>
+          <p>
+            The Web API bridge uses OCAP by default. It hides host prototypes and globals you haven’t granted. Each
+            function you share can still act on the module’s behalf, so check its arguments and limit what it returns.
+            Use
+            <code>pageAccess: "trusted"</code>
+            only for code you trust with the wider browser APIs.
+          </p>
+          <a class="btn-outline" href="./demos/package-sandbox/">Try the package sandbox</a>
+        </div>
+        <div>
+          <div class="how-step">
+            <h3 class="how-step-title">JavaScript host</h3>
+            <pre class="how-code js">
+const { language } = navigator;
+const grants = {
+  domRoot: document.querySelector("#widget"),
+  pageGlobals: { navigator: { language } }
+};
+
+const imports = buildCompiledImports(
+  result, {}, grants
+);</pre
+            >
+          </div>
+          <div class="how-step">
+            <h3 class="how-step-title">Compiled module</h3>
+            <pre class="how-code js">
+const root = document.body;
+root.textContent = navigator.language;
+
+root.parentNode;     // null
+window.localStorage; // undefined
+
+// Outside the widget
+document.querySelector("#account"); // null
+</pre
+            >
+          </div>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
       <section class="section-pad" id="faq">
         <div class="intro">
           <h2 id="faq-title">Frequently asked questions.</h2>
@@ -3885,10 +4173,10 @@ export function main() {
                   <code>eval</code>
                   and dynamic
                   <code>Function</code>
-                  construction, work today only where the compiler can work out the text. Code that only exists at
-                  runtime is not supported yet. How much real code can do without it is precisely what the prototype is
-                  testing. If it turns out the only way to be compatible is to ship an engine, that would be a negative
-                  result worth knowing.
+                  construction, are compiled too where the compiler can work out the text. For code that only exists at
+                  runtime js2 links an engine, QuickJS, but only into the programs that contain such a call. How much
+                  real code can do without it is precisely what the prototype is testing. If it turns out the only way
+                  to be compatible is to ship an engine every time, that would be a negative result worth knowing.
                 </p>
               </div>
             </details>
@@ -3957,7 +4245,9 @@ export function main() {
               <li><a href="./playground/">Playground</a></li>
               <li><a href="https://github.com/loopdive/js2wasm/blob/main/ROADMAP.md">Roadmap</a></li>
               <li><a href="./benchmarks/report.html">Conformance Report</a></li>
+              <li><a href="#node-compatibility">Node.js Compatibility</a></li>
               <li><a href="./npm-compat.html">Real npm Packages</a></li>
+              <li><a href="#wasi-compatibility">WASI Compatibility</a></li>
               <li><a href="./packages/">Packages to Download</a></li>
               <li><a href="./demos/module-sandbox/">Module Sandbox</a></li>
               <li><a href="./demos/package-sandbox/">Package Sandbox</a></li>
@@ -3967,6 +4257,7 @@ export function main() {
               <li><a href="./demos/python-scene/">Python Scene</a></li>
               <li><a href="./demos/node/">Node Programs</a></li>
               <li><a href="./demos/operating-system/">Operating System</a></li>
+              <li><a href="./demos/drowned-gate/">3D Game Changed Live</a></li>
               <li><a href="./docs/whitepaper.html">Whitepaper</a></li>
               <li><a href="#goals">Compatibility</a></li>
             </ul>
@@ -3977,6 +4268,7 @@ export function main() {
               <li><a href="./wasm-treemap.html">Wasm Treemap</a></li>
               <li><a href="./benchmarks/spec-compliance.html">ECMAScript Spec Compliance</a></li>
               <li><a href="#approach">Approach</a></li>
+              <li><a href="#ocap">Object Capabilities</a></li>
               <li><a href="#faq">FAQ</a></li>
             </ul>
           </div>

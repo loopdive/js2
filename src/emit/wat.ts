@@ -554,6 +554,12 @@ function formatInstr(instr: Instr, _depth: number): string {
     case "i32.atomic.rmw.add":
     case "i32.atomic.rmw.cmpxchg":
     case "i64.atomic.rmw.cmpxchg":
+    case "i32.atomic.load8_u":
+    case "i32.atomic.load16_u":
+    case "i32.atomic.store8":
+    case "i32.atomic.store16":
+    case "i32.atomic.rmw8.cmpxchg_u":
+    case "i32.atomic.rmw16.cmpxchg_u":
     case "memory.atomic.notify":
     case "memory.atomic.wait32":
       return `${instr.op} offset=${instr.offset} align=${1 << instr.align}`;

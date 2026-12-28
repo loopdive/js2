@@ -9,6 +9,9 @@ import { oneWorkerAtATime } from "./vite-plugin-one-worker-at-a-time.js";
 
 const projectRoot = resolve(import.meta.dirname, "../..");
 const websiteRoot = resolve(import.meta.dirname, "..");
+const nodeStub = resolve(import.meta.dirname, "stubs/node-stub.js");
+const fileStub = resolve(import.meta.dirname, "stubs/node-fs-stub.js");
+const pathShim = resolve(import.meta.dirname, "stubs/path-shim.js");
 const dashboardPluginPath = resolve(import.meta.dirname, "vite-plugin-dashboard.ts");
 const hasDashboardData =
   existsSync(resolve(websiteRoot, "dashboard", "index.html")) && existsSync(resolve(projectRoot, "plan", "issues"));
@@ -35,11 +38,13 @@ export default defineConfig(async () => {
     },
     resolve: {
       alias: {
-        path: resolve(import.meta.dirname, "stubs/path-shim.js"),
-        "node:path": resolve(import.meta.dirname, "stubs/path-shim.js"),
-        "node:fs": resolve(import.meta.dirname, "stubs/node-fs-stub.js"),
-        "node:child_process": resolve(import.meta.dirname, "stubs/node-stub.js"),
-        "node:os": resolve(import.meta.dirname, "stubs/node-stub.js"),
+        path: pathShim,
+        "node:path": pathShim,
+        // Vite matches prefixes in order. Resolve the subpath before node:fs.
+        "node:fs/promises": fileStub,
+        "node:fs": fileStub,
+        "node:child_process": nodeStub,
+        "node:os": nodeStub,
         "node:module": resolve(import.meta.dirname, "stubs/node-module-stub.js"),
       },
     },
@@ -80,6 +85,7 @@ export default defineConfig(async () => {
           packageSandbox: resolve(websiteRoot, "demos/package-sandbox/index.html"),
           notebook: resolve(websiteRoot, "demos/notebook/index.html"),
           operatingSystem: resolve(websiteRoot, "demos/operating-system/index.html"),
+          drownedGate: resolve(websiteRoot, "demos/drowned-gate/index.html"),
           pythonScene: resolve(websiteRoot, "demos/python-scene/index.html"),
           pythonImport: resolve(websiteRoot, "demos/python-import/index.html"),
         },

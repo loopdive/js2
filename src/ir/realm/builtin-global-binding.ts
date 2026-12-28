@@ -16,6 +16,7 @@ import { IrUnsupportedError } from "../outcomes.js";
 import { cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { resolvesToNonGlobalBinding, resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { isTypeofOperand } from "../bindings/identifier-read.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -44,7 +45,7 @@ import {
 import { ANY, declaredBinding, mayIntroduceGlobal } from "./declared-name-binding.js";
 import { mayWriteGlobal, nameWrites } from "./name-writes.js";
 import { type CallsInSight, callsInSight } from "../functions/calls-in-sight.js";
-import { keyValues } from "../objects/key-values.js";
+import { keyValues, type NameKnowledge } from "../objects/key-values.js";
 import { isDirectMathCallee } from "./math-method-table.js";
 import {
   memberWrites,
@@ -75,7 +76,6 @@ import {
   replacesByName,
 } from "./global-names-by-key.js";
 import { isMathUnreached } from "./unreached-math.js";
-import { asksUnspelledKey } from "./unspelled-keys.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { globalsReplacedAround, libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
@@ -204,14 +204,35 @@ function bindingFacts(
  */
 export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<string>): boolean {
   // A repeated global (#7672) as a key is a function's or a namespace's text, no member's name either way.
-  const { bindings, writes } = bindingFacts([sourceFile], NO_REPEATED, NO_CALLS);
-  const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
-  const namesKnown = sourceMayWriteGlobalObject(sourceFile) ? undefined : nameKeyValues(bindings, spelled);
-  return writes.some((write) => {
+  const facts = bindingFacts([sourceFile], NO_REPEATED, NO_CALLS);
+  const namesKnown = namesHeld([sourceFile], facts);
+  return facts.writes.some((write) => {
     if (!("computedKey" in write)) return false;
     const values = keyValues(write.computedKey, namesKnown);
     return values === undefined || [...values].some((value) => typeof value === "string" && names.has(value));
   });
+}
+
+/**
+ * What the names of `files` hold, a parameter included where all calls of its function in the whole program are in
+ * sight. Nothing where the global object can be written under a name that these files do not spell.
+ */
+export function knownNames(
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+  program: readonly ts.SourceFile[],
+): NameKnowledge | undefined {
+  return namesHeld(files, bindingFacts(files, NO_REPEATED, callsInSight(checker, program)));
+}
+
+function namesHeld(
+  files: readonly ts.SourceFile[],
+  { bindings, writes }: Pick<BindingFacts, "bindings" | "writes">,
+): NameKnowledge | undefined {
+  if (files.some(sourceMayWriteGlobalObject)) return undefined;
+  const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
+  // A local name can be that of a global which other code reads.
+  return nameKeyValues(bindings, spelled, { isGlobal: (name) => !resolvesToSourceBinding(name) });
 }
 
 /**
@@ -378,24 +399,14 @@ function builtinGlobalFacts(
     writtenKeys?.has(member.name.text) === false &&
     !escaped.has(name) &&
     (!(written.has(name) || writesArraysByKey) || isDirectMathCallee(member));
-  let asksAnyKey: boolean | undefined;
-  // (#10220) The compiler's own files mean the built-in, whatever the program stores. A call that isn't folded holds
-  // every method of the built-ins in the program, which one that asks for a key it doesn't spell relies on (#10221 is to say so where the realm is planned).
-  const foldsForItself = ({ fileName }: ts.SourceFile): boolean =>
-    isValueBridgeFile(fileName) &&
-    !(asksAnyKey ??= asksUnspelledKey(
-      sourceFiles.filter((file) => !isValueBridgeFile(file.fileName)),
-      checkerOracleOf(checker),
-    ));
   const hasBinding = (id: ts.Identifier): boolean => {
     const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
     // (#10105) TypeScript invents a declarationless symbol for an unbound JS require call.
-    // In an ES module function the name is looked up at execution. Top-level imports still need linking.
+    // (#10307) Inside a function and under typeof, in modules and scripts alike, the name is looked up at execution.
+    // Other top-level uses still need linking.
     if (!symbol.declarations?.length)
-      return (
-        symbol.name !== "require" || !isModuleSourceFile(id.getSourceFile()) || !ts.findAncestor(id, ts.isFunctionLike)
-      );
+      return symbol.name !== "require" || !(isTypeofOperand(id) || ts.findAncestor(id, ts.isFunctionLike));
     return symbol.declarations.some((d) => {
       const file = d.getSourceFile();
       if (file.isDeclarationFile || isGlobalPropertyWrite(d, id.text)) return false;
@@ -469,7 +480,8 @@ function builtinGlobalFacts(
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
         !runsAfterUnseenCode(identifier.getSourceFile()) &&
-        (foldsForItself(identifier.getSourceFile()) ||
+        // (#10220) The compiler's own files mean the built-in, whatever the program stores.
+        (isValueBridgeFile(identifier.getSourceFile().fileName) ||
           isUnreached(identifier.text) ||
           keepsMember(identifier.text, member)) &&
         pristine(identifier)

@@ -205,8 +205,12 @@ export function sourceNamesGlobalObject(sourceFile: ts.SourceFile): boolean {
 
 /** Whether the source may run code it does not spell: `eval` (direct or indirect) or `Function`, by any name route. */
 export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
-  return prototypeUse(sourceFile).dynamicCodeReferences.length > 0;
+  return sourceDynamicCodeReferences(sourceFile).length > 0;
 }
+
+/** The {@link PrototypeUse.dynamicCodeReferences}, through which it may. */
+export const sourceDynamicCodeReferences = (sourceFile: ts.SourceFile): readonly ts.Expression[] =>
+  prototypeUse(sourceFile).dynamicCodeReferences;
 
 /** Whether the source may run code no source of the program holds: dynamic code other than that of `closedSites`. */
 export const sourceRunsUnseenCode = (sourceFile: ts.SourceFile, closedSites?: ReadonlySet<ts.Node>): boolean =>

@@ -25,6 +25,8 @@ export type Expression = Node &
     | { readonly kind: "float"; readonly value: number }
     | { readonly kind: "bool"; readonly value: boolean }
     | { readonly kind: "none" }
+    /** One code unit per byte, including zeros. Never a Python str. */
+    | { readonly kind: "bytes"; readonly value: string }
     | { readonly kind: "str"; readonly value: string }
     | { readonly kind: "name"; readonly name: string }
     | { readonly kind: "ellipsis" }
@@ -178,11 +180,16 @@ export interface Foreign {
   readonly result: string;
 }
 
-export interface FunctionDefinition extends Node {
+interface DefinitionName {
+  /** The binding seen by a lookup, and the original spelling if the enclosing class changed it. */
+  readonly name: string;
+  readonly declaredName?: string;
+}
+
+export interface FunctionDefinition extends Node, DefinitionName {
   readonly kind: "function";
   /** Its code is no Python, and `body` is empty. A kernel is C code of the frontend itself. */
   readonly foreign?: Foreign | "kernel";
-  readonly name: string;
   readonly parameters: readonly Parameter[];
   readonly returns: Annotation | undefined;
   readonly decorators?: readonly Expression[];
@@ -191,11 +198,10 @@ export interface FunctionDefinition extends Node {
   readonly isGenerator?: boolean;
 }
 
-export interface ClassDefinition extends Node {
+export interface ClassDefinition extends Node, DefinitionName {
   readonly kind: "class";
   /** Its instances are objects of another language. The methods `get x` and `set x` stand for its field `x`. */
   readonly isForeign?: boolean;
-  readonly name: string;
   readonly fields: readonly Declaration[];
   readonly methods: readonly FunctionDefinition[];
   readonly decorators?: readonly Expression[];
@@ -295,8 +301,8 @@ export type Statement =
             readonly body: readonly Statement[];
           }
         | { readonly kind: "delete"; readonly targets: readonly Expression[] }
-        /** Without `local`, `import a.b` binds `a`. */
-        | { readonly kind: "import"; readonly module: string; readonly local?: string }
+        /** `import a.b` binds `a`. With a private spelling of `a`, bind the root at its mangled name. */
+        | { readonly kind: "import"; readonly module: string; readonly local?: string; readonly bindRoot?: boolean }
         | ImportedNames
         /** `from __future__ import annotations`: no annotation is evaluated. */
         | { readonly kind: "future" }

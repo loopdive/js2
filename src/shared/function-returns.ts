@@ -64,6 +64,16 @@ const PASSES_RIGHT: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.CommaToken,
 ]);
 
+/** Whether the result of a call of {@link tailCallsOf} is one of the values that `?:`, `&&`, `||` or `??` can give. */
+export const isOneOfSeveral = (call: TailCall): boolean =>
+  ts.findAncestor(call.parent, (node) => {
+    if (ts.isReturnStatement(node) || ts.isFunctionLike(node)) return "quit";
+    return (
+      ts.isConditionalExpression(node) ||
+      (ts.isBinaryExpression(node) && node.operatorToken.kind !== ts.SyntaxKind.CommaToken)
+    );
+  }) !== undefined;
+
 /** Only an unconditional exit of this list. Nested control flow owns its own continuation. */
 export const directFunctionExit = (statement: ts.Statement): boolean =>
   ts.isReturnStatement(statement) || ts.isThrowStatement(statement);

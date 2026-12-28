@@ -233,7 +233,7 @@ for (const bench of benches) {
       row = { bench, lane, status: "skipped", reason };
     } else {
       process.stderr.write(`[octane] ${bench} / ${lane} (reps ${reps ?? "auto"}) ... `);
-      row = await runWorker(bench, lane, opts, reps, lane === "native" ? linearRow.wasm : undefined);
+      row = await runWorker(bench, lane, opts, reps, lane === "native" ? linearRow.emitted : undefined);
       process.stderr.write(`${row.status}${row.error ? ` — ${String(row.error).slice(0, 120)}` : ""}\n`);
     }
     if (lane === "node") {
@@ -258,8 +258,8 @@ const report = {
   machine: machineInfo(),
   lanes: {
     node: { engine: `node ${process.version}`, how: "driver as a plain script in a fresh node process" },
-    ir: { js2: pkg.version, options: "target: standalone (zero imports asserted)" },
-    "ir-linear": { js2: pkg.version, options: "target: linear (zero imports asserted)" },
+    ir: { js2: pkg.version, options: "target: standalone, wasm-opt -O3 (zero imports asserted)" },
+    "ir-linear": { js2: pkg.version, options: "target: linear, LLVM -O2, then wasm-opt -O3 (zero imports asserted)" },
     native: { js2: pkg.version, options: "the module of ir-linear as an executable (LLVM, -O3)" },
     porffor: porfforAvailable
       ? { available: true, dir: porfforDir }

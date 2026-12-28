@@ -6,13 +6,15 @@
 // release cannot discover an augmentation failure after its tag is public.
 
 import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { transform } from "esbuild";
 import ts from "typescript";
 import { withoutComments } from "./lib/declaration-comments.mjs";
 
 const distRoot = resolve("dist");
-const entries = ["index", "runtime", "optimize"];
+const entries = Object.values(JSON.parse(readFileSync("jsr.json", "utf8")).exports).map((file) =>
+  basename(file, ".js"),
+);
 const declarationEntries = entries.map((entry) => resolve(distRoot, `${entry}.d.ts`));
 const declarationResolutionOptions = {
   allowJs: true,

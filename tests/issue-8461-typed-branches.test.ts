@@ -61,6 +61,7 @@ function fixture(
   );
   m.functions.push({
     name: wrap ? "inner" : "run",
+    exported: true,
     typeIdx: 5,
     locals: [{ name: "saved", type: receiver }],
     body:
@@ -101,15 +102,23 @@ function fixture(
     const body = [n(10 + typeIdx)];
     if (typeIdx === sibling) body.push(n(99));
     body.push({ op: "struct.new", typeIdx });
-    m.functions.push({ name, typeIdx: 6, locals: [], body });
+    m.functions.push({ name, exported: true, typeIdx: 6, locals: [], body });
   }
   m.functions.push({
     name: "write",
+    exported: true,
     typeIdx: 7,
     locals: [],
     body: [get(0), { op: "ref.cast", typeIdx: base }, get(1), { op: "struct.set", typeIdx: base, fieldIdx: 0 }],
   });
-  if (wrap) m.functions.push({ name: "run", typeIdx: 5, locals: [], body: [get(0), { op: "call", funcIdx: 0 }] });
+  if (wrap)
+    m.functions.push({
+      name: "run",
+      exported: true,
+      typeIdx: 5,
+      locals: [],
+      body: [get(0), { op: "call", funcIdx: 0 }],
+    });
   m.functions.forEach(({ name }, index) => m.exports.push({ name, desc: { kind: "func", index } }));
   return emitBinary(m);
 }

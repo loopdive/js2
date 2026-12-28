@@ -48,14 +48,8 @@ export function listedIn({ at, in: { machine } }: Call, value: Known): Known {
   return join(machine.iterate(value, at), machine.elements(value, at));
 }
 
-/** ToObject of a value. */
-export const asObject = (value: Known, at: ts.Node): Known =>
-  [...value.types].some(isPrimitive)
-    ? join(only(...objectsOf(value)), openPart(value), open("object made of a primitive value", at, From.given))
-    : value;
-
 /** What a method gives that returns what it runs on. */
-export const itself = ({ self, at }: Call): Known => asObject(self, at);
+export const itself = ({ self, at, in: builtIns }: Call): Known => builtIns.asObject(self, at);
 
 /** Calls back with each element, its index or key and the array. */
 export const each =

@@ -10,6 +10,7 @@ import {
   BOOLEAN,
   isNullish,
   isNumber,
+  isPrimitive,
   join,
   keep,
   type Known,
@@ -21,6 +22,7 @@ import {
   open,
   openPart,
   ownObjects,
+  PROTOTYPE_OWNERS,
   STRING,
   type Type,
   UNDEFINED,
@@ -32,10 +34,12 @@ import {
   argument,
   type Arguments,
   argumentsFrom,
+  canMeet,
   type Cell,
   type Code,
   INDEX,
   type Key,
+  NUMBERED,
   SYMBOL,
   type Shape,
   UNKNOWN_KEYS,
@@ -54,7 +58,7 @@ import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { STRINGS } from "./built-ins/strings.js";
 import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
-import { convertedBy } from "./conversions.js";
+import { convertedBy, joinedBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
 import type { Machine } from "./machine.js";
@@ -62,9 +66,6 @@ import type { Machine } from "./machine.js";
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
 const MAKES_ANOTHER =
   /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice|subarray)$|^(Shared)?ArrayBuffer\.prototype\.slice$|^Promise\.(?!prototype\.catch)/;
-
-/** What nearly every value has: an unknown key is taken to mean none of these properties. */
-const NOTHING_OF_ITS_OWN = /^Object\.prototype$/;
 
 /**
  * (#9878) They ask for keys, descriptors and prototypes, which runs no getter or setter of what they get. The rows of
@@ -137,6 +138,7 @@ export class BuiltIns {
   readonly #reentered = new Set<ts.Node>();
   /** The paths of the objects that a key was read off that the source does not spell. */
   readonly #unspelled = new Set<string>();
+  readonly #unspelledFound: Fact;
   readonly #isReentered: Fact;
   readonly #anyFunctions = new AnyFunctions(this);
   /** The iterators, with the generator behind each that has one. */
@@ -161,6 +163,7 @@ export class BuiltIns {
     this.buffers = machine.cell();
     this.missing = machine.cell();
     this.#isReentered = new Fact(machine.growth);
+    this.#unspelledFound = new Fact(machine.growth);
     for (const [result, owners] of RESULTS)
       for (const [owner, names] of Object.entries(owners))
         for (const name of names.split(" ")) this.#rows.set(owner ? `${owner}.${name}` : name, result);
@@ -343,13 +346,20 @@ export class BuiltIns {
       prototype: parent === undefined ? NONE : only(this.#object(parent)),
       code: isFunction ? this.#code(path) : undefined,
       isBuiltIn: true,
+      isOneOfMany: path.endsWith(ANY_FUNCTION) && !this.machine.audit,
       isByMistake: role === "by mistake",
       inherent: (name) => this.#property(path, name),
-      unspelled: () => {
-        this.#unspelled.add(path);
+      unspelled: (key) => {
+        this.#findUnspelled(path);
+        if (key === NUMBERED) return this.#numberedProperty(path);
         const { audit } = this.machine;
-        if (audit) return audit.canLeadAway(ANY) ? this.anyProperty(path) : undefined;
-        return NOTHING_OF_ITS_OWN.test(path) ? undefined : open(Reason.unspelledKey, this.source);
+        if (audit && !audit.canLeadAway(ANY)) return undefined;
+        // Nearly every value has these: an unknown key is taken to mean none of them, (#10051) but for the one that leads on.
+        const isCommon = !audit && path === "Object.prototype";
+        if (isCommon && !this.machine.isGiven("constructor")) return undefined;
+        if (!audit && !this.machine.limit.followKey())
+          return open("built-in property under a key that is not spelled", this.source);
+        return isCommon ? this.#property(path, "constructor") : this.anyProperty(path);
       },
     });
   }
@@ -369,6 +379,13 @@ export class BuiltIns {
       only(this.#object(path + ANY_FUNCTION)),
       ...[...values, "constructor", "prototype"].map((name) => this.#property(path, name) ?? NONE),
     );
+  }
+
+  /** What a name that ends in a digit gives, as `log2` does. */
+  #numberedProperty(path: string): Known | undefined {
+    if (path === GLOBAL_OBJECT) return this.anyProperty(path);
+    const names = engineProperties(path).filter((name) => canMeet(NUMBERED, name));
+    return join(...names.map((name) => this.#property(path, name) ?? NONE));
   }
 
   #property(path: string, name: string): Known | undefined {
@@ -423,6 +440,8 @@ export class BuiltIns {
     if (NUMERIC.has(name)) return NUMBER;
     // Without one to be on, a view makes its own.
     if (name === "buffer") return join(this.buffers, only(this.make("ArrayBuffer", this.source)));
+    // `caller` and `arguments`, which engines answer with the function and its arguments, and js2 with null.
+    if (path === "Function.prototype" && !this.machine.audit) return only("null", "undefined");
     if (path === "RegExp.prototype") return name === "source" || name === "flags" ? STRING : BOOLEAN;
     return open(`built-in property ${name}`, this.source, From.given);
   }
@@ -440,6 +459,19 @@ export class BuiltIns {
         return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
       },
     };
+  }
+
+  #findUnspelled(path: string): void {
+    if (this.#unspelled.has(path)) return;
+    this.#unspelled.add(path);
+    this.#unspelledFound.changed();
+  }
+
+  /** (#10051) Whether a key that the source does not spell was read off an object that the path leads through. */
+  isFoundUnspelled(path: string): boolean {
+    this.#unspelledFound.read();
+    const names = path.split(".");
+    return names.some((_, length) => this.#unspelled.has(names.slice(0, length).join(".") || GLOBAL_OBJECT));
   }
 
   /** (#9999) Whether the method `name` of `owner` may run where the source does not say so. */
@@ -465,6 +497,24 @@ export class BuiltIns {
       isIterable,
       element,
     });
+  }
+
+  /** ToObject of a value. It throws for null and undefined, unless the caller has another object for these. */
+  asObject(value: Known, at: ts.Node, ofNullish: () => Known = () => NONE): Known {
+    const primitives = [...value.types].filter(isPrimitive);
+    if (primitives.length === 0) return value;
+    const objects = primitives.map((type) => (isNullish(type) ? ofNullish() : this.#boxed(type, at)));
+    return join(only(...objectsOf(value)), openPart(value), ...objects);
+  }
+
+  /** The object that the language makes of a primitive value. That calls nothing, so it is no run of the constructor. */
+  #boxed(type: string, at: ts.Node): Known {
+    const owner = PROTOTYPE_OWNERS[type]!;
+    const made = constructorAt(owner);
+    if (!made) return open(`object for a ${type}`, at, From.given);
+    const box = only(this.make(owner, at));
+    this.#fill(made, { self: box, args: { listed: [] }, at, in: this });
+    return box;
   }
 
   #fill({ fill }: Constructor, call: Call): Known {
@@ -540,6 +590,7 @@ export class BuiltIns {
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
     this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at, path);
+    this.machine.conversions.addOperands(joinedBy(path, self));
   }
 
   /** A typed array does what an array does, where no table has another row for it. */
@@ -576,7 +627,9 @@ export class BuiltIns {
   /** The constructors of the file that `path` makes its result with. */
   #maker(path: string, self: Known, at: ts.Node): Known {
     const maker = path.includes(".prototype.") ? this.machine.read(only(...objectsOf(self)), "constructor", at) : self;
-    const species = this.machine.stored(only(...ownObjects(maker)), SYMBOL, at);
+    // (#9609) What the file stores in a constructor of the language is not listed next to the open part.
+    const added = objectsOf(maker).map((each) => each.added(SYMBOL));
+    const species = join(this.machine.stored(only(...ownObjects(maker)), SYMBOL, at), ...added);
     const own = only(...ownObjects(maker), ...ownObjects(species));
     this.machine.outside.touch(own);
     return own;

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
+import { type DynamicImports, programDynamicImports, type ProgramSources } from "../modules/dynamic-imports.js";
+import type { SourceJoin } from "./source-join.js";
 import { prepareSealedProgram, programObjectFacts } from "../classes/sealed-program.js";
 import { ownSources, sourcesOfLibraries, tries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
@@ -815,13 +816,13 @@ function createSourceMapProjector(
   });
 }
 
-export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices {
+export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices, ProgramSources {
   readonly sourceMap?: IrSourceMapCaptureRequest;
-  readonly sourceFiles: readonly ts.SourceFile[];
   readonly entrySource: ts.SourceFile;
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
+  readonly joinSources?: SourceJoin;
   /** (#9668) Present where the program is lowered for linear memory too. */
   readonly tellLinearOnlyStep?: TellLinearOnlyStep;
   /**
@@ -1305,10 +1306,6 @@ export function prepareIrProgramSources(
   }
 }
 
-function addGlobals(globalById: Map<string, PreparedSourceGlobal>, added: readonly PreparedSourceGlobal[]): void {
-  for (const global of added) globalById.set(global.binding.globalRef.binding.bindingId, global);
-}
-
 /** The program with an initializer in each source without top-level code but the `uninitialized`, or those idle there. */
 function prepareInitializedSources(
   input: IrProgramSourceInput,
@@ -1492,7 +1489,8 @@ function prepareInitializedSources(
       globalByDeclaration,
     );
     const homes = siteHomes(homeSites, startup, identity.sourceIdBySourceFile);
-    addGlobals(globalById, [...(blockFunctionVars?.globals ?? []), ...homes.values()]);
+    for (const global of [...(blockFunctionVars?.globals ?? []), ...homes.values()])
+      globalById.set(global.binding.globalRef.binding.bindingId, global);
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = facts.sealedFacts && prepareSealedProgram(facts.sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];

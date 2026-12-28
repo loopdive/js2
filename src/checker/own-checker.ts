@@ -138,7 +138,7 @@ export function ownChecker(
     ...ABOUT_TYPES,
     getSymbolAtLocation: symbolAt,
     resolveName: names.named,
-    getSymbolsInScope: names.globals,
+    getSymbolsInScope: names.around,
     getMergedSymbol: names.merged,
     getAliasedSymbol: aliased,
     getImmediateAliasedSymbol: modules.target,

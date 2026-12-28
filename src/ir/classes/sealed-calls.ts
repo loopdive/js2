@@ -70,16 +70,23 @@ export function sealedBodies(
   identityOf: (callable: SealedCallable) => IrFunctionIdentity,
   isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
   isOperator: (call: ts.CallExpression) => boolean,
+  numbersAt: (place: ts.Node | undefined) => IrType | undefined,
 ): SealedBodies {
-  const passed = (type: FieldType): SlotStorage => passedStorage(type, shapes);
-  const resultOf = ({ result }: SealedCallable): SlotStorage | undefined => result && passed(result);
+  const passed = (type: FieldType, place: ts.Node | undefined): SlotStorage => {
+    const numbers = numbersAt(place);
+    return numbers ? { kind: "numbers", type: numbers } : passedStorage(type, shapes);
+  };
+  const resultOf = ({ fn, result }: SealedCallable): SlotStorage | undefined => result && passed(result, fn);
   const chained = chainedResults(facts, resultOf, isStrict, isOperator);
   const bodyOf = (callable: SealedCallable): SealedBody => {
-    const { self, parameters } = callable;
+    const { fn, self, parameters } = callable;
+    const names = api.isClassLike(fn) ? [] : fn.parameters;
+    const result = resultOf(callable);
     const signature = {
-      self: self && passed(self),
-      parameters: parameters.map(passed),
-      result: chained.get(callable) ?? resultOf(callable),
+      self: self && passedStorage(self, shapes),
+      parameters: parameters.map((type, index) => passed(type, names[index])),
+      // Where one of the results in a chain has the kind `numbers`, all have.
+      result: result?.kind === "numbers" ? result : (chained.get(callable) ?? result),
     };
     return { callable, signature, identity: identityOf(callable) };
   };
@@ -111,6 +118,8 @@ export function unreachedBody({ identity, signature }: SealedBody, allocations: 
 export interface SealedCallSource {
   /** The dynamic value of an expression. */
   value(source: ts.Expression): IrValueId;
+  /** The array that goes to a parameter of the kind `numbers`, in its own form. */
+  numbers(source: ts.Expression, type: IrType): IrValueId;
   /** The [[Get]] of the method on null or undefined, which throws. */
   readMethod(key: string, receiver: IrValueId): void;
   /** Calls the function object with undefined as `this`. */
@@ -177,7 +186,14 @@ export function sealedCallLowering(
       return self && self === access?.expression ? receiver : self && source.value(self);
     };
     const self = selfOf(known.self);
-    const given = known.args === "own" ? own!.parameters : known.args.map(source.value);
+    const { parameters } = bodies.get(known.targets[0]!.callable)!.signature;
+    const given =
+      known.args === "own"
+        ? own!.parameters
+        : known.args.map((arg, index) => {
+            const storage = parameters[index];
+            return storage?.kind === "numbers" ? source.numbers(arg, storage.type) : source.value(arg);
+          });
     const run = ({ callable }: SealedTarget): IrValueId => {
       const result = runBody(builder, bodies.get(callable)!, self, given);
       if (known.after) runBody(builder, bodies.get(known.after)!, self, []);
@@ -227,7 +243,7 @@ export function callFromEntry(
   const values = signature.self ? [readThis(), ...args] : args;
   const contents = inputsOf(signature).map((storage, index) => intoContent(builder, values[index]!, storage));
   const value = givenBy(builder, signature, callBody(builder, body, contents, signature));
-  return intoContent(builder, value, DYNAMIC);
+  return signature.result?.kind === "numbers" ? value : intoContent(builder, value, DYNAMIC);
 }
 
 /** What a closure's entry takes from the code around the closure. */

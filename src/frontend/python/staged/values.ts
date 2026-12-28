@@ -186,6 +186,8 @@ export interface View {
 export class ClassObject {
   readonly kind = "class";
   readonly cells: Cells = new Cells();
+  /** The public type when this is the internal base of a builtin such as tuple. */
+  builtin?: Value;
   /** The names with an annotation in the class itself. */
   readonly annotated: string[] = [];
   /** Its instances are compared and joined by their attributes, which never change. */
@@ -246,7 +248,10 @@ export class Instance {
   readonly cells = new DictCells();
   /** `__dict__`, which is the attributes themselves. */
   readonly dict = new DictObject("dict", this.cells);
-  constructor(readonly type: ClassObject) {}
+  constructor(
+    readonly type: ClassObject,
+    readonly tupleValue?: Tuple,
+  ) {}
 }
 
 interface BodyFacts {
@@ -318,6 +323,7 @@ export interface Builtin {
   readonly kind: "builtin";
   readonly name: string;
   readonly call: (args: Arguments, at: Node) => Value;
+  readonly self?: Value;
   /** What the original has under this name is missing here. */
   readonly isAbsent?: boolean;
 }
@@ -342,6 +348,7 @@ export interface AnnotationValue {
 }
 
 export type Value =
+  | { readonly kind: "bytes"; readonly value: string }
   | Scalar
   | None
   | Tuple
@@ -367,6 +374,14 @@ export const tuple = (items: readonly Value[]): Tuple => ({ kind: "tuple", items
 export const int = (value: number): Constant => ({ kind: "int", value });
 export const float = (value: number): Constant => ({ kind: "float", value });
 export const bool = (value: boolean): Constant => ({ kind: "bool", value });
+/** The constructor and membership check use different nouns in their range errors. */
+export function byteUnit(value: number | boolean, noun: "byte" | "bytes", at: Node): string {
+  const code = Number(value);
+  if (code < 0 || code > 255) return raise("ValueError", `${noun} must be in range(0, 256)`, at);
+  return String.fromCharCode(code);
+}
+
+export const bytes = (value: string): Extract<Value, { kind: "bytes" }> => ({ kind: "bytes", value });
 export const str = (value: string): Constant => ({ kind: "str", value });
 
 const SCALARS: ReadonlySet<string> = new Set(["int", "float", "bool", "str"]);

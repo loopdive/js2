@@ -12,15 +12,20 @@ import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fol
 import { cjsExportNames } from "../cjs-export-names.js";
 import { CreatedRequire } from "../cjs-created-require.js";
 import {
+  Aborts,
+  applyEdits,
   commonJsFacade,
   cycleLoader,
   esModuleInterop,
   esModuleLoader,
   evaluatedCommonJs,
+  freshName,
   jsonLoader,
+  linkRequireCalls,
   loadedCommonJs,
   PROCESS_IMPORT,
   type RequireUses,
+  requireFunction,
   requiredSpecifiers,
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
@@ -29,6 +34,7 @@ import { isPythonFile } from "../compiler/python-files.js";
 import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
 import { shippedModule } from "../node-library/shipped-modules.js";
+import { linksVm } from "../node-library/vm-methods.js";
 import type { ModuleResolver } from "../resolve.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
@@ -62,6 +68,8 @@ const importedSpecifiers = (source: ts.SourceFile): Set<string> =>
 interface LoadedFile extends LoadedModule {
   /** The `require` an ES module creates. */
   readonly createdRequire: CreatedRequire | undefined;
+  /** This file exports as an ES module but still has its own CommonJS require. */
+  readonly commonJsEntry: boolean;
   /** What an ES module requires, for which it has imports that resolve as a `require` does. */
   readonly requires: ReadonlySet<string>;
   readonly loads: { target: string; leading: boolean }[];
@@ -90,6 +98,7 @@ class CjsLoaderGraph {
   private readonly visited = new Map<string, LoadedFile>();
   /** The files whose imports are being visited: a `require` of one closes a cycle. */
   private readonly open = new Set<string>();
+  private needsStaticEntry = false;
 
   constructor(
     private readonly resolver: ModuleResolver,
@@ -99,16 +108,28 @@ class CjsLoaderGraph {
     private readonly hasSystem: boolean,
     /** What is known of the environment. */
     private readonly otherNames: OtherNames,
+    private readonly linkEntryRequires = true,
   ) {}
 
   readonly canonicalize = (filePath: string): string => this.resolver.canonicalize(filePath);
   readonly getResolvedImports = (filePath: string): ReadonlyMap<string, string> =>
     this.imports.get(filePath) ?? new Map();
 
-  /** Adds the graph of `entry`; the module that evaluates it, undefined for a file that cannot be read. */
-  build(entry: string): string | undefined {
-    const module = this.importTarget(entry);
-    if (module === undefined || isPythonFile(entry)) return module;
+  /**
+   * An ES dependency, even a transitive one, evaluates before the entry body.
+   * Mixing it with deferred CommonJS reads can reverse their order. Keep the
+   * established static entry rewrite for such graphs, including its import edges.
+   */
+  build(entry: string): { modules: CjsLoaderGraph; entryModule: string | undefined } {
+    const entryModule = this.importTarget(entry);
+    if (this.needsStaticEntry) {
+      return new CjsLoaderGraph(this.resolver, entry, this.hasSystem, this.otherNames, false).build(entry);
+    }
+    if (this.visited.has(entry)) this.emitCommonJs(entry);
+    return { modules: this, entryModule };
+  }
+
+  private emitCommonJs(entry: string): void {
     const inOrder = modulesLoadedInOrder(entry, this.visited);
     const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
     for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
@@ -126,7 +147,6 @@ class CjsLoaderGraph {
         : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
       this.files.set(filePath, text);
     }
-    return module;
   }
 
   /** The module that `import … from` the file reaches. */
@@ -190,6 +210,12 @@ class CjsLoaderGraph {
   private visit(filePath: string): LoadedFile | undefined {
     const file = this.load(filePath);
     if (!file || this.visited.has(filePath)) return file;
+    // The entry is already in visited when we reach a dependency. Only the
+    // selected graph should resolve ES imports and report their diagnostics.
+    if (!file.isCommonJs && this.exportingEntry && this.visited.get(this.exportingEntry)?.commonJsEntry) {
+      this.needsStaticEntry = true;
+      return file;
+    }
     this.visited.set(filePath, file);
     this.open.add(filePath);
     if (file.isCommonJs) this.linkRequires(filePath, file);
@@ -197,7 +223,9 @@ class CjsLoaderGraph {
     this.open.delete(filePath);
     this.imports.set(filePath, file.imports);
     const { createdRequire, source } = file;
-    const text = createdRequire ? this.linkCreated(createdRequire, filePath, file) : source.text;
+    let text = source.text;
+    if (createdRequire) text = createdRequire.link(this.linkLoaders(createdRequire, filePath, file));
+    else if (file.commonJsEntry) text = this.linkEntry(filePath, file);
     // A program's own ES modules import `process` themselves; `build` writes the CommonJS files.
     const readsProcess = !file.isCommonJs && packageOfFile(filePath) && wrapperNames(source).readsProcess;
     this.files.set(filePath, readsProcess ? `${text}\n${PROCESS_IMPORT}` : text);
@@ -231,32 +259,53 @@ class CjsLoaderGraph {
     }
   }
 
-  /** The text of an ES module whose own `require` calls loaders. */
-  private linkCreated(created: CreatedRequire, filePath: string, { imports, loads }: LoadedFile): string {
+  /** Keep literal requires left by the export rewrite, including calls inside functions, at their use sites. */
+  private linkEntry(filePath: string, file: LoadedFile): string {
+    const { source } = file;
+    const { requires } = wrapperNames(source);
+    const uses = { requires, passesRequire: false, passedSpecifiers: new Set<string>() };
+    const linked = this.linkLoaders(uses, filePath, file);
+    const missing = freshName(source, "__cjs_missing");
+    const { imports, edits, loaders } = linkRequireCalls(source, requires, linked, missing);
+    if (requires.some(({ specifier }) => !linked.has(specifier))) {
+      imports.push(requireFunction(missing, uses, loaders, new Aborts(source)));
+    }
+    return applyEdits(source.text, edits) + "\n" + imports.join("");
+  }
+
+  /** Modules whose loaders an ES module imports to call as a require. */
+  private linkLoaders(uses: RequireUses, filePath: string, file: LoadedFile): Map<string, string> {
+    const { imports, loads } = file;
     const linked = new Map<string, string>();
-    for (const [specifier, target] of this.requiredModules(created, filePath)) {
+    const modules = this.requiredModules(uses, filePath, file.commonJsEntry ? file.source : undefined);
+    for (const [specifier, target] of modules) {
       linked.set(specifier, target === null ? specifier : createdRequireOf(specifier));
       if (target === null) continue;
       imports.set(createdRequireOf(specifier), this.requireTarget(target)!);
       loads.push({ target, leading: false });
     }
-    return created.link(linked);
+    return linked;
   }
 
   /** What the graph has of the modules a file requires: its file, or null for one that `joinNodeModules` adds. */
-  private requiredModules(uses: RequireUses, filePath: string): ReadonlyMap<string, string | null> {
+  private requiredModules(
+    uses: RequireUses,
+    filePath: string,
+    source?: ts.SourceFile,
+  ): ReadonlyMap<string, string | null> {
     const modules = new Map<string, string | null>();
     for (const specifier of requiredSpecifiers(uses)) {
       const target = this.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target)) modules.set(specifier, target);
-      else if (shippedModule(specifier, this.hasSystem) !== undefined) modules.set(specifier, null);
+      else if (shippedModule(specifier, this.hasSystem) !== undefined || linksVm(specifier, source))
+        modules.set(specifier, null);
     }
     return modules;
   }
 
   private linkRequires(filePath: string, file: LoadedFile): void {
     const { source, imports, linked, loads } = file;
-    const modules = this.requiredModules(wrapperNames(source), filePath);
+    const modules = this.requiredModules(wrapperNames(source), filePath, source);
     for (const [specifier, target] of modules) if (target === null) linked.add(specifier);
     const leading = leadingCode(source, (specifier) => modules.has(specifier));
     file.isTimeless = leading.isWholeFile;
@@ -278,16 +327,20 @@ class CjsLoaderGraph {
   private loadNew(filePath: string): LoadedFile | undefined {
     const source = this.read(filePath);
     if (source === undefined) return undefined;
-    const isCommonJs = this.isCommonJs(filePath, source);
+    const commonJs = this.isCommonJs(filePath, source);
+    const isCommonJs = commonJs && filePath !== this.exportingEntry;
+    const commonJsEntry = commonJs && !isCommonJs && this.linkEntryRequires;
     const createdRequire = isCommonJs ? undefined : CreatedRequire.of(source);
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
-    const text = isCommonJs || createdRequire ? source.text : rewriteCjsRequire(source.text);
+    const text =
+      isCommonJs || createdRequire ? source.text : rewriteCjsRequire(source.text, { linkMembers: commonJsEntry });
     const written = text === source.text ? source : parseModule(filePath, text);
     const requires = importedSpecifiers(written);
     for (const specifier of importedSpecifiers(source)) requires.delete(specifier);
     return {
       source: written,
       isCommonJs,
+      commonJsEntry: commonJsEntry && text.includes("require") && wrapperNames(written).requires.length > 0,
       createdRequire,
       requires,
       loads: [],
@@ -306,7 +359,6 @@ class CjsLoaderGraph {
 
   /** As Node tells them apart; a TypeScript file keeps its `import`s and is an ES module here. */
   private isCommonJs(filePath: string, source: ts.SourceFile): boolean {
-    if (filePath === this.exportingEntry) return false;
     if (/\.(mjs|[cm]?tsx?)$/.test(filePath)) return false;
     if (/\.(cjs|json)$/.test(filePath)) return true;
     return !ts.isExternalModule(source) && this.resolver.packageType(filePath) !== "module";
@@ -338,10 +390,8 @@ export function resolveCjsLoaderGraph(
   { exportsEntry = false, hasSystem = false, hasProcess = false }: ProgramKind = {},
 ): KeyedProjectGraph {
   const entry = resolver.canonicalize(entryFile);
-  const graphWith = (otherNames: OtherNames) => {
-    const modules = new CjsLoaderGraph(resolver, exportsEntry ? entry : undefined, hasSystem, otherNames);
-    return { modules, entryModule: modules.build(entry) };
-  };
+  const graphWith = (otherNames: OtherNames) =>
+    new CjsLoaderGraph(resolver, exportsEntry ? entry : undefined, hasSystem, otherNames).build(entry);
   let built = graphWith(hasSystem ? "unknown" : "absent");
   // Only the whole graph tells, and few programs do.
   if (hasProcess && !hasSystem && [...built.modules.files.values()].some(mayChangeEnvironment))

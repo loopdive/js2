@@ -281,7 +281,7 @@ it("requires every producer, a unique physical type, the original fallback and a
   }
 });
 
-function receiverFixture(interrupt = false) {
+function receiverFixture(interrupt = false, secondary = false) {
   const m = fixture([call(7), set(2), ...(interrupt ? [{ op: "unreachable" } as const] : [])]);
   const obj = { kind: "ref_null", typeIdx: 2 } as const;
   const any = { kind: "anyref" } as const;
@@ -289,33 +289,44 @@ function receiverFixture(interrupt = false) {
   const cell = { name: "owner", type: obj, mutable: true };
   const view = { kind: "ref", typeIdx: 3 } as const;
   const base: NeutralInstr = { op: "local.get", index: 0 };
+  const fields = secondary ? [cell, count] : [count];
   const make: NeutralInstr = {
     op: "record.new",
     type: 4,
     factory: { ...realm, object: 2, record: 4, view: 3, createWithPrototype: 6 },
   };
   m.types.push(
-    { kind: "struct", name: "base", final: false, superTypeIdx: -1, fields: [count] },
+    { kind: "struct", name: "base", final: false, superTypeIdx: -1, fields },
     { kind: "struct", name: "view", final: true, superTypeIdx: -1, fields: [cell] },
     {
       kind: "struct",
       name: "promoted",
       final: true,
       superTypeIdx: 2,
-      fields: [count, { name: "view", type: view, mutable: false }],
+      fields: [...fields, { name: "view", type: view, mutable: false }],
     },
     { kind: "func", params: [obj], results: [any] },
   );
-  const header = n(1);
+  const header = secondary ? [base, n(1)] : [n(1)];
   const table: NeutralInstr[] = [
     { op: "object.null", type: 2 },
     { op: "record.new", type: 3 },
   ];
   m.globals.push({ name: "misses", type: view, mutable: false, init: [...table] });
   const first: NeutralInstr = { op: "br_if", depth: 0 };
-  const promoted: NeutralInstr[] = [header, ...table, make, { op: "return" }];
-  const choice = ifEmpty([base, { op: "record.get", type: 2, field: 0 }, n(1), { op: "i32.ge_u" }, ifEmpty(promoted)]);
+  const promoted: NeutralInstr[] = [...header, ...table, make, { op: "return" }];
+  const threshold: NeutralInstr[] = [n(1)];
+  if (secondary)
+    threshold.push(n(2), base, { op: "record.get", type: 2, field: 0 }, { op: "object.is_null" }, { op: "select" });
+  const choice = ifEmpty([
+    base,
+    { op: "record.get", type: 2, field: fields.length - 1 },
+    ...threshold,
+    { op: "i32.ge_u" },
+    ifEmpty(promoted),
+  ]);
   const body: NeutralInstr[] = [
+    ...(secondary ? [{ op: "object.null", type: 2 } as const] : []),
     n(2),
     { op: "record.new", type: 2 },
     call(6),
@@ -337,7 +348,7 @@ function receiverFixture(interrupt = false) {
       typeIdx: 5,
       exported: false,
       locals: [],
-      body: [base, { op: "object.is_null" }, { op: "i32.eqz" }, choice, header, { op: "record.new", type: 2 }],
+      body: [base, { op: "object.is_null" }, { op: "i32.eqz" }, choice, ...header, { op: "record.new", type: 2 }],
     },
     {
       name: "consumer",
@@ -359,8 +370,22 @@ function receiverFixture(interrupt = false) {
     { name: "record", desc: { kind: "func", index: 7 } },
     { name: "shared", desc: { kind: "func", index: 9 } },
   );
-  return { m, make, body, first, promoted };
+  return { m, make, body, first, promoted, choice };
 }
+it("authenticates the pure prototype threshold before removing the consumer realm check", () => {
+  for (const effect of [false, true]) {
+    const { m, choice } = receiverFixture(false, true);
+    if (choice.op !== "if") throw new Error("Missing promotion choice");
+    if (effect) choice.then.splice(3, 0, n(0), set(1));
+    const projected = carried(m);
+    expect(checks(projected, 6)).toBe(effect ? 0 : 1);
+    expect(checks(projected, 7)).toBe(effect ? 1 : 0);
+    const x = instance(projected);
+    expect(x.record()).toBe(0);
+    expect(x.initRead()).toBe(1);
+    expect(x.record()).toBe(1);
+  }
+});
 it("gates only promotion, preserving a shared non-null miss view and ordinary pre-init allocation", () => {
   for (const trap of [true, false]) {
     const { m } = receiverFixture(trap);

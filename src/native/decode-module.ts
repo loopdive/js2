@@ -41,6 +41,7 @@ export interface NativeModule {
   readonly functionTypes: number[];
   readonly functions: DecodedFunction[];
   readonly tables: Limits[];
+  /** One that is imported comes first, from the C beside the module. */
   readonly memories: Limits[];
   readonly globals: { readonly type: ValueType; readonly mutable: boolean; readonly init: Initializer }[];
   readonly tags: number[];
@@ -64,6 +65,8 @@ export class NativeUnsupportedError extends Error {
 }
 
 const EXTERNAL_KINDS: readonly ExternalKind[] = ["func", "table", "memory", "global", "tag"];
+/** The flags of a memory that threads share, which always has a maximum. */
+const SHARED_LIMITS = 3;
 const NUMERIC: ReadonlyMap<number, NumericType> = new Map([
   [0x7f, "i32"],
   [0x7e, "i64"],
@@ -187,11 +190,17 @@ const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModul
       };
       types.push({ params: list(), results: list(), key: key.join(" ") });
     }),
-  2: (reader, { imports, functionTypes }) =>
+  2: (reader, { imports, functionTypes, memories }) =>
     reader.repeat(() => {
       const module = reader.name();
       const name = reader.name();
-      if (reader.byte() !== 0) throw new NativeUnsupportedError(`the import ${module}.${name}, which is no function`);
+      const kind = EXTERNAL_KINDS[reader.byte()];
+      if (kind === "memory" && reader.byte() === SHARED_LIMITS) {
+        memories.push({ min: reader.u32(), max: reader.u32() });
+        return;
+      }
+      if (kind !== "func")
+        throw new NativeUnsupportedError(`the import ${module}.${name}, which is no function and no shared memory`);
       const type = reader.u32();
       imports.push({ module, name, type });
       functionTypes.push(type);

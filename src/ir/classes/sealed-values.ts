@@ -229,10 +229,12 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
     // An instance that stands for undefined is of the storage's own class, so that no test takes it for another.
     if (known.storage.absent !== "both") return builder.emitFrameHeld(known.content, storage.type);
   }
-  const reference = () => builder.emitFrameHeld(value, storage.type);
+  // Code that the facts say never gets here can have a number.
+  const dynamic = boxed(builder, value);
+  const reference = () => builder.emitFrameHeld(dynamic, storage.type);
   if (absent !== "undefined" && absent !== "both") return reference();
   return builder.emitIfElseValue(
-    builder.emitTagTest(value, JS_TAG_IDS.Undefined),
+    builder.emitTagTest(dynamic, JS_TAG_IDS.Undefined),
     () => emptyContent(builder, storage),
     reference,
     storage.type,
@@ -249,6 +251,7 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
     case "elements":
       return builder.emitVecNewFixed([], storage.element, storage.type);
     case "object":
+    case "numbers":
       return builder.emitConst({ kind: "null", ty: storage.type }, storage.type);
     case "int32":
       return builder.emitConst({ kind: "i32", value: 0 }, storage.type);

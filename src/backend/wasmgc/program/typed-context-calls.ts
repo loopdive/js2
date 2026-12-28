@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { buildClosureMethodCallBody } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import { i32Const as n, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, rewriteChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
@@ -20,7 +21,14 @@ import {
   CLOSURE_FUNC_FIELD_IDX,
 } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
-import type { CallTargetPlan } from "./call-target-profile.js";
+import {
+  callbackHitPrefix,
+  callbackProbeLimit,
+  callbackUnits,
+  guardedHitCounters,
+  uniqueCallbackSites,
+  type CallTargetPlan,
+} from "./call-target-profile.js";
 import type { ProfiledReceiverCalls } from "./receiver-arguments.js";
 import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 
@@ -200,53 +208,57 @@ function dispatchArm(ops: NeutralInstr[], callee: number, target: number) {
   return { allocation, type: test.type, branch };
 }
 
-/** Authenticate the actual generic dispatcher arm that packages one extra
- * argument for a plain, zero-formal closure after invocation-context lifting. */
-function zeroFormalArm(mod: PhysicalModuleStorage<NeutralInstr>, plan: TypedPlan) {
-  const types = indexPhysicalTypes(mod.types).entries;
-  const earlier: number[] = [];
+interface ZeroCall {
+  type: number;
+  allocation?: number;
+  extras: boolean;
+}
+
+/** The dispatcher still packages the supplied argument when invocation-context
+ * lifting leaves only self and receiver. In that case the vector is dead. */
+function zeroFormalArms(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  plan: TypedPlan,
+  types: ReturnType<typeof indexPhysicalTypes>["entries"],
+  ids: readonly number[],
+) {
+  const arms = new Map<number, ZeroCall>();
+  if (mod.imports.length || plan.code.field !== CLOSURE_FUNC_FIELD_IDX) return arms;
+  const earlier = new Set<number>();
   let ops: NeutralInstr[] | undefined = mod.functions[plan.dispatcher]!.body.slice(11);
   while (ops) {
     const arm = dispatchArm(ops, plan.callee, plan.codeLocal);
-    if (!arm) return;
+    if (!arm) break;
     const { type, branch, allocation } = arm;
     const sig = types[type]?.definition;
-    if (sig?.kind !== "func") return;
-    const self = sig.params[0];
+    if (sig?.kind !== "func") break;
+    const id = ids[type]!;
+    const [self, receiver, count, vector] = sig.params;
+    const abi = { type, allocation, extras: sig.params.length !== 2 };
     if (
-      sig.params.length === 4 &&
+      (!abi.extras || (sig.params.length === 4 && count?.kind === "i32" && vector?.kind === "anyref")) &&
       (self?.kind === "ref" || self?.kind === "ref_null") &&
       self.typeIdx === plan.carrier &&
-      sig.params[1]?.kind === "anyref" &&
-      sig.params[2]?.kind === "i32" &&
-      sig.params[3]?.kind === "anyref" &&
+      receiver?.kind === "anyref" &&
       sig.results.length === 1 &&
       sig.results[0]?.kind === "anyref" &&
-      preservesZeroFormalCall(branch.then, plan, type)
-    ) {
-      if (plan.code.field !== CLOSURE_FUNC_FIELD_IDX) return;
-      // A tagged target proves its own identity. It needs the dispatch signature
-      // even when all plain allocations have already been tagged for profiling.
-      const plain = argumentFreeMarker(mod, types, plan.carrier, type, allocation);
-      const ids = canonicalTypes(plain ? [...mod.types, plain.marker] : mod.types, new Map(), { id: 0 });
-      if (earlier.some((prior) => ids[prior] === ids[type])) return;
-      const index = types.length;
-      const marker = plain && ids.indexOf(ids[index]!) === index ? { ...plain, index, type } : undefined;
-      return { type, allocation, marker };
-    }
-    earlier.push(type);
+      !earlier.has(id) &&
+      preservesZeroFormalCall(branch.then, plan, abi)
+    )
+      arms.set(id, abi);
+    earlier.add(id);
     ops = branch.else;
   }
+  return arms;
 }
 
 function argumentFreeMarker(
   mod: PhysicalModuleStorage<NeutralInstr>,
   types: ReturnType<typeof indexPhysicalTypes>["entries"],
   root: number,
-  type: number,
-  allocation: number | undefined,
+  abi: ZeroCall,
 ) {
-  const sites = argumentFreeAllocations(mod, type, allocation);
+  const sites = argumentFreeAllocations(mod, abi);
   if (!sites) return;
   const carrier = types[sites.type]?.definition;
   if (carrier?.kind !== "struct" || carrier.superTypeIdx !== root || carrier.final || carrier.fields.length !== 3)
@@ -265,37 +277,20 @@ function argumentFreeMarker(
     return;
   const marker: StructTypeDef = {
     ...carrier,
-    fields: [{ ...field, type: { kind: "ref", typeIdx: type } }, arity, bag],
+    fields: [{ ...field, type: { kind: "ref", typeIdx: abi.type } }, arity, bag],
     superTypeIdx: sites.type,
     final: true,
   };
-  return { marker, sites };
+  const ids = canonicalTypes([...mod.types, marker], new Map(), { id: 0 });
+  const index = types.length;
+  if (ids.indexOf(ids[index]!) === index) return { marker, sites, index, ...abi };
 }
 
-function preservesZeroFormalCall(ops: NeutralInstr[], p: TypedPlan, type: number): boolean {
-  if (ops.length !== 20) return false;
-  const [
-    count,
-    zero,
-    nonnegative,
-    clamp,
-    storeCount,
-    one,
-    argument,
-    array,
-    vector,
-    storeVector,
-    self,
-    selfCast,
-    code,
-    cast,
-    save,
-    receiver,
-    argc,
-    extras,
-    reload,
-    invoke,
-  ] = ops;
+function preservesZeroFormalCall(ops: NeutralInstr[], p: TypedPlan, { type, extras }: ZeroCall): boolean {
+  if (ops.length !== (extras ? 20 : 18)) return false;
+  const [count, zero, nonnegative, clamp, storeCount, one, argument, array, vector, storeVector] = ops;
+  const [self, selfCast, code, cast, save, receiver, argc, payload] = ops.slice(10);
+  const [reload, invoke] = ops.slice(-2);
   if (
     !isGet(count, p.count) ||
     !constI32(zero, 0) ||
@@ -321,8 +316,7 @@ function preservesZeroFormalCall(ops: NeutralInstr[], p: TypedPlan, type: number
     cast.type !== type ||
     save?.op !== "local.set" ||
     !isGet(receiver, p.receiver) ||
-    !isGet(argc, p.count) ||
-    !isGet(extras, storeVector.index) ||
+    (extras && (!isGet(argc, p.count) || !isGet(payload, storeVector.index))) ||
     !isGet(reload, save.index) ||
     invoke?.op !== "function.call" ||
     invoke.type !== type
@@ -348,7 +342,9 @@ function preservesZeroFormalCall(ops: NeutralInstr[], p: TypedPlan, type: number
   );
 }
 
-function readsExtraArguments(body: NeutralInstr[]): boolean {
+function readsExtraArguments(body: NeutralInstr[], abi: ZeroCall): boolean {
+  // With the receiver-only signature, 2 and 3 are ordinary locals.
+  if (!abi.extras) return false;
   let used = false;
   walkInstructionDag(body, (op) => {
     if (isLocalAccess(op) && (op.index === 2 || op.index === 3)) used = true;
@@ -356,15 +352,12 @@ function readsExtraArguments(body: NeutralInstr[]): boolean {
   return used;
 }
 
-function argumentFreeAllocations(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  signature: number,
-  carrier: number | undefined,
-) {
+function argumentFreeAllocations(mod: PhysicalModuleStorage<NeutralInstr>, abi: ZeroCall) {
+  const { type: signature, allocation: carrier } = abi;
   const eligible = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
     if (fn.typeIdx !== signature) continue;
-    if (!readsExtraArguments(fn.body)) eligible.add(i);
+    if (!readsExtraArguments(fn.body, abi)) eligible.add(i);
   }
   const matches = (ops: NeutralInstr[], i: number): boolean => {
     const op = ops[i];
@@ -398,6 +391,124 @@ function argumentFreeAllocations(
   return { type: type!, owners, matches };
 }
 
+type Local = Extract<NeutralInstr, { op: "local.get" }>;
+type ContextOperands = [Local, Local, Local, Extract<NeutralInstr, { op: "call" }>, ...NeutralInstr[]];
+interface ProfileHit {
+  tag: MethodTag;
+  handle: number;
+  self: number;
+  arity: number;
+  extras: boolean;
+  counter?: number;
+}
+
+function unusedArguments(extras: boolean): NeutralInstr[] {
+  return extras ? [n(0), { op: "object.null", type: COMPARABLE_OBJECT }] : [];
+}
+
+function contextOperands(
+  ops: NeutralInstr[],
+  match: ReturnType<typeof directCallMatcher>,
+  dispatcher: number,
+): ops is ContextOperands {
+  return (
+    ops[0]?.op === "local.get" && ops[1]?.op === "local.get" && ops[2]?.op === "local.get" && match(ops[3], dispatcher)
+  );
+}
+
+// A guarded call still needs the original dispatcher for all other closure
+// shapes. Preserve the evaluated operands, including the argument to a miss.
+function typedDispatch(
+  operands: ContextOperands,
+  plan: TypedPlan,
+  argless: ReturnType<typeof argumentFreeMarker>,
+  target: number,
+): NeutralInstr[] {
+  const [receiver, callee, arg, invoke] = operands;
+  const fallback = [receiver, callee, arg, invoke];
+  return [
+    callee,
+    { op: "object.is", type: plan.carrier },
+    {
+      op: "if",
+      blockType: { kind: "val", type: i32 },
+      then: [
+        callee,
+        { op: "object.as", type: plan.carrier },
+        plan.code,
+        tee(target),
+        { op: "object.is", type: plan.type },
+      ],
+      else: [n(0)],
+    },
+    {
+      op: "if",
+      blockType: result,
+      then: buildClosureMethodCallBody(
+        { selfTypeIdx: plan.carrier, funcTypeIdx: plan.type },
+        callee.index,
+        target,
+        [],
+        [arg, receiver],
+      ),
+      else: argless
+        ? [
+            callee,
+            { op: "object.is", type: argless.index },
+            {
+              op: "if",
+              blockType: result,
+              then: [
+                callee,
+                { op: "object.as", type: plan.carrier },
+                receiver,
+                ...unusedArguments(argless.extras),
+                callee,
+                { op: "object.as", type: argless.index },
+                { ...plan.code, type: argless.index },
+                { op: "function.call", type: argless.type },
+              ],
+              else: fallback,
+            },
+          ]
+        : fallback,
+    },
+  ];
+}
+
+// Only a matching private tag reaches this arm. The receiver proof is keyed
+// to the original operand list, including when several callers share a body.
+function profiledDispatch(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  caller: number,
+  operands: ContextOperands,
+  { handle, self, arity, extras, counter }: ProfileHit,
+  layouts?: ProfiledReceiverCalls,
+): NeutralInstr[] {
+  if (counter !== undefined) {
+    // Training leaves the trials block and runs the typed dispatch once.
+    return [
+      { op: "global.get", index: counter },
+      { op: "i64.const", value: 1n },
+      { op: "i64.add" },
+      { op: "global.set", index: counter },
+      { op: "br", depth: 2 },
+    ];
+  }
+  const [receiver, callee, arg] = operands;
+  const view = layouts?.call(caller, operands, receiver.index, physicalFunctionIndex(mod, handle), arity === 1 ? 2 : 1);
+  const invoke = { op: "call" as const, funcIdx: view?.entry ?? handle };
+  view?.record?.(invoke);
+  return [
+    callee,
+    { op: "object.as", type: self },
+    ...(arity === 1 ? [arg, receiver] : [receiver, ...unusedArguments(extras)]),
+    ...(view ? [get(view.layout)] : []),
+    invoke,
+    { op: "br", depth: 3 },
+  ];
+}
+
 /** Reuse the already evaluated call operands only on the builtin identity hit. */
 export function specializeTypedContextCalls(
   mod: PhysicalModuleStorage<NeutralInstr>,
@@ -414,32 +525,36 @@ export function specializeTypedContextCalls(
   if (!plan) return;
   const types = indexPhysicalTypes(mod.types).entries;
   const match = directCallMatcher(mod);
-  const zero = mod.imports.length ? undefined : zeroFormalArm(mod, plan);
-  const argless = zero?.marker;
+  const profileTypes = canonicalTypes(mod.types, new Map(), { id: 0 });
+  const arms = zeroFormalArms(mod, plan, types, profileTypes);
+  // One marker for untagged code. Keep the original argument-vector arm
+  // when both are eligible. Tagged calls use their individual signatures.
+  let argless: ReturnType<typeof argumentFreeMarker>;
+  for (const abi of [...arms.values()].sort((a, b) => Number(b.extras) - Number(a.extras))) {
+    argless = argumentFreeMarker(mod, types, plan.carrier, abi);
+    if (argless) break;
+  }
   const originalCallers = new Set(callers);
   const selectedCallers = new Set(originalCallers);
-  const profileTargets = new Map<
-    string,
-    {
-      tag: MethodTag;
-      handle: number;
-      self: number;
-      arity: number;
-    }
-  >();
-  const profileTypes = profile && canonicalTypes(mod.types, new Map(), { id: 0 });
+  const training = profile?.callbackTraining;
+  const counters = training && guardedHitCounters(mod, training, callbackHitPrefix);
+  const unique = training && uniqueCallbackSites(mod);
+  let remaining = callbackProbeLimit;
+  const profileTargets = new Map<string, ProfileHit>();
   const sites = (op: NeutralInstr | undefined) => {
     const site = op?.op === "call" ? op.callTargetProfile : undefined;
     return site && profile?.get(site.unitId)?.get(site.value);
   };
   if (profile) {
-    const carriers = subtypesOf(types, profileTypes!, plan.carrier);
+    const carriers = subtypesOf(types, profileTypes, plan.carrier);
     const entries = new Map(resources.targets.map((target) => [physicalFunctionIndex(mod, target.handle), target]));
-    const allTargets = new Set([...profile.values()].flatMap((values) => [...values.values()].flat()));
+    const allTargets = training
+      ? callbackUnits(resources.targets, training)
+      : new Set([...profile.values()].flatMap((values) => [...values.values()].flat()));
     for (const [index, fn] of mod.functions.entries()) {
       for (const row of rowsOf(fn.body, ALLOCATIONS_AND_CALLS)) {
         const { op } = siteAt(row);
-        if (sites(op)) selectedCallers.add(index);
+        if (sites(op) || (op.op === "call" && unique?.has(op))) selectedCallers.add(index);
         if (op.op !== "record.new" || !op.sourceClosure) continue;
         const tag = op.methodTag;
         if (!tag) continue;
@@ -448,25 +563,26 @@ export function specializeTypedContextCalls(
         if (
           !target?.unitId ||
           !carriers.has(tag.type) ||
-          profileTypes![target.self] !== profileTypes![plan.carrier] ||
+          profileTypes[target.self] !== profileTypes[plan.carrier] ||
           !allTargets.has(target.unitId) ||
           profileTargets.has(target.unitId) ||
           tag.tag !== callee
         )
           continue;
         const fn = mod.functions[callee]!;
+        const zero = arms.get(profileTypes[fn.typeIdx]!);
         if (
-          !(target.arity === 1 && profileTypes![fn.typeIdx] === profileTypes![plan.type]) &&
+          !(target.arity === 1 && profileTypes[fn.typeIdx] === profileTypes[plan.type]) &&
           !(
             target.arity === 0 &&
             zero &&
             (zero.allocation === undefined || zero.allocation === target.allocation) &&
-            profileTypes![fn.typeIdx] === profileTypes![zero.type] &&
-            !readsExtraArguments(fn.body)
+            !readsExtraArguments(fn.body, zero)
           )
         )
           continue;
-        profileTargets.set(target.unitId, { tag, handle: target.handle, self: target.self, arity: target.arity });
+        const { handle, self, arity } = target;
+        profileTargets.set(target.unitId, { tag, handle, self, arity, extras: arity === 0 && !!zero?.extras });
       }
     }
   }
@@ -486,83 +602,40 @@ export function specializeTypedContextCalls(
       const body: NeutralInstr[] = [];
       memo.set(ops, body);
       for (const [i, op] of ops.entries()) {
-        if (op.op !== "if" || !match(ops[i - 1], builtinIdentity)) {
-          body.push(rewriteChildren(op, rewrite));
-          continue;
-        }
-        const [receiver, callee, arg, invoke] = op.then;
         if (
-          receiver?.op !== "local.get" ||
-          callee?.op !== "local.get" ||
-          arg?.op !== "local.get" ||
-          !match(invoke, plan.dispatcher)
+          op.op !== "if" ||
+          !match(ops[i - 1], builtinIdentity) ||
+          !contextOperands(op.then, match, plan.dispatcher) ||
+          forcesMiss()
         ) {
           body.push(rewriteChildren(op, rewrite));
           continue;
         }
-        const hits = (sites(invoke) ?? []).flatMap((id) => {
+        const [, callee, , invoke] = op.then;
+        const site = invoke.callTargetProfile;
+        // Count physical copies against the code budget even when they share an export.
+        const sample =
+          counters && unique?.has(invoke) && site && training?.has(site.unitId) && profileTargets.size <= remaining;
+        const ids = sample ? [...profileTargets.keys()] : (sites(invoke) ?? []);
+        const hits = ids.flatMap((id) => {
           const selected = profileTargets.get(id);
-          return selected ? [selected] : [];
+          if (!selected) return [];
+          if (!counters) return [selected];
+          const counter = counters.reserve(site, id);
+          if (counter === undefined) return [];
+          remaining--;
+          return [{ ...selected, counter }];
         });
         if (!hits.length && !originalCallers.has(index)) {
           body.push(rewriteChildren(op, rewrite));
           continue;
         }
         changed = true;
-        const fallback: NeutralInstr[] = [receiver, callee, arg, invoke!];
         if (argless) usedArgless = true;
-        const typed: NeutralInstr[] = [
-          callee,
-          { op: "object.is", type: plan.carrier },
-          {
-            op: "if",
-            blockType: { kind: "val", type: i32 },
-            then: [
-              callee,
-              { op: "object.as", type: plan.carrier },
-              plan.code,
-              tee(target),
-              { op: "object.is", type: plan.type },
-            ],
-            else: [n(0)],
-          },
-          {
-            op: "if",
-            blockType: result,
-            then: buildClosureMethodCallBody(
-              { selfTypeIdx: plan.carrier, funcTypeIdx: plan.type },
-              callee.index,
-              target,
-              [],
-              [arg, receiver],
-            ),
-            else: argless
-              ? [
-                  callee,
-                  { op: "object.is", type: argless.index },
-                  {
-                    op: "if",
-                    blockType: result,
-                    then: [
-                      callee,
-                      { op: "object.as", type: plan.carrier },
-                      receiver,
-                      n(0),
-                      { op: "object.null", type: COMPARABLE_OBJECT },
-                      callee,
-                      { op: "object.as", type: argless.index },
-                      { ...plan.code, type: argless.index },
-                      { op: "function.call", type: argless.type },
-                    ],
-                    else: fallback,
-                  },
-                ]
-              : fallback,
-          },
-        ];
+        const typed = typedDispatch(op.then, plan, argless, target);
         const groups = new Map<number, typeof hits>();
         for (const hit of hits) {
-          const type = profileTypes![hit.tag.type]!;
+          const type = profileTypes[hit.tag.type]!;
           const members = groups.get(type) ?? [];
           members.push(hit);
           groups.set(type, members);
@@ -577,34 +650,12 @@ export function specializeTypedContextCalls(
             const shared = matches.length > 1;
             const compare: NeutralInstr[] = shared ? [...loadTag, { op: "local.set", index: savedTag }] : [];
             usesTagLocal ||= shared;
-            for (const { tag, handle, self, arity } of matches) {
-              const view = layouts?.call(
-                index,
-                op.then,
-                receiver.index,
-                physicalFunctionIndex(mod, handle),
-                arity === 1 ? 2 : 1,
-              );
-              const invoke = { op: "call" as const, funcIdx: view?.entry ?? handle };
-              view?.record?.(invoke);
+            for (const hit of matches) {
               compare.push(
                 ...(shared ? [get(savedTag)] : loadTag),
-                n(tag.tag),
+                n(hit.tag.tag),
                 { op: "i32.eq" },
-                {
-                  op: "if",
-                  blockType: empty,
-                  then: [
-                    callee,
-                    { op: "object.as", type: self },
-                    ...(arity === 1
-                      ? [arg, receiver]
-                      : [receiver, n(0), { op: "object.null", type: COMPARABLE_OBJECT } as const]),
-                    ...(view ? [get(view.layout)] : []),
-                    invoke,
-                    { op: "br", depth: 3 },
-                  ],
-                },
+                { op: "if", blockType: empty, then: profiledDispatch(mod, index, op.then, hit, layouts) },
               );
             }
             // Private tags are final. A different tag of this proven type
@@ -659,6 +710,10 @@ export function specializeTypedContextCalls(
       };
       mod.functions[index] = withBody(fn, rewrite(fn.body));
     }
+  }
+  if (counters) {
+    mod.globals = counters.storage.globals;
+    mod.exports = counters.storage.exports;
   }
   layouts?.finish();
   return plan;

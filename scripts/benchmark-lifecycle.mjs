@@ -346,7 +346,11 @@ const PREPARED_COMPILER_PATH = "prepared-ir";
  */
 function validatePlaygroundRows(rows, label, expectedMode, preSwitch) {
   const paths = validateRuntimeRows(rows, label, (row) => row.path, expectedMode);
-  if (!preSwitch) for (const [index, row] of rows.entries()) assertPreparedRow(row, `${label}[${index}]`);
+  if (preSwitch) return paths;
+  for (const [index, row] of rows.entries()) {
+    assertPreparedRow(row, `${label}[${index}]`);
+    if (row.linearUs !== undefined) finitePositive(row.linearUs, `${label}[${index}].linearUs`);
+  }
   return paths;
 }
 

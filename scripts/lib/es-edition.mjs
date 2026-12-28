@@ -28,8 +28,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 
-// The report merger runs under plain Node. Load the shared parser without the wrapper's build-time .js import.
-import * as ts from "../../src/frontend/typescript-names.ts";
+// Plain Node runs the merger before build. Only the parser is needed here.
+import * as ts from "../../src/frontend/typescript-syntax/syntax.js";
 
 /** The edition every script is allowed to assume; nothing below this is evidence. */
 export const BASELINE_EDITION = 5;

@@ -6,6 +6,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import { projectionRewriter } from "./closed-projection.js";
+import type { ArrayReadSlots } from "../resources/native-realm-arrays.js";
 import { moduleObjects } from "./module-object-fields.js";
 
 const GLOBAL_USES = seek(["global.get", "global.set"]);
@@ -17,6 +18,7 @@ export interface ModuleFieldStorage {
   readonly object: number;
   readonly propMap: number;
   readonly propEntry: number;
+  readonly arrays?: ArrayReadSlots;
   readonly hashedString: number;
   readonly vector: number;
   readonly length: number;
@@ -219,7 +221,7 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralI
       if (!edit) {
         const miss = op.op === "local.get" ? objects.misses.get(op) : undefined;
         if (miss) out.push(...miss);
-        else out.push(objects.barrier(op) ?? children(op, child));
+        else out.push(objects.barrier(ops, i) ?? children(op, child));
       } else if ("slot" in edit) {
         const fast = objects.read(edit.slot, ops[i + 3]);
         if (fast) {

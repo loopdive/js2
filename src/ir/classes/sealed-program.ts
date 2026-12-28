@@ -18,13 +18,15 @@ import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-p
 import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
+import { arrayTypes } from "../dynamic/source-number-vectors.js";
 import { typedArrayVectors } from "../dynamic/typed-array-vectors.js";
-import { type IrClassShape, irDynamic } from "../core/types.js";
+import { type IrClassShape, irDynamic, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
+import { isFunctionPlace } from "../functions/function-places.js";
 import { planSourceGoal } from "../functions/this-binding.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
@@ -32,6 +34,7 @@ import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
+import { unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
@@ -123,7 +126,7 @@ export function wholeProgram(
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
-  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "policy" | "tellLinearOnlyStep">,
+  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "joinSources" | "policy" | "tellLinearOnlyStep">,
   exports: ModuleExports,
 ): ProgramObjectFacts {
   const { checker, policy } = input;
@@ -139,7 +142,8 @@ export function programObjectFacts(
     keepsStringMethods: known.types.flow.builtIns.keepsMethods("String.prototype"),
   };
   if (!known.hasLayouts) return uses;
-  const facts = sealedFacts(known.types, typedArrayVectors(checker, sourceFiles, program.entry));
+  const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
+  const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody);
   if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
     ...uses,
@@ -153,18 +157,16 @@ export function prepareSealedProgram(
   facts: SealedFacts,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
-  { codeStrictness, resolver }: Pick<ProgramDynamicContracts, "codeStrictness" | "resolver">,
+  {
+    codeStrictness,
+    numberVectors,
+    resolver,
+  }: Pick<ProgramDynamicContracts, "codeStrictness" | "numberVectors" | "resolver">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   const isOperator = (call: ts.CallExpression): boolean =>
     realmMathPlan(call, (name) => resolver.foldsBuiltinMember?.(name) === true) !== undefined;
-  /** The unit of the constructor, or the one around the literal. */
-  const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
-    const unit = isLiteral
-      ? api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
-      : codeOf(declaration);
-    return unit ? unitOfCode(unit, identity) : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
-  };
+  const unitOf = unitOfMaker(identity);
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
@@ -184,8 +186,11 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
-  const shapes = sealedShapes(facts, unitOf, identity.inventory.allUnits[0]!.id);
-  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator);
+  const shapes = sealedShapes(facts, unitOf, unitOfShared(identity));
+  const arrayType = arrayTypes(numberVectors);
+  const numbersAt = (place: ts.Node | undefined): IrType | undefined =>
+    place && isFunctionPlace(place) ? arrayType(place) : undefined;
+  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator, numbersAt);
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();
@@ -228,13 +233,6 @@ export function prepareSealedProgram(
 
 const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: IrLiftedFunctionArtifactIdentity } =>
   body.identity.parentId !== undefined;
-
-/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
-const unitOfCode = (
-  code: ts.Node,
-  { unitIdByDeclaration, classInitializersByDeclaration }: IrPlanningIdentityContext,
-): IrUnitId =>
-  api.isClassLike(code) ? classInitializersByDeclaration.get(code)!.instance! : unitIdByDeclaration.get(code)!;
 
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.

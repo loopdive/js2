@@ -9,6 +9,7 @@ import type { ImportedNames, Statement } from "../frontend/python/syntax.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
+import { ts } from "../ts-api.js";
 import { isPythonFile, moduleFinder, type ProgramFiles } from "./python-files.js";
 
 /** A Python file that cannot be compiled. */
@@ -125,11 +126,16 @@ function withFacades<Program extends PythonProgram>(
   const entry = facadeName(program.entry);
   return {
     program: { ...program, entry, files, ...(resolutions && { resolutions: facadeResolutions(resolutions) }) },
-    joinSources: (nameOf) => (sources) =>
-      [...modules].reduce(
-        (joined, [file, module]) => module.join(joined, normalizeMultiFileName(nameOf(facadeName(file)))),
-        sources,
-      ),
+    joinSources: (nameOf) => {
+      const byName = new Map(
+        [...modules].map(([file, module]) => [normalizeMultiFileName(nameOf(facadeName(file))), module]),
+      );
+      return {
+        join: (sources) => [...byName].reduce((joined, [name, module]) => module.join(joined, name), sources),
+        replacesBody: (fn) =>
+          ts.isFunctionDeclaration(fn) && byName.get(fn.getSourceFile().fileName)?.places.has(fn.name!.text) === true,
+      };
+    },
   };
 }
 
