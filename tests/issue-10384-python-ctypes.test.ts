@@ -69,6 +69,20 @@ print(length == len(buf.value), buf.value)`;
     expect(await linesOf(program)).toEqual(["5 b'ready'", "True b'size 4398046511104 -6 3.25'"]);
   });
 
+  it("writes exactly once when ctypes defaults a void function's result to c_int", async () => {
+    const program = `import ctypes as c, contextlib, io
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    write = c.pythonapi.PySys_WriteStdout
+    write.argtypes = (c.c_char_p,)
+    write(b"%s", c.c_char_p(b"first"))
+    show = c.pythonapi.PySys_FormatStdout
+    show.argtypes = (c.c_char_p,)
+    show(b" %R", c.py_object("second"))
+print(out.getvalue())`;
+    expect(await linesOf(program)).toEqual(["first 'second'"]);
+  });
+
   it("rejects a mismatched signature without trapping and preserves callbacks", async () => {
     const program = `import ctypes as c
 for function in (c.pythonapi["PyLong_FromLong"], c.pythonapi["Py_OptimizeFlag"],

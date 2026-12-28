@@ -77,7 +77,12 @@ static int call(ffi_cif *cif, ffi_fp function, void *result, void **arguments) {
     slots[fixed] = (uintptr_t)block;
     signature |= (uint64_t)WORD << (3 * (fixed + 1));
   }
-  return js2_invoke(function, signature, slots, result);
+  if (js2_invoke(function, signature, slots, result)) return 1;
+  // ctypes defaults to c_int, including for C routines called only for their side effects.
+  // A failed signature check has executed nothing. Keep every argument type and try a void result.
+  if (cif->rtype->type != FFI_TYPE_SINT32) return 0;
+  memset(result, 0, sizeof(int));
+  return js2_invoke(function, (signature & ~UINT64_C(7)) | NOTHING, slots, result);
 }
 
 void ffi_call(ffi_cif *cif, ffi_fp function, void *result, void **arguments) {

@@ -59,9 +59,9 @@ and unit tests are unchanged by this adaptation.
 There are 16 slots for retained void(pointer) callbacks from guest C.
 Passing structures by value, arbitrary callback signatures from C and
 opening host libraries remain unsupported. The interpreter grows by
-93,357 bytes. Its Python library is unchanged.
+93,418 bytes. Its Python library is unchanged.
 
-All 72 project tests in 12 focused files passed. On each target the 35
+All 73 project tests in 12 focused files passed. On each target the 35
 official test modules ran 8,023 tests, with 6,655 passes and no errors
 or failures. The 1,386 skip events include subtests. The runner reports
 four passing modules, 31 incomplete modules and exit status 1.
@@ -71,5 +71,13 @@ eight other reports from the 492-module run on the same base, there
 are 46 additional passes per target and no lost passes. Of those, 37
 are in test_code, six in test_ctypes and one each in test_bytes,
 test_frame and test_stable_abi_ctypes. The 905 missing-symbol subtests
-of the last module belong to one test method. The separate test_capi
-runner abort remains open.
+of the last module belong to one test method.
+
+The separate test_capi run still stops in test_misc. A diagnostic
+Wasm run reached test_critical_sections_gc, which starts three threads
+and waits for completion. Running the package's modules separately
+also exposed the four PySys output tests in test_sys. They use the
+ctypes default c_int for a void result. After a signature rejection,
+the guest can now call the matching void function with exactly the
+same argument types. It clears the result slot for the requested
+signed 32-bit type. The test_sys module passes all seven cases.
