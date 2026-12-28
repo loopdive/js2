@@ -7,8 +7,7 @@ emits a standalone WebAssembly GC module.
 Usage: js2wasm <input.ts> [options]
 ```
 
-This reference describes this checkout. [Release 0.72.0](release-notes/v0.72.0.md)
-defaults to standalone with an older compiler. It predates `--emit-wat` and `--beside-linear`. For the installed version, check
+This reference describes release 0.73.0. For the installed version, check
 `js2wasm --help`. See [Getting started](getting-started.md) for examples.
 
 ## Memory
@@ -169,7 +168,7 @@ js2wasm add.ts --wat | less
 ### `--emit-wat`
 
 Also write `<name>.wat`, the module as text, beside the other files. Up to
-0.72.0 every build wrote it. It is off now, because the text of a large program
+0.71.0 every build wrote it. It is off now, because the text of a large program
 costs time, memory and disk space.
 
 ### `--no-wat`
@@ -401,7 +400,7 @@ js2wasm render.js --target linear --threads
 
 ### `--ir`
 
-js2 has one compiler. Until release 0.71 there was an older one beside it, the direct path, which `--no-ir` (`ir: false`)
+js2 has one compiler. Until release 0.71.0 there was an older one beside it, the direct path, which `--no-ir` (`ir: false`)
 chose. Both are an error now, and so is what only the older one had: `--link`, `--package-linking`,
 `--utf8-storage`, `--allocator`, `--no-host-imports`, `--allow-host-imports`, and in the API `compileToObject`, `instantiateLinkedProject`, `abi: "c"` and the `linear*` options. 0.71 is the last release with it.
 
@@ -832,7 +831,7 @@ js2wasm app.ts --check-types
 Skip TypeScript's **semantic** checking. Syntax errors still fail the compile;
 only the type-diagnostic gate is skipped, and type *queries* keep working, so
 codegen is unaffected. It wins over `--check-types`. Without that flag type
-errors are not reported anyway, so only `--no-ir` builds need this one.
+errors are not reported anyway.
 
 A single JavaScript file does not need it for a variable that holds numbers,
 strings, booleans, `null` and `undefined` in turn (`var x = 1; x = "one";`), if
