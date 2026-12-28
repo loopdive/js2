@@ -740,7 +740,7 @@ function present(
     const ast = checked ?? analyze(files);
     if (!standalone || options.allowJs !== true) return plan({ files, ast, writtenOver: new Map() });
     // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
-    const inlined = withWrittenForms(files, ast, (graph) => analyze(graph, true), options);
+    const inlined = withWrittenForms(files, ast, (graph) => analyze(graph, true), options, importable);
     if (inlined.writtenOver.size) fallback = { files, ast, writtenOver: new Map() };
     return plan(inlined);
   };

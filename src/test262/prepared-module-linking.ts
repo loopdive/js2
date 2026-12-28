@@ -11,7 +11,12 @@ import { moduleRequests } from "../shared/module-requests.js";
 import { unlinkedName } from "../ir/modules/prepared-import-refusals.js";
 import { ts } from "../ts-api.js";
 
-const MODULE_GOAL: Partial<CompileOptions> = { scriptGoal: false, inferModuleStrictArguments: true };
+/** The options that check a source as a module. */
+export const forModule = <Options extends CompileOptions>(options: Options): Options => ({
+  ...options,
+  scriptGoal: false,
+  inferModuleStrictArguments: true,
+});
 
 interface UnlinkedPlace {
   readonly node: ts.Node;
@@ -43,7 +48,7 @@ export function moduleLinking(ast: MultiTypedAST, options: CompileOptions): Modu
           ? [[statement.moduleSpecifier, moduleExports.moduleOf(statement.moduleSpecifier)] as const]
           : [],
       ),
-    failsToParse: (module) => sourceFailsToParse(module, ast, { ...options, ...MODULE_GOAL }),
+    failsToParse: (module) => sourceFailsToParse(module, ast, forModule(options)),
     unlinkedPlace,
   };
 }

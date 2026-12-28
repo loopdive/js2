@@ -16,7 +16,7 @@ import {
   requiredPreparedFrontendFailure,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
-import { type ProgramFiles, readProgramFiles } from "./program-files.js";
+import { missingModule, type ProgramFiles, readProgramFiles } from "./program-files.js";
 
 /** What to build, as plain data. */
 export interface BuildRequest {
@@ -98,6 +98,11 @@ function compileFailure(result: CompileResult): string | undefined {
   return `${prefix}${first.message} (${first.file ?? "program"}:${first.line}:${first.column})`;
 }
 
+const failsToParse = (result: CompileResult): boolean => {
+  const failure = requiredPreparedFrontendFailure(result);
+  return failure !== undefined && failure.phase !== "resolution";
+};
+
 /** The code that ended the program because it could not be compiled; undefined: it ended for another reason. */
 function unsupportedCode(error: unknown, program: BuiltProgram, exports: Exports): string | undefined {
   if (!(error instanceof WebAssembly.RuntimeError)) return undefined;
@@ -124,8 +129,11 @@ function uncaught(error: unknown, program: BuiltProgram, exports: Exports): stri
 }
 
 export async function buildProgram(request: RunRequest): Promise<Build> {
-  const result = await compileProgram(readProgramFiles(request.file), request);
+  const files = readProgramFiles(request.file, request.module);
+  const result = await compileProgram(files, request);
   const failure = compileFailure(result);
+  // A module links after it was parsed, and all it requests was loaded.
+  if (files.missing !== undefined && !failsToParse(result)) throw missingModule(files.missing);
   if (failure !== undefined) return { failure };
   return {
     binary: result.binary,
