@@ -34,6 +34,8 @@ export interface CommonJsLinks {
   readonly entryIsEsModule: boolean;
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
+  /** Only a private node graph can supply names inside its virtual root. */
+  readonly paths?: { readonly filename: string; readonly resolve: (relative: string) => string | undefined };
 }
 
 /** `base`, or a longer name that the file's text does not have. */
@@ -166,18 +168,51 @@ export function linkRequireCalls(
  */
 export const PROCESS_IMPORT = `import process from "node:process";\n`;
 
+/** These uses were already checked against lexical bindings by wrapperNames.
+ * Only replace a whole resolve call when the sole argument cannot have effects. */
+function pathRead(
+  { what, node, isCallee }: UnsupportedUse,
+  paths: CommonJsLinks["paths"],
+  stableResolver: boolean,
+): TextEdit | undefined {
+  if (!paths) return;
+  if (what === "__filename" || what === "__dirname") {
+    const value =
+      what === "__filename" ? paths.filename : paths.filename.slice(0, paths.filename.lastIndexOf("/")) || "/";
+    const text = JSON.stringify(value);
+    return replacement(node, ts.isShorthandPropertyAssignment(node.parent) ? what + ": " + text : text);
+  }
+  if (
+    what !== "require.resolve" ||
+    !stableResolver ||
+    !isCallee ||
+    !ts.isPropertyAccessExpression(node) ||
+    ts.isOptionalChain(node)
+  )
+    return;
+  const call = node.parent;
+  if (!ts.isCallExpression(call) || ts.isOptionalChain(call) || call.arguments.length !== 1) return;
+  const arg = call.arguments[0]!;
+  if (!ts.isStringLiteral(arg) || !/^\.\.?\//.test(arg.text) || arg.text.includes("\\")) return;
+  const path = paths.resolve(arg.text);
+  return path === undefined ? undefined : replacement(call, JSON.stringify(path));
+}
+
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
-function linkSource(source: ts.SourceFile, { linked, entryIsEsModule, freshModule }: CommonJsLinks) {
+function linkSource(source: ts.SourceFile, { linked, entryIsEsModule, freshModule, paths }: CommonJsLinks) {
   const names = wrapperNames(source);
   const aborts = new Aborts(source);
   const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require");
   const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
+  // A non-call use may replace or delete the wrapper's resolve property.
+  const stableResolver =
+    !names.passesRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);
   const edits = [
     ...thisEdits,
     ...calls.edits,
-    ...names.unsupported.map((use) => aborts.edit(use)),
+    ...names.unsupported.map((use) => pathRead(use, paths, stableResolver) ?? aborts.edit(use)),
     ...names.mainReads.map((read) =>
       replacement(read, entryIsEsModule ? "(void 0)" : aborts.call("require.main of a CommonJS entry")),
     ),

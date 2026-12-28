@@ -8,6 +8,7 @@
 // anyway, a file is evaluated as a module (`cjs-load-order.ts`). An ES module that CommonJS requires is evaluated
 // with its importers, before the `require` runs: ES modules have no lazy evaluation.
 
+import * as path from "path";
 import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
 import { cjsExportNames } from "../cjs-export-names.js";
 import { CreatedRequire } from "../cjs-created-require.js";
@@ -36,7 +37,7 @@ import { ts } from "../ts-api.js";
 import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
-import { type KeyedProjectGraph, keyedProjectGraph } from "./keyed-project-graph.js";
+import { type KeyedProjectGraph, keyedProjectGraph, projectGuestFilename } from "./keyed-project-graph.js";
 import { directExportNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
@@ -97,6 +98,7 @@ class CjsLoaderGraph {
     /** The entry of a program whose exports are its own, also if it is CommonJS. */
     private readonly exportingEntry: string | undefined,
     private readonly kind: ProgramKind,
+    private readonly virtualRoot: string | undefined,
     /** What is known of the environment. */
     private readonly otherNames: OtherNames,
   ) {}
@@ -120,7 +122,7 @@ class CjsLoaderGraph {
         this.visited.size === (filePath === entry ? 1 : 2) &&
         (filePath === entry || (entryIsEsModule && this.visited.get(entry)!.loads[0]?.target === filePath)) &&
         this.visited.get(filePath)!.loads.length === 0;
-      const links = { linked, entryIsEsModule, freshModule };
+      const links = { linked, entryIsEsModule, freshModule, paths: this.privatePaths(filePath) };
       const text = inOrder.has(filePath)
         ? evaluatedCommonJs(source, links)
         : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
@@ -208,6 +210,22 @@ class CjsLoaderGraph {
   private resolve(specifier: string, filePath: string, find: (specifier: string) => string | null): string | null {
     const { browserFiles } = this.resolver;
     return browserFiles ? browserFiles.resolve(specifier, filePath, find) : find(specifier);
+  }
+
+  /** Resolution is a path query. Never add, read or evaluate a target reached only this way. */
+  private privatePaths(filePath: string) {
+    const root = this.virtualRoot;
+    if (!root) return;
+    const filename = projectGuestFilename(root, filePath);
+    if (!filename) return;
+    const resolve = (relative: string) => {
+      // Reject a traversal before lookup, then check the actual target after package and symlink resolution.
+      const candidate = path.posix.join(path.posix.dirname(filename.slice(1)), relative);
+      if (candidate === ".." || candidate.startsWith("../")) return;
+      const target = this.resolver.resolveRequire(relative, filePath);
+      return target === null ? undefined : projectGuestFilename(root, target);
+    };
+    return { filename, resolve };
   }
 
   private supplies(specifier: string): boolean {
@@ -347,8 +365,9 @@ export function resolveCjsLoaderGraph(
 ): KeyedProjectGraph {
   const { exportsEntry, hasSystem, hasProcess } = kind;
   const entry = resolver.canonicalize(entryFile);
+  const virtualRoot = kind.privateFs && !resolver.browserFiles ? resolver.canonicalize(rootDir) : undefined;
   const graphWith = (otherNames: OtherNames) => {
-    const modules = new CjsLoaderGraph(resolver, exportsEntry ? entry : undefined, kind, otherNames);
+    const modules = new CjsLoaderGraph(resolver, exportsEntry ? entry : undefined, kind, virtualRoot, otherNames);
     return { modules, entryModule: modules.build(entry) };
   };
   let built = graphWith(hasSystem ? "unknown" : "absent");

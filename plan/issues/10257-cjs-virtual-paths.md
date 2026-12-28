@@ -1,0 +1,57 @@
+---
+id: 10257
+title: Resolve private CommonJS filenames and relative worker paths without loading the target
+status: done
+completed: 2026-12-28
+assignee: ttraenkler/codex
+sprint: current
+created: 2026-12-28
+updated: 2026-12-28
+priority: high
+horizon: s
+feasibility: medium
+reasoning_effort: high
+task_type: feature
+area: compiler
+goal: npm-library-support
+related: [8815, 10253]
+---
+
+## Reproduction
+
+The generated loader of jsdom 30.0.1 resolves the synchronous XHR worker
+path at module evaluation time. Under the private filesystem, the loader
+still generates an unsupported call for require.resolve in
+lib/jsdom/living/xhr/XMLHttpRequest-impl.js. The stylesheet path in
+lib/jsdom/living/css/helpers/computed-style.js also needs __dirname.
+
+## Implementation Plan
+
+- In src/resolve/cjs-loader-graph.ts, use the canonical project root and
+  the resolver's actual require resolution for an explicitly private graph.
+  Derive virtual filenames with the same helper as import.meta. Reject
+  escaping paths including symlink escapes. Keep the resolved file out
+  of the dependency graph unless it is also required or imported.
+- In src/cjs-module-loader.ts, use the existing wrapper binding analysis
+  and edit pass. Handle unshadowed __filename and __dirname including
+  shorthand object properties, and direct require.resolve calls with a
+  single literal relative name. Preserve the existing unsupported cases
+  and avoid changing web or default graphs.
+- Exercise resolution, lexical shadowing, exclusions and the actual
+  standalone Wasm output in tests/issue-10257-cjs-virtual-paths.test.ts.
+  No host path or worker code may be embedded. The worker must not be
+  evaluated, even when resolving it succeeds.
+
+## Verification
+
+CommonJS and ES metadata share the mapping from canonical project files
+to guest paths. A same-name dependency outside the project forces a graph
+key change. The standalone probe still returns the original guest names
+and neither the source graph nor the binary contains the physical root.
+The original refusal persists for a replaced, deleted or escaped resolver.
+
+All 20 new tests, 77 existing CommonJS tests, three same-name project tests
+and three focused private filesystem controls passed on Node 25.9.0. The
+original jsdom 30.0.1 XHR and computed-style files resolved their private
+worker and CSS paths in isolation. No worker module entered that graph.
+This is a resolver check only. No full jsdom benchmark was run here.
