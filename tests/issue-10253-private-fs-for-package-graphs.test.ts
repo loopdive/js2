@@ -179,7 +179,8 @@ it("creates ordinary mutable metadata for the virtual module only", async () => 
   expect(plain).toMatchObject({ ok: false, error: expect.stringContaining("import.meta.url") });
 });
 
-it("shares a private filesystem across imports in one instance only", { timeout: 180_000 }, async () => {
+// This integration test compiles the Node library, including the shared fs and os bindings.
+it("shares a private filesystem across imports in one instance only", { timeout: 300_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "js2-files-"));
   const file = basename(root) + ".txt";
   try {
@@ -194,7 +195,8 @@ it("shares a private filesystem across imports in one instance only", { timeout:
         if (import.meta.filename !== "/main.ts") return -1;
         if (readFileSync("/input.txt").length !== 7 || readFileSync("/input.txt", "utf8") !== "Grüße") return -2;
         if ((statSync("/input.txt").mode & 0o777) !== 0o644) return -3;
-        if ((statSync("/bin/tool").mode & 0o777) !== 0o755 || !statSync("/bin/tool").isFile()) return -4;
+        const tool = statSync("/bin/tool");
+        if ((tool.mode & 0o777) !== 0o755 || !tool.isFile()) return -4;
         if (statSync("/bin").isFile() || readFileSync("/bin/tool", "utf8") !== "Grüße") return -5;
         if ((statSync("/no-access").mode & 0o777) !== 0) return -6;
         const path = homedir() + "${file}";

@@ -75,3 +75,11 @@ Use DOGFOOD_ISEXE=1 with tests/issue-10301-isexe-file-modes.test.ts
 to check the installed package against the dynamic driver. The file
 mode, UTF-8, type, and isolation controls live in
 tests/issue-10253-private-fs-for-package-graphs.test.ts.
+
+The integration test for two instances took 104 s in a local run.
+On the CI runner it crossed 180 s even with quick-build (183 s at
+timeout in job 161574345515). Give this one compilation the same
+300 s budget as the other Node library integration tests and read
+the executable's type and mode from one stat result. Keep the four
+calls, two instances, real filesystem checks and all negative cases.
+This does not change the npm driver time limits.
