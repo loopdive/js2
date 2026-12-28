@@ -17,7 +17,7 @@ import {
   requiredPreparedFrontendFailure,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
-import { type ProgramFiles, readProgramFiles } from "./program-files.js";
+import { missingModule, type ProgramFiles, readProgramFiles } from "./program-files.js";
 import { threadsOf } from "./thread-cluster.js";
 
 /** What to build, as plain data. */
@@ -102,6 +102,11 @@ function compileFailure(result: CompileResult): string | undefined {
   return `${prefix}${first.message} (${first.file ?? "program"}:${first.line}:${first.column})`;
 }
 
+const failsToParse = (result: CompileResult): boolean => {
+  const failure = requiredPreparedFrontendFailure(result);
+  return failure !== undefined && failure.phase !== "resolution";
+};
+
 /** The code that ended the program because it could not be compiled; undefined: it ended for another reason. */
 function unsupportedCode(error: unknown, program: BuiltProgram, exports: Exports): string | undefined {
   if (!(error instanceof WebAssembly.RuntimeError)) return undefined;
@@ -128,7 +133,7 @@ function uncaught(error: unknown, program: BuiltProgram, exports: Exports): stri
 }
 
 export const buildProgram = (request: RunRequest): Promise<Build> =>
-  buildFiles(readProgramFiles(request.file), request);
+  buildFiles(readProgramFiles(request.file, request.module), request);
 
 /** Builds the program of `files` with those that it starts on other threads, which are commands. */
 async function buildFiles(files: ProgramFiles, request: RunRequest, within: readonly string[] = []): Promise<Build> {
@@ -141,6 +146,8 @@ async function buildFiles(files: ProgramFiles, request: RunRequest, within: read
     { asksHost: threaded !== undefined, isThread: within.length > 0 },
   );
   const failure = compileFailure(result);
+  // A module links after it was parsed, and all it requests was loaded.
+  if (files.missing !== undefined && !failsToParse(result)) throw missingModule(files.missing);
   if (failure !== undefined) return { failure };
   const programs = threaded?.programs.map(({ binary }) => binary);
   return {

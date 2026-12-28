@@ -20,17 +20,14 @@ import {
   type PreparedIrPipelinePresentationResult,
 } from "./ir-program-presentation.js";
 import { standsApart } from "../ir/realm-library/program-parts.js";
-import type { ts } from "../ts-api.js";
 import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedPresentationPolicy } from "./prepared-provider-census.js";
 
 export type PreparedPipelineInput = PipelineInput &
   Pick<
     IrWholeProgramPreparationInput,
-    "virtualFilenames" | "literalDynamicCodeSources" | "joinSources" | "tellLinearOnlyStep"
+    "virtualFilenames" | "importableModules" | "literalDynamicCodeSources" | "joinSources" | "tellLinearOnlyStep"
   > & {
-    /** (#8894) The modules an `import()` of a single-source program may load. */
-    readonly importableModules?: readonly ts.SourceFile[];
     /** (#9668) Lower the program for linear memory too, or (#9840) make a library that such programs can be on. */
     readonly besideLinear?: boolean;
   };
@@ -62,6 +59,7 @@ export function preparedPresentationRequest(
       unlowerableBodies,
       isCommand: targetProfile.environment === "wasi",
       yieldsToHost: options.hostServices === true && targetProfile.environment !== "wasi",
+      importableModules: input.importableModules,
       literalDynamicCodeSources,
       joinSources: input.joinSources,
       tellLinearOnlyStep: input.tellLinearOnlyStep,
