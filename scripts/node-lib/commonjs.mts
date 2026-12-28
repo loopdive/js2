@@ -8,9 +8,18 @@ import { dirname } from "node:path";
 
 import type { LibraryFile, Mentions } from "../../src/node-library/library-file.ts";
 import type { NodeLibrary } from "./lib-source.mts";
-import { libraryFiles, libraryText, own, table, wholeModules, wrap } from "../../src/node-library/library-text.ts";
+import {
+  libraryFiles,
+  libraryText,
+  own,
+  shippedFiles,
+  table,
+  wholeModules,
+  wrap,
+} from "../../src/node-library/library-text.ts";
 import { globalsOf, type NodeGlobal } from "./globals.mts";
 import { checkMembers } from "./program.mts";
+import type { StartupOptions } from "./startup-options.mts";
 
 /** What a `require` names: another file of the program, or one of Node's modules. */
 export type RequireTarget = { readonly file: string } | { readonly builtin: string };
@@ -36,6 +45,7 @@ export const END = "js2: the program ended with ";
 
 /** What the files of a CommonJS program take of Node. */
 export interface NodeParts {
+  readonly startup: StartupOptions;
   readonly globals: readonly NodeGlobal[];
   /** The modules that the files or the globals ask for. */
   readonly builtins: readonly string[];
@@ -54,6 +64,15 @@ const filesTable = (graph: RequireGraph): string =>
 const originsOf = (globals: readonly NodeGlobal[]): string =>
   JSON.stringify(Object.fromEntries(globals.map(({ name, origin }) => [name, origin])));
 
+const RUNNER_PARTS = ["entry", "globals"];
+
+/** Whether the selected bindings, including indirect dependencies, need the host's secure source. */
+export function needsRandomHost(library: NodeLibrary, { builtins, mentions }: NodeParts): boolean {
+  if (!builtins.length) return false;
+  const { bindings } = shippedFiles(library, wholeModules(builtins), mentions, RUNNER_PARTS);
+  return bindings.some(({ name }) => name === "cryptography/random");
+}
+
 /**
  * An expression: the function that runs the file `main` of the CommonJS `files` in the directory `cwd` behind Node's
  * modules `builtins`, with Node's `globals`, and prints how the program ended. It runs one program.
@@ -63,7 +82,7 @@ function runnerText(library: NodeLibrary, builtins: readonly string[], mentions:
   const [requireBuiltin, parts] =
     builtins.length > 0
       ? [
-          `(${libraryText(library, wholeModules(builtins), mentions, ["entry"])})(gaps, ${JSON.stringify(cwd)})`,
+          `(${libraryText(library, wholeModules(builtins), mentions, RUNNER_PARTS)})(gaps, ${JSON.stringify(cwd)})`,
           table([
             ["createEntry", own(library, "entry")],
             ["defineGlobals", own(library, "globals")],
@@ -91,10 +110,10 @@ const onEnd = (exitCode, ...errors) => {
   log(${JSON.stringify(END)} + JSON.stringify(reason));
 };
 let log;
-return (print, files, main, globals, givenFiles) => {
+return (print, files, main, globals, givenFiles, startup) => {
   log = print;
   if (parts !== undefined) requireBuiltin.library.givenFiles = givenFiles;
-  runMain({ files, main, globals, requireBuiltin, parts, onEnd });
+  runMain({ files, main, globals, requireBuiltin, parts, onEnd, startup });
 };
 })()`;
 }
@@ -107,13 +126,17 @@ return (print, files, main, globals, givenFiles) => {
 const programArguments = (
   graph: RequireGraph,
   main: string,
-  globals: readonly NodeGlobal[],
+  { globals, startup }: NodeParts,
   given: GivenFiles,
 ): string =>
-  `(line) => console.log(\`\${line}\`), ${filesTable(graph)}, ${JSON.stringify(main)}, ${originsOf(globals)}, ${JSON.stringify(given)}`;
+  `(line) => console.log(\`\${line}\`), ${filesTable(graph)}, ${JSON.stringify(main)}, ${originsOf(globals)}, ${JSON.stringify(given)}, ${JSON.stringify(startup)}`;
 
 /** What the files of `graph` take of `library`; throws where one of Node's files asks js2 for what it does not know. */
-export function nodePartsOf(library: NodeLibrary, graph: RequireGraph): NodeParts {
+export function nodePartsOf(
+  library: NodeLibrary,
+  graph: RequireGraph,
+  startup: StartupOptions = { execArgv: [], values: {} },
+): NodeParts {
   const targets = [...graph.values()].flatMap((file) => [...file.values()]);
   const sources = [...graph.keys()].filter((file) => !file.endsWith(".json")).map((file) => readFileSync(file, "utf8"));
   const globals = globalsOf(library, sources);
@@ -127,7 +150,7 @@ export function nodePartsOf(library: NodeLibrary, graph: RequireGraph): NodePart
   const mentions = (name: string): boolean => words.has(name);
   const modules = libraryFiles(library, builtins, mentions);
   checkMembers(library, modules);
-  return { globals, builtins, mentions, modules };
+  return { startup, globals, builtins, mentions, modules };
 }
 
 /**
@@ -139,10 +162,10 @@ export function commonJsProgram(
   graph: RequireGraph,
   main: string,
   cwd: string,
-  { globals, builtins, mentions } = nodePartsOf(library, graph),
+  parts = nodePartsOf(library, graph),
   given: GivenFiles = {},
 ): string {
-  return `${runnerText(library, builtins, mentions, cwd)}(${programArguments(graph, main, globals, given)});\n`;
+  return `${runnerText(library, parts.builtins, parts.mentions, cwd)}(${programArguments(graph, main, parts, given)});\n`;
 }
 
 /** The global that {@link nodeLibraryScript} leaves for one program, which takes it away: Node has no such name. */
@@ -156,11 +179,11 @@ export const nodeLibraryScript = (library: NodeLibrary, builtins: readonly strin
 export const programOnNodeLibrary = (
   graph: RequireGraph,
   main: string,
-  { globals }: NodeParts,
+  parts: NodeParts,
   given: GivenFiles = {},
 ): string =>
   `(() => {
 const run = globalThis.${RUNNER};
 delete globalThis.${RUNNER};
-run(${programArguments(graph, main, globals, given)});
+run(${programArguments(graph, main, parts, given)});
 })();\n`;
