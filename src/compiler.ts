@@ -562,6 +562,7 @@ export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
   anchor?: ts.SourceFile | Pick<CompileError, "line" | "column">,
+  isWholeProgram = true,
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
@@ -593,7 +594,8 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
-    isWholeProgram: !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
+    isWholeProgram:
+      isWholeProgram && !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
@@ -643,7 +645,7 @@ export interface PipelineInput {
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
   /** Adds what a frontend of another language needs in the module once all passes have run. */
-  completeModule?: (module: WasmModule) => CompletedModule;
+  completeModule?: (module: WasmModule) => CompletedModule | undefined;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */
