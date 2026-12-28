@@ -16,7 +16,7 @@ import { Ended, raise, Raised } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { indexOf } from "./items.js";
-import { counting, gathered, iteratorOf, membersOf, valuesOf } from "./iteration.js";
+import { counting, gathered, iteratorOf, membersOf, nextItem, valuesOf } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
 import { calledLater } from "./scalars.js";
@@ -338,7 +338,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   next: takes([1, 2], (run, [iterator, otherwise], at) => {
     if (iterator?.kind !== "iterator")
       return raise("TypeError", `'${typeName(iterator!)}' object is not an iterator`, at);
-    return iterator.next(at) ?? otherwise ?? run.raiseText("StopIteration", str(""), at, { args: [] });
+    return nextItem(run, iterator, at, otherwise);
   }),
   sorted: takes(
     1,
