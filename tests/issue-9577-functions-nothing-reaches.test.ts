@@ -118,6 +118,7 @@ describe("#9577 what leaves a program", () => {
     "export var f; for (var f of [function() { return this.x; }]) {}",
     "var f = function() { return this.x; }; export var f;",
     "export function f() {} f = function() { return this.x; };",
+    "export var f; [f] = [function() { return this.x; }];",
     "export const f = make(); function make() { return function() { return this.x; }; }",
     "const NaN = function() { return this.x; }; export const f = NaN;",
     "const { NaN } = { NaN: function() { return this.x; } }; export const f = NaN;",

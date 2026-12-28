@@ -70,7 +70,9 @@ value uses the existing conservative rule for the whole namespace.
 
 Both Wasm targets now return 9 for both calls. The control with a separate
 `ns.x` read produced byte-identical Wasm on each target before and after the
-fix. All 67 declaration tests and eight prepared namespace tests passed.
+fix. The declaration and prepared namespace tests passed. A store check
+walks from each identifier to its assignment, avoiding repeated walks over
+the other targets in a destructuring assignment.
 An independent review compared the observable results of 48 original and
 shortened module graphs as native ESM in Node, with no discrepancies.
 

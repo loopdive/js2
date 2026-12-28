@@ -15,12 +15,7 @@
  */
 import { type Blank, isPureInitializer, withBlanks } from "./deadcode-elide.js";
 import { directExportNames, hasModifier } from "./resolve/module-specifiers.js";
-import {
-  identifierWritesOf,
-  isBindingSiteName,
-  isLexicalBindingWrite,
-  isNonReferenceName,
-} from "./shared/binding-writes.js";
+import { identifierWritesOf, isBindingSiteName, isNonReferenceName, isStoreTarget } from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { isDeferredModulesFile } from "./shared/contracts/deferred-modules.js";
 import { isDecorated, isStaticElement } from "./shared/class-syntax.js";
@@ -337,7 +332,7 @@ function addUses(root: ts.Node, own: readonly ts.Identifier[], reaches: Set<stri
     if (ts.isIdentifier(node) && !own.includes(node) && (isBindingSiteName(node) || !isNonReferenceName(node))) {
       const key = localKey(node.text, node);
       reaches.add(key);
-      if (isLexicalBindingWrite(node)) unknowns.uncertain.set(key, node);
+      if (isStoreTarget(node)) unknowns.uncertain.set(key, node);
     }
     // A var declaration can store into an existing binding, including in loop heads.
     if (ts.isVariableDeclaration(node) || ts.isForInStatement(node) || ts.isForOfStatement(node))
