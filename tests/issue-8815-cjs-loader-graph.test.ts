@@ -7,10 +7,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.ts";
 import { cjsExportNames } from "../src/cjs-export-names.ts";
+import { jsonLoader } from "../src/cjs-module-loader.ts";
 import { ModuleResolver } from "../src/index.ts";
 import { withNodeModules } from "../src/node-library/with-node-modules.ts";
 import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.ts";
@@ -95,6 +97,46 @@ const main = (imports: string, expression: string): Files => ({
 
 const LOG = { "log.js": "module.exports = [];" };
 
+const jsonRows = Array.from({ length: 513 }, (_, i) => [[i, i + 1], i % 4, String.fromCodePoint(i + 0x10000)]);
+const jsonData = String.raw`{"rows":${JSON.stringify(jsonRows)},"extra":[-0,1e999,-1e999,{"\u005f_proto__":1,"__proto__":2}]}`;
+
+describe("#10275 large CommonJS JSON arrays", () => {
+  it("limits the number of literal rows per function in nested JSON", () => {
+    const row = { range: [0, 1] };
+    const source = jsonLoader(JSON.stringify({ tables: [Array(513).fill(row)] }));
+    const counts = source.split(/\bfunction /).map((body) => body.split('"range"').length - 1);
+    expect(counts.reduce((sum, n) => sum + n, 0)).toBe(513);
+    expect(Math.max(...counts)).toBeLessThanOrEqual(256);
+  });
+
+  it("constructs dense arrays and own data keys without using replaceable builtins", () => {
+    const value = runInNewContext(`
+      "use strict";
+      const fail = () => { throw Error("user code ran"); };
+      JSON.parse = Array.prototype.concat = Array.prototype[Symbol.iterator] = fail;
+      Object.defineProperty(Array.prototype, "256", { set: fail });
+      ${jsonLoader(jsonData).replace("export function", "function")}
+      const a = __cjs_load();
+      [a === __cjs_load(), a.rows.length, a.rows[256][0][0], a.rows[512][2],
+        Object.is(a.extra[0], -0), a.extra[1], a.extra[2],
+        Object.hasOwn(a.extra[3], "__proto__"), a.extra[3].__proto__,
+        Object.getPrototypeOf(a.extra[3]) === Object.prototype];
+    `);
+    expect(structuredClone(value)).toEqual([
+      true,
+      513,
+      256,
+      jsonRows[512]![2],
+      true,
+      Infinity,
+      -Infinity,
+      true,
+      2,
+      true,
+    ]);
+  });
+});
+
 const PROGRAMS: Record<string, Files> = {
   "module.exports replaced by a function": {
     ...main(`import f from "./f.js";`, `f(2) + "," + f.twice(4)`),
@@ -168,6 +210,22 @@ const PROGRAMS: Record<string, Files> = {
       "try { require('./b'); } catch (error) { exports.first = error.message; }\nexports.second = require('./b').ok;",
     "b.js":
       "const log = require('./log');\nlog.push('b');\nif (log.length < 2) throw new Error('first');\nexports.ok = 'ok';",
+  },
+  "large JSON arrays and unusual numbers across chunk boundaries (#10275)": {
+    ...main('import answer from "./read.cjs";', "answer"),
+    "data.json": jsonData,
+    "read.cjs": `
+      const data = require("./data.json");
+      const rows = data.rows;
+      let sum = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        sum += row[0][0] + row[0][1] + row[1] + row[2].charCodeAt(1);
+      }
+      const extra = data.extra;
+      module.exports = [rows.length, sum, data === require("./data"), 1 / extra[0], extra[1], extra[2],
+        Object.keys(extra[3])[0], extra[3]["__proto__"]].join("|");
+    `,
   },
   "JSON, by name and by extension": {
     ...main(`import a from "./a.js";`, `a.version + "," + a.same + "," + a.list`),
