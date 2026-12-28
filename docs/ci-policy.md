@@ -102,8 +102,10 @@ standing draft PR [10177](https://github.com/loopdive/js2/pull/10177): the link 
 commits since the last green run. One Claude cloud session subscribes to that PR (`subscribe_pr_activity`) and gets each
 comment as a message, also while it is idle.
 
-- **The session** starts one subagent for each alarm. It checks that `main` is still red and that nobody fixes it
-  already, finds the cause and opens a fix PR. It never weakens a test, and never merges, enqueues or reverts.
+- **The session** checks that `main` is still red and that nobody fixes it already. When one PR is clearly the cause and
+  the Claude session that opened it can be reached (its link ends the PR's description), it hands the alarm to that
+  session. Otherwise it starts one subagent.
+- **Whoever takes it** finds the cause and opens a fix PR, never weakens a test, and never merges, enqueues or reverts.
 - Only one session can subscribe to a PR. When it is archived, the next lead session subscribes.
 - A row of red runs raises one alarm, and a check that keeps flipping raises the next one only after three hours
   without red.

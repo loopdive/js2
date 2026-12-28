@@ -52,7 +52,7 @@ export function message(run, failedJobs, green, repo) {
       ? `- Since the last green run (${green.html_url}): https://github.com/${repo}/compare/${green.head_sha}...${run.head_sha}`
       : "- The last green run is not known.",
     "",
-    'For the subscribed session: start a subagent that finds the cause and opens a fix PR. The rules are in `docs/ci-policy.md`, "When main turns red".',
+    'For the subscribed session: see that somebody fixes it. How is in `docs/ci-policy.md`, "When main turns red".',
   ].join("\n");
 }
 
