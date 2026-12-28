@@ -53,7 +53,7 @@ const runsScript = ({ expression }: ts.CallExpression): boolean =>
   harnessObject(expression.getSourceFile()) !== undefined;
 
 /** The fallback that the harness's `evalScript` has for an engine without a way to run a Script. */
-const isHostsEval = (node: ts.Node): boolean => {
+export const isHostsEval = (node: ts.Node): boolean => {
   if (!ts.isCallExpression(node) || !globalEvalCallee(node)?.direct) return false;
   const host = harnessObject(node.getSourceFile());
   return host !== undefined && ts.findAncestor(node, (ancestor) => ancestor === host) !== undefined;

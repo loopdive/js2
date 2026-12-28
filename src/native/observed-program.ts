@@ -13,7 +13,7 @@ import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
 import { linkFlags, runClang } from "./build-executable.js";
 import { findClang, madeFor } from "./clang.js";
 import { translateModule } from "./module-to-llvm.js";
-import { calledByMain, OBSERVED_MAIN_C } from "./observed-program-c.js";
+import { calledByMain, observedMain } from "./observed-program-c.js";
 import { RUNTIME_C } from "./runtime-c.js";
 import { type SharedPlace, withSharedFunctions } from "./shared-functions.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
@@ -32,9 +32,9 @@ let compiler: string | undefined;
 /** What programs share, for later ones: functions only with those on a large library. */
 const SHARED: SharedPlace = { folder: join(tmpdir(), "js2-observed-runtime"), least: 20_000_000 };
 
-/** The part that is the same for every program, compiled once for each version of it. */
-function runtimeObject(clang: string, folder: string): string {
-  const text = [RUNTIME_C, WASI_RUNTIME_C, OBSERVED_MAIN_C].join("\n");
+/** Compile the runtime once per set of observer hooks. */
+function runtimeObject(clang: string, folder: string, names: readonly string[]): string {
+  const text = [RUNTIME_C, WASI_RUNTIME_C, observedMain(names)].join("\n");
   const object = join(folder, `${createHash("sha256").update(clang).update(text).digest("hex").slice(0, 16)}.o`);
   if (existsSync(object)) return object;
   mkdirSync(folder, { recursive: true });
@@ -68,7 +68,7 @@ function steps(
     "-O0",
     source,
     ...linked,
-    runtimeObject(clang, shared.folder),
+    runtimeObject(clang, shared.folder, names),
     "-o",
     program,
     ...linkFlags(madeFor(clang)),

@@ -15,6 +15,10 @@ const pinned = [
   "tests/illegal-cast-closures-585.test.ts",
   "tests/issue-1128-dstr-tdz.test.ts",
   "tests/issue-1528-closure-construct.test.ts",
+  // The public wrappers run on both backends, even when only the compiler changed.
+  "tests/public-ir-smoke.test.ts",
+  "tests/value-bridge-presence.test.ts",
+  "tests/value-bridge-promises.test.ts",
 ];
 const fixtureParent = join(repository, ".tmp/ci-file-shards");
 const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
@@ -171,6 +175,16 @@ test("pinned order/population stays literal and does not consult Git", () =>
     assert.deepEqual(calls(), []);
   }));
 
+test("a missing public regression cannot silently shrink the required suite", () =>
+  fixture(({ create, run }) => {
+    const absent = "tests/value-bridge-promises.test.ts";
+    pinned.filter((file) => file !== absent).forEach(create);
+    const result = run(["--pinned", "--json"], ["src/compiler/output.ts"]);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(absent));
+    assert.equal(result.stdout, "");
+  }));
+
 test("genuine empty selection has empty legacy lines and a validated JSON empty array", () =>
   fixture(({ run }) => {
     assert.equal(success(run(["--changed"])), "");
@@ -228,7 +242,7 @@ test("workflow keeps fatal pins, exact per-file flags/heaps, isolated checkout, 
     fatal,
     /pnpm exec vitest run "\$\{FILES\[@\]\}" \\\n\s+--pool=forks --poolOptions\.forks\.singleFork=true --no-file-parallelism/,
   );
-  assert.doesNotMatch(fatal, /continue-on-error/);
+  assert.doesNotMatch(fatal, /continue-on-error|exit 0/);
   assert.match(job("changes"), /fetch-depth: 2\n/);
   assert.match(fatal, /fetch-depth: 1\n/);
   assert.ok(select.includes("fetch-depth: ${{ github.event_name == 'merge_group' && 2 || 0 }}"));

@@ -4,6 +4,7 @@
  * that the compiler's checks also compile, each on its own; in `programs/` all that needs other files or languages.
  */
 
+import { SCENES } from "../demos/python-scene/scenes.js";
 import { isNodeProgram, loadNodeProgram, nodeExample } from "./node-programs.js";
 
 export interface Example {
@@ -19,11 +20,24 @@ export interface ExampleGroup {
   readonly examples: readonly Example[];
 }
 
+const scenes = (language: "js" | "python") =>
+  SCENES.map((scene) => ({
+    entry: `programs/${language}/3d/${scene.id}.${language === "js" ? "js" : "py"}`,
+    scene,
+  }));
+
+const javascript = scenes("js");
+const python = scenes("python");
+const byEntry = new Map([...python, ...javascript].map(({ entry, scene }) => [entry, scene]));
+
+export const sceneFor = (entry: string) => byEntry.get(entry);
+
 export const EXAMPLE_GROUPS: readonly ExampleGroup[] = [
   { folder: "dom", examples: [{ entry: "examples/dom/calendar.ts" }] },
   {
     folder: "js",
     examples: [
+      ...javascript,
       { entry: "examples/js/algorithms.ts" },
       { entry: "examples/js/async.ts" },
       { entry: "examples/js/builtins.ts" },
@@ -34,6 +48,7 @@ export const EXAMPLE_GROUPS: readonly ExampleGroup[] = [
   {
     folder: "python",
     examples: [
+      ...python,
       { entry: "programs/python/primes.py" },
       { entry: "programs/python/orders.py" },
       { entry: "programs/python/numpy-temperatures.py" },
@@ -74,6 +89,8 @@ const texts = import.meta.glob<string>(["./examples/**/*.ts", "./programs/**/*.{
 /** The text of each file, by path. */
 export async function loadExample({ entry, files = [] }: Example): Promise<Record<string, string>> {
   if (isNodeProgram(entry)) return loadNodeProgram(entry);
+  const scene = sceneFor(entry);
+  if (scene && entry.endsWith(".py")) return { [entry]: scene.source };
   const loaded = [entry, ...files].map(async (path) => [path, await texts[`./${path}`]!()] as const);
   return Object.fromEntries(await Promise.all(loaded));
 }
