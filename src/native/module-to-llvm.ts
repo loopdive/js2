@@ -114,9 +114,9 @@ export function translateModule(
         `%exception = type { i32, [${slots} x i64] }`,
         "declare void @js2_trap(i32) cold noreturn nounwind",
         "declare i32 @js2_memory_grow(ptr, i32) nounwind",
-        "declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)",
-        "declare void @llvm.memmove.p0.p0.i32(ptr, ptr, i32, i1)",
-        "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
+        "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)",
+        "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)",
+        "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)",
         ...host.declarations,
         ...libraryFor(text),
         text,
@@ -339,7 +339,7 @@ function initialize(module: NativeModule, names: ModuleNames, prefix: string): s
     return [
       `  %base${i} = load ptr, ptr @memory${memory}`,
       `  %at${i} = getelementptr i8, ptr %base${i}, i64 ${at}`,
-      `  call void @llvm.memcpy.p0.p0.i32(ptr %at${i}, ptr @data${i}, i32 ${bytes.length}, i1 false)`,
+      `  call void @llvm.memcpy.p0.p0.i64(ptr %at${i}, ptr @data${i}, i64 ${bytes.length}, i1 false)`,
     ];
   });
   const start =
