@@ -19,6 +19,7 @@ import {
 import { COMPUTED_SPECIFIER, type NodeLibrary } from "../node-lib/lib-source.mts";
 import { libraryFacts } from "../../src/node-library/library-file.ts";
 import { provides, unknownOfProcess } from "../node-lib/program.mts";
+import { startupOptions } from "../node-lib/startup-options.mts";
 import { givenFiles } from "./given-files.mts";
 import { flagsOf, type ModuleReference, sourceFacts } from "./source-facts.mts";
 import { lacksName, SEEN_AT_END, unverifiedInLibrary } from "./unverified.mts";
@@ -111,7 +112,8 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   /** Conditional references, followed only once everything the program always loads is known. */
   const deferred: { readonly reference: ModuleReference; readonly file: string }[] = [];
   let esModules = false;
-  const exposesInternals = flagsOf(readFileSync(start, "utf8"))?.includes("--expose-internals") === true;
+  const { startup, unsupported } = startupOptions(flagsOf(readFileSync(start, "utf8"))?.split(/\s+/) ?? []);
+  const exposesInternals = startup.values["--expose-internals"] === true;
   const isBuiltin = (name: string): boolean =>
     isNodeModule(`node:${name}`) || (exposesInternals && name.startsWith("internal/"));
   const builtins = new Set<string>();
@@ -153,7 +155,8 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
     sources: [...files.keys()].filter((file) => !file.endsWith(".json")),
   };
   if (esModules) return { ...known, linked: linkedProgram(start, root, resolver), unverified: [...unverified] };
-  const parts = nodePartsOf(library, files);
+  for (const flag of unsupported) unverified.add(`unsupported Node argument: ${flag}`);
+  const parts = nodePartsOf(library, files, startup);
   const entryKey = "./test.js";
   const given = givenFiles([...files.keys()], root);
   return {

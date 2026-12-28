@@ -13,6 +13,8 @@ interface GlobalOrigin {
   /** Its member is a function, and only its call loads the module. */
   readonly isLateLoaded?: boolean;
   readonly isEnumerable?: boolean;
+  /** Node provides a getter with a global receiver check and no setter. */
+  readonly isReadOnly?: boolean;
   /** js2 lacks it: a read fails, and the program tells of that at its end. */
   readonly isAbsent?: boolean;
 }
@@ -47,6 +49,28 @@ const ORIGINS: ReadonlyMap<string, GlobalOrigin> = new Map([
   ...membersOf("internal/encoding", ["TextDecoder", "TextEncoder"]),
   ...membersOf("internal/blob", ["Blob"]),
   ...membersOf("internal/file", ["File"]),
+  ["crypto", { module: "internal/crypto/webcrypto", isReadOnly: true }],
+  ...membersOf("internal/crypto/webcrypto", ["Crypto", "CryptoKey", "SubtleCrypto"]),
+  // The constructors exposed by internal/bootstrap/web/exposed-wildcard.js are also exports of stream/web.
+  ...membersOf("stream/web", [
+    "TransformStream",
+    "TransformStreamDefaultController",
+    "WritableStream",
+    "WritableStreamDefaultController",
+    "WritableStreamDefaultWriter",
+    "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "ReadableStreamBYOBReader",
+    "ReadableStreamBYOBRequest",
+    "ReadableByteStreamController",
+    "ReadableStreamDefaultController",
+    "ByteLengthQueuingStrategy",
+    "CountQueuingStrategy",
+    "TextEncoderStream",
+    "TextDecoderStream",
+    "CompressionStream",
+    "DecompressionStream",
+  ]),
   ...membersOf("internal/worker/io", ["BroadcastChannel", "MessageChannel", "MessagePort"]),
 ]);
 
