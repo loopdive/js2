@@ -4,6 +4,12 @@
 // know, the version and the release, is empty.
 module.exports.getOSInformation = () => ["Linux", "", "", "x86_64"];
 module.exports.isBigEndian = false;
+// A program without a host user has its own root as home. Only consult the program's environment.
+if (requireBuiltin.library.givenFiles) {
+  module.exports.getHomeDirectory = () => requireBuiltin.library.process.env.HOME ?? "/";
+} else {
+  absent(module.exports, ["getHomeDirectory"]);
+}
 // A js2 program has one thread.
 module.exports.getAvailableParallelism = () => 1;
 // `os.cpus()` is then empty, Node's answer where the system does not describe its processors.
@@ -16,7 +22,6 @@ module.exports.getInterfaceAddresses = () => [
 ];
 absent(module.exports, [
   "getFreeMem",
-  "getHomeDirectory",
   "getHostname",
   "getLoadAvg",
   "getPriority",
