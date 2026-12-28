@@ -265,7 +265,7 @@ export function __cjs_load() {
  * TypeScript importer can read any member.
  */
 export function jsonLoader(json: string): string {
-  const { helpers, value } = jsonInitializer(json.trim());
+  const { helpers, value } = jsonInitializer(json.replace(/^\uFEFF/, ""));
   return `${helpers}let __cjs_value;
 export function __cjs_load() {
   return (__cjs_value ??= ${value});

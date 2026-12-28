@@ -1,71 +1,131 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Evaluating a literal keeps all its elements alive until the array is built.
-// Cap the number of pending rows per function, including in nested tables.
-const ROWS = 256;
+// Evaluating a literal keeps its elements live until the container is built.
+// Charge nested entries to the same budget as the outer array or object.
+import { jsonKey, jsonPrimitive } from "./contracts/typed-module.js";
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+const LIMIT = 256;
+type Expression = { text: string; entries: number };
+type Part = { call: string; length: number };
 
-const copy = `function __cjs_copy(out, start, values) {
-  for (let i = 0; i < values.length; i++) out[start + i] = values[i];
+// A constant null needs no live temporary. Keep the reservation itself
+// bounded too. Beyond this limit, DefineField creates the own data properties
+// on the array returned by super in blocks, without invoking inherited setters.
+const MAX_NULLS = 16384;
+const BLOCK = 32;
+const reserveArray = `class __cjs_target { constructor(array) { return array; } }
+function __cjs_reserve(length) {
+  const out = [];
+  for (let n = 0; n < length; n += ${BLOCK}) {
+    class Block extends __cjs_target {
+      ${Array.from({ length: BLOCK }, (_, i) => `[n + ${i}];`).join(" ")}
+    }
+    new Block(out);
+  }
+  out.length = length;
+  return out;
+}
+`;
+const copy = `function __cjs_copy(out, start, part) {
+  for (let i = 0; i < part.length; i++) out[start + i] = part[i];
 }
 `;
 
-/** Describe the value without serializing -0 as 0 or overflowing JSON numbers as null. */
-function expression(value: Json, helpers: string[]): string {
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return value < 0 ? "-1e999" : "1e999";
-    return Object.is(value, -0) ? "-0" : String(value);
+class Initializer {
+  readonly helpers: string[] = [];
+  private readonly arrays = new Map<number, string>();
+
+  private helper(body: string, parameter = ""): string {
+    const name = "__cjs_part_" + this.helpers.length;
+    this.helpers.push(`function ${name}(${parameter}) { ${body} }\n`);
+    return `${name}(${parameter})`;
   }
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (!Array.isArray(value)) {
-    const properties = Object.entries(value).map(([name, item]) => {
-      const key = name === "__proto__" ? '["__proto__"]' : JSON.stringify(name);
-      return key + ":" + expression(item, helpers);
+
+  private call(text: string): string {
+    return this.helper(`return ${text};`);
+  }
+
+  private empty(length: number): string {
+    const known = this.arrays.get(length);
+    if (known) return known;
+    if (this.arrays.size === 0) this.helpers.push(copy);
+    if (length > MAX_NULLS && !this.helpers.includes(reserveArray)) this.helpers.push(reserveArray);
+    const make = length > MAX_NULLS ? `__cjs_reserve(${length})` : this.call(`[${"null,".repeat(length)}]`);
+    this.arrays.set(length, make);
+    return make;
+  }
+
+  /** Groups of array writes share one destination, even across several levels. */
+  private join(parts: Part[], array: boolean): Expression {
+    let length = 0;
+    let calls = parts.map((part) => {
+      if (!array) return part.call;
+      const call = `__cjs_copy(out, ${length}, ${part.call});`;
+      length += part.length;
+      return call;
     });
-    return "{" + properties.join(",") + "}";
+    const spread = (group: string[]) => this.call(`{...${group.join(",...")}}`);
+    while (calls.length > LIMIT) {
+      const next = [];
+      for (let i = 0; i < calls.length; i += LIMIT) {
+        const group = calls.slice(i, i + LIMIT);
+        next.push(array ? this.helper(group.join("\n"), "out") + ";" : spread(group));
+      }
+      calls = next;
+    }
+    const text = array
+      ? this.helper(`const out = ${this.empty(length)};\n${calls.join("\n")}\nreturn out;`)
+      : spread(calls);
+    return { text, entries: 0 };
   }
-  if (value.length <= ROWS) return "[" + value.map((item) => expression(item, helpers)).join(",") + "]";
-  return splitArray(value, helpers);
+
+  private literal(value: object, written: ReadonlyMap<object, Expression>): Expression {
+    const array = Array.isArray(value);
+    const parts: Part[] = [];
+    const items: string[] = [];
+    const literal = () => (array ? `[${items.join(",")}]` : `{${items.join(",")}}`);
+    const save = () => parts.push({ call: this.call(literal()), length: items.length });
+    let entries = 0;
+    for (const [key, child] of Object.entries(value)) {
+      let item = isContainer(child) ? written.get(child)! : { text: jsonPrimitive(child), entries: 0 };
+      // A child at the limit needs its own function even as the only item.
+      if (item.entries === LIMIT) item = { text: this.call(item.text), entries: 0 };
+      if (entries + item.entries + 1 > LIMIT) {
+        save();
+        items.length = 0;
+        entries = 0;
+      }
+      items.push(array ? item.text : jsonKey(key) + ":" + item.text);
+      entries += item.entries + 1;
+    }
+    if (parts.length === 0) return { text: literal(), entries };
+    save();
+    return this.join(parts, array);
+  }
+
+  /** Emit children first without recursing on the depth of a file. */
+  expression(value: unknown): string {
+    if (!isContainer(value)) return jsonPrimitive(value);
+    const containers = [value];
+    for (const parent of containers)
+      for (const child of Object.values(parent)) if (isContainer(child)) containers.push(child);
+    const written = new Map<object, Expression>();
+    for (const node of containers.reverse()) written.set(node, this.literal(node, written));
+    return written.get(value)!.text;
+  }
 }
 
-function splitArray(array: Json[], helpers: string[]): string {
-  const calls = [];
-  for (let start = 0; start < array.length; start += ROWS) {
-    const literal = expression(array.slice(start, start + ROWS), helpers);
-    const part = "__cjs_rows_" + helpers.length;
-    helpers.push(`function ${part}() { return ${literal}; }\n`);
-    calls.push(`  __cjs_copy(out, ${start}, ${part}());`);
-  }
-  const name = "__cjs_array_" + helpers.length;
-  // Create own writable data properties before assigning. Neither inherited
-  // setters nor a modified Array prototype can intercept construction.
-  const dense = "null,".repeat(array.length);
-  helpers.push(`function ${name}() {
-  const out = [${dense}];
-${calls.join("\n")}
-  return out;
-}
-`);
-  return name + "()";
-}
+const isContainer = (value: unknown): value is object => value !== null && typeof value === "object";
 
-/** Unchanged literal for small files. Invalid JSON still throws only at load time. */
+/** Serialize the parsed value so duplicate keys cannot hide an oversized literal. Invalid JSON throws at load time. */
 export function jsonInitializer(text: string): { helpers: string; value: string } {
-  let large = false;
-  let hasProto = false;
-  let data: Json;
+  let data: unknown;
   try {
-    data = JSON.parse(text, (key, value) => {
-      large ||= Array.isArray(value) && value.length > ROWS;
-      hasProto ||= key === "__proto__";
-      return value;
-    });
+    data = JSON.parse(text);
   } catch {
     return { helpers: "", value: `JSON.parse(${JSON.stringify(text)})` };
   }
-  if (!large && !hasProto) return { helpers: "", value: text };
-  const helpers: string[] = [];
-  const value = expression(data, helpers);
-  return { helpers: (large ? copy : "") + helpers.join(""), value };
+  const writer = new Initializer();
+  const value = writer.expression(data);
+  return { helpers: writer.helpers.join(""), value };
 }

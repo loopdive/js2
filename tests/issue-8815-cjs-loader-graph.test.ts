@@ -7,12 +7,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
-import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.ts";
 import { cjsExportNames } from "../src/cjs-export-names.ts";
-import { jsonLoader } from "../src/cjs-module-loader.ts";
 import { ModuleResolver } from "../src/index.ts";
 import { withNodeModules } from "../src/node-library/with-node-modules.ts";
 import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.ts";
@@ -99,43 +97,8 @@ const LOG = { "log.js": "module.exports = [];" };
 
 const jsonRows = Array.from({ length: 513 }, (_, i) => [[i, i + 1], i % 4, String.fromCodePoint(i + 0x10000)]);
 const jsonData = String.raw`{"rows":${JSON.stringify(jsonRows)},"extra":[-0,1e999,-1e999,{"\u005f_proto__":1,"__proto__":2}]}`;
-
-describe("#10275 large CommonJS JSON arrays", () => {
-  it("limits the number of literal rows per function in nested JSON", () => {
-    const row = { range: [0, 1] };
-    const source = jsonLoader(JSON.stringify({ tables: [Array(513).fill(row)] }));
-    const counts = source.split(/\bfunction /).map((body) => body.split('"range"').length - 1);
-    expect(counts.reduce((sum, n) => sum + n, 0)).toBe(513);
-    expect(Math.max(...counts)).toBeLessThanOrEqual(256);
-  });
-
-  it("constructs dense arrays and own data keys without using replaceable builtins", () => {
-    const value = runInNewContext(`
-      "use strict";
-      const fail = () => { throw Error("user code ran"); };
-      JSON.parse = Array.prototype.concat = Array.prototype[Symbol.iterator] = fail;
-      Object.defineProperty(Array.prototype, "256", { set: fail });
-      ${jsonLoader(jsonData).replace("export function", "function")}
-      const a = __cjs_load();
-      [a === __cjs_load(), a.rows.length, a.rows[256][0][0], a.rows[512][2],
-        Object.is(a.extra[0], -0), a.extra[1], a.extra[2],
-        Object.hasOwn(a.extra[3], "__proto__"), a.extra[3].__proto__,
-        Object.getPrototypeOf(a.extra[3]) === Object.prototype];
-    `);
-    expect(structuredClone(value)).toEqual([
-      true,
-      513,
-      256,
-      jsonRows[512]![2],
-      true,
-      Infinity,
-      -Infinity,
-      true,
-      2,
-      true,
-    ]);
-  });
-});
+const jsonProperties = Array.from({ length: 257 }, (_, i) => `"k${i}":${i}`).join(",");
+const jsonObject = String.raw`{"first":1,${jsonProperties},"\u005f_proto__":null,"3":-0,"__proto__":2,"k2":99}`;
 
 const PROGRAMS: Record<string, Files> = {
   "module.exports replaced by a function": {
@@ -215,7 +178,13 @@ const PROGRAMS: Record<string, Files> = {
     ...main('import answer from "./read.cjs";', "answer"),
     "data.json": jsonData,
     "read.cjs": `
+      const fail = () => { throw Error("user code ran"); };
+      const iterator = Array.prototype[Symbol.iterator];
+      Array.prototype[Symbol.iterator] = fail;
+      Object.defineProperty(Array.prototype, "256", { set: fail, configurable: true });
       const data = require("./data.json");
+      delete Array.prototype[256];
+      Array.prototype[Symbol.iterator] = iterator;
       const rows = data.rows;
       let sum = 0;
       for (let i = 0; i < rows.length; i++) {
@@ -225,6 +194,32 @@ const PROGRAMS: Record<string, Files> = {
       const extra = data.extra;
       module.exports = [rows.length, sum, data === require("./data"), 1 / extra[0], extra[1], extra[2],
         Object.keys(extra[3])[0], extra[3]["__proto__"]].join("|");
+    `,
+  },
+  "wide JSON objects retain key order, own __proto__ and the last duplicate value (#10275)": {
+    ...main('import answer from "./read.cjs";', "answer"),
+    "wide.json": jsonObject,
+    "read.cjs": `
+      const value = require("./wide.json");
+      const keys = Object.keys(value);
+      module.exports = [keys.length, keys[0], keys[1], keys[4], keys[258], keys[259],
+        value.k2, value.k256, 1 / value[3], value["__proto__"],
+        Object.getPrototypeOf(value) === Object.prototype].join("|");
+    `,
+  },
+  "JSON array beyond the dense literal limit ignores inherited setters (#10275)": {
+    ...main('import answer from "./read.cjs";', "answer"),
+    "long.json": JSON.stringify(Array.from({ length: 16385 }, (_, i) => i)),
+    "read.cjs": `
+      let hits = 0;
+      Object.defineProperty(Array.prototype, "16384", { set() { hits++; }, configurable: true });
+      const values = require("./long.json");
+      if (hits || values.length !== 16385) throw Error("reservation");
+      for (let i = 0; i < values.length; i++) if (values[i] !== i) throw Error("index " + i);
+      const probe = [];
+      probe[16384] = 1;
+      delete Array.prototype[16384];
+      module.exports = values[16384] + "," + hits;
     `,
   },
   "JSON, by name and by extension": {

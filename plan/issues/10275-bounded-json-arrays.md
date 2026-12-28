@@ -37,8 +37,15 @@ module initialization. The engine allows at most 64 MiB per body.
   arrays, unusual keys, malformed JSON, identity and changed globals.
   Compare the real tr46 table with Node and replay the dispatcher using
   the isolated diagnostic setup. Do not change published suite results.
+- Review on cf84aa5324ac8c found 65,536 values in one generated function
+  for both a 257 by 256 and a 256 by 256 array. Charge nested entries to
+  the same 256-entry budget, including object properties. Bound the work
+  to assemble the parts too. Reuse the JSON key and number spelling from
+  `src/shared/contracts/typed-module.ts` without adding dependencies to
+  the Test262 loader. Verify the generated source and compare the isolated
+  tr46 table in standalone Wasm before and after the change.
 
-## Result
+## First implementation
 
 The loader splits arrays longer than 256 elements into groups before the
 compiler sees them. The destination has own array elements, so user
@@ -58,9 +65,53 @@ filesystem and UTF-16BE changes, the build compiled in 372.580 s, validated
 and instantiated. Initialization progressed to a missing `node:net` import.
 Node passed all seven tests and Wasm executed zero callbacks.
 
+## Nested values and assembly
+
+The revised generator visits containers from their children up. Each
+function holds at most 256 data entries across all nested arrays and
+objects, or combines up to 256 groups. Object spread copies own data
+properties in order. Array elements are written only after reserving
+own slots. One function per distinct length returns a fresh dense array
+of up to 16,384 constant nulls. These need no live row temporaries.
+For longer arrays, a derived class defines 32 slots per iteration on the
+array returned by its base constructor. This also avoids intercepted writes
+when the program changes globals or prototype properties.
+
+On Node 25.9.0, comparing cf84aa5324ac8c with the review changes on
+2026-12-28, the peak payload dropped from 65,536 to 256 values for both
+matrix sizes above. The 257 by 256 case grew from 528,558 to 542,524
+bytes of generated source with the string `"value"` in every cell.
+The loader still returned all 65,792 strings. A flat 65,537-element case
+with the same string dropped from 873,576 to 546,067 source bytes.
+
+An isolated `compilePreparedBenchmark` standalone build of the tr46
+6.0.0 table matched all 9,262 rows and 8,408 UTF-16 mapping code units on
+both versions. The module shrank from 1,167,865 to 1,164,027 bytes. The
+largest body, reserving slots, went from 148,548 to 148,212 bytes. The
+largest group of row values went from 25,413 to 5,724 bytes, and the
+maximum number of locals per function fell from 258 to 74. Writing each
+group to the destination directly avoids an intermediate array of groups.
+
+For each already compiled module, the first load in a fresh instance took
+a median 1.37 ms before and 1.26 ms after. A third build with a replaced
+array iterator and inherited index setters took 1.36 ms and returned the
+same results. We ran all six orders for six warm-up groups and 60 measured
+groups on a shared machine. The paired median difference was −0.043 ms,
+with quartiles −0.630 and +0.316 ms. No speedup is claimed.
+The jsdom dispatcher figures above predate this revision.
+
+A separate import-free standalone build returned all 16,385 distinct
+numbers in order, including index 16,384, with the same cached identity.
+The replaced iterator and both inherited setters stayed unused while the
+array was built. Calling them directly afterwards produced three hits.
+
 ## Regression tests
 
-`tests/issue-8815-cjs-loader-graph.test.ts` checks the row bound and
-the effect of modified builtins. The same file compares a 513-row JSON
-module in Node, the generated loader graph and standalone Wasm, including
-the cached identity, numeric edge cases and an own `__proto__` key.
+`tests/issue-10275-json-initializer.test.ts` counts entries in the parsed
+source and executes the loader with modified builtins. It also checks
+deep nesting, discarded duplicate values, a byte order mark and delayed
+syntax errors. `tests/issue-8815-cjs-loader-graph.test.ts` compares Node,
+the generated loader graph and standalone Wasm on a 513-row table, a wide
+object and a 16,385-element array. It checks cached identity, numeric edge
+cases, key order, an own `__proto__`, an inherited setter and a replaced
+array iterator.
