@@ -26,6 +26,12 @@ report with the same short notice as the homepage, as requested in
 #10351. Replace the CSV with tables of all 52 files,
 each linked to its source at the revision used for the test run.
 
+The Linux figure counts the 15 applicable path tests. Keep all 16 source
+links and show the Windows-only skip separately. The runner must see a
+clean finish and Node's explicit platform skip before excluding a file
+from either rate. A Win32 API also runs on Linux, so a filename alone
+cannot determine eligibility.
+
 ## Verification
 
 `tests/issue-10302-node-compatibility.test.ts` checks the report link,

@@ -41,12 +41,15 @@ it("counts individual js2 unit tests across 36 suites", () => {
   );
 });
 
-it("keeps the Windows-only skip in the upstream file total", () => {
+it("lists all 16 files but counts only the 15 applicable to Linux", () => {
   const files = rows("path", 16);
-  const skipped = files.filter((row) => row.cells[1]!.textContent !== "Passed");
+  const skipped = files.filter((row) => row.cells[1]!.textContent === "Skipped");
   expect(skipped).toHaveLength(1);
   expect(skipped[0]!.id).toBe("windows-only");
   expect(skipped[0]!.textContent).toContain("test-path-win32-normalize-device-names.js");
-  expect(skipped[0]!.cells[1]!.textContent).toBe("Skipped");
-  checkTotals("path", files.length - skipped.length, files.length);
+  expect(report.querySelector("#path p")?.textContent).toContain("Linux");
+  expect(overview.querySelector('progress[value="15"]')?.getAttribute("aria-label")).toContain("Linux");
+  const passed = files.filter((row) => row.cells[1]!.textContent === "Passed");
+  expect(passed).toHaveLength(15);
+  checkTotals("path", passed.length, files.length - skipped.length);
 });

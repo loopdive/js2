@@ -14,7 +14,7 @@ type Tally = readonly (readonly [name: string, files: number])[];
 export interface Summary {
   readonly files: number;
   readonly inScope: number;
-  /** Files of the list without a row that has one of the five verdicts. */
+  /** Files of the list without a measured verdict. */
   readonly unmeasured: number;
   readonly counts: Readonly<Record<Status, number>>;
   readonly passRateAll: string;
@@ -42,13 +42,14 @@ export function summarize(files: readonly string[], allRows: readonly Row[]): Su
   const counts = Object.fromEntries(
     STATUSES.map((status) => [status, rows.filter((row) => row.status === status).length]),
   ) as Record<Status, number>;
-  const inScope = files.length - counts["out-of-scope"];
+  const applicable = files.length - counts["platform-skip"];
+  const inScope = applicable - counts["out-of-scope"];
   return {
     files: files.length,
     inScope,
     unmeasured: files.length - rows.length,
     counts,
-    passRateAll: rate(counts.pass, files.length),
+    passRateAll: rate(counts.pass, applicable),
     passRateInScope: rate(counts.pass, inScope),
     refusalReasons: tally(rows.filter((row) => row.status === "compile-refusal").map((row) => row.reason ?? "")),
     compilerRefusals: tally(rows.flatMap((row) => row.refusal ?? [])),
@@ -60,7 +61,7 @@ export function renderSummary(summary: Summary): string {
   const section = (title: string, rows: Tally) =>
     [`\n${title}`, ...rows.map(([name, files]) => `${String(files).padStart(6)}  ${name}`)].join("\n");
   return [
-    `pass, all files:  ${summary.passRateAll}`,
+    `pass, applicable: ${summary.passRateAll}`,
     `pass, in scope:   ${summary.passRateInScope}`,
     `unmeasured:       ${summary.unmeasured}`,
     ...STATUSES.map((status) => `${`${status}:`.padEnd(18)}${summary.counts[status]}`),
