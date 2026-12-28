@@ -3,12 +3,12 @@
 
 /** What the renderer needs of each thing, in the order of its buffer. */
 export const LOOK = ["x", "y", "z", "size", "red", "green", "blue"];
-const PLACE = ["x", "y", "z"];
+export const PLACE = ["x", "y", "z"];
 /** What a new version of the program takes over from the running one. */
-const MOTION = [...PLACE, "vx", "vy", "vz"];
+export const MOTION = [...PLACE, "vx", "vy", "vz"];
 
 /** Around the number of a label and its text in the output; no program prints it by accident. */
-const MARK = "\\x1f";
+export const MARK = "\\x1f";
 const LABEL_TEXT = /\x1f(\d+)\x1f([^\x1f]*)\x1f\n/g;
 
 const reading = (name, list, fields) => `

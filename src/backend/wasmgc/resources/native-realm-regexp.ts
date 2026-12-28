@@ -3,7 +3,11 @@ import { buildIndexedBooleanTest } from "../../../runtime/wasmgc/values/regexp-i
 import { REGEXP_ORIGINAL_SOURCE_FIELD } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
 import { mayNeedLinearSearch } from "../../../runtime/contracts/regexp-step-bound.js";
 import { REALM_BRAND, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
-import { asOrdinaryObject } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import {
+  asOrdinaryObject,
+  maskOwnDataEntryFlags,
+  storeOwnDataValue,
+} from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import {
   NATIVE_OBJECT_INITIAL_CAPACITY,
   filledStorageFields,
@@ -15,7 +19,7 @@ import {
   readBuiltinRealmGlobal,
   type BuiltinFunctionBodyOperands,
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
-import { buildSourceObjectSetDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
+import type { BuiltinFunctionPropertyOperands } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
 import {
   emitRegExpBuiltinExec,
   indexedBooleanCaptureArray,
@@ -381,6 +385,68 @@ function constructBody(
 /** The parameter of a match function that holds ToNumber(lastIndex), which the shared core reads. */
 const LAST_INDEX_PARAM = 2;
 
+type RegExpKernel = Pick<
+  BuiltinFunctionPropertyOperands,
+  | "findOrdinary"
+  | "entryTypeIdx"
+  | "mapTypeIdx"
+  | "defineData"
+  | "objectTypeIdx"
+  | "text"
+  | "boxNumber"
+  | "typeError"
+  | "exceptionTag"
+  | "undefinedGlobal"
+  | "createNull"
+  | "lengthKey"
+  | "objects"
+  | "state"
+  | "initializer"
+>;
+
+function lastIndexAccess(kernel: RegExpKernel, allocate: (name: string, type: ValType) => number) {
+  const entry = allocate("lastIndexEntry", { kind: "ref_null", typeIdx: kernel.entryTypeIdx });
+  const value = allocate("newIndex", { kind: "externref" });
+
+  return {
+    read: (): NeutralInstr[] => [
+      { op: "local.get", index: LAST_INDEX_PARAM },
+      { op: "f64.const", value: 0 },
+      { op: "f64.max" },
+    ],
+    // A branded wrapper always has its own non-configurable lastIndex data property.
+    // Check writability at the first write. The template loop calls no user code.
+    write: (next: readonly NeutralInstr[]): NeutralInstr[] => [
+      { op: "local.get", index: entry },
+      { op: "object.is_null" },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          { op: "local.get", index: 0 },
+          ...asOrdinaryObject(kernel.objectTypeIdx),
+          ...kernel.text("lastIndex"),
+          { op: "call", funcIdx: kernel.findOrdinary },
+          { op: "local.set", index: entry },
+          ...maskOwnDataEntryFlags(kernel.entryTypeIdx, entry, true),
+          { op: "i32.const", value: DESCRIPTOR_WORD.writable },
+          { op: "i32.ne" },
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: builtinTypeError(kernel, kernel.text("Cannot assign to read only property 'lastIndex'")),
+          },
+        ],
+      },
+      ...next,
+      { op: "call", funcIdx: kernel.boxNumber },
+      { op: "local.set", index: value },
+      ...storeOwnDataValue(kernel.entryTypeIdx, entry, value),
+      { op: "drop" },
+    ],
+  };
+}
+
 /** (#8150) The guard of %RegExp.prototype% the realm's RegExp VM reads, where the realm holds it guarded. */
 function regExpPrototypeGuard(kernel: Pick<BuiltinFunctionBodyOperands, "objects" | "objectTypeIdx">) {
   const prototype = kernel.objects.find(({ id, guarded }) => id === REGEXP_PROTOTYPE_ID && guarded);
@@ -435,10 +501,6 @@ export function reserveNativeRealmRegExpMatch(
         })
       : undefined;
   const match = uses.test ? tx.reserveFunction(key + ":test", "__realm_regexp_match", matchSignature(I32)) : undefined;
-  const setProperty = tx.reserveFunction(key + ":set", "__realm_regexp_set", {
-    params: [EXT, EXT, EXT, EXT],
-    results: [I32],
-  });
   const exec = uses.exec ? tx.reserveFunction(key + ":exec", "__realm_regexp_exec", matchSignature(EXT)) : undefined;
   const { params } = matchSignature(EXT);
   const replace = uses.replace
@@ -451,20 +513,7 @@ export function reserveNativeRealmRegExpMatch(
     ? tx.reserveFunction(key + ":split", "__realm_regexp_split", matchSignature(EXT))
     : undefined;
   function fill(dependencies: {
-    readonly kernel: Parameters<typeof buildSourceObjectSetDefinition>[0] &
-      Pick<
-        BuiltinFunctionBodyOperands,
-        | "text"
-        | "boxNumber"
-        | "typeError"
-        | "exceptionTag"
-        | "undefinedGlobal"
-        | "createNull"
-        | "lengthKey"
-        | "objects"
-        | "state"
-        | "initializer"
-      >;
+    readonly kernel: RegExpKernel;
     readonly arrays?: NativeRealmArrays;
     readonly stepCapThrow: readonly NeutralInstr[];
     /** Read where the realm holds `replace`, whose rows hold its text. */
@@ -499,7 +548,6 @@ export function reserveNativeRealmRegExpMatch(
         ),
       );
     }
-    tx.fillFunction(setProperty, buildSourceObjectSetDefinition(kernel, arrays?.define.handle));
     if (match)
       tx.fillFunction(
         match,
@@ -619,6 +667,7 @@ export function reserveNativeRealmRegExpMatch(
     const result = emitRegExpBuiltinExec(
       { ...operands, search: vm.search.handle },
       {
+        prepare: (...instructions) => body.push(...instructions),
         emit: (...instructions) => core.push(...instructions),
         local: allocate,
         acquireCaptures: (slots) => {
@@ -636,28 +685,11 @@ export function reserveNativeRealmRegExpMatch(
                 ordinary,
               )
             : ordinary;
-          core.push(...captureArray, { op: "local.set", index: captures });
+          body.push(...captureArray, { op: "local.set", index: captures });
           return captures;
         },
         ...(record && { matchedFrom: (start) => record({ matcher, subject, start }) }),
-        lastIndex: {
-          read: () => [{ op: "local.get", index: LAST_INDEX_PARAM }, { op: "f64.const", value: 0 }, { op: "f64.max" }],
-          write: (next) => [
-            { op: "local.get", index: 0 },
-            ...kernel.text("lastIndex"),
-            ...next,
-            { op: "call", funcIdx: kernel.boxNumber },
-            { op: "local.get", index: 0 },
-            { op: "call", funcIdx: setProperty.handle },
-            { op: "i32.eqz" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: builtinTypeError(kernel, kernel.text("Cannot assign to read only property 'lastIndex'")),
-              else: [],
-            },
-          ],
-        },
+        lastIndex: lastIndexAccess(kernel, allocate),
       },
     );
     body.push(...tail({ core, match: result }, operands, allocate));
@@ -670,6 +702,7 @@ export function reserveNativeRealmRegExpMatch(
       carrier: literals.carrier.typeIndex,
       words: words.typeIndex,
       flatString: layout.nativeStrTypeIdx,
+      hashedString: layout.hashedStrTypeIdx,
       test: indexed.handle,
       ...(record && { record }),
     },
@@ -683,7 +716,6 @@ export function reserveNativeRealmRegExpMatch(
     types: vm.types,
     functions: Object.freeze([
       ...vm.functions,
-      setProperty,
       ...[match, indexed, exec, split, replace, global].filter((f) => f !== undefined),
     ]),
   });

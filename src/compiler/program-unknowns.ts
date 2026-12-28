@@ -17,6 +17,7 @@ import { operationKey } from "../ir/text/type-proofs.js";
 import type { SlowOperation, SourceFunction } from "../ir/text/slow-spots.js";
 import type { SourcePlace } from "../ir/text/source-place.js";
 import type { IndependentAwaits, Unknown, UnknownsReport } from "../ir/text/unknowns.js";
+import { RUN_IN_FUNCTION, RUN_TEXTS } from "../shared/contracts/engine-abi.js";
 import { isValueBridgeFile } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
 import { keptByUnknowns } from "../unreached-declarations.js";
@@ -96,12 +97,20 @@ const WORDS: ReadonlyMap<string, Words> = new Map(
 const ANSWERS: ReadonlyMap<string, string> = new Map([
   ["JSON.parse", Reason.json],
   [UNKNOWN_REALM_CODE, Reason.codeOfText],
+  [RUN_IN_FUNCTION, Reason.codeOfText],
+  [RUN_TEXTS, Reason.codeOfText],
 ]);
+
+/** The call of one of {@link ANSWERS} that `node` is, or is the called name of. */
+function builtInCall(node: ts.Node): ts.CallExpression | undefined {
+  const call = ts.isIdentifier(node) && node.parent && ts.isCallExpression(node.parent) ? node.parent : node;
+  return ts.isCallExpression(call) && ANSWERS.has(call.expression.getText()) ? call : undefined;
+}
 
 /** How the unknown value gets into the code of the author: a parameter with its function, or what else has a name. */
 function wayIn(met: ts.Expression, known: KnownTypes): { readonly name: string; readonly at: ts.Node } | undefined {
   if (ts.isPropertyAccessExpression(met)) return { name: `the property \`${met.name.text}\``, at: met };
-  if (!ts.isIdentifier(met)) return undefined;
+  if (!ts.isIdentifier(met) || ANSWERS.has(met.text)) return undefined;
   const declaration = known.declarationOf(met);
   if (!declaration || !ts.isParameter(declaration)) return { name: `\`${met.text}\``, at: met };
   const owner = ts.getNameOfDeclaration(declaration.parent);
@@ -123,8 +132,10 @@ function originOf({ at, reason }: UnknownSource, met: ts.Expression): Origin {
       fix: COPY,
     };
   // The flow has no place for what a built-in object holds.
-  const place = ts.isSourceFile(at) ? met : at;
-  const builtIn = ts.isCallExpression(place) ? ANSWERS.get(place.expression.getText()) : undefined;
+  const spot = ts.isSourceFile(at) ? met : at;
+  const call = builtInCall(spot);
+  const place = call ?? spot;
+  const builtIn = call && ANSWERS.get(call.expression.getText());
   const words =
     reason === Reason.awaited && ts.isFunctionLike(place)
       ? { what: "the answer of this async function is not known" }

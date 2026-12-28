@@ -218,16 +218,46 @@ The library boundary requires a fixed synchronous signature and a standalone cor
 Resources, recursive types, overloads, optional arguments, untagged unions of
 different data types and custom host imports are unsupported.
 
-For a **WASI command**, use `js2wasm main.ts --target wasi --component --wit`.
-The Preview 1 command adapter exposes `wasi:cli/run`. The WIT file describes
-the actual Preview 2 imports and exports. The adapter supplies the world,
-so omit `--wit-package` here.
+For a **WASI command**, `--target wasi --component` defaults to Preview 2.
+Use [`--wasi-version`](#--wasi-version) to select the command format.
 
 In the API, `await compile(source, { component: true })` returns the component
 in `result.component`, its interface in `result.wit`, and the ordinary core
 module in `result.binary`. Check `result.success` before using the bytes.
 When WIT is extracted from a component, tools assign the outer names
 `root:component` and `root`. The library's WIT file preserves the chosen names.
+
+### `--wasi-version`
+
+Select the command format with `--target wasi`. One build writes one `.wasm` file.
+The optional peer `@bytecodealliance/jco@1.17.6` is needed for component builds only.
+
+| Version | Output |
+|---|---|
+| `0.1` or `0.1.0` | Preview 1 core module with `_start` and `wasi_snapshot_preview1` imports. Default for `--target wasi`. |
+| `0.2` | Preview 2 component using jco's command adapter (WIT 0.2.3). Same as `--target wasi --component`. |
+| `0.3` | Preview 3 component using 0.3.0 interfaces for compatibility with later 0.3 hosts. |
+| `0.3.0` through `0.3.3` | Preview 3 component with imports and `wasi:cli/run` pinned to that patch version. |
+| `latest` | The newest version supported by this compiler (0.3.3). Resolved locally at build time. |
+
+```bash
+npm install --save-dev @bytecodealliance/jco@1.17.6
+js2wasm main.ts --target wasi --wasi-version latest --wit -o dist
+wasmtime run dist/main.wasm
+```
+
+Versions 0.2 and 0.3 imply `--component`. Add `--wit` to write the actual component
+imports and exports. The adapter defines the world, so omit `--wit-package`.
+WASI 0.1 has no component world and rejects both `--component` and `--wit`.
+
+```ts
+const result = await compile(source, { target: "wasi", wasiVersion: "0.3" });
+if (!result.success) throw new Error(result.errors.map(e => e.message).join("\n"));
+await writeFile("main.wasm", result.component!);
+```
+
+`result.binary` always contains the underlying core module on success.
+See [WASI I/O](standalone-io.md#as-a-component-of-wasi-03) for the Preview 3 host requirements and supported calls.
 
 ### `--wit` and `--wit-package <p>`
 
@@ -311,15 +341,19 @@ With `--target linear`: LLVM optimizes the finished module, then `wasm-opt` does
 faster and larger, and the build takes longer. Memory, exports and imports stay the same.
 
 It needs `clang` 18 or newer that can make WebAssembly (Debian and Ubuntu: `apt install clang`, macOS:
-`brew install llvm`; Apple's own clang cannot). The variable `CC` names another one. Without such a clang the
+install `llvm` with Homebrew if the installed clang lacks the `wasm32` target). The variable `CC` names another one. Without such a clang the
 build fails, as it does with `-O0`, `--prefer quick-build`, a source map or another target: LLVM is never left
-out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. `--cache-dir`
-keeps no finished program, because it does not know which clang made it. With the `compile()` API it is
+out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. With the `compile()` API it is
 `{ target: "linear", optimizer: "llvm" }`, which also turns `optimize` on.
 
 ```bash
-js2wasm app.js --target linear --optimizer llvm
+js2wasm app.js --target linear --optimizer llvm --prefer fast -O4 --cache-dir .js2-cache
 ```
+
+With `--cache-dir`, js2 checks the selected clang and its effective arguments before reusing a finished build.
+When only the data changes and the LLVM text stays identical, js2 can reuse clang's object and link it with
+the new data. Custom compiler commands that js2 cannot identify skip both caches. A working clang with
+WebAssembly support is still required.
 
 ## Target flags
 
@@ -330,7 +364,7 @@ What kind of module to emit; `--target=<t>` also works.
 | Value | Description |
 |-------|-------------|
 | `standalone` (default) | WasmGC without WASI. Programs can request host services such as clocks and timers. Same as `--standalone`. |
-| `wasi` | WasmGC that reads and writes through WASI Preview 1 (`fd_write`, `proc_exit`). |
+| `wasi` | WasmGC command using WASI 0.1 by default. See [`--wasi-version`](#--wasi-version) for components. |
 | `linear` | Linear-memory module (no WasmGC). |
 
 `web`, `node`, `deno` and `gc` name the former JS-host mode. It left `main` with
@@ -670,6 +704,14 @@ or newer; set `CC` for a certain one. The program needs
 nothing: arguments, environment, standard input, files and timers work as in a WASI command
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
 directories.
+
+For a development build, use `--native -O0` or `--native --prefer quick-build`. Both skip Binaryen and
+use clang `-O0` for the program and runtime. For a production build, `--native --prefer fast -O4` uses
+Binaryen at level 4 and clang at the normal native level of `-O3`.
+
+With `--cache-dir`, js2 can reuse each native object compiled from unchanged LLVM text with the same clang,
+optimization level and processor settings. The C runtime is rebuilt against the current system headers and the executable
+is linked again.
 
 - Linux, macOS and Windows. It is tested on Linux and Windows with an x86-64 processor and on macOS with an ARM one.
 

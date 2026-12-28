@@ -40,6 +40,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   fileName: "read",
   define: "read",
   platform: "forwarded",
+  privateFs: "forwarded",
   resolve: "read",
   externals: "read",
 
@@ -47,6 +48,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   hostBridge: refused("Leave it out: wrapCompiledExports() carries strings, arrays and objects.", "auto", "off"),
   wit: "read",
   component: "read",
+  wasiVersion: "read",
   link: refused(),
   deferTopLevelInit: "forwarded",
   exceptionKindExport: refused(undefined, false),

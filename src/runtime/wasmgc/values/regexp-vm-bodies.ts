@@ -8,6 +8,7 @@
  * global indices) and returns the locals and instructions, so the legacy
  * emitter and a Prepared-path binding register the same function.
  */
+import { indexedAsciiMatch } from "./regexp-class-table.js";
 import {
   INSTR_WIDTH,
   LOOKAROUND_READ_ONLY,
@@ -18,6 +19,7 @@ import {
 } from "../../contracts/regexp-bytecode.js";
 import {
   I32,
+  Locals,
   block,
   brIf,
   loop,
@@ -27,6 +29,7 @@ import {
   gt,
   inc,
   eq,
+  le,
   lt,
   xor,
   and,
@@ -38,10 +41,13 @@ import {
   if_,
   ne,
   or,
+  ret,
   set,
+  shl,
   shrU,
   sub,
   tee,
+  whileLoop,
 } from "./regexp-pattern-compiler/dsl.js";
 import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -55,10 +61,12 @@ import {
   classArm,
   clearArm,
   cpClassArm,
+  firstIntervalMatches,
   foldedCharArm,
   frameField,
   lookaroundArm,
   readProg,
+  loadUnitOpcode,
   progressArm,
   protectCaptures,
   restoreCaps,
@@ -116,146 +124,53 @@ export interface RegExpVmBody {
 }
 
 export interface RegExpClassMatchOperands {
+  /** Only the runtime pattern compiler emits indexed classes. */
+  dynamicPatterns: boolean;
   /** `array (mut i32)`: the class table. */
   i32ArrayTypeIdx: TypeHandle;
 }
 
 /**
  * `__regex_class_match(classTable, offset, c, negated) -> i32`.
- *
- * Binary-searches the sorted run-length range table for one class and returns
- * 1/0. Mirrors `classMatch` in vm.ts.
+ * Both addClass (literals) and classNode (dynamic patterns) sort and merge
+ * intervals. Below the second lower bound only the first can contain the unit.
  */
-export function buildRegExpClassMatchBody(operands: Readonly<RegExpClassMatchOperands>): RegExpVmBody {
-  const { i32ArrayTypeIdx: i32Arr } = operands;
-  // params: table(0), offset(1), c(2), negated(3)
-  // locals: mid(4), loIndex(5), hiIndex(6), inside(7), lo(8), hi(9)
+export function buildRegExpClassMatchBody({
+  i32ArrayTypeIdx,
+  dynamicPatterns,
+}: Readonly<RegExpClassMatchOperands>): RegExpVmBody {
   const TABLE = 0,
     OFFSET = 1,
-    C = 2,
+    UNIT = 2,
     NEG = 3;
-  const MID = 4,
-    LO_INDEX = 5,
-    HI_INDEX = 6,
-    INSIDE = 7,
-    LO = 8,
-    HI = 9;
-  const body: NeutralInstr[] = [
-    // loIndex = 0; hiIndex = table[offset] - 1; inside = 0
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: LO_INDEX },
-    { op: "local.get", index: TABLE },
-    { op: "local.get", index: OFFSET },
-    { op: "sequence.get", type: i32Arr },
-    { op: "i32.const", value: 1 },
-    { op: "i32.sub" },
-    { op: "local.set", index: HI_INDEX },
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: INSIDE },
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            // if loIndex > hiIndex: break
-            { op: "local.get", index: LO_INDEX },
-            { op: "local.get", index: HI_INDEX },
-            { op: "i32.gt_s" },
-            { op: "br_if", depth: 1 },
-            // mid = loIndex + ((hiIndex - loIndex) >> 1)
-            { op: "local.get", index: LO_INDEX },
-            { op: "local.get", index: HI_INDEX },
-            { op: "local.get", index: LO_INDEX },
-            { op: "i32.sub" },
-            { op: "i32.const", value: 1 },
-            { op: "i32.shr_u" },
-            { op: "i32.add" },
-            { op: "local.set", index: MID },
-            // lo/hi = table[offset + 1 + 2*mid + {0,1}]
-            { op: "local.get", index: TABLE },
-            { op: "local.get", index: OFFSET },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.get", index: MID },
-            { op: "i32.const", value: 2 },
-            { op: "i32.mul" },
-            { op: "i32.add" },
-            { op: "sequence.get", type: i32Arr },
-            { op: "local.set", index: LO },
-            { op: "local.get", index: TABLE },
-            { op: "local.get", index: OFFSET },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.get", index: MID },
-            { op: "i32.const", value: 2 },
-            { op: "i32.mul" },
-            { op: "i32.add" },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "sequence.get", type: i32Arr },
-            { op: "local.set", index: HI },
-            // c < lo => hiIndex = mid - 1
-            { op: "local.get", index: C },
-            { op: "local.get", index: LO },
-            { op: "i32.lt_s" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: [
-                { op: "local.get", index: MID },
-                { op: "i32.const", value: 1 },
-                { op: "i32.sub" },
-                { op: "local.set", index: HI_INDEX },
-              ],
-              else: [
-                // c > hi => loIndex = mid + 1; otherwise found.
-                { op: "local.get", index: C },
-                { op: "local.get", index: HI },
-                { op: "i32.gt_s" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: [
-                    { op: "local.get", index: MID },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: LO_INDEX },
-                  ],
-                  else: [
-                    { op: "i32.const", value: 1 },
-                    { op: "local.set", index: INSIDE },
-                    { op: "br", depth: 3 },
-                  ],
-                },
-              ],
-            },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-    // result = negated ? !inside : inside
-    { op: "local.get", index: NEG },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "local.get", index: INSIDE }, { op: "i32.eqz" }],
-      else: [{ op: "local.get", index: INSIDE }],
-    },
+  const locals = new Locals(4);
+  const end = locals.add("end");
+  const lo = locals.add("lo");
+  const mid = locals.add("mid");
+  const word = (offset: NeutralInstr[]): NeutralInstr[] => [
+    ...get(TABLE),
+    ...add(get(OFFSET), offset),
+    { op: "sequence.get", type: i32ArrayTypeIdx },
   ];
+  // At midpoint one a smaller unit can only match interval zero.
+  // A larger midpoint still takes the ordinary binary search.
+  const at = (delta: number) => word(add(shl(get(mid), c(1)), c(delta)));
+  const first = firstIntervalMatches(UNIT, (i) => word(c(i)), get(NEG));
   return {
-    locals: [
-      { name: "mid", type: { kind: "i32" } },
-      { name: "loIndex", type: { kind: "i32" } },
-      { name: "hiIndex", type: { kind: "i32" } },
-      { name: "inside", type: { kind: "i32" } },
-      { name: "lo", type: { kind: "i32" } },
-      { name: "hi", type: { kind: "i32" } },
-    ],
-    body,
+    locals: locals.defs,
+    body: resolveLabels([
+      ...(dynamicPatterns ? indexedAsciiMatch(OFFSET, UNIT, NEG, word) : []),
+      ...set(end, sub(word(c(0)), c(1))),
+      ...whileLoop("ranges", le(get(lo), get(end)), [
+        ...set(mid, shrU(add(get(lo), get(end)), c(1))),
+        ...if_(
+          lt(get(UNIT), at(1)),
+          [...if_(eq(get(mid), c(1)), ret(first)), ...set(end, sub(get(mid), c(1)))],
+          if_(gt(get(UNIT), at(2)), set(lo, add(get(mid), c(1))), ret(eqz(get(NEG)))),
+        ),
+      ]),
+      ...ne(get(NEG), c(0)),
+    ]),
   };
 }
 
@@ -427,10 +342,8 @@ function repeatCost(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
 function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   if (operands.deferBacktrackFrames === false) return [];
   const jump = () => set(PC, get(A));
-  const next = readProg(operands.i32ArrayTypeIdx, 0, A);
-  // Opcodes 0 through CLASS consume exactly one unit on success. Leave
-  // the last available step to SPLIT itself and let the loop handle exhaustion.
-  const fuse = andThen(lt(get(STEPS), get(BUDGET)), lt(tee(OP, next), c(ReOp.CLASS + 1)));
+  // Leave the last available step to SPLIT itself and let the loop handle exhaustion.
+  const fuse = andThen(lt(get(STEPS), get(BUDGET)), loadUnitOpcode(operands));
   // The preferred path can repeat directly (x+), through a jump (x*)
   // or through a failed lazy exit. Charge the unit alone on entry,
   // then the whole cycle. All three paths advance by DIR.

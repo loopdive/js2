@@ -101,11 +101,14 @@ async function benchmark(name = "marked", target = "linear") {
   const { packagePerfEntry, resolvedDriverProgram } = await import("../scripts/lib/npm-compat-driver-program.mjs");
   const setup = name === "marked" ? setupMarked() : setupNpmCompatCatalogPackage(name);
   const spec = NPM_COMPAT_PERF_SPECS[name];
-  const { url, specifier } = packagePerfEntry(setup, spec);
+  const { driverRoot, url, specifier } = packagePerfEntry(setup, spec);
   const oracle = await nativeDriver(name, url);
   const lane = "standalone-dynamic";
   const driver = buildNpmCompatPerfDriver(spec, specifier, lane);
-  const program = await resolvedDriverProgram(setup.root, lane, driver);
+  const program = await resolvedDriverProgram(driverRoot, lane, driver, {
+    privateFs: setup.privateFs ?? spec.privateFs,
+    platform: spec.platform,
+  });
   const start = now();
   const built = await compilePreparedBenchmark(program, { target, optimizeLevel: 4 });
   if (!built.ok || !built.optimized) throw Error(built.error ?? "Missing optimized module");

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9442) A program that makes every call of `scripts/wasi-p3/calls.wat` and prints what it answered: `$told` prints an
+ * (#9442) A program that makes every call of `src/compiler/component/preview3/calls.ts` and prints what it answered: `$told` prints an
  * errno as one byte, `$print` a piece of memory. What differs from run to run (times, random bytes) becomes a yes or no.
  */
 const CALLS: Readonly<Record<string, string>> = {
@@ -14,6 +14,8 @@ const CALLS: Readonly<Record<string, string>> = {
   path_filestat_get: "(param i32 i32 i32 i32 i32) (result i32)",
   fd_read: "(param i32 i32 i32 i32) (result i32)",
   fd_write: "(param i32 i32 i32 i32) (result i32)",
+  fd_pread: "(param i32 i32 i32 i64 i32) (result i32)",
+  fd_pwrite: "(param i32 i32 i32 i64 i32) (result i32)",
   fd_close: "(param i32) (result i32)",
   fd_fdstat_set_flags: "(param i32 i32) (result i32)",
   clock_time_get: "(param i32 i64 i32) (result i32)",
@@ -24,8 +26,9 @@ const CALLS: Readonly<Record<string, string>> = {
 
 const MISSING = `(i32.const 1024) (i32.const 7)`;
 const FILE = `(i32.const 1040) (i32.const 9)`;
-const READ = "(i64.const 2)";
-const WRITE = "(i64.const 64)";
+/** To read or to write, and to do it at a position. */
+const READ = "(i64.const 6)";
+const WRITE = "(i64.const 68)";
 
 const open = (name: string, how: number, rights: string, flags = 0) =>
   `(call $told (call $path_open (i32.const 3) (i32.const 0) ${name} (i32.const ${how}) ${rights} (i64.const 0)
@@ -40,6 +43,16 @@ const read = (fd: string) =>
     (call $told (call $fd_read ${fd} (i32.const 0) (i32.const 2) (i32.const 8)))
     (call $print (i32.const 8) (i32.const 4))
     (call $print (i32.const 4096) (i32.load (i32.const 8)))`;
+/** Three bytes at a position of the file, or of what is none. */
+const readAt = (fd: string, position: number) =>
+  `(call $vector (i32.const 4096) (i32.const 3))
+    (i32.store (i32.const 8) (i32.const 0))
+    (call $told (call $fd_pread ${fd} (i32.const 0) (i32.const 2) (i64.const ${position}) (i32.const 8)))
+    (call $print (i32.const 4096) (i32.load (i32.const 8)))`;
+const writeAt = (fd: string, position: number) =>
+  `(call $vector (i32.const 1056) (i32.const 3))
+    (call $told (call $fd_pwrite ${fd} (i32.const 0) (i32.const 2) (i64.const ${position}) (i32.const 8)))
+    (call $print (i32.const 8) (i32.const 4))`;
 /** At 2048 + 48 * index; a clock's `time` is relative. */
 const clock = (index: number, id: number, time: number) => `
     (i64.store (i32.const ${2048 + 48 * index}) (i64.const ${70 + index}))
@@ -108,10 +121,20 @@ export const WASI_CALLS_PROBE = `(module
     ${write(opened, 1062, 2)}
     (call $told (call $fd_close ${opened}))
     ${open(FILE, 0, READ)}
+    ${readAt(opened, 4)}
+    ${readAt(opened, 7)}
+    ${readAt(opened, 100)}
     ${read(opened)}
     ${read(opened)}
     (call $told (call $fd_close ${opened}))
     (call $told (call $fd_close ${opened}))
+    ${open(FILE, 0, WRITE)}
+    ${writeAt(opened, 2)}
+    ${write(opened, 1056, 3)}
+    ${writeAt(opened, 5)}
+    (call $told (call $fd_close ${opened}))
+    ${readAt("(i32.const 77)", 0)}
+    ${writeAt("(i32.const 77)", 0)}
     ${open(FILE, 1 | 4, WRITE)}
     (call $told (call $path_filestat_get (i32.const 3) (i32.const 0) ${MISSING} (i32.const 256)))
     (call $told (call $path_filestat_get (i32.const 3) (i32.const 0) ${FILE} (i32.const 256)))

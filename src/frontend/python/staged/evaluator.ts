@@ -7,13 +7,15 @@ import { attributeOf } from "./attributes.js";
 import { branched, Joiner } from "./branches.js";
 import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
-import { isException } from "./exceptions.js";
+import { exceptionOf, isException } from "./exceptions.js";
 import { bindArguments } from "./functions.js";
 import { generatorOf } from "./generators.js";
 import { Heap } from "./heap.js";
 import { elementsOfView, iteratorOf, valuesOf } from "./iteration.js";
 import { itemsOf } from "./lists.js";
-import { hasClass, objectClass, typeClass } from "./objects.js";
+import { classWith, hasClass, newObject, objectClass, typeClass } from "./objects.js";
+import { descriptorBases, descriptorOf } from "./descriptors.js";
+import { tupleClass } from "./tuple-class.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
 import { Scope } from "./scope.js";
@@ -24,7 +26,7 @@ import {
   type Dynamic,
   type ClassObject,
   type FunctionObject,
-  Instance,
+  type Instance,
   type ListObject,
   type ModuleObject,
   type Scalar,
@@ -96,6 +98,8 @@ export class Evaluator {
   readonly residual = new Residual();
   readonly object = objectClass(this);
   readonly type = typeClass(this);
+  readonly tupleBase: ClassObject;
+  readonly builtinBases: ReadonlyMap<Value, ClassObject>;
   /** Of each library with memory that the program has loaded. */
   readonly memories: LoopMemory[] = [];
   /** The methods of `str` that are written in Python. */
@@ -119,6 +123,19 @@ export class Evaluator {
     readonly live?: Live,
   ) {
     this.heap = live?.heap ?? new Heap();
+    this.tupleBase = tupleClass(this);
+    this.type.builtin = builtins.get("type");
+    const bases = new Map(descriptorBases(this));
+    bases.set(this.type.builtin!, this.type);
+    bases.set(this.tupleBase.builtin!, this.tupleBase);
+    // Their inheritance is known even before we can represent an instance
+    // with an integer or string payload and a Python attribute dictionary.
+    for (const name of ["int", "str"]) {
+      const base = classWith(this, name, {}, [this.object]);
+      base.builtin = builtins.get(name);
+      bases.set(base.builtin!, base);
+    }
+    this.builtinBases = bases;
   }
 
   /** The module `name` and, before it, the packages that it is in. */
@@ -136,13 +153,20 @@ export class Evaluator {
         return callee.call(args, at);
       case "class":
         return this.construct(callee, args, at);
-      case "instance":
-        if (callee.type.find("__call__")) return this.callMethod(callee, "__call__", args.values, at, args.keywords);
+      case "descriptor":
+      case "instance": {
+        if (callee.kind === "instance" && callee.type.find("__call__"))
+          return this.callMethod(callee, "__call__", args.values, at, args.keywords);
+        const descriptor = descriptorOf(callee);
+        if (descriptor?.role === "staticmethod") return this.call(descriptor.callee, args, at);
         return raise("TypeError", `'${typeName(callee)}' object is not callable`, at);
+      }
       case "module":
         return callee.origin === "absent"
           ? refuse(`the module '${callee.name}' is not supported`, at)
           : raise("TypeError", "'module' object is not callable", at);
+      case "none":
+        return raise("TypeError", "'NoneType' object is not callable", at);
       default:
         return refuse(`'${typeName(callee)}' object is not callable`, at);
     }
@@ -165,12 +189,14 @@ export class Evaluator {
   }
 
   construct(type: ClassObject, args: Arguments, at: Node): Value {
+    const scalar = type.order.find((base) => base.builtin && (base.name === "int" || base.name === "str"));
+    if (scalar) return refuse(`instances of ${scalar.name} subclasses are not supported`, at);
     const maker = type.find("__new__");
     const made = maker
       ? this.call(maker, { ...args, values: [type, ...args.values] }, at)
       : type === this.object
         ? refuse("object() is not supported", at)
-        : new Instance(type);
+        : newObject(type, at);
     if (made.kind !== "instance" || !hasClass(made, type)) return made;
     if (isException(type)) made.cells.set("args", tuple(args.values));
     const initializer = type.find("__init__");
@@ -253,7 +279,10 @@ export class Evaluator {
     );
   }
 
-  raiseLater({ exception, text, at, value }: Raised): void {
+  raiseLater(error: Raised): void {
+    const { exception, text, at, args } = error;
+    // Exceptions with structured arguments, such as a UnicodeDecodeError, already have a complete report.
+    const value = args && !RAISED.includes(exception) ? exceptionOf(this, error) : error.value;
     this.emitRaise(exception, str(text), at, value);
   }
 

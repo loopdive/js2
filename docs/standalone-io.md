@@ -1,6 +1,6 @@
 # Standalone I/O (STDIN / STDOUT / STDERR)
 
-When you compile with `--target wasi`,
+By default, when you compile with `--target wasi`,
 the output is a pure-Wasm module with no JavaScript host. It talks to the
 outside world through WASI Preview 1 file descriptors. This page shows the
 idiomatic patterns for reading STDIN and writing STDOUT/STDERR, plus the command
@@ -120,7 +120,8 @@ The IR path, the default, has these members itself. A program that takes more of
 - Texts are read and written as UTF-8, Latin-1 or `hex`. Bytes arrive as a `Uint8Array` whose
   `toString()` decodes them, without the other methods of Node's `Buffer`.
 - Errors have Node's `code` and message, such as `ENOENT: no such file or directory, open 'x'`.
-- `readSync` and `writeSync` go on from where the file is: they take no `position`.
+- `readSync` and `writeSync` take a `position`. Without one they go on from where the file is, and `readSync` may
+  then answer fewer bytes than the buffer holds before the end of the file.
 - `process.stdin` has `on`, `once`, `off` and their long names, `read`, `pause`, `resume`,
   `isPaused`, `destroy`, `setEncoding`, `fd`, `readableEnded` and `for await`; the events are `data`, `readable`,
   `end` and `close`. `stdout` and `stderr` have `write` and `fd`. There is no `pipe`.
@@ -151,17 +152,24 @@ tail calls, and exception handling**. The flags differ per runtime:
 
 ### As a component of WASI 0.3
 
-`--target wasi` writes a module for WASI 0.1. To run it on a host of the Component Model,
-turn it into a component of WASI 0.3, in a checkout of this repository:
+Use [`--wasi-version`](cli.md#--wasi-version) to build the component directly.
+Wasmtime 46 or later supports the 0.3.0 interfaces. For a newer patch, use a host that provides it.
 
 ```bash
-node scripts/wasi-p3-component.mjs program.wasm -o program.p3.wasm
-wasmtime run -W gc=y,function-references=y,tail-call=y,exceptions=y --dir . program.p3.wasm
+npm install --save-dev @bytecodealliance/jco@1.17.6
+js2wasm program.ts --target wasi --wasi-version 0.3 --wit
+wasmtime run -W gc=y,function-references=y,tail-call=y,exceptions=y --dir . program.wasm
 ```
 
-It asks the host only for the 0.3 interfaces the program can use, needs Wasmtime 46 or later
-and answers as the module does. How fast it is:
-[examples/native-messaging](../examples/native-messaging/README.md#wasi-03).
+The adapter uses native component streams and futures. It supports standard I/O,
+arguments, environment variables, clocks, timers, randomness, exit codes and basic
+file operations in preopened directories. It imports only the interfaces the program needs.
+A program that needs an unsupported call, such as `fd_readdir` or `sock_accept`,
+fails at build time with the name of the import.
+
+To convert an existing Preview 1 module in a source checkout, run
+`node scripts/wasi-p3-component.mjs program.wasm -o program.p3.wasm`.
+For benchmarks see [native messaging](../examples/native-messaging/README.md#wasi-03).
 
 Without a WASI runtime behind it, `--target wasi` also covers programs that use `readSync` and `writeSync` from
 `node:fs`: they are compiled to `fd_read` and `fd_write`.
