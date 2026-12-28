@@ -3310,6 +3310,14 @@
       "nextBoundary": "Frontend lowering of the initializers decorators add (#10131); moves with class-values.ts."
     },
     {
+      "path": "src/ir/classes/shared-accessors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "10254",
+      "nextBoundary": "Keep class membership in frontend lowering and share resolved accessor implementations in IR."
+    },
+    {
       "path": "src/ir/classes/class-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

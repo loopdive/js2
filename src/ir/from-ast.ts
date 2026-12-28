@@ -254,6 +254,7 @@ import {
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
 import { readsAtInteger } from "./analysis/loop-counter.js";
+import { rememberAccessor } from "./classes/shared-accessors.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { loweringTrace } from "./lowering/lowering-trace.js";
 import {
@@ -14942,15 +14943,14 @@ function lowerClosureExpressionWithSignature(
 
   const { types: captureFieldTypes, values: captureArgs } = captureArguments(captures, cx);
 
-  // (#9045) The body that direct calls reach has its own types and is no closure's: an entry of its own calls it.
   const sealed = cx.resolver?.sealedBodiesOf?.(expr)?.shared;
-  // Lift body: the lifted function takes (__self: IrType.closure, ...sig.params) and reads captures via `closure.cap`.
+  // (#9045) A sealed body has a typed entry. A closure instead reads captures from its own __self.
   const lifted = owningRefusals(expr, () =>
     sealed
       ? liftSealedBody(liftedIdentity, expr as SealedFunction, sealed.signature, cx, exact)
       : liftClosureBody(liftedIdentity, expr, signature, captures, captureFieldTypes, cx, exact),
   );
-  cx.lifted.push(lifted);
+  cx.lifted.push(rememberAccessor(expr, lifted));
   recordSourceMapDerived(cx, liftedIdentity, expr);
   liftBodiesApart(expr, cx, exact);
   const entry = sealed

@@ -9,6 +9,7 @@ import { importPhase } from "../../shared/import-calls.js";
 import { type DynamicImports, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
 import { liftModuleHelper } from "../modules/import-call-lowering.js";
 import { asyncModuleInit, importCallPlan, sourceIndex } from "./program-module-plans.js";
+import { shareAccessors } from "../classes/shared-accessors.js";
 import type { SealedProgram } from "../classes/sealed-program.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
@@ -472,7 +473,9 @@ function lowerUnitOnce(
         }
       : { paramTypeOverrides: signature!.params, returnTypeOverride: lowering.bodyResults.get(unit.id)! }),
   });
-  const lowered = sealed ? sealed.withUnreached(unit.id, own, lowering.allocations) : own;
+  const bodies =
+    !lowering.sourceMap && nativeDynamicLane(input.policy) ? shareAccessors(own, lowering.allocations) : own;
+  const lowered = sealed ? sealed.withUnreached(unit.id, bodies, lowering.allocations) : bodies;
   assertSourceBooleanAnyReturns(input.checker, declaration, lowered.main);
   if (
     lowering.certifiedDelays.has(unit.id) &&
