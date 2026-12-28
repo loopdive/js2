@@ -437,6 +437,12 @@ export interface CompileOptions extends PreparedProfileOptions {
   resolve?: {
     /** Directories to search for modules (default: ["node_modules"]) */
     modules?: string[];
+    /**
+     * Additional ES module files available to import() in compileProject. Paths are relative to the entry file,
+     * for example ["./rules/check.mjs"]. This adds files to the graph without running them at startup.
+     * Use the normal graph walker, without consumerDrivenBarrels.
+     */
+    dynamicEntries?: readonly string[];
     /** File extensions to try during resolution (default: [".ts", ".tsx", ".d.ts"]) */
     extensions?: string[];
     /**

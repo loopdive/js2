@@ -33,6 +33,7 @@ import { linksVm } from "../node-library/vm-methods.js";
 import type { ModuleResolver } from "../resolve.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
+import { isImportExpression } from "../shared/import-calls.js";
 import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
@@ -77,6 +78,8 @@ interface LoadedFile extends LoadedModule {
 interface ProgramKind extends Pick<NodeImportOptions, "privateFs"> {
   /** Whether a CommonJS entry is an ES module instead, so that its `module.exports` are the exports of the program. */
   readonly exportsEntry?: boolean;
+  /** Extra roots for the project's dynamic imports, with a way to report invalid input. */
+  readonly dynamic?: { entries: readonly string[]; reject: (message: string) => void };
   /** Whether the program has a system, and with it Node's `fs` and an environment from outside. */
   readonly hasSystem?: boolean;
   /** Whether it has Node's `process`, so that what one file changes of the environment another one reads. */
@@ -109,6 +112,7 @@ class CjsLoaderGraph {
   build(entry: string): string | undefined {
     const module = this.importTarget(entry);
     if (module === undefined || isPythonFile(entry)) return module;
+    if (this.kind.dynamic) this.addDynamicEntries(entry, this.kind.dynamic);
     const inOrder = modulesLoadedInOrder(entry, this.visited);
     const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
     for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
@@ -127,6 +131,21 @@ class CjsLoaderGraph {
       this.files.set(filePath, text);
     }
     return module;
+  }
+
+  /** Keep these out of the eager load order. Prepared import() evaluates each reachable root on demand. */
+  private addDynamicEntries(entry: string, { entries, reject }: NonNullable<ProgramKind["dynamic"]>): void {
+    const hasImport = (node: ts.Node): boolean => isImportExpression(node) || !!ts.forEachChild(node, hasImport);
+    const needed = [...this.visited.values()].some(({ source }) => hasImport(source));
+    for (const name of new Set(entries)) {
+      const path = /^\.{1,2}\//.test(name) && this.resolver.resolve(name, entry, "esm-import");
+      const file = path && this.load(path);
+      if (!path || !file || file.isCommonJs || /\.d\.[cm]?ts$/.test(path)) {
+        reject("Expected a relative ES module for dynamicEntries: " + name);
+      } else if (needed) {
+        this.visit(path);
+      }
+    }
   }
 
   /** The module that `import … from` the file reaches. */

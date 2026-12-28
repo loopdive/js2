@@ -40,9 +40,13 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
   const rootDir = projectGraphRoot(resolvedEntry);
   // Only `resolveAllImports` narrows a barrel to what its consumer reads.
   const loadsLikeNode = !resolver.consumerDrivenBarrels;
+  const entries = options?.resolve?.dynamicEntries;
+  const rejected = new Set<string>();
+  if (entries?.length && !loadsLikeNode) rejected.add("dynamicEntries cannot be combined with consumerDrivenBarrels");
   const { files, fileKeys, projectResolutions } = loadsLikeNode
     ? resolveCjsLoaderGraph(resolvedEntry, rootDir, resolver, {
         exportsEntry: true,
+        dynamic: entries?.length ? { entries, reject: (message) => rejected.add(message) } : undefined,
         hasSystem: isWasiCommand(options),
         privateFs: options?.privateFs,
         hasProcess: options?.platform === "node",
@@ -57,7 +61,16 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
       resolutions: projectResolutions,
       ...(options?.privateFs && { guestFiles: projectGuestFiles(rootDir, fileKeys) }),
     },
-    failures: resolver.getDiagnostics(),
+    failures: [
+      ...resolver.getDiagnostics(),
+      ...Array.from(rejected, (message) => ({
+        message,
+        file: logicalEntry,
+        line: 1,
+        column: 1,
+        severity: "error" as const,
+      })),
+    ],
     fileKeys,
     resolvedEntry,
     rootDir,
