@@ -391,7 +391,8 @@ function definedProgram(files: IrPathProgram["files"], define: CompileOptions["d
   );
   return {
     files: Object.fromEntries(defined.map(({ file, edited }) => [file, edited?.text ?? files[file]!])),
-    origins: new Map(defined.map((origin) => [normalizeMultiFileName(origin.file), origin])),
+    // `m.py` and `m.py.ts` are one module to the checker. The first one keeps the place, as that program is refused.
+    origins: new Map(defined.reverse().map((origin) => [normalizeMultiFileName(origin.file), origin])),
   };
 }
 
