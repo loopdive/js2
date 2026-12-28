@@ -11,6 +11,7 @@ const largeGraphs = new Set([
   "linkedom", // The worker needs 122 s for Prepared codegen alone, before wasm-opt (#10244).
   "lodash",
   "stylelint",
+  "source-map", // Including the private fs graph reached 119.45 s before timing (#10279).
   "tailwindcss",
   "three",
   "typescript",

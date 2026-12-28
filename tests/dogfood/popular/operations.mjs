@@ -102,12 +102,17 @@ export const popularSpecs = {
     },
     true,
   ),
-  "source-map": probe(
-    "SourceNode.toString().length",
-    ["x", "f()", "a+b;"],
-    (p, s) => new p.SourceNode(1, 0, "a.js", s).toString().length,
-    true,
-  ),
+  // The published entry initializes read-wasm.js, which requires fs even for SourceNode (#10279).
+  "source-map": Object.freeze({
+    platform: "node",
+    privateFs: true,
+    ...probe(
+      "SourceNode.toString().length",
+      ["x", "f()", "a+b;"],
+      (p, s) => new p.SourceNode(1, 0, "a.js", s).toString().length,
+      true,
+    ),
+  }),
   which: probe("which.sync(command, {nothrow:true})", ["node", "js2-nonexistent-xyz", "npm"], (p, s) =>
     Number(Boolean(p.sync(s, { nothrow: true }))),
   ),
