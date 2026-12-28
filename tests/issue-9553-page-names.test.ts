@@ -160,7 +160,7 @@ it("#9553 keeps a program in its element, and gives it the realm's part of the w
 describe("#9553 which programs may ask for names that they do not write out", () => {
   const asks = (source: string, fileName: string): boolean => {
     const { checker, sourceFile } = analyzeSource(`${source}\nexport {};`, fileName, { allowJs: true });
-    const needsNames = runTimeNames(checker, (name) => name === "id" || name === "title");
+    const needsNames = runTimeNames(checker, [sourceFile], (name) => name === "id" || name === "title");
     const visit = (node: ts.Node): boolean => needsNames(node) || ts.forEachChild(node, visit) === true;
     return visit(sourceFile);
   };
