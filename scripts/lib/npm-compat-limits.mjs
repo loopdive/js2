@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { NPM_COMPAT_CATALOG } from "../../tests/dogfood/npm-compat-catalog.mjs";
-import { PACKAGE_ENTRY_LIMITS } from "../../tests/dogfood/package-entry-harness.mjs";
+import { packageEntryCompileOptions, PACKAGE_ENTRY_LIMITS } from "../../tests/dogfood/package-entry-harness.mjs";
 
 // (#10048) Both inputs ran out of wall time or stack on these graphs. ESLint
 // also needs several minutes once the driver sees the installed package.
@@ -9,8 +9,6 @@ const largeGraphs = new Set([
   "esbuild",
   "ws",
   "eslint",
-  "find-up", // The linked private Node library exceeds 1.5 GiB during Prepared codegen (#10292).
-  "isexe", // Both probes link private Node storage and stat through the published package.
   "jest",
   "jsdom",
   "linkedom", // The worker needs 122 s for Prepared codegen alone, before wasm-opt (#10244).
@@ -28,7 +26,9 @@ const largeGraphs = new Set([
 export function packagePerfLimits(name) {
   // The mime-db driver overflows the default stack lowering the JSON object, well inside the short budget (#10278).
   if (name === "mime-db") return { timeoutMs: 120_000, nodeArgs: ["--stack-size=4000"] };
-  if (!largeGraphs.has(name)) return { timeoutMs: 120_000, nodeArgs: [] };
+  // Linking the private Node filesystem can exhaust the short worker before optimization (#10292, #10314).
+  if (!largeGraphs.has(name) && packageEntryCompileOptions(name).privateFs !== true)
+    return { timeoutMs: 120_000, nodeArgs: [] };
   const entry = NPM_COMPAT_CATALOG.find((item) => item.name === name);
   return { ...PACKAGE_ENTRY_LIMITS, timeoutMs: entry?.timeoutMs ?? PACKAGE_ENTRY_LIMITS.timeoutMs };
 }

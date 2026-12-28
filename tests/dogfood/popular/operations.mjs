@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { whichPath } from "./setup.mjs";
+
 // (#10244) Public APIs, not upstream tests. The Node oracle calls the function directly.
 // Use the same body in the standalone driver and vary the input after instantiation.
 function probe(sampleOp, samples, call, named = false) {
@@ -15,6 +17,25 @@ function probe(sampleOp, samples, call, named = false) {
     samples,
   });
 }
+
+// Reject an empty fixture directory even if both runtimes agree on three misses.
+const executableProbe = {
+  expectedSamples: Object.freeze([1, 0, 1]),
+  platform: "node",
+  privateFs: true,
+};
+
+function whichProbe(path) {
+  return Object.freeze({
+    ...executableProbe,
+    // Give the embedded callback exactly the path it captures in the native operation.
+    helperSource: `const path = ${JSON.stringify(path)};`,
+    ...probe("which.sync(command, {path,nothrow:true})", ["node", "js2-nonexistent-xyz", "npm"], (p, command) =>
+      Number(Boolean(p.sync(command, { path, nothrow: true }))),
+    ),
+  });
+}
+
 export const popularSpecs = {
   semver: probe("semver.major(version)", ["3.2.1", "12.5.0", "1.0.0-beta.3"], (p, s) => p.major(s)),
   minimatch: probe(
@@ -118,9 +139,7 @@ export const popularSpecs = {
     (p, s) => new p.SourceNode(1, 0, "a.js", s).toString().length,
     true,
   ),
-  which: probe("which.sync(command, {nothrow:true})", ["node", "js2-nonexistent-xyz", "npm"], (p, s) =>
-    Number(Boolean(p.sync(s, { nothrow: true }))),
-  ),
+  which: whichProbe(whichPath),
   "react-is": probe("isValidElementType(type)", ["div", "", "main"], (p, s) => Number(p.isValidElementType(s || null))),
   postcss: probe(
     "postcss.parse(css).nodes.length",
@@ -166,10 +185,7 @@ export const popularSpecs = {
     (p, s) => new p(s).append(";").toString().length,
   ),
   isexe: Object.freeze({
-    // Reject a missing host fixture even if the empty guest would agree on all three inputs.
-    expectedSamples: Object.freeze([1, 0, 1]),
-    platform: "node",
-    privateFs: true,
+    ...executableProbe,
     ...probe(
       "isexe.sync(path)",
       ["/bin/sh", "/js2-missing-executable", "/bin/ls"],
