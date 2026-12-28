@@ -75,11 +75,14 @@ check(/x/, "aa");
 function protocolCounts(binary: Uint8Array, run: string, expected: number) {
   const entries = countEntries(binary, { init: undefined, run, expect: expected, optimized: false });
   const count = (name: string) => entries.find((f: { name: string }) => f.name === name)?.entries;
+  // The flags protocol can search for one code unit with either helper.
+  const general = count("native-realm:source-objects:js.object.string-index-of");
+  const unit = count("native-realm:source-objects:js.object.string-index-of-unit");
   return {
     method: count("native-realm:source-objects:js.object.own-regexp-method"),
     global: count("__realm_regexp_global"),
     flags: count("__realm_regexp_flags"),
-    searches: count("native-realm:source-objects:js.object.string-index-of"),
+    searches: general === undefined && unit === undefined ? undefined : (general ?? 0) + (unit ?? 0),
     exec: count("__realm_regexp_exec"),
   };
 }
