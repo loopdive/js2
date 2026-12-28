@@ -8,6 +8,7 @@
  * global indices) and returns the locals and instructions, so the legacy
  * emitter and a Prepared-path binding register the same function.
  */
+import { indexedAsciiMatch } from "./regexp-class-table.js";
 import {
   INSTR_WIDTH,
   LOOKAROUND_READ_ONLY,
@@ -122,6 +123,8 @@ export interface RegExpVmBody {
 }
 
 export interface RegExpClassMatchOperands {
+  /** Only the runtime pattern compiler emits indexed classes. */
+  dynamicPatterns: boolean;
   /** `array (mut i32)`: the class table. */
   i32ArrayTypeIdx: TypeHandle;
 }
@@ -131,7 +134,10 @@ export interface RegExpClassMatchOperands {
  * Both addClass (literals) and classNode (dynamic patterns) sort and merge
  * intervals. Below the second lower bound only the first can contain the unit.
  */
-export function buildRegExpClassMatchBody({ i32ArrayTypeIdx }: Readonly<RegExpClassMatchOperands>): RegExpVmBody {
+export function buildRegExpClassMatchBody({
+  i32ArrayTypeIdx,
+  dynamicPatterns,
+}: Readonly<RegExpClassMatchOperands>): RegExpVmBody {
   const TABLE = 0,
     OFFSET = 1,
     UNIT = 2,
@@ -152,6 +158,7 @@ export function buildRegExpClassMatchBody({ i32ArrayTypeIdx }: Readonly<RegExpCl
   return {
     locals: locals.defs,
     body: resolveLabels([
+      ...(dynamicPatterns ? indexedAsciiMatch(OFFSET, UNIT, NEG, word) : []),
       ...set(end, sub(word(c(0)), c(1))),
       ...whileLoop("ranges", le(get(lo), get(end)), [
         ...set(mid, shrU(add(get(lo), get(end)), c(1))),
