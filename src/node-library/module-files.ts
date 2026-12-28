@@ -58,6 +58,7 @@ export interface NodeImport extends Taking {
 /** The globals of Node that its modules are, or have as a `member`, each with the import that says the same. */
 const GLOBALS: readonly { name: string; id: string; member?: string; statement: string }[] = [
   { name: PROCESS, id: PROCESS, statement: `import ${PROCESS} from` },
+  { name: "MessagePort", id: "worker_threads", member: "MessagePort", statement: "import { MessagePort } from" },
   { name: "Buffer", id: "buffer", member: "Buffer", statement: "import { Buffer } from" },
 ];
 
@@ -139,6 +140,12 @@ function nodeImports(
     GLOBALS.map((global) => global.name),
   );
   const globals = GLOBALS.flatMap(({ id, name: global, member, statement }): NodeImport[] => {
+    // Commands use their dedicated thread library. Only standalone Node supplies this binding.
+    if (
+      id === "worker_threads" &&
+      !shippedModule(id, options.provided !== undefined, options.privateFs, options.isForNode)
+    )
+      return [];
     const isRead = files[name]!.includes(global) && readsGlobal(source, global);
     if (!isRead && !ofGlobalObject.has(global)) return [];
     const members = member ? new Set([member]) : (uses ?? moduleUsesOf(name, files[name]!)).get(id);

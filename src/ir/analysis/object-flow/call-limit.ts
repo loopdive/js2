@@ -6,9 +6,38 @@
  */
 const MOST_WITH_KEYS = 100_000;
 
+/**
+ * (#10283) A single Object.assign in the shipped Node library reached a setter, an Error
+ * hook and a descriptor read over many possible prototypes. Counting only calls let the
+ * analysis run for over five minutes. This separate ceiling leaves the Lodash flow intact.
+ */
+const MOST_VISITS = 8_000_000;
+
 /** How many calls an analysis still follows; at none it gives up, and what it knows is not all there is. */
 export class CallLimit {
   #isShort = false;
+  readonly #exhausted = Symbol();
+  #visits = Number.POSITIVE_INFINITY;
+
+  /** A single built-in can read from many possible receivers and prototypes before the next call. */
+  visit(): void {
+    if (--this.#visits < 0) throw this.#exhausted;
+  }
+
+  /** Discard the whole attempt, never a partial union. Later queries of a finished analysis are unrestricted. */
+  attempt<T>(analyze: () => T): T | undefined {
+    if (!Number.isFinite(this.left)) return analyze();
+    this.#visits = MOST_VISITS;
+    try {
+      return analyze();
+    } catch (error) {
+      if (error !== this.#exhausted) throw error;
+      this.left = 0;
+      return undefined;
+    } finally {
+      this.#visits = Number.POSITIVE_INFINITY;
+    }
+  }
 
   constructor(
     public left: number,

@@ -43,6 +43,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "url",
   "util",
   "util/types",
+  "worker_threads",
   "zlib",
 ]);
 
@@ -51,7 +52,7 @@ const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
 const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, "http", "net", "test"]);
 
 /** Additional standalone Node modules. The shipped TCP and DNS bindings serve only the instance. */
-const NODE_ONLY: ReadonlySet<string> = new Set(["child_process", "console", "dns", "stream/web"]);
+const NODE_ONLY: ReadonlySet<string> = new Set(["child_process", "console", "dns", "stream/web", "worker_threads"]);
 
 /** Those that Node knows only by their name with `node:`. */
 const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);
@@ -102,7 +103,7 @@ export const hasNodeGlobals = ({ provided, isForNode }: NodeImportOptions): bool
 
 /** Whether a text of `files` may read a global that only Node has. */
 export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) => /\b(Buffer|process|global)\b/.test(text));
+  Object.values(files).some((text) => /\b(Buffer|process|global|MessagePort)\b/.test(text));
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>
