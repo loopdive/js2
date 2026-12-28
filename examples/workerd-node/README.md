@@ -12,6 +12,8 @@ and compiled to Wasm with either compact HTTP or Node’s own modules.
 | `persistent` (default) | Same `command.wasm` | Reuse one idle instance |
 | `original` (optional) | Node's own JavaScript HTTP and stream modules in `original.wasm` | Reuse one idle instance |
 | `llhttp` (optional) | Node's HTTP modules with the original C request parser in a second Wasm module | Reuse a server and parser together |
+| `scalar` (optional) | Same C parser linked into the Node server, 8-byte WASI copies | Reuse one idle instance per isolate |
+| `joined` (optional) | Same linked command with SIMD for 16-byte WASI copies | Same reuse as `scalar` |
 
 All WASI modes explicitly turn off `nodejs_compat`. The builds share
 js2's existing [WASI socket bindings](../../scripts/node-lib/runtime/wasi/bindings/net/).
@@ -84,14 +86,52 @@ of Node parser errors. It adds a second linear memory and copies bytes.
 
 Pass `--llhttp` to the benchmark to include this mode. Add `--original`
 to compare with the JS parser after building the separate `original.wasm`
-above. To compare all six servers after building both variants, run
+above.
+
+## Build the server and llhttp as one module
+
+The direct builds use the same verified Node sources and [callbacks](llhttp/callbacks.c).
+Each build produces a single WASI command. At the start of each request a call initializes the C
+parser and returns the address of the event records. Each input chunk then
+uses an ordinary Wasm function call with the address and length of the
+WASI buffer. The binding reads the records in place and calls `llhttp_finish`
+on completion. The worker uses the ordinary [socket adapter](socket.js)
+without descriptor 5 or a second parser instance.
+
+The command and the C library share memory zero. Node buffers still live
+in GC arrays and require copies. The optional QuickJS runtime for dynamic
+code has a private memory inside the same module to keep its heap separate
+from the C stack and data. This requires a runtime with Wasm multi-memory.
+Use workerd for this command. The Node reference runs the JS application
+directly.
+
+`scalar` uses the existing 64-bit transfers. `joined` uses Wasm SIMD
+`v128.load` and `v128.store` for full 16-byte blocks and byte operations
+for the tail. GC arrays expose individual elements, so packing and unpacking
+still cost work. The llhttp state machine itself is unchanged.
 
 ```sh
-npx --yes --package=workerd@1.20261223.1 -- node tests/dogfood/workerd-node-test.mjs --original --llhttp
-npx --yes --package=workerd@1.20261223.1 -- node examples/workerd-node/bench.mjs --original --llhttp
+node --stack-size=4000 --max-old-space-size=9600 --import tsx examples/workerd-node/llhttp/build.mjs --joined --scalar
+node --stack-size=4000 --max-old-space-size=9600 --import tsx examples/workerd-node/llhttp/build.mjs --joined --check
+npx --yes workerd@1.20261223.1 serve examples/workerd-node/joined.capnp --multithreaded
 ```
 
-Append `--json` to the benchmark to save individual latencies in round order.
+The optional `--multithreaded` flag distributes independent connections
+across workerd threads. Each isolate can cache one idle instance. A request
+keeps one parser for all of its chunks. No shared Wasm heap or synchronization
+between parsers is required.
+
+After building all variants, run the integration checks and benchmarks
+from the repository root with Node 25.9. The integration checks also read
+the C callback records from the command's memory through the socket adapter.
+
+```sh
+npx --yes --package=workerd@1.20261223.1 -- node tests/dogfood/workerd-node-test.mjs --original --llhttp --joined
+npx --yes --package=workerd@1.20261223.1 -- node examples/workerd-node/bench.mjs --original --llhttp --joined
+npx --yes --package=workerd@1.20261223.1 -- node examples/workerd-node/bench-parallel.mjs
+```
+
+Append `--json` to save the latencies or batch times in round order.
 
 ## How reuse and streaming work
 
@@ -130,41 +170,86 @@ Cloudflare Workers have not been tested.
 ## Local HTTP latency
 
 [bench.mjs](bench.mjs) starts one server in a separate process on a new
-loopback port for each mode and round. The modes rotate across six rounds.
+loopback port for each mode and round. The modes rotate across eight rounds.
 Each process handles 25 warmups per case before measurement and 50 measured
 requests per case. GET and both binary echo sizes are interleaved. The
-first case rotates. Each cell covers 300 sequential requests. Timings
+first case rotates. Each cell covers 400 sequential requests. Timings
 include the client, local HTTP and reading the last byte. Process startup
 and checks of status, media type, exact bytes and instance reuse are outside
 the timer. The `fresh` mode includes instantiation on every request.
 
-Measured on 2026-12-28 on a shared Apple M4 with Node 25.9.0 and
-workerd 1.20261223.1. Values show **p50 / p95 in milliseconds** with
-the header adapter. Both POST requests use `/echo`.
+Measured on 2026-12-28 on a shared Apple M4 with Node 25.9.0
+(llhttp 9.3.1) and workerd 1.20261223.1. The compiled C parser comes
+from Node 24.24.0 (llhttp 9.5.0). Values show **p50 / p95 in milliseconds**
+with the header adapter and no workerd thread pool. Both POST requests
+use `/echo`.
 
 | Mode | GET / | POST 4 KiB | POST 64 KiB |
 | --- | ---: | ---: | ---: |
-| `node` | 0.382 / 1.654 | 0.551 / 1.350 | 0.668 / 1.358 |
-| `native` | 0.902 / 1.952 | 1.138 / 2.224 | 1.814 / 3.788 |
-| `fresh` | 4.694 / 7.743 | 6.774 / 11.285 | 32.592 / 56.543 |
-| `persistent` | 1.669 / 3.746 | 3.866 / 7.133 | 27.348 / 41.080 |
-| `original` | 3.693 / 8.396 | 4.368 / 8.243 | 9.868 / 16.687 |
-| `llhttp` | 3.426 / 6.378 | 4.153 / 6.744 | 9.768 / 16.268 |
+| `node` | 0.372 / 1.050 | 0.534 / 1.650 | 0.649 / 1.688 |
+| `native` | 0.913 / 2.363 | 1.186 / 2.617 | 1.877 / 4.632 |
+| `fresh` | 4.640 / 8.157 | 6.973 / 12.946 | 32.683 / 65.809 |
+| `persistent` | 1.662 / 5.474 | 3.961 / 9.004 | 26.121 / 61.323 |
+| `original` | 3.484 / 7.434 | 4.231 / 8.117 | 9.006 / 15.424 |
+| `llhttp` | 3.255 / 6.273 | 4.020 / 6.833 | 9.009 / 17.009 |
+| `scalar` | 3.355 / 7.495 | 4.047 / 7.244 | 9.281 / 16.097 |
+| `joined` | 3.393 / 8.532 | 4.053 / 10.236 | 9.228 / 19.733 |
 
-Native Node had the lowest median for all three cases. With a 64 KiB
-upload, the persistent compact server took 2.8 times as long as llhttp.
-With GET, llhttp took 2.1 times as long as the persistent compact server.
-Only `fresh` and `persistent` use the same binary and isolate reuse.
+Native Node had the lowest median for all three cases. Median latency
+for `joined` was 9.1, 7.6 and 14.2 times that of native Node. Relative to
+the two-module build the medians rose by 4.2%, 0.8% and 2.4%. The ordering
+changed across rounds. For the 64 KiB echo each build won four rounds.
 
-The two original-module builds were close. With llhttp, median latency
-was 7.2%, 4.9% and 1.0% lower in the three columns. The faster parser
-varied by round. Running the previous example with the same benchmark
-gave the opposite ordering (llhttp medians 3.736, 4.308 and 10.428 ms
-versus 3.580, 4.211 and 10.186 ms for the JS parser). The machine ran
-other jobs during both runs. These results include the WASI bridge,
-memory copies and application code. They cannot establish a parser-only
-speedup or predict hosted latency.
+SIMD changed the medians by +1.1%, +0.2% and −0.6% relative to `scalar`.
+It won three, four and three of the eight rounds respectively. The p95
+latencies were higher here. These runs show no consistent latency gain
+from either linking or SIMD. Other jobs ran on this machine. Timings
+cover the entire request, including the WASI adapter, copies and
+application code. They cannot establish parser-only performance.
 
-The unoptimized compact module was 1,562,763 bytes. The original Node
-build was 13,504,412 bytes with the JS parser. The C variant used a
-13,317,071-byte server and an 80,565-byte parser.
+The compact module was 1,562,740 bytes. The original Node build was
+13,504,441 bytes with the JS parser. The two-module C build used a
+13,320,923-byte server and an 80,565-byte parser. The combined command
+was 13,419,045 bytes for `scalar` and 13,419,311 bytes for `joined`.
+
+## Parallel HTTP throughput
+
+[bench-parallel.mjs](bench-parallel.mjs) rotates seven configurations
+through seven rounds with fresh processes. Eight independent clients
+each send eight warmups and then 32 timed 4 KiB echo requests. The timer
+covers each batch of 256 complete responses. The harness verifies status,
+media type and the distinct payloads after each batch. Figures below use
+the median requests per second across rounds.
+
+| Mode | Default workerd | With `--multithreaded` | First calls, default / threaded |
+| --- | ---: | ---: | ---: |
+| `llhttp` | 98 | 1,327 | 77.3% / 0.6% |
+| `scalar` | 81 | 1,220 | 78.1% / 0.5% |
+| `joined` | 89 | 1,140 | 77.5% / 0.7% |
+
+Native Node reached 12,931 requests/s. In each of seven rounds all three
+workerd configurations were faster with the thread pool. For `joined`
+the ratio of medians was 12.9. The last column counts timed requests
+whose `x-wasm-request` was 1. With one idle slot per isolate, running
+more isolates also avoids starting the server for most requests.
+
+### Controlling for instance reuse
+
+Add `--pool` to `bench-parallel.mjs` to compare the same SIMD binary
+with one or eight idle slots per isolate. This separate run rotates five
+configurations over five rounds. [pool.js](pool.js) checks out a server for
+the entire request, returns it only after success, and keeps at most eight
+idle servers. To try it locally, serve `examples/workerd-node/pool.capnp`.
+Each extra retained instance costs memory, so the usual limit remains one.
+
+| SIMD command | Default workerd | With `--multithreaded` | First calls, default / threaded |
+| --- | ---: | ---: | ---: |
+| `joined` (one idle slot) | 99 | 1,500 | 77.3% / 0.4% |
+| `pool` (eight idle slots) | 947 | 1,369 | 0.0% / 0.4% |
+
+In this control, native Node reached 12,943 requests/s. With eight slots,
+the thread pool still won five of five rounds, with a 1.45× ratio of
+medians. Keeping extra instances had a much larger effect on one thread.
+The ranges for threaded `joined` and `pool` overlapped (1,103–1,547 and
+1,035–1,469 requests/s). The measurements are specific to this workload
+and local workerd.
