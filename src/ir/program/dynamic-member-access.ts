@@ -704,9 +704,13 @@ function generalAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValu
     const other: Arm = (r) => [sharedCall(instr, helper, [recv, key, ...value], r, b.carrier)];
     // A likely word lookup can avoid dispatching on a numeric index. The
     // normal probe checks the current string and ordinary data property.
-    if (shared === "get" && !site.guarded && b.testedKey?.(key) && b.kindsOf(key).includes("string"))
+    const kinds = b.kindsOf(key);
+    const word =
+      kinds.includes("string") &&
+      (b.testedKey?.(key) || kinds.every((kind) => kind === "string" || kind === "undefined"));
+    if (shared === "get" && !site.guarded && word)
       return probeRead(b, "js.object.try-read-own-data", recv, key, other)(result);
-    return b.kindsOf(key).length === 1 ? elementOr(b, site, other, result) : other(result);
+    return kinds.length === 1 ? elementOr(b, site, other, result) : other(result);
   };
   if (sharesOperands(b, site)) {
     if (mode.kind === "read" && mode.receiver === undefined) return call("get");
