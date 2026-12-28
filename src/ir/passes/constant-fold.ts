@@ -295,7 +295,9 @@ function tryFoldInstr(
         result: instr.result,
         resultType: instr.resultType,
         site: instr.site,
-        alloc: registry?.fresh("string", instr.resultType, instr.site),
+        // Keep the call's allocation identity. Replacing a live site leaves its
+        // encoding annotation behind when the literal is folded again.
+        alloc: instr.alloc ?? registry?.fresh("string", instr.resultType, instr.site),
       };
     }
   }
