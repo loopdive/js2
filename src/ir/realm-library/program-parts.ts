@@ -9,6 +9,7 @@ import { anyNode } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
 import { markRunsAfterUnseenCode } from "../../shared/intrinsic-prototype-writes.js";
 import { REALM_CODE_FILE } from "../../shared/contracts/realm-code-file.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import type { RealmLibrary } from "./demand.js";
 
 const librarySources = new WeakMap<ts.SourceFile, RealmLibrary>();
@@ -48,8 +49,12 @@ export const markBuiltinSource = (source: ts.SourceFile): void => void builtinSo
 /** Whether `source` is compiled without the programs that will run on it. */
 export const isCompiledAhead = (source: ts.SourceFile): boolean => builtinSources.has(source);
 
-/** Whether the functions of `source` are built-ins to the program. */
-export const holdsBuiltins = (source: ts.SourceFile): boolean => isCompiledAhead(source) || isLibrarySource(source);
+/**
+ * Whether the functions of `source` are built-ins to the program: a library's, or (#10252) the bridge's, which stand for
+ * the page and the host.
+ */
+export const holdsBuiltins = (source: ts.SourceFile): boolean =>
+  isCompiledAhead(source) || isLibrarySource(source) || isValueBridgeFile(source.fileName);
 
 /** Every question below answers `source` as `library`'s from here on. */
 export function markLibrarySource(source: ts.SourceFile, library: RealmLibrary): void {
