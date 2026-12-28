@@ -40,7 +40,20 @@ function checkout(files: Record<string, string>): string {
 function commitAll(root: string): string {
   git(root, "init", "-q");
   git(root, "add", ".");
-  git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "t");
+  // The throwaway fixture must work even when the developer signs real commits.
+  git(
+    root,
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-q",
+    "-m",
+    "t",
+  );
   return git(root, "rev-parse", "HEAD");
 }
 
@@ -269,6 +282,23 @@ describe("#8549 against Node", () => {
     });
     expect(exitCode).toBe(1);
     expect(row.status).not.toBe("pass");
+  });
+
+  it("keeps script semantics and drains timers when a built-in needs entropy", { timeout: 300_000 }, async () => {
+    const { row, exitCode } = await compare("entropy.js", {
+      ...LIBRARY,
+      "lib/crypto.js": "exports.randomFillSync = internalBinding('cryptography/random').fillRandomly;",
+      "lib/timers.js": "exports.setImmediate = cb => internalBinding('timers').completer()(cb);",
+      "test/entropy.js": `// Flags: --no-warnings
+        if ((function () { return this; })() !== globalThis) throw Error('sloppy');
+        if ((function () { 'use strict'; return this; })() !== undefined) throw Error('strict');
+        const bytes = new Uint8Array(64);
+        require('node:crypto').randomFillSync(bytes);
+        if (!bytes.some(Boolean)) throw Error('empty');
+        require('node:timers').setImmediate(() => { throw Error('reached callback'); });`,
+    });
+    expect(exitCode).toBe(1);
+    expect(row).toMatchObject({ status: "fail", reason: "Error: reached callback" });
   });
 
   it("passes what Node passes, and names the phases", { timeout: 120_000 }, async () => {

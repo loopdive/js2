@@ -45,10 +45,12 @@ __attribute__((export_name("js2_start"))) void js2_start(void) {
   config.hash_seed = 0;
   config.install_signal_handlers = 0;
   config.module_search_paths_set = 1;
-  const wchar_t *folders[] = {L"/program", L"/packages", L"/python/lib/python3.14"};
+  const wchar_t *library = L"/python/lib/python3.14";
+  const wchar_t *folders[] = {L"/program", L"/packages", library};
   for (int i = 0; i < 3; i++) check(PyWideStringList_Append(&config.module_search_paths, folders[i]));
   check(PyConfig_SetString(&config, &config.home, L"/python"));
-  check(PyConfig_SetString(&config, &config.executable, L"/python/bin/python3.14"));
+  // There is no separate Python executable for platform.libc_ver or other guest code to open.
+  check(PyConfig_SetString(&config, &config.stdlib_dir, library));
   check(Py_InitializeFromConfig(&config));
   PyConfig_Clear(&config);
 }

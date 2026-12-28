@@ -13,7 +13,8 @@ Node, and takes a few minutes with 4 cores (seconds the second time). What for:
 | `rust-calls.c` | WASI under the names by which Rust calls it |
 | `foreign-calls.c` | what `_ctypes` asks of the system and of libffi |
 | `calls.s` | calls a function of a package with as many arguments as it takes |
-| `library.mjs` | packs `Lib/` |
+| `library.mjs` | packs `Lib/` and the guest's `_sysconfigdata` module |
+| `build_settings.py` | reads the WASI Makefile and `pyconfig.h` for packages and the interpreter |
 | `library/` | modules that CPython has in C, for what a program here has no use for: `ssl` and `mmap` can be imported |
 | `extension.py` | builds a package with parts in C, C++ or Rust |
 | `compiler.sh`, `exceptions.c` | clang as the build of a package calls it, and what C++ needs of its runtime |

@@ -113,6 +113,18 @@ comment as a message, also while it is idle.
   their own (§3).
 - By hand, for a workflow that has been red for long: `gh workflow run main-red-alarm.yml -f run_id=<red run>`.
 
+### Codex PRs that failed in the queue (#10395)
+
+A Codex session cannot subscribe to its PR, and it may be out of budget for days. So once a day
+`.github/workflows/parked-codex-prs.yml` comments on the same PR 10177: the open `codex/` PRs that the queue parked, and
+since when each has waited (its last park or its last commit, whichever is later). No comment means that none is parked.
+
+- **Only wait:** nobody but Codex works on the PR.
+- **Take over**, after seven days without a push: the session starts one subagent for each PR. The subagent looks once
+  more for a new push, says in a comment that it takes the PR, and fixes it on the same branch, so there is one PR and
+  not two. Its first push takes the PR off the list.
+- A PR that Codex holds itself, without a failure in the queue, is not listed.
+
 ### Reading a PR's check state — three facts that have each caused a wrong call
 
 **1. A SKIPPED required check SATISFIES the requirement.** A job skipped by its

@@ -27,6 +27,7 @@ import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { virtualFilename } from "../shared/contracts/virtual-filename.js";
 import { privateFileError } from "../node-library/private-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
+import { withReactor, type WasiReactor } from "../compiler/joined-reactor.js";
 import { asksForEngine, withEngine } from "../compiler/joined-engine.js";
 import { runTimeCode } from "../compiler/run-time-code-library.js";
 import { loadTypescriptPackage } from "../frontend/typescript-package.js";
@@ -86,6 +87,7 @@ import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
 export interface IrPathProgram {
+  readonly wasiReactor?: WasiReactor;
   readonly guestFiles?: Readonly<Record<string, string>>;
   readonly files: Readonly<Record<string, string>>;
   readonly entry: string;
@@ -689,7 +691,10 @@ async function compileOne(
   thread: ThreadPart,
   mayBeOnLibrary = !thread.library && !thread.isThread,
 ): Promise<CompileResult> {
-  const plan = await prepareForIr(given, options, thread, mayBeOnLibrary);
+  const reactor = given.wasiReactor;
+  if (reactor && options.target !== "wasi")
+    return failResult([entryRow(given.entry, "A C reactor needs a WASI command", "error")]);
+  const plan = await prepareForIr(given, options, thread, mayBeOnLibrary && !reactor);
   if ("success" in plan) return plan;
   const { javaScript, entry, forms, undefine, texts } = plan;
   const engine = texts?.engine;
@@ -732,11 +737,12 @@ async function compileOne(
     const all: Test262CompileOptions = {
       ...compileOptions(compiled),
       ...(plan.kernels && (await kernelOptions(plan.kernels, options))),
-      ...(engine && {
+      ...((engine || reactor) && {
         completeModule: (module) => {
-          if (!asksForEngine(module)) return undefined;
+          const linked = reactor ? withReactor(module, reactor) : module;
+          if (!engine || !asksForEngine(linked)) return reactor ? { module: linked } : undefined;
           hasEngine = true;
-          return { module: withEngine(module, engine) };
+          return { module: withEngine(linked, engine, !!reactor) };
         },
       }),
       realmLibraries: [

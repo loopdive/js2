@@ -93,6 +93,7 @@ export interface SealedProgramStorage {
 export interface ProgramObjectFacts {
   /** Only where structs are worth it. */
   readonly sealedFacts?: SealedFacts;
+  readonly tableMemory?: SealedFacts["tableMemory"];
   /** (#9568) Only for linear memory, as the engine frees the objects of the other backend. */
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
   /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
@@ -148,6 +149,7 @@ export function programObjectFacts(
   return {
     ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,
+    tableMemory: facts.tableMemory,
     temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,
   };
 }
