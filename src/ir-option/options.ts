@@ -40,6 +40,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   fileName: "read",
   define: "read",
   platform: "forwarded",
+  privateFs: "forwarded",
   resolve: "read",
   externals: "read",
 
