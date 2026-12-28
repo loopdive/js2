@@ -11,9 +11,11 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "async_hooks",
   "buffer",
   "child_process",
+  "console",
   "constants",
   "crypto",
   "diagnostics_channel",
+  "dns",
   "events",
   "fs",
   "fs/promises",
@@ -31,6 +33,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "readline/promises",
   "stream",
   "stream/promises",
+  "stream/web",
   "string_decoder",
   "sys",
   "test",
@@ -47,6 +50,9 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
 const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
 const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, "http", "net", "test"]);
 
+/** Additional standalone Node modules. The shipped TCP and DNS bindings serve only the instance. */
+const NODE_ONLY: ReadonlySet<string> = new Set(["child_process", "console", "dns", "stream/web"]);
+
 /** Those that Node knows only by their name with `node:`. */
 const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);
 
@@ -59,7 +65,8 @@ export function shippedModule(
 ): string | undefined {
   const id = specifier.replace(/^node:/, "");
   if (id === specifier && WITH_SCHEME.has(id)) return undefined;
-  if (id === "child_process") return forNode && !hasSystem ? id : undefined;
+  if (NODE_ONLY.has(id)) return forNode && !hasSystem ? id : undefined;
+  if (forNode && (id === "http" || id === "net")) return id;
   if (privateFs && FILE_MODULES.has(id)) return id;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }

@@ -145,6 +145,7 @@ const STREAM_WORDS = `addListener compose cork destroy destroyed emit end eventN
  */
 const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonly words?: readonly string[] }[]> =
   new Map([
+    ["internal/console/global", [{ asker: "console" }]],
     ["internal/process/task_queues", [{ asker: "timers" }]],
     [
       "internal/url",
@@ -166,8 +167,22 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
     ],
   ]);
 
+// Node filters stack frames starting with four spaces and "at ". The IR records only the error header
+// (#8686). Avoid loading vm for a replacement that cannot match. A custom stack still gets Node's filter.
+const STREAM_STACK: readonly [string, string] = [
+  "SideEffectFreeRegExpPrototypeSymbolReplace,\n} = require('internal/util');",
+  `SideEffectFreeRegExpPrototypeSymbolReplace: filterStack,
+} = require('internal/util');
+function SideEffectFreeRegExpPrototypeSymbolReplace(pattern, text, replacement) {
+  if (typeof text === 'string' && !primordials.StringPrototypeIncludes(text, '    at ')) return text;
+  return filterStack(pattern, text, replacement);
+}`,
+];
+
 /** By module, an expression with a `require` and what that is in a js2 program. */
 const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
+  ["internal/webstreams/readablestream", STREAM_STACK],
+  ["internal/webstreams/writablestream", STREAM_STACK],
   // No other process started it.
   ["cluster", ["`internal/cluster/${childOrPrimary}`", "'internal/cluster/primary'"]],
   // It asks for the servers of a cluster only where the program has one.
