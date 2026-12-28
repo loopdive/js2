@@ -4,9 +4,10 @@ import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
-import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
+import { forEachBodyInstruction, isDirectUnitCall, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { mapArray, type IrFunction, type IrInstr } from "../nodes.js";
+import { fitsValueBudget } from "./copy-function.js";
 import { lengthVersion } from "./length-version.js";
 import { rewriteBlocks } from "./rewriting.js";
 
@@ -18,7 +19,7 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
   function version(parentId: IrUnitId) {
     if (versions.has(parentId)) return versions.get(parentId);
     const fn = sources.get(parentId);
-    if (!fn || fn.valueCount > limit) return;
+    if (!fn || !fitsValueBudget(fn, limit)) return;
     const origin = { parentId, role: "string-length", ordinal: 0 } as const;
     const id = createDerivedIrUnitId(origin);
     const copy = lengthVersion(fn, id, registry);
@@ -63,10 +64,7 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
         cast.resultType?.kind !== "string" ||
         cast.result !== len.value ||
         cast.alloc !== undefined ||
-        call?.kind !== "call" ||
-        call.target.binding.kind !== "unit" ||
-        call.sharedMethodArity !== undefined ||
-        call.prototypeMethod !== undefined ||
+        !isDirectUnitCall(call) ||
         call.result !== cast.args[0] ||
         !isPlainCarrier(call.resultType) ||
         call.alloc !== undefined
