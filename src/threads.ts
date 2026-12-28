@@ -21,6 +21,14 @@ import {
   LOOP_NUMBER,
 } from "./shared/contracts/loop-helpers-abi.js";
 
+/**
+ * (#10123) Runs a WASI command that starts others with `new Worker` of `node:worker_threads`, in Node:
+ *
+ *     process.exitCode = runCommand(readFileSync("app.wasm"), { args: ["app"], env: process.env });
+ */
+export { runCommand } from "./run/thread-cluster.js";
+export type { CommandSurroundings } from "./run/wasi-command.js";
+
 /** What `WebAssembly.instantiate` answers for the bytes of a program. */
 export interface ThreadedProgram {
   readonly module: WebAssembly.Module;

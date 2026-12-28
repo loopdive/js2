@@ -343,6 +343,7 @@ export interface AnnotationValue {
 }
 
 export type Value =
+  | { readonly kind: "bytes"; readonly value: string }
   | Scalar
   | None
   | Tuple
@@ -368,6 +369,14 @@ export const tuple = (items: readonly Value[]): Tuple => ({ kind: "tuple", items
 export const int = (value: number): Constant => ({ kind: "int", value });
 export const float = (value: number): Constant => ({ kind: "float", value });
 export const bool = (value: boolean): Constant => ({ kind: "bool", value });
+/** The constructor and membership check use different nouns in their range errors. */
+export function byteUnit(value: number | boolean, noun: "byte" | "bytes", at: Node): string {
+  const code = Number(value);
+  if (code < 0 || code > 255) return raise("ValueError", `${noun} must be in range(0, 256)`, at);
+  return String.fromCharCode(code);
+}
+
+export const bytes = (value: string): Extract<Value, { kind: "bytes" }> => ({ kind: "bytes", value });
 export const str = (value: string): Constant => ({ kind: "str", value });
 
 const SCALARS: ReadonlySet<string> = new Set(["int", "float", "bool", "str"]);

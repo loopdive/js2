@@ -110,6 +110,14 @@ export class ObjectRuntime {
     });
   }
 
+  /** The lexer stores one byte per code unit. CPython copies exactly those units, including zeros. */
+  bytes(body: PythonBody, value: string): PythonValue {
+    this.text(body, value);
+    return this.constant(body, `bytes ${value}`, (at) =>
+      this.call(at, "_PyUnicode_AsLatin1String", this.text(at, value).id, i32(at, 0)),
+    );
+  }
+
   /** The built-in function or type `name`. */
   builtin(body: PythonBody, name: string): PythonValue {
     this.mention(name);

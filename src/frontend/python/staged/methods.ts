@@ -184,7 +184,12 @@ const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
   ),
 };
 
+const BYTES: Readonly<Record<string, Signature<MethodOf<Extract<Value, { kind: "bytes" }>>>>> = {
+  hex: takes(0, (_, { value }) => str([...value].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join(""))),
+};
+
 const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Signature<MethodOf<never>>>>>>> = {
+  bytes: BYTES,
   str: { ...TEXT, ...PLAIN_TEXT },
   list: LIST_METHODS,
   tuple: { count: COUNT, index: INDEX },

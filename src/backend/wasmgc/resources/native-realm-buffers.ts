@@ -27,6 +27,7 @@ import {
   SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
   SHARED_BUFFER_CONTRACTS,
   SHARED_BUFFER_RESIZE_CONTRACTS,
+  SHARED_MEMORY_CONTRACTS,
   TYPED_ARRAY_PROTOTYPE_ID,
   UINT8_ARRAY_FUNCTION_IDS,
   TYPED_ARRAY_CONTRACTS,
@@ -69,7 +70,16 @@ import {
   type Definition,
   type CarrierOperands,
   type RealmBufferOperands,
+  type SharedMemoryAccess,
 } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
+import {
+  buildSharedByteLengthDefinition,
+  buildSharedCopyDefinition,
+  buildSharedReadDefinition,
+  buildSharedWriteDefinition,
+  SHARED_MEMORY_BODIES,
+  type SharedMemoryOperands,
+} from "../../../runtime/wasmgc/values/shared-memory-bodies.js";
 import {
   buildImmutableSliceDefinition,
   buildIsImmutableDefinition,
@@ -134,6 +144,7 @@ import {
   buildUint8ArrayDecodedLengthDefinition,
 } from "../../../runtime/wasmgc/values/realm-uint8-array-decode.js";
 import { buildUint8ArrayEncodeDefinition } from "../../../runtime/wasmgc/values/realm-uint8-array-encode.js";
+import { SHARED_BYTES, type SharedBytesFunction, sharedBytesStub } from "../../../shared/contracts/shared-bytes.js";
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -156,6 +167,7 @@ import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const EXT: ValType = { kind: "externref" };
 const I32: ValType = { kind: "i32" };
+const I64: ValType = { kind: "i64" };
 const F64: ValType = { kind: "f64" };
 
 /** The body of each of the buffers' contracts; its signature is the one the IR declares for it. */
@@ -304,7 +316,21 @@ export interface NativeRealmBuffers {
   readonly viewByteLength?: FunctionReservation;
   /** (#9725) The realm holds a function that makes an immutable buffer. */
   readonly immutables: boolean;
+  /** (#10122) Where the program shares its buffers' bytes with others. */
+  readonly shared?: SharedMemoryFunctions;
 }
+
+/** (#10122) The access to such bytes, and what the finished program imports for it. */
+interface SharedMemoryFunctions {
+  readonly read: FunctionReservation;
+  readonly write: FunctionReservation;
+  readonly copy: FunctionReservation;
+  readonly byteLength: FunctionReservation;
+  readonly host: Readonly<Record<SharedBytesFunction, FunctionReservation>>;
+}
+const SHARED_BYTES_FUNCTIONS = Object.keys(SHARED_BYTES) as SharedBytesFunction[];
+const perSharedBytesFunction = <T>(of: (name: SharedBytesFunction) => T) =>
+  Object.fromEntries(SHARED_BYTES_FUNCTIONS.map((name) => [name, of(name)])) as Record<SharedBytesFunction, T>;
 
 /**
  * What the realm reserves beyond the buffers' base follows from `held`, the catalog ids of the rows it holds, and
@@ -319,7 +345,9 @@ export function reserveNativeRealmBuffers(
   bigints: NativeBigIntReservations,
 ): NativeRealmBuffers {
   const holds = (...ids: readonly string[]) => ids.some((id) => held.has(id));
-  const varies = Object.values(VARYING_BUFFER_CREATION).some((name) => features.includes(name));
+  const shares = SHARED_MEMORY_CONTRACTS.some((name) => features.includes(name));
+  // A buffer of another program may grow.
+  const varies = shares || Object.values(VARYING_BUFFER_CREATION).some((name) => features.includes(name));
   const holdsTypedArrays = holds(TYPED_ARRAY_PROTOTYPE_ID);
   const holdsBigIntArrays = holds(BIGINT_ARRAY_PROTOTYPE_ID);
   const immutables = holds(...IMMUTABLE_BUFFER_IDS);
@@ -353,9 +381,12 @@ export function reserveNativeRealmBuffers(
     ...(holds(...BUFFER_TRANSFER_IDS) || immutables ? BUFFER_TRANSFER_CONTRACTS : []),
     ...(immutables ? IMMUTABLE_BUFFER_CONTRACTS : []),
     ...(holdsBigIntArrays ? BIGINT_ARRAY_CONTRACTS : []),
-    ...[...BUFFER_BIGINT_CONTRACTS, ...BUFFER_RESIZE_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS].filter((name) =>
-      features.includes(name),
-    ),
+    ...[
+      ...BUFFER_BIGINT_CONTRACTS,
+      ...BUFFER_RESIZE_CONTRACTS,
+      ...SHARED_BUFFER_RESIZE_CONTRACTS,
+      ...SHARED_MEMORY_CONTRACTS,
+    ].filter((name) => features.includes(name)),
   ];
   const abort = (name: string) => reserve(name, [], []);
   // A generator function's own `prototype` is its generators' [[Prototype]]: that link is no contract's.
@@ -384,6 +415,19 @@ export function reserveNativeRealmBuffers(
     immutables,
     ...(varies && {
       viewByteLength: reserve("view-byte-length", [viewType], [I32]),
+    }),
+    ...(shares && {
+      shared: Object.freeze({
+        read: reserve("shared-read", [viewType, I32, I32], [I64]),
+        write: reserve("shared-write", [viewType, I32, I32, I64], []),
+        copy: reserve("shared-copy", [viewType, I32, viewType, I32, I32], []),
+        byteLength: reserve("shared-byte-length", [viewType], [I32]),
+        host: perSharedBytesFunction((name) => {
+          const { params, results } = SHARED_BYTES[name];
+          const typeOf = (kind: (typeof params)[number] | (typeof results)[number]): ValType => ({ kind });
+          return reserve(sharedBytesStub(name), params.map(typeOf), results.map(typeOf));
+        }),
+      }),
     }),
     ...(holdsTypedArrays && {
       typedArrays: Object.freeze({
@@ -418,6 +462,14 @@ const [CONVERTED_SET] = BIGINT_ARRAY_CONTRACTS;
 const elementSizesOf = ({ bigints }: NativeRealmBuffers): number =>
   packedElementSizes(realmArrayElements(bigints !== undefined));
 
+const realmSharedAccess = ({ read, write, copy, byteLength, host }: SharedMemoryFunctions): SharedMemoryAccess => ({
+  read: read.handle,
+  write: write.handle,
+  copy: copy.handle,
+  byteLength: byteLength.handle,
+  maxByteLength: host.maxByteLength.handle,
+});
+
 /** What an access to the slots of the realm's buffers and views needs. */
 export const realmBufferCarrier = (buffers: NativeRealmBuffers): CarrierOperands => ({
   bufferTypeIdx: buffers.carrier.typeIndex,
@@ -425,6 +477,7 @@ export const realmBufferCarrier = (buffers: NativeRealmBuffers): CarrierOperands
   elementSizes: elementSizesOf(buffers),
   viewByteLength: buffers.viewByteLength?.handle,
   immutables: buffers.immutables,
+  shared: buffers.shared && realmSharedAccess(buffers.shared),
 });
 
 const typedArrayFunctions = (typed?: TypedArrayFunctions): readonly FunctionReservation[] => {
@@ -433,12 +486,19 @@ const typedArrayFunctions = (typed?: TypedArrayFunctions): readonly FunctionRese
   return [...Object.values(functions), ...Object.values(ownElements), ...(chain ? [chain.holder] : [])];
 };
 
+const sharedMemoryFunctions = (shared?: SharedMemoryFunctions): readonly FunctionReservation[] => {
+  if (!shared) return [];
+  const { host, ...functions } = shared;
+  return [...Object.values(functions), ...Object.values(host)];
+};
+
 export const nativeRealmBufferInventory = (buffers: NativeRealmBuffers) => ({
   functions: [
     ...Object.values(buffers.contracts),
     ...Object.values(buffers.algorithms),
     ...typedArrayFunctions(buffers.typedArrays),
     ...(buffers.viewByteLength ? [buffers.viewByteLength] : []),
+    ...sharedMemoryFunctions(buffers.shared),
   ],
   types: [buffers.bytes, buffers.carrier],
   globals: buffers.typedArrays?.chain ? [buffers.typedArrays.chain.linked] : [],
@@ -490,7 +550,9 @@ export function fillNativeRealmBuffers(
     ...BUFFER_RESIZE_CONTRACTS,
     ...SHARED_BUFFER_RESIZE_CONTRACTS,
   ])
-    if (buffers.contracts[name]) fill(buffers.contracts[name], BUFFER_BODIES[name](operands));
+    if (buffers.contracts[name] && !(buffers.shared && name in SHARED_MEMORY_BODIES))
+      fill(buffers.contracts[name], BUFFER_BODIES[name](operands));
+  if (buffers.shared) fillSharedMemory(buffers, { ...operands, ...sharedMemoryOperands(buffers, values) }, fill);
   if (buffers.viewByteLength) fill(buffers.viewByteLength, buildViewByteLengthDefinition(operands));
   for (const name of BUFFER_BIGINT_CONTRACTS)
     if (buffers.contracts[name]) fill(buffers.contracts[name], BIGINT_BODIES[name](operands, bigIntCarriers(bigints)));
@@ -580,6 +642,32 @@ export function fillNativeRealmBuffers(
       ],
     }),
   );
+}
+
+/** (#10122) What the bodies on a shared memory read beyond the buffers'. */
+const sharedMemoryOperands = ({ shared, bigints }: NativeRealmBuffers, { functions }: NativeValueReservations) => ({
+  shared: realmSharedAccess(shared!),
+  host: perSharedBytesFunction((name) => shared!.host[name].handle),
+  unboxNumber: functions.unboxNumber.handle,
+  lowBits: bigints?.read.handle,
+});
+
+function fillSharedMemory(
+  { shared, contracts }: NativeRealmBuffers,
+  operands: SharedMemoryOperands,
+  fill: (handle: FunctionReservation, definition: Definition) => void,
+): void {
+  for (const [name, body] of Object.entries(SHARED_MEMORY_BODIES)) {
+    const contract = contracts[name as keyof typeof SHARED_MEMORY_BODIES];
+    if (contract) fill(contract, body(operands));
+  }
+  const { read, write, copy, byteLength, host } = shared!;
+  fill(read, buildSharedReadDefinition(operands));
+  fill(write, buildSharedWriteDefinition(operands));
+  fill(copy, buildSharedCopyDefinition(operands));
+  fill(byteLength, buildSharedByteLengthDefinition(operands));
+  // The finished program calls its imports here (`connectSharedBytes`).
+  for (const stub of Object.values(host)) fill(stub, { locals: [], body: [{ op: "unreachable" }] });
 }
 
 /** (#8653) What the BigInt elements' bodies read beyond the TypedArrays'. */

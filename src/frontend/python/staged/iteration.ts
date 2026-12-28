@@ -76,6 +76,10 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
         (index, node) => itemsOf(value, node)[index],
         placesOf(run, value),
       );
+    case "bytes":
+      return counting(run, "bytes_iterator", (index) =>
+        index < value.value.length ? int(value.value.charCodeAt(index)) : undefined,
+      );
     case "str": {
       const letters = [...value.value];
       return counting(run, "str_iterator", (index) => (index < letters.length ? str(letters[index]!) : undefined));

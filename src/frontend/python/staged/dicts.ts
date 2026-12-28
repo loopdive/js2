@@ -23,8 +23,9 @@ function markedName(key: Value, at: Node): string {
     case "float":
     case "bool":
       return `number ${Number(key.value)}`;
+    case "bytes":
     case "str":
-      return `str ${key.value}`;
+      return `${key.kind} ${key.value}`;
     case "none":
       return "None";
     case "tuple":

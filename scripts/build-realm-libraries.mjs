@@ -90,7 +90,7 @@ const LIBRARIES = {
     WEB_HEADERS: ["headers"],
     WEB_EXCEPTION: ["dom-exception"],
     WEB_BASE64: ["base64"],
-    WEB_CLONE: ["structured-clone"],
+    WEB_CLONE: ["cloneable", "structured-clone"],
     WEB_EVENTS: ["events"],
     WEB_ABORT: ["abort"],
     WEB_STREAM_QUEUE: ["stream-queue"],
@@ -105,6 +105,12 @@ const LIBRARIES = {
       "crypto",
     ],
     WEB_MESSAGES: ["body", "request", "response"],
+  },
+  "worker-threads": {
+    WORKER_THREADS: [
+      ...["../web/values", "../web/cloneable"],
+      ...["message-bytes", "message-values", "channel", "emitter", "index"],
+    ],
   },
   lockdown: { LOCKDOWN: ["realm", "harden", "options", "tame", "index"] },
   system: {
