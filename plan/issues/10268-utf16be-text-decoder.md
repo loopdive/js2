@@ -23,19 +23,26 @@ on 54cb14dc71e623 the standalone program compiled in 289.858 s and validated,
 then threw a RangeError for utf-16be before any of seven tests could run.
 Node can decode [0, 65] as A.
 
+Review found a second failure on a86568080fab57. With fatal UTF-16BE,
+stream `D8 00` and then `00 41`. The second call throws. A final `42` produces
+`B` in Node 25.9.0, while the standalone decoder throws another TypeError.
+
 ## Implementation Plan
 
 - In src/stdlib/encoding/decoder.ts, recognize utf-16be and unicodefffe.
-  Use the existing streaming UTF-16 decoder for either byte order. Consume
-  pending bytes before reporting malformed input and keep the canonical
-  encoding in fatal diagnostics. Keep utf-16 and unicodefeff little endian.
+  Use the existing streaming UTF-16 decoder for either byte order. Match
+  Node's buffered byte after a split, malformed surrogate pair and keep
+  the canonical encoding in fatal diagnostics. Keep utf-16 and unicodefeff
+  little endian.
 - Regenerate src/stdlib/generated/encoding-library.ts with
   scripts/build-realm-libraries.mjs. Avoid any new host imports.
 - Compare Node and standalone Wasm output for the same program in
   tests/issue-10268-utf16be-text-decoder.test.ts. Include split byte order
   marks and surrogate pairs, malformed input, fatal errors, recovery and
-  decoder reuse. Run the existing encoding regressions and repeat the
-  seven original dispatcher callbacks to check module initialization.
+  decoder reuse. Check every split of a malformed pair and continue after
+  each exception. Include same-chunk and final-call errors as controls.
+  Run the existing encoding regressions and repeat the seven original
+  dispatcher callbacks to check module initialization.
 
 ## Result
 
@@ -43,8 +50,30 @@ The new Node comparison failed before the change. The generated library and
 the import-free standalone Wasm program now agree with Node 25.9.0.
 All six focused tests passed, including the four previous WASI cases.
 
-In the 900 s diagnostic on ab46d45bbfecd7 with this decoder the seven
-jsdom dispatcher tests passed in Node. Standalone compilation took 334.125 s
+The follow-up compared each return value and each exception name and
+message through four calls per sequence, including reuse after an error.
+On a86568080fab57 both the generated library and standalone Wasm differed
+from Node 25.9.0 on the same 459 of 14,240 sequences (233 BE, 226 LE).
+After the fix both matched all 4,240 boundary cases and 10,000 seeded
+cases, including 8,222 expected exceptions per implementation. The decoder
+now processes complete units locally and saves a byte on fatal errors only
+when the invalid pair crossed a chunk boundary and the stream continues.
+
+In the same standalone probe, 20 alternating warm measurements of 2,500
+64-byte UTF-16BE chunks gave medians of 48.64 ms before and 36.33 ms after
+on a shared machine. The probe grew from 227,112 to 229,971 bytes. These
+measurements cover only the decoder probe.
+
+The expanded test run passed 12 of 14 tests across four files. Both new
+decoder checks and all four WASI encoding tests passed. The Axios closure
+in `issue-6714-standalone-textencoder-u8-carrier.test.ts` failed with
+`inst.exports.test is not a function` on both the patch and an isolated
+rerun with unchanged sources at a86568080fab57. Both TextDecoder cases in
+`issue-9755-private-names-of-libraries.test.ts` passed. Its Blob case hit
+the 120 s limit and Vitest reported a worker timeout on `onTaskUpdate`.
+
+In the original 900 s diagnostic on ab46d45bbfecd7, before the streaming
+fix, the seven jsdom dispatcher tests passed in Node. Standalone compilation took 334.125 s
 and the 30,631,471-byte module validated. Initialization reached the next
 missing capability, fs. None of the seven callbacks ran in Wasm.
 The diagnostic changed no published test or benchmark.

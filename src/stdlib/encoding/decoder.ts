@@ -3,7 +3,7 @@
 import { Utf8Decoder } from "./utf8.js";
 
 interface Coder {
-  write(bytes: ArrayLike<number>): string;
+  write(bytes: ArrayLike<number>, stream: boolean): string;
   /** The text of what is left when no more bytes come. */
   end(): string;
 }
@@ -35,42 +35,48 @@ class Utf16Decoder implements Coder {
     private readonly bigEndian: boolean,
   ) {}
 
-  write(bytes: ArrayLike<number>): string {
+  write(bytes: ArrayLike<number>, stream: boolean): string {
+    let first = this.first;
+    let lead = this.lead;
+    this.reset();
     let text = "";
-    for (let index = 0; index < bytes.length; index++) {
-      const byte = +bytes[index]!;
-      const first = this.first;
-      if (first < 0) this.first = byte;
-      else {
-        // Consume both bytes even if unit() rejects an invalid surrogate.
-        this.first = -1;
-        text += this.unit(this.bigEndian ? first * 256 + byte : byte * 256 + first);
+    let index = 0;
+    while (index < bytes.length) {
+      if (first < 0) first = +bytes[index++]!;
+      if (index === bytes.length) break;
+      const second = +bytes[index++]!;
+      const unit = this.bigEndian ? first * 256 + second : second * 256 + first;
+      if (unit >= 0xdc00 && unit < 0xe000) {
+        text += lead > 0 ? String.fromCharCode(lead, unit) : this.malformed();
+        lead = 0;
+      } else {
+        // A pair ending before byte four began in a previous chunk. On a fatal
+        // streaming error Node retains the first byte of the rejected second unit.
+        if (lead > 0) text += this.malformed(stream && index < 4 ? first : -1);
+        lead = unit >= 0xd800 && unit < 0xdc00 ? unit : 0;
+        if (lead === 0) text += String.fromCharCode(unit);
       }
+      first = -1;
     }
+    this.first = first;
+    this.lead = lead;
     return text;
   }
 
   end(): string {
     const cut = this.first >= 0 || this.lead > 0;
-    this.first = -1;
-    this.lead = 0;
+    this.reset();
     return cut ? this.malformed() : "";
   }
 
-  private unit(unit: number): string {
-    const lead = this.lead;
+  private reset(): void {
+    this.first = -1;
     this.lead = 0;
-    const isTrail = unit >= 0xdc00 && unit < 0xe000;
-    if (lead > 0 && isTrail) return String.fromCharCode(lead, unit);
-    const before = lead > 0 ? this.malformed() : "";
-    if (isTrail) return before + this.malformed();
-    if (unit < 0xd800 || unit >= 0xe000) return before + String.fromCharCode(unit);
-    this.lead = unit;
-    return before;
   }
 
-  private malformed(): string {
+  private malformed(pendingByte = -1): string {
     if (this.isFatal) {
+      this.first = pendingByte;
       const encoding = this.bigEndian ? "utf-16be" : "utf-16le";
       throw new TypeError(`The encoded data was not valid for encoding ${encoding}`);
     }
@@ -130,7 +136,7 @@ class TextDecoder {
     // A final call ends the stream even if decoding throws.
     const atStart = this.#isAtStart;
     if (!goesOn) this.#isAtStart = true;
-    let text = bytes === undefined ? "" : this.#coder.write(bytes);
+    let text = bytes === undefined ? "" : this.#coder.write(bytes, goesOn);
     if (!goesOn) text += this.#coder.end();
     if (atStart && text !== "") {
       if (goesOn) this.#isAtStart = false;

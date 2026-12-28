@@ -14,6 +14,10 @@ function probe() {
   const strict = new TextDecoder("unicodefffe", { fatal: true });
   const le = new TextDecoder("unicodefeff");
   const result = [be.encoding, kept.encoding, strict.encoding, le.encoding];
+  function record(decoder, chunk, options = {}) {
+    try { result.push(decoder.decode(chunk, options)); }
+    catch (error) { result.push(error.name, error.message); }
+  }
   result.push(be.decode(b(0, 65, 0x20, 0xac)), le.decode(b(65, 0, 0xac, 0x20)));
   result.push(be.decode(b(0xff, 0xfe, 0, 65)), kept.decode(b(0xfe, 0xff, 0, 65)));
   result.push(be.decode(b(0xfe), stream), be.decode(b(0xff, 0xd8), stream));
@@ -24,9 +28,20 @@ function probe() {
   result.push(be.decode(b(0xd8, 0, 0xdc), stream), be.decode());
   for (const bad of [b(1), b(0xd8, 0), b(0xdc, 0), b(0xd8, 0, 0, 65)]) {
     result.push(strict.decode(b(0, 65), stream));
-    try { result.push(strict.decode(bad)); }
-    catch (error) { result.push(error.name, error.message); }
+    record(strict, bad);
     result.push(strict.decode(b(0xfe, 0xff, 0, 66)));
+  }
+  // Continue past the error to observe which byte, if any, the decoder retained.
+  for (const label of ["utf-16be", "utf-16le"]) {
+    const decoder = new TextDecoder(label, { fatal: true });
+    const bad = label === "utf-16be" ? b(0xd8, 0x12, 0, 65) : b(0x12, 0xd8, 65, 0);
+    for (let split = 0; split < bad.length; split++) {
+      for (const more of [true, false]) {
+        record(decoder, bad.subarray(0, split), stream);
+        record(decoder, bad.subarray(split), { stream: more });
+        record(decoder, more ? b(66) : b(0, 66));
+      }
+    }
   }
   for (const label of ["utf16be", "\u00a0utf-16be"]) {
     try { result.push(new TextDecoder(label).encoding); }
