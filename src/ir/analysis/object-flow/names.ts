@@ -50,6 +50,8 @@ export class Names {
   readonly #tests = new Map<ts.Identifier, readonly Tested[]>();
   readonly #atTop = new Map<string, ts.Symbol>();
   readonly #declared = new Set<string>();
+  /** Those of functions. In sloppy code the checker finds none where a name means the function of a block from outside. */
+  readonly #functions = new Set<string>();
   /** Those of them that are properties of the global object. */
   readonly #properties = new Map<string, Name>();
   /** (#10165) The same for names that a program creates by a store alone, as `result = 1` does. */
@@ -75,6 +77,7 @@ export class Names {
       const symbol = name && api.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
       if (!symbol) continue;
       this.#declared.add(symbol.name);
+      if (api.isFunctionDeclaration(declaration)) this.#functions.add(symbol.name);
       if (index.isAtTop(declaration) && !api.isExternalModule(declaration.getSourceFile()))
         this.#atTop.set(symbol.name, symbol);
       if (index.isGlobalProperty(declaration)) {
@@ -101,10 +104,8 @@ export class Names {
         this.#vars.set(symbol, { declaration: variable, before: flow.cell() });
     }
     if (!isCompiled || index.isDynamic || CHANGE_GLOBALS.some((name) => index.isMentioned(name))) return;
-    // The checker does not find the function of a block from outside it.
-    const functions = new Set(index.declarations.filter(api.isFunctionDeclaration).map(({ name }) => name?.text));
     const isThere = (name: string): boolean =>
-      functions.has(name) || suppliedGlobals.has(name) || flow.builtIns.global(name) !== undefined;
+      this.#functions.has(name) || suppliedGlobals.has(name) || flow.builtIns.global(name) !== undefined;
     for (const name of index.undeclared) if (!isThere(name)) this.#created.set(name, { name });
   }
 
@@ -323,8 +324,8 @@ export class Names {
    * and nothing creates such a global either, a read throws, unless the global object inherits it from `Object.prototype`.
    */
   undeclared(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
-    if (this.isCompiled && this.isMissing(symbol, at.text) && !this.suppliedGlobals.has(at.text))
-      return this.inherited(at);
+    const isThere = this.suppliedGlobals.has(at.text) || this.#functions.has(at.text);
+    if (this.isCompiled && this.isMissing(symbol, at.text) && !isThere) return this.inherited(at);
     return open(Reason.name, at, at.text === "require" ? From.loader : From.host);
   }
 

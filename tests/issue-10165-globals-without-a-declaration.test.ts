@@ -24,6 +24,11 @@ const LEAVES: Record<string, readonly [top: string, use: string]> = {
   "a counter": [``, `for (count = 0; count < 3; count++) p = p.next(); out.push(count);`],
   "before its first store": [``, `out.push(typeof late); late = p; out.push(late.x);`],
   "a shorthand": [``, `value = p; var o = { value }; o.value.x = "s"; out.push(typeof p.x);`],
+  // The checker finds no declaration there, but the name is no missing one.
+  "the function of a block from outside it": [
+    `function around() { { function inner() { return 3; } } return inner(); }`,
+    `out.push(around(), around() + 1);`,
+  ],
   "the global object in a variable": [`var last = new P(1); var ALL = this;`, `last = p; out.push(last.next().x);`],
 };
 
