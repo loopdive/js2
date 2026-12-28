@@ -1929,15 +1929,22 @@ console.log(legacy(1, 2, 3)); // 3
                   <details>
                     <summary></summary>
                     <pre data-snippet="example.js">
-console.log(eval("1 + 2")); // 3
-const source = ["2", "3"].join(" * ");
-console.log(eval(source)); // 6</pre
+// Known at compile time: compiled with the program
+const known = ["2", "3"].join(" * ");
+console.log(eval(known)); // 6
+
+// Known only at run time: QuickJS runs it
+const late = Date.now() + " > 0";
+console.log(eval(late)); // true</pre
                     >
                     <div class="feat-explain">
-                      The compiler works out both texts above and compiles them like the rest of the program, so they
-                      cost nothing extra at runtime. For a text that only exists at runtime, js2 links QuickJS into the
-                      module. It sees the program's variables and objects, but its code runs slower, and the module
-                      grows by 1.5 to 2 MB.
+                      The compiler works out the first text and compiles it like the rest of the program, so it costs
+                      nothing extra at runtime. The second one exists only when the program runs. For that, js2 links
+                      QuickJS into the module, which grows by 1.5 to 2 MB. It sees the program's variables and objects,
+                      but its code runs slower. For code that runs often, a host with js2 can compile the text to a side
+                      module and link it instead. The
+                      <a href="./benchmarks/performance.html#eval">benchmark page</a>
+                      has the figures of each way.
                     </div>
                   </details>
                 </div>
