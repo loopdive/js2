@@ -12,11 +12,14 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, type CompileOptions } from "../src/index.js";
 import { mayContainUnsafeTryTable, reshapeUnsafeTryTables } from "../src/optimize-try-table-shape.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { printedText } from "../src/shared/contracts/native-output.js";
+import { OPTIMIZER_WARNING } from "../src/shared/contracts/optimizer-warning.js";
+import { runWasiModule } from "./helpers/wasi-command.js";
 
 const CORPUS = resolve(__dirname, "differential/corpus");
 const corpus = (rel: string) => readFileSync(resolve(CORPUS, rel), "utf-8");
@@ -135,10 +138,19 @@ function printBinary(binary: Uint8Array): string {
   });
 }
 
-async function optimizedShape(source: string, opts: Record<string, unknown>): Promise<string> {
-  const r = await compile(source, { fileName: "issue-7168.js", optimize: true, ...opts });
+const BUILDS = {
+  "deferred standalone": { deferTopLevelInit: true },
+  standalone: { target: "standalone" },
+  wasi: { target: "wasi" },
+} as const;
+
+async function compileProgram(source: string, options: CompileOptions, optimize: boolean): Promise<Uint8Array> {
+  // Give the worker a turn to report the previous synchronous build.
+  await setImmediate();
+  const r = await compile(source, { fileName: "issue-7168.js", ...options, optimize });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  return printBinary(r.binary);
+  expect(r.errors.filter((error) => error.code === OPTIMIZER_WARNING)).toEqual([]);
+  return r.binary;
 }
 
 /**
@@ -198,71 +210,25 @@ const REF_TRY_TABLE_WAT = `(module
    (try_table (result (ref extern)) (catch $t $b)
     (ref.as_non_null (call $mk))))))`;
 
-async function drain(): Promise<void> {
-  for (let i = 0; i < 5; i++) await new Promise<void>((res) => setTimeout(res, 0));
-}
-
-/** gc lane, native-first (no semanticProviders pin), as scripts/diff-test.ts runs it. */
-async function runGc(source: string, optimize: boolean): Promise<string[]> {
-  const r = await compile(source, { fileName: "issue-7168.js", optimize, deferTopLevelInit: true });
-  expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const lines: string[] = [];
-  const log = console.log;
-  console.log = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
-  try {
-    const built = buildImports(r.imports, {}, r.stringPool);
-    const { instance } = await instantiateWasm(r.binary, built.env, built.string_constants);
-    built.setInstance?.(instance);
-    (instance.exports.__module_init as (() => void) | undefined)?.();
-    await drain();
-  } finally {
-    console.log = log;
+async function runProgram(source: string, options: CompileOptions, optimize: boolean): Promise<string> {
+  const binary = await compileProgram(source, options, optimize);
+  if (options.target === "wasi") {
+    const { out, err, status } = await runWasiModule(binary);
+    expect(status).toBe(0);
+    expect(err).toBe("");
+    return out!;
   }
-  return lines;
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), {});
+  if (options.deferTopLevelInit) (exports.__module_init as () => void)();
+  return printedText(exports);
 }
 
-/** standalone / wasi lanes: no JS host; capture WASI fd_write if imported. */
-async function runNoHost(source: string, target: "standalone" | "wasi", optimize: boolean): Promise<string> {
-  const r = await compile(source, { fileName: "issue-7168.js", optimize, target });
-  expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const mod = new WebAssembly.Module(r.binary);
-  let out = "";
-  // Bound after instantiation; fd_write only runs once start() executes.
-  const memory: { current?: WebAssembly.Memory } = {};
-  const imports: Record<string, Record<string, unknown>> = {};
-  for (const imp of WebAssembly.Module.imports(mod)) {
-    imports[imp.module] ??= {};
-    imports[imp.module]![imp.name] =
-      imp.name === "fd_write"
-        ? (_fd: number, iovs: number, count: number, written: number) => {
-            const view = new DataView(memory.current!.buffer);
-            let total = 0;
-            for (let k = 0; k < count; k++) {
-              const ptr = view.getUint32(iovs + 8 * k, true);
-              const len = view.getUint32(iovs + 8 * k + 4, true);
-              out += new TextDecoder().decode(new Uint8Array(memory.current!.buffer, ptr, len));
-              total += len;
-            }
-            view.setUint32(written, total, true);
-            return 0;
-          }
-        : () => 0;
-  }
-  const instance = new WebAssembly.Instance(mod, imports as WebAssembly.Imports);
-  memory.current = instance.exports.memory as WebAssembly.Memory | undefined;
-  const start = (instance.exports._start ?? instance.exports.__module_init) as (() => void) | undefined;
-  start?.();
-  return out;
-}
-
-const PROGRAMS: Array<[name: string, source: () => string, gcExpected: string[] | null]> = [
+const PROGRAMS: Array<[name: string, source: () => string, expected: string[]]> = [
   ["minimised: throw new Error in try", () => MIN_THROW_NEW_ERROR, ["caught", "after"]],
   ["minimised: e.message of a thrown Error", () => MIN_MESSAGE, ["boom"]],
   ["corpus control/07-try-catch", () => corpus("control/07-try-catch.js"), ["caught:boom", "after"]],
   ["corpus builtins/10-error-classes", () => corpus("builtins/10-error-classes.js"), ["true", "type problem", "true"]],
-  // Native-first gc does not yet print the async result unoptimized either; the
-  // optimize gate only requires that -O3 not change (or trap) the outcome.
-  ["corpus builtins/09-async-await", () => corpus("builtins/09-async-await.js"), null],
+  ["corpus builtins/09-async-await", () => corpus("builtins/09-async-await.js"), ["30"]],
 ];
 
 describe("#7168 exception code survives wasm-opt", () => {
@@ -403,23 +369,18 @@ ${FAKE_OPTIMIZE}`,
     expect(applied).toBeLessThan(timeoutMs);
   }, 60_000);
 
-  for (const [name, source, gcExpected] of PROGRAMS) {
-    it(`${name}: -O3 output has no ref-typed try_table (gc native-first, standalone, wasi)`, async () => {
-      for (const opts of [{ deferTopLevelInit: true }, { target: "standalone" }, { target: "wasi" }]) {
-        expect(await optimizedShape(source(), opts), JSON.stringify(opts)).not.toMatch(UNSAFE_TRY_TABLE);
+  for (const [name, source, expected] of PROGRAMS) {
+    it(`${name}: -O3 output has no ref-typed try_table`, async () => {
+      for (const [build, options] of Object.entries(BUILDS)) {
+        expect(printBinary(await compileProgram(source(), options, true)), build).not.toMatch(UNSAFE_TRY_TABLE);
       }
     }, 120_000);
 
-    it(`${name}: gc native-first -O3 matches unoptimized`, async () => {
-      const unopt = await runGc(source(), false);
-      if (gcExpected) expect(unopt).toEqual(gcExpected);
-      expect(await runGc(source(), true)).toEqual(unopt);
-    }, 120_000);
-
-    for (const target of ["standalone", "wasi"] as const) {
-      it(`${name}: ${target} -O3 runs and matches unoptimized`, async () => {
-        const unopt = await runNoHost(source(), target, false);
-        expect(await runNoHost(source(), target, true)).toBe(unopt);
+    for (const [build, options] of Object.entries(BUILDS)) {
+      it(`${name}: ${build} -O3 runs and matches unoptimized`, async () => {
+        const unopt = await runProgram(source(), options, false);
+        expect(unopt).toBe(expected.join("\n") + "\n");
+        expect(await runProgram(source(), options, true)).toBe(unopt);
       }, 120_000);
     }
   }
