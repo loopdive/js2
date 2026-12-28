@@ -28,12 +28,18 @@ import { runTimeCode } from "../compiler/run-time-code-library.js";
 import { loadTypescriptPackage } from "../frontend/typescript-package.js";
 import { ts } from "../ts-api.js";
 import { OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
-import { type BridgedExport, callableExports, isIdentifierName, type ExportTypes } from "../value-bridge-exports.js";
+import {
+  type BridgedExport,
+  callableExports,
+  isIdentifierName,
+  takesOnlyNumbers,
+  type ExportTypes,
+} from "../value-bridge-exports.js";
 import type { KernelImage } from "../frontend/python/staged/kernels.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
-import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
+import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
 import { withPythonModules } from "../compiler/python-modules.js";

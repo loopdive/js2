@@ -4,8 +4,7 @@ import { programTypeChecker } from "../../checker/program-type-checker.js";
 import type { MultiTypedAST } from "../../checker/index.js";
 import type { CompileOptions } from "../../index.js";
 import { ts } from "../../ts-api.js";
-import type { BridgedExport } from "../../value-bridge-exports.js";
-import { takesOnlyNumbers } from "../../value-bridge-handles.js";
+import { type BridgedExport, takesOnlyNumbers } from "../../value-bridge-exports.js";
 import {
   baseNameWithoutExtension,
   preparedWitIdentifier,

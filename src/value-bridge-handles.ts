@@ -24,7 +24,7 @@ import {
 } from "./shared/contracts/value-bridge-abi.js";
 import { ADDRESS_CALL, MAILBOX_CALLS } from "./shared/contracts/text-copy-abi.js";
 import { RUNS_LATER } from "./compiler/global-libraries.js";
-import type { BridgedExport } from "./value-bridge-exports.js";
+import { type BridgedExport, takesOnlyNumbers } from "./value-bridge-exports.js";
 import {
   type HelperWriter,
   type ParamType,
@@ -287,14 +287,4 @@ function addNumberFunction(
     sources.number(absent, [], "number", `return ${absent};`);
   } else if (result === "void") sources.number(exportName, names, "void", asTask(call));
   else sources.number(exportName, names, "number", asTask(`return ${call}`));
-}
-
-/** Only numbers and booleans cross, and none is optional: JavaScript can call the export without the bridge. */
-export function takesOnlyNumbers({ scalars, slots, required }: BridgedExport): boolean {
-  return (
-    scalars !== undefined &&
-    required === slots.length &&
-    scalars.result !== "string" &&
-    !scalars.params.includes("string")
-  );
 }

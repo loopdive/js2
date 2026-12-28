@@ -43,6 +43,16 @@ export interface BridgedExport {
   readonly mayBeAbsent?: boolean;
 }
 
+/** Only numbers and booleans cross, and none is optional: JavaScript can call the export without the bridge. */
+export function takesOnlyNumbers({ scalars, slots, required }: BridgedExport): boolean {
+  return (
+    scalars !== undefined &&
+    required === slots.length &&
+    scalars.result !== "string" &&
+    !scalars.params.includes("string")
+  );
+}
+
 export type Scalar = "string" | "number" | "boolean" | "void";
 
 const PLAIN_FLAGS =
