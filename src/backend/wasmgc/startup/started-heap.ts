@@ -47,7 +47,7 @@ export function readStartedHeap(
 ): StartedHeap | undefined {
   const globals = new Map<number, StartedValue>();
   const unread: number[] = [];
-  const code = new LiveCode(module, (index) => unread.push(index));
+  const code = new LiveCode(module, { global: (index) => void unread.push(index) });
   let exports = module.exports.filter(({ name }) => !readsThrownValue(name));
   const publish = (added: typeof exports): void => {
     for (const { desc } of added) {
