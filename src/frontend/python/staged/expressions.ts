@@ -20,6 +20,7 @@ import { assign } from "./targets.js";
 import { formatted, joined, reprOf, textOf } from "./text.js";
 import {
   bool,
+  bytes,
   Cells,
   DictObject,
   float,
@@ -47,6 +48,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   bool: (_, __, { value }) => bool(value),
   none: () => NONE,
   ellipsis: () => ({ kind: "ellipsis" }),
+  bytes: (_, __, { value }) => bytes(value),
   str: (_, __, { value }) => str(value),
   name: (run, scope, at) => {
     if (at.name === "super" && scope.method) return { kind: "builtin", name: "super", call: () => superOf(scope) };
