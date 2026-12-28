@@ -1,25 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10153) A program in CPython's interpreter writes temporary files, which live in its memory. */
-import { readFileSync } from "node:fs";
-import { brotliDecompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { interpretedPython } from "../src/compiler/python-interpreter/program.js";
-import { runPython } from "../src/runtime/python-run.js";
-
-const read = (path: string) => new Uint8Array(readFileSync(new URL(`../${path}`, import.meta.url)));
-const interpreter = {
-  module: read("third_party/cpython/interpreter.wasm"),
-  library: JSON.parse(brotliDecompressSync(read("third_party/cpython/interpreter-library.json.br")).toString()),
-};
-
-/** The lines that the program prints. */
-async function linesOf(program: string): Promise<string[]> {
-  const main = { name: "main.py", text: program };
-  const { binary } = await interpretedPython({ main, beside: new Map(), installed: new Map() }, interpreter);
-  const { output, error } = await runPython(binary);
-  expect(error).toBeUndefined();
-  return output.trimEnd().split("\n");
-}
+import { linesOf } from "./helpers/python-interpreter.js";
 
 const START = `import os, pathlib, shutil, sys, tempfile, time
 p = pathlib.Path(tempfile.mkdtemp())

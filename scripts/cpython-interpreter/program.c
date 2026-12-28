@@ -10,6 +10,7 @@
 PyMODINIT_FUNC PyInit_zlib(void);
 PyMODINIT_FUNC PyInit__bz2(void);
 PyMODINIT_FUNC PyInit__ctypes(void);
+PyMODINIT_FUNC PyInit__sqlite3(void);
 
 /** What libbz2 calls at a fault of its own. */
 void bz_internal_error(int code) { abort(); }
@@ -32,6 +33,7 @@ __attribute__((export_name("js2_start"))) void js2_start(void) {
   PyImport_AppendInittab("zlib", PyInit_zlib);
   PyImport_AppendInittab("_bz2", PyInit__bz2);
   PyImport_AppendInittab("_ctypes", PyInit__ctypes);
+  PyImport_AppendInittab("_sqlite3", PyInit__sqlite3);
   // Python's default without a language of the system: files are UTF-8, not ASCII.
   PyPreConfig before;
   PyPreConfig_InitIsolatedConfig(&before);
