@@ -123,6 +123,9 @@ it.each(["/build/machine.js", "../outside.js", "./../outside.js"])("does not gra
 it.each([
   { ["/" + "ü".repeat(128)]: "long" },
   { "/tmp": "file" },
+  { "/fixture": { text: "", mode: -1 } },
+  { "/fixture": { text: "", mode: 0o1000 } },
+  { "/fixture": { text: "", mode: 0.5 } },
   { "/a": "file", "/a/b": "nested" },
   { "/../secret": "x" },
 ])("rejects ambiguous guest files", async (privateFs) => {
@@ -185,11 +188,15 @@ it("shares a private filesystem across imports in one instance only", { timeout:
       entry,
       `
       import { homedir } from "node:os";
-      import { writeFileSync, readFileSync } from "node:fs";
+      import { writeFileSync, readFileSync, statSync } from "node:fs";
       import { present } from "./check.cjs";
       export function run(write: number): number {
         if (import.meta.filename !== "/main.ts") return -1;
         if (readFileSync("/input.txt").length !== 7 || readFileSync("/input.txt", "utf8") !== "Grüße") return -2;
+        if ((statSync("/input.txt").mode & 0o777) !== 0o644) return -3;
+        if ((statSync("/bin/tool").mode & 0o777) !== 0o755 || !statSync("/bin/tool").isFile()) return -4;
+        if (statSync("/bin").isFile() || readFileSync("/bin/tool", "utf8") !== "Grüße") return -5;
+        if ((statSync("/no-access").mode & 0o777) !== 0) return -6;
         const path = homedir() + "${file}";
         if (write) writeFileSync(path, "ok", {flag: "wx"});
         return present() ? readFileSync(path, "utf8").length : 0;
@@ -202,7 +209,14 @@ it("shares a private filesystem across imports in one instance only", { timeout:
       exports.present = () => existsSync("${file}");`,
     );
     await yieldToRpc();
-    const build = await compileProject(entry, packageEntryCompileOptions("stylelint", { "/input.txt": "Grüße" }));
+    const build = await compileProject(
+      entry,
+      packageEntryCompileOptions("stylelint", {
+        "/input.txt": "Grüße",
+        "/bin/tool": { text: "Grüße", mode: 0o755 },
+        "/no-access": { text: "", mode: 0 },
+      }),
+    );
     if (!build.success) throw new Error(JSON.stringify(build.errors));
     const module = await WebAssembly.compile(build.binary);
     for (const { module: name, name: key } of WebAssembly.Module.imports(module)) {

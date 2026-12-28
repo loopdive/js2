@@ -886,6 +886,8 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   let oracleFailure;
   try {
     nativeModule = await import(entry.url);
+    if (spec.expectedSamples?.some((expected, i) => spec.nativeOperation(nativeModule, spec.samples[i]) !== expected))
+      oracleFailure = `The native ${name} fixtures do not meet the benchmark preconditions`;
   } catch (error) {
     oracleFailure = `native package import failed: ${errorText(error)}`;
   }

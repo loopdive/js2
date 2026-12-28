@@ -614,11 +614,12 @@ export interface CompileOptions extends PreparedProfileOptions {
   platform?: "web" | "node" | "deno";
   /**
    * Provide node:fs and node:fs/promises in memory, local to each standalone instance.
-   * Pass true for empty storage, or a map of absolute guest paths to UTF-8 text.
+   * Pass true for empty storage, or map absolute guest paths to UTF-8 strings (0644)
+   * or { text, mode } with permission bits from 0 through 0o777.
    * Project modules have virtual file URLs. No host files are mounted.
    * Incompatible with a WASI command.
    */
-  privateFs?: boolean | Readonly<Record<string, string>>;
+  privateFs?: import("./node-library/private-files.js").PrivateFiles;
   /** No effect: what a module imports, such as the time for `Date.now()`, follows from its program alone. */
   strictNoHostImports?: boolean;
 }

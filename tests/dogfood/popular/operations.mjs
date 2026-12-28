@@ -165,12 +165,18 @@ export const popularSpecs = {
     ["x", "123", "hello"],
     (p, s) => new p(s).append(";").toString().length,
   ),
-  isexe: probe(
-    "isexe.sync(path)",
-    ["/bin/sh", "/js2-missing-executable", "/bin/ls"],
-    (p, s) => Number(p.sync(s, { ignoreErrors: true })),
-    true,
-  ),
+  isexe: Object.freeze({
+    // Reject a missing host fixture even if the empty guest would agree on all three inputs.
+    expectedSamples: Object.freeze([1, 0, 1]),
+    platform: "node",
+    privateFs: true,
+    ...probe(
+      "isexe.sync(path)",
+      ["/bin/sh", "/js2-missing-executable", "/bin/ls"],
+      (p, s) => Number(p.sync(s, { ignoreErrors: true })),
+      true,
+    ),
+  }),
   "path-key": probe("pathKey({env,platform})", ["PATH", "Path", "path"], (p, s) =>
     p({ platform: "win32", env: { [s]: "bin" } }).charCodeAt(0),
   ),

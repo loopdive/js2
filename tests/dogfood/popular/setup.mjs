@@ -3,7 +3,7 @@
 // directory on first measurement, never in the repository's own node_modules.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -63,14 +63,7 @@ export function setupPopular(name) {
     : entryModule.endsWith(".mjs") || (type === "module" && !entryModule.endsWith(".cjs"))
       ? "esm-project"
       : "cjs-project";
-  // Materialize the install directory through its real package manifest.
-  const privateFs =
-    name === "find-up"
-      ? {
-          "/package.json": readFileSync(join(root, "package.json"), "utf8"),
-          [`/node_modules/${name}/package.json`]: manifest,
-        }
-      : undefined;
+  const privateFs = guestFiles(name, root, manifest);
   return {
     ...(privateFs && { privateFs }),
     root: dir,
@@ -85,4 +78,23 @@ export function setupPopular(name) {
       tarball: json(join(here, "package-lock.json")).packages["node_modules/" + name].resolved,
     },
   };
+}
+
+function guestFiles(name, root, manifest) {
+  if (name === "find-up") {
+    // Materialize the install directory through its real package manifest.
+    return {
+      "/package.json": readFileSync(join(root, "package.json"), "utf8"),
+      [`/node_modules/${name}/package.json`]: manifest,
+    };
+  }
+  if (name === "isexe") {
+    // isexe.sync follows symlinks with stat. Copy only permissions, never executable contents.
+    const files = {};
+    for (const path of ["/bin/sh", "/bin/ls"]) {
+      const stat = statSync(path, { throwIfNoEntry: false });
+      if (stat?.isFile()) files[path] = { text: "", mode: stat.mode & 0o777 };
+    }
+    return files;
+  }
 }
