@@ -30,6 +30,74 @@ def attempt(call, *args):
 
 // What each program prints is what it prints in regular Python.
 describe("#10153 temporary files", { timeout: 60_000 }, () => {
+  it("#10330 distinguishes absent bytecode from read-only packaged files", async () => {
+    const program = `${START}
+import errno, importlib.util
+for directory in sys.path:
+    source = os.path.join(directory, "not_loaded.py")
+    for path in (source + "c", importlib.util.cache_from_source(source)):
+        pathlib.Path(path).unlink(missing_ok=True)
+print("clean")
+missing = "/program/absent"
+attempt(os.remove, missing)
+attempt(os.rmdir, missing)
+attempt(os.rename, missing, p / "moved")
+attempt(os.utime, missing)
+for call, args in [(os.remove, (__file__,)), (os.rmdir, ("/program",)),
+                   (os.rename, (__file__, p / "main.py")), (os.utime, (__file__,))]:
+    try: call(*args)
+    except OSError as error: print(error.errno == errno.EROFS)
+print(os.path.isfile(__file__))
+f = p / "temp"
+f.touch()
+f.unlink()
+attempt(os.remove, f)
+`;
+    expect(await linesOf(program)).toEqual([
+      "clean",
+      ...Array(4).fill("FileNotFoundError"),
+      ...Array(5).fill("True"),
+      "FileNotFoundError",
+    ]);
+  });
+
+  it("#10330 timestamps bytecode written by the program so it can be archived", async () => {
+    const program = `${START}
+import py_compile, zipfile
+script = p / "__main__.py"
+script.write_text("answer = 42\\n")
+compiled = pathlib.Path(py_compile.compile(str(script), doraise=True))
+print(abs(compiled.stat().st_mtime - time.time()) < 60)
+with zipfile.ZipFile(p / "app.zip", "w") as archive:
+    archive.write(compiled, "__main__.pyc")
+    archive.write("/program", "source")
+    archive.write(__file__, "source/main.py")
+with zipfile.ZipFile(p / "app.zip") as archive:
+    print(archive.read("__main__.pyc") == compiled.read_bytes())
+    print(archive.getinfo("source/").date_time == archive.getinfo("source/main.py").date_time)
+print(compiled.parent == p / "__pycache__")
+shutil.rmtree(p)
+print(compiled.exists())
+`;
+    expect(await linesOf(program)).toEqual(["True", "True", "True", "True", "False"]);
+  });
+
+  it("#10330 refuses to create entries under a regular file during extraction", async () => {
+    const program = `${START}
+import zipfile
+target = p / "entry"
+target.write_text("original")
+with zipfile.ZipFile(p / "app.zip", "w") as archive:
+    archive.writestr("entry/child", "new")
+with zipfile.ZipFile(p / "app.zip") as archive:
+    attempt(archive.extractall, p)
+attempt(os.mkdir, target / "child")
+attempt(os.rename, p / "app.zip", target / "child")
+print(target.read_text(), (p / "app.zip").is_file())
+`;
+    expect(await linesOf(program)).toEqual([...Array(3).fill("NotADirectoryError"), "original True"]);
+  });
+
   it("writes, appends, overwrites and cuts", async () => {
     const program = `${START}
 f = p / "a.txt"
