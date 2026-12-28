@@ -35,7 +35,8 @@ import {
   vectorOf,
   type ErrorAnswerBuilders,
 } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
 import {
   IS_OBJECT,
   article,

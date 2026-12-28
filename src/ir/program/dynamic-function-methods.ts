@@ -30,7 +30,7 @@ import { functionSourceText } from "./dynamic-function-operations.js";
 import { objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { byProxy } from "./proxy-dispatch.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
-import { I32, type Arm } from "./dynamic-value-chains.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   vectorOf,
@@ -55,7 +55,7 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, I32, STRING, carried, numberConst } from "./dynamic-value-types.js";
 import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
 import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 

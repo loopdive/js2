@@ -13,6 +13,8 @@ const PREVIEW1 = "wasi_snapshot_preview1";
 const CALLS = {
   fd_read: HOST_CALL_PARAMETERS.fd_read,
   fd_write: HOST_CALL_PARAMETERS.fd_write,
+  fd_pread: HOST_CALL_PARAMETERS.fd_pread,
+  fd_pwrite: HOST_CALL_PARAMETERS.fd_pwrite,
   fd_close: HOST_CALL_PARAMETERS.fd_close,
   fd_fdstat_set_flags: ["i32", "i32"],
   path_open: HOST_CALL_PARAMETERS.path_open,

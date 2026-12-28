@@ -24,6 +24,8 @@ import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
+  /** Guest paths indexed by the checker name. Never derived from a normalized host path. */
+  readonly virtualFilenames?: ReadonlyMap<string, string>;
   /** Internal resolved projection requests; all consume the same semantic module. */
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
   readonly inlineProfile?: {
