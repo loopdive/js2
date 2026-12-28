@@ -6,4 +6,23 @@ module.exports.constants = {
   kProcessFlagWindowsHide: 2,
   kProcessFlagWindowsVerbatimArguments: 4,
 };
-absent(module.exports, ["Process", "getEnvPairs"]);
+module.exports.getEnvPairs = () =>
+  Object.entries(requireBuiltin.library.process.env).map(([key, value]) => key + "=" + value);
+
+function denySpawn(file) {
+  const error = new Error("Access to this API has been restricted. Use --allow-child-process to manage permissions.");
+  error.code = "ERR_ACCESS_DENIED";
+  error.permission = "ChildProcess";
+  error.resource = file;
+  throw error;
+}
+module.exports.denySpawn = denySpawn;
+
+module.exports.Process = class Process {
+  // An unstarted handle owns no event-loop resource.
+  ref() {}
+  unref() {}
+  spawn(file) {
+    denySpawn(file);
+  }
+};
