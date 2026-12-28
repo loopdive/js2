@@ -1,17 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { dirname, sep } from "node:path";
-
 import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { ModuleResolver } from "../../src/index.ts";
+import { projectGraphRoot } from "../../src/project-resolution.ts";
 import { withNodeModules } from "../../src/node-library/with-node-modules.ts";
 import { resolveCjsLoaderGraph } from "../../src/resolve/cjs-loader-graph.ts";
-
-// (#10029) Keep the outermost node_modules so #9089 can identify the package of
-// each file, including dependencies hoisted above a nested driver.
-function graphRoot(entry) {
-  const boundary = entry.indexOf(`${sep}node_modules${sep}`);
-  return boundary < 0 ? dirname(entry) : entry.slice(0, boundary + 1);
-}
 
 /**
  * The program of the file `path`, resolved from the packages installed in `root` (standalone: ESM `exports` maps, the
@@ -22,7 +14,7 @@ function graphRoot(entry) {
 export async function resolvedProgram(root, path, exports) {
   const resolver = new ModuleResolver(root, { allowJs: true, target: "standalone" });
   const entry = resolver.canonicalize(path);
-  const { files, fileKeys, projectResolutions } = resolveCjsLoaderGraph(entry, graphRoot(entry), resolver);
+  const { files, fileKeys, projectResolutions } = resolveCjsLoaderGraph(entry, projectGraphRoot(entry), resolver);
   const [unresolved] = resolver.getDiagnostics();
   if (unresolved) throw new Error(`${unresolved.file}:${unresolved.line}: ${unresolved.message}`);
   const key = fileKeys.get(entry);

@@ -275,6 +275,7 @@
     "check:npm": "npx tsx scripts/npm-corpus/run.mts --guard --compare scripts/npm-corpus/guard.jsonl --out .tmp/npm-guard.jsonl --jobs 4",
     "check:npm-command": "npx tsx scripts/npm-corpus/command-line.mts",
     "check:library": "bash scripts/build-test262-bundles.sh && node scripts/library-guard/run.mjs",
+    "refresh:benchmarks:eval": "npx tsx scripts/generate-eval-benchmark.mts",
     "refresh:benchmarks:acorn": "pnpm run build:compiler-bundle && node scripts/generate-acorn-benchmark.mjs",
     "benchmark:octane": "node benchmarks/octane/run.mjs",
     "benchmark:octane:fetch": "node benchmarks/octane/fetch.mjs",
