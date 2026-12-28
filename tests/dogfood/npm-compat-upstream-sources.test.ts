@@ -6,19 +6,32 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import {
+  NPM_COMPAT_CATALOG,
+  NPM_COMPAT_CATALOG_NAMES,
+  NPM_COMPAT_LEGACY_PACKAGE_NAMES,
+} from "./npm-compat-catalog.mjs";
 import { NPM_COMPAT_UPSTREAM_SOURCES } from "./npm-compat-upstream-sources.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 describe("npm-compat upstream GitHub source pins", () => {
-  it("covers every package rendered on npm-compat exactly once", () => {
+  it("pins the active package list exactly once before its first report is published", () => {
+    const expected = new Set([...NPM_COMPAT_CATALOG_NAMES, ...NPM_COMPAT_LEGACY_PACKAGE_NAMES]);
+    expect(NPM_COMPAT_UPSTREAM_SOURCES.map((pin) => pin.name).sort()).toEqual([...expected].sort());
+  });
+
+  it("checks source versions against every pinned tarball and the published legacy packages", () => {
+    const versions = new Map(NPM_COMPAT_UPSTREAM_SOURCES.map((pin) => [pin.name, pin.version]));
+    for (const { name, version } of NPM_COMPAT_CATALOG) expect(versions.get(name)).toBe(version);
+
     const report = JSON.parse(readFileSync(join(HERE, "../../benchmarks/results/npm-compat.json"), "utf-8"));
     const rendered = report.packages ?? report.results ?? report;
-    const expected = rendered
-      .map((entry: { name: string; version: string }) => `${entry.name}@${entry.version}`)
-      .sort();
-    const actual = NPM_COMPAT_UPSTREAM_SOURCES.map((entry) => `${entry.name}@${entry.version}`).sort();
-    expect(actual).toEqual(expected);
+    for (const name of NPM_COMPAT_LEGACY_PACKAGE_NAMES) {
+      const entries = rendered.filter((entry: { name: string }) => entry.name === name);
+      expect(entries).toHaveLength(1);
+      expect(versions.get(name)).toBe(entries[0].version);
+    }
   });
 
   it("uses immutable commits and valid executable adapters", () => {
