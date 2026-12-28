@@ -46,7 +46,7 @@ export function stringConstantRead(
     const at = p.constant(Math.min(Number(name), PAST_THE_END));
     return { at, isIndex: p.below(at, length) };
   };
-  return indexRead(b, instr, recv, index, absent, result);
+  return indexRead(b, instr, recv, index, absent, result, name === "0");
 }
 
 /**
@@ -81,14 +81,20 @@ function indexRead(
   index: (p: Positions, length: IrValueId) => { readonly at: IrValueId; readonly isIndex: IrValueId },
   absent: Arm,
   result: IrValueId,
+  first = false,
 ): IrInstr[] {
   const [text, ref] = [b.fresh(), b.fresh()];
   const body: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [recv], text), carried(text, ref)];
   const p = positions(b.fresh, body);
   const length = p.length(text);
   const { at, isIndex } = index(p, length);
-  const end = p.unitEnd(at, length);
-  const unit = (r: IrValueId) => [realmCall("js.object.string-substring", [ref, at, end], r)];
+  // Only a valid index reaches the substring. Its successor is at most the length.
+  const end = p.add(at, p.constant(1));
+  const slice: Arm = (r) => [realmCall("js.object.string-substring", [ref, at, end], r)];
+  // At index zero a nonempty string shorter than two UTF-16 units is its own answer.
+  const single = first ? p.below(length, p.constant(2)) : undefined;
+  const unit: Arm =
+    single === undefined ? slice : (r) => [b.branch(single, (t) => [carried(text, t)], slice, r, b.carrier)];
   return [...body, b.branch(isIndex, unit, absent, result, b.carrier)];
 }
 

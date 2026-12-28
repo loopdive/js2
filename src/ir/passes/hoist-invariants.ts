@@ -14,12 +14,11 @@
 import { writesMemory, type IrEffects } from "../analysis/effects.js";
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
-import { mayTrap, neverFails, receiverOf, type Definitions } from "../analysis/speculation.js";
+import { neverFails, receiverOf, type Definitions } from "../analysis/speculation.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
 import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
-import { asValueId, directUses, type IrConst, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
-import { isWordOperator } from "../core/number-operators.js";
+import { asValueId, type IrConst, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { asVal, type IrType } from "../core/types.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
 import { dropInstruction, rewriteInstructions } from "../packed/edits.js";
@@ -28,7 +27,8 @@ import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { conditionBuffer } from "../packed/places.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { RowEffects } from "../packed/row-effects.js";
-import { renameDirectOperands } from "./inline-small.js";
+import { invariantInputs, isCheap, isGuardedRemainder, isRemainderCall } from "./invariant-operations.js";
+import { renameDirectOperands, renameInstrOperands } from "./inline-small.js";
 import { flattenChoice, reuseStringBounds } from "./read-flat-strings.js";
 
 function zeroOf(type: IrType): IrConst {
@@ -66,37 +66,9 @@ export function hoistInvariants(fn: IrFunction, nativeStrings = false): IrFuncti
   });
 }
 
-/** Operators that take several machine instructions, or a slow one. */
-const SLOW_OPERATORS: ReadonlySet<string> = new Set([
-  "f32.div",
-  "f32.sqrt",
-  "f64.div",
-  "f64.sqrt",
-  "i32.trunc_sat_f64_s",
-  "f64x2.splat",
-]);
-
-/** It takes about as long as a read of a local, so it is only copied, for something else that moves. */
-function isCheap(instr: IrInstr, nativeStrings: boolean): boolean {
-  switch (instr.kind) {
-    case "coerce.to_externref":
-      return nativeStrings;
-    case "const":
-    case "select":
-    case "slot.read":
-      return true;
-    case "unary":
-      return !SLOW_OPERATORS.has(instr.op);
-    case "binary":
-      return !SLOW_OPERATORS.has(instr.op) && !mayTrap(instr.op) && !isWordOperator(instr.op);
-    default:
-      return false;
-  }
-}
-
 /** It only moves together with the question whether the loop runs: it is slow, or the address may be none. */
 const needsFirstPass = ({ kind }: IrInstr): boolean =>
-  kind === "intrinsic" || kind === "memory.load" || kind === "call";
+  kind === "intrinsic" || kind === "memory.load" || kind === "call" || kind === "if" || kind === "string.concat";
 
 class LoopInvariants {
   private readonly front: IrInstr[] = [];
@@ -164,12 +136,14 @@ class LoopInvariants {
     for (let row = first; row !== NONE; row = packed.next[row]!) {
       const instr = packed.sources[row]!;
       if (instr.kind === "labeled.block") this.collect(packed.bufferOf(row, 0));
-      else if (this.scanning && instr.kind === "if") {
-        const join = flattenChoice(instr, this.definitions);
-        if (join && this.isInvariant(join, row)) this.move(join, row);
-      } else if (this.isInvariant(instr, row)) {
-        if (isCheap(instr, this.nativeStrings)) this.copyable.add(instr.result!);
-        else this.move(instr, row);
+      else {
+        const candidate =
+          this.scanning && instr.kind === "if" ? (flattenChoice(instr, this.definitions) ?? instr) : instr;
+        if (this.isInvariant(candidate, row)) {
+          if (candidate.kind === "string.const" || isCheap(candidate, this.nativeStrings))
+            this.copyable.add(candidate.result!);
+          else this.move(candidate, row);
+        }
       }
       const own = this.effects.of(row);
       this.mayHaveLeft ||= own.control || own.throws;
@@ -186,7 +160,7 @@ class LoopInvariants {
     return (
       instr.result !== null &&
       this.canLeaveLoop(instr, row) &&
-      directUses(instr).every((use) => {
+      invariantInputs(instr).every((use) => {
         const definition = this.rows.get(use);
         return definition === undefined || this.copyable.has(use) || this.moved.has(definition);
       })
@@ -194,12 +168,15 @@ class LoopInvariants {
   }
 
   private canLeaveLoop(instr: IrInstr, row: number): boolean {
+    if (instr.kind === "if") return this.nativeStrings && isGuardedRemainder(instr);
+    if (instr.kind === "string.const") return this.nativeStrings && !instr.materializer && !instr.message;
+    if (instr.kind === "string.concat") return this.nativeStrings && instr.concatMode === "immutable";
     // The native formatter takes an f64 and returns an immutable primitive. Its private cache is invisible to JS.
     // The same binding can be a host import outside standalone, where a call remains a full barrier.
     if (instr.kind === "call") {
       const symbol = calledIntrinsic(instr);
       return (
-        (this.nativeStrings && symbol === IR_ASYNC_NUMBER_TO_STRING_FN) ||
+        (this.nativeStrings && (symbol === IR_ASYNC_NUMBER_TO_STRING_FN || isRemainderCall(instr))) ||
         (this.scanning && symbol === "js.object.string-flatten")
       );
     }
@@ -229,7 +206,7 @@ class LoopInvariants {
     if (!always && test === undefined) return;
     this.moved.add(row);
     this.copyOperands(instr);
-    const early = renameDirectOperands(instr, this.copies);
+    const early = renameInstrOperands(instr, this.copies);
     this.front.push(test === undefined ? early : this.onlyIf(test, early));
   }
 
@@ -237,12 +214,22 @@ class LoopInvariants {
   private copyOperands(instr: IrInstr): void {
     const needed = new Set<IrValueId>();
     const add = (user: IrInstr): void => {
-      for (const use of directUses(user)) if (this.copyable.has(use) && !this.copies.has(use)) needed.add(use);
+      for (const use of invariantInputs(user)) if (this.copyable.has(use) && !this.copies.has(use)) needed.add(use);
     };
     add(instr);
     if (needed.size === 0) return;
     for (const value of needed) add(this.definitions.get(value)!);
-    for (const value of this.copyable) if (needed.has(value)) this.copy(this.definitions.get(value)!, this.copies);
+    for (const value of this.copyable) {
+      if (!needed.has(value)) continue;
+      const operand = this.definitions.get(value)!;
+      if (operand.kind !== "string.const") this.copy(operand, this.copies);
+      else {
+        // Keep a literal's one allocation site, including when several joins need it.
+        this.moved.add(this.rows.get(value)!);
+        this.front.push(operand);
+        this.copyable.delete(value);
+      }
+    }
   }
 
   private copy(instr: IrInstr, copies: Map<IrValueId, IrValueId>): void {

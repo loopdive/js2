@@ -30,6 +30,125 @@ def attempt(call, *args):
 
 // What each program prints is what it prints in regular Python.
 describe("#10153 temporary files", { timeout: 60_000 }, () => {
+  it("#10357 shares a file across links, renames and unlinked open handles", async () => {
+    const program = `${START}
+a, b, c = p / "a", p / "b", p / "c"
+a.write_bytes(b"abc")
+original = a.stat().st_ino
+os.link(a, b)
+os.link(b, c)
+print(a.samefile(c), b.stat().st_nlink)
+print(all(entry.inode() == original for entry in os.scandir(p)))
+os.rename(a, b)
+print(a.exists(), b.exists(), c.stat().st_nlink)
+with b.open("ab") as out:
+    out.write(b"-" * 32768)
+print(a.stat().st_size, len(c.read_bytes()))
+c.write_bytes(b"xyz")
+os.utime(c, (1234567890, 1234567890))
+print(a.read_bytes(), b.stat().st_mtime == 1234567890)
+with a.open("r+b", buffering=0) as first, b.open("rb", buffering=0) as second:
+    a.unlink()
+    print(os.fstat(first.fileno()).st_nlink)
+    b.rename(p / "moved")
+    print((p / "moved").stat().st_ino == original)
+    a.write_bytes(b"new")
+    os.replace(a, c)
+    print(c.read_bytes(), c.stat().st_ino != original, os.fstat(first.fileno()).st_nlink)
+    (p / "moved").unlink()
+    print(os.fstat(first.fileno()).st_nlink, os.fstat(second.fileno()).st_nlink)
+    first.write(b"!")
+    print(second.read(), c.read_bytes())
+print(c.stat().st_nlink)
+c.unlink()
+p.rmdir()`;
+    expect(await linesOf(program)).toEqual([
+      "True 3",
+      "True",
+      "True True 3",
+      "32771 32771",
+      "b'xyz' True",
+      "2",
+      "True",
+      "b'new' True 1",
+      "0 0",
+      "b'!yz' b'new'",
+      "1",
+    ]);
+  });
+
+  it("#10357 protects the source and destination and keeps the link count on failures", async () => {
+    const program = `${START}
+import errno
+file = p / "data"
+file.write_bytes(b"ok")
+folder = p / "folder"
+folder.mkdir()
+target = p / "alias"
+for old, new, code in [
+    (file, file, errno.EEXIST),
+    (file, folder, errno.EEXIST),
+    (folder, target, errno.EPERM),
+    (target, file, errno.ENOENT),
+    (file, target / "file", errno.ENOENT),
+    (file, file / "file", errno.ENOTDIR),
+    (file, str(target) + "/", errno.ENOENT),
+    (str(file) + "/", target, errno.ENOTDIR),
+    (__file__, target, errno.EROFS),
+    (file, "/program/alias", errno.EROFS),
+    ("/program/missing", target, errno.ENOENT),
+]:
+    try:
+        os.link(old, new)
+        raise AssertionError((old, new))
+    except OSError as error:
+        assert error.errno == code, (old, new, error)
+print(file.stat().st_nlink, file.read_bytes(), target.exists())`;
+    expect(await linesOf(program)).toEqual(["1 b'ok' False"]);
+  });
+
+  it("#10357 shares timestamps across links and keeps flags on each open file description", async () => {
+    const program = `${START}
+import stat
+a, b = p / "f", p / "g"
+a.write_bytes(b"one")
+os.link(a, b)
+def check_times(path):
+    s = path.stat()
+    print(s.st_atime_ns, s.st_mtime_ns)
+times = (1002003000, 4005006000)
+os.utime(a, ns=times)
+check_times(b)
+os.utime(p, ns=times)
+check_times(p)
+with b.open("ab", buffering=0) as writer, a.open("rb") as reader:
+    fd = writer.fileno()
+    os.utime(fd, ns=times[::-1])
+    check_times(a)
+    os.set_blocking(fd, False)
+    print(os.get_blocking(fd), os.get_blocking(reader.fileno()))
+    writer.seek(0)
+    writer.write(b"two")
+    print(reader.read())
+with open(os.devnull, "wb") as sink:
+    print(stat.S_ISCHR(os.stat(os.devnull).st_mode), stat.S_ISCHR(os.fstat(sink.fileno()).st_mode))
+    sink.write(b"data")
+attempt(open, p, "xb")
+attempt(shutil.copyfile, a, str(p / "absent") + "/")
+print((p / "absent").exists())`;
+    expect(await linesOf(program)).toEqual([
+      "1002003000 4005006000",
+      "1002003000 4005006000",
+      "4005006000 1002003000",
+      "False True",
+      "b'onetwo'",
+      "True True",
+      "FileExistsError",
+      "FileNotFoundError",
+      "False",
+    ]);
+  });
+
   it("#10330 distinguishes absent bytecode from read-only packaged files", async () => {
     const program = `${START}
 import errno, importlib.util

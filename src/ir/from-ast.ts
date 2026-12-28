@@ -5,6 +5,7 @@
 // this file (`lowering/`, `dynamic/`, `strings/`, ...). A shape without a lowering refuses with an `IrUnsupportedError`
 // rather than approximate.
 
+import type { NamespaceAccess } from "./modules/module-export-resolution.js";
 import {
   emitBindingReferenceError,
   emitInitializedCheck,
@@ -623,7 +624,6 @@ import {
   descriptorDefinitionValues,
 } from "./objects/open-object-carrier.js";
 import {
-  isStatementDynamicModuleCall,
   localValueDeclaration,
   makeIrDeclaredPrimitiveExpressionClassifier,
   makeIrPrimitiveExpressionClassifier,
@@ -687,9 +687,10 @@ import {
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
+import { lowerImmediateRead } from "./functions/immediate-member-reads.js";
 import { constantTarget } from "./functions/constant-callees.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
-import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
+import { directCallArityPlan, publishDirectArguments, refuseUncountedSpread } from "./functions/direct-call-arity.js";
 import {
   bindEntryThis,
   callArgs,
@@ -4030,7 +4031,7 @@ function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId |
   return functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
 }
 
-/** (#9115) The array `expr` makes, where the program uses it only as such and no vector stands for it. */
+/** (#9115) A proven array or an immediate choice from it where no number vector stands for it. */
 function lowerProvenArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
   if (cx.resolver?.numberVectors?.isVector(expr)) return undefined;
   return cx.resolver?.sealedSites?.array(expr, cx.builder, {
@@ -4956,8 +4957,9 @@ function lowerPreparedOrdinaryPropertyRead(expr: ts.PropertyAccessExpression, cx
 }
 
 /** (#8093) `ns.x` of a namespace import: the binding of the export `x` names, read live (§10.4.6.8 [[Get]]). */
-function lowerNamespaceExportRead(expr: ts.PropertyAccessExpression, cx: LowerCtx): IrValueId | undefined {
+function lowerNamespaceExportRead(expr: NamespaceAccess, cx: LowerCtx, dynamicOnly = false): IrValueId | undefined {
   const binding = cx.resolver?.resolveNamespaceExport?.(expr);
+  if (dynamicOnly && binding?.type.kind !== "dynamic") return;
   return binding && lowerResolvedModuleBindingRead(expr.name.text, binding, cx);
 }
 
@@ -6428,21 +6430,6 @@ function lowerSuperConstructorCall(expr: ts.CallExpression, cx: LowerCtx): null 
   return null;
 }
 
-function readsDynamicModuleCallee(
-  call: ts.CallExpression,
-  name: ts.Identifier,
-  binding: ScopeBinding | undefined,
-  lane: boolean,
-  cx: LowerCtx,
-): boolean {
-  const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
-  return (
-    (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
-    !cx.directCalls?.has(call) &&
-    (lane ? inHome(name) : isStatementDynamicModuleCall(call, inHome))
-  );
-}
-
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   const compilerCall = lowerCompilerCall(expr, cx, lowerExpr);
   if (compilerCall !== undefined) return compilerCall;
@@ -6463,7 +6450,16 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (expr.questionDotToken)
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`);
   const known = cx.resolver?.knownCallSignature?.(expr);
-  const constant = functionObjects.onPreparedDynamicLane(cx.resolver) ? constantTarget(expr, cx) : undefined;
+  const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
+  if (prepared && !cx.sourceMap && !cx.objectEnvironment && (!known || isDynamicClosureSignature(known))) {
+    const read = lowerImmediateRead(
+      expr,
+      () => functionObjectLoweringHost(cx),
+      (access) => lowerNamespaceExportRead(access, cx, true),
+    );
+    if (read !== undefined) return read;
+  }
+  const constant = prepared ? constantTarget(expr, cx) : undefined;
   const signature = known ?? constant?.signature;
   if (signature) {
     const callee = lowerExpr(expr.expression, cx, irDynamic());
@@ -6586,7 +6582,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const read = classifyIdentifierRead(expr.expression, cx);
   const dynamicModuleCallee =
     functionObjects.callsGlobalValue(read, cx.resolver) ||
-    readsDynamicModuleCallee(expr, expr.expression, binding, lane, cx);
+    functionObjects.readsDynamicModuleCallee(expr, expr.expression, binding, lane, cx);
   if (bindingLogicalType?.kind === "dynamic" || dynamicModuleCallee) {
     const scriptVar =
       dynamicModuleCallee && cx.checker ? localValueDeclaration(expr.expression, cx.checker) : undefined;
@@ -6633,11 +6629,13 @@ function lowerDirectCall(
       `ir/from-ast: exact fnctor native-string boundary disagrees with its direct-call plan (${cx.funcName})`,
     );
   }
-  // Slice 8a (#1169g): spread args with statically-known sources
-  // (ArrayLiteralExpression with no nested spread). Expand at compile
-  // time to one IR arg per literal element. The pre-expansion arity
-  // check below counts spread elements as their literal element count.
-  const expandedArgExprs = expandStaticSpreadArgs(expr.arguments, cx.funcName);
+  const expandedArgExprs = countedArguments(expr.arguments);
+  if (!expandedArgExprs) {
+    // (#8620) A direct namespace plan excludes rewritten bindings and callees that observe the receiver (#8879).
+    if (ts.isPropertyAccessExpression(expr.expression) && cx.resolver?.resolveNamespaceExport?.(expr.expression))
+      return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
+    return refuseUncountedSpread(cx.funcName);
+  }
   const arity = directCallArityPlan(direct, expandedArgExprs.length, cx);
   if (expandedArgExprs.length !== calleeSig.params.length && arity === null) {
     demoteToLegacy(
@@ -6758,7 +6756,7 @@ function lowerClosureCall(
   if (signature.returnType === null && !statementPosition) {
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
   }
-  const expandedArgExprs = expandStaticSpreadArgs(argExprs, cx.funcName);
+  const expandedArgExprs = countedArguments(argExprs) ?? refuseUncountedSpread(cx.funcName);
   // (#7926) The all-dynamic contract pads a missing argument with `undefined`, from which the callee's entry takes
   // its default; only a typed signature's f64 default suffix bounds the count from below.
   const dynamicContract = isDynamicClosureSignature(signature);
@@ -7723,16 +7721,11 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
   });
 }
 
-/**
- * A method call whose result is discarded. Statement calls enter
- * `lowerMethodCallWithSourcePlan` directly rather than through `lowerExpr`,
- * so a certified native-buffer call (a DataView setter) is matched here.
- */
+/** Statement calls bypass `lowerExpr`, so match namespace and native-buffer calls here too. */
 function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAccessExpression, cx: LowerCtx): void {
   if (lowerPreparedOptionalChain(expr, cx) !== undefined) return;
   // (#9173) No dispatcher knows the functions that such a call reaches.
   if (cx.resolver?.knownCallSignature?.(expr)) return void lowerCall(expr, cx, /* statementPosition */ true);
-  // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
   if (lowerNumberBufferWrite(expr, numberBufferHost(cx))) return;
