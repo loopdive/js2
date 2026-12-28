@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10012) A development build puts a WASI command that needs Node's own library on a compiled one, too. */
-import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NODE_COMMAND_LIBRARY, NODE_IMAGE } from "../src/compiler/node-image.js";
 import { nodeCommandImageText } from "../src/compiler/node-image-text.js";
@@ -12,6 +11,7 @@ import { wholeModules } from "../src/node-library/library-text.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { compileOnLibrary } from "./helpers/program-on-library.js";
 import { storedLibrary } from "./helpers/stored-library.js";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
 import { runWasiModule } from "./helpers/wasi-command.js";
 
 const checksItself = preparedValidationEnabled();
@@ -24,7 +24,8 @@ beforeAll(async () => {
 
 describe("a WASI command that needs Node's own library", { timeout: 240_000 }, () => {
   let questions: string[];
-  beforeEach(() => {
+  beforeEach(async () => {
+    await yieldToRpc();
     questions = [];
     setPreparedValidation(false);
     const read = (question: string) => {
@@ -39,7 +40,6 @@ describe("a WASI command that needs Node's own library", { timeout: 240_000 }, (
   });
 
   const build = async (source: string, options?: CompileOptions) => {
-    await setImmediate(); // A build holds the thread for seconds, and the test runner has to hear from it in between.
     const result = await compile(source, { ir: true, fileName: "input.js", target: "wasi", ...options });
     expect(result.errors).toEqual([]); // A program that does not fit on the library is compiled with a warning.
     return result.binary;
@@ -102,7 +102,7 @@ describe("a WASI command that needs Node's own library", { timeout: 240_000 }, (
     const message = expect.stringContaining("asks the system, and the compiled library its embedder") as string;
     expect(result.errors).toEqual([expect.objectContaining({ severity: "warning", file: "input.js", message })]);
     useLibraryStore(undefined);
-    await setImmediate();
+    await yieldToRpc();
     expect(result.binary).toEqual((await compile(source, options)).binary);
     expect((await runWasiModule(result.binary)).out).toBe("a/b\n");
   });
