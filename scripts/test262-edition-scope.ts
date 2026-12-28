@@ -1,12 +1,10 @@
 #!/usr/bin/env node --experimental-strip-types
 /**
- * #7551 — the per-merge test262 scope: the CURRENT ES edition, on the IR path.
+ * The merge queue measures every numbered ES edition on the IR path.
  *
- * The full corpus is measured daily. Every merge measures only the edition
- * being worked on (`scripts/test262-current-edition.json`) and compares it,
- * test by test, with the nearest earlier IR measurement on the same lineage.
- * A test of the edition that passed there and does not pass now is a
- * regression on the goal metric, and fails the report.
+ * Compare each test with the nearest earlier IR measurement on the same lineage.
+ * The daily full run adds the tests outside any edition. The website still
+ * reports the selected edition separately.
  *
  * Editions are classified by `classifyTest262File`, the edition ratchet's own
  * classifier, so "ES5" means the same set of files in both places.
@@ -30,7 +28,7 @@
  *
  * Scopes (#8864):
  *   current     the edition the site shows fresh
- *   gated       what the merge queue measures: every edition through `gatedThrough`
+ *   gated       every numbered edition (`gatedThrough: "all"`)
  *   rest        everything the runner discovers that is not gated (#9061)
  *   protected   every other test that ever passed, measured after the merge
  *               (TEST262_EVERGREEN_FILE, written by scripts/test262-evergreen.ts)
@@ -41,14 +39,14 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ALL_TEST_CATEGORIES, findCategoryTestFiles } from "../tests/test262-categories.ts";
 import { classifyTest262File, editionStringToYear } from "./generate-editions.ts";
 import { ghWithRetry } from "./lib/gh-api-retry.mjs";
-import { readEvergreen } from "./test262-evergreen.ts";
+import { collect, EVERGREEN_FILE, readEvergreen } from "./test262-evergreen.ts";
 import { preparedSelfCheckSummary } from "./test262-prepared-self-checks.mjs";
 import {
   type NonPassReasons,
@@ -84,22 +82,22 @@ const MAX_BASELINE_DISTANCE = 25;
 export interface CurrentEdition {
   edition: string;
   year: number;
-  /** The merge queue gates every edition through this one (#8864). */
+  /** "all" includes the draft and any future edition the classifier returns. */
   gatedThrough: string;
   gatedYear: number;
   chunks: number;
 }
 
 export function readCurrentEdition(path = CURRENT_EDITION_CONFIG): CurrentEdition {
-  const { edition, gatedThrough = edition, chunks } = JSON.parse(readFileSync(path, "utf-8"));
+  const { edition, gatedThrough = "all", chunks } = JSON.parse(readFileSync(path, "utf-8"));
   const yearOf = (name: unknown): number => {
     const year = typeof name === "string" ? editionStringToYear(name) : undefined;
-    // Only a published edition is a measurable scope; the sentinels are residues.
+    // The classifier's negative sentinels belong to no numbered edition.
     if (year === undefined || year < 5) throw new Error(`${path}: "${name}" is not an ES edition`);
     return year;
   };
   const year = yearOf(edition);
-  const gatedYear = yearOf(gatedThrough);
+  const gatedYear = gatedThrough === "all" ? Infinity : yearOf(gatedThrough);
   if (gatedYear < year) throw new Error(`${path}: gatedThrough ${gatedThrough} is earlier than ${edition}`);
   if (!Number.isInteger(chunks) || chunks < 1) throw new Error(`${path}: chunks must be a positive integer`);
   return { edition, year, gatedThrough, gatedYear, chunks };
@@ -142,7 +140,7 @@ export function gatedScope(label: string, gatedYear: number): Scope {
 
 /** What the merge queue does not measure: with a gated measurement of the same commit, the whole corpus (#9061). */
 export function restScope(gatedYear: number): Scope {
-  return { label: "ungated editions", includes: (_file, year) => !isGated(year, gatedYear) };
+  return { label: "tests outside the gated editions", includes: (_file, year) => !isGated(year, gatedYear) };
 }
 
 /** What the merge queue does not measure but must not lose. */
@@ -195,7 +193,7 @@ export interface ScopeMeta {
   target?: string;
   scope: "edition" | "full";
   edition?: string;
-  /** The gated scope (#8864): the last edition measured beside `edition`. */
+  /** The queue's range, either "all" or a historical upper bound. */
   gatedThrough?: string;
   sourceSha: string;
   test262Sha: string;
@@ -203,6 +201,11 @@ export interface ScopeMeta {
 
 /** Why a measurement cannot serve as this run's baseline, or null when it can. */
 function baselineMismatch(baseline: ScopeMeta, current: ScopeMeta): string | null {
+  for (const key of ["compilerPath", "target"] as const)
+    if (current[key] && baseline[key] !== current[key])
+      return `it measured ${key} ${baseline[key]}, this run ${current[key]}`;
+  // The site's selected edition can change independently of the queue.
+  if (current.gatedThrough === "all" && baseline.gatedThrough) return null;
   if (baseline.scope === "edition" && baseline.edition !== current.edition)
     return `it measured ${baseline.edition}, this run measures ${current.edition}`;
   // A narrower baseline is fine (its editions stay gated); of a wider one, every extra row would read as lost.
@@ -412,6 +415,8 @@ export interface Report {
   timeoutWatch: WatchEntry[];
   /** #8864, protected scope only: ever-green tests that do not pass now, new losses and old ones. */
   lostEvergreen?: { file: string; now: string }[];
+  /** Queue rows compared against main's pass history instead of the earlier artifact. */
+  historyRows?: number;
   /** #7568: why the edition's rows do not pass; absent when building it failed. */
   nonPassReasons?: NonPassReasons;
 }
@@ -420,6 +425,7 @@ const LIST_LIMIT = 200;
 
 /** What the report covers, for its readers. */
 function reportTitle(r: Report): string {
+  if (r.gatedThrough === "all") return "all numbered ES editions";
   return r.gatedThrough && r.gatedThrough !== r.edition ? `${r.edition} through ${r.gatedThrough}` : r.edition;
 }
 
@@ -454,6 +460,7 @@ export function renderSummary(r: Report): string {
   if (b.sha === EVER_GREEN_RULE_SHA)
     lines.push("No earlier measurement: compared with the ever-green rule (every test that ever passed still passes).");
   else lines.push(`Compared with the measurement of \`${b.sha}\`${b.runId ? ` (run ${b.runId})` : ""}${distance}.`);
+  if (r.historyRows) lines.push(`Pass history from main supplied ${r.historyRows} missing baseline rows.`);
   if (b.test262Changed)
     lines.push(`test262 revision changed: \`${b.test262Changed.from}\` → \`${b.test262Changed.to}\`.`);
   lines.push("");
@@ -607,6 +614,13 @@ export function candidateRejection(dir: string, current: ScopeMeta): string | nu
   return baselineMismatch(JSON.parse(readFileSync(join(dir, "scope.json"), "utf-8")), current);
 }
 
+// A pre-switch edition run still knows about ES5 and ES2015. The protected
+// lane remembers later passes. Read that list once during the transition,
+// or to recover from expired artifacts, before either pass of the verdict.
+function needsPassHistory(current: ScopeMeta, previous?: ScopeMeta): boolean {
+  return current.gatedThrough === "all" && previous?.scope !== "full" && previous?.gatedThrough !== "all";
+}
+
 function cmdFetchBaseline(args: string[]): void {
   const from = required(args, "--from");
   const dest = required(args, "--dest");
@@ -622,6 +636,7 @@ function cmdFetchBaseline(args: string[]): void {
     .split("\n")
     .filter(Boolean);
   const candidates = baselineCandidates(lineage, listArtifacts(repo, names), names).slice(0, MAX_BASELINE_DOWNLOADS);
+  let previous: ScopeMeta | undefined;
   for (const { artifact, distance } of candidates) {
     rmSync(dest, { recursive: true, force: true });
     gh("run", "download", String(artifact.runId), "--repo", repo, "--name", artifact.name, "--dir", dest);
@@ -630,14 +645,21 @@ function cmdFetchBaseline(args: string[]): void {
       console.log(`skipped ${artifact.name} of ${artifact.sha} (run ${artifact.runId}): ${rejection}`);
       continue;
     }
+    previous = JSON.parse(readFileSync(join(dest, "scope.json"), "utf-8"));
     writeFileSync(join(dest, "baseline-ref.json"), JSON.stringify({ ...artifact, distance }) + "\n");
     console.log(`baseline: ${artifact.name} of ${artifact.sha} (run ${artifact.runId}, distance ${distance})`);
-    return;
+    break;
   }
-  rmSync(dest, { recursive: true, force: true });
-  console.log(
-    `no comparable measurement among ${candidates.length} candidate(s) on the ${lineage.length} first-parent commit(s) from ${from}`,
-  );
+  if (!previous) {
+    rmSync(dest, { recursive: true, force: true });
+    console.log(`no comparable measurement among ${candidates.length} candidate(s) from ${from}`);
+  }
+  if (needsPassHistory(current, previous)) {
+    const history = collect(repo, ghWithRetry);
+    if (!history.files.length) throw new Error("Cannot seed the all-edition comparison without previous passing tests");
+    mkdirSync(dest, { recursive: true });
+    writeFileSync(join(dest, EVERGREEN_FILE), JSON.stringify(history) + "\n");
+  }
 }
 
 function readJsonIfPresent(path: string): unknown {
@@ -648,6 +670,8 @@ function cmdReport(args: string[]): void {
   const meta: ScopeMeta = JSON.parse(readFileSync(required(args, "--meta"), "utf-8"));
   const test262 = required(args, "--test262");
   const editions = arg(args, "--editions");
+  if (editions === "gated" && (meta.scope !== "edition" || meta.gatedThrough !== readCurrentEdition().gatedThrough))
+    throw new Error("The measurement metadata does not match the queue's configured scope");
   const paths = new Set(scopePaths(test262, readScope(editions)));
   const dir = arg(args, "--baseline-dir");
   let baseline: Parameters<typeof buildReport>[0]["baseline"];
@@ -661,18 +685,25 @@ function cmdReport(args: string[]): void {
       watch: readWatch(readJsonIfPresent(join(dir, "timeout-watch.json"))),
     };
   }
-  // The rows a rule says must pass, for those the earlier measurement lacks.
-  let rule: StatusMap | undefined;
   let evergreen: Set<string> | undefined;
-  if (editions === "protected") {
-    const everPassed = readEvergreen();
+  let historyRows = 0;
+  const protectedRun = editions === "protected";
+  const seed = needsPassHistory(meta, baseline?.meta);
+  if (protectedRun || seed) {
+    const everPassed = readEvergreen(protectedRun ? undefined : join(required(args, "--baseline-dir"), EVERGREEN_FILE));
     evergreen = new Set([...paths].filter((file) => everPassed.has(file)));
-    rule = everGreenRuleStatuses(evergreen, baseline?.statuses);
-  }
-  if (rule)
+    if (!evergreen.size) throw new Error("No previously passing file in the measured scope");
+    // On the first protected run after widening, the old artifact contains
+    // files the queue now checks. Only those files may leave without a loss.
+    if (protectedRun && baseline && [...baseline.statuses.keys()].some((file) => !paths.has(file))) {
+      for (const file of scopePaths(test262, readScope("gated"))) baseline.statuses.delete(file);
+    }
+    const rule = everGreenRuleStatuses(evergreen, baseline?.statuses);
+    if (seed) historyRows = rule.size - (baseline?.statuses.size ?? 0);
     baseline = baseline
       ? { ...baseline, statuses: rule }
       : { statuses: rule, meta: { ...meta, sourceSha: EVER_GREEN_RULE_SHA } };
+  }
   const rows = readRows(required(args, "--results"));
   const prsPath = arg(args, "--prs");
   const report = buildReport({
@@ -682,9 +713,17 @@ function cmdReport(args: string[]): void {
     baseline,
     reclassified: readReclassified(),
     rechecked: recheckedOf(rows),
-    evergreen,
+    evergreen: protectedRun ? evergreen : undefined,
     prs: prsPath ? (JSON.parse(readFileSync(prsPath, "utf-8")) as number[]) : [],
   });
+  if (meta.gatedThrough === "all") {
+    if (historyRows) report.historyRows = historyRows;
+    if (!report.diff) throw new Error(report.noBaselineReason);
+    // At the switch, every numbered file of the unchanged pin has passed
+    // on main. A stale list must not quietly leave later editions unchecked.
+    if (seed && !report.baseline?.test262Changed && report.diff.unbaselined)
+      throw new Error(`Incomplete pass history for ${report.diff.unbaselined} gated tests`);
+  }
   const watchOut = arg(args, "--watch-out");
   // `alarmed`: the confirmed repeats this measurement charged to their origin; they leave the watch list.
   if (watchOut)

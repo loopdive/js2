@@ -18,7 +18,7 @@ The standalone figure below comes from the [recorded high-water mark](STATUS.md#
 
 <!-- AUTO:conformance-standalone-start -->
 
-**standalone (host-free) test262 conformance**: 48,168 / 48,168 (100.0 %)
+**standalone (host-free) test262 conformance**: 48,620 / 48,621 (100.0 %)
 
 <!-- AUTO:conformance-standalone-end -->
 
@@ -30,7 +30,7 @@ and test selection. The target alone does not identify a whole-program IR run.
 
 <!-- AUTO:conformance-scope-start -->
 
-The figure above is scored against **48,168** official tests. The 503 TC39 proposal-stage tests are excluded.
+The figure above is scored against **48,621** official tests. The 503 TC39 proposal-stage tests are excluded.
 
 <!-- AUTO:conformance-scope-end -->
 
@@ -115,10 +115,11 @@ and are not bundled into this standalone artifact. If you use `-O` with the
 standalone CLI, install `binaryen` next to the runner or put `wasm-opt` on PATH;
 you can also run `wasm-opt` directly on the emitted `.wasm` afterward.
 
-Runtime requirements: the package needs Node.js ≥ 20 (`engines` in
-`package.json`). Deno ≥ 2.8.1 and Bun ≥ 1.3.14 are only needed for the optional
-`deno compile` / `bun build --compile` steps above; they are not package
-dependencies.
+The package requires Node.js ≥ 20 (`engines` in `package.json`). To compile
+and run the [getting-started examples](docs/getting-started.md#1-install),
+use a runtime with WebAssembly GC and `try_table` exception handling.
+Node.js 25.9.0 supports both. Only the optional `deno compile` and
+`bun build --compile` steps require Deno ≥ 2.8.1 and Bun ≥ 1.3.14 respectively.
 
 ### Compile modes and imports in this checkout
 

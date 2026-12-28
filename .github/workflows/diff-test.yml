@@ -47,6 +47,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Check report validation and baseline refresh
+        run: node --experimental-strip-types --test scripts/diff-test-report.test.mjs
+
       - name: Run differential harness
         run: npx tsx scripts/diff-test.ts
         # Harness exits non-zero on any non-match; that's expected on a

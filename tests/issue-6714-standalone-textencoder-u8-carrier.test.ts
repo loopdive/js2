@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 // #6714 — under standalone/WASI `Uint8Array` lowers to the packed-`i8`
 // `$__vec_i8_byte` carrier, but the native `__textencoder_encode` returned (and
@@ -22,7 +23,8 @@ async function run(src: string, fileName: string, target: "standalone" | "wasi" 
   if (target === "wasi") return undefined;
   expect(imports).toEqual([]);
   const inst = new WebAssembly.Instance(mod, {});
-  return (inst.exports as { test: () => unknown }).test();
+  // Untyped JS results use the value bridge. Check the public export in both cases.
+  return wrapCompiledExports(r, inst).test();
 }
 
 describe("#6714 standalone TextEncoder/TextDecoder use the Uint8Array carrier", () => {

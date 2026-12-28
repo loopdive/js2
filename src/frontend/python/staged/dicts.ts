@@ -6,7 +6,7 @@ import { raise } from "./errors.js";
 import type { Heap } from "./heap.js";
 import type { Evaluator } from "./evaluator.js";
 import { reprOf } from "./text.js";
-import { DictObject, isNumber, str, typeName, type Value } from "./values.js";
+import { DictObject, isNumber, isType, str, typeName, type Value } from "./values.js";
 
 /** In front of the names that are no texts of the program. */
 const MARK = "\0";
@@ -19,6 +19,8 @@ export function keyName(key: Value, at: Node): string {
 
 function markedName(key: Value, at: Node): string {
   switch (key.kind) {
+    case "builtin":
+      return isType(key) ? identityOf(key) : refuse("a builtin function as a key is not supported", at);
     case "int":
     case "float":
     case "bool":
@@ -43,9 +45,11 @@ function markedName(key: Value, at: Node): string {
     case "class":
     case "function":
       return identityOf(key);
+    case "set":
+      // Reuse the canonical keys so e.g. 1 and True still compare equal.
+      return key.frozen ? "frozenset " + JSON.stringify([...key.cells.keys()].sort()) : unhashable(key, at);
     case "list":
     case "dict":
-    case "set":
       return unhashable(key, at);
     default:
       return refuse(
