@@ -1,9 +1,22 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { regexpGetterId } from "../../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
-import { namedKey, typeError } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { namedKey, realmCall, typeError } from "./dynamic-realm-calls.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  I32,
+  booleanOf,
+  carried,
+  i32Const,
+  nullConst,
+  numberConst,
+  statementIf,
+} from "./dynamic-value-types.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { INDEX, readSlot } from "./dynamic-index-loop.js";
 import { getIndex } from "./dynamic-index-operations.js";
@@ -25,6 +38,82 @@ export function flagsString(b: ObjectStaticBuilders, instr: IrInstr, regexp: IrV
   const [flags, text] = [b.fresh(), b.fresh()];
   const read = getNamedOf(b, regexp, "flags", flags);
   return [...read.instrs, read.get, ...b.stringOf(instr, flags, text), carried(text, result)];
+}
+
+const nullResult: Arm = (r) => [nullConst(r)];
+
+/** Whether the realm's i32 answer `flags` is `expected`, into `same`. */
+export function flagsAnswer(b: ObjectStaticBuilders, flags: IrValueId, expected: number, same: IrValueId): IrInstr[] {
+  const constant = b.fresh();
+  return [i32Const(expected, constant), booleanOf("i32.eq", flags, constant, same)];
+}
+
+/**
+ * (#10399) After ToString of the subject the exec probe proves the RegExp brand, unchanged same-realm prototype
+ * and sole own lastIndex without calling user code. The guard covers flags and all of its component getters.
+ * %RegExp.prototype% itself can answer zero to the global probe, so always check the brand first.
+ */
+function probeGlobal(b: ObjectStaticBuilders, regexp: IrValueId, result: IrValueId): IrInstr[] {
+  const [execSelector, exec, missed] = Array.from({ length: 3 }, b.fresh);
+  return [
+    i32Const(1, execSelector),
+    realmCall("js.object.own-regexp-method", [regexp, execSelector], exec),
+    { kind: "unary", op: "ref.is_null", rand: exec, result: missed, resultType: BOOLEAN },
+    b.branch(
+      missed,
+      (r) => [i32Const(REGEXP_GLOBAL_ANSWER.shadowed, r)],
+      (r) => [realmCall("js.object.regexp-global", [regexp], r)],
+      result,
+      I32,
+    ),
+  ];
+}
+
+/** Return the actual flags string for the global loop, else null. A proven global match needs no search for g. */
+function globalMatchFlags(b: ObjectStaticBuilders, instr: IrInstr, regexp: IrValueId, result: IrValueId): IrInstr[] {
+  const [answer, single] = [b.fresh(), b.fresh()];
+  const pristine: Arm = (r) => {
+    const getter = b.fresh();
+    return [
+      ...b.realmIntrinsic(regexpGetterId("flags"), getter),
+      realmCall("js.object.call-getter", [getter, regexp], r),
+    ];
+  };
+  const observe: Arm = (r) => {
+    const flags = b.fresh();
+    const body = flagsString(b, instr, regexp, flags);
+    const global = holdsLiteral(b, body, flags, "g");
+    return [...body, b.branch(global, (v) => [carried(flags, v)], nullResult, r, CARRIER)];
+  };
+  const read: Arm = (r) => {
+    const global = b.fresh();
+    return [
+      ...flagsAnswer(b, answer, REGEXP_GLOBAL_ANSWER.global, global),
+      b.branch(global, pristine, observe, r, CARRIER),
+    ];
+  };
+  return [
+    ...probeGlobal(b, regexp, answer),
+    { kind: "unary", op: "i32.eqz", rand: answer, result: single, resultType: BOOLEAN },
+    b.branch(single, nullResult, read, result, CARRIER),
+  ];
+}
+
+/** RegExp.prototype[@@match] (§22.2.6.8). Both non-global paths share a single RegExpExec. */
+export function regexpMatchResult(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  regexp: IrValueId,
+  subject: IrValueId,
+  exec: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [flags, single] = [b.fresh(), b.fresh()];
+  return [
+    ...globalMatchFlags(b, instr, regexp, flags),
+    { kind: "unary", op: "ref.is_null", rand: flags, result: single, resultType: BOOLEAN },
+    b.branch(single, exec, (r) => globalMatch(b, instr, regexp, subject, flags, exec, r), result, CARRIER),
+  ];
 }
 
 /** AdvanceStringIndex over a full Number cursor. Only the UTF-16 read saturates to an i32. */
@@ -127,7 +216,7 @@ export function takeMatch(
 }
 
 /** RegExp.prototype[@@match]'s global answer: the Array of every matched string ({@link eachGlobalMatch}), or `null` for none. */
-export function globalMatch(
+function globalMatch(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   regexp: IrValueId,
@@ -142,11 +231,10 @@ export function globalMatch(
     const boxed = b.fresh();
     return [carried(matched, boxed), ...appendAt(b, count, array, boxed)];
   };
-  const none: Arm = (r) => [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: r, resultType: CARRIER }];
   return [
     ...emptyArray(b, array, count),
     ...eachGlobalMatch(b, instr, regexp, subject, flags, exec, collect),
     readSlot(count, size),
-    ...wherePositive(b, size, (r) => [carried(array, r)], none, result),
+    ...wherePositive(b, size, (r) => [carried(array, r)], nullResult, result),
   ];
 }

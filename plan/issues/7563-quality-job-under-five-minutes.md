@@ -4,7 +4,7 @@ title: "quality under five minutes in the merge queue: parallel lanes, one blobl
 status: done
 completed: 2026-11-27
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-28
 assignee: ttraenkler/quality-speed
 priority: high
 feasibility: medium
@@ -228,3 +228,18 @@ The changes job reads HEAD and its parent. The pinned list only reads HEAD.
 The issue selector retains its exact three-dot diff, with a depth-two queue
 checkout and a full-history fallback for wider groups. Missing evidence fails
 selection. Push and dispatch retain full history for merge-base discovery.
+
+## 2026-12-28 — interrupted history downloads
+
+The [root test selector](https://github.com/loopdive/js2/actions/runs/52284810337/job/161693563884)
+and [npm data promotion](https://github.com/loopdive/js2/actions/runs/52284821290/job/161693597760)
+both stopped at 11:25:14 UTC with `fatal: protocol error: bad pack header`. The latter was parked
+before the checks ran. Repeating the two blobless fetches in a fresh repository succeeded for the
+same merge commit 050e1d1fb9.
+
+Share the fetch options and retry only the interrupted transfer once. Keep the requested history
+depth and commit unchanged. A missing ref or a second failure must still stop the job.
+
+The workflow step fetched the other failed merge commit 71f09e3069 and found its expected merge base f1b0a7d3d4.
+All 41 tests in the quality and job propagation suites passed, including retries of either interrupted transfer,
+a missing ref and repeat failures on either fetch.

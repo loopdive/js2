@@ -36,6 +36,21 @@ describe("native benchmark programs", () => {
   });
   afterAll(() => rmSync(folder, { recursive: true }));
 
+  it("passes the iteration count and a runtime seed to a native batch, including cold runs", async () => {
+    const program = typedEntryProgram(
+      "export function batch(count, seed) { let total = 0; for(let i = 0; i < count; i++) total += i + seed; return total; }",
+      [{ name: "batch", arity: 2 }],
+    );
+    const native = join(folder, "seeded");
+    buildNativeBenchmark(await compiled(program, 4), native, { entry: "batch", takesSeed: true });
+    const run = runNativeBenchmark(native, { argument: 3, seed: 11, samples: 1 });
+    expect(run).toMatchObject({ result: "36", sampleResult: "36" });
+    expect(runNativeBenchmark(native, { argument: 3, seed: 0 }).result).toBe("3");
+    const cold = await measureCold(program, [{ native }], { entry: "batch", args: [3, 5] }, 1);
+    expect(cold.wasmUs[0]).toBeGreaterThan(0);
+    expect(cold.jsUs).toBeGreaterThan(0);
+  });
+
   it("time their export, warm and cold, and tell its result", async () => {
     const program = typedEntryProgram("export function run(n) { return n / 8; }", [{ name: "run", arity: 1 }]);
     const native = join(folder, "number");
@@ -95,6 +110,19 @@ describe("the filter of the website", () => {
   it("takes the medians of all targets over the same programs", () => {
     const everywhere = [lane("WasmGC"), lane("Native")];
     expect(comparable([everywhere, [lane("WasmGC"), lane("Native", null)], [lane("WasmGC")]])).toEqual(everywhere);
+  });
+
+  it("shows genuine native npm measurements only under Native and All", () => {
+    const row = { inputMode: "runtime-dynamic", jsUs: 4, wasmUs: 2, coldJsUs: 6, coldWasmUs: 2 };
+    const rows = SERIES.npm.rows([
+      { ...row, name: "ms · native", harnessPlacement: "native" },
+      { ...row, name: "ms · standalone", harnessPlacement: "standalone" },
+      { ...row, name: "ms · linear", harnessPlacement: "linear" },
+      { ...row, name: "static", inputMode: "compile-time-static", harnessPlacement: "native" },
+    ]);
+    expect(lanesFor("native", rows)).toMatchObject([{ program: "ms", build: "Native", warm: 2, cold: 3 }]);
+    expect(builds(lanesFor("wasmgc", rows))).toEqual(["WasmGC"]);
+    expect(builds(lanesFor(null, rows))).toEqual(["Native", "WasmGC", "Linear memory"]);
   });
 
   it("reads the native lane of the micro benchmarks and of Octane", () => {

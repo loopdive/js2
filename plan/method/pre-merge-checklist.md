@@ -16,8 +16,8 @@ Devs do NOT do a direct ff-only merge to main. Instead:
      20/22, passes on CI's Node 25 (#3481, 2026-08-27). Before diagnosing a
      "red on main" locally, check `node --version` against CI's.
 3. [ ] `git push && gh pr create`
-4. [ ] Monitor `.claude/ci-status/pr-<N>.json` until SHA matches HEAD
-5. [ ] `net_per_test > 0`: `gh pr merge <N> --auto` (enqueues — NO `--merge`/strategy flag; the queue owns the strategy and rejects `--merge --auto`; queue re-runs checks against merged state then lands)
+4. [ ] Follow the PR without polling: `/dev-self-merge`, "After you open the PR"
+5. [ ] `/dev-self-merge <N>` says MERGE → stand down. The server enqueues the PR; agents never enqueue
 6. [ ] Escalate to tech lead if: regressions > 10, single bucket > 50, or judgment call needed
 
 ## Tech lead direct merge (fallback / hotfix only)
