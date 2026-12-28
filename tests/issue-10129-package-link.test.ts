@@ -193,6 +193,7 @@ console.log([n, k, new Map().is, isNaN(1), parseInt("1"), typeof WeakRef, typeof
   });
 
   it("#10212 gives the same bytes and warnings when threads compile the parts, also when one fails", async () => {
+    parts.clear();
     write({
       "node_modules/words/index.js": `${LARGE}export const at = [PLACE, () => /a{10001}/];\n`,
       "node_modules/shapes/index.js": `${LARGE}export function area({ width, height }) { return width * height; }\n`,
