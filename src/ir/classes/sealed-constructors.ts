@@ -19,6 +19,7 @@ import type { AbstractObject, OnlyAccessors } from "../analysis/object-flow/obje
 import {
   accessorsAbove,
   fieldNames,
+  isBesideFields,
   type SealedLayout,
   type SealedLayouts,
   settledPrototypes,
@@ -198,14 +199,16 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
 
 /** The settled prototypes where no instance has its own property under `key`, and no accessor runs. */
 const prototypesWith = (instance: AbstractObject, key: string): readonly AbstractObject[] | undefined =>
-  fieldNames(instance)!.includes(key) || instance.runsCode(key) ? undefined : settledPrototypes(instance, key);
+  fieldNames(instance)?.includes(key) !== false || isBesideFields(instance, key) || instance.runsCode(key)
+    ? undefined
+    : settledPrototypes(instance, key);
 
 /** Whether every instance finds one value under `key` on its prototypes, which was there before the first instance. */
 export const keepsInherited = (instance: AbstractObject, key: string): boolean =>
   prototypesWith(instance, key)?.every((each) => !each.offers(key) || each.lastStore(key) < instance.born) === true;
 
 /** What every instance finds under a key that is kept, or undefined where it is not. */
-function inheritedValue(instance: AbstractObject, key: string, known: KnownTypes): Known | undefined {
+export function inheritedValue(instance: AbstractObject, key: string, known: KnownTypes): Known | undefined {
   if (keepsInherited(instance, key)) return valueWhenBorn(instance, key, known);
   const later = valueFromLater(instance, key);
   return later && join(only(later), UNDEFINED);

@@ -14,6 +14,7 @@ import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primiti
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
+import type { IrClassShape } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
@@ -478,6 +479,8 @@ export interface LegalizationProgram {
   readonly sourceBuiltins?: () => SourceBuiltinCalls;
   /** Program-private call target and the retained lowering products that use it. */
   readonly propertyReadBase?: { readonly ref: IrFuncRef; readonly usedBy: WeakSet<IrFunction> };
+  /** (#10199) The class of all structs, where an operator or a key may convert one (`sealed-method-holder.ts`). */
+  readonly convertedStructs?: IrClassShape;
   /** (#7557) Module-init installs the realm's built-in caller; (#8720) without it a built-in reached by value aborts. */
   readonly sharedBuiltinCaller?: boolean;
   /** The native source realm can try a guarded read and write group. */

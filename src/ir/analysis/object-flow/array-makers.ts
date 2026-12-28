@@ -5,9 +5,10 @@
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
-import { areFunctions, isNumberOrHole, isSpelled } from "./array-uses.js";
+import { areFunctions, isNumberOrHole } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNumber, type Known, type Type } from "./known.js";
+import { spelledBuiltIn } from "./only-built-in.js";
 
 /** (#9848) `Array.from({ length }, element)`. */
 export interface CountedArray {
@@ -43,7 +44,7 @@ export function isArrayMaker(
   const args = node.arguments ?? [];
   const isLength = (argument: ts.Expression): boolean =>
     !api.isSpreadElement(argument) && holdsOnly(known.expression(argument), isNumberOrHole);
-  return args.length <= 1 && args.every(isLength) && isSpelled(node.expression, "Array", known);
+  return args.length <= 1 && args.every(isLength) && spelledBuiltIn(node.expression, known) === "Array";
 }
 
 function makesCounted(
@@ -52,7 +53,7 @@ function makesCounted(
   known: KnownTypes,
 ): boolean {
   return (
-    isSpelled(expression, "Array.from", known) &&
+    spelledBuiltIn(expression, known) === "Array.from" &&
     holdsOnly(known.expression(length), isNumber) &&
     (!element || areFunctions(known.expression(element)))
   );

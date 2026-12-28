@@ -8,7 +8,7 @@ import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import { type AbstractObject, canNameSlot, type OnlyAccessors } from "./objects.js";
+import { type AbstractObject, canNameSlot, isIndexName, type OnlyAccessors } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { ArrayKind, ProvenArrays } from "./proven-arrays.js";
 
@@ -65,9 +65,16 @@ export const isPlainBelow = (object: AbstractObject): boolean =>
 
 export const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at === "Object.prototype";
 
-/** What the object can have itself: a store does not create a property where it always finds an accessor above. */
+/**
+ * The names that the object can have itself besides those of elements: a store does not create a property where it always
+ * finds an accessor above.
+ */
 export const fieldNames = (object: AbstractObject): readonly string[] | undefined =>
-  object.names()?.filter((name) => object.isDefined(name) || object.isFixed(name) || !accessorsAbove(object, name));
+  object
+    .namesBesideElements()
+    ?.filter(
+      (name) => !isIndexName(name) && (object.isDefined(name) || object.isFixed(name) || !accessorsAbove(object, name)),
+    );
 
 /** The accessors that every instance finds under `name` on its prototypes, and the prototype that has them. */
 export function accessorsAbove(
@@ -91,14 +98,31 @@ export function settledPrototypes(instance: AbstractObject, key: string): readon
     : undefined;
 }
 
+/** (#10187) Whether an access that spells no field can mean `name`. */
+export const isBesideFields = (object: AbstractObject, name: string): boolean =>
+  isIndexName(name) || object.isIndexedUnder(name);
+
+/** Whether an accessor of a prototype can run where the file reads or stores an element. */
+const runsForElements = (object: AbstractObject): boolean =>
+  [...object.chain()].some((above) => [...above.accessorNames()].some((name) => isBesideFields(object, name)));
+
+/** The property that tells the object with the elements of a struct from a prototype (`indexed-instances.ts`). */
+export const HOLDS_ELEMENTS = "#elements";
+
+/** Whether the file stores elements in the object, one of whose prototypes has such a property by chance. */
+const looksLikeHolder = (object: AbstractObject): boolean =>
+  (object.names()?.some(isIndexName) ?? true) && [...object.chain()].some((above) => above.offers(HOLDS_ELEMENTS));
+
 /** Why the fields of `object` are not fixed. */
 function refusalOf(object: AbstractObject): string | undefined {
   if (object.isHandedOut) return "code outside the file gets it";
-  if (object.listed) return object.listed.reason;
   const names = fieldNames(object);
+  if (object.listed && !(names && object.tellsElementsFrom(names))) return object.listed.reason;
   if (!names) return "properties that the file does not name";
   if (object.prototypes.open) return "unknown prototype";
   if (!isPlainBelow(object)) return "built-in parent";
+  if (runsForElements(object)) return "accessor of an element";
+  if (looksLikeHolder(object)) return `\`${HOLDS_ELEMENTS}\` in a prototype`;
   const fixed = names.find((name) => object.isFixed(name));
   if (fixed) return `\`${fixed}\` is not a plain field`;
   const changed = names.find((name) => inheritedFrom(object, name).some((above) => canChange(above, name, object)));

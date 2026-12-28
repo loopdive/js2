@@ -4,7 +4,8 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { type ArrayMethod, arrayMethodAt, isSearching, isVisiting, mostArguments } from "./array-methods.js";
-import { areFunctions, onlyBuiltIn } from "./array-uses.js";
+import { areFunctions } from "./array-uses.js";
+import { onlyBuiltIn } from "./only-built-in.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNumber, isPrimitive, objectsOf, type Type } from "./known.js";
 
