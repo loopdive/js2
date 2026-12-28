@@ -99,6 +99,8 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
     }
     case "set":
       return value.cells.size ? several(elementsOf(value, at), "{", "}") : str("set()");
+    case "frozenset":
+      return value.cells.size ? several(elementsOf(value, at), "frozenset({", "})") : str("frozenset()");
     case "view":
       return several([new ListObject(elementsOfView(value))], `${value.name}(`, ")");
     case "range": {

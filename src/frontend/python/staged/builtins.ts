@@ -17,12 +17,12 @@ import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { importByName } from "./imports.js";
 import { indexOf } from "./items.js";
-import { counting, gathered, iteratorOf, membersOf, iterValue, nextValue, valuesOf } from "./iteration.js";
+import { counting, gathered, iteratorOf, iterValue, nextValue, valuesOf } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
 import { calledLater, repeated } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
-import { keyBy, sorted } from "./sorting.js";
+import { hasKeyFunction, keyBy, sorted } from "./sorting.js";
 import { fixed, formatted, joined, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
@@ -37,6 +37,7 @@ import {
   isConstant,
   isNumber,
   isScalar,
+  isSet,
   type IteratorObject,
   ListObject,
   NONE,
@@ -76,7 +77,7 @@ const extreme = (name: string, operator: "<" | ">"): Signature<Call> =>
   takes(
     [1, Infinity],
     (run, args, at, keywords) => {
-      const all = args.length === 1 ? gathered(run, args[0]!, at) : tuple(args);
+      const all = args.length === 1 ? gathered(run, args[0]!, at, hasKeyFunction(keywords)) : tuple(args);
       if (!knownItems(all) && !keywords.size) return reducedLater(run, name, all, at);
       const values = itemsOf(all, at);
       if (!values.length)
@@ -209,6 +210,17 @@ const textWith = (run: Evaluator, text: string, value: Value, at: Node): Scalar 
   joined(run, [str(text), reprOf(run, value, at)]);
 
 const FLOAT = /^[-+]?([0-9]+(_[0-9]+)*\.?([0-9]+(_[0-9]+)*)?|\.[0-9]+(_[0-9]+)*)(e[-+]?[0-9]+(_[0-9]+)*)?$/;
+
+const setConstructor = (kind: "set" | "frozenset"): Signature<Call> =>
+  takes([0, 1], (run, [values], at) => {
+    if (kind === "frozenset" && values?.kind === "frozenset") return values;
+    const set = new DictObject(kind);
+    if (!values) return set;
+    // An unhashable element leaves the rest of the iterator for the caller.
+    const items = isSet(values) ? values.inOrder() : valuesOf(iteratorOf(run, values, at), at);
+    for (const value of items) enter(set, value, NONE, at);
+    return set;
+  });
 
 const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   print: takes(
@@ -351,7 +363,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   __import__: takes(1, importByName, "fromlist", "level"),
   sorted: takes(
     1,
-    (run, [values], at, keywords) => sorted(run, gathered(run, values!, at), keywords, at),
+    (run, [values], at, keywords) => sorted(run, gathered(run, values!, at, hasKeyFunction(keywords)), keywords, at),
     "key",
     "reverse",
   ),
@@ -403,11 +415,8 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     },
     "**",
   ),
-  set: takes([0, 1], (run, [values], at) => {
-    const set = new DictObject("set");
-    for (const value of values ? membersOf(run, values, at) : []) enter(set, value, NONE, at);
-    return set;
-  }),
+  set: setConstructor("set"),
+  frozenset: setConstructor("frozenset"),
   slice: takes([1, 3], (_, args) => {
     const [start = NONE, stop = NONE, step = NONE] = args.length === 1 ? [NONE, args[0]!] : args;
     return { kind: "slice", start, stop, step };

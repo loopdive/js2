@@ -117,6 +117,7 @@ const OF_INT = `${OF_FLOAT} bit_count bit_length denominator from_bytes numerato
 const ATTRIBUTES: Readonly<Record<string, string>> = {
   list: "append clear copy count extend index insert pop remove reverse sort",
   tuple: "count index",
+  frozenset: "copy difference intersection isdisjoint issubset issuperset symmetric_difference union __iter__ __len__",
   int: OF_INT,
   bool: OF_INT,
   float: `${OF_FLOAT} fromhex hex`,

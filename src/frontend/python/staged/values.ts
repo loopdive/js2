@@ -123,7 +123,7 @@ export class DictObject {
   hadLarge = false;
   readonly cells: DictCells;
   constructor(
-    readonly kind: "dict" | "set" = "dict",
+    readonly kind: "dict" | "set" | "frozenset" = "dict",
     /** Those of the instance whose `__dict__` it is. */
     private readonly ofInstance?: DictCells,
     /** Of an `OrderedDict`, which can have attributes. */
@@ -403,7 +403,12 @@ export function typeName(value: Value): string {
   return value.kind === "none" ? "NoneType" : value.kind;
 }
 
-const TYPES: ReadonlySet<string> = new Set("bool bytes dict float int list range set slice str tuple type".split(" "));
+export const isSet = (value: Value): value is DictObject & { kind: "set" | "frozenset" } =>
+  value.kind === "set" || value.kind === "frozenset";
+
+const TYPES: ReadonlySet<string> = new Set(
+  "bool bytes dict float frozenset int list range set slice str tuple type".split(" "),
+);
 
 /** Whether `value` stands for a type: also a function such as `int`, which is a class in Python. */
 export const isType = (value: Value): boolean =>

@@ -5,7 +5,7 @@ import type { ArithmeticOperator, ComparisonOperator, Node } from "../syntax.js"
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { keyName } from "./dicts.js";
+import { keyName, memberName } from "./dicts.js";
 import { hasKey } from "./items.js";
 import { knownLength } from "./iteration.js";
 import { comparedLater, elementOf, isSequence, itemsOf, knownItems } from "./lists.js";
@@ -19,6 +19,7 @@ import {
   isNumber,
   isSame,
   isScalar,
+  isSet,
   isType,
   ListObject,
   type Range,
@@ -139,9 +140,10 @@ const COMPLETE: ReadonlySet<Value["kind"]> = new Set<Value["kind"]>([
   "none",
   "dict",
   "set",
+  "frozenset",
 ]);
 const areComplete = (left: Value, right: Value): boolean =>
-  COMPLETE.has(left.kind) && COMPLETE.has(right.kind) && !(left.kind === "set" && right.kind === "set");
+  COMPLETE.has(left.kind) && COMPLETE.has(right.kind) && !(isSet(left) && isSet(right));
 
 function withoutOperator(operator: ArithmeticOperator, sign: string, left: Value, right: Value, at: Node): never {
   const [one, other] = [typeName(left), typeName(right)];
@@ -228,7 +230,7 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
     if (!one || !two) return comparedLater(run, "==", left, right, at);
     return one.length === two.length ? allEqual(run, one, two, at) : bool(false);
   }
-  if ((left.kind === "dict" || left.kind === "set") && right.kind === left.kind) {
+  if ((left.kind === "dict" && right.kind === "dict") || (isSet(left) && isSet(right))) {
     const { cells } = right;
     if (left.cells.size !== cells.size || ![...left.cells.keys()].every((key) => cells.has(key))) return bool(false);
     const others = [...left.cells.keys()].map((key) => cells.get(key)!);
@@ -236,6 +238,8 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
   }
   if (left.kind === "method" && right.kind === "method")
     return bool(isSame(left.self, right.self) && isSame(left.callee, right.callee));
+  if (left.kind === "builtin" && right.kind === "builtin" && left.self)
+    return bool(left.self === right.self && left.name === right.name);
   if (BY_IDENTITY.has(left.kind) || BY_IDENTITY.has(right.kind)) return bool(isSame(left, right));
   const isKnown = (value: Value): boolean =>
     isScalar(value) || value.kind === "bytes" || value.kind === "tuple" || value.kind === "list";
@@ -260,9 +264,10 @@ export function negation(run: Evaluator, value: Scalar): Scalar {
 }
 
 function contains(run: Evaluator, container: Value, value: Value, at: Node): Scalar {
-  if ((container.kind === "dict" || container.kind === "set") && value.kind === "dynamic")
-    return hasKey(run, container, value, at);
-  if (container.kind === "dict" || container.kind === "set") return bool(container.cells.has(keyName(value, at)));
+  if (container.kind === "dict" || isSet(container)) {
+    if (value.kind === "dynamic") return hasKey(run, container, value, at);
+    return bool(container.cells.has(container.kind === "dict" ? keyName(value, at) : memberName(value, at)));
+  }
   if (container.kind === "str" && value.kind === "str") return bool(container.value.includes(value.value));
   if (container.kind === "bytes") {
     if (value.kind === "bytes") return bool(container.value.includes(value.value));
@@ -292,7 +297,7 @@ export function truth(run: Evaluator, value: Value, at: Node): Scalar {
     const own = run.special(value, "__bool__", [], at) ?? run.special(value, "__len__", [], at);
     return own ? truth(run, own, at) : bool(true);
   }
-  return ["tuple", "list", "dict", "set", "view", "range"].includes(value.kind)
+  return ["tuple", "list", "dict", "set", "frozenset", "view", "range"].includes(value.kind)
     ? truth(run, lengthOf(run, value, at), at)
     : bool(true);
 }
@@ -313,6 +318,7 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
     }
     case "dict":
     case "set":
+    case "frozenset":
       return int(value.cells.size);
     case "view":
       return int(value.of.cells.size);

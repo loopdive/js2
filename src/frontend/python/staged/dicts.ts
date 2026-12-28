@@ -17,19 +17,29 @@ export function keyName(key: Value, at: Node): string {
   return MARK + markedName(key, at);
 }
 
+/** Prefix the components with their lengths so nested keys need no repeated escaping. */
+const packed = (names: string[]): string => names.map((name) => `${name.length}:${name}`).join("");
+const frozenName = (key: DictObject): string => "frozenset " + packed([...key.cells.keys()].sort());
+
+/** Set lookup also accepts a mutable set as the probe for a frozen key. */
+export const memberName = (key: Value, at: Node): string =>
+  key.kind === "set" ? MARK + frozenName(key) : keyName(key, at);
+
 function markedName(key: Value, at: Node): string {
   switch (key.kind) {
     case "int":
     case "float":
     case "bool":
-      return `number ${Number(key.value)}`;
+      return Number.isNaN(key.value) ? identityOf(key) : `number ${Number(key.value)}`;
     case "bytes":
     case "str":
       return `${key.kind} ${key.value}`;
     case "none":
       return "None";
     case "tuple":
-      return `(${key.items.map((item) => JSON.stringify(keyName(item, at))).join()})`;
+      return `(${packed(key.items.map((item) => keyName(item, at)))})`;
+    case "frozenset":
+      return frozenName(key);
     case "instance":
       if (key.type.find("__hash__")?.kind === "none") return unhashable(key, at);
       if (key.tupleValue && key.type.find("__eq__")?.kind === "builtin") {
