@@ -356,15 +356,6 @@ const languageWarnings = ({
     return { at, message: `${message} (docs/cli.md, "Temporal and Intl").` };
   });
 
-function isAsync(ast: MultiTypedAST, name: string): boolean {
-  return ast.entryFile.statements.some(
-    (statement) =>
-      ts.isFunctionDeclaration(statement) &&
-      statement.name?.text === name &&
-      statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword),
-  );
-}
-
 /**
  * Whether an image has what the options ask: it holds neither frozen built-ins, guarded keys nor a time that stands
  * still, has no text and one module for RegExp, and leaves a program neither the host's strings, a source map nor WebGPU.
@@ -659,7 +650,7 @@ async function prepareForIr(
     // The bridge adds a statement and exports of its own.
     hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
-    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
+    dts: generateDts({ sourceFile: ast.entryFile, checker: ast.checker }, { targets, types }),
   };
 }
 

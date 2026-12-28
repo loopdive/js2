@@ -783,7 +783,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Keep the pinned population, heap, worker flags and fatal policy unchanged.
     timeout-minutes: 40
     env:
       # The pinned suite's single fork peaks above vitest.config.ts's 512 MB
@@ -808,8 +807,8 @@ jobs:
             exit 1
           }
           if [ ! -s /tmp/issue-tests-pinned.txt ]; then
-            echo "No pinned issue test files."
-            exit 0
+            echo "::error::No pinned issue test files."
+            exit 1
           fi
           cat /tmp/issue-tests-pinned.txt
           mapfile -t FILES < /tmp/issue-tests-pinned.txt

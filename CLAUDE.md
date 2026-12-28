@@ -107,9 +107,9 @@ How it is enforced:
   one error message is taken only when a compile run shows its yield.
 - **Measure before planning.** A yield number in a plan comes from a run on
   current main, with its date and head. An estimate is labelled as one.
-- The merge queue gates on test262 under `TEST262_COMPILER_PATH=ir` for ES5
-  through ES2015 (`scripts/test262-current-edition.json`: a pass → not-pass of
-  those editions parks the PR), and CI measures the whole corpus daily.
+- The merge queue gates on test262 under `TEST262_COMPILER_PATH=ir` for every
+  numbered edition, including the draft (#10335). A confirmed regression
+  parks the PR. CI measures the whole corpus daily.
 - **What still holds:** standalone only; the code-quality rule above; no
   regression in test verdicts or in a completed edition.
 
@@ -278,8 +278,8 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   the merged state. Read the cited run and name the failing gate before you
   touch the label; fix on the branch. It is not your own manual `hold`. A held
   PR is never picked up again automatically.
-- The queue's test262 gate is the IR path on every edition through ES2015
-  (`gatedThrough` in `scripts/test262-current-edition.json`), per test,
+- The queue's test262 gate is the IR path on every numbered edition
+  (`gatedThrough: "all"` in `scripts/test262-current-edition.json`), per test,
   against the base commit. Every other test that was ever green is measured
   after the merge (`test262-protected.yml`, #8864): a loss labels the PR
   `post-merge-regression`. To move a test out of the edition on purpose, list
