@@ -213,8 +213,12 @@ describe("#6797 — import-cycle ratchet", () => {
       const gate = (): RunResult => runIn(join(repo, "src"), join(repo, "no-baseline.json"), env, []);
 
       // The change-set adds a p <-> q cycle: one more SCC and a new two-way pair.
-      write("src/p/p.ts", 'import { q } from "../q/q.js";\nexport const p = () => q;\n');
-      write("src/q/q.ts", 'import { p } from "../p/p.js";\nexport const q = () => p;\n');
+      // Exercise both ways Git quotes non-ASCII paths, staged and untracked.
+      git(repo, "config", "core.quotePath", "true");
+      write("src/p/π.ts", 'import { q } from "../q/θ.js";\nexport const p = () => q;\n');
+      write("src/q/θ.ts", 'import { p } from "../p/π.js";\nexport const q = () => p;\n');
+      expect(gate().status).toBe(1);
+      git(repo, "add", "src/p", "src/q");
       const bare = gate();
       expect(bare.status).toBe(1);
       expect(bare.stderr).toContain("(base: env:LOC_GATE_BASE)");
