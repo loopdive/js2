@@ -372,6 +372,7 @@ export class ProgramFlow implements Machine {
 
   /** The objects get an accessor. */
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void {
+    if (accessor === "get") this.builtIns.noteGetter(key, fn);
     const places = this.outside.changed(into, key);
     if (isPrivate(key)) places.push(this.outside.privateNames);
     for (const object of places) object.define(accessor, key, fn, at);
