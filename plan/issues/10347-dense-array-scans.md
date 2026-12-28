@@ -28,6 +28,12 @@ Preserve the exact ordinary path on a miss. Test both standalone backends,
 including mutable arrays, observable reads and unusual string values.
 Measure the unchanged mixed, string and array cases against V8 and the parent.
 
+Keep the source proof in projected-scans.ts and projected-cell-writes.ts,
+the guarded read and post-store update in projected-scan-lowering.ts,
+and the general loop in guarded-string-scans.ts. Reuse the column builder
+in projected-tables.ts. The scan should add no second implementation of
+the exact index guard, dense capacity test or single-statement matcher.
+
 ## Implementation
 
 - Share private table ownership and numeric column construction with
@@ -212,3 +218,69 @@ The follow-up had competing builds on the machine. Interpret the elapsed
 times within each rotation only. The closed writer won every measured
 round. Returning the row kept the ordinary scan, where V8 and Bun AOT
 both remain faster. These results concern short table scans only.
+
+## Discarded results
+
+The last control exposed a conservative rejection. Allow a single
+trailing return of a plain parameter only when the only call is an
+expression statement. Keep the actual call and return in the emitted
+program. A consumer of the returned reference, an expression that
+could change a second cell, or another call site must keep ordinary
+reads. Verify the projection and all three rejections on both backends.
+Compare the same driver against the preceding native binary, Node and
+Bun AOT, rotating all four programs and checking both results.
+
+### Paired native comparison
+
+Use the preceding writer returning the row, with the result discarded.
+One million iterations, 1,000 warmups. Rotate four fresh processes per
+round. Discard round zero and keep twelve rounds so that every program
+runs three times in each position. The parent here is 2a4a1cfafc.
+The candidate adds the discarded-result proof, before sharing the index
+and statement helpers. All warmup and timed checksums agreed. A separate
+validation build may have overlapped the measurement.
+
+| Median ms | Node V8 | Bun AOT | Parent native | Candidate native |
+| --- | ---: | ---: | ---: | ---: |
+| Process with zero iterations | 49.225 | 17.015 | 6.125 | 7.141 |
+| Timed loop | 16.986 | 29.106 | 148.664 | 2.660 |
+
+The candidate finished the loop first in 12 of 12 rounds. Its zero-work
+process median was 1.016 ms higher than the parent. This comparison
+covers one private table and makes no prediction about calls where the
+returned array is used.
+
+### After review
+
+Shared the exact-index guard with array element lowering and the
+single-statement matcher across three loop analyses. Rebuilt and repeated
+the four-way comparison on this revision using the same protocol.
+
+| Median ms | Node V8 | Bun AOT | 2a4a1cfafc native | Final native |
+| --- | ---: | ---: | ---: | ---: |
+| Process with zero iterations | 50.522 | 17.720 | 6.570 | 6.554 |
+| Million iterations | 17.078 | 31.123 | 148.725 | 2.321 |
+
+The final native loop won 12/12 rounds. The earlier startup difference
+did not repeat. This result relies on proving the returned row is unused.
+
+### Dynamic npm controls
+
+Use the unchanged standalone-dynamic drivers in
+`tests/dogfood/npm-compat-perf-specs.mjs` with the same native harness.
+Rotate the three engines for nine measured rounds after one discarded
+round. Use seed `31 * (round + 15)`, starting with round zero. The same
+seed applies to 1,000 warmups and one million timed calls. Warmup and
+timed checksums agreed throughout. These controls compare engines on
+the branch, without attributing differences to the new projection.
+
+| Package | Node V8 ms | Bun AOT ms | js2 native ms | js2 faster than Node | js2 faster than Bun |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| color-name 2.1.1 | 32.503 | 7.870 | 30.970 | 6/9 | 0/9 |
+| eslint-visitor-keys 5.0.1 | 27.341 | 7.747 | 13.477 | 9/9 | 0/9 |
+| clsx 2.1.1 | 39.952 | 12.611 | 20.145 | 9/9 | 0/9 |
+
+Median zero-work elapsed times across these drivers ranged from 49.945 to
+50.999 ms for Node, 16.640 to 17.254 ms for Bun and 6.593 to 6.788 ms for
+js2. Bun led on warm calls for each package. The small lead over Node
+on color-name varied by round.

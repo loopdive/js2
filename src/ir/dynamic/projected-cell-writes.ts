@@ -13,7 +13,7 @@ import type { Row } from "./projected-tables.js";
 
 const K = ts.SyntaxKind;
 
-/** Resolve the only call to a setter whose entire body is a single write.
+/** Resolve the only call to a single-write setter with a discarded result.
  * Its parameter list and RHS must not give the receiver another route out. */
 function forwardedStore(through: ts.Expression, program: NumberVectorProgram) {
   const call = through.parent;
@@ -22,7 +22,7 @@ function forwardedStore(through: ts.Expression, program: NumberVectorProgram) {
   if (
     !fn ||
     fn.getSourceFile() !== call.getSourceFile() ||
-    fn.body.statements.length !== 1 ||
+    fn.body.statements.length > 2 ||
     fn.parameters.length !== call.arguments.length ||
     call.arguments.some(ts.isSpreadElement)
   )
@@ -34,9 +34,19 @@ function forwardedStore(through: ts.Expression, program: NumberVectorProgram) {
     if (!ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || params.has(p.name.text)) return;
     params.set(p.name.text, call.arguments[i]!);
   }
-  const only = fn.body.statements[0]!;
-  if (!ts.isExpressionStatement(only)) return;
-  const store = binary(only.expression, K.EqualsToken);
+  const [write, tail] = fn.body.statements;
+  if (!write || !ts.isExpressionStatement(write)) return;
+  // The only call is an expression statement, so a plain parameter return
+  // cannot expose the row. Preserve the call and reject any computed result.
+  if (
+    tail &&
+    (!ts.isReturnStatement(tail) ||
+      !tail.expression ||
+      !ts.isIdentifier(tail.expression) ||
+      !params.has(tail.expression.text))
+  )
+    return;
+  const store = binary(write.expression, K.EqualsToken);
   if (
     !store ||
     !ts.isElementAccessExpression(store.left) ||

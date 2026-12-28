@@ -5,6 +5,7 @@ import type { ts } from "../../ts-api.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { LowerCtx } from "../lowering/ast-context.js";
 import { type IrValueId, asVal, irVal, irDynamic } from "../nodes.js";
+import { emitIsExactIndex } from "./array-element-lowering.js";
 import type { NumberBufferLoweringHost } from "./number-buffer-lowering.js";
 import { I32, i32 } from "./place-loops.js";
 
@@ -37,14 +38,7 @@ export function lowerProjectedScan(
   const word = asVal(b.typeOf(key))?.kind === "i32";
   const index = word ? key : b.emitUnary("i32.trunc_sat_f64_s", key, I32);
   const bounded = b.emitBinary("i32.lt_u", index, i32(b, length), I32);
-  const cond = word
-    ? bounded
-    : b.emitBinary(
-        "i32.and",
-        bounded,
-        b.emitBinary("f64.eq", key, b.emitUnary("f64.convert_i32_s", index, f64), I32),
-        I32,
-      );
+  const cond = word ? bounded : b.emitBinary("i32.and", bounded, emitIsExactIndex(index, key, b), I32);
   let miss!: IrValueId;
   const slow = b.collectBodyInstrs(() => {
     miss = ordinary(call, { ...cx, evaluatedKey: { expression, value } })!;

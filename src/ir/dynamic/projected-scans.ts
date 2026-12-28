@@ -5,7 +5,7 @@ import { stripParens } from "../../shared/binding-writes.js";
 import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { addCellWrites, cellUpdates, writtenRow, type Write } from "./projected-cell-writes.js";
-import { binary } from "../analysis/property-patterns.js";
+import { binary, singleStatement } from "../analysis/property-patterns.js";
 import { detectCountedLoopSafeIndex } from "../control-flow/fixed-literal-loop-proof.js";
 import { type NamedFunction, calledFunction } from "../functions/calls-in-sight.js";
 import { MAX_TABLE_LENGTH } from "./number-memory-allocations.js";
@@ -34,7 +34,6 @@ function increments(node: ts.Expression | undefined, name: string) {
     node.operand.text === name
   );
 }
-const single = (s: ts.Statement) => (ts.isBlock(s) ? (s.statements.length === 1 ? s.statements[0] : undefined) : s);
 
 /** Every binding of the body is accounted for and the three names are distinct. */
 function countedTexts(fn: NamedFunction) {
@@ -74,9 +73,9 @@ function countedTexts(fn: NamedFunction) {
     detectCountedLoopSafeIndex(loop) !== input + ":" + index
   )
     return;
-  const test = single(loop.statement);
+  const test = singleStatement(loop.statement);
   if (!test || !ts.isIfStatement(test) || test.elseStatement) return;
-  const add = single(test.thenStatement);
+  const add = singleStatement(test.thenStatement);
   if (!add || !ts.isExpressionStatement(add) || !increments(add.expression, count)) return;
   return comparedTexts(test.expression, input, index);
 }

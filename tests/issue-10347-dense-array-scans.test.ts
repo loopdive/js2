@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
+import { typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import { runProgram } from "./helpers/prepared-program-answers.js";
 import { finalIr } from "../scripts/annotate-ir.mts";
 import { functionContents } from "../src/ir/analysis/function-contents.js";
 import { withForcedMisses } from "../src/shared/contracts/forced-misses.js";
@@ -72,18 +74,21 @@ export function run(){
  return n;
 }`;
 
-const escaped =
+const discarded =
   counter +
   `
 const rows=[["x"],[";",":"]];
 const alias=rows[1];
-function alter(a){a[0]="x";return a;}
+function alter(a,v){a[0]=v;return a;}
 export function run(){
- alter(alias);
+ alter(alias,"x");
  let n=0;
  for(let i=0;i<2;i++)n=n*10+count(rows[i]);
  return n;
 }`;
+
+const escaped = discarded.replace('alter(alias,"x");', 'alter(alias,"x")[1]="x";');
+const computed = discarded.replace("return a;", 'return a[1]="x";');
 
 const twoCalls =
   counter +
@@ -153,11 +158,24 @@ describe.each<Backend>(["wasmgc", "linear"])("#10347 dense array scans on %s", (
     );
   }, 90000);
 
+  it("runs the ordinary path for mutable rows on forced misses", async () => {
+    const target = backend === "wasmgc" ? "standalone" : "linear";
+    const source = typedEntryProgram(writable, [{ name: "run", arity: 0 }]);
+    const result = await runProgram(source, ["run"], { target, forcedMisses: { every: 1, first: 0 } });
+    expect(result.values).toEqual([expectedNumber(writable)]);
+  }, 90000);
+
+  it("keeps the count when the only caller discards the returned row", async () => {
+    expect(columns(discarded, backend, "run")).toContainEqual([0, 2]);
+    expect((await buildNumberProgram(discarded, backend)).value).toBe(expectedNumber(discarded));
+  }, 90000);
+
   it.each([
     ["numeric keys run once on hits and misses", measured],
     ["aliases and writes keep ordinary reads", changed],
     ["length-changing stores keep ordinary reads", outside],
-    ["row aliases returned from another function escape", escaped],
+    ["a write through a returned row escapes", escaped],
+    ["a discarded expression can still change another cell", computed],
     ["a writer with multiple callers keeps ordinary reads", twoCalls],
     ["an inherited getter can rewrite the private table", inherited],
     ["side effects in the counter stay observable", changedCount],
