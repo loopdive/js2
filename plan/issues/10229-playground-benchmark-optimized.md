@@ -53,3 +53,7 @@ JavaScript's own times moved as much between the runs (fib 6.0 and 7.5 ms), so
 only `array` is a hint of a gain. The step takes about 5 s for these benchmarks.
 "Before" is the same build with Binaryen's file missing, which also shows the
 second criterion.
+
+`tests/issue-10217-optimizer-in-browsers.test.ts` covers the optimizer without a
+`wasm-opt` program. That the page finds Binaryen was checked by hand: no test
+opens the built website and clicks.
