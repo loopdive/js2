@@ -180,12 +180,16 @@ export const popularSpecs = {
     (p, s) => p.customRandom("ab", Number(s), (n) => new Uint8Array(n))().length,
     true,
   ),
-  "find-up": probe(
-    "findUpSync(file)",
-    ["package.json", "js2-missing-file", "node_modules"],
-    (p, s) => Number(Boolean(p.findUpSync(s))),
-    true,
-  ),
+  "find-up": Object.freeze({
+    platform: "node",
+    privateFs: true,
+    ...probe(
+      "findUpSync(file)",
+      ["package.json", "js2-missing-file", "node_modules"],
+      (p, s) => Number(Boolean(p.findUpSync(s))),
+      true,
+    ),
+  }),
   "@babel/parser": probe(
     "parseExpression(text).end",
     ["a+b", "x", "foo(42)"],
