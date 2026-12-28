@@ -150,7 +150,7 @@
       </h1>
       <div class="meta">
         Compiled from pinned, published npm tarballs ·
-        <a href="https://github.com/loopdive/js2wasm/tree/main/tests/dogfood" target="_blank" rel="noopener">
+        <a href="https://github.com/loopdive/js2/tree/main/tests/dogfood" target="_blank" rel="noopener">
           tests/dogfood
         </a>
         · measured
@@ -159,15 +159,16 @@
     </header>
 
     <nav class="package-sets" aria-label="Tested packages">
-      <a href="#own-tests">Tested with their own test suites</a>
+      <a href="#own-tests">Package tests and benchmarks</a>
       <a href="#sample-calls">Tested with sample calls</a>
       <a href="./packages/">Run or download some as WebAssembly</a>
     </nav>
 
     <section class="package-set" id="own-tests">
-      <h2>Tested with their own test suites</h2>
+      <h2>Package tests and benchmarks</h2>
       <p>
-        Well-known packages, measured in depth: their own tests where they publish them, and their speed against Node.
+        Each card identifies the checks we ran. We use upstream tests or compare selected API calls with Node. For
+        packages that only publish types, we check a TypeScript consumer. Speed is measured separately.
       </p>
       <npm-compat-chart
         src="./benchmarks/results/npm-compat.json"
