@@ -23,23 +23,26 @@ function loader(source: string, setup = modifiedGlobals) {
 function literalSizes(fn: ts.FunctionDeclaration) {
   let entries = 0;
   let reserved = 0;
+  let fields = 0;
   function visit(node: ts.Node) {
     if (ts.isArrayLiteralExpression(node)) {
       if (node.elements.every((item) => item.kind === ts.SyntaxKind.NullKeyword)) reserved += node.elements.length;
       else entries += node.elements.length;
     }
     if (ts.isObjectLiteralExpression(node)) entries += node.properties.length;
+    if (ts.isPropertyDeclaration(node)) fields++;
     ts.forEachChild(node, visit);
   }
   visit(fn);
   const writes = fn.body!.statements.filter(ts.isExpressionStatement).length;
-  return { entries, reserved, writes };
+  return { entries, reserved, writes, fields };
 }
 
 describe("#10275 CommonJS JSON initializers", () => {
   it.each([
     ["one more row than the limit", Array(257).fill(Array(256).fill(1))],
     ["no individual container over the limit", Array(256).fill({ data: Array(256).fill(2) })],
+    ["one slot beyond the dense reservation", Array(16385).fill(4)],
     ["more than 256 groups", Array(65537).fill(3)],
     ["nested tables", { tables: [Array(513).fill({ range: [0, 1] })] }],
   ])("limits nested entries and destination reservations per function with %s", (_label, data) => {
@@ -51,6 +54,10 @@ describe("#10275 CommonJS JSON initializers", () => {
     expect(Math.max(...counts.map((count) => count.entries))).toBeLessThanOrEqual(256);
     expect(Math.max(...counts.map((count) => count.writes))).toBeLessThanOrEqual(256);
     expect(Math.max(...counts.map((count) => count.reserved))).toBeLessThanOrEqual(16384);
+    if (Array.isArray(data) && data.length > 16384) {
+      expect(counts.filter((count) => count.reserved).map((count) => count.reserved)).toEqual([16384]);
+      expect(Math.max(...counts.map((count) => count.fields))).toBeLessThanOrEqual(Math.min(data.length - 16384, 128));
+    }
     expect(JSON.stringify(loader(source)())).toBe(text);
   });
 
@@ -67,10 +74,22 @@ describe("#10275 CommonJS JSON initializers", () => {
     expect(Object.is(result.b, -0)).toBe(true);
   });
 
-  it("strips only a leading byte order mark and defers invalid JSON errors", () => {
+  it("strips a leading byte order mark", () => {
     expect(loader(jsonLoader("\uFEFF 7\n"))()).toBe(7);
-    const invalid = loader(jsonLoader("\u00A0 7"), "");
-    expect(() => invalid()).toThrow();
+  });
+
+  it.each(["{", "\u00A0 7"])("defers a fresh SyntaxError for %j even with JSON.parse replaced", (text) => {
+    const invalid = loader(jsonLoader(text) + "\nSyntaxError = Error;", "JSON.parse = () => 123;");
+    const errors = [];
+    for (let i = 0; i < 2; i++) {
+      try {
+        invalid();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    expect(errors).toMatchObject([{ name: "SyntaxError" }, { name: "SyntaxError" }]);
+    expect(errors[0]).not.toBe(errors[1]);
   });
 
   it("makes fresh rows and own data keys without using replaceable builtins", () => {

@@ -12,20 +12,25 @@ type Part = { call: string; length: number };
 // bounded too. Beyond this limit, DefineField creates the own data properties
 // on the array returned by super in blocks, without invoking inherited setters.
 const MAX_NULLS = 16384;
-const BLOCK = 32;
-const reserveArray = `class __cjs_target { constructor(array) { return array; } }
-function __cjs_reserve(length) {
-  const out = [];
-  for (let n = 0; n < length; n += ${BLOCK}) {
-    class Block extends __cjs_target {
-      ${Array.from({ length: BLOCK }, (_, i) => `[n + ${i}];`).join(" ")}
-    }
-    new Block(out);
-  }
+const BLOCK = 128;
+function reserveArray(longest: number): string {
+  const extra = longest - MAX_NULLS;
+  // Use fixed indices when every suffix fits in a single block. Computed
+  // fields otherwise need a new class for each group of indices.
+  const fields = Array.from({ length: Math.min(extra, BLOCK) }, (_, i) =>
+    extra <= BLOCK ? `${MAX_NULLS + i};` : `[n + ${i}];`,
+  ).join(" ");
+  const block = `class Block extends __cjs_target { ${fields} } new Block(out);`;
+  const fill = extra <= BLOCK ? block : `for (let n = out.length; n < length; n += ${BLOCK}) { ${block} }`;
+  return `class __cjs_target { constructor(array) { return array; } }
+function __cjs_reserve(out, length) {
+  ${fill}
   out.length = length;
   return out;
 }
 `;
+}
+
 const copy = `function __cjs_copy(out, start, part) {
   for (let i = 0; i < part.length; i++) out[start + i] = part[i];
 }
@@ -46,13 +51,14 @@ class Initializer {
   }
 
   private empty(length: number): string {
-    const known = this.arrays.get(length);
-    if (known) return known;
+    const slots = Math.min(length, MAX_NULLS);
     if (this.arrays.size === 0) this.helpers.push(copy);
-    if (length > MAX_NULLS && !this.helpers.includes(reserveArray)) this.helpers.push(reserveArray);
-    const make = length > MAX_NULLS ? `__cjs_reserve(${length})` : this.call(`[${"null,".repeat(length)}]`);
-    this.arrays.set(length, make);
-    return make;
+    let make = this.arrays.get(slots);
+    if (!make) {
+      make = this.call(`[${"null,".repeat(slots)}]`);
+      this.arrays.set(slots, make);
+    }
+    return slots === length ? make : `__cjs_reserve(${make}, ${length})`;
   }
 
   /** Groups of array writes share one destination, even across several levels. */
@@ -107,8 +113,12 @@ class Initializer {
   expression(value: unknown): string {
     if (!isContainer(value)) return jsonPrimitive(value);
     const containers = [value];
-    for (const parent of containers)
+    let longest = 0;
+    for (const parent of containers) {
+      if (Array.isArray(parent)) longest = Math.max(longest, parent.length);
       for (const child of Object.values(parent)) if (isContainer(child)) containers.push(child);
+    }
+    if (longest > MAX_NULLS) this.helpers.push(reserveArray(longest));
     const written = new Map<object, Expression>();
     for (const node of containers.reverse()) written.set(node, this.literal(node, written));
     return written.get(value)!.text;
@@ -122,8 +132,16 @@ export function jsonInitializer(text: string): { helpers: string; value: string 
   let data: unknown;
   try {
     data = JSON.parse(text);
-  } catch {
-    return { helpers: "", value: `JSON.parse(${JSON.stringify(text)})` };
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    // Keep the realm's constructor before the requiring code can replace
+    // globals. Each failed load must throw a fresh error.
+    return {
+      helpers: `const __cjs_syntax = SyntaxError;
+function __cjs_invalid() { throw new __cjs_syntax(${JSON.stringify(error.message)}); }
+`,
+      value: "__cjs_invalid()",
+    };
   }
   const writer = new Initializer();
   const value = writer.expression(data);

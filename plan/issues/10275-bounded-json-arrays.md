@@ -73,16 +73,18 @@ objects, or combines up to 256 groups. Object spread copies own data
 properties in order. Array elements are written only after reserving
 own slots. One function per distinct length returns a fresh dense array
 of up to 16,384 constant nulls. These need no live row temporaries.
-For longer arrays, a derived class defines 32 slots per iteration on the
-array returned by its base constructor. This also avoids intercepted writes
-when the program changes globals or prototype properties.
+For longer arrays, a derived class defines own slots on the array returned
+by its base constructor. This avoids intercepted writes when the program
+changes globals or prototype properties.
 
 On Node 25.9.0, comparing cf84aa5324ac8c with the review changes on
 2026-12-28, the peak payload dropped from 65,536 to 256 values for both
 matrix sizes above. The 257 by 256 case grew from 528,558 to 542,524
 bytes of generated source with the string `"value"` in every cell.
 The loader still returned all 65,792 strings. A flat 65,537-element case
-with the same string dropped from 873,576 to 546,067 source bytes.
+with the same string dropped from 873,576 to 546,067 source bytes at
+that stage. Keeping its dense prefix in the next revision brings this
+to 629,015 bytes.
 
 An isolated `compilePreparedBenchmark` standalone build of the tr46
 6.0.0 table matched all 9,262 rows and 8,408 UTF-16 mapping code units on
@@ -100,10 +102,38 @@ groups on a shared machine. The paired median difference was −0.043 ms,
 with quartiles −0.630 and +0.316 ms. No speedup is claimed.
 The jsdom dispatcher figures above predate this revision.
 
-A separate import-free standalone build returned all 16,385 distinct
-numbers in order, including index 16,384, with the same cached identity.
-The replaced iterator and both inherited setters stayed unused while the
-array was built. Calling them directly afterwards produced three hits.
+## Review at the dense array limit
+
+On 947b35f4d0c1, an array of 16,385 numbers dropped the entire dense
+reservation and evaluated 513 classes to define its slots. Keep the
+16,384-slot prefix and define just the suffix, using fixed field names
+when the largest suffix fits in one block. Larger suffixes use blocks of
+128 computed fields. The number of block classes falls to one for 16,385
+elements and from 2,049 to 385 for 65,537. No extra payload is staged.
+The loader source for 16,384 numbers, both matrices and the tr46, Ajv 6
+and css-tree JSON samples stayed byte-identical to 947b35f4d0c1.
+
+On Node 25.9.0, we measured only the first load from fresh instances of
+the compiled loaders. We ran all six orders for six warm-up groups and
+30 measured groups, checking every index and cached identity separately.
+For 16,384 values the original median was 0.088 ms in JS and 0.936 ms in
+import-free Wasm. For 16,385 values it went from 6.710 to 0.046 ms in JS
+and from 6.612 to 0.449 ms in Wasm. The generated JS grew from 93,187 to
+174,789 bytes and Wasm shrank from 447,228 to 408,321 bytes. The largest
+Wasm body grew from 15,845 to 262,164 bytes, matching the existing bound
+at 16,384. These are isolated loader results on a shared machine.
+
+Separate import-free builds returned all 16,385 and 16,513 distinct
+numbers in order, including index 16,384. The replaced iterator and both
+inherited setters stayed unused while the array was built. Calling them
+directly afterwards produced three hits.
+
+Invalid JSON used to call the application's current `JSON.parse`.
+Replacing it with `() => 123` made both `{` and a nonbreaking space
+followed by ` 7` succeed in JS and Wasm. The loader now captures the
+realm's SyntaxError constructor at initialization and throws a fresh
+error with the original parse message on each load attempt. Both
+probes produced two distinct SyntaxErrors for each input.
 
 ## Regression tests
 
