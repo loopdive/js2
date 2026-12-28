@@ -12,7 +12,7 @@ export function createNpmCompatCatalogHarness(name) {
   return createPackageEntryHarness({
     name,
     issue: entry.issue ?? null,
-    setup: () => setupNpmCompatCatalogPackage(name),
+    setup: () => setupNpmCompatCatalogPackage(name, { entryOnly: true }),
     timeoutMs: entry.timeoutMs,
   });
 }
