@@ -141,21 +141,14 @@ export function resolveChangeBase(repoRoot) {
  * in CI). Returns undefined when the diff itself fails (unknown base).
  */
 export function changedPaths(repoRoot, base, prefix) {
-  const diff = gitTry(repoRoot, ["diff", "--name-only", "--no-renames", base, "--", prefix]);
-  if (diff === undefined) return undefined;
-  const out = new Set();
-  for (const line of diff.split("\n")) {
-    const p = line.trim();
-    if (p) out.add(p);
+  // NUL delimiters keep Git from quoting non-ASCII names or escaping whitespace.
+  try {
+    const diff = git(repoRoot, ["diff", "-z", "--name-only", "--no-renames", base, "--", prefix]);
+    const untracked = git(repoRoot, ["ls-files", "-z", "--others", "--exclude-standard", "--", prefix]);
+    return new Set((diff + untracked).split("\0").filter(Boolean));
+  } catch {
+    return undefined;
   }
-  const untracked = gitTry(repoRoot, ["ls-files", "--others", "--exclude-standard", "--", prefix]);
-  if (untracked) {
-    for (const line of untracked.split("\n")) {
-      const p = line.trim();
-      if (p) out.add(p);
-    }
-  }
-  return out;
 }
 
 /** Contents of `path` at `base`, or undefined if absent there. */
