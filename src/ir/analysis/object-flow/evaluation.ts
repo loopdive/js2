@@ -37,17 +37,18 @@ import {
   UNDEFINED,
   Reason,
 } from "./known.js";
-import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
+import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, ordinaryKey, SYMBOL } from "./objects.js";
 import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { givesPrototypeKey, keysOfType, spelledKeys } from "./keys.js";
+import { keysOfType, prototypeKeyIn, spelledKeys } from "./keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import { type Audit, isGlobalObjectName } from "./audit.js";
 import type { Names } from "./names.js";
+import { placedArgument } from "./passed-names.js";
 import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
 import type { Activation } from "./functions.js";
@@ -102,7 +103,7 @@ export class Evaluation {
     audit?: Audit,
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
-      this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
+      this.#keys(at && placedArgument(at, index), value);
     this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
@@ -195,7 +196,11 @@ export class Evaluation {
     return this.#keys(node, value);
   }
 
-  #keys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
+  #keys(spelled: ts.Expression | undefined, value: Known): readonly Key[] {
+    return this.#anyKeys(spelled, value).map(ordinaryKey);
+  }
+
+  #anyKeys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
     const node = spelled && skipOuterExpressions(spelled);
     if (node && api.isNumericLiteral(node)) return [node.text];
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
@@ -211,7 +216,10 @@ export class Evaluation {
 
   nameKeys(name: ts.PropertyName): readonly Key[] {
     if (api.isBigIntLiteral(name)) return [ANY];
-    const keys = api.isComputedPropertyName(name) ? this.keysOf(name.expression) : [name.text];
+    if (api.isPrivateIdentifier(name)) return [name.text];
+    const keys: readonly Key[] = api.isComputedPropertyName(name)
+      ? this.keysOf(name.expression)
+      : [ordinaryKey(name.text)];
     // Only `{ __proto__: x }` and a pattern mean the prototype.
     const isOwn =
       api.isComputedPropertyName(name) || !(api.isPropertyAssignment(name.parent) || isBinding(name.parent));
@@ -276,7 +284,8 @@ export class Evaluation {
     if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
     if (api.isStringLiteralLike(node)) {
-      if (givesPrototypeKey(node)) this.flow.usePrototypeKey();
+      const source = prototypeKeyIn(node);
+      if (source) this.flow.usePrototypeKey(source);
       return STRING;
     }
     if (api.isRegularExpressionLiteral(node))
@@ -350,7 +359,7 @@ export class Evaluation {
   }
 
   self(node: ts.Node): Known {
-    const atTop = this.isScript ? this.flow.builtIns.globalObject(node) : UNDEFINED;
+    const atTop = this.isScript ? this.flow.builtIns.globalObject : UNDEFINED;
     const self = this.place.own?.self ?? atTop;
     if (self.open || objectsOf(self).some(isGlobalObject)) this.#reachGlobals(node);
     return self;
@@ -382,7 +391,7 @@ export class Evaluation {
     // `Object.extend = f` declares `Object` too where the checker has no library.
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
-    if (isWritten) return join(builtIn ?? NONE, open(Reason.writtenGlobal, node));
+    if (isWritten) return join(builtIn ?? NONE, open(Reason.writtenGlobal, node), this.names.inherited(node));
     return builtIn ?? this.names.undeclared(symbol, node);
   }
 
@@ -557,7 +566,7 @@ export class Evaluation {
       for (const key of this.keysOf(node.argumentExpression)) this.flow.remove(object, key);
     } else {
       this.expression(node);
-      if (api.isIdentifier(node)) this.names.changeGlobal(node.text);
+      if (api.isIdentifier(node)) this.names.deleteGlobal(node.text);
     }
     return BOOLEAN;
   }

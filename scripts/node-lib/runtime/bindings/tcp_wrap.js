@@ -47,6 +47,8 @@ class TCP extends ListeningHandle {
     listenOutside(this, () => {
       const socket = new TCP(constants.SOCKET);
       socket.#place = { address: this.#place.address, port: this.#place.port };
+      // WASI does not say who the client is. The lean `http` gives the same answer (`wasi/lean/http/host.js`).
+      socket.#remote = { address: "127.0.0.1", port: 0 };
       return socket;
     });
     return this.startListening();

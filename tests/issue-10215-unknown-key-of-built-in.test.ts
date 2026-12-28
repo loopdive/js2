@@ -129,8 +129,11 @@ const TEXT_AS_KEY = [
   `[set][Math.floor(0.5)]({},"__proto__")`,
 ];
 
-/** Before the repair more than ten times as many calls were not enough. */
-const CALLS_FOR_LODASH = 400_000;
+/**
+ * Before the repair 4 million calls were not enough. 260,000 were after it, and 490,000 are since the analysis also
+ * follows what Lodash reads off the global object (#10198).
+ */
+const CALLS_FOR_LODASH = 600_000;
 
 describe("#10215 — an unknown key that may be `__proto__`", () => {
   it("finishes the analysis of Lodash, which asks an object for `__proto__`", () => {

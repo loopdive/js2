@@ -8,7 +8,7 @@ import { isDropped } from "../../wasm/physical/started-module.js";
 import type { FuncTypeDef, Import, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
 import { physicalTypeDefinition } from "../../wasm/physical/type-layout.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
+import { importCount, physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import { localGet } from "../wasmgc/values/emit-idioms.js";
 
 /** The export that starts a program whose instance does not. */
@@ -49,9 +49,9 @@ export function addSignature({ types }: PhysicalModuleStorage, { params, results
   return types.reduce((count, type) => count + (type.kind === "rec" ? type.types.length : 1), -1);
 }
 
-/** Imports `hosts` into a module whose other imports are functions too, behind those and in front of its own functions. */
+/** Imports `hosts` behind the functions the module imports already and in front of its own. */
 export function importHostFunctions(module: PhysicalModuleStorage, hosts: readonly HostFunction[]): Import[] {
-  const first = module.imports.length;
+  const first = importCount(module, "func");
   const imports = hosts.map(
     ({ module: from, name, ...signature }): Import => ({
       module: from,
@@ -84,6 +84,22 @@ export function defineFunction(
   commitDefinedFuncOrdinal(module, handle);
   module.functions.push({ name, typeIdx: addSignature(module, signature), locals, body, exported: false });
   return handle;
+}
+
+/**
+ * Turns the imports of the open `module` from the one at `first` into functions of its own, which keep their indices.
+ * Nobody asks them, so none has an answer that looks like one.
+ */
+export function fillSlots(module: PhysicalModuleStorage, first: number): void {
+  const slots = module.imports.splice(first).map(({ name, desc }): WasmFunction => {
+    if (desc.kind !== "func") throw new Error("host functions: a slot is a function");
+    const body = signatureAt(module, desc.typeIdx).results.map(
+      ({ kind }): Instr => (kind === "f64" ? { op: "f64.const", value: NaN } : { op: "i32.const", value: -1 }),
+    );
+    return { name, typeIdx: desc.typeIdx, locals: [], body, exported: false };
+  });
+  module.functions.unshift(...slots);
+  module.funcOrdinalToPosition = module.funcOrdinalToPosition.map((position) => position + slots.length);
 }
 
 /** The mutable global `name`, added for the first who asks, and exported if the embedder needs it. */
@@ -133,7 +149,7 @@ export function replaceBody(
 
 /** Imports the host's functions as `importHostFunctions` does, and makes each stub call its own. */
 export function connectHosts(module: PhysicalModuleStorage, stubs: readonly HostStub[]): Import[] {
-  const first = module.imports.length;
+  const first = importCount(module, "func");
   const places = stubs.map(({ name }) => position(module.functions, name)!);
   const calls = stubs.map(({ host, from }, index): HostFunction => {
     const { params, results } = signatureAt(module, module.functions[places[index]!]!.typeIdx);

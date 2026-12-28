@@ -89,6 +89,7 @@ import { IrPlanningIdentityInvariantError, type IrPlanningIdentityContext } from
 import { readEnv } from "../env.js";
 import { phase1PropertyName } from "../shared/property-key-fold.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "./functions/function-body-shape.js";
+import { everyReturn, statementsThroughReturn } from "../shared/function-returns.js";
 import { parameterIsWritten } from "./numeric/lattice-param-facts.js";
 
 // ---------------------------------------------------------------------------
@@ -422,7 +423,7 @@ export function buildIrUnitTypeMap(
           fnctorExtension,
         );
         // (#7106 S1c) An unannotated value-returning body that can FALL OUT
-        // (a tail `switch` without `default`, a guard `if`) also returns
+        // (a tail `switch` without `default`, a guard `if`, a bare `return`) also returns
         // `undefined`. The checker's seed hides that outside strictNullChecks
         // (`string | undefined` collapses to `string`), so the lattice said
         // `string` for assert.js's `formatIdentityFreeValue` while legacy
@@ -434,7 +435,7 @@ export function buildIrUnitTypeMap(
           ts.isFunctionDeclaration(fn) &&
           fn.type === undefined &&
           irFunctionBodyReturnsValue(fn.body) &&
-          !functionBodyAlwaysTerminates(fn.body)
+          !(functionBodyAlwaysTerminates(fn.body) && everyReturn(fn.body, (value) => value !== undefined))
         ) {
           newReturn = DYNAMIC;
         }
@@ -1398,7 +1399,7 @@ function walkBodyForReturns(
 
     if (ts.isBlock(node) || ts.isSourceFile(node)) {
       const childScope = new Map(scope);
-      for (const s of node.statements) walk(s, childScope);
+      for (const s of statementsThroughReturn(node.statements)) walk(s, childScope);
       return;
     }
 
@@ -1435,10 +1436,7 @@ function walkBodyForReturns(
     forEachChild(node, (child) => walk(child, scope));
   };
 
-  const rootScope = new Map<string, LatticeType>(paramScope);
-  // Body of a FunctionDeclaration is a Block. Walk its statements in
-  // the root scope so param types are visible.
-  forEachChild(body, (child) => walk(child, rootScope));
+  walk(body, new Map(paramScope));
 }
 
 // ---------------------------------------------------------------------------

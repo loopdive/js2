@@ -175,7 +175,7 @@ export class Functions {
     return join(
       only(...objectsOf(self)),
       openPart(self),
-      types.some(isNullish) ? this.flow.builtIns.globalObject(fn) : NONE,
+      types.some(isNullish) ? this.flow.builtIns.globalObject : NONE,
       types.some((type) => isPrimitive(type) && !isNullish(type))
         ? open("this of a sloppy function", fn, From.given)
         : NONE,

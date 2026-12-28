@@ -8,7 +8,7 @@ import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
-import { lastEmitted } from "./helpers/emitted-module.js";
+import { codeOf, lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -45,7 +45,7 @@ const script = `
 `;
 
 function conversions(mod: WasmModule, name: string) {
-  const fn = mod.functions.find((item) => item.name === name);
+  const fn = codeOf(mod, name);
   if (!fn) throw new Error("Missing " + name);
   const arms: Extract<Instr, { op: "if" }>[] = [];
   walkInstructionDag(fn.body, (op) => {

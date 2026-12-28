@@ -38,7 +38,10 @@ function accessor(name: string, kind: MemberKind): string {
   const key = JSON.stringify(name);
   if (kind === "method") return `  ${name}(...args) { return run(${operation("call")}, this, ${key}, args); }`;
   return `  get ${name}() { return askEmpty(${operation("get")}, this.${B}id, ${key}); }
-  set ${name}(value) { assign(this, ${key}, value, ${kind === "assignedMethod"}); }`;
+  set ${name}(value) {
+    if (!writeToPage(this, ${key}, value, ${kind === "assignedMethod"}))
+      Object.defineProperty(this, ${key}, { value, writable: true, enumerable: true, configurable: true });
+  }`;
 }
 
 const accessors = (members: PageNames["members"]): string =>
@@ -110,10 +113,9 @@ class PageIterator extends Iterator {
 const CONVERSIONS = `
 function addConversions(entries, value) {
   const { toString, valueOf, [Symbol.toPrimitive]: toPrimitive } = value;
-  const isOwn = (name) => Object.prototype.propertyIsEnumerable.call(value, name);
-  if (toString !== Object.prototype.toString && !isOwn("toString"))
+  if (toString !== Object.prototype.toString && !Object.getOwnPropertyDescriptor(value, "toString")?.enumerable)
     entries.push("${CONVERSION}toString", toString && (() => value.toString()));
-  if (valueOf !== Object.prototype.valueOf && !isOwn("valueOf"))
+  if (valueOf !== Object.prototype.valueOf && !Object.getOwnPropertyDescriptor(value, "valueOf")?.enumerable)
     entries.push("${CONVERSION}valueOf", valueOf && (() => value.valueOf()));
   if (toPrimitive) entries.push("${CONVERSION}toPrimitive", (hint) => value[Symbol.toPrimitive](hint));
   return entries;
@@ -337,12 +339,15 @@ ${when("bytes", BYTES.written)}  return fromPage(value);
 /** Whether \`value\` is an object of the program, which the page can only copy. */
 const isOwn = (value) => typeof value === "object" && value !== null && !(value instanceof PageObject);
 
-/** Ask who owns a method before assigning it. A saved method still invokes the page's implementation by name. */
-function assign(object, name, value, mayBeMethod) {
+/**
+ * Whether the page takes the value of a member. Ask who owns a method before assigning it. A saved method still invokes
+ * the page's implementation by name.
+ */
+function writeToPage(object, name, value, mayBeMethod) {
   const id = object.${B}id;
   const isOfPage = id !== undefined && ((!mayBeMethod && !isOwn(value)) || askEmpty(${operation("takes")}, id, name));
   if (isOfPage) askOne(${operation("set")}, id, name, toPage(value));
-  else Object.defineProperty(object, name, { value, writable: true, enumerable: true, configurable: true });
+  return isOfPage;
 }
 
 /** A function of the page, which may be a class. */

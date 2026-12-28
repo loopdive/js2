@@ -101,7 +101,7 @@ class BulkBody {
   /** Whether `condition` is a test of a place, which then is one of the answer. */
   #holds(condition: IrValueId): boolean {
     const test = this.facts.defs.get(condition);
-    const length = test?.kind === "binary" ? testedLength(test, this.facts.defs) : undefined;
+    const length = test?.kind === "binary" ? testedLength(test, this.facts.defs)?.constant : undefined;
     if (test?.kind !== "binary" || length === undefined || this.#stepOf(test.lhs) !== 1) return false;
     this.#tests.push({ index: test.lhs, length });
     return true;

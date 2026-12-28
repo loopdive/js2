@@ -19,6 +19,10 @@
  */
 import { VALUE_BRIDGE_PREFIX } from "./value-bridge-abi.js";
 
+/** The file that joins the program's side to the program. */
+export const PAGE_LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
+export const isPageLibrary = (fileName: string): boolean => fileName.endsWith(PAGE_LIBRARY);
+
 /** The runtime function `(unit: f64) -> f64` that a host with a page answers. */
 export const PAGE_EXCHANGE = "js.object.page-exchange";
 /** The IR path lowers a call of this name as {@link PAGE_EXCHANGE}. */

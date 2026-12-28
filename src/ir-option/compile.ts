@@ -5,6 +5,7 @@
  * That path compiles JavaScript and exports number functions. So TypeScript loses its types here, after the checker has
  * read what the exports take and return, and the value bridge (`value-bridge-handles.ts`) carries everything else.
  */
+import { SHARED_BYTES_CAPABILITY } from "../shared/contracts/shared-bytes.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
 import { misplacedDecorators, olderDecoratorErrors } from "../checker/older-decorators.js";
@@ -23,9 +24,12 @@ import {
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
+import { asksForEngine, withEngine } from "../compiler/joined-engine.js";
+import { runTimeCode } from "../compiler/run-time-code-library.js";
+import { loadTypescriptPackage } from "../frontend/typescript-package.js";
 import { ts } from "../ts-api.js";
 import { OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
-import { type BridgedExport, callableExports, isIdentifierName } from "../value-bridge-exports.js";
+import { type BridgedExport, callableExports, isIdentifierName, type ExportTypes } from "../value-bridge-exports.js";
 import type { KernelImage } from "../frontend/python/staged/kernels.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
@@ -51,11 +55,23 @@ import {
   unsupported,
   unsupportedInPackage,
 } from "./options.js";
+import { declaredFlow, foundTypes } from "../ir/functions/found-types.js";
 import { requestedOptimization } from "../optimize.js";
-import { optimizedLibrary } from "./compiled-library-store.js";
-import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
+import { NODE_COMMAND_LIBRARY } from "../compiler/node-image.js";
+import { getApproxSourceLocation } from "../compiler/validation.js";
+import { optimizedLibrary, storedLibrary } from "./compiled-library-store.js";
+import {
+  compileOnStoredImage,
+  imageFor,
+  onCommandLibrary,
+  type OnImage,
+  type QuickCompile,
+} from "./on-stored-image.js";
+import { compileLinked, partsBaseFor } from "./linked-packages.js";
+import type { ProgramFiles } from "./module-graph.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
+import { compileWithThreads, type ThreadPart } from "./threaded-program.js";
 import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
@@ -106,6 +122,9 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
+  }
+  if (options.packageLink === "static" && options.libraryLink && options.libraryLink !== "static") {
+    reasons.push(`'packageLink' with 'libraryLink: "${options.libraryLink}"'`);
   }
   if (options.besideLinear && target !== "standalone" && target !== "wasi")
     reasons.push(`'besideLinear' with target "${target}"`);
@@ -202,12 +221,16 @@ function sourceErrors(
 const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
-function programExports(ast: MultiTypedAST, options: CompileOptions): BridgedExport[] {
-  const { entryFile, checker } = ast;
+function programExports(
+  { entryFile, checker }: MultiTypedAST,
+  types: ExportTypes,
+  options: CompileOptions,
+): BridgedExport[] {
   const isJavaScript = !isTypeScriptName(entryFile.fileName);
-  const targets = callableExports(entryFile, checker, isJavaScript, undefined, exportTypes(ast)).map(
-    (target, index) => ({ ...target, localName: `${VALUE_BRIDGE_PREFIX}e${index}` }),
-  );
+  const targets = callableExports(entryFile, checker, isJavaScript, undefined, types).map((target, index) => ({
+    ...target,
+    localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
+  }));
   if (hasBridge(options)) return targets;
   // Nothing carries another value to JavaScript there, nor says that a number is missing.
   return targets.filter(takesOnlyNumbers).map((target) => ({ ...target, mayAnswerOther: false, mayBeAbsent: false }));
@@ -228,18 +251,13 @@ function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly Bridg
   );
 }
 
-const isFunction = (symbol: ts.Symbol, { checker, entryFile }: MultiTypedAST): boolean =>
-  checker.getTypeOfSymbolAtLocation(symbol, entryFile).getCallSignatures().length > 0;
-
 /** What the checked program needs beyond its answers, and its exports that take or return more than data. */
 function programLacks(
   ast: MultiTypedAST,
-  lost: readonly ts.Symbol[],
+  functions: readonly ts.Symbol[],
   joined: { readonly page?: ReadonlySet<string>; readonly library?: readonly string[] },
   libraries: CommandLibraries,
-  options: CompileOptions,
 ): Lack[] {
-  const functions = hasBridge(options) ? lost.filter((symbol) => isFunction(symbol, ast)) : [];
   const exports = functions.map((symbol) => ({
     what: isIdentifierName(symbol.name)
       ? `the export '${symbol.name}', which takes or returns more than data,`
@@ -252,18 +270,19 @@ function programLacks(
 /** The host's functions that tell no time: only `runtime/platform/still-time.ts` asks the first two. */
 const TELL_NO_TIME: ReadonlySet<ImportIntent["type"]> = new Set(["date_now", "wake_after", "random_bits"]);
 
-/** (#9503) An error for every other function of the host that the program calls: `performance` of a page tells the time. */
-const tellsTime = ({ imports }: CompileResult, entry: string): CompileError[] =>
-  imports
+/**
+ * (#9503) An error for every other function of the host that the program calls: `performance` of a page tells the time.
+ * (#10122) So does a number that another thread counts up.
+ */
+function tellsTime({ imports, capabilityRequirements = [] }: CompileResult, entry: string): CompileError[] {
+  const used = imports
     .filter(({ intent }) => !TELL_NO_TIME.has(intent.type))
-    .map(({ intent, name }) => {
-      const what = intent.type === "page_exchange" ? "a page" : `'${name}' of its host`;
-      return entryRow(
-        entry,
-        `'hideTime' forbids this program, which uses ${what}: that could tell it the time.`,
-        "error",
-      );
-    });
+    .map(({ intent, name }) => (intent.type === "page_exchange" ? "a page" : `'${name}' of its host`));
+  if (capabilityRequirements.some(({ id }) => id === SHARED_BYTES_CAPABILITY)) used.push("memory of other threads");
+  return used.map((what) =>
+    entryRow(entry, `'hideTime' forbids this program, which uses ${what}: that could tell it the time.`, "error"),
+  );
+}
 
 /** Whether the program's own code has the word. */
 const names = ({ sourceFiles }: MultiTypedAST, word: RegExp): boolean =>
@@ -279,11 +298,14 @@ const mayRunLater = ({ sourceFiles }: MultiTypedAST): boolean =>
       !isDeclarationFile && (isNodeLibraryFile(fileName) ? NODE_RUNS_LATER : RUNS_LATER).test(text),
   );
 
-/** Joins the value bridge to the program and answers the new entry, which ends with `more`. */
+/**
+ * Joins the value bridge to the program and answers the new entry, which ends with `more`. `queues`: whether the program
+ * may queue jobs by such a word.
+ */
 function addBridge(
   program: JavaScriptProgram,
   targets: readonly BridgedExport[],
-  ast: MultiTypedAST,
+  queues: (word: RegExp) => boolean,
   { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
 ): string {
@@ -291,7 +313,7 @@ function addBridge(
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
-    (pattern) => names(ast, pattern),
+    queues,
     requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
     callsMain,
   );
@@ -333,6 +355,20 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
       statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword),
   );
 }
+
+/**
+ * Whether an image has what the options ask: it holds neither frozen built-ins, guarded keys nor a time that stands
+ * still, has no text and one module for RegExp, and leaves a program neither the host's strings, a source map nor WebGPU.
+ */
+const fitsStoredImage = (options: CompileOptions): boolean =>
+  !options.freezeBuiltIns &&
+  !options.guardKeys &&
+  !options.hideTime &&
+  !options.jsStringBuiltins &&
+  !options.emitWat &&
+  !options.sourceMap &&
+  !options.webgpu &&
+  options.regExpLink !== "separate";
 
 interface DefinedProgram {
   readonly files: Record<string, string>;
@@ -398,6 +434,10 @@ async function kernelOptions(
 const WHOLE_ANYWAY =
   "This program is one file: it needs none of js2's compiled libraries, or cannot be on one (docs/cli.md, --library-link).";
 
+/** (#10218) What makes the module larger than its source suggests. */
+const HAS_ENGINE =
+  "The module contains QuickJS (0.5 MB, and as much of js2's runtime): this eval or Function may get a text that is known only at run time (docs/cli.md, --no-quickjs).";
+
 /** The library beside a program, optimized as the program is. */
 async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {
   const requested = requestedOptimization(options);
@@ -414,11 +454,13 @@ async function withOptimizedLibrary(result: CompileResult, options: CompileOptio
   return { ...result, libraryModule: library };
 }
 
-/**
- * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
- * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
- */
-export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+/** Finish checking before Prepared builds its own syntax trees. Only source texts, mappings and results cross over. */
+async function prepareForIr(
+  given: IrPathProgram,
+  options: CompileOptions,
+  thread: ThreadPart,
+  mayBeOnLibrary: boolean,
+) {
   rejectRemovedOptions(options);
   const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
   const { files, locate: undefine } = definedProgram(provided.files, options.define);
@@ -446,21 +488,32 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
   }
   const isCommand = isWasiCommand(options);
+  const fitsImage = !usesSes && !python.image && fitsStoredImage(options);
+  // A command has no library beside it.
+  const isLinkedInside = options.libraryLink === undefined || options.libraryLink === "static";
+  const inLinearMemory = options.target === "linear";
+  const mayTakeLibrary = isCommand && !inLinearMemory && fitsImage && isLinkedInside && mayBeOnLibrary;
   const nodeLacks: Lack[] = [];
   const program = await withNodeModules(python.program, {
     unsupported: (what, at) => nodeLacks.push({ what, at }),
     isForNode: options.platform === "node",
     provided: isCommand ? providedModule : undefined,
+    compiledLibrary: mayTakeLibrary ? () => storedLibrary(NODE_COMMAND_LIBRARY) : undefined,
   });
   if (nodeLacks.length) return failResult(lackRows(nodeLacks));
   const duplicate = duplicateSource(program.files);
   if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
+  if (options.checkTypes && !options.skipSemanticDiagnostics) {
+    const lacks = await loadTypescriptPackage().catch(({ message }: Error) => message);
+    if (lacks) return failResult([entryRow(program.entry, lacks, "error")]);
+  }
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
     undefined,
     {
       allowJs: true,
+      findTypes: (source, checker) => foundTypes(declaredFlow(source, checker, {}), checker),
       skipSemanticDiagnostics: options.skipSemanticDiagnostics || (options.checkTypes ? "of-javascript" : true),
       platform: options.platform,
       emulateNode: options.emulateNode,
@@ -484,24 +537,27 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (refusals.length > 0)
     return failResult(refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));
 
-  const targets = programExports(ast, options);
-  const callsMain = isCommand && startsWithMain(ast);
+  const types = exportTypes(ast);
+  const isFunction = (symbol: ts.Symbol): boolean => types(symbol).signatures.length > 0;
+  const targets = programExports(ast, types, options);
+  const callsMain = isCommand && startsWithMain(ast, types);
   // The host gets the functions of a Python program. Its other names, and what a `main` is, mean nothing to it.
   const isPython = isPythonFile(given.entry);
   const lost = isPython ? [] : lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
   // A module without a function for the outside starts by itself.
-  const hasFunctions = targets.length > 0 || callsMain || lost.some((symbol) => isFunction(symbol, ast));
+  const hasFunctions = targets.length > 0 || callsMain || lost.some(isFunction);
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
   // A command has no page: what it asks of one is an error, not a call that no host answers.
   const { joined: page, warnings }: PageUse = isCommand ? { warnings: [] } : pageUse(ast, options.platform === "web");
   const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
   const joined = { page: page?.globals, library: provides };
-  const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
+  const unbridged = hasBridge(options) ? lost.filter(isFunction) : [];
+  const lacks = options.ir ? [] : programLacks(ast, unbridged, joined, libraries);
   const packageOf = ({ at }: Lack): string | undefined => at && packageOfFile(at.getSourceFile().fileName);
   const own = lacks.filter((lack) => packageOf(lack) === undefined);
   // It reads a global of Node and has no answer for the case that there is none. A page would lose what it has.
   if (!isCommand && !page && options.platform === undefined && lacks.some(isMetInNode) && own.every(isMetInNode))
-    return compileOnIrPath(given, { ...options, platform: "node" });
+    return compileOne(given, { ...options, platform: "node" }, thread);
   if (own.length > 0) return failResult(lackRows(own));
   const packageWarnings = lacks.map((lack) => ({
     at: lack.at!,
@@ -514,7 +570,6 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
   if (webgpu) joinWebgpu(javaScript, webgpu);
-  const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
   if (page) joinPage(javaScript, page);
   const runsLater = mayRunLater(ast);
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
@@ -523,91 +578,211 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   // Behind a bridge the program is a module, so a Script keeps its goal only without one.
   const opened = openWholeFileFunction(javaScript.files[javaScript.entry]!, hasBridgeEntry);
   if (opened) javaScript.files[javaScript.entry] = opened.text;
+  const evals = isPython
+    ? undefined
+    : await runTimeCode(
+        ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile),
+        options.runtimeEvalProvider !== false,
+      );
+  const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
   const entry = hasBridgeEntry
-    ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
+    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
     : javaScript.entry;
-  const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
-  const compileWith = async ({ files, waits, ...onImage }: OnImage) =>
+  const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
+  const fitsNone = !fitsImage || isCommand || page !== undefined;
+  const image = fitsNone || inLinearMemory ? undefined : imageFor(ast, options.libraryLink);
+  // QuickJS and its library stand beside a whole program, not beside its parts.
+  const isLinked = options.packageLink === "static" && !fitsNone && !evals;
+  const diagnostics = [
+    ...checkerErrors(ast, isTypeScriptSource, options, libraries).map(undefine),
+    ...lost.map((symbol) => ({
+      ...entryRow(
+        program.entry,
+        `js2 does not export '${symbol.name}', only functions that carry data. ${OLDER_COMPILER}`,
+        "warning",
+      ),
+      ...placeOf(declarationOf(symbol, ast)),
+    })),
+  ];
+  const laterWarnings = [...packageWarnings, ...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
+    ...entryRow(program.entry, message, "warning"),
+    ...placeOf(at),
+  }));
+  return {
+    javaScript,
+    entry,
+    originalEntry: program.entry,
+    checkedFile: ast.entryFile.fileName,
+    anchor: getApproxSourceLocation(ast.entryFile),
+    lone: isLoneText(program),
+    globalNames: opened?.globalNames,
+    joinSources: python.joinSources?.(plain.nameOf),
+    kernels: python.image,
+    hasBridgeEntry,
+    exportsJobs,
+    library,
+    texts: evals && {
+      library: evals.library,
+      engine: evals.engine,
+      warning: { ...entryRow(program.entry, HAS_ENGINE, "warning"), ...placeOf(evals.at) },
+    },
+    image,
+    partsBase: isLinked ? partsBaseFor(ast) : undefined,
+    nameOf: plain.nameOf,
+    onCompiledLibrary: program.onCompiledLibrary,
+    undefine,
+    diagnostics,
+    laterWarnings,
+    // The bridge adds a statement and exports of its own.
+    hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
+    hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
+    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
+  };
+}
+
+/**
+ * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
+ * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
+ */
+export const compileOnIrPath = (given: IrPathProgram, options: CompileOptions): Promise<CompileResult> =>
+  compileWithThreads(given, options, compileOne);
+
+/**
+ * `mayBeOnLibrary`: whether a command can take Node's modules from the compiled library, whose programs share no bytes
+ * with others.
+ */
+async function compileOne(
+  given: IrPathProgram,
+  options: CompileOptions,
+  thread: ThreadPart,
+  mayBeOnLibrary = !thread.library && !thread.isThread,
+): Promise<CompileResult> {
+  const plan = await prepareForIr(given, options, thread, mayBeOnLibrary);
+  if ("success" in plan) return plan;
+  const { javaScript, entry, undefine, texts } = plan;
+  const engine = texts?.engine;
+  let hasEngine = false;
+  const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
+  const wholeProgram = (waits = plan.exportsJobs): ProgramFiles => ({
+    files: { ...javaScript.files, [entry]: javaScript.files[entry]! + (waits ? JOBS_EXPORTS : "") },
+    entry,
+    resolutions: javaScript.resolutions,
+  });
+  const compileWith = async (
+    { files, waits, realmLibraries = [], ...onImage }: OnImage,
+    compiled = wholeProgram(waits || plan.exportsJobs),
+  ) =>
     compileMulti(
-      { ...javaScript.files, ...files, [entry]: javaScript.files[entry]! + (exportsJobs || waits ? JOBS_EXPORTS : "") },
-      entry,
+      { ...compiled.files, ...files },
+      compiled.entry,
       {
         allowJs: true,
-        enforceJsEarlyErrors: isLoneText(program),
+        enforceJsEarlyErrors: plan.lone,
         ...forwardedOptions(options),
-        ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
+        // The types of TypeScript are judged above.
+        skipSemanticDiagnostics: true,
+        ...(compiled.resolutions ? { projectResolutions: compiled.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
-        ...(opened?.globalNames && { globalNames: opened.globalNames }),
-        joinSources: python.joinSources?.(plain.nameOf),
-        ...(python.image && (await kernelOptions(python.image, options))),
+        ...(plan.globalNames && { globalNames: plan.globalNames }),
+        joinSources: plan.joinSources,
+        ...(plan.kernels && (await kernelOptions(plan.kernels, options))),
+        ...(engine && {
+          completeModule: (module) => {
+            if (!asksForEngine(module)) return undefined;
+            hasEngine = true;
+            return { module: withEngine(module, engine) };
+          },
+        }),
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport ?? true,
         hostServices: true,
-        realmLibraries: library && [library],
+        realmLibraries: [
+          ...realmLibraries,
+          ...[plan.library, thread.library, texts?.library].flatMap((library) => library ?? []),
+        ],
+        isThread: thread.isThread,
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
-        besideLinear: (options.besideLinear || options.besideNative) && !(hasBridgeEntry && hasBridge(options)),
+        besideLinear: (options.besideLinear || options.besideNative) && !(plan.hasBridgeEntry && hasBridge(options)),
         ...onImage,
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library or kernels beside
-  // it, no text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
-  const { freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap, libraryLink } = options;
-  const isOther =
-    [library, python.image, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
-    options.regExpLink === "separate";
-  const usesHost = isCommand || page !== undefined || options.target === "linear";
-  const { result, warnings: libraryWarnings } = await compileOnStoredImage(
-    ast,
-    isOther || usesHost,
-    libraryLink,
-    compileWith,
-  );
-  const isWhole = libraryLink === "dynamic" && result.success && !result.libraryModule;
+  const command = plan.onCompiledLibrary && (await compileWith(onCommandLibrary(plan.onCompiledLibrary)));
+  if (command?.success === false) {
+    // The modules it has now are the whole ones. Without the library it gets only what it uses of them.
+    const compiled = await compileOne(given, options, thread, false);
+    if (!compiled.success) return compiled;
+    const warning = undefine(entryRow(plan.originalEntry, command.errors[0]!.message, "warning"));
+    return { ...compiled, errors: [...compiled.errors, warning] };
+  }
+  // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
+  const warningsOf = (result: CompileResult): CompileError[] => [
+    ...result.errors
+      .filter(({ code }) => !result.success || code === undefined)
+      .map(locate)
+      .filter((row) => !judgesLostTypes(row)),
+    ...unsupportedWarnings(result, plan.originalEntry),
+  ];
+  const compileWhole = async (): Promise<QuickCompile> =>
+    command ? { result: command, warnings: [] } : compileOnStoredImage(plan.checkedFile, plan.image, compileWith);
+  const {
+    result,
+    warnings: libraryWarnings,
+    partWarnings = [],
+  } = options.packageLink === "static"
+    ? await compileLinked(plan.checkedFile, plan.partsBase, {
+        program: wholeProgram(),
+        inLinearMemory: options.target === "linear",
+        // What stands in the texts of the user moves the places that warnings and errors name.
+        settings: ({ files }) =>
+          JSON.stringify([
+            forwardedOptions(options),
+            Object.entries(given.files).filter(([name, text]) => {
+              const compiled = plan.nameOf(name);
+              return compiled in files && files[compiled] !== text;
+            }),
+          ]),
+        compile: compileWith,
+        warningsOf,
+        compileWhole,
+      })
+    : await compileWhole();
+  const isWhole = options.libraryLink === "dynamic" && result.success && !result.libraryModule;
   const wholeWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
+  // The results can be edited independently.
+  const forResult = (rows: CompileError[]) =>
+    options.besideLinear || options.besideNative ? rows.map((row) => ({ ...row })) : rows;
   const present = (result: CompileResult): CompileResult => ({
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [
-      ...checkerErrors(ast, isTypeScriptSource, options, libraries).map(undefine),
-      ...lost.map((symbol) => ({
-        ...entryRow(
-          program.entry,
-          `js2 does not export '${symbol.name}', only functions that carry data. ${OLDER_COMPILER}`,
-          "warning",
-        ),
-        ...placeOf(declarationOf(symbol, ast)),
-      })),
+      ...forResult(plan.diagnostics),
       ...[...libraryWarnings, ...wholeWarnings].map(undefine),
-      // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
-      ...result.errors
-        .filter(({ code }) => !result.success || code === undefined)
-        .map(locate)
-        .filter((row) => !judgesLostTypes(row)),
-      ...unsupportedWarnings(result, program.entry),
-      ...[...packageWarnings, ...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
-        ...entryRow(program.entry, message, "warning"),
-        ...placeOf(at),
-      })),
+      ...partWarnings,
+      ...warningsOf(result),
+      ...forResult([...(texts && hasEngine ? [texts.warning] : []), ...plan.laterWarnings]),
     ],
-    // The bridge adds a statement and exports of its own.
-    hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
-    hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
+    hasMain: plan.hasMain,
+    hasTopLevelStatements: plan.hasTopLevelStatements,
     performanceReport: requiredPreparedPerformanceReport(result),
-    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
+    dts: plan.dts,
   });
-  const compiled = await withOptimizedLibrary(await applyOptimize(present(result), options, ast.entryFile), options);
+  // The optimizer may tell equal types of functions apart where it has the whole program. The engine's calls through its
+  // table make it do that, in a form that only engines with garbage collection read.
+  const optimized = (result: CompileResult, own: CompileOptions): Promise<CompileResult> =>
+    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"));
+  const compiled = await withOptimizedLibrary(await optimized(result, options), options);
   if (!compiled.success) return compiled;
   let optimizedLinear: Promise<CompileResult> | undefined;
   const linearProgram = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
     const own = { ...options, ...linearMemoryOf(options), laneWidth, besideLinear: false, besideNative: false };
     const shared = linearResult(result, laneWidth);
-    if (!shared) return compileOnIrPath(given, own);
+    if (!shared) return compileOne(given, own, thread);
     // Both programs start from this one module, and wide lanes are no matter of the optimizer.
-    return (optimizedLinear ??= applyOptimize(present(shared), own, ast.entryFile));
+    return (optimizedLinear ??= optimized(shared, own));
   };
   return {
     ...compiled,

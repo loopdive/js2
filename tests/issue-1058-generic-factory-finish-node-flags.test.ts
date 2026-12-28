@@ -194,7 +194,9 @@ describe("#1058 generic factory and finishNode flag carrier", () => {
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const finishNodeWat = result.wat.match(/\(func \$finishNode\b[\s\S]*?(?=\n {2}\(func |\n {2}\(export |\n\))/)?.[0];
+    const finishNodeWat = result.wat.match(
+      /\(func \$finishNode__body_0\b[\s\S]*?(?=\n {2}\(func |\n {2}\(export |\n\))/,
+    )?.[0];
     expect(finishNodeWat).toContain("ref.test (ref");
     expect(finishNodeWat).toContain("struct.set");
     const imports = result.importObject ?? {};

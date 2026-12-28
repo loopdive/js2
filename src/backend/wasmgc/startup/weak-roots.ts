@@ -6,7 +6,6 @@ import { PRIVATE_NODE_FIELD } from "../../../runtime/wasmgc/values/private-eleme
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { BRAND_NUMBER_BITS, REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import { i32, op } from "../../../wasm/model/instruction-builders.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import { getGlobal } from "./code.js";
 import type { Loaded } from "./object-loader.js";
@@ -19,12 +18,7 @@ export function permanentObjects(heap: StartedHeap, candidates: ReadonlySet<numb
   for (const [global, value] of heap.globals)
     if (value.kind === "object" && candidates.has(value.object)) roots.set(global, value.object);
   for (const { desc } of heap.exports) if (desc.kind === "global") roots.delete(desc.index);
-  for (const { body } of heap.functions) {
-    if (!roots.size) break;
-    walkInstructionDag(body, (op) => {
-      if (op.op === "global.set") roots.delete(op.index);
-    });
-  }
+  for (const index of heap.written) roots.delete(index);
   return new Set(roots.values());
 }
 

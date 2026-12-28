@@ -287,6 +287,9 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Tensors and the operations that those files call, in Python: `torch/{tensors,operations}.ts`; the names around them: `torch/modules.ts` | compile time, down to addresses |
 | Kernels in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
 | Matrix products, softmax, GELU and layer norm: PyTorch's own C++ and XNNPACK, compiled by clang, in `torch/generated/`, written by `scripts/build-pytorch-kernels.mts` | the same Wasm module |
+| `numpy`: NumPy's own functions in Python and loops in C (`numpy/generated/sources.ts`, from `third_party/numpy`) on arrays of our own (`numpy/{arrays,shapes,indexing,reductions,creation,types,umath}.ts`) | compile time, down to addresses |
+| The rest of its C: `numpy/kernels.ts`, and the texts of arrays, `numpy/printing.ts` | the same Wasm module |
+| `numpy.random`: `numpy/random/` on NumPy's own distributions in C, with seeds and PCG64 in `numpy/random/kernels.ts` | compile time, and the same Wasm module |
 | The same kernels for the graphics processor: `torch/webgpu/`, in WGSL behind functions in C | the same Wasm module, shaders on the host's WebGPU |
 | The memory of the arrays, in C, for every library: `memory-kernels.ts` | the same Wasm module |
 
@@ -355,6 +358,11 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
   integers is Python's, that of others is refused.
 - `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
   when it runs.
+- Arrays of `numpy` hold `bool`, `int64` or `float64`, in rows (order `C`); others are refused, and so is what NumPy
+  would give as another type. NumPy's warnings are not printed.
+- `exp`, `sin`, `**` and the like can differ from NumPy's in the last bit, since it uses vector code of its own.
+  So can numbers drawn from distributions that use them; the bits underneath are the same for a seed.
+  Equal elements may come in another order from `argsort`, unless it is told to be stable.
 - `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - On linear memory, the objects of a program that uses arrays have 256 MB, since its arrays are what makes the memory grow.
@@ -450,6 +458,20 @@ field holds an object. The same goes for a place that would contain itself, as a
 A variable that starts with `None`, and a parameter that gets `None`, have the type of what else comes there, or None
 ([#10190](../../../plan/issues/10190-python-none-without-a-check.md)). An operation on such a value needs no `is not None` in front: the program asks while it
 runs and raises Python's error (`operands.ts`). Without the option `objects` it has to ask, as type checkers want it.
+
+Byte literals (`b`, `br`, `rb`) are separate from text from the first token onwards.
+The lexer stores one code unit per byte. A program that needs bytes at run time
+requires WasmGC with CPython's object library. At startup the library makes each
+distinct literal once with `_PyUnicode_AsLatin1String`, preserving all 256 values
+and embedded zeros. Rebinding the name `bytes` does not affect a literal.
+
+The evaluator can work with known bytes, including iteration, indexing, slicing,
+comparison, membership, concatenation, repetition, `hex()` and dictionary keys.
+The residual program has no bytes type. Run
+`node --import tsx tests/dogfood/python-quopri.mjs /path/to/Python-3.13.18/Lib`
+to compare four unmodified functions from CPython's `quopri.py` with the host's
+Python 3.14 on every byte. This exercises the helpers in isolation. Importing the
+full module also requires support for its dependencies.
 
 What is still not proven is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
 [ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a variable that gets values of two types,

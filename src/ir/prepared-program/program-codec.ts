@@ -443,6 +443,7 @@ export function reauthenticatePreparedIrProgram(persisted: PreparedIrProgram): P
     ...(persisted.sourceMap === undefined ? {} : { sourceMap: persisted.sourceMap }),
     ...(persisted.runtimeSupport === undefined ? {} : { runtimeSupport: persisted.runtimeSupport }),
     ...(persisted.wholeRuntime === undefined ? {} : { wholeRuntime: persisted.wholeRuntime }),
+    ...(persisted.askedKeys === undefined ? {} : { askedKeys: persisted.askedKeys }),
     runtime: Object.freeze(runtime),
     reconciliation: persisted.reconciliation,
     sealed: persisted.sealed,

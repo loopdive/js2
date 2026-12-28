@@ -20,6 +20,16 @@ const OLDER: readonly (readonly [string, string, string])[] = [
     "const d = (size: number) => (target: object, key: string | symbol) => {};\nclass C {\n  @d(1) p = 1;\n}",
     "3: `@d(1)` is written",
   ],
+  [
+    "one that a factory returns from its body",
+    "function d(size: number) { return function (target: object, key: PropertyKey) {}; }\nclass C { @d(1) p = 1; }",
+    "2: `@d(1)` is written",
+  ],
+  [
+    "one that a factory declares",
+    "declare function d(): PropertyDecorator;\nclass C { @d() p = 1; }",
+    "2: `@d()` is written",
+  ],
   ["one of the library's type", "declare const d: MethodDecorator;\nclass C { @d m() {} }", "2: `@d` is written"],
   ["an optional name", "function d(target: any, key?: string) {}\nclass C { @d m() {} }", "2: `@d` is written"],
   ["a key of the class", "function d<T>(target: T, key: keyof T) {}\nclass C { @d m() {} }", "2: `@d` is written"],

@@ -22,6 +22,7 @@ import { compared } from "./scalars.js";
 import { reprOf } from "./text.js";
 import {
   bool,
+  bytes,
   type DictObject,
   type Dynamic,
   int,
@@ -37,13 +38,18 @@ import {
   type Value,
 } from "./values.js";
 
-export function itemOf(run: Evaluator, object: Value, index: Value, at: Node): Value {
+export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): Value {
+  const index = object.kind === "instance" || object.kind === "dict" ? given : indexIn(run, given, at);
   switch (object.kind) {
     case "range":
       return itemOfRange(object, index, at);
     case "tuple":
     case "list":
       return itemOfSequence(run, object, index, at);
+    case "bytes":
+      if (index.kind === "slice") return bytes(sliced([...object.value], index, at).join(""));
+      if (index.kind === "dynamic") return refuse("a bytes index known only at run time is not supported", at);
+      return int(object.value.charCodeAt(position(index, object.value.length, "byte", at)));
     case "str": {
       const letters = [...object.value];
       if (index.kind === "slice") return str(sliced(letters, index, at).join(""));
@@ -81,7 +87,8 @@ function itemOfSequence(run: Evaluator, object: Sequence, index: Value, at: Node
   }
   if (items && index.kind !== "dynamic") return items[position(index, items.length, typeName(object), at)]!;
   if (typeName(index) !== "int" && typeName(index) !== "bool") position(index, 0, typeName(object), at);
-  if (object.kind === "tuple") requirePlace(run, object.items.length, index as Dynamic, at);
+  if (object.kind === "tuple" && !isPlaceIn(run, items!, index as Dynamic))
+    requirePlace(run, object.items.length, index as Dynamic, at);
   return items
     ? pickedLater(run, object, index as Dynamic, at)
     : itemLater(run, readExpression(run, object, at), elementOf(object)!, index as Scalar);
@@ -101,7 +108,11 @@ function pickedLater(run: Evaluator, object: Sequence, index: Dynamic, at: Node)
   const items = knownItems(object)!;
   const [first] = items;
   if (!first) return raise("IndexError", `${typeName(object)} index out of range`, at);
-  if (first.kind !== "tuple") return itemLater(run, readExpression(run, object, at), elementOf(object)!, index);
+  if (first.kind !== "tuple") {
+    const item = itemAt(run, readExpression(run, object, at), index);
+    if (isPlaceIn(run, items, index)) run.residual.found.add(item);
+    return run.residual.hold(elementOf(object)!, item);
+  }
   const rows = items.map((item) =>
     item.kind === "tuple" && item.items.length === first.items.length
       ? item.items
@@ -121,7 +132,8 @@ function slicedLater(run: Evaluator, list: ListObject, { start, stop, step }: Sl
   return new ListObject(residual.holdList(elementOf(list)!, residual.make({ kind: "index", object, index })));
 }
 
-export function setItem(run: Evaluator, object: Value, index: Value, value: Value, at: Node): void {
+export function setItem(run: Evaluator, object: Value, given: Value, value: Value, at: Node): void {
+  const index = object.kind === "list" ? indexIn(run, given, at) : given;
   if (object.kind === "list") {
     if (index.kind === "slice") refuse("an assignment to a part of a list is not supported", at);
     if (index.kind === "dynamic" || !object.known) {
@@ -142,6 +154,20 @@ export function setItem(run: Evaluator, object: Value, index: Value, value: Valu
     refuse(`an assignment to '${typeName(object)}[${typeName(index)}]' is not supported`, at);
 }
 
+/** What stands for an integer as an index or a bound. */
+export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
+  run.special(value, "__index__", [], at) ?? value;
+
+const indexIn = (run: Evaluator, index: Value, at: Node): Value =>
+  index.kind === "slice"
+    ? {
+        ...index,
+        start: indexOf(run, index.start, at),
+        stop: indexOf(run, index.stop, at),
+        step: indexOf(run, index.step, at),
+      }
+    : indexOf(run, index, at);
+
 /** The index in a list or text with `length` parts that `index` means. */
 export function position(index: Value, length: number, what: string, at: Node): number {
   if (index.kind !== "int" && index.kind !== "bool") {
@@ -151,7 +177,9 @@ export function position(index: Value, length: number, what: string, at: Node): 
   }
   const wanted = Number(index.value);
   const place = wanted < 0 ? wanted + length : wanted;
-  return place >= 0 && place < length ? place : raise("IndexError", `${what} index out of range`, at);
+  return place >= 0 && place < length
+    ? place
+    : raise("IndexError", what === "byte" ? "index out of range" : `${what} index out of range`, at);
 }
 
 /** Where a slice of `length` items starts, where it stops and its steps, as `slice.indices` gives them. */
@@ -194,8 +222,15 @@ function itemOfRange(range: Range, index: Value, at: Node): Value {
   return { kind: "range", start: int(first + start * by), stop: int(first + stop * by), step: int(by * step) };
 }
 
-const itemLater = ({ residual }: Evaluator, object: Expression, type: ScalarType, index: Scalar): Value =>
-  residual.hold(type, residual.make({ kind: "index", object, index: residual.of(index) }));
+const itemAt = ({ residual }: Evaluator, object: Expression, index: Scalar): Expression =>
+  residual.make({ kind: "index", object, index: residual.of(index) });
+
+const itemLater = (run: Evaluator, object: Expression, type: ScalarType, index: Scalar): Value =>
+  run.residual.hold(type, itemAt(run, object, index));
+
+/** Whether `index` counts the passes of a loop that ends before the last of `items`. */
+const isPlaceIn = ({ residual }: Evaluator, items: readonly Value[], { name }: Dynamic): boolean =>
+  residual.counting.get(name)! <= items.length;
 
 /** Whether the keys of a dict are 0, 1, 2 and so on, which are the places of its values. */
 const isConsecutive = (keys: readonly Value[]): boolean =>

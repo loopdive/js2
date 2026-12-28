@@ -407,6 +407,8 @@ export interface ProgramObjects {
   readonly yieldsToHost?: true;
   /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
   readonly cannotBlock?: true;
+  /** (#10122) The source names or takes the bytes of a shared buffer: they lie in a memory with other programs. */
+  readonly sharesBytes?: true;
 }
 
 /**

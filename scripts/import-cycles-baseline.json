@@ -9,8 +9,6 @@
     "ir->backend": 25,
     "ir->checker": 6,
     "ir->frontend": 7,
-    "runtime->timer-capability-contract.ts": 1,
-    "timer-capability-contract.ts->runtime": 1,
     "ts-api.ts->frontend": 1
   }
 }

@@ -14,7 +14,7 @@
  * the whole vector that are no rungs of the held built-ins.
  */
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { collectUses, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { functionMethodRungs, type CallerCall, type FunctionMethodBuilders } from "./dynamic-function-methods.js";
@@ -91,13 +91,26 @@ function callerCall(b: FunctionMethodBuilders, instr: Call): { readonly call: Ca
 /** The key of a rung's shared function, the same in every program that holds the rung. */
 const rungKey = (rung: BuiltinRung): string => rung.key ?? rung.ids[0]!;
 
+/** (#9695) `steps`, reads and tests, without those whose results `body` does not need. */
+function stepsFor(steps: readonly IrInstr[], body: readonly IrInstr[]): IrInstr[] {
+  const used = new Set(body.flatMap((step) => collectUses(step, { deep: true })));
+  const kept: IrInstr[] = [];
+  for (const step of [...steps].reverse()) {
+    if (step.result !== null && !used.has(step.result)) continue;
+    for (const value of collectUses(step, { deep: true })) used.add(value);
+    kept.push(step);
+  }
+  return kept.reverse();
+}
+
 /** (#8455) The legalized body of the shared function of a built-in: its algorithm, for a callee the ladder tested. */
 export function dynamicBuiltinFunction(b: FunctionMethodBuilders, instr: Call, key: string): IrInstr[] {
   const { call, reads } = callerCall(b, instr);
   const { instrs, answer } = valueRungs(b.program)
     .find((rung) => rungKey(rung) === key)!
     .test(b, call);
-  return [...reads, ...instrs, ...answer(instr.result!)];
+  const algorithm = answer(instr.result!);
+  return [...stepsFor([...reads, ...instrs], algorithm), ...algorithm];
 }
 
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */

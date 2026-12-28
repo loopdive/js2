@@ -39,7 +39,7 @@ import {
   emittedSupportFunctionReceipts,
 } from "../ir/prepared-program/program-consumer.js";
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
-import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
+import type { IrUnitId, IrBindingId, IrSyntheticUnitRole } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes.js";
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
@@ -130,6 +130,8 @@ export interface PreparedProfileOptions {
    * still measure. Keep secrets in another process. See docs/untrusted-code.md.
    */
   hideTime?: boolean;
+  /** (#10123) A WASI command that another program starts on a thread: the exception that ends it is for that program. */
+  isThread?: boolean;
 }
 
 export function preparedBackendOptions(
@@ -208,6 +210,7 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "binary"
   | "regExpModule"
   | "libraryModule"
+  | "programPart"
   | "wat"
   | "dts"
   | "importsHelper"
@@ -228,7 +231,6 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "hasTopLevelStatements"
   | "startedWhileCompiling"
   | "exportSignatures"
-  | "exportBoundaryPolicies"
   | "adapterManifest"
 >;
 export type PreparedIrPipelinePresentationResult =
@@ -1110,8 +1112,12 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   if (Object.keys(signatures).length) mod.exportSignatures = Object.freeze(signatures);
   const support = emittedSupportFunctionReceipts(emission);
   if (capture.backend.target === "standalone") {
-    const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
-    const normalize = normalizer && emittedProgramBindingIndex(emission, irUnitCallableBindingId(normalizer.id));
+    const indexOf = (role: IrSyntheticUnitRole) => {
+      const unit = program.derivedUnits.find((derived) => derived.role === role);
+      return unit && emittedProgramBindingIndex(emission, irUnitCallableBindingId(unit.id));
+    };
+    const normalize = indexOf("runtime-support:property-read-base");
+    mod.stackOverflow = indexOf("runtime-support:stack-overflow")?.index;
     const runtime = emittedNativeRealmSlots(emission);
     if (runtime?.numericCarriers) registerNumberSlots(mod.types, runtime.numericCarriers);
     if (runtime?.builtinSingletons) {

@@ -3,13 +3,15 @@
 // (#8869) What code outside the file, and built-ins that no table describes, do with the values they get.
 //
 // Code outside the file calls the functions it is handed, and the methods of the objects it is handed, with values of
-// any type and with whatever else it was handed. It may return those objects too, but it stores nothing in them.
+// any type and with whatever else it was handed. It may return those objects too, but it stores nothing in them, except
+// where it is a library's (`mayStore`).
 //
 // So an open value can be any object that was handed out. One object stands for all of them: what the file does to an
 // open value happens to it, and each object that was handed out has its properties too.
 import type ts from "typescript";
 import {
   From,
+  isNothing,
   isPrimitive,
   join,
   keep,
@@ -78,6 +80,7 @@ const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
 ]);
 
 const isBuiltIn = (type: Type): boolean => typeof type !== "string" && type.isBuiltIn;
+const isReached = ({ open }: Known): boolean => ((open?.from ?? 0) & From.reached) !== 0;
 const onlyBuiltIns = (value: Known): Known => keep(value, isBuiltIn);
 const withoutBuiltIns = (value: Known): Known => keep(value, (type) => !isBuiltIn(type));
 
@@ -86,10 +89,14 @@ export class Outside {
   /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
   readonly #anyHandedOut: AbstractObject;
+  /** (#10194) Has all that the file stores under private names: what an unknown object can have there. */
+  readonly privateNames: AbstractObject;
   /** (#9067) What `gatherShared` found, by the key that it is stored under. */
   readonly #shared = new Map<Key, Cell>();
   /** (#9067) What the file gave to code outside it, which can come back from there. */
   readonly #given: Cell;
+  /** (#10151) The code outside the file is a library's, which may store in what it is handed, and in its `this`. */
+  mayStore = false;
   #isCalled = false;
   readonly #firstCall: Fact;
   /** The first moment at which it can be used from outside. */
@@ -97,6 +104,9 @@ export class Outside {
   readonly #touched = new Set<AbstractObject>();
   /** (#9999) The objects of the language among what was handed out, of which nothing else is kept. */
   readonly #builtInsHandedOut = new Set<AbstractObject>();
+  /** (#10174) A key that is not spelled led to what the file calls, and to what code outside the file got. */
+  #callsReached = false;
+  #reachedHandedOut = false;
   /** Functions that code outside the file calls, and that it can do nothing else with. */
   readonly #exported = new Set<AbstractObject>();
   /** Functions that the language calls by itself, with the names under which it does. */
@@ -110,11 +120,10 @@ export class Outside {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
     this.#firstCall = new Fact(flow.growth);
-    this.#anyHandedOut = new AbstractObject(
-      { at: "outside", site: "outside", isOnlyOne: () => false },
-      { name: OBJECT, isIterable: true },
-      flow,
-    );
+    const anyObject = (site: string): AbstractObject =>
+      new AbstractObject({ at: "outside", site, isOnlyOne: () => false }, { name: OBJECT, isIterable: true }, flow);
+    this.#anyHandedOut = anyObject("outside");
+    this.privateNames = anyObject("private names");
   }
 
   /** From now on, code that the file does not show can use the object in this way. */
@@ -166,7 +175,7 @@ export class Outside {
     return isSloppy ? builtIns.globalByMistake : UNDEFINED;
   }
 
-  /** What the file does to an object that it does not know, as the global one can be, shows in this one. */
+  /** What the file does to an object that it does not know shows in this one. */
   get anyObject(): Known {
     return only(this.#anyHandedOut);
   }
@@ -184,9 +193,22 @@ export class Outside {
     return this.flow.audit ? undefined : this.#anyHandedOut;
   }
 
-  /** (#9417) Whether an open value that got the property `name`, or lost it, can have been the global object. */
+  /** (#9417) Whether the global object can have got another property `name`, or lost it. */
   mayChangeGlobal(name: string): boolean {
-    return this.builtIns !== undefined && (this.builtIns.offers(name) || this.builtIns.isRemoved(name));
+    const objects = objectsOf(this.flow.builtIns.globalObject);
+    return this.flow.audit === undefined && objects.some((object) => !this.#isUntouched(object, name));
+  }
+
+  /** (#10174) Whether nothing can have changed the property `name` that the language gives the built-in `object`. */
+  leaves(object: AbstractObject, name: string): boolean {
+    // As in `get(Object, "define" + "Property")(get(String, "proto" + "type"), …)`.
+    if (this.#callsReached && this.#reachedHandedOut) return false;
+    return !this.#builtInsHandedOut.has(object) && this.#isUntouched(object, name);
+  }
+
+  #isUntouched(object: AbstractObject, name: string): boolean {
+    const isChanged = (place: AbstractObject): boolean => place.isRemoved(name) || place.isFixed(name);
+    return isNothing(object.gained(name)) && ![object, this.#anyHandedOut].some(isChanged);
   }
 
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */
@@ -220,8 +242,14 @@ export class Outside {
     if (this.flow.audit) this.#given.add(sharedPart(value));
   }
 
+  /** (#10137) With an audit: the objects of the language, and unknown ones, that code outside the file gets from it. */
+  get gaveAway(): Known {
+    return join(this.#given, sharedPart(reachable(this.flow.thrown)), ...this.#shared.values());
+  }
+
   /** A call of `callee`, of which nothing is known, gets the values. Finding what is among them walks all they hold. */
   passTo(callee: Known, values: Known): void {
+    this.#callsReached ||= isReached(callee);
     if (this.flow.audit) this.giveAway(handedTo(callee, values));
   }
 
@@ -238,6 +266,7 @@ export class Outside {
   /** Code outside the file, or one that does not spell it, gets the values. */
   handOut(values: Known, self: Known = NONE): void {
     this.touch(values);
+    this.#reachedHandedOut ||= isReached(values);
     for (const object of objectsOf(values)) {
       if (object.isBuiltIn) {
         this.#builtInsHandedOut.add(object);
@@ -329,6 +358,7 @@ export class Outside {
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */
   #use(object: AbstractObject, holders: Known | undefined): void {
     const self = this.#handedOut.get(object)!;
+    if (this.mayStore) this.flow.store(only(object), ANY, this.anything);
     const { listsReach } = this.flow.audit ?? {};
     for (const key of [ANY, SYMBOL] as const) {
       const value = this.flow.read(only(object), key, this.source);

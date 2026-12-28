@@ -13,19 +13,22 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren, walkChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
-import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import {
+  type MethodTag,
+  SMALL_INTEGER,
+  type NeutralInstr,
+  type PlainInstr,
+} from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { contains, holding, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { privateMethodTag } from "./guarded-prototype-methods.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { projectionRewriter } from "./closed-projection.js";
 
 const makesRecords = holding("record.new");
 
-type Tag = NonNullable<ReturnType<typeof privateMethodTag>>;
 const empty = { kind: "empty" } as const;
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const eqz: NeutralInstr = { op: "i32.eqz" };
@@ -51,7 +54,7 @@ export function buildScopeScanGuard(
   slots: NativeReceiverSlots,
   scan: number,
   equal: number,
-  tags: readonly Tag[],
+  tags: readonly MethodTag[],
   elementField: number | undefined,
   cached: Cached | undefined,
 ): WasmFunction<NeutralInstr> {
@@ -85,7 +88,7 @@ export function buildScopeScanGuard(
     isNull,
     miss,
   ];
-  function check(tag: Tag, index: number): NeutralInstr[] {
+  function check(tag: MethodTag, index: number): NeutralInstr[] {
     const accessor = index < 2 || index === 4;
     const key = KEYS[index]!;
     return [
@@ -255,7 +258,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
     equal = slots?.cursor?.scopeNameEqual;
   if (!slots || probe === undefined || scan === undefined || equal === undefined || mod.imports.length) return mod;
   const calls = directCallMatcher(mod);
-  const known = new Map<string, Tag | null>();
+  const known = new Map<string, MethodTag | null>();
   const sites = new Map<
     NeutralInstr,
     { targets: readonly string[]; entries?: readonly number[]; scansSameKeys: boolean }
@@ -272,7 +275,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
       for (const [i, op] of ops.entries()) {
         walkChildren(op, (child) => lists.add(child));
         if (op.op === "record.new" && op.sourceClosure?.method) {
-          const tag = privateMethodTag(op);
+          const tag = op.methodTag;
           if (!tag) continue;
           const id = op.sourceClosure.method;
           known.set(id, known.has(id) ? null : tag);

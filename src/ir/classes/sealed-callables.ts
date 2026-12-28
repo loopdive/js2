@@ -44,6 +44,8 @@ export const codeOf = (maker: ts.Node): ts.Node =>
 export interface CodeFacts {
   /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
   receivesObject(fn: ts.Node): boolean;
+  /** `SourceJoin.replacesBody`. */
+  replacesBody(fn: ts.Node): boolean;
   readonly privateNames: Pick<PrivateNames, "isFixed" | "isFixedIn">;
 }
 
@@ -219,11 +221,12 @@ const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.t
  * Whether the function's body can be one of its own: it takes its parameters as they come, closes over nothing but the
  * top level's names, and does not look at how it was called.
  */
-function isTypable(fn: ts.Node, known: KnownTypes, { privateNames }: CodeFacts): fn is SealedFunction {
+function isTypable(fn: ts.Node, known: KnownTypes, { privateNames, replacesBody }: CodeFacts): fn is SealedFunction {
   return (
     (hasNoOwnScope(fn) || (isClassCode(fn) && hasFixedNames(fn, privateNames))) &&
     !fn.asteriskToken &&
     !fn.modifiers?.length &&
+    !replacesBody(fn) &&
     fn.parameters.every(
       (parameter) =>
         (api.isIdentifier(parameter.name) || (onlyNamesParts(parameter.name) && !parameter.initializer)) &&

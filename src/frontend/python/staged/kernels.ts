@@ -56,6 +56,8 @@ export class KernelCode implements ForeignCode {
     this.module.finish();
     const { hosts, segments, data } = this.module;
     const isInside = ({ from, host }: HostStub) => from === PYTORCH && !(hostKernels && HOST_KERNELS.has(host));
+    // `snprintf` shares its code with the functions for files, which a kernel never calls: the host needs none of them.
+    const isForFiles = ({ from }: HostStub) => from === "wasi_snapshot_preview1";
     const compiledStubs = hosts.filter(isInside);
     const compiled = placeFunctions(
       PYTORCH_KERNELS,
@@ -63,7 +65,7 @@ export class KernelCode implements ForeignCode {
       (size, alignment) => data.reserve(size, alignment),
     );
     return {
-      hosts: hosts.filter((stub) => !isInside(stub)),
+      hosts: hosts.filter((stub) => !isInside(stub) && !isForFiles(stub)),
       compiled,
       compiledStubs,
       segments: [...segments, ...segmentsOf(compiled)],

@@ -14,9 +14,10 @@ import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wa
 import { NO_OBJECT } from "../../wasm/model/neutral-instructions.js";
 import type { RecordRole } from "../../wasm/model/record-roles.js";
 import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
-import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
+import { indexPhysicalTypes, isExtensible } from "../../wasm/physical/type-layout.js";
 import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import { I32, I64 } from "./emit.js";
+import { ROOM, roomFor } from "./library-part.js";
 import { type Interval, type Primitive, PRIVATE_ENCODING, PUBLIC_ENCODING, type ValueEncoding } from "./value-code.js";
 
 type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
@@ -36,14 +37,17 @@ export class DeclaredTypes {
   readonly #canonical: readonly number[];
   /**
    * By canonical number: preorder numbers over the subtype forest. A type and its subtypes are one interval. The
-   * numbers begin behind the public tags, so that a number can be a tag as it is.
+   * numbers begin behind the public tags, so that a number can be a tag as it is. No type has the numbers of a room.
    */
   readonly #ranges: Interval[] = [];
 
   readonly encoding: ValueEncoding;
 
-  /** `closed`: no reference leaves the module or enters it, so its values need not be a host's. */
-  constructor(types: readonly TypeDef[], closed: boolean) {
+  /**
+   * `closed`: no reference leaves the module or enters it, so its values need not be a host's. The first `ofLibrary`
+   * types are those of the library the program is on.
+   */
+  constructor(types: readonly TypeDef[], closed: boolean, ofLibrary: number) {
     const flat = indexPhysicalTypes(types).entries.map((entry) => entry.definition);
     this.#definitions = flat.map((d) => (d.kind === "sub" ? d.type : d));
     this.#objects = [...this.#definitions.keys()].filter((type) => this.definition(type).kind !== "func");
@@ -56,13 +60,18 @@ export class DeclaredTypes {
       return role ? [[type, role] as const] : [];
     });
     this.#canonical = canonicalTypes(types, new Map(), { id: 0 }, new Map(roles));
-    this.#number();
+    const open = new Set(flat.flatMap((d, type) => (isExtensible(d) ? [this.#canonical[type]!] : [])));
+    this.#number(open, new Set(this.#canonical.slice(0, ofLibrary)));
     const subtype = this.#definitions.findIndex((d, type) => d.kind === "func" && this.#parents[type] !== undefined);
     if (subtype >= 0) fail(`function type ${subtype} has a supertype`);
     this.encoding = this.#encoding(closed);
   }
 
-  #number(): void {
+  /**
+   * The types of a `library` have the same numbers in every program: behind the subtypes that an `open` one has in the
+   * library is room for those of the program.
+   */
+  #number(open: ReadonlySet<number>, library: ReadonlySet<number>): void {
     const children = new Map<number, Set<number>>();
     const roots = new Set<number>();
     this.#canonical.forEach((id, type) => {
@@ -73,9 +82,16 @@ export class DeclaredTypes {
     let next: number = JS_TAG.FLOAT64;
     const visit = (id: number): void => {
       const first = next++;
-      children.get(id)!.forEach(visit);
+      const subtypes = [...children.get(id)!];
+      if (library.has(id) && open.has(id)) {
+        subtypes.filter((subtype) => library.has(subtype)).forEach(visit);
+        const room = next;
+        subtypes.filter((subtype) => !library.has(subtype)).forEach(visit);
+        next = room + roomFor(next - room, ROOM.types);
+      } else subtypes.forEach(visit);
       this.#ranges[id] = { first, last: next - 1 };
     };
+    // The types of the library come first in the program, so its roots do here.
     roots.forEach(visit);
   }
 
@@ -126,6 +142,10 @@ export class DeclaredTypes {
       ? fail(`the elements of sequence ${type} are never null, so none is the default`)
       : element;
   }
+  /** Negative types name no declaration. */
+  isFunction(type: number): boolean {
+    return type >= 0 && this.definition(type).kind === "func";
+  }
   signature(type: number): FuncTypeDef {
     const d = this.definition(type);
     return d.kind === "func" ? d : fail(`type ${type} is not a function type`);
@@ -142,6 +162,10 @@ export class DeclaredTypes {
     return role === "number" || role === "boolean" ? role : undefined;
   }
 
+  /** What the code of a library with so many types asks about them where the rest of the program decides. */
+  answers(count: number): readonly unknown[] {
+    return [this.encoding === PRIVATE_ENCODING, Array.from({ length: count }, (_, type) => this.range(type))];
+  }
   /** The numbers of `type` and its subtypes; `type` itself has the first. */
   range(type: number): Interval {
     return this.#ranges[this.#canonical[type]!]!;

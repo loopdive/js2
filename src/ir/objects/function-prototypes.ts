@@ -16,6 +16,7 @@ import { literalFieldName } from "./literal-field-name.js";
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { UNDEFINED_EMULATION } from "../realm/undefined-emulation-entry.js";
 import { mayReflectNewTarget } from "./new-target-survey.js";
+import { isLibrarySource } from "../realm-library/program-parts.js";
 
 /**
  * The static that `node` names as a member: `create` of `Object.create`, or of a pattern that takes it from `Object`, a
@@ -90,11 +91,18 @@ function declaredOrigin(node: ts.Node): Origin | undefined {
     : undefined;
 }
 
+/** Whether `node` reads `Object.create` as a value, to call it by a name of the program. */
+const takesCreate = (node: ts.Node): boolean =>
+  memberName(node) === "create" &&
+  !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
+  !(ts.isExpression(node) && isStoreOnlyTarget(node));
+
 const isFunctionConstructor = ({ family }: RealmConstructor): boolean => family === "function";
 
 /**
  * Reads the nodes of a program one by one, then answers. `byName` are the constructors that the program reads off the
- * global object.
+ * global object. (#10091) js2's own libraries make no function a prototype by themselves: the one of Intl, which has a name
+ * for `Object.create`, takes what a `Reflect.construct` of the program gives it as the newTarget's `prototype`.
  */
 export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
   const declared = { function: new Set<string>(), copy: new Set<string>() };
@@ -105,6 +113,7 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
   let [readsPrototypes, createIsValue, reflectsNewTarget] = [false, false, false];
   let [setsLiterals, changesInstances] = [false, false];
   let functionIsValue = byName.some(isFunctionConstructor);
+  let libraryCreates = false;
   const isNamed = (value: ts.Expression, names: ReadonlySet<string>) => ts.isIdentifier(value) && names.has(value.text);
   // A function links another without the proxy carrier, so a change counts only of what is known to be no function.
   const changesObject = (target: ts.Expression) =>
@@ -117,6 +126,11 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
   return {
     /** `objectStatic` is the static of `Object` that `node` calls, `builtin` the realm constructor it reads as a value. */
     note(node: ts.Node, objectStatic: string | undefined, builtin: RealmConstructor | undefined): void {
+      if (isLibrarySource(node.getSourceFile())) {
+        libraryCreates ||= takesCreate(node);
+        return;
+      }
+      createIsValue ||= takesCreate(node);
       functionIsValue ||= builtin !== undefined && isFunctionConstructor(builtin);
       reflectsNewTarget ||= mayReflectNewTarget(node);
       const ofInstances = instancePrototype(node);
@@ -132,12 +146,7 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
       if (ts.isParameter(node) && ts.isIdentifier(node.name)) parameterNames.add(node.name.text);
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer)
         if (spellsObject(skipOuterExpressions(node.initializer))) objectNames.add(node.name.text);
-      const member = memberName(node);
-      readsPrototypes ||= member === "getPrototypeOf";
-      createIsValue ||=
-        member === "create" &&
-        !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
-        !(ts.isExpression(node) && isStoreOnlyTarget(node));
+      readsPrototypes ||= memberName(node) === "getPrototypeOf";
     },
     /**
      * Bundlers call both statics by names of their own: `__create(__getProtoOf(module))`. (#9567) What
@@ -146,7 +155,7 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
      */
     mayLinkFunction: (mayInherit: () => boolean = () => true): boolean =>
       mayGive("function") ||
-      (functionIsValue && reflectsNewTarget) ||
+      ((functionIsValue || libraryCreates) && reflectsNewTarget) ||
       ((mayGive("copy") || (createIsValue && readsPrototypes)) && mayInherit()),
     /**
      * (#9722) Whether the prototype of an object that a literal or a class makes may be a function or a proxy: only where

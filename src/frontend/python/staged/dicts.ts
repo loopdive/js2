@@ -23,13 +23,17 @@ function markedName(key: Value, at: Node): string {
     case "float":
     case "bool":
       return `number ${Number(key.value)}`;
+    case "bytes":
     case "str":
-      return `str ${key.value}`;
+      return `${key.kind} ${key.value}`;
     case "none":
       return "None";
     case "tuple":
       return `(${key.items.map((item) => JSON.stringify(keyName(item, at))).join()})`;
     case "instance":
+      if (key.type.find("__hash__")?.kind === "none") return unhashable(key, at);
+      // A number of a library equals the number of Python that it holds.
+      if (key.type.isFromLibrary && key.type.find("_is_number")) return markedName(key.cells.get("_value")!, at);
       if (key.type.find("__eq__") && !key.type.isFromLibrary) return unhashable(key, at);
       return identityOf(key);
     case "class":

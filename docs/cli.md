@@ -119,9 +119,42 @@ optimizer on, the first `dynamic` build optimizes the library too, which takes s
 seconds, and keeps it in the cache directory. A program that needs no library, or more
 than one has, or one with WASI, linear memory, a source map, `--emit-wat`, `--regexp-link separate`,
 `--js-string-builtins`, `--freeze-built-ins`, `--guard-keys` or `--hide-time`, is
-compiled whole. With `dynamic`, a warning says so.
+compiled whole. With `dynamic`, a warning says so. Only `static` puts a WASI
+command that uses more of Node on a library (see `--cache-dir`).
 `--explain` and `--cpu-profile` always compile whole. Builds for development use
 `static` where you don't choose (see `--cache-dir`).
+
+### `--package-link <whole-program|static>`
+
+How a program gets its npm packages. `--package-link=<m>` also works.
+
+| Value | Build after an edit | File |
+|-------|---------------------|------|
+| `whole-program` (default) | Compiles and optimizes the packages again, with the program. | The smallest. |
+| `static` | Compiles only the part that has the edit, and joins it with the finished others. | Several megabytes larger. |
+
+```sh
+js2wasm example.js --package-link static -O0
+```
+
+js2 cuts the program where its packages begin and end, in the order the files run. Each part is
+compiled on js2's compiled libraries (`--library-link static`), kept in the directory of `--cache-dir`,
+or without that option in the cache directory of the system, and used by every program that has the
+same part. Imports keep their meaning. While the packages start,
+the global object has a property `__js2ProgramParts` that a list of all its properties shows; it is
+gone before the program's own last part runs. Between two parts js2 optimizes nothing: a call from one
+to the other is as slow as a call of an unknown function, and a report on slow code covers only the last part. So a linked build is for quick
+edits, not for shipping: Acorn parses about 9 times slower linked than compiled whole for WasmGC, and about 4.5 times
+slower for linear memory. `-O0` leaves out Binaryen, which would
+optimize the joined program as a whole and take most of the time that linking saves.
+
+This works for WasmGC (the default target) and for linear memory (`--target linear`), where the finished parts are kept
+before their objects get addresses. No library for linear memory is shipped, so the first such build on a computer
+compiles it, which takes about half a minute; it is kept for all later ones. A program for WASI is compiled whole. A program is also compiled whole, with a
+warning that names the reason, where a module awaits at its top
+level, loads another by `import()` or imports it with a phase or an attribute, and where the program needs what a compiled library does not
+have, such as QuickJS. Parts stay together where modules import each other, or where a package assigns an exported
+variable after it started. With the compiler API, pass `packageLink: "static"` to `compileProject`.
 
 ### `--wat`
 
@@ -353,6 +386,37 @@ Strings, arrays and objects cross the exports
 through `wrapExports`, on `--target standalone` and `--target linear`. The raw
 exports of the instance hold only functions that take and return numbers.
 
+#### Worker
+
+With `--target wasi` and `--native` (in the API with `environment: "wasi"`, also for `target: "linear"`) a program can
+start others on threads of their own, as in Node:
+
+```js
+import { Worker } from "node:worker_threads";
+
+const worker = new Worker(
+  `const { parentPort, workerData } = require("node:worker_threads");
+   parentPort.postMessage(workerData * 2);`,
+  { eval: true, workerData: 21 },
+);
+worker.on("message", (value) => console.log(value)); // 42
+```
+
+- js2 compiles the program of a `Worker` too, so it must know its text: a constant, or what the program puts together
+  from constants before it reads any input. It warns of each other `Worker`, and starting one throws. Files are not supported yet.
+- There are `Worker`, `parentPort`, `workerData`, `isMainThread`, `threadId` and `MessagePort`, with `postMessage`,
+  `terminate`, `ref`, `unref` and the events `message`, `error` and `exit`. A `SharedArrayBuffer` is shared, other data copied.
+  What a worker throws arrives as an `Error` with the same name and message, whatever it was.
+- A native program runs each `Worker` in a process of its own.
+- The `.wasm` file needs a host that starts threads. In Node `runCommand` is one:
+
+```js
+import { readFileSync } from "node:fs";
+import { runCommand } from "@loopdive/js2/threads";
+
+process.exitCode = runCommand(readFileSync("app.wasm"), { args: ["app"], env: process.env });
+```
+
 #### Temporal and Intl
 
 A program that names `Temporal` or `Intl` gets it, compiled from js2's own library, on every
@@ -396,7 +460,7 @@ What it does not do yet:
 - A function whose result you declare as `number` or `boolean`, or that is called
   without `wrapCompiledExports`, answers a number even where it returns something
   else: `NaN` for a string.
-- The compiler can resolve [some `eval` and `Function` strings](../tests/issue-9378-texts-passed-to-eval.test.ts) ahead of time. Test any string supplied at run time separately.
+- `eval` and `Function` with a text that is known only at run time put QuickJS into the module ([limits](run-time-code.md)).
 - `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
   other encodings with a `RangeError`, as the standard does for unknown ones.
 - A standalone program using `Date.now()` can import `env.__date_now`. Supply the clock through `buildCompiledImports(result, { dateNow: Date.now })`.
@@ -502,11 +566,22 @@ flag with a program that reads its functions' texts, for example to find the nam
 js2wasm main.js --omit-function-source
 ```
 
+### `--no-quickjs`
+
+Leaves QuickJS out: an `eval` or `Function` whose text is known only at run time then throws an `EvalError`. From
+JavaScript: `{ runtimeEvalProvider: false }`.
+
+js2 compiles code. A text that it can work out while it compiles (`eval("a + 1")`, `new Function("return this")`) is
+compiled like the rest of the program. Only for a text that nobody can know before the program runs (`eval(userInput)`)
+does js2 put [QuickJS](https://github.com/quickjs-ng/quickjs) into the module, with a warning. A program without such a
+call never contains it. This works with every target, `--native` included. [What such code can do, and what it
+costs](run-time-code.md).
+
 ### `--js-string-builtins`
 
 With `--target standalone`: a string that JavaScript passes to an export
 or gets from one is copied in one call, by the engine's own `wasm:js-string`
-functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`; Off by default, because the module then has two
+functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`. Off by default, because the module then has two
 imports and runs only in an engine that has these functions, such as Chrome 130 or
 Node 22.24. The third argument is needed (`instantiateWasm` passes it itself):
 
@@ -613,9 +688,14 @@ A program that imports modules of Node (`node:util`, `node:crypto` and the like)
 is linked to a fourth library, which holds them all and comes with the npm
 package only. Such a build takes about ten seconds instead of one to two
 minutes. The module has about 17 MB, and always asks its host for the time, a
-wake-up and random numbers. WASI commands get no library, nor does such a program
-whose first file neither imports nor exports anything, or that uses `Intl` or
-`Temporal` too.
+wake-up and random numbers. A program whose first file neither imports nor exports
+anything gets no such library, nor does one that uses `Intl` or `Temporal` too.
+
+A WASI command that needs more of Node than js2's own small `node:fs` and
+`node:process` is linked to a fifth library, with the modules that reach the
+system too (`node:http`, `node:net` and the like). Its module has about 23 MB and
+imports 33 functions of `wasi_snapshot_preview1`, also those that the program
+never calls. Other commands get no library, nor do those that import `node:vm`.
 
 `--emit-wat` compiles without a library. A program that needs more than a
 library holds is compiled as without the cache, and so is, with a warning, one
@@ -677,7 +757,8 @@ Useful for stripping development-only branches at compile time.
 ### `--check-types`
 
 Report the type errors of the TypeScript files, as `tsc` does; most of them then
-fail the compile. Without it an annotation is a hint: a wrong one does not stop
+fail the compile. It needs the package `typescript` in version 5.9 installed
+beside js2, which nothing else does. Without the flag an annotation is a hint: a wrong one does not stop
 the compile, and the program computes what its JavaScript would. Syntax errors
 always fail the compile.
 
@@ -688,8 +769,6 @@ such as `return text as any` in a function declared `number` gives `NaN`.
 ```bash
 js2wasm app.ts --check-types
 ```
-
-The legacy compiler (`--no-ir`) always checks types.
 
 ### `--skip-semantic-diagnostics`
 

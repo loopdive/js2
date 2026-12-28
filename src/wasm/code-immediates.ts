@@ -15,6 +15,8 @@ export interface CodeImmediate {
   offset: number;
   width: number;
   value: number;
+  /** Whether it is a signed LEB: a type index where a value type or a block type can stand. */
+  signed?: true;
 }
 
 export class Reader {
@@ -185,7 +187,7 @@ export const isDecodedPrefixedOpcode = (prefix: number, sub: number): boolean =>
 type InstructionVisitor = (offset: number, opcode: number, subopcode: number | undefined, fn: number) => void;
 
 /** Reads instructions and value types of a section payload, and collects their index immediates if `collect` says so. */
-function instructionReader(payload: Uint8Array, visit: InstructionVisitor | undefined, collect: boolean) {
+export function instructionReader(payload: Uint8Array, visit: InstructionVisitor | undefined, collect: boolean) {
   const r = new Reader(payload);
   const out: CodeImmediate[] = [];
   const index = (kind: ImmediateKind) => {
@@ -197,7 +199,7 @@ function instructionReader(payload: Uint8Array, visit: InstructionVisitor | unde
   const s33Type = () => {
     const offset = r.pos;
     const value = r.sleb();
-    if (collect && value >= 0) out.push({ kind: "type", offset, width: r.pos - offset, value });
+    if (collect && value >= 0) out.push({ kind: "type", offset, width: r.pos - offset, value, signed: true });
   };
   const valType = () => {
     const b = r.byte();
@@ -279,7 +281,7 @@ function instructionReader(payload: Uint8Array, visit: InstructionVisitor | unde
     for (const shape of operands ?? []) operand(shape);
     return op;
   };
-  return { r, out, valType, instruction };
+  return { r, out, index, valType, instruction };
 }
 
 /** Visit the instructions of the initial values of a global section payload; `fn` is the global's place in it. */

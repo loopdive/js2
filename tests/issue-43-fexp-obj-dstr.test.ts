@@ -28,7 +28,7 @@ async function runWrappedJs(jsSource: string): Promise<unknown> {
   const wrapped = wrapTest(jsSource, {} as any);
   const r = await compile(wrapped.source, { fileName: "test.ts", allowJs: true });
   if (!r.success) throw new Error(`compile failed: ${r.errors[0]?.message ?? "?"}`);
-  const importResult = buildImports(r.imports, undefined, r.stringPool, { globalSandbox: {} });
+  const importResult = buildImports(r.imports, undefined, r.stringPool);
   const { instance } = await WebAssembly.instantiate(r.binary, importResult as any);
   // (#7014) setInstance: raw setExports(instance.exports) lost data-struct authority in 708ebbd56d (#5337).
   importResult.setInstance?.(instance);

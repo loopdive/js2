@@ -9,13 +9,13 @@
 // start read is among its objects, and what only it needed is gone.
 
 import { call, get, I32, op, when } from "../../../wasm/model/instruction-builders.js";
-import { rewriteInstructions, withBody } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import { opNumber } from "../../../wasm/physical/operation-numbers.js";
+import { type Packed, type PackedFunction, packFunction } from "../../../wasm/physical/packed-code.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef, ProgramTextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { gcInstruction } from "../../../wasm/physical/neutral-to-gc.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { importCount, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { ModuleAdditions } from "../module-additions.js";
@@ -26,7 +26,12 @@ import { type KeepsText, type LiteralText, literalTexts } from "./literal-texts.
 import { decodeText, readText, storedTextType, type StringForm, TEXT_BYTES, unreadText } from "./text-reader.js";
 import { storeTexts, type TextStore } from "./text-store.js";
 
-type ProgramModule = PhysicalModuleStorage<LoweredInstr> & { readonly programTexts?: ProgramTextSlots };
+type ProgramModule = Packed<PhysicalModuleStorage<LoweredInstr> & { readonly programTexts?: ProgramTextSlots }>;
+
+const CALL = opNumber("call");
+const GLOBAL_GET = opNumber("global.get");
+const STRUCT_GET = opNumber("struct.get");
+const TO_EXTERNAL = opNumber("extern.convert_any");
 
 /** `started`: whether the program's top-level code ran already, and put together the strings it needed. */
 export function withStoredTexts<M extends ProgramModule>(module: M, started: boolean): M {
@@ -39,18 +44,15 @@ export function withStoredTexts<M extends ProgramModule>(module: M, started: boo
   return new StoredTexts(module, form, store).rewrite(literals, oversized, keepsText);
 }
 
-/**
- * Whether the text that `body[at]` pushes goes to the function that keeps its last argument as the source text of a
- * function object.
- */
+/** Whether the text that a row pushes goes to the function that keeps its last argument as the source text of a function. */
 function sourceTextKeepers(module: ProgramModule): KeepsText {
   const keeper = module.programTexts?.keepSourceText;
   if (keeper === undefined) return () => false;
   const target = physicalFunctionIndex(module, keeper);
-  return (body, at) => {
-    const op = body[at + 1]?.op;
-    const next = body[op === "value.from_object" || op === "extern.convert_any" ? at + 2 : at + 1];
-    return next?.op === "call" && physicalFunctionIndex(module, next.funcIdx) === target;
+  const { code } = module;
+  return (row, end) => {
+    const next = row + 1 < end && code.op[row + 1] === TO_EXTERNAL ? row + 2 : row + 1;
+    return next < end && code.op[next] === CALL && physicalFunctionIndex(module, code.first[next]!) === target;
   };
 }
 
@@ -105,24 +107,20 @@ class StoredTexts<M extends ProgramModule> {
         return [physicalFunctionIndex(module, make), this.#added.free.global + index];
       }),
     );
-    const textOf = (instr: LoweredInstr): number | undefined => {
-      if (instr.op === "global.get" && literals.has(instr.index)) return instr.index;
-      return instr.op === "call" ? makers.get(physicalFunctionIndex(module, instr.funcIdx)) : undefined;
-    };
-    const rewritten = this.#code(textOf, keepsText);
+    this.#rewriteCode(literals, makers, keepsText);
+    const { code } = module;
+    const pack = (fn: WasmFunction): PackedFunction => packFunction(code, fn);
     const imported = importCount(module, "func");
-    const functions = module.functions.map((fn, index): WasmFunction<LoweredInstr> => {
+    const functions = module.functions.map((fn, index) => {
       const text = makers.get(imported + index);
-      return text === undefined
-        ? withBody(fn, rewritten(fn.body))
-        : { ...fn, locals: [], body: [getGlobal(text), call(this.#read)] };
+      return text === undefined ? fn : { ...fn, locals: [], list: code.pack([getGlobal(text), call(this.#read)]) };
     });
     const { types, functions: added } = this.#added;
     return {
       ...module,
       types: [...module.types, ...types],
       globals,
-      functions: [...functions, ...added],
+      functions: [...functions, ...added.map(pack)],
       dataSegments: [...module.dataSegments, { offset: 0, bytes: this.#store.bytes, passive: true }],
     };
   }
@@ -137,30 +135,37 @@ class StoredTexts<M extends ProgramModule> {
     return { name, type: this.#object, mutable: false, init };
   }
 
-  /** Rewrites code: `textOf` answers the global of the text that an instruction pushes. */
-  #code(
-    textOf: (instr: LoweredInstr) => number | undefined,
+  /** `makers`: the functions that give a text, each with the new global of its text. */
+  #rewriteCode(
+    literals: ReadonlyMap<number, LiteralText>,
+    makers: ReadonlyMap<number, number>,
     keepsText: KeepsText,
-  ): (body: LoweredInstr[]) => LoweredInstr[] {
+  ): void {
+    const { code } = this.#module;
     const kept = this.#keptSourceText();
-    return rewriteInstructions((body, at) => {
-      const instr = body[at]!;
-      const text = textOf(instr);
-      if (text !== undefined) return [getGlobal(text), ...(keepsText(body, at) ? [] : [call(this.#read)])];
-      const type = kept(instr);
-      return type && [instr, call(this.#sourceText(type))];
-    });
+    const textOf = (op: number, operand: number): number | undefined => {
+      if (op === GLOBAL_GET) return literals.has(operand) ? operand : undefined;
+      return op === CALL && makers.size ? makers.get(physicalFunctionIndex(this.#module, operand)) : undefined;
+    };
+    for (let list = 0; list < code.lists; list++) {
+      const end = code.end(list);
+      code.replaceRows(list, (row) => {
+        const [op, first, second] = [code.op[row]!, code.first[row]!, code.second[row]!];
+        const text = textOf(op, first);
+        if (text !== undefined) return [getGlobal(text), ...(keepsText(row, end) ? [] : [call(this.#read)])];
+        const type = op === STRUCT_GET ? kept(first, second) : undefined;
+        return type && [{ op: "struct.get", typeIdx: first, fieldIdx: second }, call(this.#sourceText(type))];
+      });
+    }
   }
 
-  /** The type of the value, where an instruction reads what a function keeps as its source text. */
-  #keptSourceText(): (instr: LoweredInstr) => ValType | undefined {
+  /** The type of a field, if a function keeps its source text there. */
+  #keptSourceText(): (typeIdx: number, fieldIdx: number) => ValType | undefined {
     const { entries } = indexPhysicalTypes(this.#module.types);
-    return (instr) => {
-      if (instr.op !== "record.get" && instr.op !== "struct.get") return undefined;
-      const read = gcInstruction(instr) as Extract<Instr, { op: "struct.get" }>;
-      const definition = entries[read.typeIdx]?.definition;
+    return (typeIdx, fieldIdx) => {
+      const definition = entries[typeIdx]?.definition;
       const type = definition?.kind === "sub" ? definition.type : definition;
-      const field = type?.kind === "struct" ? type.fields[read.fieldIdx] : undefined;
+      const field = type?.kind === "struct" ? type.fields[fieldIdx] : undefined;
       return field?.name === SOURCE_TEXT_SLOT.name ? field.type : undefined;
     };
   }

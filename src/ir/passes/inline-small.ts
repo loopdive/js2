@@ -23,9 +23,10 @@
 //   - Callee body ≤ N instructions, both arms of structured branches included
 //     and constants not: a constant, boxed or not, becomes an operand. (#9114)
 //     Nor is an `if` counted that only calls for the general operation where a
-//     number test failed. N is 10. A callee of up to 16, or with a loop, is
-//     copied if it has at most 20 calls and calls no function itself, and only
-//     to calls with no loop beside them. The size budget below does count them.
+//     number test failed, or (#10028) what an access asks of its index. N is
+//     10. A callee of up to 16, or with a loop, is copied if it has at most 20
+//     calls and calls no function itself, and only to calls with no loop beside
+//     them. The size budget below does count them.
 //     The body is the one the callee has after its own calls were replaced,
 //     or if that cannot be copied its original one. Last comes the
 //     one for the known classes of the arguments (`instance-versions.ts`).
@@ -103,6 +104,7 @@ import {
   type IrTerminatorReturn,
   type IrValueId,
 } from "../nodes.js";
+import { valuesOfIndexTests } from "../analysis/index-conversions.js";
 import { directCallGraph, ofCallee } from "../analysis/known-callers.js";
 import { isLoop, suspendsFunction } from "../core/node-questions.js";
 import { isNumberBox } from "../analysis/number-homes.js";
@@ -445,7 +447,7 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
   const fn = straightBody(callee) ?? (cfg ? structuredBody(callee, limit) : undefined);
   if (!fn) return;
   const [{ instrs, terminator }] = fn.blocks as [IrBlock];
-  const isFree = freeOperations();
+  const isFree = freeOperations(fn);
   let operations = 0;
   let size = 0;
   let supported = true;
@@ -468,22 +470,24 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
   return { fn, instrs, returnValue, operations, size, hasLoop, callsFunctions, hasPredicate };
 }
 
-/** They stand around what a function of `float` calculates with `double`, and take one machine instruction each. */
-const FLOAT_WIDTH_CONVERSIONS: ReadonlySet<string> = new Set(["f32.demote_f64", "f64.promote_f32"]);
+/** They give a number another type, in one machine instruction each. */
+const NUMBER_CONVERSIONS: ReadonlySet<string> = new Set(["f32.demote_f64", "f64.promote_f32", "f64.convert_i32_s"]);
 
 /**
- * Asked for each instruction of a body in order: whether the limit leaves it out, as a constant, a change of a float's
- * width or the choice between numbers and a call.
+ * Asked for each instruction of the body of `fn` in order: whether the limit leaves it out, as a constant, a change of a
+ * number's type, the choice between numbers and a call, or (#10028) what the access of an element asks of the index.
  */
-function freeOperations(): (instr: IrInstr) => boolean {
+function freeOperations(fn: IrFunction): (instr: IrInstr) => boolean {
   const constants = new Set<IrValueId>();
   const numberTests = new Set<IrValueId>();
+  const indexTests = valuesOfIndexTests(fn);
   return (instr) => {
     if (instr.kind === "const" || (isNumberBox(instr) && constants.has(instr.args[0]!))) {
       constants.add(instr.result!);
       return true;
     }
-    if (instr.kind === "unary" && FLOAT_WIDTH_CONVERSIONS.has(instr.op)) return true;
+    if (instr.kind === "unary" && NUMBER_CONVERSIONS.has(instr.op)) return true;
+    if (instr.result !== null && indexTests.has(instr.result)) return true;
     if (instr.kind === "intrinsic" && instr.id === "js.value.is_number") numberTests.add(instr.result!);
     return (
       instr.kind === "if" && numberTests.has(instr.cond) && instr.else.length === 1 && instr.else[0]!.kind === "call"

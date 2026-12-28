@@ -2,22 +2,32 @@
 /** Python's built-in functions and the modules of its library that evaluated programs use. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { attributeOf, attributeIfAny, deleteAttribute, isInstanceOf, setAttribute } from "./attributes.js";
+import {
+  attributeOf,
+  attributeIfAny,
+  deleteAttribute,
+  isInstanceOf,
+  isSubclassOf,
+  setAttribute,
+} from "./attributes.js";
 import { chosen } from "./branches.js";
 import { exact, type NumberConstant, summed, toInteger } from "./arithmetic.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
+import { indexOf } from "./items.js";
 import { counting, gathered, iteratorOf, membersOf, valuesOf } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
-import { calledLater } from "./scalars.js";
+import { calledLater, repeated } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { keyBy, sorted } from "./sorting.js";
-import { fixed, joined, reprOf, textOf } from "./text.js";
+import { fixed, formatted, joined, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
   bool,
+  bytes,
+  byteUnit,
   type Builtin,
   type Descriptor,
   DictObject,
@@ -232,8 +242,8 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     "flush",
   ),
   len: takes(1, (run, [value], at) => lengthOf(run, value!, at)),
-  range: takes([1, 3], (_, args, at) => {
-    const bounds = args.map((value) => (value.kind === "bool" ? int(Number(value.value)) : value));
+  range: takes([1, 3], (run, args, at) => {
+    const bounds = args.map((value) => (value.kind === "bool" ? int(Number(value.value)) : indexOf(run, value, at)));
     const [start, stop, step] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
     for (const bound of bounds)
       if (typeName(bound) !== "int")
@@ -252,7 +262,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       : refuse("only a number known at compile time is supported here", at),
   ),
   ord: takes(1, (_, [value], at) => {
-    const letters = [...name(value, at)];
+    const letters = [...(value?.kind === "bytes" ? value.value : name(value, at))];
     if (letters.length !== 1)
       raise("TypeError", `ord() expected a character, but string of length ${letters.length} found`, at);
     return int(letters[0]!.codePointAt(0)!);
@@ -420,14 +430,32 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     ),
   ),
   type: takes(1, (run, [value], at) =>
-    value!.kind === "instance"
-      ? value!.type
-      : (run.builtins.get(typeName(value!)) ?? refuse(`type() of a ${typeName(value!)} is not supported`, at)),
+    value?.kind === "instance"
+      ? value.type
+      : (run.builtins.get(value!.kind === "class" ? "type" : typeName(value!)) ??
+        refuse(`type() of a ${typeName(value!)} is not supported`, at)),
   ),
-  // Nothing here is of these types, which a program can ask for.
   NoneType: takes(0, () => NONE),
-  bytes: takes(0, (_, __, at) => refuse("bytes() is not supported", at)),
+  bytes: takes([0, 1], (run, [source], at) => {
+    if (!source) return bytes("");
+    if (source.kind === "bytes") return source;
+    if (source.kind === "str") return raise("TypeError", "string argument without an encoding", at);
+    if (source.kind === "int" || source.kind === "bool") {
+      if (Number(source.value) < 0) return raise("ValueError", "negative count", at);
+      return bytes(repeated("\0", source.value, at));
+    }
+    const units = run.iterate(source, at).map((item) => {
+      if (item.kind !== "int" && item.kind !== "bool") return refuse("bytes needs known integers here", at);
+      return byteUnit(item.value, "bytes", at);
+    });
+    return bytes(units.join(""));
+  }),
   bytearray: takes(0, (_, __, at) => refuse("bytearray() is not supported", at)),
+  issubclass: takes(2, (_, [type, wanted], at) => bool(isSubclassOf(type!, wanted!, at))),
+  divmod: takes(2, (run, [left, right], at) =>
+    tuple([operated(run, "//", left!, right!, at), operated(run, "%", left!, right!, at)]),
+  ),
+  format: takes([1, 2], (run, [value, spec = str("")], at) => formatted(run, value!, name(spec, at), at)),
   property: descriptor("property"),
   classmethod: descriptor("classmethod"),
   staticmethod: descriptor("staticmethod"),

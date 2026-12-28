@@ -10,13 +10,11 @@ import type {
 } from "../../runtime/contracts/async-provider-schema.js";
 export {
   ASYNC_HOST_CAPABILITY_IDS,
-  ASYNC_CALLBACK_EXCEPTION_POLICY,
   ASYNC_RUNTIME_PROVIDER_IDS,
 } from "../../runtime/contracts/async-provider-schema.js";
 export type {
   AsyncHostCapabilityId,
   AsyncHostAdapterValueType,
-  AsyncCallbackExceptionPolicy,
   AsyncHostAdapter,
   PreparedAsyncHostCapabilityId,
   PreparedAsyncHostAdapter,

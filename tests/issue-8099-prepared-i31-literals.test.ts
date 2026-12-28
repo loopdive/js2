@@ -9,9 +9,9 @@ import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren } from "../src/wasm/model/instruction-walk.js";
 import { STABLE_FUNC_BASE } from "../src/wasm/physical/function-handles.js";
-import { neutralModule } from "./helpers/neutral-programs.js";
+import { neutralModule, onColumns } from "./helpers/neutral-programs.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
-import { lastEmitted } from "./helpers/emitted-module.js";
+import { codeOf, lastEmitted } from "./helpers/emitted-module.js";
 
 const carrier: ValType = { kind: "anyref" };
 const double: ValType = { kind: "f64" };
@@ -48,7 +48,7 @@ function fold(body: NeutralInstr[], boxer: number | null = 2, result: ValType = 
     ...(boxer === null ? {} : { boxNumber: boxer }),
   });
   const before = structuredClone(body);
-  const out = specializeNumberRegions(mod, mod);
+  const out = onColumns((packed) => specializeNumberRegions(mod, packed), mod);
   expect(body).toEqual(before);
   return out.functions[4]!.body;
 }
@@ -128,7 +128,7 @@ var keep={};
   const result = await compileFixture(source, driver).finally(() => {
     const mod = lastEmitted(spy);
     spy.mockRestore();
-    const choose = mod?.functions.find((fn) => fn.name === "choose");
+    const choose = mod && codeOf(mod, "choose");
     if (choose) inspect(choose.body);
   });
   if (!result.success) throw Error(JSON.stringify(result.errors));

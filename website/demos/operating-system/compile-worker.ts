@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10099) Compiles programs, and keeps every module under a digest of the sources it was made from. */
-import "../../playground/ts-lib-files.js";
 import type { Part } from "./instance.js";
 import { compileSources } from "./compile.js";
 import { type Files, moduleSources, programSources, type Sources, type Unit, unitsOf } from "./linker.js";

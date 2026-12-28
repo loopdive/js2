@@ -239,7 +239,7 @@ export async function optimizeBenchmark(emitted: Uint8Array, options: PreparedBe
         ...requestedOptimization({ optimize: level, prefer, target }),
         passes: options.optimizePasses,
         preserveNames: options.preserveNames,
-        isWholeProgram: true,
+        isWholeProgram: target !== "linear",
         wasmBranchProfile: target === "standalone" ? requested : undefined,
       })
     : { binary: input, optimized: false, warning: undefined, branchHints: undefined };

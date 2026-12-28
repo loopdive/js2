@@ -156,6 +156,10 @@ const TYPED_WAYS: readonly (readonly [code: string, entry: string])[] = [
   ["declare const window: any; export const f = () => window.fetch('x');", FETCH],
   ["declare const globalThis: any; export const f = (key: string) => globalThis[key];", WHOLE],
   ["import fs = require('fs'); export = fs;", "files: node:fs"],
+  ["export import cp = require('child_process');", "programs: node:child_process"],
+  ["import cp = require(`child_process`); export = cp;", "programs: node:child_process"],
+  ["import cp = require(('child_process')); export = cp;", "unknown: imports a module whose name is made at run time"],
+  ["import type { A } from 'a'; const f = (x: A) => fetch(x); export = f;", FETCH],
 ];
 
 /** Code that reaches nothing. */
@@ -173,6 +177,8 @@ const HARMLESS: readonly string[] = [
 const TYPED_HARMLESS: readonly string[] = [
   "export enum Kind { fetch, document } export const f = (kind: Kind) => kind === Kind.fetch;",
   "export namespace tools { export const fetch = 1; export const other = fetch + 1; }",
+  "const enum Kind { fetch = 'x' } function f(kind = Kind.fetch) { return kind; } export = f;",
+  "export declare function fetch(x: string): void; export type Text = string;",
   "export const f = (x: Window & Document): x is any => x as any as boolean;",
 ];
 
@@ -191,6 +197,10 @@ describe("#9859 what a package reaches", () => {
 
   it.each(TYPED_HARMLESS)("finds nothing in the TypeScript %s", (code) => {
     expect(linesOf(code, undefined, true)).toEqual([]);
+  });
+
+  it("says that it does not follow what JSX calls", () => {
+    expect(linesOf("export const f = (g) => <a g={g}><g.B /></a>;")).toEqual(["unknown: makes JSX elements"]);
   });
 
   it("counts on the guard of `guardKeys` for keys that are made at run time", () => {

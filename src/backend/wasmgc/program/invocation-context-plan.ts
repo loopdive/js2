@@ -8,8 +8,10 @@ import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardedEntrySites } from "./guarded-prototype-methods.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
 import { contextCarriers, extendInvocationFamilies } from "./invocation-families.js";
+import { PUBLISHED, publishedCalls } from "./published-arguments.js";
 import { consumesArguments, incomingContext, invocationExpression, usesAfterCall } from "./invocation-scope.js";
 import { TYPED_BLOCKS } from "./retype-module.js";
+import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 
 const EXPOSURES = seek(["function.value", "global.get"]);
@@ -65,6 +67,7 @@ export function planInvocationContext(
       .map((h) => physicalFunctionIndex(mod, h))
       .filter((f) => consumesArguments(mod.functions[f]!.body, slots.globals)),
   );
+  const extrasReaders = new Set((slots.extrasReaders ?? []).map((h) => physicalFunctionIndex(mod, h)));
   const ownedBodies = new Map<number, NeutralInstr[]>();
   let privateMask = 7;
   const entrySites = slots.sourceMethods && guardedEntrySites(slots.sourceMethods, profile);
@@ -79,6 +82,7 @@ export function planInvocationContext(
       }
     }
   const external = new Set<number>();
+  const publishing = new Set<number>();
   for (const e of mod.exports) {
     if (e.desc.kind === "func") external.add(physicalFunctionIndex(mod, e.desc.index));
     if (e.desc.kind === "global") {
@@ -107,7 +111,10 @@ export function planInvocationContext(
       const field = slots.globals.indexOf(i.index);
       if (field < 0) return;
       if (i.op === "global.get") used[f] |= mask & (1 << field);
-      else if (!scoped.has(f) && !(consumers.has(f) && field !== 0)) privateMask &= ~(1 << field);
+      else if (!scoped.has(f) && !(consumers.has(f) && field !== 0)) {
+        if (field === 0) privateMask &= ~1;
+        else publishing.add(f);
+      }
     };
     if (expr) incomingContext(expr, slots.globals, inspect);
     else for (const row of rowsOf(fn.body, INSPECTED)) inspect(siteAt(row).op, 7);
@@ -117,17 +124,54 @@ export function planInvocationContext(
     const group = family(mod.functions[f]!.typeIdx);
     edge(f, group, 7);
   }
-  const need = used.slice();
-  const queue = need.flatMap((m, i) => (m ? [i] : []));
-  for (let i = 0; i < queue.length; i++) {
-    const callee = queue[i]!;
-    for (const [caller, mask] of callers[callee]!) {
-      const delta = need[callee]! & mask & ~need[caller]!;
-      if (delta) {
-        need[caller] |= delta;
-        queue.push(caller);
+  /** What of the incoming context each function and family can read, itself or in a call. */
+  const incoming = (): number[] => {
+    const need = used.slice();
+    const queue = need.flatMap((m, i) => (m ? [i] : []));
+    for (let i = 0; i < queue.length; i++) {
+      const callee = queue[i]!;
+      for (const [caller, mask] of callers[callee]!) {
+        const delta = need[callee]! & mask & ~need[caller]!;
+        if (delta) {
+          need[caller] |= delta;
+          queue.push(caller);
+        }
       }
     }
+    return need;
+  };
+  let need = incoming();
+  const published = new Map<number, Set<NeutralInstr>>();
+  /** What a publishing function calls with the state that it got itself. */
+  const passes = new Map<number, Set<number>>();
+  for (const f of publishing) {
+    const { body } = mod.functions[f]!;
+    const calls = publishedCalls(body, slots.globals, (i) => {
+      const callee = target(i);
+      if ((need[callee]! & PUBLISHED) === 0) return "nothing";
+      return extrasReaders.has(callee) ? "extras" : "all";
+    });
+    if (!calls) {
+      privateMask &= ~PUBLISHED;
+      break;
+    }
+    published.set(f, calls);
+    local[f] = PUBLISHED;
+  }
+  if (privateMask & PUBLISHED && published.size) {
+    // The callee's state comes from this function, not from its callers.
+    for (const known of callers) for (const f of published.keys()) known.delete(f);
+    for (const [f, calls] of published) {
+      const others = new Set<number>();
+      passes.set(f, others);
+      walkInstructionDag(mod.functions[f]!.body, (i) => {
+        const callee = target(i);
+        if (callee < 0) return;
+        edge(callee, f, calls.has(i) ? 7 & ~PUBLISHED : 7);
+        if (!calls.has(i)) others.add(callee);
+      });
+    }
+    need = incoming();
   }
   // The argument-count reader resets the caller's marker and vector after a
   // successful read. Reproduce that at its direct call sites. Its callers may
@@ -135,16 +179,19 @@ export function planInvocationContext(
   // when every use goes through an owning adapter and nothing following the
   // call can read the prior values. Other publications remain ambient.
   if (consumers.size > 0 && privateMask & 6) {
+    const passesOn = (callee: number, caller: number) => passes.get(caller)?.has(callee) ?? true;
+    const users = [...directUsers].filter((f) => [...consumers].some((c) => callers[c]!.has(f) && passesOn(c, f)));
     if (
       [...consumers].some((f) => address.has(f) || external.has(f)) ||
-      [...directUsers].some((f) => external.has(f) || scoped.has(f))
+      users.some((f) => external.has(f) || scoped.has(f))
     )
       privateMask &= 1;
     // A function without an adapter of its own leaves the effect to its callers.
-    const resetting = new Set(directUsers);
+    const resetting = new Set(users);
     const owners = new Set<number>();
     for (const callee of resetting)
-      for (const caller of callers[callee]!.keys()) (ownedBodies.has(caller) ? owners : resetting).add(caller);
+      for (const caller of callers[callee]!.keys())
+        if (passesOn(callee, caller)) (ownedBodies.has(caller) ? owners : resetting).add(caller);
     const read = (i: NeutralInstr) => {
       if (i.op === "global.get") {
         const field = slots.globals.indexOf(i.index);
@@ -155,7 +202,9 @@ export function planInvocationContext(
     for (const f of [...owners, ...resetting]) {
       if (f >= n || !(privateMask & 6)) continue;
       const body = ownedBodies.get(f) ?? mod.functions[f]!.body;
-      privateMask &= ~(6 & usesAfterCall(body, (i) => resetting.has(target(i)), read));
+      const own = published.get(f);
+      const consumes = (i: NeutralInstr) => resetting.has(target(i)) && !own?.has(i);
+      privateMask &= ~(6 & usesAfterCall(body, consumes, (i) => (own?.has(i) ? 0 : read(i))));
     }
   }
   const semanticTypeMasks = identities.map((_, t) => need[family(t)]! & privateMask);
@@ -189,5 +238,7 @@ export function planInvocationContext(
     semanticTypeMasks,
     ownedBodies,
     consumers,
+    extrasReaders,
+    published,
   };
 }

@@ -143,7 +143,7 @@ export function admitTypedIrProgramInput(input: TypedIrProgramInput): AllocSiteR
 
 export function ownTypedIrProgramOptions(options: TypedIrProgramOptions): TypedIrProgramOptions {
   const captured = copyIrPreparationData(options);
-  fields(captured, ["policy", "runtimePolicies", "controls"], ["wholeRuntime", "ownsFunctions"]);
+  fields(captured, ["policy", "runtimePolicies", "controls"], ["wholeRuntime", "askedKeys", "ownsFunctions"]);
   const controls = captured.controls;
   fields(
     controls,

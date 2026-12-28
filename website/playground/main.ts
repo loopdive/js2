@@ -11,10 +11,8 @@ import {
 } from "monaco-editor/esm/vs/language/typescript/monaco.contribution.js";
 import tsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
 import * as ts from "typescript";
-import "./ts-lib-files.js";
 import { isPythonFile } from "../../src/compiler/python-files.js";
 import type { CompileResult } from "../../src/index.js";
-import { optimizeBinaryAsync } from "../../src/optimize.js";
 import { renderBackendSwitch, selectedBackend } from "./backend-switch.js";
 import { instantiateStandalone, mainAnswer, type StandaloneInstance, usesDevice } from "./standalone-embedder.js";
 import { WasmTreemap, formatSize, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-treemap.js";
@@ -38,6 +36,7 @@ import { isNodeProgram, runNodeProgram } from "./node-programs.js";
 import { ignoreClipboardCancellations } from "./monaco-cancellations.js";
 import type { SizeRequest } from "./optimized-build.js";
 import { measureOptimizedBuild, pauseMeasuring, resumeMeasuring, stopMeasuring } from "./optimized-size.js";
+import { optimizeInWorker } from "./optimizer.js";
 import { EditorProgram } from "./program.js";
 import { linkedProgram } from "./program-link.js";
 import { PythonPrompt } from "./python-prompt.js";
@@ -4341,21 +4340,16 @@ async function compareWithJavaScript(): Promise<void> {
   await yield_();
 
   log("Optimizing WASM with Binaryen…");
-  await yield_();
-  const optResult = await optimizeBinaryAsync(lastResult.binary, { level: 4 });
-  const optimizationStatus = optResult.optimized
+  const compiled = lastResult;
+  const { target } = selectedBackend();
+  const { binary, optimized, warning } = await optimizeInWorker({ binary: compiled.binary, target });
+  const optimizationStatus = optimized
     ? "Binaryen optimization applied."
-    : optResult.warning
-      ? `Binaryen optimization skipped. ${optResult.warning}`
-      : "Binaryen optimization skipped.";
-  if (optResult.optimized) {
-    log("Binaryen optimization applied.");
-  } else {
-    log("Binaryen optimization skipped.");
-  }
+    : `Binaryen optimization skipped. ${warning ?? ""}`.trimEnd();
+  log(optimizationStatus);
 
   // The Wasm side renders nothing: a detached element is its page.
-  const instance = await instantiateInPlayground(lastResult, document.createElement("div"), () => {}, optResult.binary);
+  const instance = await instantiateInPlayground(compiled, document.createElement("div"), () => {}, binary);
   const wasmExports = instance.exports as Record<string, Function>;
 
   // Discover bench_* exports

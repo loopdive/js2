@@ -20,8 +20,16 @@ export type SourceProgram = Pick<
   | "isSourceFileDefaultLibrary"
 >;
 
+export interface OwnProgram extends SourceProgram {
+  /** The file that `specifier` of an import or re-export names. */
+  readonly moduleOf: (specifier: ts.Expression) => ts.SourceFile | undefined;
+}
+
+/** What js2's own checker needs of a program. */
+export type NamedFiles = Pick<OwnProgram, "getCompilerOptions" | "getSourceFiles" | "moduleOf">;
+
 /** The errors in the syntax of `file`, which its parse keeps and `ts` does not declare. */
-const syntaxErrors = (file: ts.SourceFile): readonly ts.Diagnostic[] => {
+export const syntaxErrors = (file: ts.SourceFile): readonly ts.Diagnostic[] => {
   const { parseDiagnostics } = file as unknown as { readonly parseDiagnostics: readonly ts.Diagnostic[] };
   return isJavaScriptSyntax(file) ? [...typeScriptOnlySyntax(file), ...parseDiagnostics] : parseDiagnostics;
 };
@@ -31,14 +39,15 @@ export function sourceProgram(
   roots: readonly string[],
   options: ts.CompilerOptions,
   host: ts.CompilerHost,
-): SourceProgram {
-  const files = programFiles(roots, options, host);
+): OwnProgram {
+  const { files, modules } = programFiles(roots, options, host);
   const byName = new Map(files.map((file) => [file.fileName, file]));
   const getSourceFile = (name: string) => byName.get(name);
   let made: ts.Program | undefined;
   const checked = (): ts.Program => (made ??= createProgram(roots, options, { ...host, getSourceFile }));
   return {
     getSourceFile,
+    moduleOf: (specifier) => getSourceFile(modules.get(specifier) ?? ""),
     getSourceFiles: () => files,
     getRootFileNames: () => roots,
     getCompilerOptions: () => options,

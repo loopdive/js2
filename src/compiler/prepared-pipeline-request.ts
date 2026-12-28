@@ -82,6 +82,7 @@ export function preparedPipelineArtifacts(
     binary: result.binary,
     ...(result.regExpModule && { regExpModule: result.regExpModule }),
     ...(result.libraryModule && { libraryModule: result.libraryModule }),
+    ...(result.programPart && { programPart: result.programPart }),
     wat: result.wat,
     dts: result.dts,
     importsHelper: result.importsHelper,
@@ -101,7 +102,6 @@ export function preparedPipelineArtifacts(
     hasTopLevelStatements: result.hasTopLevelStatements,
     startedWhileCompiling: result.startedWhileCompiling,
     exportSignatures: result.exportSignatures,
-    exportBoundaryPolicies: result.exportBoundaryPolicies,
     adapterManifest: result.adapterManifest,
     explanation: result.explanation,
   };

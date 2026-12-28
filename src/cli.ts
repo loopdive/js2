@@ -11,6 +11,7 @@ import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory } from "./cli-cache-directory.js";
 import { PROGRAM_SUFFIX } from "./native/clang.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
+import { isPackageLink, PACKAGE_LINKS, type PackageLink } from "./shared/contracts/package-link.js";
 import { type ReachRequest, reachRequest, runReach } from "./reach/command-line.js";
 import { isLibraryLink, LIBRARY_LINKS, type LibraryLink } from "./shared/contracts/library-link.js";
 import {
@@ -134,6 +135,9 @@ Options:
                     Leave the source text of functions out, which makes the
                     module smaller. A function converted to a string is then
                     "function () { [native code] }" (#9894).
+  --no-quickjs      Leave QuickJS out: an eval or Function whose text is known
+                    only at run time then throws an EvalError. By default js2
+                    puts QuickJS into a program with such a call (#10218).
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
@@ -201,6 +205,12 @@ Options:
                     (default with --cache-dir and -O0 or --prefer
                     quick-build), dynamic writes that library as a file of its
                     own, which many programs share.
+  --package-link <m>
+                    How a program gets its npm packages: whole-program
+                    (default) compiles and optimizes them with it, static
+                    compiles each once and joins the finished parts, so a
+                    build after an edit takes seconds. The program runs
+                    slower where it calls its packages often.
   --cache-dir <dir> Keep this build and its optimized functions here. A later
                     build of the same program takes the whole of it, another
                     one links the functions that did not change. The
@@ -275,6 +285,7 @@ let hostBridge: "auto" | "off" = "auto";
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
 let prefer: BuildPreference | undefined;
 let libraryLink: LibraryLink | undefined;
+let packageLink: PackageLink | undefined;
 let optimizer: ModuleOptimizer | undefined;
 let target: "linear" | "wasi" | "standalone" = "standalone";
 let quiet = false;
@@ -284,6 +295,7 @@ let experimentalDecorators = false;
 let freezeBuiltIns = false;
 let reach: ReachRequest | undefined;
 let omitFunctionSource = false;
+let hasQuickJs = true;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
@@ -383,6 +395,8 @@ for (let i = 0; i < args.length; i++) {
     reach = request;
   } else if (arg === "--omit-function-source") {
     omitFunctionSource = true;
+  } else if (arg === "--no-quickjs") {
+    hasQuickJs = false;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
@@ -394,6 +408,13 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     libraryLink = value;
+  } else if (arg === "--package-link" || arg.startsWith("--package-link=")) {
+    const value = arg === "--package-link" ? args[++i] : arg.slice("--package-link=".length);
+    if (!isPackageLink(value)) {
+      console.error(`Unknown package link: ${value} (expected ${PACKAGE_LINKS.join(", ")})`);
+      process.exit(1);
+    }
+    packageLink = value;
   } else if (arg === "--beside-linear") {
     besideLinear = true;
   } else if (arg === "--beside-native") {
@@ -574,7 +595,10 @@ if ((native || besideNative) && programPath === absInput) {
 }
 
 // The report names places in the code of a program that is compiled as one.
-if (explainMode !== undefined || cpuProfile) libraryLink = "whole-program";
+if (explainMode !== undefined || cpuProfile) {
+  libraryLink = "whole-program";
+  packageLink = undefined;
+}
 
 const compileOptions = {
   regExpLink,
@@ -583,6 +607,7 @@ const compileOptions = {
   ...(prefer ? { prefer } : {}),
   ...(optimizer ? { optimizer } : {}),
   ...(libraryLink ? { libraryLink } : {}),
+  ...(packageLink ? { packageLink } : {}),
   target,
   ...(native
     ? {
@@ -597,6 +622,7 @@ const compileOptions = {
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(omitFunctionSource ? { omitFunctionSource } : {}),
+  ...(hasQuickJs ? {} : { runtimeEvalProvider: false }),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   ...(besideLinear ? { besideLinear } : {}),
@@ -623,7 +649,9 @@ if (reach) {
 if (cacheDirectory) useFunctionStore(openFunctionStore(cacheDirectory));
 // (#9263) A development build, whose size does not count, goes on finished libraries where nobody chose.
 const isDevelopmentBuild = cacheDirectory && (optimize === false || prefer === "quick-build");
-const usesLibraries = Boolean(libraryLink ? libraryLink !== "whole-program" : isDevelopmentBuild);
+const usesLibraries = Boolean(
+  libraryLink ? libraryLink !== "whole-program" : isDevelopmentBuild || packageLink === "static",
+);
 if (usesLibraries) {
   const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
   useLibraryStore(openLibraryStore(cacheDirectory ?? defaultCacheDirectory(dirname(absInput))));

@@ -64,6 +64,8 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
   switch (value.kind) {
     case "str":
       return str(quoted(value.value));
+    case "bytes":
+      return str("b" + quoted(value.value, true));
     case "int":
       return str(String(value.value));
     case "float":
@@ -107,6 +109,12 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (value.type === "int" || value.type === "float" || value.type === "bool") return laterText(run, value);
       if (value.type === "str") return calledLater(run.residual, "str", "repr", [value]);
       break;
+    case "class": {
+      const module = value.find("__module__");
+      if (module?.kind === "str") return str(`<class '${module.value}.${value.name}'>`);
+      if (!value.isFromLibrary) return str(`<class '__main__.${value.name}'>`);
+      break;
+    }
     case "instance": {
       const own = run.special(value, "__repr__", [], at);
       if (isText(own)) return own;
@@ -120,11 +128,11 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
 
 const SHORT_ESCAPES: Readonly<Record<string, string>> = { "\n": "\\n", "\r": "\\r", "\t": "\\t" };
 
-function quoted(text: string): string {
+function quoted(text: string, asciiOnly = false): string {
   const quote = text.includes("'") && !text.includes('"') ? '"' : "'";
   const escaped = [...text].map((char) => {
     if (char === "\\" || char === quote) return `\\${char}`;
-    if (char === " " || !/[\p{C}\p{Z}]/u.test(char)) return char;
+    if (asciiOnly ? char >= " " && char <= "~" : char === " " || !/[\p{C}\p{Z}]/u.test(char)) return char;
     const code = char.codePointAt(0)!;
     const [mark, size] = code < 0x100 ? ["x", 2] : code < 0x10000 ? ["u", 4] : ["U", 8];
     return SHORT_ESCAPES[char] ?? `\\${mark}${code.toString(16).padStart(size as number, "0")}`;
@@ -150,6 +158,8 @@ const SPEC = /^(?:(.)?([<>^]))?([+ ])?(0)?(\d+)?([,_])?(?:\.(\d+))?([a-zA-Z%])?$
 
 /** `format(value, spec)`. */
 export function formatted(run: Evaluator, value: Value, spec: string, at: Node): Scalar {
+  const own = run.special(value, "__format__", [str(spec)], at);
+  if (isText(own)) return own;
   if (!spec) return textOf(run, value, at);
   if (!isScalar(value)) return refuse(`a format of a ${typeName(value)} is not supported`, at);
   if (!isConstant(value)) return laterFormatted(run, value, spec);
@@ -272,9 +282,11 @@ export function percentFormatted(run: Evaluator, text: string, value: Value, at:
   const values = value.kind === "tuple" ? [...value.items] : [value];
   const parts = percentParts(text, at).map((part) => {
     if (typeof part === "string") return str(part);
-    const next = values.shift() ?? refuse("not enough arguments for format string", at);
+    const given = values.shift() ?? refuse("not enough arguments for format string", at);
     const { code, spec } = part;
-    if (code === "s" || code === "r") return formatted(run, (code === "s" ? textOf : reprOf)(run, next, at), spec, at);
+    const isNumeral = code !== "s" && code !== "r";
+    const next = (isNumeral && run.special(given, code === "d" ? "__int__" : "__float__", [], at)) || given;
+    if (!isNumeral) return formatted(run, (code === "s" ? textOf : reprOf)(run, next, at), spec, at);
     const isInt = next.kind === "float" && spec.endsWith("d");
     return formatted(run, isInt ? int(Math.trunc(next.value)) : next, spec, at);
   });
