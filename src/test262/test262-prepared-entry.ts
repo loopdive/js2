@@ -673,6 +673,7 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
+        entryIsScript: scriptGoal,
         ...ofTarget,
         prepareSource: (source, isEntry) => {
           markSuppliedSource(source, analysis.libraries);

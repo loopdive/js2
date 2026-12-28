@@ -39,6 +39,9 @@ Each file, with the harness before it, run through `runProgram` on 2026-12-28 (m
   `prepared-module-linking.ts`). As a script it failed them, and every written form of the program was thrown away.
 - The entry of a script is no module: what imports its file gets the file again, under its own name, and the script is
   named `<file> (script).js` in that case alone, also in its errors.
+- The checker's front end takes each file that another one imports for a module (`isImported` in `checker/index.ts`). A
+  script that names its own file became one that way in js2's own test262 runner, and its functions were no longer global.
+  With `entryIsScript` the caller says that the entry is a script.
 - `leavesOwnScope` treats the name of a variable as it treats the name of a parameter (`namesOwnBinding`).
 
 Acceptance: the five files pass, a plain missing import is still named, and there is no second reader of files or second
@@ -50,6 +53,8 @@ rule for `eval` names.
   eval("1 + 1"))` was refused as "not supported yet".
 - `runProgram` finds the file of an `import.defer()`, since the walk uses the shared `isImportExpression`.
 - The five files pass, each in sloppy and strict mode where the test allows both.
+- js2's own test262 runner passes the five files on WasmGC, linear memory and native. `eval-self-once-script.js` failed
+  there on main ("the built-in object %GlobalObject%").
 - 26 programs with a binding named `eval` in a `Function` text agree with Node or stop with "not supported yet", as before;
   6 of them ran for the first time.
 - Still refused in strict code: a text that reads such a variable other than by returning it (`var eval = 3; return eval + 1`).
@@ -57,8 +62,8 @@ rule for `eval` names.
 - Same failures as on main in the related tests: "is refused on the ordinary pipeline" (#9323, twice) and "refuses a
   `Function` text that writes a name the script declares" (#9143).
 
-Tests: `tests/issue-9316-run-program.test.ts` and `tests/issue-9348-function-texts-of-strict-code.test.ts`, the rows with
-this number.
+Tests: `tests/issue-9316-run-program.test.ts`, `tests/issue-9348-function-texts-of-strict-code.test.ts` and
+`tests/issue-8894-prepared-dynamic-import.test.ts`, the rows with this number.
 
 ## Review
 
