@@ -1,7 +1,8 @@
 ---
 id: 10356
 title: "Check application outputs before measuring JS2 against Node"
-status: in-progress
+status: done
+completed: 2026-12-28
 created: 2026-12-28
 updated: 2026-12-28
 priority: high
@@ -23,4 +24,6 @@ Use one driver per application in Node and both standalone JS2 backends. Compare
 
 ## Results
 
-See the application benchmark report and reproduction commands under `benchmarks/applications/`.
+The 28 December 2026 verification snapshot at `website/public/benchmarks/results/applications.json` covers all seven workloads. Acorn, Hono, both JSON cases and 128 React renders agreed with Node on both targets. Both builds of Zod and the combined API threw at module initialization. The website retains those four failures. No speed claims are based on this run.
+
+Reproduction commands and measurement boundaries are in `benchmarks/applications/README.md`. The manual workflow retains the report even if a program fails.
