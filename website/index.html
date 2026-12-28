@@ -455,7 +455,7 @@
         text-underline-offset: 0.2em;
       }
 
-      .node-workerd table {
+      .compare-table {
         width: 100%;
         max-width: 740px;
         border-collapse: collapse;
@@ -464,25 +464,25 @@
         font-variant-numeric: tabular-nums;
       }
 
-      .node-workerd caption {
+      .compare-table caption {
         text-align: left;
         padding-top: 18px;
         color: var(--fg-soft);
       }
 
-      .node-workerd th,
-      .node-workerd td {
+      .compare-table th,
+      .compare-table td {
         padding: 8px 0 8px 12px;
         text-align: right;
         border-bottom: 1px solid var(--line);
       }
 
-      .node-workerd th:first-child {
+      .compare-table th:first-child {
         padding-left: 0;
         text-align: left;
       }
 
-      .node-workerd tbody th {
+      .compare-table tbody th {
         font-weight: normal;
       }
 
@@ -491,7 +491,7 @@
           display: block;
         }
 
-        .node-workerd table {
+        .compare-table {
           font-size: 14px;
         }
       }
@@ -907,13 +907,21 @@
         text-underline-offset: 0.2em;
       }
 
+      #browser-sandbox,
       #ocap {
         gap: clamp(32px, 5vw, 72px);
       }
 
+      #browser-sandbox > *,
       #ocap > * {
         min-width: 0;
         overflow-wrap: anywhere;
+      }
+
+      #browser-sandbox .compare-table :is(th, td) {
+        text-align: left;
+        vertical-align: top;
+        overflow-wrap: normal;
       }
 
       #ocap .how-code {
@@ -1824,7 +1832,7 @@
             <p>
               Reduce supply chain attack surface by isolating JavaScript modules from each other inside the same
               application and keeping filesystem, network, DOM, and globals behind explicit imports.
-              <a class="ocap-link" href="#ocap">See how Web API access works.</a>
+              <a class="ocap-link" href="#browser-sandbox">See how it works in the browser.</a>
             </p>
           </article>
 
@@ -1836,6 +1844,75 @@
               and swap dependencies for each environment.
             </p>
           </article>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad code-section" id="browser-sandbox" aria-labelledby="browser-sandbox-title">
+        <div class="code-copy">
+          <h2 id="browser-sandbox-title">A sandbox for modules, in the browser.</h2>
+          <p>
+            Compiled programs run in the browser as well as on servers. A page loads the
+            <code>.wasm</code>
+            file and calls its functions, with no plugin and no server behind it. The compiler runs there too: the
+            <a class="ocap-link" href="./playground/">playground</a>
+            compiles your code on your own machine.
+          </p>
+          <p>
+            Normally every npm package on a page shares one world with your code: the same built-ins, the same network
+            access, the same DOM. Compile a package into a WebAssembly module of its own and it gets its own memory and
+            its own built-ins. It can reach only what your page passes in, and a package that just computes needs
+            nothing. It still runs in the same page, without an iframe.
+          </p>
+          <p>
+            <a class="ocap-link" href="#ocap">Object capabilities</a>
+            let you share single Web APIs or one part of the page.
+          </p>
+          <a class="btn-outline" href="./demos/module-sandbox/">Run the attacks in your browser</a>
+        </div>
+        <div>
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th scope="col">A bad package tries to</th>
+                <th scope="col">As ordinary JavaScript</th>
+                <th scope="col">In its own module</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Replace a built-in such as <code>push</code></th>
+                <td>Your code uses the replacement</td>
+                <td>Changes only its own copy</td>
+              </tr>
+              <tr>
+                <th scope="row">Add to <code>Object.prototype</code></th>
+                <td>Shows up in your objects</td>
+                <td>Shows up only in its own</td>
+              </tr>
+              <tr>
+                <th scope="row">Send data with <code>fetch</code></th>
+                <td>Can call it</td>
+                <td>Has no <code>fetch</code> unless you pass one in</td>
+              </tr>
+              <tr>
+                <th scope="row">Return a wrong result</th>
+                <td>Not prevented</td>
+                <td>Not prevented</td>
+              </tr>
+              <tr>
+                <th scope="row">Never return</th>
+                <td>Blocks the page</td>
+                <td>Blocks it too, unless you run it in a worker</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="how-sub" style="margin-top: 24px">
+            The sandbox is part of a research preview and has had no outside security review. Don’t make it your only
+            protection against hostile code. For now you compile each package into its own module yourself, and calls
+            between modules cost more than ordinary ones.
+          </p>
         </div>
       </section>
 
@@ -3859,7 +3936,7 @@ match (value) {
           </p>
           <details>
             <summary>Compare local HTTP performance with native Node.js</summary>
-            <table>
+            <table class="compare-table">
               <caption>4 KiB echo · response time in milliseconds · lower is faster</caption>
               <thead>
                 <tr>
@@ -4423,6 +4500,7 @@ document.querySelector("#account"); // null
               <li><a href="./wasm-treemap.html">Wasm Treemap</a></li>
               <li><a href="./benchmarks/spec-compliance.html">ECMAScript Spec Compliance</a></li>
               <li><a href="#approach">Approach</a></li>
+              <li><a href="#browser-sandbox">Browser Sandbox</a></li>
               <li><a href="#ocap">Object Capabilities</a></li>
               <li><a href="#faq">FAQ</a></li>
             </ul>
