@@ -134,6 +134,7 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
       { name: "internal/util/throttle", members: ["throttle"] },
     ],
   ],
+  ["internal/fs/promises", [{ name: "internal/fs/cp/cp", members: ["cp"] }]],
   [
     "fs",
     [
@@ -235,7 +236,7 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
 }
 
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
-const ownPart = (library: LibraryFiles, parts: readonly string[]): OwnPart => ({
+const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonly LibraryFile[]): OwnPart => ({
   texts: [
     // `runtime/loader.js` calls it when the module has loaded.
     { name: "loader", text: 'requireBuiltin("internal/util/debuglog").initializeDebugEnv;' },
@@ -243,7 +244,14 @@ const ownPart = (library: LibraryFiles, parts: readonly string[]): OwnPart => ({
   ],
   process: library.runtime("process")!,
   bindingNames: library.bindingNames(),
-  binding: (name) => bindingSource(library, name),
+  binding(name) {
+    // The three lazy cpSync methods share the fs binding with every file
+    // operation. Only Node's synchronous copier and direct binding users
+    // can call them. Test the actual module graph, including namespace uses.
+    if (name === "fs/copy" && !files.some(({ id }) => id === "internal/fs/cp/cp-sync" || id === BINDINGS_MODULE))
+      return undefined;
+    return bindingSource(library, name);
+  },
 });
 
 /** Every member of the modules `ids`. */
@@ -264,11 +272,12 @@ export const shippedFiles = (
       if (loadsHere(library, name)) roots.add(name);
     }
   }
+  const files = libraryFiles(library, [...roots], mentions, cutByMember(library, modules));
   return cutFiles(
-    libraryFiles(library, [...roots], mentions, cutByMember(library, modules)),
+    files,
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
-    ownPart(library, parts),
+    ownPart(library, parts, files),
   );
 };
 
