@@ -14,6 +14,7 @@ rollback journals, serialization, FTS4, FTS5 and RTree. WAL and loadable SQLite 
 | --- | --- |
 | `program.c` | what the compiler and the program's host call |
 | `files.c`, `tree.c` | WASI's functions for files: those of the compiler, and temporary ones in `/tmp` that the program writes |
+| `paths.c` | resolves up to 40 symbolic links per lookup, relative to their parent or to the guest root. Temporary names can contain raw bytes. The compiler exchanges paths as UTF-8. |
 | `modes.c` | creation masks and file permissions for the single guest user |
 | `sqlite.c` | SQLite build options and the Unix VFS record locks for the private filesystem |
 | `system.c` | the rest of WASI: the time and random bits from the host, and what does not exist here |
