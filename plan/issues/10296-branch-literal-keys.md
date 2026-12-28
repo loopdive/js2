@@ -83,3 +83,8 @@ Single CLI build observations in ms, separate from the warm replay.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Saved keys | 3954.55 | 2506 | 5.87 | 1.55 | 1.29 |
 | Both | 4155.00 | 2762 | 34.29 | 2.81 | 2.75 |
+
+## Regression coverage
+
+Run `pnpm exec vitest run tests/prepared-descriptor-store-keys.test.ts tests/issue-9685-fixed-record-fields.test.ts`
+to check the bounded lookup and the recovered constructor fills together.
