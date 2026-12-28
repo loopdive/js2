@@ -322,5 +322,21 @@
     "cacheKey": "lit",
     "compileScript": "dogfood:lit",
     "suiteScript": "dogfood:lit-upstream-suite"
+  },
+  {
+    "name": "linkedom",
+    "version": "0.18.15",
+    "repo": "https://github.com/WebReflection/linkedom.git",
+    "tag": "v0.18.15",
+    "commit": "6e2ae0ca56adc00f9e6e7d35971f22d676a454ff",
+    "cacheKey": "linkedom",
+    "compileScript": "dogfood:linkedom",
+    "suiteScript": "dogfood:linkedom-upstream-suite",
+    "inventory": {
+      "directory": "test",
+      "include": "^test/(?:html|interface|shared|svg|xml)/[^/]+\\.js$",
+      "fileCount": 41,
+      "pathSha256": "4d5ac75ec806e4fd4b65def7dc3e72444e5ec0ef8faabeab53396ccf750a9879"
+    }
   }
 ]
