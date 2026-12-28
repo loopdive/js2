@@ -57,6 +57,9 @@ rule for `eval` names.
 - Same failures as on main in the related tests: "is refused on the ordinary pipeline" (#9323, twice) and "refuses a
   `Function` text that writes a name the script declares" (#9143).
 
+Tests: `tests/issue-9316-run-program.test.ts` and `tests/issue-9348-function-texts-of-strict-code.test.ts`, the rows with
+this number.
+
 ## Review
 
 Two rounds with fresh context. The first found two serious faults, both repaired: a text that only mentions `import("./x.js")`
