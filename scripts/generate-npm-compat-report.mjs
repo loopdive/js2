@@ -136,7 +136,7 @@ import {
   hasPopularEntry,
   declarationsOnly,
 } from "../tests/dogfood/popular/setup.mjs";
-import { checkDeclarations, compareSamples, sampleEvidence } from "../tests/dogfood/popular/evidence.mjs";
+import { checkDeclarations, compareModuleSamples, sampleEvidence } from "../tests/dogfood/popular/evidence.mjs";
 import { createPackageEntryHarness } from "../tests/dogfood/package-entry-harness.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -586,13 +586,19 @@ async function measurePreparedLane(lane) {
       phase: "checksum",
       ...timings,
       firstBatchDurationMs,
+      ...(lane.sampleCount && Number.isFinite(expectedChecksum)
+        ? { apiTests: compareModuleSamples(lane, module) }
+        : {}),
     });
   }
   const checked = { ...timings, firstBatchDurationMs, expectedChecksum, actualChecksum };
   if (lane.sampleCount) {
-    checked.apiTests = compareSamples(lane.sampleCount, lane.nodeOperation, wasmBatch);
+    checked.apiTests = compareModuleSamples(lane, module, wasmBatch);
     const tests = checked.apiTests;
-    if (tests.status === "blocked") return fail("oracle-unavailable", tests.reason, { phase: "api", ...checked });
+    if (tests.status === "blocked") {
+      const status = tests.cases.some((test) => test.error !== undefined) ? "runtime-error" : "oracle-unavailable";
+      return fail(status, tests.reason, { phase: "api", ...checked });
+    }
     if (tests.passed !== tests.total)
       return fail("result-mismatch", "One or more API inputs differed from Node", { phase: "api", ...checked });
   }
