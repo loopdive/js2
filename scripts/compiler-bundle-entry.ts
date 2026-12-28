@@ -1,7 +1,7 @@
 // Entry point for the compiler bundle — re-exports everything the playground needs.
 // Used by `build:compiler-bundle` to produce scripts/compiler-bundle.mjs.
 export * from "../src/index.ts";
-export { optimizeBinaryAsync } from "../src/optimize.ts";
+export { optimizeBinaryAsync, requestedOptimization } from "../src/optimize.ts";
 export { moduleExceptionToHost } from "../src/runtime.ts";
 export { printConsoleOutput } from "../src/runtime/console-output.ts";
 export { moduleIn, withPythonModules } from "../src/compiler/python-modules.ts";

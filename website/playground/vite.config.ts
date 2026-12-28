@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { test262Plugin } from "./vite-plugin-test262.js";
 import { compilerBundlePlugin } from "./vite-plugin-compiler-bundle.js";
 import { adrPlugin } from "./vite-plugin-adr.js";
@@ -45,6 +45,7 @@ export default defineConfig(async () => {
         "node:fs": fileStub,
         "node:child_process": nodeStub,
         "node:os": nodeStub,
+        "node:crypto": nodeStub,
         "node:module": resolve(import.meta.dirname, "stubs/node-module-stub.js"),
       },
     },
@@ -52,7 +53,8 @@ export default defineConfig(async () => {
       fs: {
         // root is website/; allow serving repo-root dirs (src/, tests/,
         // test262/, benchmarks/, node_modules/) that live one level up.
-        allow: [".."],
+        // The icon font lives outside this tree when a worktree shares its dependencies.
+        allow: ["..", realpathSync(resolve(projectRoot, "node_modules/monaco-editor"))],
       },
       watch: {
         // Exclude agent worktrees, test262, node_modules, and build artifacts.
