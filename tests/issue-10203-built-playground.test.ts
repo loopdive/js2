@@ -6,7 +6,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const CHROME = ["google-chrome", "/opt/pw-browsers/chromium"].find((path) => !spawnSync(path, ["--version"]).error);
+const CHROME = [
+  process.env.CHROME,
+  "google-chrome",
+  "/opt/pw-browsers/chromium",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+]
+  .map((path) => path && spawnSync("which", [path], { encoding: "utf8" }).stdout?.trim())
+  .find(Boolean);
 
 /** What the check says about a site whose playground runs `code`. */
 function check(code: string): { readonly status: number | null; readonly output: string } {
@@ -15,7 +22,7 @@ function check(code: string): { readonly status: number | null; readonly output:
   writeFileSync(join(site, "playground", "main.js"), code);
   writeFileSync(
     join(site, "playground", "index.html"),
-    `<div id="preview-panel"></div><p id="timing"></p><script type="module" src="./main.js"></script>`,
+    `<div id="preview-panel"></div><pre id="errors-panel"></pre><p id="timing"></p><script type="module" src="./main.js"></script>`,
   );
   const script = resolve(import.meta.dirname, "../scripts/check-built-playground.mjs");
   const { status, stdout, stderr } = spawnSync(process.execPath, [script, site], {
@@ -29,11 +36,22 @@ const DRAW = `document.querySelector("#preview-panel").append(document.createEle
 document.querySelector("#timing").textContent = "12.0ms";`;
 
 describe.skipIf(!CHROME)("the playground of a website build", () => {
-  it("passes when its first example draws, also after a while", () => {
-    expect(check(`setTimeout(() => { ${DRAW} }, 5000);`)).toEqual({
+  it("waits for the worker and the animation frame that draws the first example", () => {
+    const code = `
+      const source = new Blob(["setTimeout(() => postMessage('built'), 500)"], { type: "text/javascript" });
+      const worker = new Worker(URL.createObjectURL(source));
+      worker.onmessage = () => requestAnimationFrame(() => { ${DRAW} });
+    `;
+    expect(check(code)).toEqual({
       status: 0,
       output: "The playground's first example runs: 12.0ms\n",
     });
+  });
+
+  it("reports a compile failure even if the page handled it", () => {
+    const { status, output } = check(`document.querySelector("#errors-panel").textContent = "Cannot compile example";`);
+    expect(status).toBe(1);
+    expect(output).toContain("Cannot compile example");
   });
 
   it("fails with the browser's error when a module needs what only Node has", () => {

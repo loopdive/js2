@@ -9,6 +9,7 @@ import { threadedProgram, withPrograms } from "../compiler/worker-programs.js";
 import type { CompileResult } from "../index.js";
 import type { BuildPreference } from "../shared/contracts/build-preference.js";
 import { printedText, thrownKinds, thrownText } from "../shared/contracts/native-output.js";
+import { THROWN_VALUE_EXPORTS, wasmExceptions } from "../shared/contracts/thrown-value-abi.js";
 import {
   compile,
   compileMulti,
@@ -120,8 +121,8 @@ function unsupportedCode(error: unknown, program: BuiltProgram, exports: Exports
 function uncaught(error: unknown, program: BuiltProgram, exports: Exports): string {
   const unsupported = unsupportedCode(error, program, exports);
   if (unsupported !== undefined) return `${UNSUPPORTED}${unsupported}`;
-  const tag = (exports.__exn_tag ?? exports.__tag) as WebAssembly.Tag | undefined;
-  if (!(error instanceof WebAssembly.Exception)) return `Uncaught ${String(error)}`;
+  const tag = (exports[THROWN_VALUE_EXPORTS.tag] ?? exports.__tag) as object | undefined;
+  if (!(error instanceof wasmExceptions().Exception)) return `Uncaught ${String(error)}`;
   if (!tag || !error.is(tag)) return "Uncaught exception";
   const payload = error.getArg(tag, 0);
   if (payload === null || (typeof payload !== "object" && typeof payload !== "function"))

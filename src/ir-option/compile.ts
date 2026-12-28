@@ -10,6 +10,7 @@ import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
 import { misplacedDecorators, olderDecoratorErrors } from "../checker/older-decorators.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { llvmObjects } from "./build-store.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
@@ -24,6 +25,8 @@ import {
 } from "../test262/test262-prepared-entry.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { virtualFilename } from "../shared/contracts/virtual-filename.js";
+import { privateFileError } from "../node-library/private-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { asksForEngine, withEngine } from "../compiler/joined-engine.js";
 import { runTimeCode } from "../compiler/run-time-code-library.js";
@@ -83,6 +86,7 @@ import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
 export interface IrPathProgram {
+  readonly guestFiles?: Readonly<Record<string, string>>;
   readonly files: Readonly<Record<string, string>>;
   readonly entry: string;
   /** The import edges of a package graph that was resolved on disk. */
@@ -124,6 +128,9 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
   const target = requestedCompileTarget(options);
   if (options.jsStringBuiltins && (target === "linear" || options.besideLinear || options.besideNative))
     reasons.push("'jsStringBuiltins' with linear memory");
+  const filesError = privateFileError(options.privateFs);
+  if (filesError) reasons.push(filesError);
+  if (options.privateFs && isWasiCommand(options)) reasons.push("'privateFs' in a WASI command");
   if (options.threads && (target !== "linear" || isWasiCommand(options)))
     reasons.push("'threads' for anything but linear memory in a JavaScript engine");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
@@ -356,20 +363,12 @@ const languageWarnings = ({
     return { at, message: `${message} (docs/cli.md, "Temporal and Intl").` };
   });
 
-function isAsync(ast: MultiTypedAST, name: string): boolean {
-  return ast.entryFile.statements.some(
-    (statement) =>
-      ts.isFunctionDeclaration(statement) &&
-      statement.name?.text === name &&
-      statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword),
-  );
-}
-
 /**
  * Whether an image has what the options ask: it holds neither frozen built-ins, guarded keys nor a time that stands
  * still, has no text and one module for RegExp, and leaves a program neither the host's strings, a source map nor WebGPU.
  */
 const fitsStoredImage = (options: CompileOptions): boolean =>
+  !options.privateFs && // The standalone Node image excludes file modules.
   !options.freezeBuiltIns &&
   !options.guardKeys &&
   !options.hideTime &&
@@ -515,6 +514,7 @@ async function prepareForIr(
   const program = await withNodeModules(python.program, {
     unsupported: (what, at) => nodeLacks.push({ what, at }),
     isForNode: options.platform === "node",
+    privateFs: options.privateFs,
     provided: isCommand ? providedModule : undefined,
     compiledLibrary: mayTakeLibrary ? () => storedLibrary(NODE_COMMAND_LIBRARY) : undefined,
   });
@@ -659,7 +659,7 @@ async function prepareForIr(
     // The bridge adds a statement and exports of its own.
     hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
-    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
+    dts: generateDts({ sourceFile: ast.entryFile, checker: ast.checker }, { targets, types }),
   };
 }
 
@@ -702,6 +702,14 @@ async function compileOne(
     entry,
     resolutions: javaScript.resolutions,
   });
+  const guestFiles = options.privateFs
+    ? Object.fromEntries(
+        Object.keys(given.files).flatMap((name) => {
+          const guest = given.guestFiles ? given.guestFiles[name] : virtualFilename(name);
+          return guest ? [[plan.nameOf(name), guest]] : [];
+        }),
+      )
+    : undefined;
   const compileWith = async (
     { files, waits, realmLibraries = [], ...onImage }: OnImage,
     compiled = wholeProgram(waits || plan.exportsJobs),
@@ -713,6 +721,7 @@ async function compileOne(
         allowJs: true,
         enforceJsEarlyErrors: plan.lone,
         ...forwardedOptions(options),
+        guestFiles,
         // The types of TypeScript are judged above.
         skipSemanticDiagnostics: true,
         ...(compiled.resolutions ? { projectResolutions: compiled.resolutions } : {}),
@@ -807,7 +816,7 @@ async function compileOne(
   // The optimizer may tell equal types of functions apart where it has the whole program. The engine's calls through its
   // table make it do that, in a form that only engines with garbage collection read.
   const optimized = (result: CompileResult, own: CompileOptions): Promise<CompileResult> =>
-    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"));
+    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"), llvmObjects());
   const compiled = await withOptimizedLibrary(await optimized(result, options), options);
   if (!compiled.success) return compiled;
   if (plan.component) {

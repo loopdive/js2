@@ -9,8 +9,10 @@ import { fileURLToPath } from "node:url";
 import { deserialize, serialize } from "node:v8";
 import { openCacheDirectory } from "./cli-cache-directory.js";
 import { SHIPPED_LIBRARIES } from "./cli-library-store.js";
-import type { CompileResult } from "./index.js";
+import { openLlvmObjects } from "./cli/llvm-objects.js";
+import type { CompileResult, CompileOptions } from "./index.js";
 import type { BuildStore } from "./ir-option/build-store.js";
+import { llvmTool } from "./native/webassembly/optimize-module.js";
 import { ts } from "./ts-api.js";
 import { resolveWasmOptPath } from "./wasm-opt-path.js";
 
@@ -42,13 +44,21 @@ function surroundings(usesLibraries: boolean, commandLine: string) {
 /** `usesLibraries`: whether the builds of this process may be put on a compiled library. */
 export function openBuildStore(
   cacheDir: string,
-  { usesLibraries, commandLine }: { usesLibraries: boolean; commandLine?: string },
+  {
+    usesLibraries,
+    commandLine = fileURLToPath(import.meta.url),
+    optimizer,
+  }: { usesLibraries: boolean; commandLine?: string; optimizer?: CompileOptions["optimizer"] },
 ): BuildStore {
   const { read, write } = openCacheDirectory(cacheDir, "builds", commandLine);
-  const around = surroundings(usesLibraries, commandLine ?? fileURLToPath(import.meta.url));
-  const questionOf = (request: Parameters<BuildStore["read"]>[0]) => serialize([around, request]);
+  const around = surroundings(usesLibraries, commandLine);
+  const llvm = optimizer && openLlvmObjects(cacheDir, llvmTool, commandLine);
+  const questionOf = (request: Parameters<BuildStore["read"]>[0]) =>
+    serialize(request.options.optimizer ? [around, request, llvm?.identity] : [around, request]);
   return {
+    llvm,
     read(request) {
+      if (request.options.optimizer && !llvm) return undefined;
       const kept = read(questionOf(request));
       try {
         return kept && (deserialize(kept) as CompileResult);
@@ -57,6 +67,8 @@ export function openBuildStore(
         return undefined;
       }
     },
-    write: (request, build) => write(questionOf(request), serialize(build)),
+    write(request, build) {
+      if (!request.options.optimizer || llvm) write(questionOf(request), serialize(build));
+    },
   };
 }

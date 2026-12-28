@@ -71,7 +71,9 @@ export function ownSymbols(program: NamedFiles, findMember: FindMember) {
       return ts.isPrivateIdentifier(node.name) ? privateMember(node.name) : memberOf(node, node.name.text);
     if (ts.isQualifiedName(node)) return memberOfNamespace(node);
     if (ts.isStringLiteralLike(node))
-      return ts.isElementAccessExpression(node.parent) ? memberOf(node.parent, node.text) : modules.module(node);
+      return ts.isElementAccessExpression(node.parent) && node.parent.argumentExpression === node
+        ? memberOf(node.parent, node.text)
+        : modules.module(node);
     if (!ts.isIdentifier(node)) return undefined;
     const { parent } = node;
     if ((ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) && parent.propertyName === node)

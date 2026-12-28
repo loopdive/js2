@@ -8,6 +8,7 @@
  *   3. Assemble the literal upstream harness and untouched test body
  *   4. Compile with allowJs, instantiate, and run top-level initialization
  */
+import { supplyModuleSource } from "./test262-module-source.js";
 import { readFileSync } from "fs";
 import { basename, join, relative } from "path";
 import type { TestResult as Test262RowResult } from "../scripts/compiler-pool.js";
@@ -3345,6 +3346,10 @@ export function test262RowJob(source: string, meta: Test262Meta, category: strin
     testRelativePath,
     source,
   );
+  if (!negative && meta.features?.includes("source-phase-imports-module-source")) {
+    const module = meta.flags?.includes("module") === true;
+    supplyModuleSource(module ? fixtureFiles : dynamicFixtureFiles, module);
+  }
   // The module-namespace tests import themselves (`import * as ns from './<own-file>.js'`), which only a graph that holds
   // the entry under its own name can answer. Other self-imports stay single sources.
   const selfModuleImport =

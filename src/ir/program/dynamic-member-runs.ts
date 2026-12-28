@@ -5,6 +5,7 @@ import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
+import { guardedStringScan } from "./guarded-string-scans.js";
 import { atPlaceOf } from "./expansion-places.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
@@ -92,9 +93,14 @@ export function memberBuffers(
   isCallee: (value: IrValueId) => boolean,
 ): Lower {
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
+  const synchronous = !suspendsFunction(fn);
+  const one = (instr: IrInstr) => {
+    const ordinary = lower(instr);
+    if (!synchronous || instr.kind !== "for.loop") return ordinary;
+    return guardedStringScan(instr, b, parameters, useCounts, ordinary) ?? ordinary;
+  };
   const ordinary: Lower = (run) =>
-    group ? lowerOwnDataGroups(run, b, lower, useCounts, parameters, isLoopIndex, isCallee) : run.flatMap(lower);
-  const lowerRun =
-    readsLiteral && !suspendsFunction(fn) ? literalArrayReads(b, useCounts, isCallee, ordinary) : ordinary;
+    group ? lowerOwnDataGroups(run, b, one, useCounts, parameters, isLoopIndex, isCallee) : run.flatMap(one);
+  const lowerRun = readsLiteral && synchronous ? literalArrayReads(b, useCounts, isCallee, ordinary) : ordinary;
   return (buffer) => legalizeFreshOrdinaryRecordWrites(buffer, b.definitions, b.fresh, lowerRun);
 }
