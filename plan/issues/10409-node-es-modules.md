@@ -1,10 +1,11 @@
 ---
 id: 10409
 title: "Link ES modules to Node's built-ins and CommonJS files in the standalone runner"
-status: in-progress
+status: done
 assignee: ttraenkler/codex
 created: 2026-12-28
 updated: 2026-12-28
+completed: 2026-12-28
 priority: high
 horizon: m
 feasibility: hard
@@ -81,3 +82,50 @@ and a stored one, including top-level await, live bindings, URL aliases,
 CommonJS cache identity, missing exports, conditional loads,
 late exceptions and skips. The loader, environment and startup suites
 also run against the shared entry functions.
+
+## Original tests on 28 December 2026
+
+The selection below covers ES imports and a few asynchronous files.
+The loader at `829bfa1dec616a` refused all 18 at `module`. Native Node
+v24.24.0 on Darwin arm64 passed all 18 without skips. The program and
+runner sources at `19f5198b02546c`, before the upstream merge, passed
+14 in standalone WasmGC. One file failed to link and three failed at
+run time. These counts apply only to this selection.
+
+The checkout was `5ce7963b998f5e944b6f18def1dbe23e7e2e164d` from
+`pin.json`. The library contained 27 modules. Each test ran in a new
+child on Node v25.9.0 with a limit of 6200 MiB and 420 seconds. The
+runner reported exceptions from the program's own Wasm exception tag.
+As a control, the shebang test with the earlier library stopped at
+`internalBinding('os').getTotalMem`. The new library passes that test.
+
+| File under Node's test directory | Wasm result |
+| --- | --- |
+| `es-module/test-esm-shebang.mjs` | Pass |
+| `es-module/test-esm-assert-strict.mjs` | Pass |
+| `es-module/test-esm-path-posix.mjs` | Pass |
+| `es-module/test-esm-path-win32.mjs` | Pass |
+| `es-module/test-esm-util-types.mjs` | Pass |
+| `es-module/test-esm-fs-promises.mjs` | Pass |
+| `es-module/test-esm-process.mjs` | Missing named export `report` from `process` |
+| `es-module/test-esm-snapshot.mjs` | TypeError in a fixture that calls `require.resolve` |
+| `es-module/test-esm-basic-imports.mjs` | Pass |
+| `es-module/test-esm-encoded-path.mjs` | Pass |
+| `es-module/test-esm-recursive-cjs-dependencies.mjs` | Pass |
+| `parallel/test-fs-promises-file-handle-readLines.mjs` | Pass |
+| `parallel/test-fs-cp-sync-verbatim-symlinks-invalid.mjs` | Pass |
+| `parallel/test-fs-cp-promises-options-validation.mjs` | Pass |
+| `parallel/test-fs-cp-sync-src-dest-identical-error.mjs` | Expected `ERR_FS_CP_EINVAL` |
+| `parallel/test-fs-cp-async-async-filter-function.mjs` | Pass |
+| `parallel/test-stream-readable-to-web.mjs` | Missing `process.memoryUsage` |
+| `parallel/test-fs-glob-throw.mjs` | Pass |
+
+To repeat the Wasm run, save the first column as one path per line
+without markup. Use a fresh output path and the pinned checkout.
+
+```sh
+node scripts/node-tests/fetch.mjs
+node --import tsx --stack-size=4000 scripts/node-tests/run.mts \
+  --files .tmp/es-files.txt --out .tmp/es-run.jsonl \
+  --jobs 2 --memory-mb 6200 --timeout-s 420
+```
