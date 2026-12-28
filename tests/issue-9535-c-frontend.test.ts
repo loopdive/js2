@@ -54,9 +54,9 @@ describe.each(Object.entries(PROGRAMS))("#9535 %s.c", (name, status) => {
 
 describe("#9535 the C frontend", () => {
   it.each([
-    ["int main() { goto end; end: return 0; }", /main\.c:1:14: .*goto/],
+    ["int main() { goto missing; return 0; }", /main\.c:1:14: .*goto/],
     ["int main() {\n  return missing;\n}", /main\.c:2:10: .*missing/],
-    ["int f(int x) { return x; }\nint main() { int (*g)(int) = f; return g(1); }", /main\.c:2:/],
+    ["int f(int x) { return x; }\nint main() { int (*g)(int) = f; return g(1,2); }", /main\.c:2:/],
     ["struct s { int a : 3; };\nint main() { return 0; }", /main\.c:1:/],
     ["int main() { switch (1ll) { default: return 0; } }", /main\.c:1:.*64 bits/],
     ['#include "missing.h"\nint main() { return 0; }', /main\.c:1:.*missing\.h/],

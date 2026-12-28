@@ -41,6 +41,8 @@ interface NewFunction {
   readonly position: ProgramFunction["position"];
   readonly result: NumberKind | undefined;
   readonly exported?: boolean;
+  /** A dispatch function depends on the addresses taken during ordinary lowering. */
+  readonly deferred?: boolean;
 }
 
 /** Its code is there once the module is translated. */
@@ -132,17 +134,19 @@ export abstract class AddressedModule {
 
   /** A function that can be called at once. `write` writes it later, so that functions can call each other. */
   protected placeFunction(
-    { name, position, result, exported = false }: NewFunction,
+    { name, position, result, exported = false, deferred = false }: NewFunction,
     write: (builder: IrFunctionBuilder) => void,
   ): IrFuncRef {
     const id = { unitId: this.home.unitId(this.made.length), name };
     const placed: PlacedFunction = { id, position, exported };
     this.made.push(placed);
-    this.waiting.push(() => {
+    const lower = () => {
       const builder = new IrFunctionBuilder(id, result ? [irTypeOf(result)] : [], false, this.home.allocations);
       write(builder);
       placed.code = builder.finish();
-    });
+    };
+    if (deferred) this.waiting.unshift(lower);
+    else this.waiting.push(lower);
     return irUnitFuncRef(id);
   }
 
