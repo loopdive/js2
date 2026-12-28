@@ -57,3 +57,10 @@ complete module grew by 273,557 bytes to 34,283,080. With the private
 filesystem and UTF-16BE changes, the build compiled in 372.580 s, validated
 and instantiated. Initialization progressed to a missing `node:net` import.
 Node passed all seven tests and Wasm executed zero callbacks.
+
+## Regression tests
+
+`tests/issue-8815-cjs-loader-graph.test.ts` checks the row bound and
+the effect of modified builtins. The same file compares a 513-row JSON
+module in Node, the generated loader graph and standalone Wasm, including
+the cached identity, numeric edge cases and an own `__proto__` key.
