@@ -1,9 +1,19 @@
 // The system for a command that js2 compiled for WASI 0.1: its files are in memory, and so are the clients of its server.
 // A page has no files, and cannot open a port.
 
-const ERRNO = { again: 6, badDescriptor: 8, exists: 20, isFolder: 31, notFound: 44, noCall: 52, notFolder: 54 };
+const ERRNO = {
+  again: 6,
+  badDescriptor: 8,
+  exists: 20,
+  isFolder: 31,
+  notFound: 44,
+  noCall: 52,
+  notFolder: 54,
+  readOnly: 69,
+};
 const TYPE = { terminal: 2, folder: 3, file: 4, socket: 6 };
 const OPEN = { create: 1, folder: 2, exclusive: 4, truncate: 8 };
+const FD_WRITE = 1n << 6n;
 const CLOCK = 0;
 const [ROOT, LISTENER] = [3, 4];
 
@@ -37,7 +47,8 @@ const joined = (parts) => {
 class OpenFile {
   type = TYPE.file;
   at = 0;
-  constructor(file) {
+  constructor(file, readOnly) {
+    this.readOnly = readOnly;
     this.file = file;
   }
   read(length, from = this.at) {
@@ -46,6 +57,7 @@ class OpenFile {
     return bytes;
   }
   write(bytes, from = this.at) {
+    if (this.readOnly) refuse("readOnly");
     const { file } = this;
     const end = from + bytes.length;
     if (end > file.bytes.length) {
@@ -108,7 +120,8 @@ class Listener {
 /** Folders are there as soon as a file is in them. */
 class Files {
   #files;
-  constructor(files) {
+  constructor(files, readOnly) {
+    this.readOnly = readOnly;
     this.#files = new Map(Object.entries(files).map(([path, bytes]) => [path, { bytes, size: bytes.length }]));
   }
   contents() {
@@ -131,7 +144,8 @@ class Files {
     if (file) return { type: TYPE.file, size: file.size };
     return path === "" || this.entries(path).size > 0 ? { type: TYPE.folder, size: 0 } : refuse("notFound");
   }
-  open(path, how) {
+  open(path, how, rights) {
+    if (this.readOnly && (how & (OPEN.create | OPEN.truncate) || rights & FD_WRITE)) refuse("readOnly");
     if (!this.#files.has(path)) {
       const isFolder = path === "" || this.entries(path).size > 0;
       if (isFolder) return how & OPEN.create ? refuse("isFolder") : { type: TYPE.folder, path };
@@ -141,7 +155,7 @@ class Files {
     else if (how & OPEN.exclusive) refuse("exists");
     const file = this.#files.get(path);
     if (how & OPEN.truncate) file.size = 0;
-    return new OpenFile(file);
+    return new OpenFile(file, this.readOnly);
   }
 }
 
@@ -256,8 +270,8 @@ function callsOf({ memory, files, descriptors, texts }) {
       store32(out, bytes.length);
     },
     path_filestat_get: (_root, _flags, at, length, out) => describe(files.at(pathAt(at, length)), out),
-    path_open: (_root, _flags, at, length, how, _rights, _inherited, _status, out) =>
-      add(files.open(pathAt(at, length), how), out),
+    path_open: (_root, _flags, at, length, how, rights, _inherited, _status, out) =>
+      add(files.open(pathAt(at, length), how, rights), out),
 
     sock_accept: (id, _flags, out) => add(opened(id).accept(), out),
     sock_shutdown: (id) => opened(id).close(),
@@ -311,15 +325,19 @@ const encoded = (text) => new TextEncoder().encode(text);
  * Runs the command `module` until it ends, or until each client of `requests` has its answer. `files` are bytes by their
  * path below the root. Answers what it printed, its files and the answers of its server, as bytes.
  */
-export function runCommand(module, { args = [], files = {}, requests = [] }) {
-  const stored = new Files(files);
+export function runCommand(module, { args = [], files = {}, requests = [], env = {}, readOnly = false }) {
+  const stored = new Files(files, readOnly);
   const output = [];
   const terminal = { type: TYPE.terminal, read: () => new Uint8Array(0), write: (bytes) => output.push(bytes) };
   const listener = new Listener(requests);
   const descriptors = new Map([0, 1, 2].map((id) => [id, terminal]));
   descriptors.set(ROOT, { type: TYPE.folder, path: "" });
   if (requests.length > 0) descriptors.set(LISTENER, listener);
-  const texts = { args: ["program", ...args].map((text) => encoded(`${text}\0`)), env: [] };
+  const strings = (list) => list.map((text) => encoded(`${text}\0`));
+  const texts = {
+    args: strings(["program", ...args]),
+    env: strings(Object.entries(env).map(([key, value]) => `${key}=${value}`)),
+  };
   const calls = answering(callsOf({ memory: () => instance.exports.memory, files: stored, descriptors, texts }));
   const missing = WebAssembly.Module.imports(module).map(({ name }) => [name, () => ERRNO.noCall]);
   const imports = { wasi_snapshot_preview1: { ...Object.fromEntries(missing), ...calls } };

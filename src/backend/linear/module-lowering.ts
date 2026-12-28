@@ -186,7 +186,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const keeps = nested || keepsObjects(program, this.types, calls);
     // What the host calls while a function runs may keep objects behind those of the function.
     const tidy = nested ? new Set<number>() : tidyFunctions(program, this.types, calls, free);
-    this.allocating = new AllocatingCode(program, this.types, tidy);
+    this.allocating = new AllocatingCode(program, this.types, calls, tidy);
     this.#atEnd = memoryAtEnds(program, this.types, calls, tidy, this.allocating);
     this.loopFields = new LoopFields(program, this.types, calls);
     this.#host = new HostRegions(
@@ -323,7 +323,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
     if (desc.kind !== "func") return desc;
     const callee = this.callee(desc.index);
-    return { ...desc, index: this.#allocator.used ? this.#host.entry(name, callee) : callee.index };
+    if (!this.#allocator.used) return { ...desc, index: callee.index };
+    const { body } = this.#program.functions[physicalFunctionIndex(this.#program, desc.index)]!;
+    return { ...desc, index: this.#host.entry(name, callee, this.allocating.makesNothing(body)) };
   }
 
   #function(name: string, signature: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): WasmFunction {

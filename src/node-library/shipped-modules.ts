@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { PrivateFiles } from "./private-files.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { ts } from "../ts-api.js";
 import type { ProvidedModule } from "./provided-modules.js";
@@ -28,6 +29,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "readline",
   "readline/promises",
   "stream",
+  "stream/consumers",
   "stream/promises",
   "string_decoder",
   "sys",
@@ -41,16 +43,22 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "zlib",
 ]);
 
-/** Those that only a program with a system can import: in any other, what it writes would be gone with the program. */
-const SYSTEM_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises", "http", "net", "test"]);
+/** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
+const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, "http", "net", "test"]);
 
 /** Those that Node knows only by their name with `node:`. */
 const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);
 
 /** The module that `specifier` names, or undefined when the compiler has none of Node's for such a program. */
-export function shippedModule(specifier: string, hasSystem: boolean): string | undefined {
+export function shippedModule(
+  specifier: string,
+  hasSystem: boolean,
+  privateFs: NodeImportOptions["privateFs"] = false,
+): string | undefined {
   const id = specifier.replace(/^node:/, "");
   if (id === specifier && WITH_SCHEME.has(id)) return undefined;
+  if (privateFs && FILE_MODULES.has(id)) return id;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
 
@@ -61,6 +69,8 @@ const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
 
 /** The environment of the program that imports. */
 export interface NodeImportOptions {
+  /** Admit the shipped, instance-local filesystem for an explicitly isolated standalone graph. */
+  readonly privateFs?: PrivateFiles;
   /** A request that cannot be represented, with the original importer's source location. */
   readonly unsupported?: (what: string, at: ts.Node) => void;
   /** Whether the program is made for Node, so that it has Node's globals as a command has. */
@@ -83,7 +93,7 @@ export const hasNodeGlobals = ({ provided, isForNode }: NodeImportOptions): bool
 
 /** Whether a text of `files` may read a global that only Node has. */
 export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) => /\b(Buffer|process)\b/.test(text));
+  Object.values(files).some((text) => /\b(Buffer|process|global)\b/.test(text));
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>

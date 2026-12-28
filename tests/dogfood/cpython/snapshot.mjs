@@ -29,17 +29,28 @@ export function readLibrary(root) {
   return files;
 }
 
-export async function snapshot(files) {
-  const runtime = await RunningInterpreter.open(asset("interpreter.wasm"));
+/** The test extensions need two extra C symbols. Always load them with the matching interpreter. */
+export function testRuntime(directory) {
+  const extensions = new Map();
+  if (directory === undefined) return { binary: asset("interpreter.wasm"), extensions };
+  const read = (file) => readFileSync(join(directory, file));
+  const list = new URL("../../../scripts/cpython-interpreter/test-modules.txt", import.meta.url);
+  for (const name of readFileSync(list, "utf8").trim().split(/\s+/)) extensions.set(name, read(name + ".so"));
+  return { binary: read("interpreter.wasm"), extensions };
+}
+
+export async function snapshot(files, directory) {
+  const { binary, extensions } = testRuntime(directory);
+  const runtime = await RunningInterpreter.open(binary);
   const bundled = JSON.parse(brotliDecompressSync(asset("interpreter-library.json.br")).toString());
   // Keep the configuration and platform modules that only the WASI build provides.
   for (const [path, text] of Object.entries(bundled)) {
     if (!files.has(path)) runtime.addFile(LIBRARY + path, Buffer.from(text));
   }
   for (const [path, data] of files) runtime.addFile(LIBRARY + path, data);
-  runtime.start(new Map());
+  runtime.start(extensions);
   runtime.addFile("program/main.py", readFileSync(new URL("./driver.py", import.meta.url)));
   const address = runtime.addFile("program/request", new Uint8Array(REQUEST_BYTES));
   runtime.setMain("/program/main.py");
-  return { binary: runtime.stored(), address };
+  return { binary: runtime.stored(), address, testModules: [...extensions.keys()] };
 }
