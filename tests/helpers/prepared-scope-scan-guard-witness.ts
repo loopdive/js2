@@ -38,11 +38,11 @@ const field = (type: ValType) => ({ name: "test", type, mutable: false });
 const make = (typeIdx: number): NeutralInstr => ({ op: "record.new", type: typeIdx });
 
 /** Number the native string shapes of these hand-built GC fixtures. */
-export function literalFixtureTypes(layout: NativeStringLayout) {
+export function literalFixtureTypes(layout: NativeStringLayout, nullableBacking = false) {
   const data = { kind: "ref", typeIdx: layout.nativeStrDataTypeIdx } as const;
   const shapes = [
     createAnyStringShape(-1),
-    createNativeStringShape(data, layout.anyStrTypeIdx),
+    createNativeStringShape(nullableBacking ? nullable(data.typeIdx) : data, layout.anyStrTypeIdx),
     createHashedStringShape(data, layout.nativeStrTypeIdx),
   ];
   return [createStringDataType(), ...shapes.map(({ parent, ...shape }) => ({ ...shape, superTypeIdx: parent }))];
@@ -50,7 +50,7 @@ export function literalFixtureTypes(layout: NativeStringLayout) {
 
 /** Exercise the generated cached guard. The scan stub models its checked
  * nullable result and the field stub returns that element's live bitmask. */
-export function defineScopeScanGuardWitness(literals = false): (mode: number) => number {
+export function defineScopeScanGuardWitness(literals = false, nullableBacking = false): (mode: number) => number {
   const [object, entry, view, receiver, tagged, guardType, scanType, fieldType, equalityType, runType] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
   ] as const;
@@ -122,6 +122,15 @@ export function defineScopeScanGuardWitness(literals = false): (mode: number) =>
       slice[1] = n(1);
       result = [...mode(index + 12), block(any, slice, result)];
     }
+    if (nullableBacking) {
+      const absent: NeutralInstr[] = [
+        n(2),
+        n(0),
+        { op: "object.null", type: layout.nativeStrDataTypeIdx },
+        make(layout.nativeStrTypeIdx),
+      ];
+      result = [...mode(21), block(any, absent, result)];
+    }
     return result;
   }
   const literal = (index: number): NeutralInstr => ({ op: "global.get", index: index + 1 });
@@ -184,7 +193,11 @@ export function defineScopeScanGuardWitness(literals = false): (mode: number) =>
   let names;
   if (literals) {
     const string = nullable(layout.anyStrTypeIdx);
-    mod.types.push(...literalFixtureTypes(layout), { kind: "func", params: [string, string], results: [i32] });
+    mod.types.push(...literalFixtureTypes(layout, nullableBacking), {
+      kind: "func",
+      params: [string, string],
+      results: [i32],
+    });
     mod.functions.push(fn("sameString", 14, [n(0)]));
     for (const word of ["ab", "ac", "😀", "mutable"]) {
       mod.globals.push({

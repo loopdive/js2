@@ -6,6 +6,7 @@ import { localOrigins, resolve, type Site } from "./local-origins.js";
 import type { FuncTypeDef, GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PackedFunction, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import { writtenLocal } from "../../../wasm/physical/packed-lists.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
 /** Only an immutable global that constructs the exact hashed string is a stable key identity. */
@@ -157,20 +158,25 @@ export function literalKeyRows(mod: PackedStorage, hashedString: number) {
     }
     return (at: number) => {
       const local = code.word(at, 0);
-      // Do not cross a join, shared arm, loop header or handler. Bound
-      // backwards scans of long blocks even when no definition is found.
-      let remaining = 64;
+      // A completed if preserves the incoming key only when both arms leave it alone.
+      // Charge nested instructions to the same budget as the backwards walk.
+      // Like operandPlace, allow 96 rows. A group of conditional property writes can exceed 64.
+      let remaining = 96;
+      const invalidates = (at: number) => !remaining-- || writtenLocal(code, at) === local;
       let row: number | undefined = at;
-      while (row !== undefined) {
+      while (row !== undefined && remaining > 0) {
         const list = owner.get(row);
         if (list === undefined) return;
         const start = code.start(list);
         while (row > start) {
           row--;
-          if (!remaining-- || code.nestedIn(row).length) return;
-          if (code.is(row, "local.set", local) || code.is(row, "local.tee", local)) return literalBefore(row, start);
+          if (!remaining--) return;
+          if (writtenLocal(code, row) === local) return remaining ? literalBefore(row, start) : undefined;
+          const nested = code.nestedIn(row);
+          if (nested.length && (!code.is(row, "if") || nested.some((arm) => code.some(arm, invalidates)))) return;
         }
         row = parents.get(list);
+        remaining--; // The enclosing instruction also costs one row.
       }
     };
   };

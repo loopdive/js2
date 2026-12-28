@@ -5,16 +5,17 @@ import type { RealmMethod } from "./realm-method.js";
 export const CONSOLE_METHODS = ["log", "warn", "error", "info", "debug"] as const;
 export const CONSOLE_METHOD_NAMES: ReadonlySet<string> = new Set(CONSOLE_METHODS);
 
-/** (#7709, #9761) Output is native. A demanded realm library installs createTask before user code runs. */
+/** Output is native. Demanded realm libraries install createTask and assert before user code runs. */
 export const CONSOLE_OBJECT = Object.freeze({
   name: "console",
   methods: [
     ...CONSOLE_METHODS.map((name): RealmMethod => [name, 0, ["Formatter"]]),
     ["createTask", 0, ["OrdinaryObjectCreate"]],
+    ["assert", 0, ["ToBoolean", "Call"]],
   ],
   nativeMethods: CONSOLE_METHODS,
   // Other host members must still abort on read instead of answering undefined.
-  identityOnly: [...CONSOLE_METHODS, "createTask"],
+  identityOnly: [...CONSOLE_METHODS, "createTask", "assert"],
   enumerable: true,
   tagged: true,
 } as const);

@@ -62,6 +62,9 @@ describe("#8054 npm-compat perf lanes on the Prepared path", () => {
     for (const [file, text] of Object.entries(program.files)) {
       if (file !== "acorn.mjs") expect(text).not.toContain("unique-parser-marker");
     }
+    program.files["driver.ts"] += `
+      export function unit(i: number): number { return +runtimeInputBuffer.source.charCodeAt(i); }
+    `;
     const build = await compilePreparedBenchmark(program, { target: "standalone" });
     if (!build.ok) throw new Error(`${build.stage}: ${build.error}`);
     const { instance } = await WebAssembly.instantiate(build.binary, {});
@@ -70,9 +73,33 @@ describe("#8054 npm-compat perf lanes on the Prepared path", () => {
     const batch = exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT]!;
     expect(batch.length).toBe(1);
     expect(() => loadRuntimeInput({ [NPM_COMPAT_PERF_BENCHMARK_EXPORT]: batch }, parser)).toThrow(/resetSource/);
-    for (const text of ["x".repeat(511) + "🙂", parser, ""]) {
-      loadRuntimeInput(exports, text);
-      expect(batch(3)).toBe(3 * text.length);
+    const { appendSourceBlock64, appendSourceBlock, ...singles } = exports;
+    expect(appendSourceBlock64).toHaveLength(64);
+    expect(appendSourceBlock).toHaveLength(32);
+    const split = "x".repeat(63) + "🙂" + "\u0000\udc00\ud800".repeat(11);
+    const acrossChunks = Array.from({ length: 2050 }, (_, i) => String.fromCharCode(i)).join("");
+    const widths: number[] = [];
+    const count =
+      (invoke: (...args: number[]) => number) =>
+      (...units: number[]) => {
+        widths.push(units.length);
+        return invoke(...units);
+      };
+    const counted = {
+      ...exports,
+      appendSourceBlock64: count(appendSourceBlock64!),
+      appendSourceBlock: count(appendSourceBlock!),
+      appendSourceUnit: count(exports.appendSourceUnit!),
+    };
+    loadRuntimeInput(counted, split);
+    expect(widths).toEqual([64, 32, 1, 1]);
+    for (const api of [exports, { ...singles, appendSourceBlock }, singles]) {
+      for (const text of [acrossChunks, "x".repeat(511) + "🙂", parser, split, "Z".repeat(split.length), ""]) {
+        loadRuntimeInput(api, text);
+        expect(batch(3)).toBe(3 * text.length);
+        const units = Array.from({ length: text.length }, (_, i) => exports.unit!(i));
+        expect(String.fromCharCode(...units)).toBe(text);
+      }
     }
   });
 

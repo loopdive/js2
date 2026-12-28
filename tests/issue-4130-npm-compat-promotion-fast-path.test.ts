@@ -71,13 +71,17 @@ describe("npm-compat promotion artifact validation", () => {
   });
 
   /** The committed artifacts with a report of `generatedAt`, in which the package `measured` was measured then. */
-  function laterReport(generatedAt: string, measured?: string) {
+  function laterReport(generatedAt: string, measured?: string, timed = true) {
     const root = copyArtifacts();
     for (const path of NPM_COMPAT_PROMOTION_ARTIFACTS.filter(report)) {
       const fullPath = resolve(root, path);
       const contents = JSON.parse(readFileSync(fullPath, "utf8"));
       contents.generatedAt = generatedAt;
-      for (const row of contents.packages) if (row.name === measured) row.measuredAt = generatedAt;
+      if (measured) {
+        const row = contents.packages.find(({ name }: { name: string }) => name === measured);
+        row.measuredAt = generatedAt;
+        if (!timed) row.perf = null;
+      }
       writeFileSync(fullPath, `${JSON.stringify(contents, null, 2)}\n`);
     }
     return root;
@@ -90,7 +94,7 @@ describe("npm-compat promotion artifact validation", () => {
   });
 
   it("accepts a refresh that measured no speed, which adds no history run (#9739)", () => {
-    expect(validateNpmCompatPromotion(laterReport(LATER, "react-dom"))).toMatchObject({ generatedAt: LATER });
+    expect(validateNpmCompatPromotion(laterReport(LATER, "uuid", false))).toMatchObject({ generatedAt: LATER });
   });
 });
 

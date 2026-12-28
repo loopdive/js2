@@ -67,16 +67,12 @@ mkdir -p dist
 js2wasm input.ts --target standalone -o dist  # dist is an output directory
 ```
 
-`standalone` is the default on `main`. Release 0.71.0 still defaults to the former
+`standalone` is the default since 0.73.0. Release 0.71.0 still defaults to the former
 JavaScript-host mode, so name the target there. The
 [getting-started guide](docs/getting-started.md) goes from the install to a running
 program in Node.js, the browser and Wasmtime.
 
-The target and the compiler have changed independently. In
-[0.72.0](docs/release-notes/v0.72.0.md), `standalone` is the default target
-and an older compiler is the default. Use `--ir` there to request the new one.
-This checkout has only the new one and adds `--emit-wat` and `--beside-linear`. Check `js2wasm --version` and `js2wasm --help` for the
-installed CLI.
+Since 0.73.0 js2 has one compiler. Check `js2wasm --version` and `js2wasm --help` for the installed CLI.
 
 ### Compile from JavaScript
 
@@ -130,7 +126,7 @@ The imports a module needs depend on the compile target:
 
 - **`--target standalone`** (default) uses WasmGC. For this example,
   `WebAssembly.Module.imports(module)` returns an empty list.
-- **`--target wasi`** uses WasmGC and [WASI Preview 1](docs/standalone-io.md) for system calls.
+- **`--target wasi`** uses WasmGC and [WASI Preview 1](docs/standalone-io.md) by default. Select a 0.2 or 0.3 component with [`--wasi-version`](docs/cli.md#--wasi-version).
 - **`--target linear`** stores objects in linear memory. Use `--beside-linear`
   to build both representations of a standalone program.
 - **[`--native`](docs/cli.md#--native)** builds an executable via LLVM and clang.
@@ -216,9 +212,8 @@ Web APIs, Node.js behaviour or compatibility with an arbitrary npm package.
 Use [real-package tests](tests/dogfood/README.md) to check those workloads.
 
 The [CLI reference](docs/cli.md#--ir) lists options and source patterns
-that js2 cannot handle. In particular, test dynamic code such as
-`eval` and `new Function` with the actual strings your program receives.
-The compiler can resolve [some strings ahead of time](tests/issue-9378-texts-passed-to-eval.test.ts).
+that js2 cannot handle. `eval` and `new Function` with strings that only run time
+knows put QuickJS into the module, which interprets them ([limits](docs/run-time-code.md)).
 For more on types, memory and runtime helpers, see the [FAQ](docs/faq.md).
 
 ## Methodology

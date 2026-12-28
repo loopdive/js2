@@ -270,3 +270,34 @@ it("keeps declaration checks separate from runtime failures and speed coverage",
   expect(card.querySelector(".playground-link")).toBeNull();
   expect(card.closest(".package-group")?.textContent).not.toContain("Fail to compile");
 });
+
+it("does not turn a missing worker report into a compile failure, even after filtering", () => {
+  const { dom, root, text } = page([
+    { name: "passed", tests: ok, esEdition: { required: 5 } },
+    { name: "failed", compile: { success: false }, validation: { validates: false }, esEdition: { required: 5 } },
+    {
+      name: "unreported",
+      version: null,
+      entryFile: null,
+      compile: { success: false },
+      validation: { validates: false },
+      tests: { kind: "upstream-suite", status: "refresh-failed" },
+      refresh: { status: "stale" },
+      measuredAt: "2026-12-26T14:00:00Z",
+    },
+  ]);
+  const pending = Array.from(root.querySelectorAll(".card")).find((card) => card.textContent?.includes("unreported"))!;
+  expect(pending.closest(".package-group")?.querySelector(".group-title")?.textContent).toContain(
+    "No measurement report",
+  );
+  expect(pending.textContent).not.toMatch(/compile failed|upstream suite|vnull|2026-/);
+  expect(pending.querySelector("a")?.getAttribute("href")).toBe("https://www.npmjs.com/package/unreported");
+  expect(text(".coverage")).toContain("1/2 test results");
+  const counts = () => Array.from(root.querySelectorAll(".metric .value"), (item) => item.textContent);
+  expect(counts()).toEqual(["3", "1/2", "1/2"]);
+  const unknown = root.querySelector<HTMLInputElement>("#es-unknown")!;
+  unknown.checked = false;
+  unknown.dispatchEvent(new dom.window.Event("change"));
+  expect(counts()).toEqual(["2", "1/2", "1/2"]);
+  expect(pending.hasAttribute("hidden")).toBe(true);
+});

@@ -4,7 +4,7 @@ title: "Run --target wasi programs as components of WASI 0.3, and measure them"
 status: done
 completed: 2026-12-25
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-28
 priority: medium
 feasibility: medium
 reasoning_effort: high
@@ -50,9 +50,33 @@ On the branch of PR 9162 (`b35bf64ec8`, WASI on the IR path), a program with `pr
 timers and an exit status, and one with Node's own `lib/path.js` as main joins it to a program, print the same as
 module and as component; the second also the same as Node 24.24.0.
 
-## Not part of this
+## Follow-up, 2026-12-28
 
-- An option of the command line. The script needs jco's `wasm-tools`, which the npm package does not have.
-- More calls for Node's `fs` (`fd_readdir`, `path_unlink_file`, ...): each is one function in `calls.wat`, once the
-  compiler makes the call.
-- `wasi:http` and `wasi:sockets`, for servers. WASI 0.1 has no calls for them.
+The optional jco peer now supports command builds directly in the compiler. Select WASI 0.1, 0.2, 0.3 or
+`latest` with `--target wasi --wasi-version` or the API's `wasiVersion`. The defaults are unchanged. The 0.2
+adapter declares 0.2.3 interfaces. Select a 0.3 patch explicitly through 0.3.3, the current `latest`.
+
+The 0.3 adapter and WAT live in `src/compiler/component/preview3/` so they ship in the lazy compiler bundle.
+The conversion script uses the same implementation. One list of imported calls determines both ends of the
+linking table. Unimplemented calls, including `fd_readdir` and `sock_accept`, fail at build time by name.
+Serving HTTP and sockets directly through WASI 0.3 remains outside this adapter.
+
+Checked the emitted command formats with Wasmtime 52.0.1 and the WIT extracted by jco. The timer test now
+waits for the first timer before sending input, so it is independent of Wasmtime startup time.
+
+## Website compatibility report
+
+Compare the same official Preview 1 commands before and after component adaptation.
+Keep the host baseline separate from JS² compiler results. Exercise TypeScript commands
+with upstream CLI test inputs and expectations, and publish per-case results with the
+exact suite revision.
+
+Measured with the pinned WebAssembly/wasi-testsuite runner and Wasmtime 52.0.1.
+All three TypeScript commands pass on each of six targets. Of 72 upstream programs,
+72 pass directly, 63 through 0.2 and 13 through each 0.3 patch. The remaining 59
+on 0.3 fail to link (57 missing imports and two repeated imports).
+
+The official Rust poll_oneoff_stdio test exposed a missing dependency. Polling stdin
+needs the stdin interface even when a command never imports fd_read. A small WAT
+regression test exercises this independently of the external suite. See
+[the measurement instructions](../../docs/wasi-compatibility.md).
