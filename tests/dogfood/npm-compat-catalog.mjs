@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, symlinkSync 
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { popularNames } from "./popular/setup.mjs";
 import { setupPinnedPackage } from "./setup-pinned-package.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,7 +32,7 @@ export const NPM_COMPAT_LEGACY_PACKAGE_NAMES = Object.freeze([
 ]);
 
 export const NPM_COMPAT_ALL_PACKAGE_NAMES = Object.freeze([
-  ...new Set([...NPM_COMPAT_LEGACY_PACKAGE_NAMES, ...NPM_COMPAT_CATALOG_NAMES]),
+  ...new Set([...NPM_COMPAT_LEGACY_PACKAGE_NAMES, ...NPM_COMPAT_CATALOG_NAMES, ...popularNames]),
 ]);
 
 // Long-pole packages (they run their own upstream suites for hours) — the
