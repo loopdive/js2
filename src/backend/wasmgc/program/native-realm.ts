@@ -19,6 +19,7 @@ import {
 import type { BuiltinSingletonReadSlots } from "./builtin-singleton-reads.js";
 import {
   arrayMethodFeatures,
+  isArrayMethod,
   cursorFeatures,
   functionInitializers,
   hintedLookupFeatures,
@@ -1287,7 +1288,8 @@ export function requireCompletedNativeRuntimeSlots(
   const usesLayout =
     (receiver && (methods || records || cursors.length > 0)) ||
     hintedLookups.length > 0 ||
-    intrinsicIndices(arrayMethodFeatures).length > 0;
+    intrinsicIndices(arrayMethodFeatures).length > 0 ||
+    (k?.arrays && pack?.requirements.description.intrinsics.some(isArrayMethod));
   const sourceCallProbe = intrinsicIndex("js.object.try-read-function-prototype-data");
   // (#8327) A program calls the functions with a text, where it has any.
   const sourceTextInit = intrinsicIndex("js.object.init-source-function");
@@ -1395,6 +1397,7 @@ export function requireCompletedNativeRuntimeSlots(
           ...(k.arrays && {
             arrays: {
               ...arrayReadSlots(tx, k.arrays, k.kernel.objects),
+              boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
               dense: k.arrays.dense.types,
               tail: intrinsicIndex("js.object.try-array-tail-read"),
             },

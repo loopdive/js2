@@ -20,6 +20,8 @@ import {
   MAX_HOT_BODY_BYTES,
   MAX_OUTLINED_BODY_BYTES,
   type HotCall,
+  type InlineProbe,
+  type HotPath,
 } from "../../src/emit/hot-calls.js";
 import { specializeTypedBranches, typedBranchSites, type TypedBranch } from "../../src/emit/typed-branches.js";
 import { Reader } from "../../src/wasm/code-immediates.js";
@@ -233,6 +235,11 @@ function recordEdges(
 
 // A call profile guides copying only. Recompute branch directions and
 // cold masks on the expanded training module so inserted arms stay aligned.
+function worthCopying(edge: Edge, bytes: number, outlined = false) {
+  const hits = Math.min(edge.then[1]!, edge.then[3]!);
+  return hits >= (outlined ? 4096 : 40) && hits >= bytes * (outlined ? 2 : 0.65) ? hits : 0;
+}
+
 function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization, outlined = false) {
   const code = inspectWasmCode(training, false);
   for (const f of code.functions) {
@@ -250,13 +257,32 @@ function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?
       reader.pos = off + 1;
       const target = reader.u32(),
         size = code.functions[target]!.body.length;
-      const hits = Math.min(edge.then[1]!, edge.then[3]!);
-      if (j === target || size > maxBytes || hits < (outlined ? 4096 : 40) || hits < size * (outlined ? 2 : 0.65))
-        continue;
+      const hits = worthCopying(edge, size, outlined);
+      if (j === target || size > maxBytes || !hits) continue;
       sites.push({ edge: [j, off, target], hits });
     }
   }
   return outlined ? hottestOutlinedCalls(code, sites) : sites.map((site) => site.edge);
+}
+
+// Measure each copied descendant at the entry of its own typed block.
+// Record the route in the original binary, since removing one copy shifts
+// the later offsets in the expanded training binary.
+function trainPaths(training: Uint8Array, sites: HotCall[], workloads: readonly Run[], initialize?: Initialization) {
+  const code = inspectWasmCode(training);
+  const collect = new Map<number, InlineProbe[]>();
+  const trial = inlineHotCalls(training, code, sites, { collect });
+  if (!collect.size) return { binary: trial, hotPaths: [] };
+  const sample = inspectWasmCode(trial, false);
+  for (const f of sample.functions) f.offsets = collect.get(f.j)?.map((p) => p.offset) ?? [];
+  const hotPaths: HotPath[] = [];
+  for (const { j, edges } of recordEdges(trial, sample, workloads, initialize, (i, memory) => probe(i, true, memory))) {
+    for (const [k, edge] of edges.entries()) {
+      const { path } = collect.get(j)![k]!;
+      if (worthCopying(edge, code.functions[path.at(-1)!]!.body.length)) hotPaths.push(path);
+    }
+  }
+  return { binary: inlineHotCalls(training, code, sites, { hotPaths }), hotPaths };
 }
 
 // Four independent lanes must agree. Hints influence layout only, even when
@@ -318,7 +344,8 @@ export function recordBranchProfile(
   // An optimized module carries static hints. Training counts the directions itself.
   training = withoutBranchHints(training);
   const hotCalls = inlineHot ? trainCalls(training, workloads, initialize) : undefined;
-  if (hotCalls?.length) training = inlineHotCalls(training, inspectWasmCode(training), hotCalls);
+  const copies = hotCalls?.length ? trainPaths(training, hotCalls, workloads, initialize) : undefined;
+  if (copies) training = copies.binary;
   const typedBranches = trainTypes ? trainBranches(training, workloads, initialize) : undefined;
   if (typedBranches?.length) training = specializeTypedBranches(training, inspectWasmCode(training), typedBranches);
   const source = inspectWasmCode(training);
@@ -346,6 +373,7 @@ export function recordBranchProfile(
     ...(outlinedCalls && outlinedCalls.length && { outlinedCalls }),
     functions: [...functions.values()],
     ...(hotCalls?.length && { hotCalls }),
+    ...(copies?.hotPaths && { hotPaths: copies.hotPaths }),
     ...(typedBranches?.length && { typedBranches }),
   };
 }

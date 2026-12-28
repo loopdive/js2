@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The declared names of an eval Script (§19.2.1.3), shared by the legacy fold and the IR's literal eval. */
-import { annexBBlockFunctions } from "./annexb-block-functions.js";
+import { addsVar, annexBBlockFunctions } from "./annexb-block-functions.js";
 import { isDeclaredGlobally } from "./script-global-names.js";
 import { ts } from "../ts-api.js";
 
@@ -96,9 +96,7 @@ export function scriptGlobalDeclarations(sourceFile: ts.SourceFile): ScriptGloba
       ? [statement.name.text]
       : [],
   );
-  const annexB = blockFunctions.flatMap(({ declaration, writesVar, varExists }) =>
-    writesVar && !varExists ? [declaration.name.text] : [],
-  );
+  const annexB = blockFunctions.filter(addsVar).map(({ declaration }) => declaration.name.text);
   const names = [...new Set([...annexB, ...[...new Set(functions.reverse())].reverse(), ...varNames, ...unmodelled])];
   return {
     names: names.filter((name) => isDeclaredGlobally(sourceFile, name)),

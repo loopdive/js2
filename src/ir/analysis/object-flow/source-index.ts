@@ -10,7 +10,6 @@ import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-
 import {
   hasDynamicScope,
   type IdentifierWrite,
-  identifierValueSymbol,
   identifierWritesOf,
   isTypePosition,
   isStoreTarget,
@@ -23,6 +22,7 @@ import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
 import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { isStoredBeforeRead } from "./first-store.js";
+import { symbolNamed } from "./name-symbols.js";
 import type { ProgramModules } from "./program-modules.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
@@ -113,7 +113,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     )
       (isApplied(node) ? applying : aliased).add(own);
     for (const write of identifierWritesOf(node)) {
-      const symbol = identifierValueSymbol(checker, write.target);
+      const symbol = symbolNamed(checker, write.target);
       if (symbol) push(stores, symbol, write);
     }
     if (api.isFunctionLike(node) && !api.isArrowFunction(node)) own = node;
