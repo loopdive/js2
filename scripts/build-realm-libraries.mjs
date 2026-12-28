@@ -39,6 +39,7 @@ function linkedPart(library, modules) {
 const LIBRARIES = {
   console: {
     CONSOLE_TASKS: ["tasks"],
+    CONSOLE_ASSERT: ["assert"],
     CONSOLE_INSPECTION: [
       ...[
         "text",

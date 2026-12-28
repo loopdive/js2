@@ -18,7 +18,7 @@ import type { Evaluator, Live, LoopMemory, LoopSource } from "./evaluator.js";
 import { truthOf, evaluate } from "./expressions.js";
 import type { Change, Heap, Mark } from "./heap.js";
 import { lengthOf } from "./operators.js";
-import { iteratorOf, knownLength } from "./iteration.js";
+import { iteratorOf, knownLength, MAX_PASSES } from "./iteration.js";
 import type { Scope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import { assign } from "./targets.js";
@@ -45,7 +45,6 @@ import {
 const MAX_COPIES = 1000;
 /** The same where each pass stands in the code of the one before. */
 const MAX_NESTED = 100;
-const MAX_PASSES = 1_000_000;
 /** How many passes may run ahead of a loop: the first one can change a number into one of a library. */
 const MAX_AHEAD = 2;
 /** After so many trials the variables of a loop have to be found: each trial finds at least one more. */

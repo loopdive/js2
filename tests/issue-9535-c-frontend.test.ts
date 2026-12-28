@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { WASI } from "node:wasi";
 import { afterAll, describe, expect, it } from "vitest";
 import { compileC } from "../src/compiler/c-program.js";
@@ -36,7 +37,7 @@ async function run(binary: Uint8Array): Promise<{ status: number; output: string
 }
 const outputOf = async (text: string): Promise<string> => (await run(compile(text))).output;
 
-const PROGRAMS = { numbers: 4, language: 3, files: 0, print: 0, loops: 0, rules: 0 };
+const PROGRAMS = { numbers: 4, language: 3, files: 0, print: 0, loops: 0, rules: 0, exits: 0 };
 const hasClang = spawnSync("clang", ["--version"]).status === 0;
 
 describe.each(Object.entries(PROGRAMS))("#9535 %s.c", (name, status) => {
@@ -49,6 +50,35 @@ describe.each(Object.entries(PROGRAMS))("#9535 %s.c", (name, status) => {
     buildExecutable(compile(read(`${name}.c`)), program);
     const result = spawnSync(program, { cwd: directory, encoding: "utf8" });
     expect({ status: result.status, output: result.stdout }).toEqual({ status, output: read(`${name}.txt`) });
+  });
+});
+
+it("resumes at the label after an unconditional jump", async () => {
+  expect((await run(compile("int main(){ goto done; return 3; done: return 7; }"))).status).toBe(7);
+});
+
+describe("#10240 compiler selection", () => {
+  const script = fileURLToPath(new URL("../scripts/run-c.mts", import.meta.url));
+  const file = fileURLToPath(new URL("fixtures/c/exits.c", import.meta.url));
+  const cli = (args: string[], sdk = "") =>
+    spawnSync(process.execPath, ["--import", "tsx", script, file, ...args], {
+      encoding: "utf8",
+      env: { ...process.env, WASI_SDK_PATH: sdk },
+    });
+  it("does not silently fall back to js2", () => {
+    expect(cli(["--compiler", "unknown"]).status).toBe(2);
+    expect(cli(["--compiler", "clang"]).stderr).toContain("WASI_SDK_PATH");
+  });
+  it.skipIf(!hasClang)("compiles native C directly with no WASI SDK", () => {
+    const program = join(directory, process.platform === "win32" ? "clang exits.exe" : "clang exits");
+    const result = cli(["--compiler", "clang", "--native", program]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(spawnSync(program, [], { encoding: "utf8" }).stdout).toBe(read("exits.txt"));
+  });
+  it.skipIf(!process.env.WASI_SDK_PATH)("runs a Clang command on WASI", () => {
+    const result = cli(["--compiler", "clang"], process.env.WASI_SDK_PATH);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(read("exits.txt"));
   });
 });
 

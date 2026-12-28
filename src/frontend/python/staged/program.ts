@@ -15,13 +15,14 @@ import { type FindForeign, foreignModule } from "./foreign.js";
 import { packageOf, parentOf } from "./imports.js";
 import { libraryWith } from "./libraries.js";
 import { mathModule } from "./math.js";
+import { codecModule } from "./standard/codecs.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, KERNELS, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { OPTIONAL_ACCELERATORS, ORIGINALS } from "./standard/library.js";
-import { isStandard } from "./standard/names.js";
+import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
 
@@ -117,6 +118,7 @@ export function evaluation({
     const definitionOf = file ? undefined : findForeign?.(name);
     const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
     if (!own && !definitionOf) {
+      if (isStandardCodec(name)) refuse(`the codec '${name}' is not supplied`, at);
       if (OPTIONAL_ACCELERATORS.has(name)) return undefined;
       if (parent?.origin === "library") refuse(`cannot import '${name}'`, at);
       if (parent ? parent.origin === "program" : !isStandard(name)) return undefined;
@@ -155,6 +157,18 @@ export function evaluation({
   const inPython = run.importModule("builtins", START).cells;
   for (const [name, value] of inPython) if (value.kind === "class") names.set(name, value);
   for (const [name, value] of names) if (!inPython.has(name)) inPython.set(name, value);
+  modules.set("_codecs", codecModule(run));
+  modules.set(
+    "sys",
+    new ModuleObject(
+      "sys",
+      new Cells([
+        ["byteorder", str("little")],
+        ["platform", str("wasi")],
+      ]),
+      "library",
+    ),
+  );
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",
