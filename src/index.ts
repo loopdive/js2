@@ -80,6 +80,7 @@ export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
 import type { BuildPreference, LaneWidth, ModuleOptimizer } from "./shared/contracts/build-preference.js";
 import type { LibraryLink, LibraryModule } from "./shared/contracts/library-link.js";
+import type { PackageLink } from "./shared/contracts/package-link.js";
 
 /**
  * The output of a `compile*` call: the compiled Wasm binary plus the artifacts
@@ -90,6 +91,8 @@ export interface CompileResult {
   regExpModule?: Uint8Array;
   /** (#9862) The library that a program compiled with `libraryLink: "dynamic"` imports, the same for many programs. */
   libraryModule?: LibraryModule;
+  /** @internal (#10129) What `linkParts` joins, where the compile was for one part of a program. */
+  programPart?: Uint8Array;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
   /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
@@ -489,6 +492,13 @@ export interface CompileOptions extends PreparedProfileOptions {
    * file for all programs. A program that needs no such library, or more than one has, is compiled whole.
    */
   libraryLink?: LibraryLink;
+  /**
+   * (#10129) How the program gets its npm packages (default: `"whole-program"`, compiled and optimized with it).
+   * `"static"` compiles each by itself on js2's compiled libraries and joins the finished parts, so a build after an edit
+   * compiles only the part that changed. Calls between the parts are not inlined. A program that cannot be cut at its
+   * packages is compiled whole, with a warning that says why.
+   */
+  packageLink?: PackageLink;
   /**
    * (#8495) How wide the vectors are in which independent iterations of a loop run side by side (default: 128 bits, as
    * Wasm has them, where the target is linear memory). `"open"` leaves the loops as they are for a compiler behind this

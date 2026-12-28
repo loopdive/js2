@@ -46,7 +46,7 @@ export interface ProvenArrays {
   methodAt(call: ts.CallExpression): ArrayMethod | undefined;
 }
 
-/** `isVector`: (#10028) the typed array that the expression makes has a form already (`functions/typed-array-flow.ts`). */
+/** `isVector`: (#10028) the typed array that the expression makes has a form already (`dynamic/typed-array-vectors.ts`). */
 export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): ProvenArrays {
   const { flow } = known;
   const isOrdinary = iteratesByIndex(flow);

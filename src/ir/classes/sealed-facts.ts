@@ -23,7 +23,14 @@ import { generalUses, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
 import { hasDirectText } from "./sealed-addends.js";
-import { codeOf, fieldKey, type SealedCallable, sealedCallables, type SealedFunction } from "./sealed-callables.js";
+import {
+  codeOf,
+  fieldKey,
+  type CodeFacts,
+  type SealedCallable,
+  sealedCallables,
+  type SealedFunction,
+} from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
@@ -133,7 +140,7 @@ export interface SealedFacts extends SealedView {
    * (#9445) Whether there are structs and they are worth it: general objects with known fields have at most
    * `MOST_GENERAL` times as many accesses. The backends remember where the methods of a general object find its fields,
    * but not in the bodies for direct calls: a few structs beside a large general class, as in Acorn's parser (one in
-   * seven), cost more than they gain.
+   * seven), cost more than they gain. (#10098) In a program without structs the accesses of its arrays count instead.
    */
   readonly areWorthStructs: boolean;
   /**
@@ -148,11 +155,15 @@ const MOST_GENERAL = 4;
 const NONE_RUNS: Running = new Map();
 
 /** `isVector`: as for `provenArrays`. */
-export function sealedFacts(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): SealedFacts {
+export function sealedFacts(
+  known: KnownTypes,
+  isVector: (allocation: ts.NewExpression) => boolean,
+  replacesBody: CodeFacts["replacesBody"] = () => false,
+): SealedFacts {
   const arrays = provenArrays(known, isVector);
   const layouts = sealedLayouts(known, arrays);
   const places = placesIn(...known.sources);
-  const analysis = { known, arrays, layouts, places, temporary: temporaries(known) };
+  const analysis = { known, arrays, layouts, places, temporary: temporaries(known), replacesBody };
   const privateNames = new PrivateNames(known);
   let facts = factsWith(analysis, privateNames);
   while (privateNames.release(facts)) facts = factsWith(analysis, privateNames);
@@ -167,9 +178,13 @@ interface Analysis {
   readonly places: Places;
   /** The instances that nothing reaches any more when the function around their `new` ends. */
   readonly temporary: ReadonlySet<AbstractObject>;
+  readonly replacesBody: CodeFacts["replacesBody"];
 }
 
-function factsWith({ known, arrays, layouts, places, temporary }: Analysis, privateNames: PrivateNames): SealedFacts {
+function factsWith(
+  { known, arrays, layouts, places, temporary, replacesBody }: Analysis,
+  privateNames: PrivateNames,
+): SealedFacts {
   const { flow } = known;
   const { contexts, functions } = flow;
 
@@ -207,7 +222,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     const isBound = (type: Type): boolean => typeof type !== "string" && !isGlobalObject(type);
     return selves.every(({ types, open }) => !open && [...types].every(isBound));
   };
-  const code = { receivesObject, privateNames };
+  const code = { receivesObject, replacesBody, privateNames };
   const constructors = new SealedConstructors(
     known,
     layouts,
@@ -405,6 +420,9 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   const isGeneral = (node: Access | ts.BindingElement): boolean =>
     !all.accesses.has(node) && objectsOf(receiverAt(node) ?? only()).some((object) => layouts.ofInstance.has(object));
   const general = [...places.accesses, ...places.parts].filter(isGeneral);
+  const isOfArray = ({ expression }: Access): boolean => arrays.kindOf(known.expression(expression)) !== undefined;
+  const hasStructs = constructors.all.length > 0;
+  const gaining = hasStructs ? all.accesses.size : places.accesses.filter(isOfArray).length;
   return {
     ...all,
     constructors: constructors.all,
@@ -414,7 +432,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
     },
     receivesObject,
-    areWorthStructs: constructors.all.length > 0 && general.length <= MOST_GENERAL * all.accesses.size,
+    areWorthStructs: !uses.areAll && (hasStructs || arrays.exist) && general.length <= MOST_GENERAL * gaining,
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };
 }

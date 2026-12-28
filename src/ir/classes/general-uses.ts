@@ -56,6 +56,8 @@ function hasInnerPattern(pattern: ts.Expression): boolean {
 }
 
 export interface GeneralUses {
+  /** Something is used so whose value the analysis does not give at a place of its own. No object or array is a struct then. */
+  readonly areAll: boolean;
   has(object: AbstractObject): boolean;
   /** Whether it is an instance or the object of a literal that `+` converts, which `has` does not count. */
   isAddend(object: AbstractObject): boolean;
@@ -67,6 +69,7 @@ export function generalUses(known: KnownTypes, privateNames: Pick<PrivateNames, 
   for (const source of known.sources) uses.visit(source);
   const { addends } = known.flow.conversions;
   return {
+    areAll: uses.areAll,
     has: (object) => uses.areAll || uses.found.has(object),
     isAddend: (object) => addends.has(object),
   };
@@ -86,7 +89,6 @@ export function comparesPrototypes({ types, open }: Known, { flow }: KnownTypes)
 
 class Uses {
   readonly found = new Set<AbstractObject>();
-  /** Something is used so whose value the analysis does not give at a place of its own. */
   areAll = false;
 
   constructor(

@@ -210,6 +210,7 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "binary"
   | "regExpModule"
   | "libraryModule"
+  | "programPart"
   | "wat"
   | "dts"
   | "importsHelper"

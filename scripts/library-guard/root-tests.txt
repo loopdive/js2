@@ -10,6 +10,7 @@ tests/issue-9554-javascript-without-inference.test.ts
 tests/issue-10010-threads-for-objects.test.ts
 tests/issue-10028-indexes-past-int32.test.ts
 tests/issue-10028-threads-for-typed-arrays-in-objects.test.ts
+tests/issue-10098-typed-arrays-that-closures-read.test.ts
 tests/issue-9339-text-encoding.test.ts
 tests/issue-7363-prepared-eval-refusal.test.ts
 tests/issue-9765-typed-arrays.test.ts

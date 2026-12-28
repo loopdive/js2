@@ -57,9 +57,12 @@ export interface OptionalNumberStorage {
   readonly absent: "null" | "undefined";
 }
 
-/** How a slot, a parameter or a result holds its values. */
+/**
+ * How a slot, a parameter or a result holds its values. (#9609) `numbers` is for a parameter or a result alone: an array
+ * for which `source-number-vectors.ts` has a form of its own, which the code on both sides uses.
+ */
 export type SlotStorage =
-  | { readonly kind: "f64" | "int32" | "boolean" | "string" | "dynamic"; readonly type: IrType }
+  | { readonly kind: "f64" | "int32" | "boolean" | "string" | "dynamic" | "numbers"; readonly type: IrType }
   | OptionalNumberStorage
   | ReferenceStorage;
 
@@ -184,16 +187,16 @@ interface Target {
   shape(): StructShape;
 }
 
-/** The shapes of the sealed constructors, of which there is at least one. */
+/** The shapes of the sealed constructors and arrays. Classes that belong to no constructor derive from the unit `parentId`. */
 export function sealedShapes(
   facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
   unitOf: (maker: SealedConstructor) => IrUnitId,
+  parentId: IrUnitId,
 ): SealedShapes {
   const {
     constructors,
     arrays: { exist },
   } = facts;
-  const parentId = unitOf(constructors[0]!);
   const header = shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [
     HEADER,
   ]);
