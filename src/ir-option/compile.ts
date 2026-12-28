@@ -18,7 +18,6 @@ import {
   compileMulti,
   linearResult,
   requiredPreparedPerformanceReport,
-  requiredPreparedUnsupportedCode,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
@@ -36,7 +35,7 @@ import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
 import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
-import { defineText, type FileOrigin, type FileOrigins, type Place, placeToThrow, userPlace } from "./edited-text.js";
+import { defineText, type FileOrigin, type FileOrigins, type Locate, placeToThrow, userPlace } from "./edited-text.js";
 import { withPythonModules } from "../compiler/python-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
@@ -69,7 +68,7 @@ import {
 } from "./on-stored-image.js";
 import { compileLinked, partsBaseFor } from "./linked-packages.js";
 import type { ProgramFiles } from "./module-graph.js";
-import type { ThreadAnswer } from "./part-compile.js";
+import { answerOf, type ThreadAnswer } from "./part-compile.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
 import { compileWithThreads, type ThreadPart } from "./threaded-program.js";
@@ -88,8 +87,6 @@ function entryRow(file: string, message: string, severity: "error" | "warning"):
 }
 
 const isTypeScriptSource = ({ fileName }: ts.SourceFile): boolean => isTypeScriptName(fileName);
-
-/** The name by which the checker, which drops the root, and the caller mean the same file. */
 
 function placeIn(source: ts.SourceFile, position: number) {
   const { line, character } = source.getLineAndCharacterOfPosition(position);
@@ -323,8 +320,8 @@ function addBridge(
 }
 
 /** A warning for each piece of code that throws because this path cannot compile it. */
-function unsupportedWarnings(result: object, entry: string): CompileError[] {
-  return (requiredPreparedUnsupportedCode(result) ?? [])
+function unsupportedWarnings({ unsupportedCode }: ThreadAnswer, entry: string): CompileError[] {
+  return unsupportedCode
     .filter(({ kind }) => kind === "code")
     .map(({ file = entry, line = 1, column = 1, reason }) => ({
       message: `This code throws an error when it is reached: js2 does not support it (${reason}). ${OLDER_COMPILER}`,
@@ -369,8 +366,6 @@ const fitsStoredImage = (options: CompileOptions): boolean =>
   !options.sourceMap &&
   !options.webgpu &&
   options.regExpLink !== "separate";
-
-type Locate = <Row extends Place>(row: Row) => Row;
 
 interface DefinedProgram {
   readonly files: Record<string, string>;
@@ -763,7 +758,7 @@ async function compileOne(
       ...forResult(plan.diagnostics),
       ...[...libraryWarnings, ...wholeWarnings].map(undefine),
       ...partWarnings,
-      ...warningsOf(result),
+      ...warningsOf(answerOf(result)),
       ...forResult([...(texts && hasEngine ? [texts.warning] : []), ...plan.laterWarnings]),
     ],
     hasMain: plan.hasMain,

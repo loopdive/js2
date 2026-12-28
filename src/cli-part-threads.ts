@@ -5,15 +5,22 @@
  */
 import { existsSync } from "node:fs";
 import { availableParallelism, freemem } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import type { PartJob, PartThreads, ThreadAnswer } from "./ir-option/part-compile.js";
+import type { ProgramFiles } from "./ir-option/module-graph.js";
+import type { OpenPartThreads, PartJob, PartThreads, ThreadAnswer } from "./ir-option/part-compile.js";
+
+/** The directories of the stores that the command line has open. */
+export interface CacheDirectories {
+  readonly libraries: string;
+  readonly functions: string | undefined;
+}
 
 /** What a thread starts with. It answers with one message. */
 export interface ThreadStart {
   readonly job: PartJob;
-  /** What it opens its library store with. */
-  readonly cacheDirectory: string;
+  readonly caches: CacheDirectories;
 }
 
 /** What compiling a part takes: for 320,000 characters 3.2 GB were measured. */
@@ -22,8 +29,11 @@ const MEMORY_PER_CHARACTER = 9_000;
 /** The recursion of the compiler goes deeper than the megabyte that a thread has by itself. */
 const STACK_MEGABYTES = 8;
 
-const memoryFor = ({ part }: PartJob): number =>
-  MEMORY_OF_THREAD + MEMORY_PER_CHARACTER * Object.values(part.files).reduce((size, text) => size + text.length, 0);
+const memoryFor = ({ files }: ProgramFiles): number =>
+  MEMORY_OF_THREAD + MEMORY_PER_CHARACTER * Object.values(files).reduce((size, text) => size + text.length, 0);
+
+/** Node 20 does not say what a container leaves. */
+const freeMemory = (): number => process.availableMemory?.() ?? freemem();
 
 interface WaitingJob {
   readonly job: PartJob;
@@ -33,13 +43,16 @@ interface WaitingJob {
 class Threads implements PartThreads {
   readonly #waiting: WaitingJob[] = [];
   readonly #working = new Set<Worker>();
-  #memory = freemem();
+  #memory: number;
   #whenBegun: (() => void)[] = [];
 
   constructor(
-    readonly file: URL,
-    readonly cacheDirectory: string,
-  ) {}
+    readonly file: string,
+    readonly caches: CacheDirectories,
+    meanwhile: ProgramFiles,
+  ) {
+    this.#memory = freeMemory() - memoryFor(meanwhile);
+  }
 
   compile(job: PartJob): Promise<ThreadAnswer | undefined> {
     return new Promise((answer) => {
@@ -60,28 +73,43 @@ class Threads implements PartThreads {
     for (const worker of this.#working) void worker.terminate();
   }
 
-  /** Starts what fits beside the threads at work, or one job alone. One processor is for the thread that asks. */
+  /**
+   * Starts what fits beside the threads at work. One processor is for the thread that asks. It also gets back what does
+   * not fit into the free memory at all.
+   */
   #begin(): void {
     for (let next = this.#waiting[0]; next; next = this.#waiting[0]) {
-      const memory = memoryFor(next.job);
-      const isAlone = this.#working.size === 0;
-      if (!isAlone && (this.#working.size >= availableParallelism() - 1 || memory > this.#memory)) return;
+      const memory = memoryFor(next.job.part);
+      const fits = memory <= this.#memory;
+      if (this.#working.size > 0 && !(fits && this.#working.size < availableParallelism() - 1)) return;
       this.#waiting.shift();
-      this.#start(next, memory);
+      if (fits) this.#start(next, memory);
+      else next.answer(undefined);
     }
     for (const done of this.#whenBegun.splice(0)) done();
   }
 
   #start({ job, answer }: WaitingJob, memory: number): void {
-    const worker = new Worker(this.file, {
-      workerData: { job, cacheDirectory: this.cacheDirectory } satisfies ThreadStart,
-      resourceLimits: { maxOldGenerationSizeMb: (2 * memory) / 2 ** 20, stackSizeMb: STACK_MEGABYTES },
-    });
+    let worker: Worker;
+    try {
+      worker = new Worker(this.file, {
+        workerData: { job, caches: this.caches } satisfies ThreadStart,
+        // Node takes no notice of the first one where the process has `--max-old-space-size`.
+        resourceLimits: { maxOldGenerationSizeMb: (2 * memory) / 2 ** 20, stackSizeMb: STACK_MEGABYTES },
+      });
+    } catch {
+      // The system gives no more threads.
+      answer(undefined);
+      return;
+    }
     this.#working.add(worker);
     this.#memory -= memory;
     // A thread that fails, as for want of memory, gives no answer: then the one that asks does the work.
     let given: ThreadAnswer | undefined;
-    worker.on("message", (message: ThreadAnswer | undefined) => void (given = message));
+    worker.on("message", (message: ThreadAnswer) => {
+      given = message;
+      void worker.terminate();
+    });
     worker.on("error", () => {});
     worker.on("exit", () => {
       this.#working.delete(worker);
@@ -92,11 +120,12 @@ class Threads implements PartThreads {
   }
 }
 
-/** Opens threads for the parts of a program, or none where the compiler is not there as a `file` of its own for them. */
+/** Opens threads for the parts of a program, or none where the compiler has no file for them `beside` the command line. */
 export function openPartThreads(
-  cacheDirectory: string,
-  file = new URL("./part-worker.js", import.meta.url),
-): (() => PartThreads) | undefined {
-  const isThere = file.protocol === "file:" && existsSync(fileURLToPath(file));
-  return isThere && availableParallelism() > 1 ? () => new Threads(file, cacheDirectory) : undefined;
+  caches: CacheDirectories,
+  beside = dirname(fileURLToPath(import.meta.url)),
+): OpenPartThreads | undefined {
+  const file = join(beside, "part-worker.js");
+  const has = existsSync(file) && availableParallelism() > 1;
+  return has ? (meanwhile) => new Threads(file, caches, meanwhile) : undefined;
 }

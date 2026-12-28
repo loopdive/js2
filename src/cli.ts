@@ -659,7 +659,7 @@ if (usesLibraries) {
   if (packageLink === "static") {
     const { usePartThreads } = await import("./ir-option/part-compile.js");
     const { openPartThreads } = await import("./cli-part-threads.js");
-    usePartThreads(openPartThreads(directory));
+    usePartThreads(openPartThreads({ libraries: directory, functions: cacheDirectory }));
   }
 }
 // The store does not know which clang a build with LLVM comes from.

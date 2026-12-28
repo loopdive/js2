@@ -381,7 +381,7 @@ interface ResultRecord extends Partial<ProgramSpeed> {
   readonly abortSites?: readonly AbortSiteRow[];
   readonly unsupportedCode?: readonly UnsupportedCode[];
 }
-const results = new WeakMap<object, ResultRecord>();
+const results = new WeakMap<CompileResult, ResultRecord>();
 const linearResults = new WeakMap<
   CompileResult,
   { readonly linear: CompileResult; readonly lacks: ReadonlySet<LinearOnlyStep> }
@@ -395,7 +395,7 @@ export function linearResult(result: CompileResult, laneWidth: LaneWidth = 128):
   const isLacking = lacks && [...lacks].some((step) => !(step === "wide loops" && laneWidth === "open"));
   return isLacking ? undefined : linear;
 }
-function current(result: object): ResultRecord | undefined {
+function current(result: CompileResult): ResultRecord | undefined {
   const record = results.get(result);
   if (!record) return undefined;
   try {
@@ -448,7 +448,7 @@ export function requiredPreparedAbortSites(result: CompileResult): readonly Abor
   return current(result)?.abortSites;
 }
 /** (#9021) The places of a program compiled with `unsupportedCode: "throw"` that throw because they are not supported. */
-export function requiredPreparedUnsupportedCode(result: object): readonly UnsupportedCode[] | undefined {
+export function requiredPreparedUnsupportedCode(result: CompileResult): readonly UnsupportedCode[] | undefined {
   return current(result)?.unsupportedCode;
 }
 /** (#9476) The report of a program compiled with `performanceReport: true`. */

@@ -43,9 +43,18 @@ Acceptance: the same bytes with and without threads; a program with Acorn, Lodas
 
 ## Result
 
-Threads started before, but each gave up: it could not look up the places. Now (2026-12-28, Node 24, 4 cores, `-O0`, one
-run each, the compiled library stored) Acorn, Lodash and Moment build in 98 s with threads and 238 s without, with the same
-bytes. In one whole program they take 188 s. The first build, which makes the library too, takes 147 s.
+Threads started before, but each gave up: it could not look up the places. The shipped package started none at all, because
+Vite had put the text of `part-worker.ts` in the place of its address. Now, on 2026-12-28 (Node 24, 4 cores, 16 GB, `-O0`,
+one run each, the compiled library stored, the same bytes with and without threads):
+
+| Program | Parts, one after the other | Parts on threads | One whole program |
+|---------|------|------|------|
+| Acorn, Lodash, Moment (before #10218 was on main) | 238 s | 98 s | 188 s |
+| Acorn, Marked, Moment (the package as built) | 115 s (141 with 26 for the library) | 76 s | 61 s |
+
+So threads make the first build of a linked program sooner, but it beats a whole build only where a package takes long. What
+linking is for stays the next build after an edit. A program with texts for QuickJS (#10218), as every one with all of
+Lodash, is compiled whole on main now.
 
 It gives a program of the size of Acorn alone nothing: there is no second part that takes long.
 
@@ -53,3 +62,6 @@ The estimate of memory (9 KB for each character) comes from one part: 320,000 ch
 
 Tests: `tests/issue-10212-part-threads.test.ts` (the threads), `tests/issue-10129-package-link.test.ts` (same bytes, warnings
 and places, also when a thread fails).
+
+The adversarial review (2026-12-28) found 13 points. Not changed: a job carries the user's text of the whole program, which is
+little beside the 9 KB that each character takes in the compile, and the small start part has a thread of its own.

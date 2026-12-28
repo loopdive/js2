@@ -17,7 +17,14 @@ import { compiledLibrary, type LibraryStore, libraryStore } from "./compiled-lib
 import { cutProgram } from "./cut-program.js";
 import { NotLinkable, type ProgramFiles } from "./module-graph.js";
 import { imageWith, librariesOf, type QuickCompile, slowerBuild } from "./on-stored-image.js";
-import { compilePart, type PartJob, type PartThreads, partThreads, type ThreadAnswer } from "./part-compile.js";
+import {
+  answerOf,
+  compilePart,
+  type PartJob,
+  type PartThreads,
+  partThreads,
+  type ThreadAnswer,
+} from "./part-compile.js";
 
 export interface LinkedCompile {
   readonly program: ProgramFiles;
@@ -61,7 +68,7 @@ function restored(bytes: Uint8Array | undefined): FinishedPart | undefined {
 
 type PartPlace = Omit<NonNullable<CompiledLibrary["part"]>, "replacedGlobals">;
 
-function linkable<Result extends ThreadAnswer>(result: Result): Result {
+function linkable<Result extends Pick<CompileResult, "success" | "errors">>(result: Result): Result {
   if (!result.success) throw new NotLinkable(result.errors[0]!.message);
   return result;
 }
@@ -90,12 +97,8 @@ class PartCompiler {
     };
   }
 
-  async #compile(job: PartJob): Promise<CompileResult> {
-    return linkable(await compilePart(job, this.library));
-  }
-
-  last(part: ProgramFiles, earlier: readonly Uint8Array[] | undefined): Promise<CompileResult> {
-    return this.#compile(this.#job(part, { isFirst: false, isLast: true, earlier }));
+  async last(part: ProgramFiles, earlier?: readonly Uint8Array[]): Promise<CompileResult> {
+    return linkable(await compilePart(this.#job(part, { isFirst: false, isLast: true, earlier }), this.library));
   }
 
   /**
@@ -110,8 +113,7 @@ class PartCompiler {
     // What joins the sources of Python files is code, which cannot go to a thread.
     const begun = job.options.joinSources ? undefined : threads?.compile(job);
     return async () => {
-      const answer = await begun;
-      const result = answer ? linkable(answer) : await this.#compile(job);
+      const result = linkable((await begun) ?? answerOf(await compilePart(job, this.library)));
       const finished = { part: result.programPart!, warnings: this.request.warningsOf(result) };
       this.store.write(question, stored(finished));
       return finished;
@@ -158,27 +160,21 @@ async function link(base: PartsBase, request: LinkedCompile): Promise<QuickCompi
   // A finished part says itself what it reaches. Of neutral ones only the last build asks, for all of them.
   const library = { ...compiled, neededSlots: slots, ...(inLinearMemory && { onlyReached }) };
   const compiler = new PartCompiler(library, partSource, store, replacedGlobals, request);
-  const threads = partThreads();
+  const last = cut.at(-1)!;
+  const threads = partThreads(partSource, last);
   try {
     const answers = cut.slice(0, -1).map((part, index) => compiler.early(part, index === 0, threads));
-    const finish = async (): Promise<FinishedPart[]> => {
-      const finished: FinishedPart[] = [];
-      for (const answer of answers) finished.push(await answer());
-      return finished;
-    };
     // Its result says what the program exports and asks of its host, so it is not kept: it is what an edit changes most.
-    const compileLast = (earlier?: readonly Uint8Array[]) => compiler.last(cut.at(-1)!, earlier);
-    let finished: FinishedPart[];
-    let result: CompileResult;
-    if (inLinearMemory) {
-      finished = await finish();
-      result = await compileLast(finished.map(({ part }) => part));
-    } else {
-      await threads?.begun();
-      result = await compileLast();
-      finished = await finish();
-      result.binary = linkParts(library, [...finished.map(({ part }) => part), result.programPart!]);
+    let result: CompileResult | undefined;
+    if (threads && !inLinearMemory) {
+      await threads.begun();
+      result = await compiler.last(last);
     }
+    const finished: FinishedPart[] = [];
+    for (const answer of answers) finished.push(await answer());
+    const parts = finished.map(({ part }) => part);
+    result ??= await compiler.last(last, inLinearMemory ? parts : undefined);
+    if (!inLinearMemory) result.binary = linkParts(library, [...parts, result.programPart!]);
     result.programPart = undefined;
     return { result, warnings: [], partWarnings: finished.flatMap(({ warnings }) => warnings) };
   } finally {

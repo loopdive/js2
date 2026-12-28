@@ -7,8 +7,13 @@ import type { LibraryImageSource } from "../compiler/library-image.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import { librarySupply } from "../compiler/realm-library-supply.js";
 import type { CompileResult } from "../index.js";
-import { compileMulti, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
-import { compiledLibrary, type LibrarySource } from "./compiled-library-store.js";
+import type { UnsupportedCode } from "../ir/control-flow/unsupported-throws.js";
+import {
+  compileMulti,
+  requiredPreparedUnsupportedCode,
+  type Test262CompileOptions,
+} from "../test262/test262-prepared-entry.js";
+import { compiledLibrary, libraryQuestion, type LibrarySource, libraryStore } from "./compiled-library-store.js";
 import { PARTS_GLOBAL } from "./cut-program.js";
 import { type FileOrigins, placeToThrow } from "./edited-text.js";
 import type { ProgramFiles } from "./module-graph.js";
@@ -45,14 +50,22 @@ export function compilePart(
   );
 }
 
-/** What a thread answers, as data. */
-export type ThreadAnswer = Pick<CompileResult, "success" | "errors" | "programPart">;
+/** What a compile answers, as data. */
+export interface ThreadAnswer extends Pick<CompileResult, "success" | "errors" | "programPart"> {
+  readonly unsupportedCode: readonly UnsupportedCode[];
+}
+
+/** A result keeps the unsupported code beside it, where only the thread that made it finds that. */
+export const answerOf = (result: CompileResult): ThreadAnswer => ({
+  success: result.success,
+  errors: result.errors,
+  programPart: result.programPart,
+  unsupportedCode: requiredPreparedUnsupportedCode(result) ?? [],
+});
 
 /** Compiles the part of `job` in a thread, on the library that its store has. */
-export async function answerJob(job: PartJob): Promise<ThreadAnswer> {
-  const { success, errors, programPart } = await compilePart(job, await compiledLibrary(job.source));
-  return { success, errors, programPart };
-}
+export const answerJob = async (job: PartJob): Promise<ThreadAnswer> =>
+  answerOf(await compilePart(job, await compiledLibrary(job.source)));
 
 /** Threads for the parts of one program. */
 export interface PartThreads {
@@ -63,11 +76,16 @@ export interface PartThreads {
   stop(): void;
 }
 
-let openThreads: (() => PartThreads) | undefined;
+/** `meanwhile`: the part that the thread that asks compiles beside them. */
+export type OpenPartThreads = (meanwhile: ProgramFiles) => PartThreads;
+
+let openThreads: OpenPartThreads | undefined;
 
 /** For all compiles of this process. Without it, one part is compiled after the other. */
-export function usePartThreads(open: typeof openThreads): void {
+export function usePartThreads(open: OpenPartThreads | undefined): void {
   openThreads = open;
 }
 
-export const partThreads = (): PartThreads | undefined => openThreads?.();
+/** None without the library of the parts in a store, because each thread would compile it. */
+export const partThreads = (source: LibrarySource, meanwhile: ProgramFiles): PartThreads | undefined =>
+  openThreads && libraryStore().read(libraryQuestion(source)) ? openThreads(meanwhile) : undefined;

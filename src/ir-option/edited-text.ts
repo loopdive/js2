@@ -30,7 +30,7 @@ export interface FileOrigin {
 /** What the files of a program were in the form before. The names that lead to them are normalized. */
 export type FileOrigins = ReadonlyMap<string, FileOrigin>;
 
-type Locate = <Row extends Place>(row: Row) => Row;
+export type Locate = <Row extends Place>(row: Row) => Row;
 
 function locator({ original, text, stages }: EditedText): Locate {
   const positions = PositionMap.ofStages(stages);

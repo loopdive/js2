@@ -153,7 +153,7 @@ describe.each(["standalone", "linear"] as const)("packageLink for %s", { timeout
 
   it("keeps the warnings of a part that it does not compile again, and runs with a frozen global object", async () => {
     write({
-      "node_modules/words/index.js": `${LARGE}export const load = (name) => new Function("a", "return " + name)(1);\nObject.freeze(globalThis);\n`,
+      "node_modules/words/index.js": `${LARGE}export const load = () => /a{10001}/;\nObject.freeze(globalThis);\n`,
       "main.js": `import { load } from "words"; console.log([typeof load]);\n`,
     });
     const first = await build();
@@ -209,7 +209,7 @@ try { at[1](); } catch ({ message }) { console.log(message.slice(-15)); }\n`,
     let stopped = 0;
     usePartThreads(() => ({
       // As a message to a thread does, copies only data.
-      compile: async (job) => (jobs.push(structuredClone(job)) === 2 ? undefined : answerJob(jobs.at(-1)!)),
+      compile: async (job) => (jobs.push(structuredClone(job)) === 3 ? undefined : answerJob(jobs.at(-1)!)),
       begun: async () => {},
       stop: () => void stopped++,
     }));
