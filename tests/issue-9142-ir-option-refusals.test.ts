@@ -222,7 +222,7 @@ function nope(): number { switch (1 as 1 | 2) { case 3: return 1; } return 0; }`
       expect(all.errors).toEqual(plain.errors);
       expect(Object.keys(all)).toEqual(Object.keys(plain));
       expect(Buffer.from(all.binary).equals(Buffer.from(plain.binary))).toBe(true);
-    }, 60_000);
+    });
   });
 
   it("honours emulateNode: the types of Node's globals", async () => {
