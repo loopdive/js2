@@ -18,8 +18,7 @@ export interface Embedder {
 const LONGEST_TIME = 8_640_000_000_000_000;
 
 /** The clock in `deps.dateNow`, which is read once, or the platform's. */
-export function embedderClock(deps: Readonly<Record<string, unknown>> | undefined): () => number {
-  const dateNow = deps?.dateNow;
+export function embedderClock(dateNow: unknown): () => number {
   // Asked by its name each time: a test may set the platform's clock.
   if (typeof dateNow !== "function") return () => Date.now();
   return () => {

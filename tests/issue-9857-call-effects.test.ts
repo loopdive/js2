@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9857) What a call does is what its function does, whatever that one calls in turn. */
 import { describe, expect, it } from "vitest";
+import { Part } from "../src/ir/packed/fixed-parts.js";
+import { readingOf } from "../src/ir/packed/reading.js";
 import { describeCalls } from "../src/ir/passes/describe-calls.js";
 import { callEffectsIn, type ProgramCode } from "../src/ir/analysis/program-effects.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
@@ -132,6 +134,35 @@ describe("#9857 — calls that do not name a function", () => {
 describe("#9857 — a call that says what it does", () => {
   const saying = (effects: Partial<IrCallEffects>) => ({ ...callOf("f"), effects: does(effects) });
   const conflict = (a: IrInstr, b: IrInstr) => effectsConflict(effectsOf(a), effectsOf(b));
+
+  it("retains the columns and updates nested effect flags without mutating the input (#10325)", () => {
+    const leaf = named("leaf", []);
+    const direct = callOf("leaf");
+    const unknown = callOf("missing");
+    const fn = named("loop", [whileLoop([], 1, [direct, unknown])]);
+    const packed = readingOf(fn);
+    const [, nested, other] = packed.inOrder();
+    const flags = Part.hasEffect | Part.readsAnyMemory | Part.writesAnyMemory;
+    expect(packed.flagsOf(nested!) & flags).toBe(flags);
+    const [same, annotated] = describeCalls([leaf, fn], KNOWN);
+    expect(same).toBe(leaf);
+    expect(annotated).not.toBe(fn);
+    expect(readingOf(annotated!)).toBe(packed);
+    expect(packed.flagsOf(nested!) & flags).toBe(0);
+    expect(packed.sources[nested!]).toEqual({ ...direct, effects: does({}) });
+    expect(packed.sources[other!]).toBe(unknown);
+    expect(readingOf(fn).sources[nested!]).toBe(direct);
+    expect(readingOf(fn).flagsOf(nested!) & flags).toBe(flags);
+    expect(direct.effects).toBeUndefined();
+  });
+
+  it("leaves unannotated and suspending callers alone (#10325)", () => {
+    const leaf = named("leaf", []);
+    const unknown = named("unresolved", [callOf("missing")]);
+    const suspended = named("suspended", [callOf("leaf")], { funcKind: "generator" });
+    const functions = [leaf, unknown, suspended];
+    expect(describeCalls(functions, KNOWN)).toBe(functions);
+  });
 
   it("is dropped, kept and moved by that", () => {
     expect(
