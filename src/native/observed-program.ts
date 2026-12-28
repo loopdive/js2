@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
+import { THROWN_VALUE_EXPORTS, wasmExceptions } from "../shared/contracts/thrown-value-abi.js";
 import { linkFlags, runClang } from "./build-executable.js";
 import { findClang, madeFor } from "./clang.js";
 import { translateModule } from "./module-to-llvm.js";
@@ -96,7 +96,8 @@ export function runObserved(binary: Uint8Array, shared = SHARED): ObservedExport
 }
 
 function replayed(told: readonly Step[], stopped: string | undefined): ObservedExports {
-  const tag = new WebAssembly.Tag({ parameters: ["i64"] });
+  const { Tag, Exception } = wasmExceptions();
+  const tag = new Tag({ parameters: ["i64"] });
   let texts: Thrown["texts"] = [];
   let shown = "";
   const show = (text: string | null | undefined): number => {
@@ -108,7 +109,7 @@ function replayed(told: readonly Step[], stopped: string | undefined): ObservedE
     if (!step) throw new WebAssembly.RuntimeError(stopped ?? "the native program ended early");
     if (step.step === "printed" || step.thrown === null) return;
     texts = step.thrown.texts;
-    throw new WebAssembly.Exception(tag, [BigInt.asIntN(64, BigInt(step.thrown.value))]);
+    throw new Exception(tag, [BigInt.asIntN(64, BigInt(step.thrown.value))]);
   };
   const unit = (index: number): number => shown.charCodeAt(index);
   return {
