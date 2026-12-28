@@ -550,6 +550,16 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
 }
 
 /**
+ * Whether the optimizer may change the types of the module: no other js2 module shares objects with it. (#10227) In linear
+ * memory there are none. The types would only move into a group, which engines and the native build without garbage
+ * collection can't read.
+ */
+const isWholeProgram = (
+  { regExpModule, libraryModule, runtimeRecGroupFingerprint }: CompileResult,
+  { target }: CompileOptions,
+): boolean => target !== "linear" && !regExpModule && !libraryModule && !runtimeRecGroupFingerprint;
+
+/**
  * #1927 — apply the optional optimizers, LLVM (#10170) and Binaryen's wasm-opt, to an already
  * produced {@link CompileResult}. Only this step of the pipeline is async;
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
@@ -593,7 +603,7 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
-    isWholeProgram: !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
+    isWholeProgram: isWholeProgram(result, options),
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
