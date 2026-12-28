@@ -78,6 +78,32 @@ export function walkInstructionDag<I extends AnyInstr>(
   walkInstructionArrays(instrs, visitor, visitedArrays);
 }
 
+/**
+ * Distinguish a single encoded occurrence from repeated ones. The encoder
+ * copies a shared array at every use, so a second visit must reach all its
+ * descendants. Saturating each array at two keeps the walk linear. The same
+ * instruction in different arrays still reaches the visitor at each site.
+ */
+export function walkInstructionMultiplicity<I extends AnyInstr>(
+  roots: readonly (readonly I[])[],
+  visitor?: (instr: I) => void,
+): ReadonlyMap<readonly I[], 1 | 2> {
+  const visits = new Map<readonly I[], 1 | 2>();
+  const pending = [...roots];
+  const enqueue = (child: I[]) => void pending.push(child);
+  while (pending.length) {
+    const ops = pending.pop()!;
+    const seen = visits.get(ops);
+    if (seen === 2) continue;
+    visits.set(ops, seen === 1 ? 2 : 1);
+    for (const op of ops) {
+      walkChildren(op, enqueue);
+      visitor?.(op);
+    }
+  }
+  return visits;
+}
+
 /** Whether `test` holds for an instruction of the graph. */
 export function someInstruction<I extends AnyInstr>(instrs: readonly I[], test: (instr: I) => boolean): boolean {
   let found = false;

@@ -65,3 +65,11 @@ export function subtypesOf(
   }
   return new Set(entries.flatMap(({ typeIndex }) => (ids.has(canonical[typeIndex]!) ? [typeIndex] : [])));
 }
+
+/** Each tested type must have a unique canonical identity within this module. */
+export function distinctTypes(types: readonly TypeDef[], indices: readonly number[]): boolean {
+  const ids = canonicalTypes(types, new Map(), { id: 0 });
+  return indices.every(
+    (index) => ids[index] !== undefined && ids.indexOf(ids[index]!) === index && ids.lastIndexOf(ids[index]!) === index,
+  );
+}
