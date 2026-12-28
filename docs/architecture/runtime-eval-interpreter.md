@@ -2,8 +2,8 @@
 
 > **Historical design and direct compiler.** The default IR path can compile
 > [known sets of source strings](../../tests/issue-9378-texts-passed-to-eval.test.ts).
-> The engine choices below do not configure that path. Consult the
-> [option rules](../../src/ir-option/options.ts) before using a provider option.
+> Texts that only run time knows go to QuickJS, which js2 links into a program that needs it (#10218):
+> [docs/run-time-code.md](../run-time-code.md). The engine choices below do not configure that.
 > The interpreter of Part II was removed unused on 2026-12-27 (#10186).
 
 **Status:** architecture (this document) — decomposes the standing strategy

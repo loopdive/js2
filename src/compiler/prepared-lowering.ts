@@ -10,6 +10,7 @@ import { trappingOnServices, withHostServices, withLibraryHosts } from "../runti
 import { askedPosition, contractPosition } from "../runtime/platform/host-functions.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
+import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
 import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
@@ -111,6 +112,10 @@ function keptPart(program: NeutralProgram, { prefix }: CompiledLibrary): Lowered
 
 type LoweringOptions = PreparedProfileOptions & Pick<CompileOptions, "prefer" | "sourceMap" | "libraryLink">;
 
+/** Whether what the program calls may call it in turn, before it answers. */
+const hasNestedCalls = (program: NeutralProgram): boolean =>
+  [PAGE_EXCHANGE, ENGINE].some((contract) => askedPosition(program, contract) !== undefined);
+
 interface LinearLowering {
   readonly start?: StartModule;
   readonly keepsPositions: boolean;
@@ -134,7 +139,7 @@ function lowerOnBodies(
   { prefer, hostServices, sourceMap }: LoweringOptions,
 ): LoweredPreparedProgram {
   if (library.part?.isLast === false) return keptPart(program, library);
-  const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
+  const nestedCalls = hasNestedCalls(program);
   const keepsPositions = sourceMap === true;
   const { bodies, whole } = onBodies(program, library);
   const passed = finalizeWithoutPasses(withCopyingConcat(whole), bodies.code(keepsPositions));
@@ -236,7 +241,7 @@ export function lowerPreparedProgram(
       : lowerOnModule(behind, library, hostFor(environment, options), options);
   }
   const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
-  const nestedCalls = !command && askedPosition(program, PAGE_EXCHANGE) !== undefined;
+  const nestedCalls = !command && hasNestedCalls(program);
   const keepsPositions = options.sourceMap === true;
   const lowerToGc = (neutral: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
     const code = toGcModule(neutral);

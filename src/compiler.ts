@@ -554,7 +554,7 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
  * memory there are none. The types would only move into a group, which engines and the native build without garbage
  * collection can't read.
  */
-const isWholeProgram = (
+const ownsItsTypes = (
   { regExpModule, libraryModule, runtimeRecGroupFingerprint }: CompileResult,
   { target }: CompileOptions,
 ): boolean => target !== "linear" && !regExpModule && !libraryModule && !runtimeRecGroupFingerprint;
@@ -572,6 +572,7 @@ export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
   anchor?: ts.SourceFile | Pick<CompileError, "line" | "column">,
+  isWholeProgram = true,
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
@@ -603,7 +604,7 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
-    isWholeProgram: isWholeProgram(result, options),
+    isWholeProgram: isWholeProgram && ownsItsTypes(result, options),
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
@@ -653,7 +654,7 @@ export interface PipelineInput {
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
   /** Adds what a frontend of another language needs in the module once all passes have run. */
-  completeModule?: (module: WasmModule) => CompletedModule;
+  completeModule?: (module: WasmModule) => CompletedModule | undefined;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */

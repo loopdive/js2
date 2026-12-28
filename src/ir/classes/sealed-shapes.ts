@@ -57,9 +57,12 @@ export interface OptionalNumberStorage {
   readonly absent: "null" | "undefined";
 }
 
-/** How a slot, a parameter or a result holds its values. */
+/**
+ * How a slot, a parameter or a result holds its values. (#9609) `numbers` is for a parameter or a result alone: an array
+ * for which `source-number-vectors.ts` has a form of its own, which the code on both sides uses.
+ */
 export type SlotStorage =
-  | { readonly kind: "f64" | "int32" | "boolean" | "string" | "dynamic"; readonly type: IrType }
+  | { readonly kind: "f64" | "int32" | "boolean" | "string" | "dynamic" | "numbers"; readonly type: IrType }
   | OptionalNumberStorage
   | ReferenceStorage;
 

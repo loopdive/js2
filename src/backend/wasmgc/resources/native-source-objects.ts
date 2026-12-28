@@ -196,6 +196,7 @@ import { SUM_PRECISE_ROWS, type SumPreciseDependencies } from "./native-realm-su
 import { ARRAY_ITERATION_ROWS, type ArrayIterationDependencies } from "./native-realm-array-iteration.js";
 import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join-stack.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
+import { ENGINE_ROWS } from "./native-engine.js";
 import { PAGE_ROWS } from "./native-page.js";
 import { RANDOM_ROWS } from "./native-random.js";
 import { TEXT_COPY_ROWS } from "./native-text-copies.js";
@@ -770,6 +771,7 @@ const ROWS = {
   ...IO_ROWS,
   ...TIME_ROWS,
   ...PAGE_ROWS,
+  ...ENGINE_ROWS,
   ...RANDOM_ROWS,
   ...TEXT_COPY_ROWS,
   ...SYSTEM_ROWS,

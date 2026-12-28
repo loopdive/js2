@@ -24,7 +24,7 @@ every engine without garbage collection.
 
 ## Implementation Plan
 
-A module for linear memory has no objects, so a closed world brings it nothing. `isWholeProgram` in `src/compiler.ts` now
+A module for linear memory has no objects, so a closed world brings it nothing. `ownsItsTypes` in `src/compiler.ts`
 says no for target `linear`, and so does the benchmark compiler (`src/benchmarks/prepared-compile.ts`).
 
 ## Acceptance criteria

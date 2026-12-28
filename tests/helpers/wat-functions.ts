@@ -5,9 +5,13 @@
 // (#4376, #7106).
 import { expect } from "vitest";
 
-/** Return one complete WAT function form without mistaking a helper prefix for the dispatcher. */
+/**
+ * Return one complete WAT function form without mistaking a helper prefix for the dispatcher.
+ * (#9609) Where direct calls run a function's body, that body and not the entry that calls it.
+ */
 export function watFunction(wat: string, name: string): string {
-  const start = wat.indexOf(`(func $${name} `);
+  const body = wat.indexOf(`(func $${name}__body_0 `);
+  const start = body >= 0 ? body : wat.indexOf(`(func $${name} `);
   expect(start).toBeGreaterThanOrEqual(0);
   let depth = 0;
   let quote = false;

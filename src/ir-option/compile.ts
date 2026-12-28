@@ -23,6 +23,8 @@ import {
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
+import { asksForEngine, withEngine } from "../compiler/joined-engine.js";
+import { runTimeCode } from "../compiler/run-time-code-library.js";
 import { loadTypescriptPackage } from "../frontend/typescript-package.js";
 import { ts } from "../ts-api.js";
 import { OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
@@ -293,11 +295,14 @@ const mayRunLater = ({ sourceFiles }: MultiTypedAST): boolean =>
       !isDeclarationFile && (isNodeLibraryFile(fileName) ? NODE_RUNS_LATER : RUNS_LATER).test(text),
   );
 
-/** Joins the value bridge to the program and answers the new entry, which ends with `more`. */
+/**
+ * Joins the value bridge to the program and answers the new entry, which ends with `more`. `queues`: whether the program
+ * may queue jobs by such a word.
+ */
 function addBridge(
   program: JavaScriptProgram,
   targets: readonly BridgedExport[],
-  ast: MultiTypedAST,
+  queues: (word: RegExp) => boolean,
   { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
 ): string {
@@ -305,7 +310,7 @@ function addBridge(
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
-    (pattern) => names(ast, pattern),
+    queues,
     requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
     callsMain,
   );
@@ -425,6 +430,10 @@ async function kernelOptions(
 
 const WHOLE_ANYWAY =
   "This program is one file: it needs none of js2's compiled libraries, or cannot be on one (docs/cli.md, --library-link).";
+
+/** (#10218) What makes the module larger than its source suggests. */
+const HAS_ENGINE =
+  "The module contains QuickJS (0.5 MB, and as much of js2's runtime): this eval or Function may get a text that is known only at run time (docs/cli.md, --no-quickjs).";
 
 /** The library beside a program, optimized as the program is. */
 async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {
@@ -561,13 +570,21 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
   // Behind a bridge the program is a module, so a Script keeps its goal only without one.
   const opened = openWholeFileFunction(javaScript.files[javaScript.entry]!, hasBridgeEntry);
   if (opened) javaScript.files[javaScript.entry] = opened.text;
+  const evals = isPython
+    ? undefined
+    : await runTimeCode(
+        ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile),
+        options.runtimeEvalProvider !== false,
+      );
+  const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
   const entry = hasBridgeEntry
-    ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
+    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
     : javaScript.entry;
-  const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
+  const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
   const fitsNone = !fitsImage || isCommand || page !== undefined;
   const image = fitsNone || inLinearMemory ? undefined : imageFor(ast, options.libraryLink);
-  const isLinked = options.packageLink === "static" && !fitsNone;
+  // QuickJS and its library stand beside a whole program, not beside its parts.
+  const isLinked = options.packageLink === "static" && !fitsNone && !evals;
   const diagnostics = [
     ...checkerErrors(ast, isTypeScriptSource, options, libraries).map(undefine),
     ...lost.map((symbol) => ({
@@ -596,6 +613,11 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
     hasBridgeEntry,
     exportsJobs,
     library,
+    texts: evals && {
+      library: evals.library,
+      engine: evals.engine,
+      warning: { ...entryRow(program.entry, HAS_ENGINE, "warning"), ...placeOf(evals.at) },
+    },
     image,
     partsBase: isLinked ? partsBaseFor(ast) : undefined,
     nameOf: plain.nameOf,
@@ -622,7 +644,9 @@ export async function compileOnIrPath(
 ): Promise<CompileResult> {
   const plan = await prepareForIr(given, options, mayBeOnLibrary);
   if ("success" in plan) return plan;
-  const { javaScript, entry, undefine } = plan;
+  const { javaScript, entry, undefine, texts } = plan;
+  const engine = texts?.engine;
+  let hasEngine = false;
   const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
   const wholeProgram = (waits = plan.exportsJobs): ProgramFiles => ({
     files: { ...javaScript.files, [entry]: javaScript.files[entry]! + (waits ? JOBS_EXPORTS : "") },
@@ -630,7 +654,7 @@ export async function compileOnIrPath(
     resolutions: javaScript.resolutions,
   });
   const compileWith = async (
-    { files, waits, ...onImage }: OnImage,
+    { files, waits, realmLibraries = [], ...onImage }: OnImage,
     compiled = wholeProgram(waits || plan.exportsJobs),
   ) =>
     compileMulti(
@@ -647,11 +671,18 @@ export async function compileOnIrPath(
         ...(plan.globalNames && { globalNames: plan.globalNames }),
         joinSources: plan.joinSources,
         ...(plan.kernels && (await kernelOptions(plan.kernels, options))),
+        ...(engine && {
+          completeModule: (module) => {
+            if (!asksForEngine(module)) return undefined;
+            hasEngine = true;
+            return { module: withEngine(module, engine) };
+          },
+        }),
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport ?? true,
         hostServices: true,
-        realmLibraries: plan.library && [plan.library],
+        realmLibraries: [...realmLibraries, ...[plan.library, texts?.library].flatMap((library) => library ?? [])],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
         besideLinear: (options.besideLinear || options.besideNative) && !(plan.hasBridgeEntry && hasBridge(options)),
         ...onImage,
@@ -713,14 +744,18 @@ export async function compileOnIrPath(
       ...[...libraryWarnings, ...wholeWarnings].map(undefine),
       ...partWarnings,
       ...warningsOf(result),
-      ...forResult(plan.laterWarnings),
+      ...forResult([...(texts && hasEngine ? [texts.warning] : []), ...plan.laterWarnings]),
     ],
     hasMain: plan.hasMain,
     hasTopLevelStatements: plan.hasTopLevelStatements,
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: plan.dts,
   });
-  const compiled = await withOptimizedLibrary(await applyOptimize(present(result), options, plan.anchor), options);
+  // The optimizer may tell equal types of functions apart where it has the whole program. The engine's calls through its
+  // table make it do that, in a form that only engines with garbage collection read.
+  const optimized = (result: CompileResult, own: CompileOptions): Promise<CompileResult> =>
+    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"));
+  const compiled = await withOptimizedLibrary(await optimized(result, options), options);
   if (!compiled.success) return compiled;
   let optimizedLinear: Promise<CompileResult> | undefined;
   const linearProgram = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
@@ -728,7 +763,7 @@ export async function compileOnIrPath(
     const shared = linearResult(result, laneWidth);
     if (!shared) return compileOnIrPath(given, own);
     // Both programs start from this one module, and wide lanes are no matter of the optimizer.
-    return (optimizedLinear ??= applyOptimize(present(shared), own, plan.anchor));
+    return (optimizedLinear ??= optimized(shared, own));
   };
   return {
     ...compiled,

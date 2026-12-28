@@ -23,7 +23,14 @@ import { generalUses, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
 import { hasDirectText } from "./sealed-addends.js";
-import { codeOf, fieldKey, type SealedCallable, sealedCallables, type SealedFunction } from "./sealed-callables.js";
+import {
+  codeOf,
+  fieldKey,
+  type CodeFacts,
+  type SealedCallable,
+  sealedCallables,
+  type SealedFunction,
+} from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
@@ -148,11 +155,15 @@ const MOST_GENERAL = 4;
 const NONE_RUNS: Running = new Map();
 
 /** `isVector`: as for `provenArrays`. */
-export function sealedFacts(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): SealedFacts {
+export function sealedFacts(
+  known: KnownTypes,
+  isVector: (allocation: ts.NewExpression) => boolean,
+  replacesBody: CodeFacts["replacesBody"] = () => false,
+): SealedFacts {
   const arrays = provenArrays(known, isVector);
   const layouts = sealedLayouts(known, arrays);
   const places = placesIn(...known.sources);
-  const analysis = { known, arrays, layouts, places, temporary: temporaries(known) };
+  const analysis = { known, arrays, layouts, places, temporary: temporaries(known), replacesBody };
   const privateNames = new PrivateNames(known);
   let facts = factsWith(analysis, privateNames);
   while (privateNames.release(facts)) facts = factsWith(analysis, privateNames);
@@ -167,9 +178,13 @@ interface Analysis {
   readonly places: Places;
   /** The instances that nothing reaches any more when the function around their `new` ends. */
   readonly temporary: ReadonlySet<AbstractObject>;
+  readonly replacesBody: CodeFacts["replacesBody"];
 }
 
-function factsWith({ known, arrays, layouts, places, temporary }: Analysis, privateNames: PrivateNames): SealedFacts {
+function factsWith(
+  { known, arrays, layouts, places, temporary, replacesBody }: Analysis,
+  privateNames: PrivateNames,
+): SealedFacts {
   const { flow } = known;
   const { contexts, functions } = flow;
 
@@ -207,7 +222,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     const isBound = (type: Type): boolean => typeof type !== "string" && !isGlobalObject(type);
     return selves.every(({ types, open }) => !open && [...types].every(isBound));
   };
-  const code = { receivesObject, privateNames };
+  const code = { receivesObject, replacesBody, privateNames };
   const constructors = new SealedConstructors(
     known,
     layouts,

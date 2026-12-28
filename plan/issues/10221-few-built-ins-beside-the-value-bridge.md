@@ -1,10 +1,11 @@
 ---
 id: 10221
 title: "Programs that export functions with strings or arrays hold only the built-ins they reach"
-status: ready
+status: done
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
+completed: 2026-12-27
 priority: high
 horizon: s
 feasibility: medium
@@ -30,14 +31,29 @@ That is a hidden dependency.
 
 ## Implementation Plan
 
-- (Thomas, 2026-12-27) Follow the names that callers pass: a key that is a parameter has the texts of all calls of its
-  function, where all are in sight (`src/ir/functions/calls-in-sight.ts` answers that for numbers). A use then lists its
-  keys, and `pinDataMethods` holds the methods with those names. That helps a program's own functions too.
-- Carry the answer of `asksUnspelledKey` (`src/ir/realm/unspelled-keys.ts`) into the prepared program, next to
-  `wholeRuntime`, and ask it in `native-realm-requirements.ts`.
-- A use says when its key is the text of a number. `pinDataMethods` doesn't count it unless the program asks for a key
-  that it doesn't spell.
-- `foldsBuiltinMember` then folds in the compiler's files without that question.
-- Acceptance: the sizes of the trial; the cases of `tests/issue-10220-few-built-ins.test.ts` also through exports; no
-  program without a page or bridge grows.
-- Code quality: the dependency on calls that aren't folded is gone.
+- `src/ir/realm/asked-keys.ts` (was `unspelled-keys.ts`): `askedKeys` says whether the program's own text spells every key
+  it asks objects for ("spelled") or, on a page, builds some ("any"). `in` counts, too, and so
+  does what walks all own keys of a value (`Object.freeze(x)`, `Object.getOwnPropertyNames(x)`).
+- The answer goes into the prepared program next to `wholeRuntime` (`PreparedIrProgram.askedKeys`).
+- "spelled": a key that is the text of a number names no method (`isNumberKey` in
+  `native-object-access-requirements.ts`).
+- "any": the families hold their methods as for a computed key, and constructors all of their functions (`ANY_KEY` in
+  `native-realm-requirements.ts`).
+- `foldsBuiltinMember` folds in the compiler's files without asking for the program's keys.
+- Beside exports a program that builds keys is planned as before: the element's number still counts as an unknown key.
+
+Following the names that callers pass for a parameter (Thomas, 2026-12-27) is a step of its own.
+
+## Result
+
+Bytes with `-O3`, 2026-12-27, before (branch of #10220 on main 7a5438c44) and after:
+
+| Program | WasmGC | Linear memory |
+| --- | --- | --- |
+| function from string to string | 129,538 to 116,454 | 208,326 to 167,238 |
+| function from number list to string list | 137,661 to 125,020 | 214,956 to 175,414 |
+| page of three lines | 206,984, same bytes | 270,979, same bytes |
+| calendar | 338,056, same bytes | 432,073, same bytes |
+
+It also repairs rare cases that #10220 broke on pages: `Number[key]` and `key in Object` with a key built at run time, and
+walks over a built-in prototype such as `Object.getOwnPropertyNames(Object.getPrototypeOf(x))`. Without a page they fail as they did before both changes.

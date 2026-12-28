@@ -15160,7 +15160,7 @@ function liftSealedBody(
     builder,
     scope,
     funcName: name,
-    returnType: irDynamic(),
+    returnType: signature.result?.kind === "numbers" ? signature.result.type : irDynamic(),
     functionCodeStrict,
     mutatedLets,
   };

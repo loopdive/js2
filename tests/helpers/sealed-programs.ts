@@ -23,14 +23,15 @@ const structs = {
   /** (#9433) The texts of the object literals that make structs. */
   literals: [] as string[],
   calls: [] as string[],
+  named: [] as string[],
   makers: [] as string[],
   /** (#9508) What is known at each `instanceof`, by its text; functions with several bodies can know several things. */
   tests: {} as Record<string, string>,
   hasArrays: false,
 };
 const { sealedFacts } = facts;
-vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector) => {
-  const real = sealedFacts(known, isVector);
+vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody) => {
+  const real = sealedFacts(known, isVector, replacesBody);
   if (structs.claims === "none") return { ...real, constructors: [], areWorthStructs: false };
   // A program that would get few structs gets none (`sealed-program.ts`).
   const makers = real.areWorthStructs ? real.constructors : [];
@@ -63,7 +64,11 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector) => {
   }
   const views = [real, ...real.bodies.values()];
   const calls = views.flatMap((view) => [...view.calls.keys()]);
-  structs.calls = [...new Set(calls.map(({ expression }) => expression.getText()))].sort();
+  const [named, others] = [true, false].map((ofNames) =>
+    calls.flatMap(({ expression }) => (ts.isIdentifier(expression) === ofNames ? [expression.getText()] : [])),
+  );
+  structs.calls = [...new Set(others)].sort();
+  structs.named = [...new Set(named)].sort();
   const tests = new Map<string, Set<string>>();
   for (const { instanceTests } of views)
     for (const [node, { passing, others }] of instanceTests) {
@@ -99,6 +104,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   structs.names = [];
   structs.literals = [];
   structs.calls = [];
+  structs.named = [];
   structs.tests = {};
   structs.hasArrays = false;
   const result = await compiling();
@@ -112,8 +118,10 @@ export const compiled = (source: string, claims: Claims, options: object = {}): 
 export const binaryOf = async (source: string, claims: Claims, options?: object): Promise<Uint8Array> =>
   (await compiled(source, claims, options)).binary;
 
+/** (#9609) Where direct calls run the function, the body that they run. */
 function functionIn(wat: string, name: string): string {
-  const start = wat.indexOf(`(func $${name} `);
+  const body = wat.indexOf(`(func $${name}__body_0 `);
+  const start = body < 0 ? wat.indexOf(`(func $${name} `) : body;
   return wat.slice(start, wat.indexOf("\n  (func", start + 1));
 }
 
@@ -141,8 +149,10 @@ async function answerIn(binary: Uint8Array): Promise<string> {
 
 /** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
 export const hadArrays = (): boolean => structs.hasArrays;
-/** (#9395) The callees of the last program's direct calls, in order and each once. */
+/** (#9395) The callees of the last program's direct calls that are no names, in order and each once. */
 export const directCalls = (): readonly string[] => structs.calls;
+/** (#9609) The functions that the last program calls directly by their names. */
+export const namedCalls = (): readonly string[] => structs.named;
 
 /** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
 export async function run(

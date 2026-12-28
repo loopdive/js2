@@ -57,6 +57,19 @@ function boundName(
   return outside();
 }
 
+/** What the scopes around `place` declare, the nearest declaration of each name. A script declares globals. */
+function declaredAround(place: ts.Node): ReadonlyMap<string, ts.Symbol> {
+  const found = new Map<string, ts.Symbol>();
+  const add = (key: string, symbol: ts.Symbol): unknown => found.has(key) || found.set(key, symbol);
+  for (let scope = place as BoundNode | undefined; scope; scope = scope.parent) {
+    if (isFile(scope) && !ts.isExternalModule(scope) && !scope.commonJsModuleIndicator) break;
+    scope.locals?.forEach((symbol, key) => add(key, symbol));
+    if (hasMembersInScope(scope)) scope.symbol?.exports?.forEach((symbol, key) => add(key as string, symbol));
+    if (nameOf(scope) !== undefined && scope.symbol) add(scope.symbol.escapedName as string, scope.symbol);
+  }
+  return found;
+}
+
 /** The declaration that `file` exports, which its own code sees as `key`. */
 function exportedAs(key: string, file: BoundFile, meaning: ts.SymbolFlags): ts.Symbol | undefined {
   const { locals, symbol } = file;
@@ -83,8 +96,8 @@ function isHiddenFrom(
 export interface BoundNames {
   /** The one symbol for all of a variable's declarations, whichever question it answers. */
   readonly merged: GlobalNames["merged"];
-  /** The globals of the library and of the program. */
-  readonly globals: GlobalNames["all"];
+  /** What declares the names that code at `place` may use, the globals of the library and of the program included. */
+  readonly around: ts.TypeChecker["getSymbolsInScope"];
   /** What `name` means at `place`, or everywhere. */
   readonly named: (
     name: string,
@@ -105,7 +118,11 @@ export function boundNames(program: Pick<SourceProgram, "getSourceFiles">): Boun
   };
   return {
     merged: globals.merged,
-    globals: globals.all,
+    around: (place, meaning) => {
+      const declared = declaredAround(place);
+      const others = globals.all().filter(({ escapedName }) => !declared.has(escapedName as string));
+      return [...declared.values(), ...others].filter(({ flags }) => flags & (meaning | SymbolFlags.ExportValue));
+    },
     named: (name, place, meaning, excludeGlobals) => {
       const outside = () => (excludeGlobals ? undefined : global(name, meaning));
       return place ? merged(boundName(name, place, meaning, () => ofWrapper(name, place) ?? outside())) : outside();
