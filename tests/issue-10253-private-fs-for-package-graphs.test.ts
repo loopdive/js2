@@ -202,7 +202,11 @@ it("shares a private filesystem across imports in one instance only", { timeout:
       exports.present = () => existsSync("${file}");`,
     );
     await yieldToRpc();
-    const build = await compileProject(entry, packageEntryCompileOptions("stylelint", { "/input.txt": "Grüße" }));
+    // This test checks module resolution and instance isolation. Skip optional optimization passes.
+    const build = await compileProject(entry, {
+      ...packageEntryCompileOptions("stylelint", { "/input.txt": "Grüße" }),
+      prefer: "quick-build",
+    });
     if (!build.success) throw new Error(JSON.stringify(build.errors));
     const module = await WebAssembly.compile(build.binary);
     for (const { module: name, name: key } of WebAssembly.Module.imports(module)) {
