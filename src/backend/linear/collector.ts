@@ -383,7 +383,7 @@ export class Collector {
     const [copies, block] = [0, 1];
     const roots = (): Variable[] =>
       this.#roots.map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
-    return this.#sink.helper("__collect_rest", [], [I32], [I32, I32], () => [
+    return this.#sink.rootVisitor("__collect_rest", [], [I32], [I32, I32], () => [
       ...this.#moveVariables(roots()),
       ...[this.#compactor.isActive, when([this.#compactor.end(), op("return")])],
       ...[from, shift, op("i32.add"), set(copies)],

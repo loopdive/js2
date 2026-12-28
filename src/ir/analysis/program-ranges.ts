@@ -19,7 +19,7 @@ import { numberPlaces, parameterPlace, placeReadBy, resultPlace, type PlaceKey }
 import { INT32 } from "./operator-ranges.js";
 import { RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { IntegerRanges, type ProgramPlaces } from "./value-ranges.js";
-import { ProgramZeros } from "./zero-signs.js";
+import { type NumberAccesses, ProgramZeros } from "./zero-signs.js";
 
 interface Place {
   readonly join: RangeJoin;
@@ -58,12 +58,14 @@ export class ProgramRanges {
       for (const [index, { type }] of params.entries()) this.addNumber(parameterPlace(unitId, index), [type]);
       this.addNumber(resultPlace(unitId), resultTypes);
     }
-    this.zeros = new ProgramZeros(functions, this.known, ofHost);
+    const accesses: NumberAccesses[] = [];
+    this.zeros = new ProgramZeros(functions, this.known, ofHost, accesses);
     for (const [key, buffer] of storage) {
       if (ofHost.has(key) || this.places.has(key)) continue;
       this.places.set(key, newPlace(startsUnseen.has(key) ? undefined : initialRange(buffer), buffer));
     }
-    for (const fn of functions) this.addSharing(fn);
+    for (const access of accesses) this.addSharing(access);
+    accesses.length = 0;
     const waiting = new Set(this.written.keys());
     for (const ranges of waiting) {
       waiting.delete(ranges);
@@ -139,8 +141,7 @@ export class ProgramRanges {
     };
   }
 
-  private addSharing(fn: IrFunction): void {
-    const { reads, writes } = this.zeros.accessesOf(fn);
+  private addSharing({ fn, reads, writes }: NumberAccesses): void {
     const read = new Set<Place>();
     const written = new Map<Place, IrValueId[]>();
     const addRead = (key: PlaceKey) => {

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const budgetBytes = 18 * 1024 * 1024;
+// JSR takes less than 20 MB of unpacked files: https://jsr.io/docs/quotas-and-limits#other-limits
+const budgetBytes = 19_500_000;
 const files = ["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "package.json", "jsr.json"];
 const directories = ["dist"];
 
@@ -24,9 +25,7 @@ console.log(
 );
 
 if (totalBytes >= budgetBytes) {
-  console.error(
-    "JSR package exceeds the 18 MiB release budget (2 MiB below the registry hard cap). Refusing to publish.",
-  );
+  console.error("JSR package exceeds the release budget of 19.5 MB (JSR takes less than 20 MB). Refusing to publish.");
   process.exit(1);
 }
 

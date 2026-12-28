@@ -186,6 +186,8 @@ export interface View {
 export class ClassObject {
   readonly kind = "class";
   readonly cells: Cells = new Cells();
+  /** The public type when this is the internal base of a builtin such as tuple. */
+  builtin?: Value;
   /** The names with an annotation in the class itself. */
   readonly annotated: string[] = [];
   /** Its instances are compared and joined by their attributes, which never change. */
@@ -246,7 +248,10 @@ export class Instance {
   readonly cells = new DictCells();
   /** `__dict__`, which is the attributes themselves. */
   readonly dict = new DictObject("dict", this.cells);
-  constructor(readonly type: ClassObject) {}
+  constructor(
+    readonly type: ClassObject,
+    readonly tupleValue?: Tuple,
+  ) {}
 }
 
 interface BodyFacts {
@@ -318,6 +323,7 @@ export interface Builtin {
   readonly kind: "builtin";
   readonly name: string;
   readonly call: (args: Arguments, at: Node) => Value;
+  readonly self?: Value;
   /** What the original has under this name is missing here. */
   readonly isAbsent?: boolean;
 }

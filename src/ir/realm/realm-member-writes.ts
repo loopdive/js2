@@ -336,8 +336,8 @@ export function nameKeyValues(
   const known = { values: new Map<string, KeyValues>(), results: new Map<string, KeyValues>() };
   const namesFrom = (read: (from: ReadonlyMap<string, KeyValues>, name: string) => KeyValues): NameKnowledge => ({
     ...builtins,
-    values: ({ text }) => read(known.values, text),
-    results: ({ text }) => read(known.results, text),
+    values: (name) => (builtins.isGlobal?.(name) ? undefined : read(known.values, name.text)),
+    results: (name) => (builtins.isGlobal?.(name) ? undefined : read(known.results, name.text)),
     elements: () => union(ONE_SOME_NUMBER, read(known.values, MISSING_ELEMENT)),
   });
   const queue = new Set<StoredName>();

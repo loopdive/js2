@@ -2,6 +2,7 @@
 
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import { lastEmitted } from "./helpers/emitted-module.js";
 import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import * as emitter from "../src/emit/binary.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
@@ -9,6 +10,8 @@ import { counter } from "./helpers/prepared-wasm-counter.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 
 it("reuses live nested descriptors in native dispatch and probes again after a miss", async () => {
+  // Each nested read must remain reachable for the receiver layout to be selected.
+  const warm = Array.from({ length: 10 }, (_, i) => "s.warm" + i + "();").join("");
   const source =
     scanner.replace("methods.word = function() {", 'methods.word = function() { if (this.input === "az") return;') +
     Array.from({ length: 132 }, (_, i) => "methods.f" + i + " = " + i + ";").join("\n") +
@@ -21,7 +24,9 @@ it("reuses live nested descriptors in native dispatch and probes again after a m
     `
  function exercise(row) {
    /** @type {any} */ var s=new Scanner();
-   if(row!==9)s.warm0();else s.input="az";
+   // Reflection keeps the receiver on the ordinary object path.
+   if(Object.getOwnPropertyDescriptor(s,"options").value !== s.options) throw 77;
+   if(row!==9){${warm}}else s.input="az";
    var alias=s.options;
    if(row===1)alias.locations=true;
    if(row===2)Object.defineProperty(alias,"version",{get:function(){s.trace+=2; return 6;}});
@@ -45,7 +50,7 @@ it("reuses live nested descriptors in native dispatch and probes again after a m
     if (!result.success) throw Error(JSON.stringify(result.errors));
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(spy.mock.calls.at(-1)![0]);
+    const mod = structuredClone(lastEmitted(spy)!);
     expect(mod.functions.some((f) => f.name === "__bind_nested_fields")).toBe(true);
     const hits = counter(mod, "hits"),
       misses = counter(mod, "misses");
