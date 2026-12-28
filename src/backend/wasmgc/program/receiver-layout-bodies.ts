@@ -120,7 +120,11 @@ export interface NativeReceiverSlots {
   /** (#10000) The copy of a whole table onto an object that has no property yet. */
   readonly copyOwn?: number;
   readonly initializers: readonly number[];
-  readonly arrays?: ArrayReadSlots & { readonly dense: DenseArrayTypes; readonly tail?: number };
+  readonly arrays?: ArrayReadSlots & {
+    readonly dense: DenseArrayTypes;
+    readonly tail?: number;
+    readonly boxNumber?: number;
+  };
   readonly sourceCallProbe?: {
     readonly probe: number;
     readonly initFunction: number;
@@ -156,9 +160,13 @@ const i32 = { kind: "i32" } as const;
 const empty = { kind: "empty" } as const;
 const unavailable = flags.accessor | flags.tombstone;
 
-// Limit the per-instance allocation to receivers of large prototypes. This is a cost heuristic only.
-// At 128 own properties the Acorn self-parse retained all hits while promoting one object instead of 8,927.
+// Only large prototypes justify displacing compact records or enabling layout code in a small program.
 export const MIN_PROTOTYPE_SIZE = 128;
+
+// A secondary receiver can share its view across methods even on a shorter prototype.
+// Apply this cost hint only at the ordinary factory, after compact allocation had its chance.
+// Root prototypes (including Object.prototype) would also admit unrelated object literals.
+const MIN_SECONDARY_PROTOTYPE_SIZE = 8;
 
 function promoteReceiver(
   original: WasmFunction<NeutralInstr>,
@@ -167,6 +175,15 @@ function promoteReceiver(
   table: NeutralInstr[],
 ): WasmFunction<NeutralInstr> {
   const { object, state, initialize, createWithPrototype } = slots;
+  const threshold: NeutralInstr[] = [n(MIN_PROTOTYPE_SIZE)];
+  if (slots.records?.construction)
+    threshold.push(
+      n(MIN_SECONDARY_PROTOTYPE_SIZE),
+      get(0),
+      recordGet(object, OBJECT_FIELD.proto),
+      { op: "object.is_null" },
+      { op: "select" },
+    );
   const make: NeutralInstr = {
     op: "record.new",
     type: subtype,
@@ -182,7 +199,7 @@ function promoteReceiver(
       ifEmpty([
         get(0),
         recordGet(object, OBJECT_FIELD.count),
-        n(MIN_PROTOTYPE_SIZE),
+        ...threshold,
         { op: "i32.ge_u" },
         ifEmpty([...original.body.slice(0, -1), ...table, make, { op: "return" }]),
       ]),

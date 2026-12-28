@@ -3,7 +3,7 @@
 // (#8427) What a host can observe of a compiled program, in a form that is equal on both backends. An object, a string
 // and a thrown value are only known to be there: their contents have another form on each backend. A program that
 // checks its own results shows them by the exception it does not throw.
-import type { CompileOptions } from "../../src/index.js";
+import type { Test262CompileOptions } from "../../src/test262/test262-prepared-entry.js";
 import { JS_FLOAT64_ADDEND, JS_TAG, jsValue } from "../../src/shared/contracts/quickjs-layout.js";
 import type { Backend } from "./neutral-programs.js";
 import { provingOutcome, type ProvingProgram } from "./prepared-proving-programs.js";
@@ -13,7 +13,7 @@ const INPUTS = new Float64Array([0, 1, 2.5, NaN]);
 new BigInt64Array(INPUTS.buffer)[3] = jsValue(JS_TAG.BOOL, 1) + JS_FLOAT64_ADDEND;
 
 /** The options that compile a program for one backend. */
-export const laneOptions = (backend: Backend): Pick<CompileOptions, "backend" | "target"> => ({
+export const laneOptions = (backend: Backend): Pick<Test262CompileOptions, "backend" | "target"> => ({
   backend,
   target: backend === "linear" ? "linear" : "standalone",
 });

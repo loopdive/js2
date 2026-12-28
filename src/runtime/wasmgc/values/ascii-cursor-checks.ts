@@ -249,7 +249,7 @@ export function checkFalsy(
 ): NeutralInstr[] {
   const same = (index: number): NeutralInstr[] => [
     get(raw),
-    objectAs(COMPARABLE_OBJECT),
+    { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
     { op: "global.get", index },
     { op: "object.same" },
     miss(1),
@@ -275,7 +275,10 @@ export function checkFalsy(
       body: [
         ...booleanPayload,
         get(raw),
-        objectIs(COMPARABLE_OBJECT),
+        // Identity comparisons accept null. Keeping the guard and both
+        // casts nullable lets a closed eqref program erase all three.
+        // Foreign carriers still go through their original ToBoolean.
+        { op: "object.is", type: COMPARABLE_OBJECT, nullable: true },
         {
           op: "if",
           blockType: empty,

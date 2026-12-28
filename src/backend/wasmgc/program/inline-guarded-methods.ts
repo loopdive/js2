@@ -6,11 +6,11 @@ import type { InvocationContextSlots } from "../../../wasm/model/module-records.
 import { MIN_TYPED_HITS, type preparedGuardedCallHeat } from "./call-target-profile.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { openingBlock, type Packed, withLocals, withReplacedRows } from "../../../wasm/physical/packed-code.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { indexPhysicalTypes, supertypeOf } from "../../../wasm/physical/type-layout.js";
+import { calleeIn, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { guardedBridge, type passReceiverArguments } from "./receiver-arguments.js";
 
-type Direct = NonNullable<ReturnType<typeof passReceiverArguments>>["direct"];
+type ReceiverCalls = NonNullable<ReturnType<typeof passReceiverArguments>>;
 /** What is known about calls that no guard protects any longer, by their rows. */
 export type InlinedGuardSites = Map<number, InlinedGuardSite>;
 interface InlinedGuardSite {
@@ -43,17 +43,58 @@ export function inlineGuardedMethods<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(
   mod: Packed<M>,
-  direct: Direct | undefined,
+  direct: ReceiverCalls["direct"] | undefined,
   authenticated?: InlinedGuardSites,
   typedWrappers?: ReadonlyMap<number, number>,
   heat?: ReturnType<typeof preparedGuardedCallHeat>,
+  adapted?: ReceiverCalls["adapted"],
 ): Packed<M> {
-  if (!direct?.size || mod.imports.length) return mod;
+  if (!direct || (!direct.size && !adapted?.size) || mod.imports.length) return mod;
   const { code } = mod;
   const types = indexPhysicalTypes(mod.types).entries;
+  const callee = calleeIn(mod);
+  const sources = mod.invocationContext?.sourceMethods;
+  const units =
+    sources && heat?.size
+      ? new Map(sources.targets.map((t) => [physicalFunctionIndex(mod, t.handle), t.unitId]))
+      : undefined;
   const target = (op: NeutralInstr | undefined) =>
     op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
-  function candidate(index: number, entry: number, call: number) {
+  // The value adapter may have changed since view projection. Require the
+  // entire current body to discard only the closure and forward the rest
+  // (including the receiver and its view) in the original order.
+  function project(ops: NeutralInstr[], call: number, adapter: number, entry: number) {
+    const fn = mod.functions[adapter];
+    const sig = fn && types[fn.typeIdx]?.definition;
+    if (!fn || fn.exported || fn.locals.length || sig?.kind !== "func") return;
+    const start = code.start(fn.list);
+    const invoke = code.end(fn.list) - 2;
+    if (!sig.params.length || invoke - start !== sig.params.length - 1) return;
+    for (let row = start; row < invoke; row++) if (!code.is(row, "local.get", row - start + 1)) return;
+    if (
+      callee(invoke) !== entry ||
+      !code.is(invoke + 1, "return") ||
+      call !== ops.length - 2 ||
+      call !== 11 + sig.params.length ||
+      ops[1]?.op !== "object.is" ||
+      ops[1].nullable ||
+      ops[10]?.op !== "local.get" ||
+      ops[10].index !== 1 ||
+      ops[11]?.op !== "object.as" ||
+      !ops.slice(12, call).every((op) => op.op === "local.get")
+    )
+      return;
+    // The guard tested the very same local. Only a cast to that carrier
+    // or a declared ancestor is redundant on its successful edge.
+    let carrier = ops[1].type;
+    while (carrier !== ops[11].type) {
+      const parent = supertypeOf(types[carrier]?.definition);
+      if (parent == null || parent < 0 || parent >= carrier) return;
+      carrier = parent;
+    }
+    return invoke;
+  }
+  function candidate(index: number, entry: number, call: number, adapter?: number) {
     const fn = mod.functions[index];
     const sig = fn && types[fn.typeIdx]?.definition;
     if (
@@ -72,32 +113,56 @@ export function inlineGuardedMethods<
     const miss = code.shallowOps(fn.list) as NeutralInstr[];
     if (
       !guardedBridge(guard.block, types) ||
-      target(hit[call]) !== entry ||
+      target(hit[call]) !== (adapter ?? entry) ||
       hit.at(-1)?.op !== "return" ||
       !straight(hit.slice(10, -1)) ||
       !straight(miss.slice(1))
     )
       return;
-    const cost = hit.length + miss.length + sig.params.length;
+    const invoke = adapter === undefined ? undefined : project(hit, call, adapter, entry);
+    if (adapter !== undefined && invoke === undefined) return;
+    // Projection omits the guarded closure load and cast. Retain the actual
+    // invoke row of the adapter, including its original call metadata.
+    const cost = hit.length + miss.length + sig.params.length - (invoke === undefined ? 0 : 2);
     if (cost > MAX_WRAPPER_COST) return;
     const tag = hit[7];
     const dispatcher = target(miss.at(-1));
     const slow = dispatcher === undefined ? undefined : mod.functions[dispatcher];
     const missType = slow && types[slow.typeIdx]?.definition;
-    const source = tag?.op === "i32.const" ? tag.value : undefined;
+    // A closure-value adapter is not a direct source-method ABI.
+    const source = adapter === undefined && tag?.op === "i32.const" ? tag.value : undefined;
+    const unit = source === undefined ? undefined : units?.get(source);
     const arity = missType?.kind === "func" ? missType.params.length - 2 : undefined;
-    return { fn, guard, cost, entry, params: sig.params, result: sig.results[0]!, uses: 0, call, source, arity };
+    return {
+      fn,
+      guard,
+      invoke,
+      cost,
+      entry,
+      params: sig.params,
+      result: sig.results[0]!,
+      uses: 0,
+      hot: 0,
+      hotOnly: false,
+      typed: false,
+      call,
+      source,
+      unit,
+      arity,
+    };
   }
 
-  /** `unit` is the method behind a typed wrapper. */
-  const plans = new Map<number, NonNullable<ReturnType<typeof candidate>> & { readonly unit?: string }>();
+  type Plan = NonNullable<ReturnType<typeof candidate>>;
+  const plans = new Map<number, Plan>();
   for (const [index, { entry, call }] of direct) {
     const plan = candidate(index, entry, call);
     if (plan) plans.set(index, plan);
   }
-  const sources = mod.invocationContext?.sourceMethods;
-  if (typedWrappers?.size && authenticated && sources && heat?.size) {
-    const units = new Map(sources.targets.map((t) => [physicalFunctionIndex(mod, t.handle), t.unitId]));
+  for (const [index, { entry, adapter, call }] of adapted ?? []) {
+    const plan = candidate(index, entry, call, adapter);
+    if (plan) plans.set(index, plan);
+  }
+  if (typedWrappers?.size && authenticated && units) {
     for (const [wrapper, entry] of typedWrappers) {
       const fn = mod.functions[wrapper];
       const guard = fn && openingBlock(code, fn.list);
@@ -105,24 +170,25 @@ export function inlineGuardedMethods<
       // Word forwarding can append additional operands after the adapter
       // was created. Require the exact registered hit just before return.
       const plan = candidate(wrapper, entry, guard.block.body.length - 2);
-      if (!plan || plan.source === undefined || plan.arity === undefined) continue;
-      const unit = units.get(plan.source);
-      if (!unit) continue;
-      plans.set(wrapper, { ...plan, unit });
+      if (!plan?.unit || plan.arity === undefined) continue;
+      plan.typed = plan.hotOnly = true;
+      plans.set(wrapper, plan);
     }
   }
   if (!plans.size) return mod;
 
-  // Count and emit precisely the same copies. A cold or unprofiled use of
-  // a typed bridge keeps its original call and consumes no expansion budget.
-  function eligible(row: number) {
-    const callee = code.callee(row);
-    if (callee === undefined) return;
-    const plan = plans.get(physicalFunctionIndex(mod, callee));
-    if (plan?.unit === undefined) return plan;
+  // A widely shared bridge may be hot at only one or two source calls.
+  // Count and emit the same copies, preserving the guard at every site.
+  function hot(row: number, plan: Plan) {
+    if (!plan.unit) return false;
     const profile = methodProfile(row);
     const edge = profile && heat?.get(profile.unitId)?.get(profile.value)?.get(plan.unit);
-    if (edge?.inline && edge.inline.arity === plan.arity && edge.hits >= MIN_TYPED_HITS) return plan;
+    return edge?.inline && edge.inline.arity === plan.arity && edge.hits >= MIN_TYPED_HITS;
+  }
+  function eligible(row: number) {
+    const id = callee(row);
+    const plan = id === undefined ? undefined : plans.get(id);
+    if (plan && (!plan.hotOnly || hot(row, plan))) return plan;
   }
   function methodProfile(row: number) {
     const op = code.part(row);
@@ -145,16 +211,21 @@ export function inlineGuardedMethods<
         const plan = eligible(row);
         if (!plan) continue;
         plan.uses++;
+        if (units && !plan.typed && hot(row, plan)) plan.hot++;
         callers.add(index);
       }
     }
   }
   // The ordinary lane is often saturated before private bridges are
   // considered. Limit these separately without displacing existing plans.
-  const remaining = [MAX_EXPANSION, MAX_TYPED_EXPANSION];
+  const remaining = [MAX_EXPANSION, MAX_TYPED_EXPANSION, MAX_TYPED_EXPANSION];
   for (const [index, plan] of plans) {
+    if (plan.uses > MAX_USES && plan.hot) {
+      plan.hotOnly = true;
+      plan.uses = plan.hot;
+    }
     const cost = plan.cost * plan.uses;
-    const lane = plan.unit === undefined ? 0 : 1;
+    const lane = plan.typed ? 1 : adapted?.has(index) ? 2 : 0;
     if (!plan.uses || plan.uses > MAX_USES || cost > remaining[lane]!) plans.delete(index);
     else remaining[lane] = remaining[lane]! - cost;
   }
@@ -164,7 +235,12 @@ export function inlineGuardedMethods<
   const bodies = new Map(
     Array.from(plans.values(), (plan) => {
       const [row, ...miss] = code.rowsOf(plan.fn.list) as [number, ...number[]];
-      const hit = code.add([...code.rowsOf(plan.guard.list).slice(0, -1), { op: "br", depth: 1 }]);
+      const fast = code.rowsOf(plan.guard.list).slice(0, -1);
+      if (plan.invoke !== undefined) {
+        fast.splice(10, 2);
+        fast[fast.length - 1] = plan.invoke;
+      }
+      const hit = code.add([...fast, { op: "br", depth: 1 }]);
       return [plan, code.add([{ of: row, nested: [hit] }, ...miss])];
     }),
   );
@@ -192,7 +268,7 @@ export function inlineGuardedMethods<
           source,
           arity,
           profile,
-          ...(plan.unit !== undefined && { typedEntry: plan.entry }),
+          ...(plan.typed && { typedEntry: plan.entry }),
         });
       }
       const block: NeutralInstr = { op: "block", blockType: { kind: "val", type: plan.result }, body: [] };

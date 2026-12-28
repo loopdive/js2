@@ -61,6 +61,7 @@ import { runHarness as runPrettier } from "../tests/dogfood/prettier-harness.mjs
 import { runHarness as runPrettierUpstreamSuite } from "../tests/dogfood/prettier-upstream-suite.mjs";
 import { runHarness as runReact } from "../tests/dogfood/react-harness.mjs";
 import { reactSuiteTests, runReactDomSuite, runReactSuite } from "../tests/dogfood/react-jest-suite.mjs";
+import { runHarness as runLinkedomUpstreamSuite } from "../tests/dogfood/linkedom-upstream-suite.mjs";
 import { runHarness as runLitUpstreamSuite } from "../tests/dogfood/lit-upstream-suite.mjs";
 import { runHarness as runHonoUpstreamSuite } from "../tests/dogfood/hono-upstream-suite.mjs";
 import { runHarness as runLodashUpstreamSuite } from "../tests/dogfood/lodash-upstream-suite.mjs";
@@ -161,6 +162,7 @@ const UPSTREAM_SUITE_RUNNERS = new Map([
   ["typescript", runTypescriptUpstreamSuite],
   ["uuid", runUuidUpstreamSuite],
   ["webpack", runWebpackUpstreamSuite],
+  ["linkedom", runLinkedomUpstreamSuite],
 ]);
 
 const CONFIGURED_UPSTREAM_NAMES = NPM_COMPAT_UPSTREAM_SOURCES.filter((entry) => entry.suiteScript)
