@@ -41,7 +41,6 @@ import {
   packagePerfEntry,
   resolvedDriverProgram,
 } from "./lib/npm-compat-driver-program.mjs";
-import { optimizeBinaryAsync } from "../src/optimize.ts";
 
 import { loadRuntimeInput } from "../tests/dogfood/acorn-runtime-input.mjs";
 import { runHarness as runAcorn } from "../tests/dogfood/acorn-harness.mjs";
@@ -96,6 +95,7 @@ import { setupNpmCompatCatalogPackage } from "../tests/dogfood/npm-compat-catalo
 import {
   buildNpmCompatPerfDriver,
   getNpmCompatPerfSpec,
+  withProbeEnvironment,
   labelDriverShapeRefusal,
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
 } from "../tests/dogfood/npm-compat-perf-specs.mjs";
@@ -136,7 +136,7 @@ import {
   hasPopularEntry,
   declarationsOnly,
 } from "../tests/dogfood/popular/setup.mjs";
-import { checkDeclarations, compareSamples, sampleEvidence } from "../tests/dogfood/popular/evidence.mjs";
+import { checkDeclarations, compareModuleSamples, sampleEvidence } from "../tests/dogfood/popular/evidence.mjs";
 import { createPackageEntryHarness } from "../tests/dogfood/package-entry-harness.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -450,8 +450,9 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
+  const compileOptions = lane.target === "linear" ? LINEAR_COMPILE : { target: "standalone" };
   const build = await compilePreparedBenchmark(lane.program, {
-    ...(lane.target === "linear" ? LINEAR_COMPILE : { target: "standalone" }),
+    ...compileOptions,
     // The lane's checksum against Node says whether the operation reached such code.
     unsupportedCode: "throw",
   });
@@ -465,7 +466,7 @@ async function buildPreparedLaneBinary(lane, fail) {
   }
   writeUnoptimizedInspectBinary(build.binary);
   const optimized = await optimizeStandaloneLaneBinary(build.binary, {
-    optimize: optimizeBinaryAsync,
+    target: compileOptions.target,
     requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
     deadline: standaloneOptimizationDeadline(),
     preserveNames: preserveDebugNames,
@@ -586,13 +587,19 @@ async function measurePreparedLane(lane) {
       phase: "checksum",
       ...timings,
       firstBatchDurationMs,
+      ...(lane.sampleCount && Number.isFinite(expectedChecksum)
+        ? { apiTests: compareModuleSamples(lane, module) }
+        : {}),
     });
   }
   const checked = { ...timings, firstBatchDurationMs, expectedChecksum, actualChecksum };
   if (lane.sampleCount) {
-    checked.apiTests = compareSamples(lane.sampleCount, lane.nodeOperation, wasmBatch);
+    checked.apiTests = compareModuleSamples(lane, module, wasmBatch);
     const tests = checked.apiTests;
-    if (tests.status === "blocked") return fail("oracle-unavailable", tests.reason, { phase: "api", ...checked });
+    if (tests.status === "blocked") {
+      const status = tests.cases.some((test) => test.error !== undefined) ? "runtime-error" : "oracle-unavailable";
+      return fail(status, tests.reason, { phase: "api", ...checked });
+    }
     if (tests.passed !== tests.total)
       return fail("result-mismatch", "One or more API inputs differed from Node", { phase: "api", ...checked });
   }
@@ -917,7 +924,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const lanes = await resolveStandalonePerfLanes({
     bounded: !perfOnly,
     selected: SELECTED_PERF_LANES,
-    inProcess: measureLane,
+    inProcess: (lane) => withProbeEnvironment(spec, () => measureLane(lane)),
     inChild: (lane) => perfLaneInChild(name, lane),
   });
   return packagePerfRecord(spec.sampleOp, lanes, spec.workloadId);
@@ -1651,9 +1658,9 @@ const summary = {
     compilerPath: PREPARED_COMPILER_PATH,
     optimizationLevels: { standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL },
     optimizationPassPolicy:
-      "Binaryen O4 is requested. Standardized-EH modules may omit only the unsupported Flatten pass; the omission is recorded on each affected lane. " +
-      "Standalone lanes lower the level when the raw module is too large or the lane budget too small for it, or when a level fails; " +
-      "the level that produced the measured artifact is recorded as optimizationLevel, with optimizationLevelRequested, optimizationLevelReason and optimizationAttempts beside it (#6742).",
+      "The report requests Binaryen O4 and the compiler's static branch hints for WasmGC. No branch profile is used. " +
+      "Each lane records any omission of the unsupported Flatten pass. Size, time or optimizer failures can lower the level. " +
+      "See optimizationLevel for the measured build and optimizationLevelRequested, optimizationLevelReason and optimizationAttempts for the budget decisions (#6742).",
     inputModes: {
       "compile-time-static": "package, test driver, and fixed inputs are visible to the Wasm compiler",
       "runtime-dynamic":
