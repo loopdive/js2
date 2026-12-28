@@ -1,19 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9067) Conditions that the types of their operands decide, such as `typeof module === "undefined"`. What only
-// another environment runs counts for nothing in an audit, (#9999) and in a compiled program where a name or a property
-// decides it that nothing declares or stores.
+// another environment runs counts for nothing in an audit. (#9999, #10051) A compiled program runs in one environment:
+// there, only names and properties decide that are missing for certain, or that are of the language for certain.
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { ts as api } from "../../../ts-api.js";
 import { leavesEarly } from "../../control-flow/jumps.js";
+import { onlyBuiltIn } from "./only-built-in.js";
 import { isNullish, isPrimitive, keep, type Known, type Type } from "./known.js";
 
 const { SyntaxKind } = api;
 
-/** Undefined for an object that is only known by a name. */
-function typeofOf(type: Type): string | undefined {
+/** `typeof` of a value of the type. Undefined for an object that is only known by a name. */
+export function typeofOf(type: Type): string | undefined {
   if (typeof type !== "string") return type.code ? "function" : "object";
   if (type === "null") return "object";
   if (!isPrimitive(type)) return undefined;
@@ -30,6 +31,10 @@ function common(known: Known, test: (type: Type) => boolean | undefined): boolea
 /** A primitive type does not tell. */
 const truthOf = (type: Type): boolean | undefined =>
   typeof type !== "string" ? true : isNullish(type) ? false : undefined;
+
+/** (#10051) A function of the language that has kept its prototype. */
+const isPlainFunction = (type: Type): boolean =>
+  typeof type !== "string" && type.isBuiltIn && onlyBuiltIn(type.prototypes) === "Function.prototype";
 
 /** Whether the condition holds each time that it is asked, or never does, going by what `valueAt` gives so far. */
 export function decided(condition: ts.Expression, valueAt: (node: ts.Expression) => Known): boolean | undefined {
@@ -50,6 +55,10 @@ export function decided(condition: ts.Expression, valueAt: (node: ts.Expression)
     return isEqual === undefined ? undefined : isEqual !== test.isNegated;
   }
   const kind = api.isBinaryExpression(node) ? node.operatorToken.kind : undefined;
+  if (api.isBinaryExpression(node) && kind === SyntaxKind.InstanceOfKeyword)
+    return onlyBuiltIn(valueAt(node.right)) === "Function" && common(valueAt(node.left), isPlainFunction)
+      ? true
+      : undefined;
   if (
     api.isBinaryExpression(node) &&
     (kind === SyntaxKind.AmpersandAmpersandToken || kind === SyntaxKind.BarBarToken)

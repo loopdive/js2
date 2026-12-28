@@ -5,6 +5,7 @@
  */
 import type { LibraryImage } from "../compiler/library-image.js";
 import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
+import { threadedProgram, withPrograms } from "../compiler/worker-programs.js";
 import type { CompileResult } from "../index.js";
 import type { BuildPreference } from "../shared/contracts/build-preference.js";
 import { printedText, thrownKinds, thrownText } from "../shared/contracts/native-output.js";
@@ -16,7 +17,8 @@ import {
   requiredPreparedFrontendFailure,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
-import { type ProgramFiles, readProgramFiles } from "./program-files.js";
+import { missingModule, type ProgramFiles, readProgramFiles } from "./program-files.js";
+import { threadsOf } from "./thread-cluster.js";
 
 /** What to build, as plain data. */
 export interface BuildRequest {
@@ -64,6 +66,7 @@ const UNSUPPORTED = "js2: not supported yet: ";
 export function compileProgram(
   files: ProgramFiles,
   { module, libraries, images, prefer }: Omit<RunRequest, "file">,
+  { asksHost = false, isThread = false } = {},
 ): Promise<CompileResult> {
   const options: Test262CompileOptions = {
     wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -74,13 +77,14 @@ export function compileProgram(
     enforceJsEarlyErrors: true,
     deferTopLevelInit: true,
     exceptionKindExport: true,
+    ...(isThread ? { environment: "wasi", isThread } : { hostServices: asksHost }),
     emitWat: false,
     moduleGoal: module,
     inferModuleStrictArguments: module,
     scriptGoal: !module,
     importableModules: files.importable,
     realmLibraries: libraries,
-    libraryImages: prefer === "quick-build" ? images : undefined,
+    libraryImages: prefer === "quick-build" && !isThread ? images : undefined,
     prefer,
   };
   return files.linksModules
@@ -97,6 +101,11 @@ function compileFailure(result: CompileResult): string | undefined {
   if (!first) return `${prefix}the program does not compile`;
   return `${prefix}${first.message} (${first.file ?? "program"}:${first.line}:${first.column})`;
 }
+
+const failsToParse = (result: CompileResult): boolean => {
+  const failure = requiredPreparedFrontendFailure(result);
+  return failure !== undefined && failure.phase !== "resolution";
+};
 
 /** The code that ended the program because it could not be compiled; undefined: it ended for another reason. */
 function unsupportedCode(error: unknown, program: BuiltProgram, exports: Exports): string | undefined {
@@ -123,16 +132,37 @@ function uncaught(error: unknown, program: BuiltProgram, exports: Exports): stri
   return text.includes(kind) ? `Uncaught ${text}` : `Uncaught ${kind}: ${text}`;
 }
 
-export async function buildProgram(request: RunRequest): Promise<Build> {
-  const result = await compileProgram(readProgramFiles(request.file), request);
+export const buildProgram = (request: RunRequest): Promise<Build> =>
+  buildFiles(readProgramFiles(request.file, request.module), request);
+
+/** Builds the program of `files` with those that it starts on other threads, which are commands. */
+async function buildFiles(files: ProgramFiles, request: RunRequest, within: readonly string[] = []): Promise<Build> {
+  const threaded = await threadedProgram(files.linked, within, (text, inner) =>
+    buildFiles(loneScript(text), { ...request, module: false }, inner),
+  );
+  const result = await compileProgram(
+    { ...files, linked: threaded?.files ?? files.linked },
+    { ...request, libraries: [...request.libraries, ...(threaded ? [threaded.library] : [])] },
+    { asksHost: threaded !== undefined, isThread: within.length > 0 },
+  );
   const failure = compileFailure(result);
+  // A module links after it was parsed, and all it requests was loaded.
+  if (files.missing !== undefined && !failsToParse(result)) throw missingModule(files.missing);
   if (failure !== undefined) return { failure };
+  const programs = threaded?.programs.map(({ binary }) => binary);
   return {
-    binary: result.binary,
+    binary: programs ? withPrograms(result.binary, programs) : result.binary,
     abortSites: (requiredPreparedAbortSites(result) ?? []).map(({ detail }) => ({ detail })),
     abortBodies: (requiredPreparedAbortBodies(result) ?? []).map(({ name, detail }) => ({ name, detail })),
   };
 }
+
+const loneScript = (text: string): ProgramFiles => ({
+  entry: "./worker.js",
+  linked: { "./worker.js": text },
+  importable: {},
+  linksModules: false,
+});
 
 /** Runs the program and answers the exit code. `build` may leave the compiling to another process. */
 export async function runProgram(
@@ -148,7 +178,8 @@ export async function runProgram(
   }
   const module = new WebAssembly.Module(program.binary as BufferSource);
   const compiled = performance.now();
-  const { exports } = new WebAssembly.Instance(module, {});
+  const threads = threadsOf(module);
+  const { exports } = new WebAssembly.Instance(module, threads?.imports ?? {});
   let exitCode = 0;
   const step = (name: string): void => {
     try {
@@ -161,6 +192,7 @@ export async function runProgram(
   step("__module_init");
   step("__drain_microtasks");
   out(printedText(exports));
+  threads?.end({ exitCode });
   if (request.times) {
     const [compiling, running] = [compiled - start, performance.now() - compiled].map((ms) => ms.toFixed(1));
     err(`js2: compiled in ${compiling} ms, ran in ${running} ms\n`);

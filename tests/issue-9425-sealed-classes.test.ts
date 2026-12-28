@@ -196,7 +196,7 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
       "a test for a private name",
       `class A { #n; constructor(v) { this.#n = v; this.v = v; } get2() { return #n in this; } }`,
     ],
-    ["a computed name", `class A { constructor(v) { this.v = v; } ["get" + 2]() { return this.v; } }`],
+    ["a computed name", `class A { constructor(v) { this.v = v; } ["get" + String(2)]() { return this.v; } }`],
     ["super", `class A { constructor(v) { this.v = v; } get2() { return typeof super.toString + this.v; } }`],
     ["new.target", `class A { constructor(v) { this.v = v; this.t = new.target === A; } get2() { return this.t; } }`],
     ["arguments", `class A { constructor(v) { this.v = arguments.length; } get2() { return this.v; } }`],

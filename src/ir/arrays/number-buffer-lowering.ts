@@ -5,6 +5,7 @@
  * converted where it is used. An index that names no element reads `undefined` and stores nothing.
  */
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { NEGATED_EQUALITIES } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
 import { isDiscardedValue } from "../analysis/i32-slots.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -167,10 +168,6 @@ export function lowerMissingEquality(
     );
   return builder.emitIfElseValue(differs, isOneNumber, () => bool(!isNegated), BOOL);
 }
-const NEGATED_EQUALITIES: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.ExclamationEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-]);
 /** The value is a missing element: a number is one if it is NaN, which it is for no other reason. */
 const isMissing = (builder: IrFunctionBuilder, value: IrValueId): IrValueId =>
   isDynamic(value, builder)

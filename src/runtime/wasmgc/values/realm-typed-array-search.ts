@@ -22,6 +22,7 @@ import {
   carrierLocal,
   carrierOf,
   elementSize,
+  inSharedMemory,
   LITTLE_ENDIAN,
   readBits,
   slotOf,
@@ -115,11 +116,12 @@ function toWantedElement(d: RealmBufferOperands, at: ReturnType<typeof searchLoc
     { op: "i32.add" },
     set(byte),
   ];
+  const upwards = inSharedMemory(d, view, { kind: "empty" }, () => amongIntegers(1), amongBytesUpwards);
   const amongIntegersOfSize: NeutralInstr[] = [
     ...equals(size, 4),
     ifEmpty(amongIntegers(4), [
       ...equals(size, 2),
-      ifEmpty(amongIntegers(2), [...equals(step, 1), ifEmpty(amongBytesUpwards, amongIntegers(1))]),
+      ifEmpty(amongIntegers(2), [...equals(step, 1), ifEmpty(upwards, amongIntegers(1))]),
     ]),
   ];
   return TYPED_ARRAY_ELEMENTS.reduce<NeutralInstr[]>(

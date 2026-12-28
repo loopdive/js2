@@ -23,9 +23,10 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { asciiTokenRegionOperand } from "../../../shared/contracts/ascii-token-region.js";
-import { descriptorUse } from "./own-layout-read.js";
+import { descriptorUse, ordinaryOwnerBefore } from "./own-layout-read.js";
 import { checkedMap } from "./literal-field-tests.js";
-import { proofHit, type NestedProof } from "./nested-field-proof.js";
+import { oneBlockDeeper } from "../../../wasm/model/branch-targets.js";
+import { proofHit, reserveNestedProof, type NestedProof } from "./nested-field-proof.js";
 import type { ReceiverFieldOwner } from "./receiver-field-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { boundRead } from "./receiver-written-values.js";
@@ -38,6 +39,22 @@ const ret: NeutralInstr = { op: "return" };
 const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
 type Readers = { value?: number; predicate?: number };
 
+// A method call can push its receiver, saved callee and earlier arguments
+// between saving the root and reading the leaf. Only stack-local copies
+// are transparent. Stop at any operation that could run JS or change a local.
+function nestedArgument(ops: NeutralInstr[], start: number) {
+  const save = ops[start];
+  if (save?.op !== "local.set") return;
+  for (let at = start + 1; at <= start + 5; at++) {
+    const load = ops[at];
+    if (load?.op !== "local.get") return;
+    if (load.index !== save.index) continue;
+    const key = ops[at + 1];
+    if (key?.op !== "global.get") return;
+    return { save, load, key, prefix: ops.slice(start + 1, at), next: at + 2 };
+  }
+}
+
 export function nestedReceiverCandidates(
   mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
@@ -46,17 +63,14 @@ export function nestedReceiverCandidates(
   const groups = new Map<number, Map<number, number>>();
   const match = directCallMatcher(mod);
   function count(root: number, ops: NeutralInstr[], i: number) {
-    const [save, load, key, third, call] = ops.slice(i + 4, i + 9);
+    if (fused === undefined || !match(ops[i + 3], fused)) return;
+    const argument = nestedArgument(ops, i + 4);
+    if (!argument) return;
+    const { key, next } = argument;
     if (
-      fused === undefined ||
-      !match(ops[i + 3], fused) ||
-      save?.op !== "local.set" ||
-      load?.op !== "local.get" ||
-      load.index !== save.index ||
-      key?.op !== "global.get" ||
       !literalPropertyKey(mod.globals[key.index], slots.hashedString) ||
-      third?.op !== "i32.const" ||
-      !match(call, fused)
+      ops[next]?.op !== "i32.const" ||
+      !match(ops[next + 1], fused)
     )
       return;
     let leaves = groups.get(root);
@@ -385,17 +399,12 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
         if (op.op === "local.get" && ops[i + 2]?.op === "sequence.get") {
           const read = boundRead(ops, i, s, (o) => match(o, binder));
           if (read && read.slot === plan.rootSlot && read.key === plan.root) {
-            const [save, load, key, cast] = ops.slice(read.end, read.end + 4);
-            if (
-              save?.op === "local.set" &&
-              load?.op === "local.get" &&
-              save.index === load.index &&
-              save.index !== read.view &&
-              key?.op === "global.get" &&
-              plan.fields.has(key.index)
-            ) {
+            const arg = nestedArgument(ops, read.end);
+            if (arg && arg.save.index !== read.view && plan.fields.has(arg.key.index)) {
+              const { save, load, key, prefix, next } = arg;
+              const cast = ops[next];
               const typed = cast?.op === "object.as" && !cast.nullable && cast.type === s.hashedString;
-              const end = read.end + (typed ? 5 : 4);
+              const end = next + (typed ? 2 : 1);
               const diagnostic = ops[end - 1],
                 call = ops[end];
               const target = typed
@@ -406,7 +415,9 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
               if (diagnostic?.op === "i32.const" && target !== undefined && !forcesMiss()) {
                 const slot = plan.fields.get(key.index)!;
                 const predicate = target === readers.predicate;
-                const inline = predicate ? predicateBudget > 0 : slot === hotSlot && valueBudget > 0;
+                const inline = predicate
+                  ? predicateBudget > 0
+                  : (slot === hotSlot || prefix.length > 0) && valueBudget > 0;
                 const resume: NeutralInstr[] = [
                   get(read.view),
                   load,
@@ -417,8 +428,15 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
                   },
                 ];
                 const original = ops.slice(i, read.end + 1);
-                const proof = inline && !predicate && read.cached !== read.view ? plan.proof : undefined;
-                if (!proof) out.push(...original);
+                // Only the predicates already covered by the active view's
+                // write barriers are known false. An ordinary live slot
+                // certifies a data descriptor, not the truth of its payload.
+                const covered = predicate ? plan.proof?.predicates.has(key.index) : inline;
+                // The exact bound root read writes only its cache and the saved
+                // result. A prefix cannot reference the result by construction.
+                const movable = !prefix.some((op) => op.op === "local.get" && op.index === read.cached);
+                const proof = covered && read.cached !== read.view && movable ? plan.proof : undefined;
+                let fallback = resume;
                 if (inline) {
                   if (predicate) predicateBudget--;
                   else valueBudget--;
@@ -466,23 +484,41 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
                     blockType: output,
                     body: [block([...probe, { op: "br", depth: 1 }]), ...resume],
                   };
-                  if (proof) {
-                    proof.live.add(key.index);
-                    out.push(...proofHit(proof, read.view), {
+                  fallback = [slow];
+                }
+                if (proof) {
+                  const guard = proofHit(proof, read.view);
+                  if (!predicate && slot !== hotSlot) {
+                    // A missing optional argument must not disable the shared
+                    // proof for all methods. The proof covers the root and the
+                    // nested owner. Check just this leaf's live flags locally.
+                    guard.push({
                       op: "if",
-                      blockType: output,
+                      blockType: { kind: "val", type: i32 },
                       then: [
-                        ...loadSlot(read.view, plan.rootSlot),
-                        value,
-                        tee(read.cached),
-                        save,
                         ...loadSlot(read.view, slot),
-                        value,
+                        set(cell!),
+                        ...maskOwnDataEntryFlags(entry, cell!),
+                        { op: "i32.eqz" },
                       ],
-                      else: [...original, slow],
+                      else: [n(0)],
                     });
-                  } else out.push(slow);
-                } else out.push(...resume);
+                  } else if (!predicate) proof.live.add(key.index);
+                  out.push(...prefix, ...guard, {
+                    op: "if",
+                    blockType: { kind: "val", type: predicate ? i32 : anyref },
+                    // The original root Get supplies both locals, even on a
+                    // predicate hit. Either can remain live after the branch.
+                    then: [
+                      ...loadSlot(read.view, plan.rootSlot),
+                      value,
+                      tee(read.cached),
+                      save,
+                      ...(predicate ? [n(0)] : [...loadSlot(read.view, slot), value]),
+                    ],
+                    else: [...original, ...fallback],
+                  });
+                } else out.push(...original, ...prefix, ...fallback);
                 i = end;
                 continue;
               }
@@ -500,6 +536,45 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
     if (binds(fn.body)) functions[i] = rewriteFunction(fn);
   }
   return helpers.size ? { ...mod, functions, types } : mod;
+}
+
+type CursorRoot = { end: number; key: number; use: { save: { index: number } } };
+type Probe = { at: number; save: { index: number } };
+
+/** A checked root descriptor must feed this exact ordinary owner test.
+ * Only two scratch assignments disappear. The first payload overwrites
+ * raw, and the second probe will consume the saved cell instead of base. */
+function cursorOwnerPrefix(
+  ops: NeutralInstr[],
+  s: Pick<NativeReceiverSlots, "object" | "propEntry">,
+  root: CursorRoot,
+  first: Probe,
+  last: Probe,
+  base: number,
+) {
+  if (root.end + 11 !== first.at) return false;
+  const prefix = ordinaryOwnerBefore(ops, first.at, s.object, base);
+  if (!prefix || prefix.raw.index === base || prefix.miss.depth !== 0 || prefix.reject.depth !== 0) return false;
+  const [get, value] = ops.slice(root.end, root.end + 2);
+  const [cell, payload, overwrite] = ops.slice(first.at + 15, first.at + 18);
+  const readsValue = (op: NeutralInstr | undefined) =>
+    op?.op === "record.get" && op.type === s.propEntry && op.field === PROP_ENTRY_FIELD.value;
+  if (
+    get?.op !== "local.get" ||
+    get.index !== root.use.save.index ||
+    !readsValue(value) ||
+    cell?.op !== "local.get" ||
+    cell.index !== first.save.index ||
+    !readsValue(payload) ||
+    overwrite?.op !== "local.set" ||
+    overwrite.index !== prefix.raw.index
+  )
+    return false;
+  let privateOwner = true;
+  walkInstructionDag([...ops.slice(first.at + 15, last.at), ...ops.slice(last.at + 15)], (op) => {
+    if (op.op === "local.get" && op.index === base) privateOwner = false;
+  });
+  return privateOwner;
 }
 
 // The registered native dispatch returns -1 on either descriptor miss.
@@ -540,11 +615,12 @@ export function nestedCursorSites(
   receiver: number,
   local: (type: ValType) => number,
   sentinel: number,
+  root?: CursorRoot,
 ) {
   const match = directCallMatcher(mod);
   const fields = ["locations", "version"] as const;
   const mask = flags.accessor | flags.tombstone;
-  const probes: { at: number; slot: number; save: Extract<NeutralInstr, { op: "local.set" }> }[] = [];
+  const probes: { at: number; slot: number; key: number; save: Extract<NeutralInstr, { op: "local.set" }> }[] = [];
   if (keys.get(asciiTokenRegionOperand("options")) !== plan.root) return;
   let owner: number | undefined;
   for (let at = 0; at < ops.length && probes.length < fields.length; at++) {
@@ -563,6 +639,7 @@ export function nestedCursorSites(
     const slot = key === undefined ? undefined : plan.fields.get(key);
     const use = descriptorUse(ops, at + 4, s.propEntry);
     if (
+      key === undefined ||
       slot === undefined ||
       !use ||
       use.slow.some((o) => o.op === "br_if" && o.depth !== 1) ||
@@ -574,7 +651,7 @@ export function nestedCursorSites(
     )
       return;
     owner = base.index;
-    probes.push({ at, slot, save: use.save });
+    probes.push({ at, slot, key, save: use.save });
   }
   if (probes.length !== 2 || owner === undefined) return;
   const first = probes[0]!,
@@ -602,7 +679,7 @@ export function nestedCursorSites(
   // on the shared miss vector. Retry a cold or retired binding once before
   // entering the JS path, which can itself retire the view on every call.
   const retried = local(i32);
-  sites.set(first.at, (view) => [
+  const bind = (view: number): NeutralInstr[] => [
     {
       op: "loop",
       blockType: { kind: "empty" },
@@ -639,7 +716,25 @@ export function nestedCursorSites(
     },
     get(cells[0]!),
     first.save,
-  ]);
+  ];
+  // The published view proves the current root identity, ordinary flags
+  // and both data descriptors. Read their payloads at the original sites.
+  const share =
+    root &&
+    root.key === plan.root &&
+    s.fieldTest?.falseGlobal !== undefined &&
+    cursorOwnerPrefix(ops, s, root, first, last, base);
+  if (share) {
+    const proof = reserveNestedProof(mod, s, plan);
+    for (const { key } of probes) proof.live.add(key);
+    sites.set(root.end, (view) => [
+      ...proofHit(proof, view),
+      ifEmpty(
+        [...load(view, last.slot), set(cells[1]!), ...load(view, first.slot), first.save],
+        oneBlockDeeper([...ops.slice(root.end, first.at), ...bind(view)]),
+      ),
+    ]);
+  } else sites.set(first.at, bind);
   sites.set(last.at, () => [get(cells[1]!), last.save]);
-  return { sites, refill };
+  return { sites, refill, end: (at: number) => (at === last.at ? last : first).at + 15 };
 }

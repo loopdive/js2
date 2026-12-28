@@ -12,33 +12,16 @@ import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 import type { NumberMemoryUses } from "./number-memory-uses.js";
+import { onlyBuiltIn, spelledBuiltIn } from "./only-built-in.js";
 import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
 export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
-
-/** The path of the built-in object that the value is, where it can be no other. */
-export const onlyBuiltIn = ({ types, open }: Known): string | undefined => {
-  const [type, ...others] = types;
-  if (open || others.length > 0 || typeof type !== "object" || !type.isBuiltIn) return undefined;
-  return typeof type.origin.at === "string" ? type.origin.at : undefined;
-};
-
-/**
- * Whether `node` spells the function `path` of the language, as in `Array.from`, by a name that the file does not declare.
- * Reading it has no effect then, so nobody has to.
- */
-export function isSpelled(node: ts.Expression, path: string, known: KnownTypes): boolean {
-  if (onlyBuiltIn(known.expression(node)) !== path) return false;
-  const [owner, name] = path.split(".");
-  if (name === undefined) return api.isIdentifier(node) && node.text === owner && !known.declarationOf(node);
-  return api.isPropertyAccessExpression(node) && node.name.text === name && isSpelled(node.expression, owner!, known);
-}
 
 /** (#9872) What the call asks `Array.isArray` about. */
 export function askedForArray(call: ts.CallExpression, known: KnownTypes): ts.Expression | undefined {
   const [asked, ...others] = call.arguments;
   if (!asked || others.length > 0 || api.isSpreadElement(asked) || api.isOptionalChain(call)) return undefined;
-  return isSpelled(call.expression, "Array.isArray", known) ? asked : undefined;
+  return spelledBuiltIn(call.expression, known) === "Array.isArray" ? asked : undefined;
 }
 
 /** Whether every value is a function. */

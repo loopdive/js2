@@ -15,6 +15,10 @@
 
 const ES_EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 + index), "ESNext"];
 
+// A missing worker report used to carry false compile flags and a synthetic measurement date.
+const noReport = (pkg) => pkg.tests?.status === "refresh-failed";
+const runtimeReports = (packages) => packages.filter((pkg) => !noReport(pkg) && pkg.shape !== "declarations");
+
 class NpmCompatChart extends HTMLElement {
   static get observedAttributes() {
     return ["src", "history-src"];
@@ -64,7 +68,8 @@ class NpmCompatChart extends HTMLElement {
 
   _npmUrl(pkg, code = false) {
     const name = encodeURIComponent(String(pkg.name ?? ""));
-    const version = encodeURIComponent(String(pkg.version ?? ""));
+    if (!pkg.version) return `https://www.npmjs.com/package/${name}`;
+    const version = encodeURIComponent(String(pkg.version));
     return `https://www.npmjs.com/package/${name}/v/${version}${code ? "?activeTab=code" : ""}`;
   }
 
@@ -113,8 +118,15 @@ class NpmCompatChart extends HTMLElement {
 
     const counted = fresh != null && total != null ? ` · ${fresh} of ${total} packages` : "";
     const oldest = range?.oldest && range.oldest !== newest ? this._fmtDate(range.oldest) : "";
-    const behind = `${stale.join(", ")} last measured ${oldest || "earlier"}`;
-    return `${head}${counted} · ${behind}`;
+    const missing = new Set(
+      (data.packages ?? []).filter((pkg) => pkg.tests?.status === "refresh-failed").map((pkg) => pkg.name),
+    );
+    if (missing.size && missing.size === total) return "No measurement reports available";
+    const previous = stale.filter((name) => !missing.has(name));
+    const details = [];
+    if (previous.length) details.push(`${previous.join(", ")} last measured ${oldest || "earlier"}`);
+    if (missing.size) details.push(`${missing.size} without a report`);
+    return [head + counted, ...details].join(" · ");
   }
 
   // ratio = nodeUs / wasmUs. >1 => wasm faster. <1 => node faster.
@@ -569,11 +581,32 @@ class NpmCompatChart extends HTMLElement {
   }
 
   _card(pkg, history) {
+    if (noReport(pkg)) {
+      return `<div class="card" data-es-edition-index="${this._editionIndex(pkg)}">
+        <div class="card-top">
+          <a class="name" href="${this._npmUrl(pkg)}" target="_blank" rel="noopener">${this._esc(pkg.name)}</a>
+          ${this._editionBadge(pkg)}
+        </div>
+        <div class="rows">${this._row("status", "No measurement report available")}</div>
+      </div>`;
+    }
     const compiles = pkg.compile?.success;
     const validates = compiles === true ? pkg.validation?.validates : undefined;
-    const compileLabel = compiles === true ? "compiles" : compiles === false ? "compile failed" : "compile unknown";
-    const validationLabel =
-      validates === true ? "validates" : validates === false ? "validation failed" : "not validated";
+    const declarations = pkg.shape === "declarations";
+    const compileLabel = declarations
+      ? "types only"
+      : compiles === true
+        ? "compiles"
+        : compiles === false
+          ? "compile failed"
+          : "compile unknown";
+    const validationLabel = declarations
+      ? "no Wasm target"
+      : validates === true
+        ? "validates"
+        : validates === false
+          ? "validation failed"
+          : "not validated";
     const npmPackageUrl = this._npmUrl(pkg);
     const npmCodeUrl = this._npmUrl(pkg, true);
     const playgroundUrl = `./playground/?npm=${encodeURIComponent(String(pkg.name ?? ""))}`;
@@ -587,7 +620,9 @@ class NpmCompatChart extends HTMLElement {
       const value = this._speedFactor(ratio);
       return `<span class="speed-value ${value.cls}">${pkg.refresh?.status === "stale" ? "previous speed" : "speed"} ${value.text}</span>`;
     };
-    const speed = `
+    const speed = declarations
+      ? ""
+      : `
       <span class="speed-factor mono">
         <span class="speed-standalone-dynamic">${speedFactor(lanes.standaloneDynamic)}</span>
         <span class="speed-standalone-static">${speedFactor(lanes.standalone)}</span>
@@ -632,7 +667,9 @@ class NpmCompatChart extends HTMLElement {
     // Tests — the "own test suite" vs "differential ops" distinction is
     // load-bearing, so it is the row's own label, never blurred into one number.
     let tests;
-    if (!pkg.tests) {
+    if (declarations) {
+      tests = this._row("TypeScript consumer", this._esc(pkg.tests?.reason ?? "not checked"));
+    } else if (!pkg.tests) {
       const reason = compiles ? "runtime not verified" : "compile blocked";
       tests = this._row("tests", `<span class="muted">n/a — ${reason}</span>`);
     } else {
@@ -666,7 +703,9 @@ class NpmCompatChart extends HTMLElement {
               ? "selected upstream unit"
               : kind === "upstream-api-vectors"
                 ? "upstream API vectors"
-                : "differential ops";
+                : kind === "api-workload"
+                  ? "API vs Node"
+                  : "differential ops";
       // The pass count is over the SCORED set — tests the native oracle also
       // passes, so a failure is attributable to the compiler. React's suite is
       // welded to Jest/ReactDOM/jsdom, so most of it runs but cannot be scored.
@@ -747,7 +786,8 @@ class NpmCompatChart extends HTMLElement {
     // Perf — historical ratios stay split by input knowledge and placement;
     // full methodology lives below the dashboard.
     let perf;
-    if (!pkg.perf) {
+    if (declarations) perf = this._row("perf vs node", "not applicable");
+    else if (!pkg.perf) {
       perf = this._row("perf vs node", `<span class="muted">not measured</span>`);
     } else {
       const operation = this._operationLabel(pkg.perf.sampleOp);
@@ -795,8 +835,12 @@ class NpmCompatChart extends HTMLElement {
         }</div>
         <div class="rows">${refreshNotice}${correctness}${tests}${perf}${bugs}</div>
         <div class="card-links">
-          <a class="playground-link" href="${playgroundUrl}"
-            title="Open ${this._esc(pkg.name)} test files in the playground">Open tests in playground&nbsp;↗</a>
+          ${
+            declarations || pkg.playground?.kind === "unavailable"
+              ? ""
+              : `<a class="playground-link" href="${playgroundUrl}"
+            title="Open ${this._esc(pkg.name)} test files in the playground">Open tests in playground&nbsp;↗</a>`
+          }
           <a class="entry mono" href="${npmCodeUrl}" target="_blank" rel="noopener"
             title="View ${this._esc(pkg.entryFile)} in ${this._esc(pkg.name)} ${this._esc(pkg.version)} on npm">${this._esc(pkg.entryFile)}</a>
         </div>
@@ -812,20 +856,25 @@ class NpmCompatChart extends HTMLElement {
         (right.weeklyDownloads ?? Number.NEGATIVE_INFINITY) - (left.weeklyDownloads ?? Number.NEGATIVE_INFINITY) ||
         left.name.localeCompare(right.name),
     );
-    const failToRun = pkgs.filter((pkg) => pkg.compile?.success && !pkg.validation?.validates);
+    const types = pkgs.filter((pkg) => !noReport(pkg) && pkg.shape === "declarations");
+    const missing = pkgs.filter(noReport);
+    const runtime = runtimeReports(pkgs);
+    const failToRun = runtime.filter((pkg) => pkg.compile?.success && !pkg.validation?.validates);
     const groups = [
       {
         label: "Compiles and validates",
-        packages: pkgs.filter((pkg) => pkg.compile?.success && pkg.validation?.validates),
+        packages: runtime.filter((pkg) => pkg.compile?.success && pkg.validation?.validates),
       },
       ...(failToRun.length ? [{ label: "Fail to run", packages: failToRun }] : []),
       {
         label: "Fail to compile",
-        packages: pkgs.filter((pkg) => !pkg.compile?.success),
+        packages: runtime.filter((pkg) => !pkg.compile?.success),
       },
+      ...(missing.length ? [{ label: "No measurement report", packages: missing }] : []),
+      ...(types.length ? [{ label: "Type declarations", packages: types }] : []),
     ];
-    const compiling = pkgs.filter((p) => p.compile?.success).length;
-    const validating = pkgs.filter((p) => p.validation?.validates).length;
+    const compiling = runtime.filter((p) => p.compile?.success).length;
+    const validating = runtime.filter((p) => p.validation?.validates).length;
     const metric = (v, l) => `<div class="metric"><span class="value">${v}</span><span class="label">${l}</span></div>`;
     const packageGroup = (group) => {
       const count = group.packages.length;
@@ -856,10 +905,10 @@ class NpmCompatChart extends HTMLElement {
       </section>
       <div class="metrics" aria-live="polite">
         ${metric(pkgs.length, "packages")}
-        ${metric(`${compiling}/${pkgs.length}`, "compile")}
-        ${metric(`${validating}/${pkgs.length}`, "validate")}
+        ${metric(`${compiling}/${runtime.length}`, "compile")}
+        ${metric(`${validating}/${runtime.length}`, "validate")}
       </div>
-      <div class="coverage" aria-label="Current package results" aria-live="polite">${this._coverage(pkgs)}</div>
+      <div class="coverage" aria-label="Current package results" aria-live="polite">${this._coverage(runtime)}</div>
       ${this._editionStrip(data, pkgs)}
       <div class="chart-dashboard" data-precompilation="off">
         <div class="benchmark-toolbar">
@@ -910,9 +959,10 @@ class NpmCompatChart extends HTMLElement {
       });
       const values = this.shadowRoot.querySelectorAll(".metric .value");
       values[0].textContent = visible.length;
-      values[1].textContent = `${visible.filter((pkg) => pkg.compile?.success).length}/${visible.length}`;
-      values[2].textContent = `${visible.filter((pkg) => pkg.validation?.validates).length}/${visible.length}`;
-      this.shadowRoot.querySelector(".coverage").innerHTML = this._coverage(visible);
+      const runtime = runtimeReports(visible);
+      values[1].textContent = `${runtime.filter((pkg) => pkg.compile?.success).length}/${runtime.length}`;
+      values[2].textContent = `${runtime.filter((pkg) => pkg.validation?.validates).length}/${runtime.length}`;
+      this.shadowRoot.querySelector(".coverage").innerHTML = this._coverage(runtime);
       let empty = this.shadowRoot.querySelector(".edition-empty");
       if (!empty) {
         empty = document.createElement("p");

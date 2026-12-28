@@ -76,13 +76,20 @@ export function planStandaloneOptimization(rawBytes, requestedLevel, ceilings = 
   };
 }
 
+// Keep the budget and receipt helpers usable from plain Node without a TypeScript loader.
+async function optimizeLane(raw, { target, ...step }) {
+  const { optimizeBinaryAsync, requestedOptimization } = await import("../../src/optimize.ts");
+  const policy = target === "linear" ? {} : requestedOptimization({ target, optimize: step.level });
+  return optimizeBinaryAsync(raw, { ...policy, ...step });
+}
+
 /**
  * Optimize a raw standalone lane binary under the size/time budget.
  *
  * @param {Uint8Array} raw
  * @param {object} options
- * @param {(binary: Uint8Array, options: object) => Promise<{ binary: Uint8Array, optimized: boolean, warning?: string, timedOut?: boolean }>} options.optimize
- *   `optimizeBinaryAsync` from src/optimize.ts (injected so tests need no wasm-opt).
+ * @param {"standalone" | "linear"} [options.target]
+ * @param {typeof optimizeLane} [options.optimize]
  * @param {number} options.requestedLevel
  * @param {number} [options.deadline] `now()` value by which optimization must end.
  * @param {() => number} [options.now]
@@ -94,7 +101,7 @@ export function planStandaloneOptimization(rawBytes, requestedLevel, ceilings = 
  *   rung was running if its parent kills it at the lane budget.
  */
 export async function optimizeStandaloneLaneBinary(raw, options) {
-  const { optimize, requestedLevel, deadline, preserveNames } = options;
+  const { optimize = optimizeLane, target = "standalone", requestedLevel, deadline, preserveNames } = options;
   const now = options.now ?? (() => performance.now());
   const attemptTimeoutMs = options.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS;
   const ceilings = options.ceilings ?? STANDALONE_OPT_SIZE_CEILINGS;
@@ -120,7 +127,7 @@ export async function optimizeStandaloneLaneBinary(raw, options) {
     }
     options.onAttempt?.({ level, timeoutMs });
     const attemptStarted = now();
-    const result = await optimize(raw, { level, preserveNames, timeoutMs });
+    const result = await optimize(raw, { target, level, preserveNames, timeoutMs });
     const durationMs = Math.round(now() - attemptStarted);
     const flattenOmitted =
       level === 4 && (result.warning === O4_TRY_TABLE_FLATTEN_OMISSION || result.warning === O4_BR_ON_FLATTEN_OMISSION);

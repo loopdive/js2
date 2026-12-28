@@ -1,10 +1,38 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as descriptor } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { localGet as get, localTee as tee, i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+/** Match the ordinaryOperand check from cursorChecks immediately before a
+ * descriptor lookup. Callers that move the branches must check their targets. */
+export function ordinaryOwnerBefore(ops: readonly NeutralInstr[], at: number, base: number, owner?: number) {
+  if (at < 9) return;
+  const [raw, test, inverse, miss, load, cast, save, flags, reject] = ops.slice(at - 9, at);
+  if (
+    raw?.op !== "local.tee" ||
+    test?.op !== "object.is" ||
+    test.type !== base ||
+    test.nullable ||
+    inverse?.op !== "i32.eqz" ||
+    miss?.op !== "br_if" ||
+    load?.op !== "local.get" ||
+    load.index !== raw.index ||
+    cast?.op !== "object.as" ||
+    cast.type !== base ||
+    cast.nullable ||
+    save?.op !== "local.tee" ||
+    (owner !== undefined && save.index !== owner) ||
+    flags?.op !== "record.get" ||
+    flags.type !== base ||
+    flags.field !== OBJECT_FIELD.flags ||
+    reject?.op !== "br_if"
+  )
+    return;
+  return { raw, test, inverse, miss, load, cast, save, flags, reject };
+}
 
 // Only fuse an adjacent non-null and descriptor check. No operation between
 // the raw lookup and the second check can mutate the descriptor or run JS.

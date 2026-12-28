@@ -55,7 +55,7 @@ export function customName(payload: Uint8Array) {
   return new TextDecoder().decode(new Reader(payload).blob());
 }
 
-export function canRewriteCode(parts: readonly { id: number; payload: Uint8Array }[]) {
+export function canRewriteCode(parts: readonly { id: number; payload: Uint8Array }[], renumberLocals = false) {
   return parts.every(({ id, payload }) => {
     if (id !== 0) return true;
     const name = customName(payload);
@@ -64,7 +64,8 @@ export function canRewriteCode(parts: readonly { id: number; payload: Uint8Array
     const r = new Reader(payload);
     r.blob();
     while (r.pos < payload.length) {
-      if (r.byte() === 3) return false;
+      const subsection = r.byte();
+      if (subsection === 3 || (renumberLocals && subsection === 2)) return false;
       r.blob();
     }
     return true;

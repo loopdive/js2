@@ -240,18 +240,18 @@ jobs:
           set -euo pipefail
           pnpm run generate:npm-compat -- \
             --only "${{ matrix.package }}" \
-            --partial-output "$RUNNER_TEMP/npm-compat-${{ matrix.package }}.json"
+            --partial-output "$RUNNER_TEMP/npm-compat-${{ strategy.job-index }}.json"
 
       - name: Discard incomplete package report
         if: failure()
-        run: rm -f "$RUNNER_TEMP/npm-compat-${{ matrix.package }}.json"
+        run: rm -f "$RUNNER_TEMP/npm-compat-${{ strategy.job-index }}.json"
 
       - name: Upload package report
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: npm-compat-partial-fast-${{ matrix.package }}
-          path: ${{ runner.temp }}/npm-compat-${{ matrix.package }}.json
+          name: npm-compat-partial-fast-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/npm-compat-${{ strategy.job-index }}.json
           if-no-files-found: warn
           retention-days: 14
 

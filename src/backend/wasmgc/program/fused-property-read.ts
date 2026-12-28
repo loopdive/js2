@@ -12,7 +12,7 @@ import { isLocalAccess, walkInstructionDag, rewriteChildren, withBody } from "..
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { type Packed, unpackModule } from "../../../wasm/physical/packed-code.js";
+import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 
@@ -29,6 +29,7 @@ import { specializeGuardedFieldPredicates } from "./guarded-field-predicates.js"
 import { groupGuardedFieldMisses } from "./grouped-field-misses.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
 import { foldSloppyReceivers } from "./sloppy-receiver-prologue.js";
+import { specializeLiteralArguments } from "./literal-string-equality.js";
 import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
 import { wideRecords } from "./wide-records.js";
@@ -40,7 +41,7 @@ import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
 import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
 import { inlineGuardedMethods, type InlinedGuardSites } from "./inline-guarded-methods.js";
-import { specializeArrayReads } from "./array-reads.js";
+import { shareEmptyElements, specializeArrayReads } from "./array-reads.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { localGet as local } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -332,7 +333,7 @@ export function fusePropertyReads<
         fast,
         rewriteChildren,
         compactRecordParentCache ? receivers?.retireParents : undefined,
-        slots.numbers?.boxNumber,
+        slots.numbers,
       )
     : {
         module: fused,
@@ -423,6 +424,7 @@ export function fusePropertyReads<
         identity,
         undefinedGlobal: context.undefinedGlobal,
         closure: typed.carrier,
+        proof: receivers.argumentsLayout.nestedPlan?.proof,
         ownSlot: receivers.ownSlot,
         ...receivers.contextFields,
       });
@@ -501,11 +503,14 @@ export function fusePropertyReads<
       arrayScan === undefined ? undefined : moved?.cursors.get(arrayScan),
     );
     const lowered = receivers?.lowerReads(outlined, fieldReaders) ?? outlined;
-    const switches = forwardI32SwitchCalls(pack(lowered), moved?.direct, numberProjection);
+    const shared = layout?.arrays ? shareEmptyElements(lowered, layout.arrays) : lowered;
+    const switches = forwardI32SwitchCalls(pack(shared), moved?.direct, numberProjection);
     const proven = inlineHeat && (new Map() as InlinedGuardSites);
-    const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
+    const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat, moved?.adapted);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    const complete = specializeArrayReads(outlineBuiltinArms(inlined, builtinIdentity), layout, {
+    const predicates =
+      folded && identity !== undefined ? specializeLiteralArguments(inlined, folded, identity) : inlined;
+    const complete = specializeArrayReads(outlineBuiltinArms(predicates, builtinIdentity), layout, {
       get: slots.get,
       fused: helper,
     });

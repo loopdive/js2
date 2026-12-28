@@ -20,6 +20,7 @@ import {
 } from "./decode-module.js";
 import { EXPLICIT_MEMORY } from "../link/instructions.js";
 import { blockType, catchClause, opensBlock, skipImmediates } from "./immediates.js";
+import { ATOMIC_OPERATIONS } from "./atomic-operations.js";
 import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
 import type { LlvmFunction } from "./llvm-definitions.js";
 import type { Cell, Lines, Machine } from "./machine.js";
@@ -696,6 +697,9 @@ class FunctionTranslation {
       case OP.simd_prefix:
         this.#vector(this.#code.u32());
         return;
+      case OP.atomic_prefix:
+        this.#atomic(this.#code.u32());
+        return;
     }
     throw new NativeUnsupportedError(`the instruction 0x${op.toString(16)}`);
   }
@@ -801,6 +805,26 @@ class FunctionTranslation {
         return;
     }
     throw new NativeUnsupportedError(`the instruction 0xfc ${op}`);
+  }
+
+  /** An atomic instruction: LLVM's own in the one order of all threads, the waiting ones from the C beside the module. */
+  #atomic(op: number): void {
+    const operation = ATOMIC_OPERATIONS.get(op);
+    if (!operation) throw new NativeUnsupportedError(`the instruction 0xfe ${op}`);
+    const { type, bits, operands, text } = operation;
+    const place = this.#place();
+    const [address, ...values] = this.#popMany(1 + operands.length) as [string, ...string[]];
+    const at = this.#address(place, address);
+    if (bits > 8) {
+      const low = this.#define(`and i64 ${this.#define(`ptrtoint ptr ${at} to i64`)}, ${bits / 8 - 1}`);
+      this.#trapIf(
+        this.#define(`icmp ne i64 ${low}, 0`),
+        "atomic access to an address that is no multiple of its size",
+      );
+    }
+    const result = text(at, values, (line) => this.#define(line));
+    if (type) this.#push(type, result);
+    else this.#emit(result);
   }
 
   #vector(op: number): void {
