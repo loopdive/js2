@@ -46,7 +46,8 @@ It exercises isolated helpers. Entire extension modules need the Python C API.
 - The new `tests/dogfood/c-cpython-kernels.mjs` check passed all 10
   input and error cases on each of js2 Wasm, js2 native, Clang Wasm
   (WASI SDK 29) and Clang native (Apple Clang 21 on arm64).
-- All 41 tests in the frontend and C vector math suites passed with
+- All 41 tests in `tests/issue-9535-c-frontend.test.ts` and
+  `tests/issue-9632-c-vector-math.test.ts` passed with
   `WASI_SDK_PATH` set. The six existing C fixtures compile to identical
   Wasm before and after the change.
 - The explicit `--compiler clang` option builds a native executable
