@@ -47,3 +47,14 @@ skips itself outside Windows, which the runner records as a failure.
 The main update included #10149. Its position check preserves the generated
 dispatcher and leaves ordinary same-named declarations alone. The extra
 name check was removed after running the negative case.
+
+## Regression tests
+
+- `tests/issue-8987-internal-slots-for-node-library.test.ts` passes plain
+  structs and branded objects through the same callback.
+- `tests/issue-9227-node-path-import.test.ts` runs the matcher and checks
+  that a join-only program leaves it out.
+- `tests/issue-10012-wasi-commands-on-node-library.test.ts` verifies that
+  commands with process access use the compiled library without warnings.
+- `tests/issue-9576-node-net-http-wasi.test.ts` compares the complete replies
+  and connection endings from the TCP and HTTP servers.
