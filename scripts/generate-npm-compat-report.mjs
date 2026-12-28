@@ -127,7 +127,7 @@ import {
   upstreamSuiteEvidence,
   withTestAccounting,
 } from "./lib/npm-compat-playground.mjs";
-import { abortSiteOf, renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
+import { renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
 
 import {
   downloads as NPM_DOWNLOADS_SNAPSHOT,
@@ -136,7 +136,12 @@ import {
   hasPopularEntry,
   declarationsOnly,
 } from "../tests/dogfood/popular/setup.mjs";
-import { checkDeclarations, compareModuleSamples, sampleEvidence } from "../tests/dogfood/popular/evidence.mjs";
+import {
+  checkDeclarations,
+  compareModuleSamples,
+  laneRuntimeError,
+  sampleEvidence,
+} from "../tests/dogfood/popular/evidence.mjs";
 import { createPackageEntryHarness } from "../tests/dogfood/package-entry-harness.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -424,12 +429,6 @@ function renderModuleInitThrow(error, instance) {
   return `${text}: the module publishes no __exn_render_* exports (see #6666)`;
 }
 
-/** A trap at a run-time abort site names the dynamic operation the Prepared path could not perform (#7486). */
-function laneRuntimeError(error, instance, abortSites) {
-  const site = abortSiteOf(instance, abortSites);
-  return renderHarnessThrownText(error, instance) + (site ? ` (abort site in ${site.name}: ${site.detail})` : "");
-}
-
 function refusalRecord(build) {
   return {
     status: build.stage === "host-import" ? "host-import-error" : "compile-error",
@@ -588,18 +587,21 @@ async function measurePreparedLane(lane) {
       ...timings,
       firstBatchDurationMs,
       ...(lane.sampleCount && Number.isFinite(expectedChecksum)
-        ? { apiTests: compareModuleSamples(lane, module) }
+        ? { apiTests: compareModuleSamples(lane, module, undefined, abortSites) }
         : {}),
     });
   }
   const checked = { ...timings, firstBatchDurationMs, expectedChecksum, actualChecksum };
   if (lane.sampleCount) {
-    checked.apiTests = compareModuleSamples(lane, module, wasmBatch);
+    checked.apiTests = compareModuleSamples(lane, module, instance, abortSites);
     const tests = checked.apiTests;
     if (tests.status === "blocked") {
-      const status = tests.cases.some((test) => test.error !== undefined) ? "runtime-error" : "oracle-unavailable";
+      const status = tests.phase === "setup" ? "runtime-error" : "oracle-unavailable";
       return fail(status, tests.reason, { phase: "api", ...checked });
     }
+    const thrown = tests.cases.find((test) => test.error !== undefined);
+    if (thrown)
+      return fail("runtime-error", `Input ${thrown.seed} threw ${thrown.error}`, { phase: "api", ...checked });
     if (tests.passed !== tests.total)
       return fail("result-mismatch", "One or more API inputs differed from Node", { phase: "api", ...checked });
   }
