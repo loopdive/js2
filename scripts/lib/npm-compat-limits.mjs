@@ -13,15 +13,19 @@ const largeGraphs = new Set([
   "jsdom",
   "linkedom", // The worker needs 122 s for Prepared codegen alone, before wasm-opt (#10244).
   "lodash",
+  "readable-stream", // Both drivers still in Prepared codegen at 120 s (#10278).
   "stylelint",
   "tailwindcss",
   "three",
   "typescript",
   "webpack",
+  "zod", // Both drivers still in Prepared codegen at 120 s (#10278).
 ]);
 
 /** One child covers the Prepared compile, wasm-opt and the timed operation. */
 export function packagePerfLimits(name) {
+  // The mime-db driver overflows the default stack lowering the JSON object, well inside the short budget (#10278).
+  if (name === "mime-db") return { timeoutMs: 120_000, nodeArgs: ["--stack-size=4000"] };
   if (!largeGraphs.has(name)) return { timeoutMs: 120_000, nodeArgs: [] };
   const entry = NPM_COMPAT_CATALOG.find((item) => item.name === name);
   return { ...PACKAGE_ENTRY_LIMITS, timeoutMs: entry?.timeoutMs ?? PACKAGE_ENTRY_LIMITS.timeoutMs };
