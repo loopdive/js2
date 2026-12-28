@@ -223,3 +223,144 @@ it("opts into splitting only arms unseen in all four training lanes", () => {
   expect(mask(0, 1, true)).toEqual([0]);
   expect(mask(1, 1, true, lane(0))).toEqual([0]);
 });
+
+it("outlines a cold guard sequence and restores the locals live at either exit exactly once", () => {
+  const early: Instr[] = [
+    ...pad,
+    { op: "global.get", index: 0 },
+    literal(1),
+    { op: "i32.add" },
+    { op: "global.set", index: 0 },
+    get(1),
+    { op: "i32.eqz" },
+    { op: "br_if", depth: 1 },
+    literal(21),
+    set(2),
+    { op: "block", blockType: empty, body: [get(1), literal(1), { op: "i32.eq" }, { op: "br_if", depth: 2 }] },
+    literal(31),
+    set(3),
+  ];
+  const bytes = fixture(
+    [
+      literal(11),
+      set(2),
+      {
+        op: "block",
+        blockType: empty,
+        body: [
+          get(0),
+          { op: "if", blockType: empty, then: early },
+          // The write to local 2 in the cold arm is live only on the early exit.
+          get(3),
+          literal(1),
+          { op: "i32.add" },
+          set(2),
+        ],
+      },
+      get(0),
+      { op: "if", blockType: empty, then: [literal(0), { op: "drop" }] },
+      get(2),
+    ],
+    [i32, i32],
+  );
+  const { run, helpers, count, hints, caller } = apply(bytes, [1, 0, 0, 0]);
+  expect(helpers).toHaveLength(1);
+  expect(hints).toBe(2); // the new exit has no training hint
+  expect(caller.body.length).toBeLessThan(80);
+  expect([run(0, 2), run(1, 0), run(1, 1), run(1, 2)]).toEqual([1, 11, 21, 32]);
+  expect(count.value).toBe(3);
+});
+
+it("resumes unconditional exits but leaves ambiguous destinations and loop backedges local", () => {
+  const test = (exits: Instr[], loop = false) =>
+    fixture([
+      {
+        op: loop ? "loop" : "block",
+        blockType: empty,
+        body: [
+          {
+            op: "block",
+            blockType: empty,
+            body: [
+              get(0),
+              { op: "if", blockType: empty, then: [], else: [...pad, literal(51), set(1), ...exits] },
+              literal(10),
+              set(1),
+            ],
+          },
+          get(1),
+          literal(1),
+          { op: "i32.add" },
+          set(1),
+        ],
+      },
+      get(1),
+    ]);
+  const { run, helpers } = apply(test([{ op: "br", depth: 2 }]), [2]);
+  expect(helpers).toHaveLength(1);
+  expect([run(0, 1), run(1, 3)]).toEqual([51, 11]);
+  expect(apply(test([get(1), { op: "br_if", depth: 1 }, { op: "br", depth: 2 }]), [2, 0]).helpers).toHaveLength(0);
+  expect(apply(test([{ op: "br", depth: 2 }], true), [2]).helpers).toHaveLength(0);
+});
+
+it("preserves non-null initialization at a shared early exit", () => {
+  const write = (value: number): Instr[] => [literal(value), { op: "struct.new", typeIdx: 1 }, set(2)];
+  const exit: Instr[] = [get(1), { op: "br_if", depth: 1 }];
+  const check = (before: boolean) =>
+    apply(
+      fixture(
+        [
+          ...write(4),
+          {
+            op: "block",
+            blockType: empty,
+            body: [
+              get(0),
+              {
+                op: "if",
+                blockType: empty,
+                then: [...pad, ...(before ? exit : []), ...write(8), ...(before ? [] : exit)],
+              },
+            ],
+          },
+          get(2),
+          { op: "struct.get", typeIdx: 1, fieldIdx: 0 },
+        ],
+        [{ kind: "ref", typeIdx: 1 }],
+      ),
+      [1, 0],
+    );
+  // The write inside the synthetic exit block cannot initialize a
+  // non-defaultable scratch local read after its end.
+  const scratch = check(false);
+  expect(scratch.helpers).toHaveLength(0);
+  expect([scratch.run(1, 1), scratch.run(1, 0), scratch.run(0, 0)]).toEqual([8, 8, 4]);
+  // When the early edge needs the incoming value it is a parameter.
+  const incoming = check(true);
+  expect(incoming.helpers).toHaveLength(1);
+  expect([incoming.run(1, 1), incoming.run(1, 0), incoming.run(0, 0)]).toEqual([4, 8, 4]);
+});
+
+it("outlines short cold arms only when the caller still saves space after argument moves", () => {
+  // Both arms are 22 bytes. Sharing one input across two reads costs one
+  // local.get at the call site, whereas passing two inputs costs two.
+  const variant = (second: number) =>
+    apply(
+      fixture([
+        get(0),
+        {
+          op: "if",
+          blockType: result,
+          then: [...pad.slice(0, 17), get(1), get(second), { op: "i32.add" }],
+          else: [literal(9)],
+        },
+      ]),
+      [1],
+    );
+  const shared = variant(1);
+  expect(shared.helpers).toHaveLength(1);
+  expect([shared.run(0, 7), shared.run(1, 7)]).toEqual([9, 14]);
+  const distinct = variant(0);
+  expect(distinct.helpers).toHaveLength(0);
+  expect([distinct.run(0, 7), distinct.run(1, 7)]).toEqual([9, 8]);
+});

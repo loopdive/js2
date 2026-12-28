@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9117) Instances of sealed constructors as operands of `+`, which turns an object into text or a number first. For
+ * (#9117) The direct call for instances of sealed constructors as operands of `+`, which turns an object into text or a number first. For
  * an instance that is a direct call of the `toString` that its class keeps, where nothing comes before it: no
  * `Symbol.toPrimitive`, and no `valueOf` but the one of every object, which gives the object itself.
  */
 import type { ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { type Known, objectsOf, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject, SYMBOL } from "../analysis/object-flow/objects.js";
+import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
@@ -15,11 +15,10 @@ import { irDynamic } from "../core/types.js";
 import { type CodeFacts, hasPlainBody } from "./sealed-callables.js";
 import { isOneOf, runBody, type SealedBodies } from "./sealed-calls.js";
 import { keepsInherited, valueWhenBorn } from "./sealed-constructors.js";
+import { hasNoSymbol, VALUE_OF } from "./sealed-conversions.js";
 import type { SealedTarget } from "./sealed-invocations.js";
 import type { SealedShapes } from "./sealed-shapes.js";
 import { boxed } from "./sealed-values.js";
-
-const VALUE_OF = "Object.prototype.valueOf";
 
 /** Whether `+` on the instance runs one known function, which has a body for direct calls and gives a primitive. */
 export function hasDirectText(
@@ -33,7 +32,7 @@ export function hasDirectText(
   const isPlain =
     !converter.open &&
     [...converter.types].every((type) => typeof type === "object" && type.origin.at === VALUE_OF) &&
-    [...instance.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
+    hasNoSymbol(instance);
   const text =
     isPlain && keepsInherited(instance, "toString") && functionOf(valueWhenBorn(instance, "toString", known));
   if (!text) return false;

@@ -47,8 +47,8 @@ export type BuildImportsOptions = PageOptions;
 /** Functions of the embedder: `dateNow` tells the time in milliseconds, as `Date.now` does. */
 export type EmbedderFunctions = Readonly<Record<string, unknown>>;
 
-/** A type and not an interface, which TypeScript would not take where it wants `WebAssembly.Imports`. */
-export type BuildImportsResult = {
+/** An import object that `WebAssembly.instantiate` takes as it is, with two functions for the instance it gives. */
+export type BuildImportsResult = WebAssembly.Imports & {
   env: Record<string, Function>;
   /** Gives the services the instance, whose exports they call. To call before anything else of the module runs. */
   setInstance: (instance: WebAssembly.Instance) => void;
@@ -80,11 +80,10 @@ export function buildImports(
   const setExports = (own: Record<string, Function>): void => {
     exports = own;
   };
-  return {
-    env,
-    setExports,
-    setInstance: (instance) => setExports(instance.exports as Record<string, Function>),
-  };
+  const setInstance = (instance: WebAssembly.Instance): void =>
+    setExports(instance.exports as Record<string, Function>);
+  const imports: WebAssembly.Imports & { env: typeof env } = { env };
+  return Object.assign(imports, { setExports, setInstance });
 }
 
 /** {@link buildImports} for a compile result, whose embedder has to give every service that the program asks of it. */
