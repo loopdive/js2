@@ -56,19 +56,18 @@ describe("#10226 — CommonJS modules inside one file", { timeout: 120_000 }, ()
     expect(written).toContain("export { __cjs_default_export as default };");
   });
 
+  const ASKING = `${BUNDLE}console.log(typeof exports, typeof module);`;
   it.each([
-    ["a bundle", BUNDLE, "2 8\n"],
-    [
-      "one that asks for a module around it",
-      `${BUNDLE}console.log(typeof exports, typeof module);`,
-      "2 8\nobject object\n",
-    ],
-  ])("runs %s as an entry file", async (_, text, printed) => {
+    ["a bundle", "standalone", BUNDLE, "2 8\n"],
+    ["a bundle", "linear", BUNDLE, "2 8\n"],
+    ["one that asks for a module around it", "standalone", ASKING, "2 8\nobject object\n"],
+    ["one that asks for a module around it", "linear", ASKING, "2 8\nobject object\n"],
+  ] as const)("runs %s as an entry file: %s", async (_, target, text, printed) => {
     const folder = mkdtempSync(join(tmpdir(), "js2-bundle-"));
     try {
       writeFileSync(join(folder, "bundle.js"), text);
       // An entry may export functions, so it is made an ES module, also where Node takes it for CommonJS.
-      const result = await compileProject(join(folder, "bundle.js"), { ir: true, target: "standalone" });
+      const result = await compileProject(join(folder, "bundle.js"), { ir: true, target });
       expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
       const { instance } = await WebAssembly.instantiate(result.binary as BufferSource);
       expect(stdoutOf(instance.exports)).toBe(printed);
