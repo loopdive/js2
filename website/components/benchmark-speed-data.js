@@ -8,6 +8,26 @@ import "./t262-view-state.js";
 /** (#10056) What js2 compiles to, under the names of the conformance pages. */
 export const TARGETS = globalThis.t262ViewState.BACKENDS;
 
+const PARAM = "target";
+const ALL = "all";
+/** (#10176) What a page shows when its address names no target: js2's main one. */
+const DEFAULT = "linear";
+
+/** The key of the target that the address chooses, or null for all of them. */
+export function targetIn(href) {
+  const target = new URL(href).searchParams.get(PARAM);
+  if (target === ALL) return null;
+  return Object.hasOwn(TARGETS, target) ? target : DEFAULT;
+}
+
+/** The absolute address `href` with another choice. */
+export function withTarget(href, target) {
+  const url = new URL(href);
+  if (target === DEFAULT) url.searchParams.delete(PARAM);
+  else url.searchParams.set(PARAM, target ?? ALL);
+  return url.href;
+}
+
 export const notMeasured = (target) => (target ? `Not measured for ${TARGETS[target].label}` : "Not measured yet");
 
 /** The label of the target that `target` names in a results file. */

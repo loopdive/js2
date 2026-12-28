@@ -18,6 +18,7 @@ import {
   requiredPreparedEmission,
   requiredPreparedFailure,
 } from "../../src/test262/test262-prepared-entry.ts";
+import { LINEAR_COMPILE, optimizeBenchmark } from "../../src/benchmarks/prepared-compile.ts";
 import {
   calibrateReps,
   classifyThrow,
@@ -32,14 +33,14 @@ import {
 import { buildDriver, COMMON_OPTIONS, PREPARED_OPTIONS } from "./driver.mjs";
 import { MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
-const TARGETS = { ir: "standalone", "ir-linear": "linear" };
+const LANES = { ir: { target: "standalone" }, "ir-linear": LINEAR_COMPILE };
 
 const args = parseWorkerArgs();
 const meta = MANIFEST.benchmarks[args.bench];
 const now = () => performance.now();
 const row = { bench: args.bench, lane: args.lane, engine: `js2 (${args.lane}) on node ${process.version}` };
-const target = TARGETS[args.lane];
-if (!target) {
+const options = LANES[args.lane];
+if (!options) {
   emitRow({ ...row, status: "skipped", reason: `unknown js2 lane ${args.lane}` });
 }
 
@@ -58,7 +59,7 @@ try {
     fileName: "octane.ts",
     ...COMMON_OPTIONS,
     ...PREPARED_OPTIONS,
-    target,
+    target: options.target,
   });
 } catch (e) {
   emitRow({ ...row, status: "compile-error", error: `compiler threw: ${describeThrown(e)}`, stack: stackTop(e) });
@@ -83,15 +84,25 @@ if (!result.success || !result.binary?.length) {
     errors: errors.slice(0, 8),
   });
 }
-row.binaryBytes = result.binary.length;
-const wasmPath = join(outDir, `${args.bench}.${args.lane}.wasm`);
-writeFileSync(wasmPath, result.binary);
-row.wasm = wasmPath;
+// The native lane starts from the module that no optimizer has seen.
+row.emitted = join(outDir, `${args.bench}.${args.lane}.emitted.wasm`);
+writeFileSync(row.emitted, result.binary);
+let binary;
+const optimizeStarted = now();
+try {
+  ({ binary } = await optimizeBenchmark(result.binary, { ...options, optimizeLevel: 3 }));
+} catch (e) {
+  emitRow({ ...row, status: "compile-error", error: `optimizer: ${describeThrown(e)}`, stack: stackTop(e) });
+}
+row.optimizeMs = Math.round(now() - optimizeStarted);
+row.binaryBytes = binary.length;
+row.wasm = join(outDir, `${args.bench}.${args.lane}.wasm`);
+writeFileSync(row.wasm, binary);
 
 // ---- validate (the compile above ran with validate:false, like harness.ts) --
 let mod;
 try {
-  mod = await WebAssembly.compile(result.binary);
+  mod = await WebAssembly.compile(binary);
 } catch (e) {
   emitRow({ ...row, status: "invalid-wasm", error: describeThrown(e) });
 }

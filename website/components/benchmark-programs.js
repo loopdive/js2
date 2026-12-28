@@ -129,15 +129,17 @@ const KERNELS = {
   string: ["Text of 1,000 pieces", "Append in a loop"],
 };
 
-function kernels([cold, warm]) {
-  const lane = (rows, id) => {
-    const row = rows.find(({ path }) => path.endsWith(`/${id}.ts`));
-    return relative(row?.jsUs, row?.wasmUs);
+export function kernels([cold, warm]) {
+  const lane = (build, key, id) => {
+    const rowOf = (rows) => rows.find(({ path }) => path.endsWith(`/${id}.ts`));
+    const speed = (row) => relative(row?.jsUs, row?.[`${key}Us`]);
+    const row = rowOf(warm);
+    return { build, cold: speed(rowOf(cold)), warm: speed(row), problem: row?.[`${key}Problem`] };
   };
   const programs = Object.entries(KERNELS).map(([id, [name, note]]) => ({
     name,
     note,
-    lanes: [{ build: "WasmGC", cold: lane(cold, id), warm: lane(warm, id) }],
+    lanes: [lane("WasmGC", "wasm", id), lane("Linear memory", "linear", id)],
     source: () => measuredCode(`../examples/benchmarks/${id}.ts`),
   }));
   return [{ programs: fastestFirst(programs) }];

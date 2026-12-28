@@ -95,7 +95,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { Script, createContext } from "node:vm";
-import { compilePreparedBenchmark, PREPARED_COMPILER_PATH, typedEntryProgram } from "./compiler-bundle.mjs";
+import {
+  compilePreparedBenchmark,
+  LINEAR_COMPILE,
+  PREPARED_COMPILER_PATH,
+  typedEntryProgram,
+} from "./compiler-bundle.mjs";
 import { LANDING_BENCHMARK_PROGRAMS } from "./lib/landing-benchmark-corpus.mjs";
 import { buildLandingModuleSizeRows, minifiedJavaScriptByteLength } from "./lib/landing-module-size.mjs";
 import {
@@ -136,7 +141,7 @@ const AUXILIARY_SIZE_BASELINE = process.env.BENCHMARK_AUXILIARY_SIZE_BASELINE;
 const AUXILIARY_SOURCE_SHA = process.env.BENCHMARK_AUXILIARY_SOURCE_SHA;
 
 /** What js2 compiles each program for, and the name of its times in a row. */
-const COMPILED_LANES = { wasm: "standalone", linear: "linear" };
+const COMPILED_LANES = { wasm: { target: "standalone" }, linear: LINEAR_COMPILE };
 
 const WARMUP_RUNS = 2;
 const MEASURED_RUNS = 7;
@@ -252,8 +257,9 @@ function ensureJavyPlugin(javy) {
 async function compileProgram(id, source) {
   const program = typedEntryProgram(stripBenchmarkMetadata(source), [{ name: "run", arity: 1 }]);
   const modules = {};
-  for (const [lane, target] of Object.entries(COMPILED_LANES)) {
-    const build = await compilePreparedBenchmark(program, { target, optimizeLevel: 3 });
+  for (const [lane, options] of Object.entries(COMPILED_LANES)) {
+    const { target } = options;
+    const build = await compilePreparedBenchmark(program, { ...options, optimizeLevel: 3 });
     if (!build.ok) throw new Error(`Failed to compile ${id} for ${target}: ${build.error}`);
     if (build.optimizeWarning) console.warn(`[${id}] ${target}: ${build.optimizeWarning}`);
     modules[lane] = resolve(ARTIFACT_DIR, `${id}.${target}.wasm`);
