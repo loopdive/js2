@@ -27,7 +27,8 @@ with such a body did that before; #9609 gave typed bodies to plain functions. `t
 ## Implementation Plan
 
 - `blockFunctionNamed` (`src/shared/annexb-block-functions.ts`, on the table `annexBBlockFunctions`): the function of a block that a
-  name means, unless a nearer declaration has the name.
+  name means, unless a nearer declaration has the name. Default values of parameters and computed names stand outside the body and
+  do not see its functions. `addsVar` is the condition that three places had written out.
 - `symbolNamed` (`src/ir/analysis/object-flow/name-symbols.ts`): the one lookup of names in the object flow, for reads and stores.
   The declaration it finds is one that `ambiguousDeclarations` already counts as open, so no fact and no direct call rests on it.
 - `Names.isDeclaredSomewhere`, which made up for the missing declaration in conditions only (#9999), goes.
@@ -37,6 +38,8 @@ the checker and one exception.
 
 ## Result
 
-The test's 16 calls answer as Node does. They are three programs: without the change, the first ends in an endless recursion, as
+The test's 23 calls answer as Node does. They are three programs: without the change, the first ends in an endless recursion, as
 `itself()` calls the outer function, and the second in a trap, as instances reach a function that the flow does not know of. The
 first one checks that `plain` has a typed body: without enough accesses of structs the compiler makes none, and the fault is hidden.
+
+Left open: a call of such a function from the initializer of a static field stops with "Not supported by js2", before and after.
