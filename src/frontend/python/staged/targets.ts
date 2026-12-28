@@ -7,7 +7,7 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
 import { keyName, missingKey } from "./dicts.js";
-import { itemOf, setItem } from "./items.js";
+import { indexOf, itemOf, position, setItem } from "./items.js";
 import type { Scope } from "./scope.js";
 import { isNumber, ListObject, typeName, type Value } from "./values.js";
 
@@ -86,6 +86,14 @@ export function remove(run: Evaluator, scope: Scope, target: Expression): void {
     return;
   }
   const index = evaluate(run, scope, target.index);
+  if (object.kind === "list" && index.kind !== "slice") {
+    const key = indexOf(run, index, target);
+    if (!object.known || key.kind === "dynamic")
+      refuse("deleting an item of a list needs a known index and list", target);
+    const place = position(key, object.known.length, "list assignment", target);
+    run.heap.change(object, (items) => items.splice(place, 1));
+    return;
+  }
   if (object.kind !== "dict") {
     if (!run.special(object, "__delitem__", [index], target)) refuse("'del' of this is not supported", target);
     return;

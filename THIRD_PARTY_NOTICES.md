@@ -264,6 +264,12 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 ```
 
+## minimatch
+
+Node.js bundles minimatch, including brace-expansion and balanced-match, in
+`deps/minimatch/index.js`. The generated Node library uses it for
+`path.matchesGlob` under the [Blue Oak Model License 1.0.0](https://blueoakcouncil.org/license/1.0.0).
+
 ## FormatJS
 
 Used by: `third_party/formatjs/`, a changed copy of the packages `@formatjs/ecma402-abstract`, `@formatjs/bigdecimal` and
