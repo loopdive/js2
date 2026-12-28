@@ -14,9 +14,9 @@
 // initializer is a direct call to `require` with a single string-literal argument.
 // A `var`/`let` binding is rewritten only when a source-wide conservative scan
 // proves it is never reassigned; otherwise it remains CommonJS so an immutable
-// ESM binding cannot change its semantics. Anything else (dynamic specifiers,
-// nested scopes, default-value destructuring, `require(...).foo` chained
-// access) is left untouched.
+// ESM binding cannot change its semantics. A CommonJS entry can leave a
+// property read for the loader graph. Its required value may have properties
+// that the ES module facade does not expose.
 
 import { isWrapperName } from "./cjs-wrapper-names.js";
 import { ts } from "./ts-api.js";
@@ -50,6 +50,8 @@ export function rewriteCjsRequire(source: string, opts?: CjsRewriteOptions): str
 export interface CjsRewriteOptions {
   /** Set `false` to force the AST pass even when the source has no CJS token. */
   prefilter?: boolean;
+  /** A CommonJS entry can link the call and read properties from the required value. */
+  linkMembers?: boolean;
 }
 
 /**
@@ -102,7 +104,7 @@ export function rewriteCjsRequireWithMap(
   const rewrites: RequireRewrite[] = [];
 
   for (const stmt of sf.statements) {
-    const rewrite = tryRewriteStatement(stmt, sf);
+    const rewrite = tryRewriteStatement(stmt, sf, opts);
     if (rewrite) rewrites.push(rewrite);
   }
 
@@ -360,13 +362,13 @@ function moduleIsAliased(sf: ts.SourceFile): boolean {
  * Inspect a top-level statement and, if it is a recognized CJS require() pattern,
  * return a rewrite plan that replaces it with an ESM import declaration.
  */
-function tryRewriteStatement(stmt: ts.Statement, sf: ts.SourceFile): RequireRewrite | null {
+function tryRewriteStatement(stmt: ts.Statement, sf: ts.SourceFile, opts?: CjsRewriteOptions): RequireRewrite | null {
   if (!ts.isVariableStatement(stmt)) return null;
   const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
 
   const imports: string[] = [];
   for (const decl of stmt.declarationList.declarations) {
-    const importText = tryRenderRequireImport(decl);
+    const importText = tryRenderRequireImport(decl, opts);
     // Keep the rewrite atomic. Mixing a rewritten import with a residual
     // declarator would change declaration order and binding semantics.
     if (importText === null) return null;
@@ -425,7 +427,7 @@ function bindingIsReassigned(sf: ts.SourceFile, declaration: ts.VariableDeclarat
 }
 
 /** Render one static require declarator as an ESM import, or reject it. */
-function tryRenderRequireImport(decl: ts.VariableDeclaration): string | null {
+function tryRenderRequireImport(decl: ts.VariableDeclaration, opts?: CjsRewriteOptions): string | null {
   if (!decl.initializer) return null;
 
   const memberModuleSpec = ts.isPropertyAccessExpression(decl.initializer)
@@ -474,12 +476,9 @@ function tryRenderRequireImport(decl: ts.VariableDeclaration): string | null {
         `${declarationKind} ${decl.name.text} = ${importName}(${args});`
       );
     }
-    // const X = require('Y').member → import { member as X } from 'Y'
-    //
-    // This common Node/CommonJS form must be rewritten as a unit. Leaving the
-    // chained read behind makes the unresolved `require(...)` value null in the
-    // compiled module and the `.member` access traps during module init.
+    // Without a loader, the import itself must supply the member.
     if (requiredMember) {
+      if (opts?.linkMembers && !isNodeBuiltin(rawModuleSpec)) return null;
       return `import { ${requiredMember.exportName} as ${decl.name.text} } from ${JSON.stringify(moduleSpec)};`;
     }
     // const X = require('Y') → import X from 'Y'
