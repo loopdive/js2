@@ -171,7 +171,7 @@ import "./wait.mjs"; var out = String(ns.default === data);`,
         entry,
         `import d from "./d.bin" with { type: "bytes" }; export const out = d.join() + d.buffer.immutable;`,
       );
-      const { linked } = readProgramFiles(entry);
+      const { linked } = readProgramFiles(entry, true);
       const files = Object.fromEntries(Object.entries(linked).map(([name, text]) => [name.replace("./", ""), text]));
       await modulesAnswer(files, "255,128,0true");
     } finally {
