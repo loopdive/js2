@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { checkerOracleOf, type TypeOracle } from "../checker/oracle.js";
 import type { MultiTypedAST } from "../checker/index.js";
 import { SourceEdits } from "../checker/source-edits.js";
 import {
@@ -51,24 +52,27 @@ function configuration(args: readonly ts.Expression[]): string | undefined {
   }
   return JSON.stringify(values);
 }
-function primitive(t: ts.Type, flags: ts.TypeFlags): boolean {
-  return t.isUnion() ? t.types.every((member) => primitive(member, flags)) : (t.flags & flags) !== 0;
-}
-function method(id: ts.Identifier, kind: IntlKind, checker: ts.TypeChecker) {
+function method(id: ts.Identifier, kind: IntlKind, oracle: TypeOracle) {
   const access = id.parent;
   if (!ts.isPropertyAccessExpression(access) || access.expression !== id || access.questionDotToken) return;
   const call = access.parent;
   if (!ts.isCallExpression(call) || call.expression !== access || call.questionDotToken) return;
   const compare = kind === "Collator";
   if (access.name.text !== (compare ? "compare" : "format") || call.arguments.length !== (compare ? 2 : 1)) return;
-  if (
-    call.arguments.some(
-      (a) =>
-        ts.isSpreadElement(a) ||
-        !primitive(checker.getTypeAtLocation(a), compare ? ts.TypeFlags.StringLike : ts.TypeFlags.NumberLike),
+  const expected = compare ? "string" : "number";
+  for (const arg of call.arguments) {
+    if (ts.isSpreadElement(arg)) return;
+    const fact = oracle.typeFactOf(arg);
+    if (fact.kind === expected) continue;
+    if (
+      fact.kind !== "union" ||
+      fact.nullable ||
+      fact.undefinable ||
+      !fact.parts.length ||
+      fact.parts.some((part) => part.kind !== expected)
     )
-  )
-    return;
+      return;
+  }
   return access;
 }
 function binding(node: ts.Identifier, checker: ts.TypeChecker) {
@@ -126,6 +130,7 @@ export function planIntl({ entryFile: source, checker }: MultiTypedAST) {
   visit(source);
   const uses = ids.filter((id) => id.text === "Intl");
   if (unsafe || !uses.length) return;
+  const oracle = checkerOracleOf(checker);
   const edits = new SourceEdits();
   const kinds: IntlKind[] = [];
   const names: string[] = [];
@@ -146,7 +151,7 @@ export function planIntl({ entryFile: source, checker }: MultiTypedAST) {
     for (const ref of ids) {
       if (ref === id || ref.text !== id.text) continue;
       if (checker.getSymbolAtLocation(ref) !== entry.symbol || ref.pos < ctor.end) return;
-      const access = method(ref, kind, checker);
+      const access = method(ref, kind, oracle);
       if (!access) return;
       edits.add(access, { kind: "name", text: use });
       count++;
