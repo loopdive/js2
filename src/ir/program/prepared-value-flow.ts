@@ -34,26 +34,23 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand } from "./function-value-projection.js";
+import {
+  KindGraph,
+  onlyKind,
+  unionKinds,
+  type Kinds,
+  type Fact,
+  type KindFilter,
+  type KnownKinds,
+} from "./prepared-kind-graph.js";
 import type { typeofComparisons } from "./typeof-comparisons.js";
 
-type Kinds = readonly CarrierKind[];
-type KindFilter = (kind: CarrierKind) => boolean;
-/** Bounds for finite Number values or the UTF-16 length of a string. */
-type Bounds = { readonly min: number; readonly max: number };
-type Fact = { readonly kinds: Kinds; readonly bounds?: Bounds };
-/** One edge out of a node, and the node's next one: most nodes have a single edge. */
-type Flow = { readonly target: number; readonly accepts?: KindFilter; readonly next?: Flow };
+export type { KnownKinds } from "./prepared-kind-graph.js";
+
 type ValueTypes = ReturnType<typeof irValueTypes>;
 type Definitions = ReadonlyMap<IrValueId, IrInstr>;
 type Aliases = ReadonlyMap<IrValueId, IrValueId>;
 type Comparisons = ReturnType<typeof typeofComparisons>["comparisons"];
-
-/** The fact that a value holds `kind` and nothing else is known of it, one object per kind. */
-const onlyKind = Object.fromEntries(KIND_ORDER.map((kind) => [kind, { kinds: [kind] }])) as unknown as Readonly<
-  Record<CarrierKind, Fact>
->;
-
-const unionKinds = (a: Kinds, b: Kinds): Kinds => KIND_ORDER.filter((kind) => a.includes(kind) || b.includes(kind));
 
 function forEachBranch(
   terminator: IrTerminator,
@@ -65,74 +62,6 @@ function forEachBranch(
     visit(terminator.ifFalse, terminator.condition, false);
   }
 }
-
-function kindGraph(admitted: Kinds) {
-  const known = new Map<number, Fact>();
-  /** What holds of a value by its type alone, where nothing else is known of it. */
-  const typed = new Map<number, Fact>();
-  const joins = new Set<number>();
-  const outgoing = new Map<number, Flow>();
-  const unknown: Fact = { kinds: admitted };
-  const factOf = (value: number): Fact => known.get(value) ?? typed.get(value) ?? unknown;
-  return {
-    seed: (value: number, fact: Fact) => known.set(value, fact),
-    seedType: (value: number, fact: Fact) => typed.set(value, fact),
-    seedUnknown: (value: number) => known.set(value, unknown),
-    join: (value: number) => joins.add(value),
-    edge(source: number, target: number, accepts?: KindFilter) {
-      outgoing.set(source, { target, accepts, next: outgoing.get(source) });
-    },
-    solve() {
-      // Only joins and analyzed calls start at bottom. Unknown entry parameters,
-      // loads and call results contribute the full domain. Backedges (including
-      // recursive calls) widen until the reachable kind sets converge.
-      const pending = new Set([...outgoing.keys()].filter((value) => !joins.has(value) || known.has(value)));
-      for (const value of pending) {
-        pending.delete(value);
-        const source = factOf(value);
-        for (let flow = outgoing.get(value); flow; flow = flow.next) {
-          const { target, accepts } = flow;
-          const incoming = accepts ? source.kinds.filter(accepts) : source.kinds;
-          if (!incoming.length) continue;
-          const previous = known.get(target);
-          let kinds = previous?.kinds ?? incoming;
-          if (previous && incoming.some((kind) => !kinds.includes(kind))) {
-            kinds = unionKinds(previous.kinds, incoming);
-          }
-          if (kinds.length === admitted.length && kinds.every((kind, i) => kind === admitted[i])) kinds = admitted;
-          let bounds: Bounds | undefined;
-          if (kinds.length === 1 && source.bounds && (!previous || previous.bounds)) {
-            bounds = previous?.bounds
-              ? {
-                  min: Math.min(previous.bounds.min, source.bounds.min),
-                  max: Math.max(previous.bounds.max, source.bounds.max),
-                }
-              : source.bounds;
-          }
-          if (
-            previous &&
-            kinds === previous.kinds &&
-            bounds?.min === previous.bounds?.min &&
-            bounds?.max === previous.bounds?.max
-          )
-            continue;
-          known.set(target, kinds === source.kinds && bounds === source.bounds ? source : { kinds, bounds });
-          if (outgoing.has(target)) pending.add(target);
-        }
-      }
-      return (offset: number): KnownKinds => {
-        const learned = new Map<IrValueId, Kinds>();
-        return {
-          kindsOf: (value) => learned.get(value) ?? factOf(offset + value).kinds,
-          learn: (value, kinds) => learned.set(value, kinds),
-          boundsOf: (value) => (learned.has(value) ? undefined : known.get(offset + value)?.bounds),
-        };
-      };
-    },
-  };
-}
-
-type KindGraph = ReturnType<typeof kindGraph>;
 
 interface PreparedFlow {
   readonly directReturn: (
@@ -324,8 +253,7 @@ function addKindFlow(graph: KindGraph, body: FlowBody): void {
   const { fn, types, offset, returned } = body;
   const edges = bodyEdges(graph, body);
   const results = forwardedResults(graph, body, edges);
-  if (body.prepared)
-    for (const [value, type] of types) if (type.kind === "string") graph.seedType(offset + value, onlyKind.string);
+  if (body.prepared) for (const [value, type] of types) if (type.kind === "string") graph.stringType(offset + value);
   const returnValue = (value: IrValueId | null | undefined) => {
     if (returned === undefined) return;
     if (value === null || value === undefined || !edges.carrier(types.get(value))) graph.seedUnknown(returned);
@@ -345,12 +273,6 @@ function addKindFlow(graph: KindGraph, body: FlowBody): void {
   if (!fn.asyncPlan && fn.blocks.length > 1) addBlockArguments(graph, body, edges);
 }
 
-export interface KnownKinds {
-  readonly kindsOf: (value: IrValueId) => Kinds;
-  readonly learn: (value: IrValueId, kinds: Kinds) => void;
-  readonly boundsOf: (value: IrValueId) => Bounds | undefined;
-}
-
 /** The local form for individual or compiler-created bodies outside a source batch. */
 export function knownKinds(
   fn: IrFunction,
@@ -359,7 +281,7 @@ export function knownKinds(
   program: LegalizationProgram,
   comparisons?: Comparisons,
 ): KnownKinds {
-  const graph = kindGraph(admittedKinds(program));
+  const graph = new KindGraph(admittedKinds(program));
   const made = { object: { kinds: madeObjectKinds(program) }, function: { kinds: madeFunctionKinds(program) } };
   // (#9722) `typeof` says nothing of the kind where a function may answer "undefined".
   const telling = program.objects.emulatesUndefined ? undefined : comparisons;
@@ -662,7 +584,7 @@ function preparedValueFact(i: IrInstr, definitions: Definitions): Fact | undefin
   if (!preparedTrackedValue(i.resultType)) return;
   if (i.kind === "string.const") {
     const length = i.value.length;
-    return { kinds: ["string"], bounds: { min: length, max: length } };
+    return { kinds: onlyKind.string.kinds, bounds: { min: length, max: length } };
   }
   if (i.kind === "closure.new" && !i.hostOneShot && !i.domCallbackAuthority) return onlyKind.function;
   if (i.kind === "const" && i.value.kind === "null") return onlyKind.null;
@@ -672,7 +594,9 @@ function preparedValueFact(i: IrInstr, definitions: Definitions): Fact | undefin
   if (i.id === "js.number.box") {
     const value = definitions.get(i.args[0]!);
     const n = value?.kind === "const" && value.value.kind === "f64" ? value.value.value : undefined;
-    return n !== undefined && Number.isFinite(n) ? { kinds: ["number"], bounds: { min: n, max: n } } : onlyKind.number;
+    return n !== undefined && Number.isFinite(n)
+      ? { kinds: onlyKind.number.kinds, bounds: { min: n, max: n } }
+      : onlyKind.number;
   }
 }
 
@@ -689,7 +613,7 @@ export interface PreparedValues extends KnownKinds {
  * `visit` gets the values of one function at a time: the types and definitions
  * of all functions together outweigh the graph, so none outlives its use. */
 export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (values: PreparedValues) => T): T[] {
-  const graph = kindGraph(KIND_ORDER);
+  const graph = new KindGraph(KIND_ORDER);
   let next = 0;
   const bodies = functions.map((fn) => {
     const offset = next;
