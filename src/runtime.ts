@@ -20,6 +20,7 @@ import { embedderClock, hostService } from "./runtime/embedder-hosts.js";
 import type { PageOptions } from "./runtime/page-host.js";
 import { readThrownValue, trapReason } from "./runtime/thrown-value.js";
 import { splitValueBridge } from "./runtime/value-bridge.js";
+import { THROWN_VALUE_EXPORTS, wasmExceptions } from "./shared/contracts/thrown-value-abi.js";
 export { instantiateBesideLibrary, libraryBeside, linkLibrary } from "./runtime/library-link.js";
 export { linkRegExpModule } from "./runtime/regexp-link.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
@@ -33,8 +34,8 @@ const isModuleValue = (payload: unknown): boolean =>
 
 /** An exception that left a module's export, as JavaScript sees it. */
 export function moduleExceptionToHost(error: unknown, exports: Exports): unknown {
-  const tag = exports.__exn_tag as WebAssembly.Tag | undefined;
-  if (tag && error instanceof WebAssembly.Exception && error.is(tag)) {
+  const tag = exports[THROWN_VALUE_EXPORTS.tag];
+  if (tag && error instanceof wasmExceptions().Exception && error.is(tag)) {
     const payload: unknown = error.getArg(tag, 0);
     return isModuleValue(payload) ? (readThrownValue(payload, exports) ?? payload) : payload;
   }
