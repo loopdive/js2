@@ -5,7 +5,7 @@ import { NPM_COMPAT_ALL_PACKAGE_NAMES, npmCompatCatalogEntry } from "./dogfood/n
 import { PACKAGE_ENTRY_LIMITS } from "./dogfood/package-entry-harness.mjs";
 
 describe("#10048 bounded npm performance children", () => {
-  it.each(["eslint", "jest", "jsdom", "lodash", "stylelint", "tailwindcss", "three", "webpack"])(
+  it.each(["eslint", "jest", "jsdom", "linkedom", "lodash", "stylelint", "tailwindcss", "three", "webpack"])(
     "uses the entry limits on %s",
     (name) => {
       expect(NPM_COMPAT_ALL_PACKAGE_NAMES).toContain(name);

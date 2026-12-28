@@ -47,3 +47,10 @@ Both lanes produced measurements and the compiled dynamic driver matched
 Node for all three inputs. All 100 generated drivers ran under Node for
 200 matching observations. These observations check driver generation,
 not Wasm compatibility. The full matrix measures each package on refresh.
+
+After integrating LinkeDOM, the matrix contains 75 runtime packages and
+three type consumers. A local runtime-seeded parseHTML run on 43ef990e
+matched Node (54). Prepared compilation took 122.11 s and optimization
+62.22 s under load. Use the existing large-package limit for LinkeDOM
+so the 120 s child limit cannot discard a working measurement that takes
+this long. The separate entry and upstream suite checks keep their budgets.
