@@ -41,7 +41,8 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
     that splits and joins a text 59 KB instead of 6, and one with classes, a `Map` and `JSON.stringify`
     114 KB instead of 52. A program that is finished when it compiles can be smaller: a printed list 1 KB
     instead of 23.
-  - npm packages take a while to compile: `semver` about half a minute, Lodash about two minutes.
+  - npm packages take a while to compile: `semver` about half a minute, Lodash about two minutes. As
+    native programs big ones take about ten minutes.
   - `instance.exports` holds only functions of numbers. Use `wrapExports` for strings,
     arrays and objects.
 - **Type errors do not stop the compile.** A wrong annotation is a hint, and the program computes
