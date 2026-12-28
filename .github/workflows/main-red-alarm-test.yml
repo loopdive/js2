@@ -1,0 +1,30 @@
+name: Test the main-red alarm
+
+# Temporary (#10391): one real alarm from the alarm's branch, removed in the next commit.
+on:
+  push:
+    branches: [main-red-alarm]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  alarm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: claude/10391-main-red-alarm
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: "52258426469"
+          FORCE: "true"
+        run: node scripts/main-red-alarm.mjs
