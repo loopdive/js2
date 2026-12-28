@@ -329,13 +329,29 @@ it("returns the initialized record on a false field chain and runs the shared su
     function inspect(record) {
       return record.label === "entry" && record.end === 0 ? record.start : -1;
     }
+    function self() {return this;}
     function witness() {
       var calls = 0, options = {};
       Object.defineProperty(options, "extra", {value: false, writable: true, configurable: true});
       Object.defineProperty(options, "range", {value: false, writable: true, configurable: true});
       var reader = new Reader(options);
       reader.warm();
+      if (self.call(reader) !== reader) return -4;
       var a = reader.make(1, 10), b = reader.make(2, 20), c = reader.make(3, 30), d = reader.make(4, 40);
+      // Change the prototype payload without replacing the constructor bag.
+      var original = Entry.prototype, alias = Entry;
+      alias.prototype = { updated: true };
+      var replaced = reader.make(9, 90);
+      if (replaced.updated !== true || Object.getPrototypeOf(replaced) !== alias.prototype) return -2;
+      alias.prototype = original;
+      reader.make(10, 100); reader.make(11, 110);
+      // A structural write through the original parent retires the row.
+      var intercepted = 0;
+      Object.defineProperty(original, "start", { configurable:true, set:function(v) { intercepted += v; } });
+      var fromSetter = reader.make(12, 120);
+      if (intercepted !== 12 || fromSetter.start !== undefined) return -3;
+      delete original.start;
+      reader.make(13, 130); reader.make(14, 140);
       options.range = true;
       var e = reader.make(5, 50);
       Object.defineProperty(options, "extra", {get: function() { calls++; return true; }});
@@ -366,18 +382,29 @@ it("returns the initialized record on a false field chain and runs the shared su
     if (!mod) throw new Error("Missing Wasm emission");
     const suffix = mod.functions.findIndex(({ name }) => name.endsWith("__initialized_record"));
     expect(suffix).toBeGreaterThanOrEqual(0);
+    const bag = mod.globals.findIndex((g) => g.name === "recordParentConstructorBag");
+    expect(bag).toBeGreaterThanOrEqual(0);
+    const reuse = counter(mod, "constructorHits");
     let warmReturns = 0;
     for (const fn of mod.functions) {
       if (!fn.name.startsWith("__try_construct_record_")) continue;
       walkInstructionDag(fn.body, (op) => {
         if (
+          op.op === "block" &&
+          op.body.at(-1)?.op === "br" &&
+          op.body.some((o) => o.op === "global.get" && o.index === bag)
+        ) {
+          op.body.splice(-1, 0, ...reuse);
+        }
+        if (
           op.op !== "block" ||
           !op.body.some((call) => call.op === "call" && absoluteFuncIndex(mod, call.funcIdx) === suffix)
         )
           return;
-        const preflight = op.body.find(
-          (candidate) => candidate.op === "block" && candidate.body.at(-1)?.op === "return",
-        );
+        const preflight = op.body
+          .slice()
+          .reverse()
+          .find((candidate) => candidate.op === "block" && candidate.body.at(-1)?.op === "return");
         if (preflight?.op !== "block" || preflight.body.at(-2)?.op !== "local.get") return;
         preflight.body.splice(-2, 0, ...counter(mod, "initializedReturn"));
         warmReturns++;
@@ -389,6 +416,7 @@ it("returns the initialized record on a false field chain and runs the shared su
     const { exports } = new WebAssembly.Instance(wasm);
     (exports.__module_init as () => void)();
     expect((exports.check as () => number)()).toBe(985);
+    expect((exports.constructorHits as WebAssembly.Global).value).toBeGreaterThan(0);
     expect((exports.initializedReturn as WebAssembly.Global).value).toBeGreaterThan(0);
     expect((exports.initializedMiss as WebAssembly.Global).value).toBeGreaterThan(0);
   } finally {

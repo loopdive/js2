@@ -112,7 +112,7 @@ function runPasses<M extends ClosedProjection>(
         return outlineRelationalMissArms(numbers, registeredI31Difference(mod.types));
       }),
     compactRecordParentCache,
-    targetProfile?.size ? targetProfile : undefined,
+    targetProfile?.size || targetProfile?.callbackTraining ? targetProfile : undefined,
     preparedGuardedCallHeat(mod.types),
   );
   // Last, because the passes above find the reads of methods by their calls.

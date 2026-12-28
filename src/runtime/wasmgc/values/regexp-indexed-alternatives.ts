@@ -23,6 +23,7 @@ import {
   c,
   call,
   eq,
+  eqz,
   ge,
   geU,
   get,
@@ -346,6 +347,22 @@ function indexedScan(
       PROG,
       add(add(c(INDEXED_ALTERNATIVE_HEADER_WORDS), get(ALT_START)), get(ALT_INDEX)),
     );
+    // The Boolean leaf has no captures or alternatives to resume on a hit.
+    // Equal lengths dominate the loop. Count down to zero and return on
+    // equality, or continue with the next candidate on the first mismatch.
+    if (predicate)
+      return [
+        ...if_(eqz(get(ALT_LEN)), ret(c(1))),
+        ...set(ALT_INDEX, get(ALT_LEN)),
+        ...block("differentWord", [
+          ...loop("wordUnit", [
+            ...inc(ALT_INDEX, -1),
+            ...brIf("differentWord", ne(unit, subjectUnit(stringData, get(ALT_INDEX)))),
+            ...brIf("wordUnit", get(ALT_INDEX)),
+          ]),
+          ...ret(c(1)),
+        ]),
+      ];
     return [
       ...set(ALT_INDEX, c(0)),
       ...set(ALT_MATCH, c(1)),
@@ -387,7 +404,7 @@ function indexedScan(
           ...set(ALT_LEN, word(add(get(ALT_META), c(1)))),
           ...if_(candidate, [
             ...compareAlternative(words, stringData),
-            ...if_(get(ALT_MATCH), predicate ? ret(c(1)) : indexedMatch(words, prepared)),
+            ...(predicate ? [] : if_(get(ALT_MATCH), indexedMatch(words, prepared))),
           ]),
           ...advance,
           ...br("scanAlternative"),

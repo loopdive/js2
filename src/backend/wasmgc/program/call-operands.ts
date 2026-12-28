@@ -10,8 +10,9 @@ const MAX_DISTANCE = 96;
 
 /**
  * The place of the instruction that leaves the operand `fromEnd` (1 for the last) of the instruction at `ops[at]`.
- * It walks backward over single-result expressions only, and an unsupported producer has no answer. Nothing is
- * evaluated here or moved across a call or branch.
+ * Walk back over single-result expressions. A consumer preserving the full
+ * instruction stream may also cross local assignments. It must prove any
+ * local identity at the load, not at the later call.
  */
 export function operandPlace(
   ops: readonly NeutralInstr[],
@@ -19,10 +20,17 @@ export function operandPlace(
   fromEnd: number,
   signature: (index: number) => FuncTypeDef | undefined,
   target: (op: NeutralInstr) => number | undefined,
+  mode?: "preserveStores",
 ): number | undefined {
   let remaining = fromEnd;
   for (let i = at - 1; i >= 0 && i >= at - MAX_DISTANCE; i--) {
     const op = ops[i]!;
+    // A set consumes a value without producing one, even if the wanted
+    // operand is now at the top. Account for the saved expression first.
+    if (mode === "preserveStores" && op.op === "local.set") {
+      remaining++;
+      continue;
+    }
     if (remaining === 1) return i;
     switch (op.op) {
       case "local.get":

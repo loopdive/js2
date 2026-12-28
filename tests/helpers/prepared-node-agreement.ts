@@ -154,7 +154,7 @@ export async function printedWithoutAborts(source: string, options: Test262Compi
   const { exports } = instantiatePreparedArtifact(result).instance;
   (exports.__module_init as () => void)();
   const lines: string[] = [];
-  captureNativeStdout(exports, (line) => lines.push(line));
+  captureNativeStdout(exports, (line: string) => lines.push(line));
   return lines;
 }
 

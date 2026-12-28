@@ -7,7 +7,7 @@ import type { ValType } from "../src/ir/types.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { PackedCode, unpackModule } from "../src/wasm/physical/packed-code.js";
+import { type Packed, PackedCode, unpackModule } from "../src/wasm/physical/packed-code.js";
 import { inColumns } from "./helpers/gc-module.js";
 import { declines, emitGc, neutralModule, type NeutralModule, onColumns } from "./helpers/neutral-programs.js";
 
@@ -137,6 +137,7 @@ it("authenticates only the physical hit of a registered extended wrapper with ma
   mod.functions[2]!.body.splice(1, 0, get(0), get(1));
   mod.invocationContext = {
     globals: [0, 0, 0],
+    constructRecord: [],
     adapters: [],
     sourceMethods: {
       targets: [{ handle: source, unitId: "callee", arity: 1, allocation: 0, self: 0 }],
@@ -195,6 +196,7 @@ it("keeps typed expansion bounded when ordinary guard capacity is saturated and 
   wrapper.body.splice(1, 0, get(0), get(1));
   mod.invocationContext = {
     globals: [0, 0, 0],
+    constructRecord: [],
     adapters: [],
     sourceMethods: {
       targets: [{ handle: 1, unitId: "callee", arity: 1, allocation: 0, self: 0 }],
@@ -293,4 +295,59 @@ it("asks about each nested instruction once, and keeps a shared list of a copied
   expect(first).toEqual([{ op: "local.get", index: 6 }, { op: "drop" }]);
   expect(second).toBe(first);
   expect(armsOf(copyOfTwice([{ op: "return" }]))).toEqual([[{ op: "br", depth: 1 }], [{ op: "br", depth: 2 }]]);
+});
+
+it("copies only hot edges of a commonly used guard, counting each occurrence of a shared arm", () => {
+  const mod = fixture();
+  const caller = mod.functions[4]!;
+  const block = caller.body[1];
+  if (block?.op !== "block") throw new Error("Missing caller");
+  mod.functions[1]!.typeIdx = 2;
+  mod.functions[1]!.body[0] = get(2);
+  mod.functions[2]!.body.splice(1, 0, get(0), get(1));
+  mod.invocationContext = {
+    globals: [0, 0, 0],
+    constructRecord: [],
+    adapters: [],
+    sourceMethods: {
+      targets: [{ handle: 1, unitId: "callee", arity: 1, allocation: 0, self: 0 }],
+      dispatchers: [{ handle: 1, arity: 1 }],
+      undefinedGlobal: 0,
+    },
+  };
+  const site = (value: number): NeutralInstr => ({
+    ...block,
+    body: [
+      ...block.body.slice(0, -1),
+      { op: "call", funcIdx: 2, prototypeMethod: "key", callTargetProfile: { unitId: "caller", value } },
+    ],
+  });
+  const hot = site(11);
+  const cold = site(12);
+  const sequence = (arms: NeutralInstr[]) =>
+    arms.flatMap<NeutralInstr>((arm, i) => (i === 0 ? [arm] : [{ op: "drop" }, arm]));
+  caller.body = sequence([cold, cold, cold, hot, hot]);
+  const facts = { arity: 1, irCost: 30, escapingParameters: 0, reusableEdgeDescriptors: 0 };
+  const rows = new Map([["callee", { hits: 5000, inline: facts }]]);
+  const heat = new Map([["caller", new Map([[11, rows]])]]);
+  const run = (packed: Packed<NeutralModule>) => inlineGuardedMethods(packed, direct, undefined, undefined, heat);
+  expect(declines((packed) => inlineGuardedMethods(packed, direct), mod)).toBe(true);
+  const after = onColumns(run, mod);
+  const calls: number[] = [];
+  walkInstructions(after.functions[4]!.body, (op) => {
+    if (op.op === "call") calls.push(op.funcIdx);
+  });
+  expect(calls.filter((i) => i === 2)).toHaveLength(3);
+  expect(calls.filter((i) => i === 0)).toHaveLength(2);
+  for (const candidate of [mod, after]) {
+    const e = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(candidate)))).exports;
+    const run = e.caller as (tag: number) => number;
+    expect([run(1), run(2), run(0)]).toEqual([6, 13, 13]);
+    expect((e.count as WebAssembly.Global).value).toBe(15);
+  }
+  facts.arity = 0;
+  expect(declines(run, mod)).toBe(true);
+  facts.arity = 1;
+  caller.body = sequence([hot, hot, hot, hot, hot, cold]);
+  expect(declines(run, mod)).toBe(true);
 });
