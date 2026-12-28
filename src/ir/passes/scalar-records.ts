@@ -148,11 +148,15 @@ function discardInitialization(creation: number, facts: FunctionFacts, rewrite: 
   const { packed } = facts;
   const { holders, uses } = literalUses(creation, facts);
   if (facts.leaves(holders)) return;
-  const isInitialization = (use: number): boolean =>
-    calledIntrinsic(packed.sources[use]!) === "js.object.init-function" &&
-    packed.result[use] === NONE &&
-    holders.has(packed.operandOf(use, 0)) &&
-    !hasHolder(packed, use, 1, packed.useCount[use]!, holders);
+  const isInitialization = (use: number): boolean => {
+    const target = calledIntrinsic(packed.sources[use]!);
+    return (
+      (target === "js.object.init-function" || target === "js.object.init-source-function") &&
+      packed.result[use] === NONE &&
+      holders.has(packed.operandOf(use, 0)) &&
+      !hasHolder(packed, use, 1, packed.useCount[use]!, holders)
+    );
+  };
   if (!uses.every((use) => isInitialization(use) || isKindQuestion(packed.sources[use]!))) return;
   for (const use of uses) {
     const source = packed.sources[use]!;

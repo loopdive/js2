@@ -5,13 +5,20 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { functionContents } from "../analysis/function-contents.js";
 import { ofCallee } from "../analysis/known-callers.js";
-import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import { calledIntrinsic, isPlainCarrier, matchesLiftedSignature, suspendsFunction } from "../core/node-questions.js";
+import { closureMethodArity, readsCallFrame } from "../core/closure-invocation-callables.js";
+import {
+  calledIntrinsic,
+  forEachBodyInstruction,
+  isPlainCarrier,
+  matchesLiftedSignature,
+  suspendsFunction,
+} from "../core/node-questions.js";
 import {
   directUses,
   mapArray,
   type AllocSiteId,
   type IrFunction,
+  type IrInstr,
   type IrInstrCall,
   type IrInstrClosureNew,
   type IrValueId,
@@ -33,6 +40,44 @@ function throughCarriers<T>(fn: IrFunction, values: Map<IrValueId, T>) {
   return values;
 }
 
+const COPY_BUDGET = 64;
+
+/** A local construction may also need a lazy prototype read and direct calls.
+ * A dispatcher-installed receiver, argument vector or new.target would belong
+ * to the wrong invocation after the copy, even on a conditional path. */
+function copyable(i: IrInstr, constructs: boolean): boolean {
+  switch (i.kind) {
+    case "const":
+    case "string.const":
+    case "coerce.to_externref":
+    case "binary":
+    case "unary":
+    case "string.len":
+      return true;
+    case "intrinsic":
+      return (
+        !i.provider &&
+        (["js.value.undefined", "js.boolean.box", "js.number.box"].includes(i.id) ||
+          (constructs && i.id === "js.extern.is_undefined"))
+      );
+    case "call": {
+      const symbol = calledIntrinsic(i);
+      return constructs && (i.target.binding.kind === "unit" || (symbol !== undefined && !readsCallFrame(symbol)));
+    }
+    case "global.get":
+    case "global.set":
+    case "if":
+    case "coerce.from_externref":
+    case "class.get":
+    case "class.set":
+    case "class.new":
+    case "string.concat":
+      return constructs;
+    default:
+      return false;
+  }
+}
+
 /** No entry protocol, arity adaptation or captured state. Every consumed argument
  * and the answer already have the dispatcher's carrier. */
 function leafBody(fn: IrFunction): Body | undefined {
@@ -50,23 +95,17 @@ function leafBody(fn: IrFunction): Body | undefined {
     fn.slots?.length
   )
     return;
-  const body = inlineBody({ ...fn, closureSubtype: undefined }, 1, 8);
+  const constructs = fn.blocks[0]?.instrs.some((i) => i.kind === "class.new") ?? false;
+  if (constructs && (fn.properTail || sub.signature.defaultParamStart !== undefined)) return;
+  const limit = constructs ? COPY_BUDGET : 8;
+  const body = inlineBody({ ...fn, closureSubtype: undefined }, 1, limit);
   const self = fn.params[0]!.value;
-  if (!body || body.returnValue === undefined || body.returnValue === self || body.size > 8) return;
-  for (const i of body.instrs) {
-    if (directUses(i).includes(self)) return;
-    if (
-      i.kind === "const" ||
-      i.kind === "string.const" ||
-      i.kind === "coerce.to_externref" ||
-      i.kind === "binary" ||
-      i.kind === "unary" ||
-      i.kind === "string.len"
-    )
-      continue;
-    if (i.kind !== "intrinsic" || !["js.value.undefined", "js.boolean.box", "js.number.box"].includes(i.id)) return;
-  }
-  return body;
+  if (!body || body.returnValue === undefined || body.returnValue === self || body.size > limit) return;
+  let safe = true;
+  forEachBodyInstruction(fn, (i) => {
+    safe &&= !directUses(i).includes(self) && copyable(i, constructs);
+  });
+  return safe ? body : undefined;
 }
 
 function dispatch(call: IrInstrCall) {
@@ -169,7 +208,7 @@ export function localCallbacks(functions: readonly IrFunction[], registry: Alloc
     if (suspendsFunction(fn)) return fn;
     const leaves = localLeaves(fn, units, bodies);
     if (!leaves || hasCountedStringAppend(fn)) return fn;
-    let remaining = 64;
+    let remaining = COPY_BUDGET;
     // Reserve room for existing calls, then for every known edge of each helper.
     let reserved = 0;
     for (const call of functionContents(fn).ofKind("call")) {
