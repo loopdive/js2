@@ -224,6 +224,7 @@ const isPlain = (signature: Signature<unknown>, args: Arguments): boolean =>
   accepts(signature, args) && args.values.every((value) => value.kind === "str" && value.value !== "");
 
 function methodsOf(self: Value): Readonly<Record<string, Signature<MethodOf<never>>>> | undefined {
+  if (self.kind === "set" && self.frozen) return { copy: takes(0, () => self) };
   if (typeName(self) === "int") return INT;
   return self.kind === "dict" && self.attributes ? { ...DICT, ...ORDERED } : METHODS[self.kind];
 }

@@ -128,6 +128,8 @@ export class DictObject {
     private readonly ofInstance?: DictCells,
     /** Of an `OrderedDict`, which can have attributes. */
     readonly attributes?: Cells,
+    /** A frozenset shares the lookup and iteration rules of a set. */
+    readonly frozen = false,
   ) {
     this.cells = ofInstance ?? new DictCells();
   }
@@ -190,6 +192,11 @@ export class ClassObject {
   builtin?: Value;
   /** The names with an annotation in the class itself. */
   readonly annotated: string[] = [];
+  /** Direct descendants, in definition order. */
+  readonly subclasses = new Cells();
+  get hasDict(): boolean {
+    return !this.cells.has("__slots__") || this.bases.some((base) => base.hasDict);
+  }
   /** Its instances are compared and joined by their attributes, which never change. */
   isValue: boolean;
   /** The class with those it extends, in the order in which Python looks for a name. */
@@ -251,6 +258,8 @@ export class Instance {
   constructor(
     readonly type: ClassObject,
     readonly tupleValue?: Tuple,
+    /** Descriptor subclasses keep their wrapped functions outside __dict__. */
+    readonly descriptorSlots?: Cells,
   ) {}
 }
 
@@ -312,6 +321,8 @@ export interface Descriptor {
   readonly callee: Value;
   /** Of a property that an assignment can change. */
   readonly setter?: Value;
+  readonly deleter?: Value;
+  readonly doc?: Value;
 }
 
 export interface Arguments {
@@ -367,6 +378,9 @@ export type Value =
   | ModuleObject
   | Super
   | AnnotationValue
+  | { readonly kind: "NotImplementedType" }
+  /** An exception's traceback can be passed through a handler. Frame inspection is unsupported. */
+  | { readonly kind: "traceback" }
   | { readonly kind: "ellipsis" };
 
 export const NONE: None = { kind: "none" };
@@ -392,6 +406,8 @@ export const isScalar = (value: Value): value is Scalar => isConstant(value) || 
 
 /** `int` for a constant and for a variable of that type; the name of the class for an instance. */
 export function typeName(value: Value): string {
+  if (value.kind === "set" && value.frozen) return "frozenset";
+  if (value.kind === "descriptor") return value.role;
   if (value.kind === "dynamic") return value.type;
   if (value.kind === "instance") {
     const { type } = value;
@@ -403,7 +419,11 @@ export function typeName(value: Value): string {
   return value.kind === "none" ? "NoneType" : value.kind;
 }
 
-const TYPES: ReadonlySet<string> = new Set("bool bytes dict float int list range set slice str tuple type".split(" "));
+const TYPES: ReadonlySet<string> = new Set(
+  "NoneType bool bytes classmethod dict float frozenset int list property range set slice staticmethod str tuple type".split(
+    " ",
+  ),
+);
 
 /** Whether `value` stands for a type: also a function such as `int`, which is a class in Python. */
 export const isType = (value: Value): boolean =>

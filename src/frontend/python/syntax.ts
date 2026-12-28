@@ -202,7 +202,8 @@ export interface ClassDefinition extends Node {
   readonly methods: readonly FunctionDefinition[];
   readonly decorators?: readonly Expression[];
   readonly bases?: readonly Expression[];
-  readonly metaclass?: Expression;
+  /** Evaluated after the bases, including the metaclass in its source position. */
+  readonly classKeywords?: readonly { readonly name: string; readonly value: Expression }[];
   /** All of its code, in order. */
   readonly body?: readonly Statement[];
 }

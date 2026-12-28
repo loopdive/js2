@@ -14,10 +14,12 @@ import { classOf } from "./classes.js";
 import { type Completion, joinCompletions, resumed } from "./completions.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, functionOf, truthOf } from "./expressions.js";
-import { contained, runRaise, runTry } from "./exceptions.js";
+import { contained, exceptionOf, runRaise, runTry } from "./exceptions.js";
+import { Raised } from "./errors.js";
+import { attributeOf } from "./attributes.js";
 import { runFrom, runImport } from "./imports.js";
 import { runLoop } from "./loops.js";
-import { operated, SPECIAL } from "./operators.js";
+import { isKnownTrue, operated, SPECIAL } from "./operators.js";
 import type { Scope } from "./scope.js";
 import { assign, reference, remove } from "./targets.js";
 import { textOf } from "./text.js";
@@ -38,17 +40,7 @@ const CONTROL = {
     ),
   while: runLoop,
   for: runLoop,
-  with: (run, scope, at) => {
-    const contexts = at.items.map(({ context, target }) => {
-      const value = evaluate(run, scope, context);
-      const entered = run.callMethod(value, "__enter__", [], context);
-      if (target) assign(run, scope, target, entered);
-      return value;
-    });
-    const end = guarded(run, scope, at, contexts);
-    for (const context of contexts.reverse()) run.callMethod(context, "__exit__", [NONE, NONE, NONE], at);
-    return end;
-  },
+  with: (run, scope, at) => guarded(run, scope, at, 0),
   return: (run, scope, { value }) => ({ kind: "return", value: value ? evaluate(run, scope, value) : NONE }),
   raise: runRaise,
   try: runTry,
@@ -158,11 +150,41 @@ function changedInPlace(
   return old;
 }
 
-/** The code of a `with`. Its contexts learn about no exception, so one that belongs to the program may not see any. */
-function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, contexts: readonly Value[]): Completion {
-  if (contexts.every((context) => context.kind === "instance" && context.type.isFromLibrary))
-    return runStatements(run, scope, at.body);
-  const refusal = "a 'with' whose code may raise an exception is not supported";
-  const { end, raised } = contained(run, () => runStatements(run, scope, at.body), refusal, at);
-  return raised ? refuse(refusal, at) : end;
+/** Nested managers protect the assignment and all subsequent __enter__ calls. */
+function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, index: number): Completion {
+  const item = at.items[index];
+  if (!item) return runStatements(run, scope, at.body);
+  const { context, target } = item;
+  const value = evaluate(run, scope, context);
+  const exit = attributeOf(run, value, "__exit__", context);
+  const entered = run.callMethod(value, "__enter__", [], context);
+  const body = () => {
+    if (target) assign(run, scope, target, entered);
+    return guarded(run, scope, at, index + 1);
+  };
+  let end: Completion;
+  try {
+    if (value.kind === "instance" && value.type.isFromLibrary) end = body();
+    else {
+      const result = contained(run, body, "a 'with' whose code may raise an exception is not supported", at);
+      if (result.raised) throw result.raised;
+      end = result.end;
+    }
+  } catch (error) {
+    if (!(error instanceof Raised)) throw error;
+    const exception = exceptionOf(run, error);
+    // Builtin failures start with just a name and a message. Reuse the
+    // materialized exception in outer managers, handlers and bare raises.
+    const active = error.value ? error : new Raised(error.exception, error.text, error.at, exception, error.args);
+    run.handled.push(active);
+    try {
+      const values: Value[] = [exception.type, exception, { kind: "traceback" }];
+      if (isKnownTrue(run, run.call(exit, { values, keywords: new Map() }, at), at)) return undefined;
+      throw active;
+    } finally {
+      run.handled.pop();
+    }
+  }
+  run.call(exit, { values: [NONE, NONE, NONE], keywords: new Map() }, at);
+  return end;
 }
