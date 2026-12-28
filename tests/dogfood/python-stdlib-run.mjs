@@ -10,6 +10,7 @@ const probes = new Map([
   ["email._parseaddr", "print(m.parsedate_tz('Fri, 21 Nov 1997 09:55:06 -0600'))"],
   ["genericpath", "print(m.commonprefix(['abc', 'abd', 'ab']))"],
   ["heapq", "print(list(m.merge([1,4], [], [2,3])), m.nlargest(2, [1,9,3]))"],
+  ["quopri", "print(m.quote(b'\\xff'), m.unhex(b'1a'), m.needsquoting(b' ', True, False))"],
   ["random", "print(m.Random(42).getrandbits(16))"],
   ["stat", "print(m.S_ISREG(33188), m.S_ISDIR(16877), m.S_IMODE(33188))"],
 ]);

@@ -52,22 +52,24 @@ node --import tsx tests/dogfood/python-stdlib-parse.mjs /path/to/Lib wasmgc
 node --import tsx tests/dogfood/python-stdlib-parse.mjs /path/to/Lib linear
 ```
 
-Omit the backend to keep the syntax-only report. On b2c03c1bcc16a6 with
-this change, before the separate byte literals change, each backend parsed
-461 of 633 files. Of the 461, seven were shadowed, 417 refused during
-translation, and 37 compiled. One raised at initialization (idlelib.idle).
-Of the 36 initialized, 33 came from the supplied directory and three
-matched their bundled copies exactly. Of these 36, 29 had no missing
-lookups. A missing lookup may be an optional accelerator such as _heapq.
-The loader can use bundled dependencies. Initialization alone proves
-nothing about uncalled functions.
+Omit the backend to keep the syntax-only report. On 8c4821a57dffbd with
+this change, the parser accepts 544 of 633 files. Of the 544, eight were
+shadowed, 497 refused during translation, and 39 compiled on each backend.
+One raised at initialization (idlelib.idle). Of the 38 initialized, 35
+came from the supplied directory and three matched their bundled copies
+exactly. Of these 38, 30 had no missing lookups. A missing lookup may be an
+optional accelerator such as _heapq. The loader can use bundled dependencies.
+Initialization alone proves nothing about uncalled functions.
 
-The eight explicit probes matched CPython 3.14.7 on both backends.
-The original email._parseaddr and genericpath exposed list deletion and
-the os.fspath protocol, respectively. The other six probes cover __future__,
-bisect, colorsys, heapq, random and stat. The reference process only
-imports its own library. The largest initial refusal groups involved
-bytes in dependencies (212) and double-underscore names (56).
+The original email._parseaddr and genericpath exposed list deletion and the
+os.fspath protocol, respectively. The other probes cover __future__, bisect,
+colorsys, heapq, quopri, random and stat. The reference process only imports
+its own library. tests/dogfood/python-quopri.mjs now imports the entire
+module and checks four helpers on all 256 byte values on both backends.
+
+The largest refusal group stops at codecs.py (126 files). The missing
+_codecs import enters the SystemError handler. Another 81 stop at a class
+keyword in enum.py. Later obstacles are unknown until each one is fixed.
 
 Regression coverage lives in tests/issue-10242-python-stdlib-reach.test.ts
 and tests/issue-10090-python-prompt.test.ts. The latter uses fileURLToPath
