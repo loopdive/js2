@@ -17,11 +17,11 @@ const options: CompileOptions = {
 };
 const resolve = { dynamicEntries: ["./rules/yes.mjs", "./rules/yes.mjs"] };
 
-function fixture(entryText: string) {
+function fixture(entryText: string, entryName = "entry.ts") {
   const root = mkdtempSync(join(tmpdir(), "js2-dynamic-"));
   const write = (name: string, text: string) => writeFileSync(join(root, name), text);
   mkdirSync(join(root, "rules"));
-  write("entry.ts", entryText);
+  write(entryName, entryText);
   write("counter.mjs", "let c=0;export function inc(){c++}export function total(){return c}");
   write(
     "rules/yes.mjs",
@@ -30,7 +30,21 @@ function fixture(entryText: string) {
   write("rules/n.mjs", "export const n=41;");
   write("rules/bad.mjs", 'throw Error("unrequested module");export const answer=2;');
   write("rules/cjs.cjs", "module.exports = 1;");
-  return { entry: join(root, "entry.ts"), cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return { entry: join(root, entryName), write, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+async function runner(entry: string, dynamicEntries: string[]) {
+  await yieldToRpc();
+  const built = await compileProject(entry, { ...options, resolve: { dynamicEntries } });
+  if (!built.success) throw Error(JSON.stringify(built.errors));
+  const module = await WebAssembly.compile(built.binary);
+  expect(WebAssembly.Module.imports(module)).toEqual([]);
+  const api = new WebAssembly.Instance(module).exports as Record<string, (code?: number) => number>;
+  return (n: number) => {
+    const before = api.start!(n);
+    api.__js2b_run_jobs!();
+    return [before, api.read!()];
+  };
 }
 
 it("loads the requested module and its dependencies once, and only on first import", { timeout: 60000 }, async () => {
@@ -53,21 +67,57 @@ it("loads the requested module and its dependencies once, and only on first impo
       "./rules/n.mjs",
       "./rules/yes.mjs",
     ]);
-    await yieldToRpc();
-    const built = await compileProject(entry, { ...options, resolve });
-    if (!built.success) throw Error(JSON.stringify(built.errors));
-    const module = await WebAssembly.compile(built.binary);
-    expect(WebAssembly.Module.imports(module)).toEqual([]);
-    const api = new WebAssembly.Instance(module).exports as Record<string, (code?: number) => number>;
-    const run = (n: number) => {
-      const before = api.start!(n);
-      api.__js2b_run_jobs!();
-      return [before, api.read!()];
-    };
+    const run = await runner(entry, resolve.dynamicEntries);
     expect([run(1), run(1), run(0)]).toEqual([
       [0, 42],
       [1, 42],
       [1, -1],
+    ]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("keeps a parent module distinct from an absent local sibling", { timeout: 60000 }, async () => {
+  const { entry, cleanup } = fixture(
+    `let result=0;
+    export function start(code:number):number{
+      const base=code===1?"../":"./";
+      import(base+"counter.mjs").then(m=>{result=m.total()+1},e=>{result=e instanceof TypeError?-1:-2});
+      return result;
+    }
+    export function read():number{return result}`,
+    "rules/entry.ts",
+  );
+  try {
+    const run = await runner(entry, ["../counter.mjs"]);
+    expect([run(1), run(0)]).toEqual([
+      [0, 1],
+      [1, -1],
+    ]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("defers a side-effect-only .js file from an ES module package", { timeout: 60000 }, async () => {
+  const { entry, write, cleanup } = fixture(`
+    let result=0;
+    export function start(code:number):number{
+      const id=code===1?"side":"absent";
+      import("./"+id+".js").then(()=>{result=1},e=>{result=e.message==="only on demand"?42:-1});
+      return result;
+    }
+    export function read():number{return result}
+  `);
+  try {
+    write("package.json", '{"type":"module"}');
+    write("side.js", 'throw Error("only on demand");');
+    const run = await runner(entry, ["./side.js"]);
+    expect([run(0), run(1), run(1)]).toEqual([
+      [0, -1],
+      [-1, 42],
+      [42, 42],
     ]);
   } finally {
     cleanup();

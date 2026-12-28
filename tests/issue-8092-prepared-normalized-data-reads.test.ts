@@ -3,8 +3,9 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
-import type { WasmModule } from "../src/ir/types.js";
+import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
@@ -78,7 +79,7 @@ async function compileReads() {
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = spy.mock.calls.at(-1)?.[0];
+    const mod = lastEmitted(spy);
     if (!mod) throw new Error("Missing Wasm emission");
     return { binary: new WebAssembly.Module(result.binary as BufferSource), mod };
   } finally {
@@ -86,19 +87,44 @@ async function compileReads() {
   }
 }
 
-/** Count at each reader what the probe of live String.prototype data answers: the value, or null to look it up in full. */
+// Observe the shared reader even when its callers are inlined. The general
+// continuation can probe the prototype again after a miss.
 function observed(captured: WasmModule) {
   const mod = structuredClone(captured);
-  const [hits, misses] = [counter(mod, "hits"), counter(mod, "misses")];
-  const probe = mod.functions.findIndex((fn) => fn.name?.endsWith("js.object.try-read-string-prototype-data"));
-  for (const name of ["use", "read"]) {
-    const body = mod.functions.find((fn) => fn.name === name)!.body;
-    const at = body.findIndex((op) => op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === probe);
-    const answer = body.slice(at).find((op) => op.op === "if");
-    if (at < 0 || answer?.op !== "if" || !answer.else) throw new Error("Missing live data probe in " + name);
-    answer.then.unshift(...misses);
-    answer.else.unshift(...hits);
-  }
+  const hits = counter(mod, "hits");
+  const reader = mod.functions.find((fn) => fn.name === "__read_string_method");
+  const guard = reader?.body[0];
+  const fallback = reader?.body.at(-1);
+  const live = mod.functions.findIndex((fn) => fn.name?.endsWith("js.object.try-read-string-prototype-data"));
+  if (
+    !reader ||
+    guard?.op !== "block" ||
+    guard.body.at(-1)?.op !== "return" ||
+    fallback?.op !== "call" ||
+    absoluteFuncIndex(mod, fallback.funcIdx) !== live
+  )
+    throw new Error("Missing live string data probe");
+  const [base, primitive] = guard.body;
+  if (base?.op !== "local.get" || base.index !== 0 || primitive?.op !== "ref.test")
+    throw new Error("Missing receiver test");
+  // Both exits leave the result on the stack and no longer use the key
+  // parameter. Exclude the setup read on String.prototype itself.
+  const count: Instr[] = [
+    { op: "local.tee", index: 1 },
+    base,
+    primitive,
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [
+        { op: "local.get", index: 1 },
+        { op: "ref.is_null" },
+        { op: "if", blockType: { kind: "empty" }, then: counter(mod, "misses"), else: hits },
+      ],
+    },
+  ];
+  guard.body.splice(-1, 0, ...count);
+  reader.body.push(...count);
   return new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
 }
 

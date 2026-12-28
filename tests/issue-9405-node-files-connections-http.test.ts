@@ -49,6 +49,11 @@ describe("#9405 files", () => {
     },
     stat: (path) => {
       const { mode, size, nlink } = fs.lstatSync(path);
+      // Linux counts the directory itself, its parent entry and each child's "..".
+      if (process.platform !== "linux" && (mode & fs.constants.S_IFMT) === fs.constants.S_IFDIR) {
+        const children = fs.readdirSync(path, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+        return kindOf(mode, 0, 2 + children.length);
+      }
       return kindOf(mode, mode & fs.constants.S_IFREG && !(mode & 0o20000) ? size : 0, nlink);
     },
   };
@@ -71,33 +76,48 @@ describe("#9405 files", () => {
     },
   };
   const NEW = O_WRONLY | O_CREAT | O_TRUNC;
+  // These failures depend on Linux path semantics or errno values. In particular, rmdir("/ln/")
+  // on macOS removes the target, changing the tree for every subsequent step.
+  type Step = [string, ...unknown[]];
+  const linuxFailure = (errno: number, ...step: Step) => ({
+    step,
+    error: { errno, syscall: step[0] === "read" ? "open" : step[0] },
+  });
   // prettier-ignore
-  const steps: [string, ...unknown[]][] = [
+  const steps: (Step | ReturnType<typeof linuxFailure>)[] = [
     ["mkdir", "/a"], ["mkdir", "/a"], ["mkdir", "/b/c"], ["write", "/a/f", "hello", NEW], ["read", "/a/f"],
     ["write", "/a/f", "no", O_WRONLY | O_CREAT | O_EXCL], ["write", "/a/f", " you", O_WRONLY | O_APPEND], ["read", "/a/f"],
     ["write", "/a/f", "J", O_WRONLY], ["read", "/a/f"], ["write", "/a/none", "x", O_WRONLY], ["write", "/a", "x", NEW],
     ["stat", "/a"], ["stat", "/a/f"], ["link", "/a/f", "/a/g"], ["stat", "/a/g"], ["chmod", "/a/g", 0o600], ["stat", "/a/f"],
     ["symlink", "/a/s", "f"], ["readlink", "/a/s"], ["readlink", "/a/f"], ["read", "/a/s"], ["write", "/a/s", "by link", NEW],
-    ["read", "/a/g"], ["symlink", "/loop", "loop"], ["read", "/loop"], ["symlink", "/dangling", "a/made"],
+    ["read", "/a/g"], ["symlink", "/loop", "loop"], linuxFailure(-40, "read", "/loop"), ["symlink", "/dangling", "a/made"],
     ["write", "/dangling", "made", NEW], ["read", "/a/made"], ["list", "/a"], ["list", "/a/f"], ["read", "/a/f/x"],
     ["read", "/a"], ["resize", "/a/g", 2], ["read", "/a/f"], ["resize", "/a/g", 5], ["read", "/a/f"], ["copy", "/a/f", "/a/h"],
-    ["copy", "/a/f", "/a"], ["rename", "/a/h", "/a/g"], ["stat", "/a/f"], ["rmdir", "/a"], ["rmdir", "/a/f"], ["mkdir", "/a/d"],
+    ["copy", "/a/f", "/a"], ["rename", "/a/h", "/a/g"], ["stat", "/a/f"], linuxFailure(-39, "rmdir", "/a"),
+    ["rmdir", "/a/f"], ["mkdir", "/a/d"],
     ["rename", "/a", "/a/d/e"], ["rename", "/a/f", "/a/d"], ["rename", "/a/d", "/a/f"], ["rename", "/a/d", "/d"],
     ["stat", "/a"], ["read", "/a/../d/../a/s"], ["read", "/a/f/"], ["unlink", "/a/f"], ["read", "/a/s"], ["unlink", "/a/f"],
     ["list", "/"], ["mkdir", "/real"], ["symlink", "/ln", "real"],
-    ["rmdir", "/ln/"], ["rename", "/ln/", "/q"], ["unlink", "/ln/"], ["unlink", "/d/"], ["rmdir", "/real/."], ["rmdir", "/real/.."],
-    ["mkdir", "/x/."], ["mkdir", "/ln/"], ["mkdir", "/y/"], ["rename", "/y/", "/z/"], ["rename", "/real/.", "/q"], ["list", "/"],
-    ["mkdir", `/${"é".repeat(200)}`], ["mkdir", `/${"x".repeat(256)}`], ["write", "/d/", "x", NEW], ["read", ""],
+    linuxFailure(-20, "rmdir", "/ln/"), linuxFailure(-20, "rename", "/ln/", "/q"), linuxFailure(-20, "unlink", "/ln/"),
+    linuxFailure(-21, "unlink", "/d/"), linuxFailure(-22, "rmdir", "/real/."), linuxFailure(-39, "rmdir", "/real/.."),
+    ["mkdir", "/x/."], linuxFailure(-17, "mkdir", "/ln/"), ["mkdir", "/y/"], ["rename", "/y/", "/z/"],
+    linuxFailure(-16, "rename", "/real/.", "/q"), ["list", "/"],
+    linuxFailure(-36, "mkdir", `/${"é".repeat(200)}`), linuxFailure(-36, "mkdir", `/${"x".repeat(256)}`),
+    ["write", "/d/", "x", NEW], ["read", ""],
   ];
 
-  it("answers as the files of the system do", () => {
+  it("answers as the files of a Linux system do", () => {
     const mask = process.umask(0o22);
     try {
       const run = (files: Files, root: string) =>
-        steps.map(([name, ...args]) => {
+        steps.map((item) => {
+          const [name, ...args] = Array.isArray(item) ? item : item.step;
+          if (!Array.isArray(item) && files === real && process.platform !== "linux") return [name, args, item.error];
           const isPath = (arg: unknown) => typeof arg === "string" && arg.startsWith("/");
           const placed = args.map((arg) => (isPath(arg) ? `${root}${arg}` : arg));
-          return [name, args, outcome(() => files[name]!(...placed))];
+          const result = outcome(() => files[name]!(...placed));
+          if (!Array.isArray(item) && files === real) expect(result, item.step.join(" ")).toEqual(item.error);
+          return [name, args, result];
         });
       binding.mkdir("/root", 0o777, false);
       expect(run(own, "/root")).toEqual(run(real, directory));

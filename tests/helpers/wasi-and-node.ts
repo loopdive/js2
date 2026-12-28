@@ -50,6 +50,7 @@ export async function runOnWasiAndNode(
     run([...flags, script, file, wasiRoot], wasiRoot),
     run([...preload, file], nodeRoot),
   ]);
-  if (wasi.code !== node.code) throw new Error(`ended with ${wasi.code}, in Node with ${node.code}\n${wasi.errors}`);
+  if (wasi.code !== node.code)
+    throw new Error(`ended with ${wasi.code}, in Node with ${node.code}\n${wasi.errors}\n${node.errors}`);
   return { wasi, node };
 }

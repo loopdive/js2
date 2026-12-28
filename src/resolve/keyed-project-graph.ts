@@ -19,18 +19,19 @@ export interface KeyedProjectGraph {
 /**
  * (#9953) The virtual filesystem resolves .. at its root to the root itself.
  * If this would make distinct files share a key, place the whole graph
- * under a common ancestor. Leave ordinary projects' keys and maps alone.
+ * under a common ancestor. Computed imports need that ancestor even without
+ * collisions: their runtime specifier has no static resolution edge.
  */
-function virtualRoot(files: ReadonlyMap<string, string>, rootDir: string): string {
-  const names = new Set<string>();
+function virtualRoot(files: ReadonlyMap<string, string>, rootDir: string, preserveRelativePaths: boolean): string {
+  const names = preserveRelativePaths ? undefined : new Set<string>();
   let common = path.resolve(rootDir);
   for (const file of files.keys()) {
     const relative = path.relative(rootDir, file);
-    names.add(normalizeMultiFileName(relative));
+    names?.add(normalizeMultiFileName(relative));
     if (!relative.startsWith(`..${path.sep}`)) continue;
     while (path.relative(common, file).startsWith(`..${path.sep}`)) common = path.dirname(common);
   }
-  return names.size === files.size ? rootDir : common;
+  return names?.size === files.size ? rootDir : common;
 }
 
 /**
@@ -42,8 +43,9 @@ export function keyedProjectGraph(
   allFiles: ReadonlyMap<string, string>,
   rootDir: string,
   resolver: Pick<ModuleResolver, "canonicalize" | "getResolvedImports">,
+  preserveRelativePaths = false,
 ): KeyedProjectGraph {
-  const root = virtualRoot(allFiles, rootDir);
+  const root = virtualRoot(allFiles, rootDir, preserveRelativePaths);
   const files: Record<string, string> = {};
   const fileKeys = new Map<string, string>();
   for (const [filePath, content] of allFiles) {

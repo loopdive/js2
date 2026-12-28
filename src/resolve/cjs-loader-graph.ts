@@ -89,6 +89,7 @@ interface ProgramKind extends Pick<NodeImportOptions, "privateFs"> {
 class CjsLoaderGraph {
   /** Every module, those made for a file included, after what it imports. */
   readonly files = new Map<string, string>();
+  hasDynamicEntries = false;
   private readonly imports = new Map<string, ReadonlyMap<string, string>>();
   private readonly loaded = new Map<string, LoadedFile | undefined>();
   private readonly visited = new Map<string, LoadedFile>();
@@ -143,7 +144,11 @@ class CjsLoaderGraph {
       if (!path || !file || file.isCommonJs || /\.d\.[cm]?ts$/.test(path)) {
         reject("Expected a relative ES module for dynamicEntries: " + name);
       } else if (needed) {
+        this.hasDynamicEntries = true;
         this.visit(path);
+        // The virtual checker sees neither the package's type nor a static import of this file.
+        // Mark a side-effect-only module at the end so existing source locations stay intact.
+        if (!ts.isExternalModule(file.source)) this.files.set(path, this.files.get(path)! + "\nexport {};");
       }
     }
   }
@@ -377,7 +382,7 @@ export function resolveCjsLoaderGraph(
   if (hasProcess && !hasSystem && [...built.modules.files.values()].some(mayChangeEnvironment))
     built = graphWith("unknown");
   const { modules, entryModule } = built;
-  const graph = keyedProjectGraph(modules.files, rootDir, modules);
+  const graph = keyedProjectGraph(modules.files, rootDir, modules, modules.hasDynamicEntries);
   if (entryModule !== undefined) graph.fileKeys.set(entry, graph.fileKeys.get(entryModule)!);
   return graph;
 }

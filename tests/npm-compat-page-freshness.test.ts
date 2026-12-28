@@ -111,3 +111,14 @@ describe("every npm-compat card carries its own measurement time", () => {
     expect(card).toMatch(/this\._row\(\s*"measured"/);
   });
 });
+
+it("names only previously measured packages in the stale date summary", () => {
+  const text = measuredSummary({
+    generatedAt: "2026-12-27T10:00:00Z",
+    refresh: { stalePackages: ["react", "linkedom"], freshCount: 1, totalCount: 3 },
+    packages: [{ name: "react" }, { name: "linkedom", tests: { status: "refresh-failed" } }],
+  });
+  expect(text).toContain("react last measured");
+  expect(text).toContain("1 without a report");
+  expect(text).not.toContain("linkedom");
+});

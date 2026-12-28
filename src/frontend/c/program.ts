@@ -13,12 +13,17 @@ import type { TranslationUnit } from "./syntax.js";
 export interface CProgramOptions {
   /** Reads the files that the program includes with `#include "name"`. */
   readonly include?: FindInclude;
+  /** Extra C files, each with a separate preprocessor and file scope. */
+  readonly units?: readonly CSource[];
+  /** A reactor exports these entry points and initializes without main. */
+  readonly exports?: readonly string[];
   /** The macros that are defined from the start, as with the option `-D` of a C compiler. */
   readonly defines?: Readonly<Record<string, string>>;
 }
 
 export interface CProgram {
   readonly input: ProgramInput;
+  readonly exports?: readonly string[];
   readonly hosts: readonly HostStub[];
   /** What the memory holds at the start. */
   readonly segments: readonly DataSegment[];
@@ -42,8 +47,8 @@ export function cUnits(
 
 export function cProgram(source: CSource, options?: CProgramOptions): CProgram {
   const { name: fileName } = source;
-  const module = new CModule(cUnits([source], options), wholeProgramHome(fileName));
-  const input = module.translate(fileName, { position: { file: fileName, line: 1, column: 1 } });
+  const module = new CModule(cUnits([source, ...(options?.units ?? [])], options), wholeProgramHome(fileName));
+  const input = module.translate(fileName, { position: { file: fileName, line: 1, column: 1 } }, options?.exports);
   const { hosts, segments, data } = module;
-  return { input, hosts, segments, memorySize: data.size };
+  return { input, exports: options?.exports, hosts, segments, memorySize: data.size };
 }
