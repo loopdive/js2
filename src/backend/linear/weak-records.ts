@@ -77,8 +77,9 @@ export class WeakRecords {
 
   /** `[] -> []`: the cache of `type` in the local `record` refers to nothing. */
   empty(type: number, record: number): Instr[] {
-    const nothing = (type: ValType): Instr => (this.#types.isValue(type) ? i64(this.#types.encoding.nil) : i32(0));
-    return this.#layouts.references(type).flatMap(({ type, at }) => [get(record), nothing(type), ...store(at)]);
+    return this.#layouts
+      .references(type)
+      .flatMap(({ type, at }) => [get(record), this.#types.null(type), ...store(at)]);
   }
 
   /** `[] -> []`: the memory from the address `start` pushes on goes, so no cache may refer to it. */

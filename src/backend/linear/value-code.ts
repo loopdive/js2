@@ -114,7 +114,7 @@ export function hasTag(first: number, last = first): Instr[] {
   return [...tag, i32(first), op("i32.sub"), i32(last - first), op("i32.le_u")];
 }
 
-/** The tags whose payload is an object's address. `undefined` has one, too, but its object is in the static data. */
+/** The tags whose payload is the address of an object that can move: that of `undefined` is in the static data. */
 const addressTags = ({ recordTags }: ValueEncoding): Interval[] => [
   { first: JS_TAG.STRING, last: JS_TAG.OBJECT },
   ...(recordTags ? [{ first: JS_TAG.FLOAT64, last: JS_TAG.FLOAT64 + recordTags - 1 }] : []),
@@ -126,10 +126,10 @@ export const isAddress = (encoding: ValueEncoding, local: number): Instr[] =>
     ...hasTag(first, last),
     ...(index ? [op("i32.or")] : []),
   ]);
-/** The same for a value that is known while compiling. */
+/** Whether a value that is known while compiling holds an address, which may be that of `undefined`. */
 export function holdsAddress(encoding: ValueEncoding, value: bigint): boolean {
   const tag = Number(value >> 32n);
-  return addressTags(encoding).some(({ first, last }) => first <= tag && tag <= last);
+  return tag === JS_TAG.UNDEFINED || addressTags(encoding).some(({ first, last }) => first <= tag && tag <= last);
 }
 
 /** For each value without a record: `[field] -> [jsvalue]`, `[jsvalue] -> [field]` and `[jsvalue] -> [i32]`. */
