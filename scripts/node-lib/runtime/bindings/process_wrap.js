@@ -22,6 +22,10 @@ module.exports.Process = class Process {
   // An unstarted handle owns no event-loop resource.
   ref() {}
   unref() {}
+  kill() {
+    // ProcessWrap has no pid until a spawn succeeds.
+    return requireBuiltin.library.internalBinding("uv").UV_ESRCH;
+  }
   spawn(file) {
     denySpawn(file);
   }
