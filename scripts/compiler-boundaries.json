@@ -92,7 +92,8 @@
         "src/frontend/typescript-names.ts",
         "src/frontend/typescript-package.ts",
         "src/frontend/typescript-syntax",
-        "src/frontend/function-export-signature.ts"
+        "src/frontend/function-export-signature.ts",
+        "src/ir/classes/shared-accessors.ts"
       ],
       "required": true,
       "entries": [
@@ -3311,11 +3312,8 @@
     },
     {
       "path": "src/ir/classes/shared-accessors.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "10254",
-      "nextBoundary": "Keep class membership in frontend lowering and share resolved accessor implementations in IR."
+      "state": "clean",
+      "layer": "frontend-ts"
     },
     {
       "path": "src/ir/classes/class-values.ts",

@@ -14950,7 +14950,7 @@ function lowerClosureExpressionWithSignature(
       ? liftSealedBody(liftedIdentity, expr as SealedFunction, sealed.signature, cx, exact)
       : liftClosureBody(liftedIdentity, expr, signature, captures, captureFieldTypes, cx, exact),
   );
-  cx.lifted.push(rememberAccessor(expr, lifted));
+  cx.lifted.push(rememberAccessor(ts, expr, lifted));
   recordSourceMapDerived(cx, liftedIdentity, expr);
   liftBodiesApart(expr, cx, exact);
   const entry = sealed
