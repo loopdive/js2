@@ -67,9 +67,9 @@ Pass `fileName` with the correct suffix when supplying JavaScript text.
 | An entry on disk | `compileProject("src/main.ts")` | The [project resolver](../src/project-resolution.ts) follows imports |
 | A file on disk | `compileFiles("src/main.ts")` | Delegates to `compileProject` |
 
-The CLI uses project resolution for relative imports. If a package import is
-missing when compiling a single file, use `compileProject` to resolve the graph
-and compile it together.
+The CLI calls `compileProject`, so it follows the imports of a file, packages
+included. `compile` gets one text and reads nothing from disk: a package that
+the text imports is missing there.
 
 ### Compiler path
 

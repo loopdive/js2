@@ -16,20 +16,51 @@ import {
   type Selection,
 } from "../../../link/library.js";
 
-/** What a program takes from the library. */
+/** What a program takes from a library, and which calls stand for the functions of that. */
 export interface ObjectUse {
-  readonly library: ObjectLibrary;
+  readonly library: Library;
+  readonly selection: Selection;
   readonly stubs: readonly LibraryStub[];
-  /** The attributes and the built-in functions and types that it mentions. */
-  readonly names: ReadonlySet<string>;
 }
 
 /** Offsets in a `PyTypeObject` and a `PyMethodDef` of 32-bit CPython 3.14. */
-const TYPE = { name: 12, doc: 88, methods: 116 } as const;
+const TYPE = { name: 12, dealloc: 24, doc: 88, methods: 116 } as const;
 const METHOD = { name: 0, code: 4, doc: 12, size: 16 } as const;
 
-export class ObjectLibrary {
+abstract class CompiledLibrary {
   readonly library: Library;
+
+  constructor(name: string, bytes: Uint8Array) {
+    this.library = openLibrary(name, bytes);
+  }
+
+  /** Whether it has the code of the function `symbol`. */
+  defines(symbol: string): boolean {
+    const part = this.library.named.get(symbol);
+    return part?.kind === "function" && part.index >= this.library.object.imports.length;
+  }
+
+  protected data(name: string): DataPart {
+    return this.library.named.get(name) as DataPart;
+  }
+}
+
+/**
+ * The integers of CPython without its other objects (`scripts/cpython-objects/alone.c`), for a program that calls
+ * nothing else of it.
+ */
+export class IntegerLibrary extends CompiledLibrary {
+  /** No other type of the library has a table of its own methods. */
+  readonly selection: Selection;
+
+  constructor(bytes: Uint8Array) {
+    super("CPython's integers", bytes);
+    const type = this.data("PyLong_Type");
+    this.selection = { absent: new Set(), needs: (part, { offset }) => part !== type || offset === TYPE.dealloc };
+  }
+}
+
+export class ObjectLibrary extends CompiledLibrary {
   private readonly types = new Set<DataPart>();
   /** The tables of methods, and that of the built-in functions. */
   private readonly methods: ReadonlySet<DataPart>;
@@ -41,8 +72,12 @@ export class ObjectLibrary {
   private readonly calledNames: ReadonlySet<string>;
   private readonly absent: Selection["absent"];
 
-  constructor(bytes: Uint8Array) {
-    this.library = openLibrary("CPython", bytes);
+  constructor(
+    bytes: Uint8Array,
+    /** Absent: a program with nothing but integers takes these from here, too. */
+    private readonly integers?: IntegerLibrary,
+  ) {
+    super("CPython", bytes);
     for (const list of ["js2_types", "js2_exceptions"])
       for (const { target } of this.data(list).references) this.types.add(target as DataPart);
     this.methods = new Set([
@@ -69,7 +104,17 @@ export class ObjectLibrary {
     return { parameters: params.map(irType), result: results.map(irType)[0] };
   }
 
-  selection(names: ObjectUse["names"]): Selection {
+  /** What a program takes that calls the functions of `stubs` and mentions the attributes, the functions and the types `names`. */
+  useOf(stubs: readonly LibraryStub[], names: ReadonlySet<string>): ObjectUse {
+    const { integers } = this;
+    const { library, selection } =
+      integers && stubs.every(({ symbol }) => integers.defines(symbol))
+        ? integers
+        : { library: this.library, selection: this.selection(names) };
+    return { library, selection, stubs };
+  }
+
+  private selection(names: ReadonlySet<string>): Selection {
     const lists = new Set([this.data("js2_types"), this.data("js2_exceptions")]);
     return {
       absent: this.absent,
@@ -84,10 +129,6 @@ export class ObjectLibrary {
         return names.has(name) || this.calledNames.has(name);
       },
     };
-  }
-
-  private data(name: string): DataPart {
-    return this.library.named.get(name) as DataPart;
   }
 
   private names(list: string): string[] {

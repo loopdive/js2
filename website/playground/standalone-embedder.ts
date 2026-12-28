@@ -3,8 +3,8 @@
 // Browser embedder for the playground's programs (#8059, #9261), on WasmGC and on linear memory.
 //
 // A module names each service it needs from its platform (`result.capabilityRequirements`). This embedder has
-// the clocks (clock@1, monotonic-clock@1), timers (wake@1), a page (page@1), which is one element, and with a device the
-// kernels of Python's libraries on the graphics processor (webgpu-kernels@1). A module that needs
+// the clocks (clock@1, monotonic-clock@1), random bits (randomness@1), timers (wake@1), a page (page@1), which is one
+// element, and with a device the kernels of Python's libraries on the graphics processor (webgpu-kernels@1). A module that needs
 // any other import is refused before it is instantiated. console output
 // needs no import: `wrapCompiledExports` hands over what the program printed whenever its code has run.
 
@@ -20,6 +20,7 @@ const PROVIDED_CAPABILITIES: ReadonlySet<string> = new Set([
   "clock",
   "monotonic-clock",
   "page",
+  "randomness",
   "wake",
   EMBEDDER_WEBGPU_KERNELS.capabilityId,
 ]);

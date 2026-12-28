@@ -13,19 +13,23 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren, walkChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
-import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import {
+  type MethodTag,
+  SMALL_INTEGER,
+  type NeutralInstr,
+  type PlainInstr,
+} from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { contains, holding, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { privateMethodTag } from "./guarded-prototype-methods.js";
+import { excludeLiterals, literalExclusions, type LiteralExclusions } from "./literal-string-equality.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { projectionRewriter } from "./closed-projection.js";
 
 const makesRecords = holding("record.new");
 
-type Tag = NonNullable<ReturnType<typeof privateMethodTag>>;
 const empty = { kind: "empty" } as const;
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const eqz: NeutralInstr = { op: "i32.eqz" };
@@ -44,6 +48,7 @@ type Cached = Omit<ScopeLayout, "indices" | "scanKeys"> & {
 };
 const ARITY = 20;
 const KEYS = [2, 3, 4, 13, 14] as const;
+const NAMES = [5, 6, 15] as const;
 const MASKS = [11, 12, 18, 19] as const;
 
 export function buildScopeScanGuard(
@@ -51,9 +56,10 @@ export function buildScopeScanGuard(
   slots: NativeReceiverSlots,
   scan: number,
   equal: number,
-  tags: readonly Tag[],
+  tags: readonly MethodTag[],
   elementField: number | undefined,
   cached: Cached | undefined,
+  names?: LiteralExclusions,
 ): WasmFunction<NeutralInstr> {
   const { object, propEntry, findOwn, state } = slots;
   const nullable = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
@@ -85,7 +91,7 @@ export function buildScopeScanGuard(
     isNull,
     miss,
   ];
-  function check(tag: Tag, index: number): NeutralInstr[] {
+  function check(tag: MethodTag, index: number): NeutralInstr[] {
     const accessor = index < 2 || index === 4;
     const key = KEYS[index]!;
     return [
@@ -122,6 +128,9 @@ export function buildScopeScanGuard(
     ];
   }
   const all = elementField !== undefined && tags.length === 5;
+  const namesGuard = names
+    ? excludeLiterals(names, 1, ARITY, locals)
+    : NAMES.slice(0, all ? 3 : 2).flatMap((key) => [get(1), get(key), call(equal), miss]);
   const objectGuard: NeutralInstr[] = cached
     ? [
         get(0),
@@ -206,15 +215,7 @@ export function buildScopeScanGuard(
           n(BUILTIN_REALM_INITIALIZED),
           { op: "i32.ne" },
           miss,
-          get(1),
-          get(5),
-          call(equal),
-          miss,
-          get(1),
-          get(6),
-          call(equal),
-          miss,
-          ...(all ? [get(1), get(15), call(equal), miss] : []),
+          ...namesGuard,
           ...objectGuard,
           ...MASKS.slice(0, all ? 4 : 2).flatMap((mask): NeutralInstr[] => [
             get(mask),
@@ -255,10 +256,10 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
     equal = slots?.cursor?.scopeNameEqual;
   if (!slots || probe === undefined || scan === undefined || equal === undefined || mod.imports.length) return mod;
   const calls = directCallMatcher(mod);
-  const known = new Map<string, Tag | null>();
+  const known = new Map<string, MethodTag | null>();
   const sites = new Map<
     NeutralInstr,
-    { targets: readonly string[]; entries?: readonly number[]; scansSameKeys: boolean }
+    { targets: readonly string[]; entries?: readonly number[]; scansSameKeys: boolean; names?: readonly number[] }
   >();
   const elementField = slots.cursor?.scopeField;
   const visited = new WeakSet<NeutralInstr[]>();
@@ -272,7 +273,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
       for (const [i, op] of ops.entries()) {
         walkChildren(op, (child) => lists.add(child));
         if (op.op === "record.new" && op.sourceClosure?.method) {
-          const tag = privateMethodTag(op);
+          const tag = op.methodTag;
           if (!tag) continue;
           const id = op.sourceClosure.method;
           known.set(id, known.has(id) ? null : tag);
@@ -300,7 +301,12 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
         });
         // Calls shared between instruction buffers may have different arguments.
         const old = sites.get(op);
+        const names = NAMES.slice(0, targets.length === 5 ? 3 : 2).map((index) => operands[index]);
         sites.set(op, {
+          names:
+            !old && simple && names.every((arg) => arg?.op === "global.get")
+              ? names.map((arg) => arg.index)
+              : undefined,
           targets,
           scansSameKeys: scansSameKeys && (old?.scansSameKeys ?? true),
           entries: !old && entries.every((index) => index !== undefined) ? entries : undefined,
@@ -309,14 +315,16 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
     }
   }
   if (!sites.size) return mod;
+  const exclusions = literalExclusions(mod, equal);
   const replacements = new Map<NeutralInstr, NeutralInstr>();
   const helpers = new Map<string, number>();
   const functions = [...mod.functions];
-  for (const [site, { targets, entries, scansSameKeys }] of sites) {
+  for (const [site, { targets, entries, scansSameKeys, names }] of sites) {
     if (!scansSameKeys) continue;
     const tags = targets.map((id) => known.get(id));
     if (!tags.every((tag) => tag !== undefined && tag !== null)) continue;
-    const key = JSON.stringify([tags, entries]);
+    const literals = names && exclusions?.(names);
+    const key = JSON.stringify([tags, entries, literals]);
     let helper = helpers.get(key);
     if (helper === undefined) {
       helper = functions.length;
@@ -332,6 +340,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
           layout && entries
             ? { receiverType: layout.receiverType, receiverField: layout.receiverField, entries, scanView }
             : undefined,
+          literals,
         ),
       );
     }

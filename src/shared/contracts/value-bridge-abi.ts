@@ -16,6 +16,9 @@ export const VALUES_END = `${VALUE_BRIDGE_PREFIX}release`;
 /** `<this><public name>`: the form of an untyped function that takes and returns numbers; it gets the public name. */
 export const PLAIN_NUMBERS_PREFIX = `${VALUE_BRIDGE_PREFIX}plain_`;
 
+/** (#9876) `<this><public name>`: 1 where the last call of that export, which returned NaN, has an `undefined` to return. */
+export const ABSENT_PREFIX = `${VALUE_BRIDGE_PREFIX}absent_`;
+
 /** (#8980) The IR path lowers a call of this name as the run of the realm's queued promise jobs. */
 export const RUN_REALM_JOBS = `${VALUE_BRIDGE_PREFIX}run_realm_jobs`;
 /** The export that runs the promise jobs a call left. */

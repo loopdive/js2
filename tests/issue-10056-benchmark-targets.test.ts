@@ -9,7 +9,14 @@ import { measureCold } from "../benchmarks/cold/measure.mjs";
 import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.js";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { groupsFor } from "../website/components/benchmark-programs.js";
-import { comparable, lanesFor, SERIES, TARGETS } from "../website/components/benchmark-speed-data.js";
+import {
+  comparable,
+  lanesFor,
+  SERIES,
+  targetIn,
+  TARGETS,
+  withTarget,
+} from "../website/components/benchmark-speed-data.js";
 import { runtimeInputDriver } from "./dogfood/acorn-runtime-input.mjs";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
@@ -67,6 +74,14 @@ describe("the filter of the website", () => {
     expect(builds(lanesFor("linear", all))).toEqual(["Linear memory, Node.js", "Linear memory, Wasmtime"]);
   });
 
+  it("starts with linear memory, and the address keeps any other choice (#10176)", () => {
+    const page = "https://example.org/performance.html";
+    expect(targetIn(page)).toBe("linear");
+    expect(targetIn(`${page}?target=unknown`)).toBe("linear");
+    for (const target of [null, ...Object.keys(TARGETS)]) expect(targetIn(withTarget(page, target))).toBe(target);
+    expect(withTarget(`${page}?target=native#octane`, "linear")).toBe(`${page}#octane`);
+  });
+
   it("keeps other runtimes beside the chosen target, but not alone", () => {
     const runtimes = [lane("WasmGC"), lane("Interpreter")];
     expect(lanesFor("wasmgc", runtimes)).toEqual(runtimes);
@@ -93,6 +108,14 @@ describe("the filter of the website", () => {
       programs: [{ name: "Richards", target: "native", wasmUs: 1, jsUs: 2, coldWasmUs: 1, coldJsUs: 1 }],
     };
     expect(SERIES.octane.rows(octane)).toMatchObject([{ build: "Native", warm: 2 }]);
+  });
+
+  it("reads both compiled lanes of the Wasmtime benchmark (#10171)", () => {
+    const rows = ["cold", "warm"].map((scenario) => ({ name: "fib", scenario, wasmUs: 4, linearUs: 2, jsUs: 4 }));
+    expect(SERIES.wasmtime.rows(rows)).toMatchObject([
+      { program: "fib", build: "WasmGC", warm: 1, cold: 1 },
+      { program: "fib", build: "Linear memory", warm: 2, cold: 2 },
+    ]);
   });
 
   it("is above the benchmarks of both pages", () => {

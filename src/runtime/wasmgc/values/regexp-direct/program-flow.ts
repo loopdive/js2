@@ -180,28 +180,51 @@ const MAX_WINDOW = 16;
 const MAX_WINDOW_SHARE = 0.3;
 
 export interface SearchWindow {
+  /** How many units of a match come before the window. */
+  readonly lead: number;
   readonly size: number;
   readonly units: UnitSet;
 }
 
-/**
- * (#9152) A window of `size` units and the `units` a match can have in it: every match is at least that long, so where
- * the window's last unit is none of them, no match begins in the window. The size that skips most is taken; undefined
- * where none skips enough. Assertions count as holding, as in {@link firstUnits}.
- */
-export function searchWindow(steps: readonly PatternStep[]): SearchWindow | undefined {
-  let best: (SearchWindow & { readonly skipped: number }) | undefined;
-  let units: UnitSet = [];
+/** The units a match can have at each of its first places, as far as every match goes. */
+function unitsByPlace(steps: readonly PatternStep[]): UnitSet[] {
+  const places: UnitSet[] = [];
   let entries: readonly number[] = [0];
-  for (let size = 1; size <= MAX_WINDOW; size++) {
+  while (places.length < 2 * MAX_WINDOW) {
     const consuming = consumingSteps(steps, entries);
     if (!consuming) break;
-    for (const at of consuming) units = union(units, steps[at]!.units!);
+    places.push(consuming.reduce<UnitSet>((all, at) => union(all, steps[at]!.units!), []));
+    entries = consuming.map((at) => at + 1);
+  }
+  return places;
+}
+
+/** The window that begins with `places` and skips most, or undefined where none skips enough. */
+function bestWindow(places: readonly UnitSet[]): Omit<SearchWindow, "lead"> | undefined {
+  let best: (Omit<SearchWindow, "lead"> & { readonly skipped: number }) | undefined;
+  let units: UnitSet = [];
+  for (const [at, place] of places.slice(0, MAX_WINDOW).entries()) {
+    units = union(units, place);
+    const size = at + 1;
     const share = shareOfText(units);
     if (share > MAX_WINDOW_SHARE || testCost(units) > MAX_TEST_COST) break;
     const skipped = size * (1 - share);
     if (size >= MIN_WINDOW && skipped > (best?.skipped ?? 0)) best = { size, units, skipped };
-    entries = consuming.map((at) => at + 1);
   }
   return best;
+}
+
+/**
+ * (#9152) A window of `size` units and the `units` a match can have in it: every match is at least that long, so where
+ * the window's last unit is none of them, no match begins in the `size` places from here. (#10197) A match may begin with
+ * something that fits most units, as `(^|[^\\])"date"` does; the window then stands behind that. Assertions count as
+ * holding, as in {@link firstUnits}.
+ */
+export function searchWindow(steps: readonly PatternStep[]): SearchWindow | undefined {
+  const places = unitsByPlace(steps);
+  for (let lead = 0; lead + MIN_WINDOW <= places.length; lead++) {
+    const best = bestWindow(places.slice(lead));
+    if (best) return { lead, size: best.size, units: best.units };
+  }
+  return undefined;
 }

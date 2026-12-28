@@ -27,6 +27,7 @@ import type { JsTag } from "../../checker/oracle.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { isStoredBeforeRead } from "../analysis/object-flow/first-store.js";
+import { localOf } from "../analysis/object-flow/locals.js";
 import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
 import { type BindingLeaf, bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
 import { literalLeafSource } from "../bindings/literal-pattern-plan.js";
@@ -108,11 +109,9 @@ export function sourceDynamicLocals(
     if (!ts.isVariableDeclarationList(list) || ts.isForInStatement(list.parent) || ts.isForOfStatement(list.parent))
       return false;
     const stores = laterStores(declaration);
-    return (
-      !!stores?.length &&
-      !stores.some((write) => storeRetypes("number", write)) &&
-      isStoredBeforeRead(declaration, checker)
-    );
+    if (!stores?.length || stores.some((write) => storeRetypes("number", write))) return false;
+    const local = localOf(declaration, stores, checker);
+    return local !== undefined && isStoredBeforeRead(declaration, local);
   });
   const mayCarry = solved((declaration: LocalDeclaration): boolean => {
     const initializer = createdWith(declaration);
@@ -120,11 +119,11 @@ export function sourceDynamicLocals(
     if (initializer !== undefined) return initialCarries(initializer);
     if (storesNumbersFirst(declaration)) return false;
     if (ts.isBindingElement(declaration)) return true;
-    // Without an initializer a local starts as `undefined`, but its loop binds a head: to a string by for-in, and
-    // (#9109) on the lane to the dynamic value by for-of.
+    // Without an initializer a local starts as `undefined`, but its loop binds a head: on the lane to the dynamic value,
+    // by for-of (#9109) and by for-in, whose keys are strings to the checker. Off
+    // the lane the slot has the type of what the loop gives.
     const { parent: loop } = declaration.parent;
-    const isTypedHead = ts.isForInStatement(loop) || (ts.isForOfStatement(loop) && !dynamicCarrier);
-    return !isTypedHead;
+    return dynamicCarrier || !(ts.isForInStatement(loop) || ts.isForOfStatement(loop));
   });
   return {
     carries: (declaration) => isUnannotated(declaration) && mayCarry(declaration),

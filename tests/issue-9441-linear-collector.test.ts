@@ -62,6 +62,26 @@ describe("#9441 what a program keeps", () => {
     expect(memory.buffer.byteLength).toBeLessThan(limit * MEGABYTE);
   });
 
+  it("may lie right before what moves, without elements of its own (#10157)", () => {
+    const { waste, length } = run("linear", (tx) => {
+      const zeros = tx.reserveType("zeros", { kind: "array", name: "zeros", element: I32, mutable: true }).typeIndex;
+      const none = tx.reserveGlobal("none", "none", nullable(zeros), false);
+      const wasted = tx.reserveGlobal("wasted", "wasted", nullable(zeros), true);
+      const shared = tx.reserveGlobal("shared", "shared", nullable(zeros), true);
+      const fill = reserveBodies(tx, {
+        waste: [INPUT, { op: "sequence.new_default", type: zeros }, { op: "global.set", index: 1 }, INPUT],
+        length: [{ op: "global.get", index: 0 }, { op: "sequence.length" }],
+      });
+      tx.freezeReservations();
+      tx.fillGlobal(none, [constant(0), { op: "sequence.new_default", type: zeros }]);
+      tx.fillGlobal(wasted, [{ op: "object.null", type: zeros }]);
+      tx.fillGlobal(shared, [{ op: "global.get", index: 0 }]);
+      fill();
+    });
+    for (let i = 0; i < 40; i++) waste!(MEGABYTE);
+    expect(length!(0)).toBe(0);
+  });
+
   it("of more than 1 GB still lets other memory go", () => {
     const { hold, waste, last } = run("linear", (tx) => {
       const numbers = tx.reserveType("numbers", {

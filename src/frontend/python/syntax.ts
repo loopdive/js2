@@ -21,10 +21,12 @@ export interface Node {
 
 export type Expression = Node &
   (
-    | { readonly kind: "int"; readonly value: number }
+    | { readonly kind: "int"; readonly value: number; /** As the program has it. */ readonly text?: string }
     | { readonly kind: "float"; readonly value: number }
     | { readonly kind: "bool"; readonly value: boolean }
     | { readonly kind: "none" }
+    /** One code unit per byte, including zeros. Never a Python str. */
+    | { readonly kind: "bytes"; readonly value: string }
     | { readonly kind: "str"; readonly value: string }
     | { readonly kind: "name"; readonly name: string }
     | { readonly kind: "ellipsis" }
@@ -258,12 +260,14 @@ export type Statement =
             readonly kind: "while";
             readonly condition: Expression;
             readonly body: readonly Statement[];
+            readonly otherwise: readonly Statement[];
           }
         | {
             readonly kind: "for";
             readonly target: Expression;
             readonly iterable: Expression;
             readonly body: readonly Statement[];
+            readonly otherwise: readonly Statement[];
           }
         | { readonly kind: "return"; readonly value: Expression | undefined }
         | {

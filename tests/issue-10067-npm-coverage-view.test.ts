@@ -169,6 +169,10 @@ it("keeps upstream registration counts separate from generated cases", () => {
   const { text } = page([{ tests: { ...ok, executed: 3, upstreamTestsSeen: 1 } }]);
   expect(text(".rows")).toContain("3 executed · upstream count 1");
   expect(text(".rows")).not.toContain("3 of 1");
+  const typescript = { ...ok, executed: 731, upstreamTestsSeen: 1761, registrationSites: 1761, unavailableInfra: 1706 };
+  expect(page([{ tests: typescript }]).text(".rows")).toContain(
+    "731 executed · 1706 of 1761 test definitions not run (their setup is missing)",
+  );
 });
 
 it("reports the scored subset without claiming unmeasured files or native failures passed", () => {
@@ -181,7 +185,7 @@ it("reports the scored subset without claiming unmeasured files or native failur
   expect(text(".coverage")).toContain("1/3 all selected tests pass");
   expect(text(".package-groups")).toContain("1 selected file without results");
   expect(text(".package-groups")).toContain("2 native failures excluded");
-  expect(text(".package-groups")).toContain("3 executed · 2 registration sites");
+  expect(text(".package-groups")).toContain("3 executed · 2 test definitions");
 });
 
 it("does not count the same native failures twice on older React cards", () => {
@@ -244,4 +248,25 @@ it("keeps timeout evidence and excludes invalid sizes and unrelated diagnostics"
   ]);
   expect(root.querySelectorAll(".entry-details")).toHaveLength(1);
   expect(text(".entry-details")).toBe("Time limit reached · 900,000 ms elapsed");
+});
+
+it("keeps declaration checks separate from runtime failures and speed coverage", () => {
+  const { root, text } = page([
+    { tests: { kind: "api-workload", ...ok }, perf: { lanes: { standaloneDynamic: measured } } },
+    {
+      name: "@types/node",
+      shape: "declarations",
+      compile: { status: "declarations-only" },
+      validation: {},
+      tests: { kind: "declaration-check", reason: "TypeScript consumer passed." },
+    },
+  ]);
+  expect(text(".coverage")).toContain("1/1 dynamic speed");
+  expect(text(".package-groups")).toContain("Type declarations");
+  expect(text(".package-groups")).toContain("API vs Node");
+  const card = root.querySelectorAll(".card")[1];
+  expect(card.textContent).toContain("TypeScript consumer passed.");
+  expect(card.querySelector(".speed-factor")).toBeNull();
+  expect(card.querySelector(".playground-link")).toBeNull();
+  expect(card.closest(".package-group")?.textContent).not.toContain("Fail to compile");
 });

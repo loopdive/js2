@@ -6,11 +6,11 @@
  * block/loop/if/try sub-bodies. This module provides a single implementation
  * so callers don't each duplicate the recursion logic.
  */
-import type { CatchClause, Instr } from "./instructions.js";
-import type { NeutralInstr } from "./neutral-instructions.js";
+import { type CatchClause, type Instr, SOURCE_POS } from "./instructions.js";
+import type { LoweredInstr, NeutralInstr } from "./neutral-instructions.js";
 
-/** What a body is written in. Both have the same nesting. */
-export type AnyInstr = Instr | NeutralInstr;
+/** What a body is written in. All have the same nesting. */
+export type AnyInstr = Instr | NeutralInstr | LoweredInstr;
 
 /** The arrays a walk has seen. A `Set` where the walk ends with the call: a `WeakSet` costs the garbage collector more. */
 type VisitedArrays<I> = { has(instrs: readonly I[]): boolean; add(instrs: readonly I[]): unknown };
@@ -76,6 +76,32 @@ export function walkInstructionDag<I extends AnyInstr>(
 ): void {
   if (visitedArrays.has(instrs)) return;
   walkInstructionArrays(instrs, visitor, visitedArrays);
+}
+
+/**
+ * Distinguish a single encoded occurrence from repeated ones. The encoder
+ * copies a shared array at every use, so a second visit must reach all its
+ * descendants. Saturating each array at two keeps the walk linear. The same
+ * instruction in different arrays still reaches the visitor at each site.
+ */
+export function walkInstructionMultiplicity<I extends AnyInstr>(
+  roots: readonly (readonly I[])[],
+  visitor?: (instr: I) => void,
+): ReadonlyMap<readonly I[], 1 | 2> {
+  const visits = new Map<readonly I[], 1 | 2>();
+  const pending = [...roots];
+  const enqueue = (child: I[]) => void pending.push(child);
+  while (pending.length) {
+    const ops = pending.pop()!;
+    const seen = visits.get(ops);
+    if (seen === 2) continue;
+    visits.set(ops, seen === 1 ? 2 : 1);
+    for (const op of ops) {
+      walkChildren(op, enqueue);
+      visitor?.(op);
+    }
+  }
+  return visits;
 }
 
 /** Whether `test` holds for an instruction of the graph. */
@@ -179,25 +205,6 @@ export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instruction
 }
 
 /**
- * Rewrites code: `replace` answers what stands for `body[at]`, or nothing where only what is inside it may change.
- * Lists that share a buffer share its new one.
- */
-export function rewriteInstructions<I extends AnyInstr>(
-  replace: (body: readonly I[], at: number) => readonly I[] | undefined,
-): (body: I[]) => I[] {
-  const lists = new Map<I[], I[]>();
-  const rewrite = (body: I[]): I[] => {
-    let next = lists.get(body);
-    if (!next) {
-      next = body.flatMap((instr, at) => replace(body, at) ?? [rewriteChildren(instr, rewrite)]);
-      lists.set(body, next);
-    }
-    return next;
-  };
-  return rewrite;
-}
-
-/**
  * `op` with what `replace` makes of each immediate instruction buffer. It is a new instruction even where the buffers
  * hold what they held: for a pass that gives a shared buffer one version for each place it is in, or fills it later.
  */
@@ -224,3 +231,7 @@ export function replaceChildren<I extends AnyInstr>(op: I, replace: (instruction
       return op;
   }
 }
+
+/** Code for several places to share, which comes from none of them: new instructions without a position. */
+export const withoutOrigin = (ops: readonly NeutralInstr[]): NeutralInstr[] =>
+  ops.map((op) => rewriteChildren({ ...op, [SOURCE_POS]: undefined }, withoutOrigin));

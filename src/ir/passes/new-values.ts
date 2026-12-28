@@ -90,6 +90,17 @@ export class NewValues {
     return this.number({ kind: "const", value: { kind: "f64", value } }, user, out);
   }
 
+  /** Whether all of `tests` hold, of which there is one at least. */
+  all(tests: readonly IrValueId[], user: Placed, out: InstrSink): IrValueId {
+    return tests.reduce((lhs, rhs) => this.word({ kind: "binary", op: "i32.and", lhs, rhs }, user, out));
+  }
+
+  /** Whether two f64 are the same one, also `-0` or a NaN. */
+  haveSameBits(left: IrValueId, right: IrValueId, user: Placed, out: InstrSink): IrValueId {
+    const bitsOf = (rand: IrValueId) => this.wide({ kind: "unary", op: "i64.reinterpret_f64", rand }, user, out);
+    return this.word({ kind: "binary", op: "i64.eq", lhs: bitsOf(left), rhs: bitsOf(right) }, user, out);
+  }
+
   /** What the operation `id` of the runtime answers for `value`. */
   intrinsic(id: IrInstrIntrinsic["id"], value: IrValueId, user: Placed, out: InstrSink): IrValueId {
     const result = this.next();

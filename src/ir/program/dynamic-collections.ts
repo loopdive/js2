@@ -2,8 +2,8 @@
 /**
  * (#7933) The keyed collections (§24.1-24.4: Map, Set, WeakMap, WeakSet) of the dynamic-value legalization. A
  * collection is a realm object branded with its kind, whose entries the realm stores in insertion order
- * (`dynamic-collection-entries.ts`). A weak collection holds its keys strongly: no
- * program can observe the difference without a host's collector.
+ * (`dynamic-collection-entries.ts`). A weak collection with a permanent root may keep its entries on
+ * their object keys. Other entries keep their original, strong storage.
  *
  * {@link collectionMethod} is one prototype method behind RequireInternalSlot; {@link dynamicCollectionConstruction}
  * is the constructor, which adds an iterable's entries through the adder it reads off the new object.
@@ -47,6 +47,7 @@ import { SHARED_COLLECTION_FILL } from "./dynamic-shared-collection-fill.js";
 import { type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isSymbolKind, sharesConverting } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, statementIf } from "./dynamic-value-types.js";
+import { weakKeyStorage } from "./weak-key-storage.js";
 import { sharedCall } from "./shared-function-family.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -65,10 +66,19 @@ type Algorithm = (
 ) => IrInstr[];
 
 /** The entry of the first operand ({@link entryOf}). */
-function lookup(b: ObjectStaticBuilders, { instr, receiver, args }: Operands) {
+function lookup(
+  b: ObjectStaticBuilders,
+  collection: KeyedCollection,
+  { instr, receiver, args }: Operands,
+  insert = false,
+) {
   const raw = operand(b, instr, args[0]);
-  const entry = entryOf(b, instr, receiver, raw.value);
-  return { ...entry, instrs: [...raw.instrs, ...entry.instrs] };
+  // A call named "set" can have a WeakMap arm even in a program holding only Map.
+  const usesKeys = collection.weak && b.program.objects.weakCollections;
+  const storage = usesKeys ? b.fresh() : receiver;
+  const select = usesKeys ? weakKeyStorage(b, collection, receiver, raw.value, insert, storage) : [];
+  const entry = entryOf(b, instr, storage, raw.value);
+  return { ...entry, storage, instrs: [...raw.instrs, ...select, ...entry.instrs] };
 }
 
 /** The `part` of the live entry at `index`, into the arm's result. */
@@ -132,8 +142,8 @@ const requireCallback = (
   ...requireCallable(b, instr, callback.value, "The collection's callback is not a function", whole, result),
 ];
 
-const has: Algorithm = (b, _collection, operands, result) => {
-  const entry = lookup(b, operands);
+const has: Algorithm = (b, collection, operands, result) => {
+  const entry = lookup(b, collection, operands);
   return [...entry.instrs, b.intrinsic(operands.instr, "js.boolean.box", [entry.present], result)];
 };
 
@@ -155,8 +165,10 @@ const entryValue = (
   ),
 ];
 
-const get: Algorithm = (b, _collection, operands, result) =>
-  entryValue(b, operands.instr, operands.receiver, lookup(b, operands), result);
+const get: Algorithm = (b, collection, operands, result) => {
+  const entry = lookup(b, collection, operands);
+  return entryValue(b, operands.instr, entry.storage, entry, result);
+};
 
 /** The removal of `entry` where it is present, answering whether it was. */
 export const removeEntry = (
@@ -170,9 +182,9 @@ export const removeEntry = (
   b.intrinsic(instr, "js.boolean.box", [entry.present], result),
 ];
 
-const remove: Algorithm = (b, _collection, operands, result) => {
-  const entry = lookup(b, operands);
-  return [...entry.instrs, ...removeEntry(b, operands.instr, operands.receiver, entry, result)];
+const remove: Algorithm = (b, collection, operands, result) => {
+  const entry = lookup(b, collection, operands);
+  return [...entry.instrs, ...removeEntry(b, operands.instr, entry.storage, entry, result)];
 };
 
 /**
@@ -182,11 +194,11 @@ const remove: Algorithm = (b, _collection, operands, result) => {
  */
 const put: Algorithm = (b, collection, operands, result) => {
   const { instr, receiver, args } = operands;
-  const entry = lookup(b, operands);
+  const entry = lookup(b, collection, operands, true);
   const value = collection.keyed ? operand(b, instr, args[1]) : { value: entry.key, instrs: [] };
   const store: Arm = (r) => [
     ...value.instrs,
-    realmCall("js.object.collection-put", [receiver, entry.index, entry.key, value.value]),
+    realmCall("js.object.collection-put", [entry.storage, entry.index, entry.key, value.value]),
     carried(receiver, r),
   ];
   return [...entry.instrs, ...requireKey(b, instr, collection, entry.key, store, result)];
@@ -201,11 +213,11 @@ const put: Algorithm = (b, collection, operands, result) => {
 const upsert =
   (computed: boolean): Algorithm =>
   (b, collection, operands, result) => {
-    const { instr, receiver, args } = operands;
-    const entry = lookup(b, operands);
+    const { instr, args } = operands;
+    const entry = lookup(b, collection, operands, true);
     const second = operand(b, instr, args[1]);
     const store = (index: IrValueId, value: IrValueId, r: IrValueId): IrInstr[] => [
-      realmCall("js.object.collection-put", [receiver, index, entry.key, value]),
+      realmCall("js.object.collection-put", [entry.storage, index, entry.key, value]),
       carried(value, r),
     ];
     const insert: Arm = (r) => {
@@ -214,12 +226,12 @@ const upsert =
       return [
         b.intrinsic(instr, "js.value.undefined", [], self),
         ...callbackCall(b, instr, collection.name, second.value, self, [entry.key], value),
-        realmCall("js.object.collection-find", [receiver, entry.key], index),
+        realmCall("js.object.collection-find", [entry.storage, entry.key], index),
         ...store(index, value, r),
       ];
     };
     const found: Arm = (r) => [
-      b.branch(entry.present, entryPart(b, receiver, entry.index, "value"), insert, r, CARRIER),
+      b.branch(entry.present, entryPart(b, entry.storage, entry.index, "value"), insert, r, CARRIER),
     ];
     const keyed: Arm = (r) => [...entry.instrs, ...requireKey(b, instr, collection, entry.key, found, r)];
     return computed ? requireCallback(b, instr, second, keyed, result) : [...second.instrs, ...keyed(result)];

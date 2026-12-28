@@ -187,9 +187,8 @@ function slotTypes(
 /**
  * #1584 (a0-tail): the real lowering, generic over the emitter sink `S`. With
  * `S = Instr[]` (WasmGC, the default) the emitted stream is byte-identical to
- * the pre-#1584 monolith. With `S = BytecodeSink` the SAME drive shape produces
- * a flat opcode stream — the bytecode arm is then produced by the REAL
- * `lower.ts`, not a hand-lowerer (the (a0) acceptance criterion).
+ * the pre-#1584 monolith. Every emitter of today writes `Instr[]`; the bytecode
+ * emitter that did not was removed with #10186.
  *
  * Op families that structurally embed nested `Instr[]` sub-buffers into a raw
  * WasmGC `Instr` (loop / try / await — see `requireInstrSink` below) are still
@@ -223,11 +222,11 @@ export function lowerIrFunctionBody<S, Slot>(
 
   // #1584 (a0-tail): guard for op families that build nested instruction arrays and EMBED them into one
   // instruction (`{op:"loop", body: loopBody}`, `{op:"try", body: tryBody}`, the `await` `if` arms). A sink
-  // that is no array, such as `BytecodeSink`, cannot hold them and is refused here. See plan/issues/1584 §2a.
+  // that is no array cannot hold them and is refused here. See plan/issues/1584 §2a.
   const requireInstrSink = (out: S): LoweredInstr[] => {
     if (!Array.isArray(out)) {
       throw new Error(
-        `ir/lower: '${func.name}' uses an op family (loop/try/await) not yet migrated behind the trait — out of the bytecode subset. See plan/issues/1584 §2a.`,
+        `ir/lower: '${func.name}' uses an op family (loop/try/await) not yet migrated behind the trait. See plan/issues/1584 §2a.`,
       );
     }
     return out;
@@ -277,7 +276,7 @@ export function lowerIrFunctionBody<S, Slot>(
   // former still drives the existing index-based emitters, while the latter
   // is what TypeConverter must see when assembling backend-neutral metadata.
   // Reconstructing an IrType from a ValType would erase facts such as unsigned
-  // i32/i64, making a materialized Porffor local disagree with the same value
+  // i32/i64, making a materialized local disagree with the same value
   // when carried as a parameter or result.
   type InternalLocalDef = LocalDef & { readonly logicalType: IrType };
   const locals: InternalLocalDef[] = [];
@@ -307,22 +306,8 @@ export function lowerIrFunctionBody<S, Slot>(
   }
   const slotWasmIdx = (slotIndex: number): number => slotBase + slotIndex;
 
-  // Slice 11 (#1169n) — JS bitwise ops need TWO scratch f64 locals:
-  //   - $js_bitwise_rhs: stash the right operand while we apply
-  //     ToInt32 to the left.
-  //   - $js_bitwise_tmp: scratch slot used INSIDE `emitJsToInt32` to
-  //     duplicate the truncated value for modulo reduction.
-  // Both are allocated lazily; one pair per function, reused across
-  // every bitwise op in the body.
-  //
-  // #1126 Stage 3 — when one operand of a bitwise op is already
-  // i32-typed in the IR, we need a SECOND rhs slot of i32 type for
-  // those calls. This keeps the f64-rhs slot reusable for legacy paths
-  // and avoids type-mismatched local stores. Both slots are allocated
-  // lazily on first use of their type.
-  let jsBitwiseRhsIdxF64: number | null = null;
-  let jsBitwiseRhsIdxI32: number | null = null;
-  let jsBitwiseTmpIdx: number | null = null;
+  // The right operand of `Math.imul` waits in a local while the left one goes through ToInt32, made at its first use.
+  let mathImulRhsIdx: number | null = null;
   let mathMinMaxScratch: WasmMathMinMaxScratch | null = null;
   let dateSnapshotScratch: { timestamp: number; packed: number; year: number } | null = null;
   const ensureDateSnapshotScratch = (): { timestamp: number; packed: number; year: number } => {
@@ -382,21 +367,7 @@ export function lowerIrFunctionBody<S, Slot>(
     vecElementScratch.set(key, idx);
     return idx;
   };
-  // #3733 — tmp-only accessor, split out of `ensureJsBitwiseScratch` so the
-  // `x | 0` / `x ^ 0` zero-operand fast path below (which needs only the
-  // ToInt32 scratch, not an rhs-holding slot) doesn't allocate an unused
-  // rhs local on every call.
-  const ensureJsBitwiseTmp = (): number => {
-    if (jsBitwiseTmpIdx === null) {
-      jsBitwiseTmpIdx = func.params.length + locals.length;
-      const type: ValType = { kind: "f64" };
-      locals.push({ name: "$js_bitwise_tmp", type, logicalType: { kind: "val", val: type } });
-    }
-    return jsBitwiseTmpIdx;
-  };
-  // (#3739) Lazily-allocated i64 scratch pool for `emitJsToInt32`'s fast
-  // path (WasmGC/linear only — see that function). Kept
-  // separate from `jsBitwiseTmpIdx` (f64) since the fast path doesn't use it.
+  // (#3739) The i64 locals of ToInt32, made on first use.
   let jsBitwiseI64Scratch: WasmInt32CoercionScratch | null = null;
   const ensureJsBitwiseI64Scratch = (): WasmInt32CoercionScratch => {
     if (jsBitwiseI64Scratch === null) {
@@ -414,25 +385,13 @@ export function lowerIrFunctionBody<S, Slot>(
     }
     return jsBitwiseI64Scratch;
   };
-  const ensureJsBitwiseRhsI32 = (): number => {
-    if (jsBitwiseRhsIdxI32 === null) {
-      jsBitwiseRhsIdxI32 = func.params.length + locals.length;
+  const ensureMathImulRhs = (): number => {
+    if (mathImulRhsIdx === null) {
+      mathImulRhsIdx = func.params.length + locals.length;
       const type: ValType = { kind: "i32" };
-      locals.push({ name: "$js_bitwise_rhs_i32", type, logicalType: { kind: "val", val: type } });
+      locals.push({ name: "$math_imul_rhs", type, logicalType: { kind: "val", val: type } });
     }
-    return jsBitwiseRhsIdxI32;
-  };
-  const ensureJsBitwiseScratch = (rhsIsI32: boolean): { rhs: number; tmp: number } => {
-    const tmp = ensureJsBitwiseTmp();
-    if (rhsIsI32) {
-      return { rhs: ensureJsBitwiseRhsI32(), tmp };
-    }
-    if (jsBitwiseRhsIdxF64 === null) {
-      jsBitwiseRhsIdxF64 = func.params.length + locals.length;
-      const type: ValType = { kind: "f64" };
-      locals.push({ name: "$js_bitwise_rhs", type, logicalType: { kind: "val", val: type } });
-    }
-    return { rhs: jsBitwiseRhsIdxF64, tmp };
+    return mathImulRhsIdx;
   };
   const ensureMathMinMaxScratch = (): WasmMathMinMaxScratch => {
     if (mathMinMaxScratch === null) {
@@ -581,8 +540,8 @@ export function lowerIrFunctionBody<S, Slot>(
    * #1303 — Defensive coercion for bitwise op operands.
    *
    * Bitwise ops (`&`, `|`, `^`, `<<`, `>>`, `>>>`) require f64 on the
-   * stack — their lowering chain `emitJsToInt32` starts with `f64.trunc`
-   * which traps validation if the operand is not f64. The IR generator's
+   * stack — their lowering chain reinterprets the bits of an f64, which
+   * does not validate for another operand. The IR generator's
    * `requireF64` guard in `from-ast.ts` is supposed to prevent any
    * non-f64-val IR `binary` instruction from reaching the lowerer, but
    * on lodash `partial.js`'s `mergeData` the lowered operand still
@@ -624,10 +583,8 @@ export function lowerIrFunctionBody<S, Slot>(
     emitter.pushRaw(out, { op: "call", funcIdx });
   };
   const emitValue = (v: IrValueId, out: S): void => {
-    // #1584 (a0-tail): local.get/tee ARE trait primitives (Phase-1, realized by
-    // both NeutralEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
-    // OP.LOAD/TEE). Route them through the typed methods, NOT pushRaw, so the
-    // bytecode arm works and the WasmGC arm stays byte-identical.
+    // #1584 (a0-tail): local.get/tee ARE trait primitives. Route them through the
+    // typed methods, NOT pushRaw.
     const pi = paramIdx.get(v);
     if (pi !== undefined) {
       emitter.emitLocalGet(pi, out);
@@ -977,9 +934,7 @@ export function lowerIrFunctionBody<S, Slot>(
     storeValues,
     ctrlStack,
     dynamicScratch,
-    ensureJsBitwiseTmp,
-    ensureJsBitwiseScratch,
-    ensureJsBitwiseRhsI32,
+    ensureMathImulRhs,
     ensureJsBitwiseI64Scratch,
     ensureMathMinMaxScratch,
     ensureDateSnapshotScratch,
@@ -1071,7 +1026,7 @@ export function lowerIrFunctionBody<S, Slot>(
   //
   // #1584 (a0-tail): this trailing-op fix-up inspects the last emitted `Instr`
   // (`.op === "return"`), which is a WasmGC-shaped peek. It applies only when
-  // S = Instr[] (`Array.isArray`). On a non-`Instr[]` sink (bytecode), an
+  // S = Instr[] (`Array.isArray`). On a non-`Instr[]` sink, an
   // in-subset function's entry block ends in a `return` terminator, so no
   // trailing `unreachable` is needed; a function that didn't would surface the
   // missing terminal downstream, not here.

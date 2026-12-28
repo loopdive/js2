@@ -541,7 +541,6 @@ export function reserveNativeRealmRegExpMatch(
               arrays: denseArrayOperations(dense),
               createNull: kernel.createNull,
               defineData: kernel.defineData,
-              units: layout.nativeStrDataTypeIdx,
               indices,
             },
             match,
@@ -558,7 +557,6 @@ export function reserveNativeRealmRegExpMatch(
             {
               ...operands,
               replacement: flat(params.length),
-              units: layout.nativeStrDataTypeIdx,
               position: LAST_INDEX_PARAM,
               longest: longestString(),
             },
@@ -616,6 +614,7 @@ export function reserveNativeRealmRegExpMatch(
       carrier: literals.carrier.typeIndex,
       flatString: layout.nativeStrTypeIdx,
       words: words.typeIndex,
+      units: layout.nativeStrDataTypeIdx,
     };
     const result = emitRegExpBuiltinExec(
       { ...operands, search: vm.search.handle },

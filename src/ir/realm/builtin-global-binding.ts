@@ -32,7 +32,7 @@ import type { LibraryRole } from "../program/prepared-contracts.js";
 import { GLOBAL_FUNCTION_IDS, GLOBAL_OBJECT_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
-import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { checkerOracleOf, makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import {
   identifierValueSymbol,
@@ -68,12 +68,14 @@ import {
   askedMemberKey,
   computedKeys,
   memberKey,
+  describedKeys,
   namesBesideGlobalObject,
   namesOfOtherRealms,
   patternKeys,
   replacesByName,
 } from "./global-names-by-key.js";
 import { isMathUnreached } from "./unreached-math.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { globalsReplacedAround, libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /**
@@ -308,6 +310,7 @@ function builtinGlobalFacts(
     askedMemberKey,
     patternKeys,
     computedKeys(sourceFiles, replacesByName),
+    describedKeys,
   );
   const replacedOf = (builtIns: ReadonlyMap<string, unknown>): Set<string> =>
     new Set([...rebound].filter((name) => builtIns.has(name) && !lexical.has(name) && !declaredByScript(name)));
@@ -456,7 +459,10 @@ function builtinGlobalFacts(
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
         !runsAfterUnseenCode(identifier.getSourceFile()) &&
-        (isUnreached(identifier.text) || keepsMember(identifier.text, member)) &&
+        // (#10220) The compiler's own files mean the built-in, whatever the program stores.
+        (isValueBridgeFile(identifier.getSourceFile().fileName) ||
+          isUnreached(identifier.text) ||
+          keepsMember(identifier.text, member)) &&
         pristine(identifier)
       );
     },

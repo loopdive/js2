@@ -141,21 +141,18 @@ function explicit(functions: readonly IrFunction[], policy = POLICY) {
 }
 
 describe("complete canonical vector identity relocation", () => {
-  it("forwards the eleven runtime objects of the canonical module through the compatibility facade", () => {
+  it("forwards the ten runtime objects of the canonical module through the compatibility facade", () => {
     expect(Object.keys(compatibility).sort()).toEqual(Object.keys(canonical).sort());
-    expect(Object.keys(canonical)).toHaveLength(11);
+    expect(Object.keys(canonical)).toHaveLength(10);
     for (const key of Object.keys(canonical) as (keyof typeof canonical)[])
       expect(compatibility[key]).toBe(canonical[key]);
   });
   it.each(["f64", "i32", "externref"] as const)(
-    "retains parsing/sized/store identities for %s without admitting extra helpers",
+    "retains sized/store identities for %s without admitting extra helpers",
     (kind) => {
       const type: IrType = { kind: "val", val: { kind } };
       expect(canonical.irVecElemSetSymbol(type)).toBe(`__ir_vec_elem_set_${kind}`);
       expect(canonical.irVecNewSizedSymbol(type)).toBe(`__ir_vec_new_sized_${kind}`);
-      expect(
-        canonical.parseIrVectorRuntimeElement(`__ir_vec_new_sized_${kind}`, canonical.IR_VEC_NEW_SIZED_PREFIX),
-      ).toEqual({ kind });
     },
   );
 });

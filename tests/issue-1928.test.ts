@@ -17,7 +17,7 @@ async function errorLines(
   source: string,
   opts: Record<string, unknown> = {},
 ): Promise<Array<{ line: number; column: number }>> {
-  const r = await compile(source, { fileName: "t.ts", ...opts });
+  const r = await compile(source, { fileName: "t.ts", checkTypes: true, ...opts });
   return r.errors.filter((e) => e.severity === "error").map((e) => ({ line: e.line, column: e.column }));
 }
 

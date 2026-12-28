@@ -13,16 +13,20 @@ import type {
 import type { ts } from "../../ts-api.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
-import { programTypes } from "../analysis/object-flow/whole-program.js";
+import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
+import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
-import { type IrClassShape, irDynamic } from "../core/types.js";
+import { arrayTypes } from "../dynamic/source-number-vectors.js";
+import { typedArrayVectors } from "../dynamic/typed-array-vectors.js";
+import { type IrClassShape, irDynamic, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
+import { isFunctionPlace } from "../functions/function-places.js";
 import { planSourceGoal } from "../functions/this-binding.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
@@ -30,6 +34,7 @@ import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
+import { unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
@@ -92,47 +97,53 @@ export interface ProgramObjectFacts {
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
   /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
   readonly becomesText?: (fn: ts.Node) => boolean;
-  /** (#9943) Whether nothing ever runs this function, so that its body needs no code. */
-  readonly neverRuns?: (fn: ts.Node) => boolean;
+  readonly needs?: RealmNeeds;
+  /** (#10174) Whether the program's own code leaves the methods of `String.prototype` as they are. */
+  readonly keepsStringMethods?: boolean;
+}
+
+type WholeProgramInput = Pick<
+  IrProgramSourceInput,
+  "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "prefer"
+>;
+
+/** `sourceFiles` as one program for the object flow; undefined for a library or a program on one (#8635). */
+export function wholeProgram(
+  sourceFiles: readonly ts.SourceFile[],
+  { entrySource, entrySourceGoal, libraryRole, guardsKeys, prefer }: WholeProgramInput,
+): WholeProgram | undefined {
+  const entry = entrySource ?? ownSources(sourceFiles)[0];
+  if (libraryRole || !entry) return undefined;
+  const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
+  return { sourceFiles, entry, isScript, guardsKeys, prefer };
 }
 
 /**
- * What is known of the objects that the program's constructors make; empty where it has none. `sourceFiles` stand in
- * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
- * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
+ * What is known of the objects that the program's constructors make and of its arrays; empty where it has neither.
+ * `sourceFiles` stand in the order in which they run. (#9165) Several are analysed together, where the imports between
+ * them say all that each gets of the others. A library and a program on one (#8635) have none: the analysis would take the
+ * one for all of the program.
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
-  input: Pick<
-    IrProgramSourceInput,
-    | "checker"
-    | "entrySource"
-    | "entrySourceGoal"
-    | "libraryRole"
-    | "guardsKeys"
-    | "policy"
-    | "prefer"
-    | "tellLinearOnlyStep"
-  >,
+  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "joinSources" | "policy" | "tellLinearOnlyStep">,
   exports: ModuleExports,
 ): ProgramObjectFacts {
-  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys, policy, prefer } = input;
-  const entry = entrySource ?? ownSources(sourceFiles)[0];
-  if (!nativeDynamicLane(policy) || libraryRole || !entry) return {};
-  const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
-  const program = { sourceFiles, entry, isScript, guardsKeys, prefer };
-  const known = programTypes(program, checker, exports);
+  const { checker, policy } = input;
+  const program = nativeDynamicLane(policy) ? wholeProgram(sourceFiles, input) : undefined;
+  const known = program && programTypes(program, checker, exports);
   if (!known) return {};
   const becomesText = known.types.flow.conversions.textsOfFunctions();
   const own = new Set(ownSources(sourceFiles));
   const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
-  const { functions } = known.types.flow;
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
-    neverRuns: (fn: ts.Node) => isOwn(fn) && !functions.isEverReached(fn),
+    needs: realmNeeds(known.types, sourceFiles),
+    keepsStringMethods: known.types.flow.builtIns.keepsMethods("String.prototype"),
   };
   if (!known.hasLayouts) return uses;
-  const facts = sealedFacts(known.types);
+  const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
+  const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody);
   if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
     ...uses,
@@ -146,18 +157,16 @@ export function prepareSealedProgram(
   facts: SealedFacts,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
-  { codeStrictness, resolver }: Pick<ProgramDynamicContracts, "codeStrictness" | "resolver">,
+  {
+    codeStrictness,
+    numberVectors,
+    resolver,
+  }: Pick<ProgramDynamicContracts, "codeStrictness" | "numberVectors" | "resolver">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   const isOperator = (call: ts.CallExpression): boolean =>
     realmMathPlan(call, (name) => resolver.foldsBuiltinMember?.(name) === true) !== undefined;
-  /** The unit of the constructor, or the one around the literal. */
-  const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
-    const unit = isLiteral
-      ? api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
-      : codeOf(declaration);
-    return unit ? unitOfCode(unit, identity) : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
-  };
+  const unitOf = unitOfMaker(identity);
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
@@ -177,8 +186,11 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
-  const shapes = sealedShapes(facts, unitOf);
-  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator);
+  const shapes = sealedShapes(facts, unitOf, unitOfShared(identity));
+  const arrayType = arrayTypes(numberVectors);
+  const numbersAt = (place: ts.Node | undefined): IrType | undefined =>
+    place && isFunctionPlace(place) ? arrayType(place) : undefined;
+  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator, numbersAt);
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();
@@ -221,13 +233,6 @@ export function prepareSealedProgram(
 
 const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: IrLiftedFunctionArtifactIdentity } =>
   body.identity.parentId !== undefined;
-
-/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
-const unitOfCode = (
-  code: ts.Node,
-  { unitIdByDeclaration, classInitializersByDeclaration }: IrPlanningIdentityContext,
-): IrUnitId =>
-  api.isClassLike(code) ? classInitializersByDeclaration.get(code)!.instance! : unitIdByDeclaration.get(code)!;
 
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.

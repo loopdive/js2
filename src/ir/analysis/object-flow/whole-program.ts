@@ -6,12 +6,15 @@
  */
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { anyNode } from "../../../shared/identifier-positions.js";
 import { type BuildPreference, buildLimits } from "../../../shared/contracts/build-preference.js";
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
+import { TYPED_ARRAYS } from "../../dynamic/number-memory-allocations.js";
 import { libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
+import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
 import { GivenUp } from "./given-up.js";
-import { type KnownTypes, knownTypesWhile, MOST_CALLS } from "./known-types.js";
+import { type KnownTypes, knownTypesInTime, knownTypesWhile, MOST_CALLS } from "./known-types.js";
 import { programModules } from "./program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "./sealed-layouts.js";
 
@@ -75,18 +78,43 @@ function lastRun(
   const last = runs.get(entry);
   if (last?.isScript === isScript && last.guardsKeys === guardsKeys && isSameList(last.parts, parts)) return last.found;
   const modules = programModules({ sources, entry, isScript }, checker, exports);
-  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, mostCalls: MOST_CALLS };
-  const arePossible = whileLayoutsArePossible();
+  const hasLibrary = sourceFiles.length > sources.length;
+  const known = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, hasLibrary };
+  const assumptions = { ...known, mostCalls: MOST_CALLS };
   let hasLayouts = true;
-  const goesOn = (...state: Parameters<typeof arePossible>): boolean => {
-    hasLayouts &&= arePossible(...state);
-    return true;
+  const start = () => {
+    const arePossible = whileLayoutsArePossible();
+    hasLayouts = true;
+    return (...state: Parameters<typeof arePossible>): boolean => {
+      hasLayouts &&= arePossible(...state);
+      return true;
+    };
   };
   const types =
-    modules && givenUp.unless("whole program", sources, () => knownTypesWhile(goesOn, entry, checker, assumptions));
+    modules && givenUp.unless("whole program", sources, () => knownTypesWhile(start, entry, checker, assumptions));
   const found = types && { types, hasLayouts, handsOutVariable: modules.handsOutVariable };
   runs.set(entry, { isScript, guardsKeys, parts, found });
   return found;
+}
+
+export interface ReportedTypes {
+  /** Undefined where the analysis takes too long, for a compile as well. */
+  readonly types: KnownTypes | undefined;
+  readonly work: AnalysisWork;
+}
+
+/** (#9864) The types for a report, which wants them also where neither a layout nor a shorter program comes of them. */
+export function reportedTypes(
+  { sourceFiles, entry, isScript, guardsKeys = false }: WholeProgram,
+  checker: ts.TypeChecker,
+  exports: ModuleExports,
+): ReportedTypes | undefined {
+  const modules = programModules({ sources: ownSources(sourceFiles), entry, isScript }, checker, exports);
+  if (!modules) return undefined;
+  const work = new AnalysisWork();
+  const suppliedGlobals = libraryGlobals(sourceFiles);
+  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, work };
+  return { types: knownTypesInTime(entry, checker, assumptions), work };
 }
 
 const isSameList = (one: readonly unknown[], other: readonly unknown[]): boolean =>
@@ -94,16 +122,15 @@ const isSameList = (one: readonly unknown[], other: readonly unknown[]): boolean
 
 /**
  * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something
- * that pays: a constructor of the program that `new` runs, or a literal in code that can run again. A build without
- * optimizers does not look for the literals.
+ * that pays: a constructor of the program that `new` runs, a typed array (#10098), or a literal in code that can run
+ * again. A build without optimizers does not look for the last two.
  */
 function mayHaveLayouts(source: ts.SourceFile, checker: ts.TypeChecker, prefer: BuildPreference | undefined): boolean {
   const { optimizes } = buildLimits(prefer);
-  return contains(source, (node) =>
-    api.isNewExpression(node)
-      ? !isGlobalName(node.expression, source, checker)
-      : optimizes && isPlainLiteral(node) && !runsOnce(node),
-  );
+  return anyNode(source, (node) => {
+    if (!api.isNewExpression(node)) return optimizes && isPlainLiteral(node) && !runsOnce(node);
+    return !isGlobalName(node.expression, source, checker) || (optimizes && TYPED_ARRAYS.has(node.expression.text));
+  });
 }
 
 /** (#9902) Fewer characters of functions are not worth the analysis that tells whether the program needs their texts. */
@@ -119,10 +146,7 @@ function hasLongFunctions(source: ts.SourceFile): boolean {
   return (source.flags & api.NodeFlags.JavaScriptFile) !== 0 && isLong(source);
 }
 
-const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
-  isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
-
 /** Whether `node` is a name that `source` does not declare, as in `new Map()`. */
-const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
+const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): node is ts.Identifier =>
   api.isIdentifier(node) &&
   !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);

@@ -148,8 +148,12 @@ const timePassed = (passBy: Instr[]): Instr[] => {
   ];
 };
 
-/** The body of each function but the copies'; `flushed` hands the printed text over, `passBy` lets time pass where a clock needs it. */
+/**
+ * The body of each function but the copies'. One that makes a call of the host is there only if `calls` has that call.
+ * `flushed` hands the printed text over, `passBy` lets time pass where a clock needs it.
+ */
 export function systemBodies(
+  calls: readonly string[],
   call: (name: SystemHostCall) => FuncHandle,
   flushed: Instr[],
   passBy?: Instr[],
@@ -179,7 +183,9 @@ export function systemBodies(
     { op: "f64.const", value: 0 },
   ];
   return new Map<SystemContract, Instr[]>([
-    ...SYSTEM_HOST_CALLS.map((name) => [systemContract(name), asked(name)] as const),
+    ...SYSTEM_HOST_CALLS.filter((name) => calls.includes(name)).map(
+      (name) => [systemContract(name), asked(name)] as const,
+    ),
     [systemContract("load"), loaded("i32.load8_u")],
     [systemContract("load_word"), loaded("i32.load")],
     [systemContract("store"), stored("i32.store8")],

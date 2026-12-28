@@ -3,6 +3,7 @@
 // Minimal Wasmtime embedding host for the #1764 hot-runtime benchmark cold
 // lane. The process owns a warm Engine plus compiled artifact(s), then each
 // sample allocates a fresh Store + Instance and calls the exported run once.
+// With --warm (#10171) every sample is one more call of the same instance.
 
 use std::env;
 use std::error::Error;
@@ -30,6 +31,7 @@ struct Options {
     arg_text: String,
     runs: usize,
     component: bool,
+    warm: bool,
     preloads: Vec<Preload>,
 }
 
@@ -82,7 +84,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     } else if options.preloads.is_empty() {
         let module = Module::from_file(&engine, Path::new(&options.artifact_path))?;
         let signature = detect_core_run_signature_direct(&engine, &module)?;
-        time_core_runs_direct(&engine, &module, signature, arg_i32, arg_f64, options.runs)?
+        let time_core_runs = if options.warm {
+            time_core_runs_warm
+        } else {
+            time_core_runs_direct
+        };
+        time_core_runs(&engine, &module, signature, arg_i32, arg_f64, options.runs)?
     } else {
         let module = Module::from_file(&engine, Path::new(&options.artifact_path))?;
         let preloads = options
@@ -126,12 +133,14 @@ fn run() -> Result<(), Box<dyn Error>> {
 fn parse_args() -> Result<Options, Box<dyn Error>> {
     let mut args = env::args().skip(1);
     let mut component = false;
+    let mut warm = false;
     let mut preloads = Vec::new();
     let mut positional = Vec::new();
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--component" => component = true,
+            "--warm" => warm = true,
             "--preload" => {
                 let value = args.next().ok_or(USAGE)?;
                 preloads.push(parse_preload(&value)?);
@@ -150,6 +159,9 @@ fn parse_args() -> Result<Options, Box<dyn Error>> {
     if component && !preloads.is_empty() {
         return Err("--component and --preload cannot be combined".into());
     }
+    if warm && (component || !preloads.is_empty()) {
+        return Err("--warm takes a core module without preloads".into());
+    }
 
     let runs: usize = positional[2].parse()?;
     if runs == 0 {
@@ -161,11 +173,12 @@ fn parse_args() -> Result<Options, Box<dyn Error>> {
         arg_text: positional.remove(0),
         runs,
         component,
+        warm,
         preloads,
     })
 }
 
-const USAGE: &str = "usage: wasmtime-cold-host [--component] [--preload name=module.wasm] <artifact.wasm> <arg> <runs>";
+const USAGE: &str = "usage: wasmtime-cold-host [--warm | --component] [--preload name=module.wasm] <artifact.wasm> <arg> <runs>";
 
 fn parse_preload(value: &str) -> Result<Preload, Box<dyn Error>> {
     let (name, path) = value
@@ -291,6 +304,31 @@ fn time_core_runs_direct(
         let t0 = Instant::now();
         let mut store = Store::new(engine, ());
         let instance = Instance::new(&mut store, module, &[])?;
+        outputs.push(call_core_run_once(
+            signature, &mut store, &instance, arg_i32, arg_f64,
+        )?);
+        elapsed_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    Ok(TimedSamples {
+        elapsed_ms,
+        outputs,
+    })
+}
+
+fn time_core_runs_warm(
+    engine: &Engine,
+    module: &Module,
+    signature: RunSignature,
+    arg_i32: i32,
+    arg_f64: f64,
+    runs: usize,
+) -> Result<TimedSamples, Box<dyn Error>> {
+    let mut store = Store::new(engine, ());
+    let instance = Instance::new(&mut store, module, &[])?;
+    let mut elapsed_ms = Vec::with_capacity(runs);
+    let mut outputs = Vec::with_capacity(runs);
+    for _ in 0..runs {
+        let t0 = Instant::now();
         outputs.push(call_core_run_once(
             signature, &mut store, &instance, arg_i32, arg_f64,
         )?);

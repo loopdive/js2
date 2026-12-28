@@ -6,7 +6,7 @@
 // the emit-boundary question: "is this valid IR legal for the selected backend
 // emitter?". Keeping the check before lowering gives unsupported backend
 // surfaces a localized diagnostic instead of a late raw-emitter throw or
-// malformed Wasm/bytecode.
+// malformed Wasm.
 
 import type { CompileTargetProfile } from "../../target-profile.js";
 import type { IrBackendKind } from "../analysis/backend-legality.js";

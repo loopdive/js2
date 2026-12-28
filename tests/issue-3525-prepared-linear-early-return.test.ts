@@ -149,7 +149,7 @@ describe("#3525 genuine prepared Linear early returns", () => {
       );
     });
   }
-  it("retains unrelated Linear type refusal and non-Linear early-return refusal", () => {
+  it("retains unrelated Linear type refusal", () => {
     const builder = new IrFunctionBuilder(identities.next("externref-refusal"), []);
     builder.addParam("input", irVal({ kind: "externref" }));
     builder.openBlock();
@@ -157,7 +157,5 @@ describe("#3525 genuine prepared Linear early returns", () => {
     expect(verifyIrBackendLegality(builder.finish(), "linear").some((error) => error.message.includes("extern"))).toBe(
       true,
     );
-    const fn = nestedReturn("value", "i32");
-    expect(verifyIrBackendLegality(fn, "bytecode").some((error) => error.message.includes("early.return"))).toBe(true);
   });
 });

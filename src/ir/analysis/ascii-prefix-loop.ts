@@ -460,7 +460,128 @@ function tokenState(save: ts.Statement, locate: ts.Statement, eof: ts.Statement)
   if (locations && boundary?.position === position) return { ...boundary, start, locations };
 }
 
+interface LookaheadState {
+  readonly position: string;
+  readonly input: string;
+  readonly start: string;
+  readonly options: string;
+  readonly version: string;
+}
+interface PunctuationPreview {
+  readonly code: number;
+  readonly method: string;
+  readonly source: string;
+  readonly accept: readonly number[];
+}
+
+/** Evaluate one branch for a known first lookahead unit. Null means a
+ * pure but unknown boolean, undefined means an unproved operation.
+ * In particular, an unknown && false is false only when both are pure. */
+function previewTest(
+  expr: ts.Expression,
+  fields: LookaheadState,
+  reads: Map<string, number>,
+  unit: number,
+): boolean | null | undefined {
+  const test = stripParens(expr);
+  if (!ts.isBinaryExpression(test)) return;
+  const op = test.operatorToken.kind;
+  const and = op === ts.SyntaxKind.AmpersandAmpersandToken;
+  if (and || op === ts.SyntaxKind.BarBarToken) {
+    const left = previewTest(test.left, fields, reads, unit);
+    if (left === undefined || left === !and) return left;
+    const right = previewTest(test.right, fields, reads, unit);
+    if (right === undefined || right === !and) return right;
+    return left === null ? null : right;
+  }
+  const version = versionFields(test);
+  if (version && version.options === fields.options && version.version === fields.version) return null;
+  const operand = stripParens(test.left);
+  if (!ts.isIdentifier(operand) || !ts.isNumericLiteral(test.right)) return;
+  const distance = reads.get(operand.text);
+  if (distance === undefined) return;
+  const answer = evaluate(test, operand.text, unit);
+  if (typeof answer === "boolean") return distance === 1 ? answer : null;
+}
+
+/** Fold a bounded, effect-free decision tree to a mask on the unit at
+ * cursor + 1. Later character reads are total (including NaN at EOF)
+ * under the region's String and charCodeAt proofs. No assumption about
+ * their values or about the numeric option enters the mask. */
+function previewExit(fn: ts.FunctionExpression, fields: LookaheadState, namespace: string, terminal: string) {
+  if (
+    fn.parameters.length ||
+    !fixedParameters(fn) ||
+    hasBindingInside(fn, namespace) ||
+    fields.position === fields.version ||
+    fields.position === "charCodeAt"
+  )
+    return;
+  const reads = new Map<string, number>();
+  // Only top-level simple declarations, with no hoisted or nested shadow.
+  const allowed = new Set<ts.Node>();
+  for (const stmt of fn.body.statements)
+    if (ts.isVariableStatement(stmt)) {
+      if (!localInitializer(stmt)) return;
+      allowed.add(stmt.declarationList.declarations[0]!.name);
+    }
+  const shadow = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && isBindingSiteName(node) && !allowed.has(node)) || ts.forEachChild(node, shadow) === true;
+  if (shadow(fn.body)) return;
+  function route(unit: number, statements: readonly ts.Statement[]): ts.PropertyAccessExpression | undefined {
+    for (const [i, statement] of statements.entries()) {
+      if (ts.isIfStatement(statement)) {
+        const take = previewTest(statement.expression, fields, reads, unit);
+        if (typeof take !== "boolean") return;
+        const branch = take ? statement.thenStatement : statement.elseStatement;
+        if (!branch) continue;
+        return route(unit, ts.isBlock(branch) ? branch.statements : [branch]);
+      }
+      const decl = localInitializer(statement);
+      if (decl) {
+        const arg = charCodeArgument(decl.value, fields.input);
+        if (
+          !arg ||
+          !ts.isBinaryExpression(arg) ||
+          arg.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
+          thisMember(arg.left) !== fields.position ||
+          !ts.isNumericLiteral(arg.right) ||
+          reads.has(decl.name)
+        )
+          return;
+        const distance = Number(arg.right.text);
+        if (!Number.isInteger(distance) || distance < 1 || distance > 8) return;
+        reads.set(decl.name, distance);
+        continue;
+      }
+      const update = expressionOf(statement);
+      if (
+        !update ||
+        !ts.isPrefixUnaryExpression(update) ||
+        update.operator !== ts.SyntaxKind.PlusPlusToken ||
+        thisMember(update.operand) !== fields.position ||
+        statements.length !== i + 2
+      )
+        return;
+      const exit = tokenContinuation(statements[i + 1]!);
+      if (exit?.terminal.name.text === terminal && exit.namespace.text === namespace) return exit.token;
+      return;
+    }
+  }
+  const accept = [0, 0, 0, 0];
+  let token: ts.PropertyAccessExpression | undefined;
+  for (let unit = 0; unit < 128; unit++) {
+    reads.clear();
+    const exit = route(unit, fn.body.statements);
+    if (!exit || ![...reads.values()].includes(1) || (token && exit.name.text !== token.name.text)) continue;
+    token = exit;
+    accept[unit >>> 5]! |= 1 << (unit & 31);
+  }
+  if (token) return { token, accept };
+}
+
 interface AsciiPunctuation {
+  readonly preview?: PunctuationPreview;
   readonly otherSource: string;
   readonly terminal: ts.PropertyAccessExpression;
   readonly keys: readonly { readonly code: number; readonly token: ts.PropertyAccessExpression }[];
@@ -490,9 +611,12 @@ function planAsciiPunctuation(
   caller: ts.FunctionExpression,
   other: ts.FunctionExpression | undefined,
   eof: ts.Statement,
-  position: string,
+  fields: LookaheadState,
+  methods: ReturnType<typeof facts>["methods"],
   words: readonly number[],
 ): AsciiPunctuation | undefined {
+  const { position } = fields;
+  let preview: PunctuationPreview | undefined;
   const otherSource = other && sourceMethodIdentity(other);
   if (
     !other ||
@@ -529,6 +653,21 @@ function planAsciiPunctuation(
     if (seen.has(code)) continue;
     seen.add(code);
     if (!Number.isInteger(code) || code < 0 || code >= 128 || words[code >>> 5]! & (1 << (code & 31))) continue;
+    if (!preview && clause.statements.length === 1) {
+      const target = returnedMember(clause.statements[0]!);
+      const method = target?.name.text;
+      const fn = method && methods.get(method);
+      const source = fn && sourceMethodIdentity(fn);
+      if (method && fn && source && method !== fields.start && method !== position) {
+        const exit = previewExit(fn, fields, finish.namespace.text, finish.terminal.name.text);
+        if (exit) {
+          preview = { code, method, source, accept: exit.accept };
+          keys.push({ code, token: exit.token });
+          bitmap[code >>> 5]! |= 1 << (code & 31);
+        }
+      }
+      continue;
+    }
     if (clause.statements.length !== 2) continue;
     const update = expressionOf(clause.statements[0]!);
     const exit = tokenContinuation(clause.statements[1]!);
@@ -545,7 +684,7 @@ function planAsciiPunctuation(
     keys.push({ code, token: exit.token });
     bitmap[code >>> 5]! |= 1 << (code & 31);
   }
-  if (keys.length) return { otherSource, terminal: finish.terminal, keys, bitmap };
+  if (keys.length) return { otherSource, terminal: finish.terminal, keys, bitmap, preview };
 }
 
 function negatedOperand(expression: ts.Expression) {
@@ -660,7 +799,8 @@ export function planAsciiTokenRegion(body: ts.Block): AsciiTokenRegion | undefin
           body.parent,
           module.methods.get(classifier.otherMethod.name.text),
           eof!,
-          state.position,
+          { ...state, options: classifier.options, version: classifier.version },
+          module.methods,
           classifier.words,
         ),
   };
@@ -1034,6 +1174,7 @@ export function asciiPrefixMethodIdentity(node: ts.Node): string | undefined {
           found.add(plan.dispatchSource);
           if (plan.skip) found.add(plan.skip.source);
           if (plan.punctuation) found.add(plan.punctuation.otherSource);
+          if (plan.punctuation?.preview) found.add(plan.punctuation.preview.source);
         }
       }
       ts.forEachChild(item, visit);

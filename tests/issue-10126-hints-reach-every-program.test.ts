@@ -3,10 +3,11 @@ import { describe, expect, it } from "vitest";
 import { applyStaticBranchHints } from "../src/emit/branch-hints.js";
 import { WasmEncoder } from "../src/emit/encoder.js";
 import { OPCODES } from "../src/emit/opcode-tables.js";
-import { writeFlatInstr } from "../src/emit/operands.js";
+import { CodeWriter } from "../src/emit/instr-encoding.js";
 import { compile } from "../src/index.js";
 import { moduleToLlvm } from "../src/native/module-to-llvm.js";
 import { codeImmediates } from "../src/wasm/code-immediates.js";
+import { PackedCode } from "../src/wasm/physical/packed-code.js";
 import { hintsOf } from "./helpers/branch-hint-modules.js";
 import { assemble, nativeProgram, writtenInV8 } from "./native-helpers.js";
 
@@ -29,7 +30,8 @@ describe("#10126 the decoder of finished code", () => {
     const code = new WasmEncoder();
     // Read as instructions, these operands would be two `if`s and a call.
     const operands = { align: 2, offset: 0x10, lane: 1, bytes: new Uint8Array(16).fill(4) };
-    writeFlatInstr({ op, ...operands } as never, code);
+    const rows = new PackedCode(false);
+    new CodeWriter(rows, code).write(rows.pack([{ op, ...operands } as never]));
     expect(opcodesIn(codeOf(code.finish()))).toEqual([VECTOR_PREFIX, 0x0b]);
   });
 

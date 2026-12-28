@@ -8,7 +8,7 @@ import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { Node } from "./syntax.js";
 import { isStruct, structOf } from "./structs.js";
-import { isList, ownStorage, type ValueType } from "./types.js";
+import { isCounted, isList, ownStorage, type ValueType } from "./types.js";
 
 export type InstanceValue = PythonValue & { readonly type: InstanceType };
 export const isInstanceValue = (value: PythonValue): value is InstanceValue => isInstance(value.type);
@@ -60,7 +60,8 @@ export function readField(body: PythonBody, object: PythonValue, name: string, a
   const { instance, type } = fieldOf(body, object, name, at);
   const owner = checked(body, instance, "_no_attribute", name);
   if (instance.type.isForeign) return body.call(instance.type.accessor("get", name)!, [owner], at)!;
-  return body.fromStorage(type, body.builder.emitClassGet(owner.id, name, ownStorage(type)));
+  const id = body.builder.emitClassGet(owner.id, name, ownStorage(type));
+  return { ...body.shared(type, id), place: instance.type.placeOf(name) };
 }
 
 export function writeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Node): void {
@@ -72,7 +73,14 @@ export function writeField(body: PythonBody, object: PythonValue, name: string, 
   if (isForeign) {
     const setter = instance.type.accessor("set", name) ?? refuse(`'${name}' cannot be changed`, at);
     body.call(setter, [owner, held], at);
-  } else body.builder.emitClassSet(owner.id, name, body.intoStorage(held, ownStorage(type)));
+    return;
+  }
+  const { builder } = body;
+  const storage = ownStorage(type);
+  const id = body.intoStorage(held, storage);
+  const before = isCounted(type) && builder.emitClassGet(owner.id, name, storage);
+  builder.emitClassSet(owner.id, name, id);
+  if (before) body.ownership.release(before);
 }
 
 /** The instance whose method `name` is called: Python looks it up before it evaluates the arguments. */

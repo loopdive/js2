@@ -182,7 +182,6 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
           else: [get(0), shapeKey(d, i)],
         },
       ]),
-      ...(d.appendWitness ? [n(0)] : []),
       { op: "record.new", type: d.shape },
       tee(at.candidate),
       { op: "sequence.set", type: edges },
@@ -213,7 +212,6 @@ export function installRecordShapes(
       objectNull(d.hashedString),
       n(0),
       ...recordSlots.map(() => objectNull(d.hashedString)),
-      ...(d.appendWitness ? [n(0)] : []),
       { op: "record.new", type: d.shape },
     ],
   });

@@ -20,6 +20,7 @@
   programs that call functions of the host through `declare function`, export a function that
   takes or returns a function, or use Node modules such as `node:http`.
   [`docs/cli.md`](docs/cli.md#--ir) has the list.
+  In the code of an installed package it is a warning: that code throws an error when it is reached.
 - **What gets worse.**
   - `eval` and `new Function` of a text made at run time throw.
   - Modules are larger, about 3 times on nine playground examples, and take 2.4 times
@@ -28,6 +29,11 @@
     level, reaches JavaScript as a `WebAssembly.Exception` without its text.
   - `instance.exports` holds only functions of numbers. Use `wrapExports` for strings,
     arrays and objects.
+
+### Changed: `typescript` is no longer a dependency
+
+- **js2 reads TypeScript files itself.** Install `typescript` 5.9 beside js2 only for `--check-types` (`checkTypes`).
+- `preloadLibFiles` is gone: in a web page the compiler needs no declaration files any more.
 
 ### Changed: no `.wat` file unless you ask for it
 

@@ -6,6 +6,7 @@
  * What the list means, and what it does not cover, is in `docs/package-reach.md`.
  */
 import * as nodeCrypto from "node:crypto";
+import { isPythonFile } from "../compiler/python-files.js";
 import type { CompileOptions } from "../index.js";
 import { Audit, EVERY_GLOBAL, type Finding, GLOBAL_OBJECT } from "../ir/analysis/object-flow/audit.js";
 import { knownTypesWhile } from "../ir/analysis/object-flow/known-types.js";
@@ -18,6 +19,7 @@ import { KINDS, type Kind, type Reach, isHostName, reachOfGlobal } from "./capab
 import { noteDirectUses, type Notes } from "./direct-uses.js";
 import { isModuleRequest, isTypeScript, type LinkedPackage, linkPackage } from "./link-package.js";
 import { type PackageFiles, packageFiles } from "./package-files.js";
+import { notePythonUses, type PythonNotes } from "./python-uses.js";
 
 /** Calls that the analysis follows in one package. More takes minutes for the largest ones, and finds no more. */
 const MOST_CALLS = 400_000;
@@ -31,13 +33,16 @@ export interface UnknownReach {
   readonly places: number;
 }
 
-export interface PackageReach {
+export interface CodeReach {
+  readonly reaches: readonly Reach[];
+  readonly unknown: readonly UnknownReach[];
+}
+
+export interface PackageReach extends CodeReach {
   readonly name: string;
   readonly version: string;
   /** Changes with any file of the package that is part of the program. */
   readonly digest: string;
-  readonly reaches: readonly Reach[];
-  readonly unknown: readonly UnknownReach[];
 }
 
 /** What each npm package of the program with this entry file can reach, for a build with these options. */
@@ -46,26 +51,36 @@ export function packageReach(entryFile: string, options?: CompileOptions): Packa
 }
 
 export const reachOfProject = (project: ResolvedProject, isKeyGuarded: boolean): PackageReach[] =>
-  packageFiles(project).map((each) => reachOfPackage(each, isKeyGuarded));
+  packageFiles(project).map((files) => {
+    const { name, version } = files;
+    return { name, version, digest: digestOf(files), ...reachOfFiles(files, isKeyGuarded) };
+  });
 
-class Collected implements Notes {
+type Files = Pick<PackageFiles, "files" | "entries">;
+
+class Collected implements Notes, PythonNotes {
   readonly #reaches = new Set<Reach>();
   /** The places of each reason. */
   readonly #unknown = new Map<string, Set<string>>();
 
-  constructor(private readonly linked: LinkedPackage) {}
+  /** By the paths that the analysis knows them under. */
+  constructor(private readonly files: Files["files"]) {}
 
   reach(reach: Reach): void {
     this.#reaches.add(reach);
   }
 
-  unknown(what: string, at?: ts.Node): void {
-    const source = at?.getSourceFile();
-    const file = source && this.linked.files.get(source.fileName)?.file.name;
+  unknown(what: string, at?: ts.Node | { readonly file: string; readonly line: number }): void {
+    const place = at && "line" in at ? `${at.file}:${at.line}` : at && this.placeOf(at);
     if (!this.#unknown.has(what)) this.#unknown.set(what, new Set());
-    if (file === undefined) return;
-    const line = source!.getLineAndCharacterOfPosition(at!.getStart()).line + 1;
-    this.#unknown.get(what)!.add(isTypeScript(file) ? file : `${file}:${line}`);
+    if (place !== undefined) this.#unknown.get(what)!.add(place);
+  }
+
+  private placeOf(node: ts.Node): string | undefined {
+    const source = node.getSourceFile();
+    const file = this.files.get(source.fileName)?.name;
+    if (file === undefined || isTypeScript(file)) return file;
+    return `${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
   }
 
   get reaches(): Reach[] {
@@ -81,13 +96,19 @@ class Collected implements Notes {
   }
 }
 
-function reachOfPackage(files: PackageFiles, isKeyGuarded: boolean): PackageReach {
-  const linked = linkPackage(files);
-  const notes = new Collected(linked);
+/** What the code of one package reaches, which can also be files that are on no disk. */
+export function reachOfFiles({ files, entries }: Files, isKeyGuarded: boolean): CodeReach {
+  const notes = new Collected(files);
+  const all = [...files];
+  const python = all.filter(([path]) => isPythonFile(path)).map(([, file]) => file);
+  const linked = linkPackage({
+    files: new Map(all.filter(([path]) => !isPythonFile(path))),
+    // Python calls what it imports with values that this analysis does not follow.
+    entries: new Set([...entries, ...python.flatMap((file) => notePythonUses(file, notes))]),
+  });
   for (const file of linked.files.values()) noteDirectUses(file, notes);
   noteFindings(linked, isKeyGuarded, notes);
-  const { name, version } = files;
-  return { name, version, digest: digestOf(files), reaches: notes.reaches, unknown: notes.unknowns };
+  return { reaches: notes.reaches, unknown: notes.unknowns };
 }
 
 function digestOf({ files, aliases }: PackageFiles): string {
@@ -99,14 +120,13 @@ function digestOf({ files, aliases }: PackageFiles): string {
 
 /** What the code reaches through values: by the global object, by a prototype, or by running a text. */
 function noteFindings(
-  { program, sources, entry, sloppy }: LinkedPackage,
+  { checker, sources, entry, sloppy }: LinkedPackage,
   isKeyGuarded: boolean,
   notes: Collected,
 ): void {
   const audit = new Audit(isKeyGuarded, isHostName);
-  const checker = program.getTypeChecker();
   const modules = auditedModules(sources, checker, createModuleExports(checker, sources), sloppy);
-  if (!knownTypesWhile(() => true, entry, checker, { audit, modules, mostCalls: MOST_CALLS }))
+  if (!knownTypesWhile(() => () => true, entry, checker, { audit, modules, mostCalls: MOST_CALLS }))
     notes.unknown("the package is too large to follow its values");
   for (const finding of audit.findings) noteFinding(finding, notes);
 }

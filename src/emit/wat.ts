@@ -2,6 +2,8 @@
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
 import { walkInstructions } from "../wasm/model/instruction-walk.js";
 import type { MemoryDef } from "../wasm/model/module-records.js";
+import { type FinishedModule, unpacked } from "./finished-module.js";
+import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import type {
   BlockType,
   FieldDef,
@@ -122,7 +124,8 @@ export function escapeWatString(s: string): string {
 }
 
 /** Emit a WAT text representation of the IR module */
-export function emitWat(mod: WasmModule, opts?: { onlyFunctions?: Set<string> }): string {
+export function emitWat(program: FinishedModule, opts?: { onlyFunctions?: Set<string> }): string {
+  const mod = gcProgram(unpacked(program));
   const lines: string[] = [];
   const indent = (depth: number) => "  ".repeat(depth);
   const explicit = mod.types.some((type) => type.kind === "rec");
@@ -551,6 +554,12 @@ function formatInstr(instr: Instr, _depth: number): string {
     case "i32.atomic.rmw.add":
     case "i32.atomic.rmw.cmpxchg":
     case "i64.atomic.rmw.cmpxchg":
+    case "i32.atomic.load8_u":
+    case "i32.atomic.load16_u":
+    case "i32.atomic.store8":
+    case "i32.atomic.store16":
+    case "i32.atomic.rmw8.cmpxchg_u":
+    case "i32.atomic.rmw16.cmpxchg_u":
     case "memory.atomic.notify":
     case "memory.atomic.wait32":
       return `${instr.op} offset=${instr.offset} align=${1 << instr.align}`;

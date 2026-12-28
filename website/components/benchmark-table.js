@@ -1,8 +1,8 @@
 // <benchmark-table section="acorn|octane|npm|small-programs|kernels|wasmtime|eval|overview" columns="cold warm trend">
 //
 // The one form of every section on the benchmark page: a program per row, cold left of warm, the trend beside them. A
-// program with a source or a trend opens to show both. `cold`, `warm`, `prepared` and `size` say in a few words what
-// their column measures, `baseline` names the white line, `no-builds` leaves out the column with the js2 build.
+// program with a source or a trend opens to show both. `cold`, `warm` and `size` say in a few words what their
+// column measures, `no-builds` leaves out the column with the js2 build.
 // <benchmark-targets> chooses which targets it shows.
 import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
 import { groupsFor, loadSection, medianLanes } from "./benchmark-programs.js";
@@ -35,15 +35,14 @@ const speedColumn = (title, kind, speedOf) => ({
 const COLUMNS = {
   cold: speedColumn("Cold", "cold", ({ cold }) => cold),
   warm: speedColumn("Warm", "warm", ({ warm }) => warm),
-  prepared: speedColumn("Prepared", "warm", ({ prepared }) => prepared),
   size: { title: "Size", kind: "size", cell: ({ size }) => element("td", "size", size ?? "–") },
   trend: { title: "Trend", kind: "trend", cell: trendCell },
 };
 
-function heading(name, note, baseline) {
+function heading(name, note) {
   const { title, kind } = COLUMNS[name];
   const cell = element("th", `head ${kind}`, element("span", "title", title), element("span", "note", note));
-  if (kind === "cold" || kind === "warm") cell.append(speedScale(baseline));
+  if (kind === "cold" || kind === "warm") cell.append(speedScale("V8"));
   cell.scope = "col";
   return cell;
 }
@@ -173,9 +172,7 @@ class BenchmarkTable extends HTMLElement {
   _table({ title = "", programs }) {
     const columns = (this.getAttribute("columns") ?? "cold warm trend").split(" ");
     const showBuild = !this.hasAttribute("no-builds");
-    const headings = columns.map((name) =>
-      heading(name, this._note(name, programs), this.getAttribute("baseline") ?? "V8"),
-    );
+    const headings = columns.map((name) => heading(name, this._note(name, programs)));
     if (showBuild) headings.unshift(element("th", "head build"));
     return element(
       "table",

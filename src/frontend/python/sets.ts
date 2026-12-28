@@ -2,6 +2,7 @@
 /** `set` and `frozenset`: what their types are and how they are made. What they do is Python code (`set-code.ts`). */
 import type { IrType } from "../../ir/core/types.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import type { PythonModule } from "./module.js";
 import { truthConstant } from "./constants.js";
 import { hashOf, newParts } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
@@ -9,8 +10,9 @@ import type { IteratorValue } from "./iterators.js";
 import { internalCalls, SETS_MODULE } from "./library.js";
 import type { ArithmeticOperator, Node } from "./syntax.js";
 import type { TupleType } from "./tuples.js";
-import { canBeKey, irTypeOf, keyOf, listOf, ReferenceType, unique, type ValueType } from "./types.js";
-import { adapted, eachArm, isUnionValue } from "./unions.js";
+import { canBeKey, INTEGER, irTypeOf, keyOf, listOf, ReferenceType, unique, type ValueType } from "./types.js";
+import { hashOfInteger } from "./objects/integers.js";
+import { eachArm, heldBy, isUnionValue } from "./unions.js";
 
 export type SetName = "set" | "frozenset";
 export const isSetName = (name: string): name is SetName => name === "set" || name === "frozenset";
@@ -31,6 +33,14 @@ export class SetType extends ReferenceType {
 
   override get canBeKey(): boolean {
     return this.name === "frozenset";
+  }
+
+  override get inside(): readonly ValueType[] {
+    return [this.element];
+  }
+
+  override containing(module: PythonModule, [element]: readonly ValueType[], at: Node): SetType {
+    return module.setOf(this.name, element!, at);
   }
 
   override get key(): string {
@@ -120,7 +130,7 @@ export function changesSet(
 
 /** `given` as an element of `set`. */
 export function elementFor(body: PythonBody, { type }: SetValue, given: PythonValue, at: Node): PythonValue {
-  const element = adapted(body, given, type.element);
+  const element = heldBy(body, type, 0, given);
   return element.type === type.element ? element : refuse(`a ${type} cannot hold a value of type ${element.type}`, at);
 }
 
@@ -140,6 +150,7 @@ export const internalSetCall = internalCalls(SETS_MODULE, {
 function hashInSet(body: PythonBody, element: PythonValue, at: Node): PythonValue {
   const { type } = element;
   if (isUnionValue(element)) return eachArm(body, element, "int", (inside) => hashInSet(body, inside, at).id);
+  if (type === INTEGER) return hashOfInteger(body, element, (short) => hashInSet(body, short, at));
   if (type === "int") return body.callPrelude("_int_hash_in_set", element);
   if (type === "float") return body.callPrelude("_number_hash_in_set", element);
   if (type === "bool")

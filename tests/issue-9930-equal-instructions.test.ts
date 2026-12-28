@@ -62,7 +62,7 @@ const branch = (then: IrInstr[]): IrInstr => ({
 });
 
 /** `f(p, condition)` that returns `p`. */
-const functionOf = (instrs: IrInstr[], type = F64): IrFunction => ({
+const functionOf = (instrs: IrInstr[], type: IrType = F64): IrFunction => ({
   ...identities.next("f"),
   params: [
     { value: v(0), type, name: "p" },
@@ -105,11 +105,11 @@ describe("the number of a fixed part", () => {
 });
 
 describe("a class that refers to itself", () => {
-  it("compiles on the path that shows its shape to the IR", async () => {
+  it("compiles", async () => {
     const source = `
       class N { v: number; next: N | null = null; constructor() { this.v = 1; } me(): N { return this; } }
       export function f(): number { return new N().me().v; }`;
-    const result = await compile(source, { ir: false });
+    const result = await compile(source);
     expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
     expect(result.success).toBe(true);
   });
@@ -128,9 +128,11 @@ describe("a class that refers to itself", () => {
 describe("numbers of lists", () => {
   it("are found again among more lists than there were buckets for", () => {
     const numbers = new ValueNumbers();
-    const setKey = (entry: number) => {
+    const setKey = (entry: number, middle = entry % 7, last = -1) => {
       numbers.key.length = 0;
-      numbers.key.push(entry, entry % 7, -1);
+      numbers.key.push(entry);
+      numbers.key.push(middle);
+      numbers.key.push(last);
     };
     for (let entry = 0; entry < 10_000; entry++) {
       setKey(entry);
@@ -141,6 +143,10 @@ describe("numbers of lists", () => {
       setKey(entry);
       expect(numbers.find()).toBe(entry + 5);
     }
+    setKey(10, 4);
+    expect(numbers.find()).toBeUndefined();
+    setKey(10, 3, 0);
+    expect(numbers.find()).toBeUndefined();
   });
 });
 

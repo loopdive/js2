@@ -6,9 +6,6 @@
 import { appendModule } from "../emit/append-module.js";
 import { joinParts } from "../emit/join-parts.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
-import type { WasmModule } from "../ir/types.js";
-import type { Instr } from "../wasm/model/instructions.js";
-import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import {
   type CompiledLibrary,
   emitBehindLibrary,
@@ -17,10 +14,6 @@ import {
 } from "./program-library.js";
 
 const SECTION_NAME = "js2.part";
-/** The key of `__library_init` (`program-startup-adapter.ts`), which starts the library. */
-const LIBRARY_START = "physical:library-startup";
-/** The name of the function that stores what the library asks of the program. */
-const STORES_VALUES = "__library_values";
 
 /** What `appendModule` has to know of a part. */
 interface PartUse {
@@ -29,36 +22,12 @@ interface PartUse {
   readonly kept?: readonly number[];
 }
 
-/**
- * `program` without the two calls that begin its start: they store what the library asks of the program, and start the
- * library. The first part has done both, for the whole program (`startPart`).
- */
-function withoutLibraryStart(program: WasmModule, library: CompiledLibrary): WasmModule {
-  const { functions: end } = startBehindLibrary(library);
-  const functions = library.prefix.resources.filter(({ kind }) => kind === "function");
-  const start = end - functions.length + functions.findIndex(({ key }) => key === LIBRARY_START);
-  const { length: imported } = program.imports;
-  const values = imported + program.functions.findIndex(({ name }) => name === STORES_VALUES);
-  const calls = (instr: Instr, target: number): boolean =>
-    instr.op === "call" && physicalFunctionIndex(program, instr.funcIdx) === target;
-  return {
-    ...program,
-    functions: program.functions.map((fn, position) =>
-      imported + position >= end && fn.body.some((instr) => calls(instr, start))
-        ? { ...fn, body: fn.body.filter((instr) => !calls(instr, start) && !calls(instr, values)) }
-        : fn,
-    ),
-  };
-}
-
 /** One part of a program for `linkParts`, and a module that has only this part: it is there to be checked, not to run. */
 export function emitPart(placed: ProgramOnLibrary): { readonly binary: Uint8Array; readonly programPart: Uint8Array } {
-  const { library } = placed;
-  const module = library.part?.isFirst ? placed.module : withoutLibraryStart(placed.module, library);
-  const { rest, use } = emitBehindLibrary({ ...placed, module });
+  const { rest, use } = emitBehindLibrary(placed);
   const record: PartUse = { imported: use.imported, kept: use.kept && [...use.kept] };
   return {
-    binary: appendModule(library.module, rest, use),
+    binary: appendModule(placed.library.module, rest, use),
     programPart: withCustomSection(rest, SECTION_NAME, new TextEncoder().encode(JSON.stringify(record))),
   };
 }

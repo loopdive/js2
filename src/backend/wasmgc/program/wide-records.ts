@@ -2,21 +2,27 @@
 //
 // (#9448) Objects of constructors as wide records, in programs whose constructors the compact records do not know
 // (`compact-records.ts`). TypeScript's own compiler is one: its nodes come from functions that are chosen at run time.
+import { distinctTypes } from "../../../wasm/physical/canonical-types.js";
+import { arrayKeyWriter } from "./wide-record-array-keys.js";
 import { localGet as get, localTee as tee, nullableRef, objectAs } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation.js";
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
-import { type Block, distinctTypes, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
+import { type Block, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
+import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
+import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
 import { placedRead, wideKeyReader } from "./wide-record-key-reads.js";
 import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
-import { allocateWideRecord, wideAppend, wideMaterializer, type WideLayout, wideTypes } from "./wide-record-layout.js";
+import { type WideLayout, wideTypes } from "./wide-record-layout.js";
+import { allocateWideRecord, wideAppend, wideLoad, wideMaterializer, wideStore } from "./wide-record-values.js";
 import { usePlaces } from "./wide-record-places.js";
 import { installShapeGlobals, wideAppends, wideRoot, wideSlot, wideStep, wideTable } from "./wide-record-shapes.js";
 
@@ -58,7 +64,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
 ): {
   readonly module: M;
   readonly fast: Block;
-  readonly placeKeys?: (complete: M) => M;
+  readonly placeKeys?: (complete: Packed<M>) => Packed<M>;
 } {
   const old = { module: mod, fast };
   const source = slots.records;
@@ -79,8 +85,12 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     record: first + 3,
     keys: first + 4,
     place: first + 5,
+    fill: first + 6,
     shapeField: object.fields.length,
     valuesField: object.fields.length + 1,
+    fixedField: object.fields.length + 2,
+    load: mod.functions.length,
+    store: mod.functions.length + 1,
   };
   const types = [...mod.types, ...wideTypes(d, object)];
   if (!distinctTypes(types, [d.shape, d.record, d.object, d.propMap, d.propEntry, d.hashedString])) return old;
@@ -95,6 +105,8 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const [shape, record, key] = [nullableRef(d.shape), nullableRef(d.record), nullableRef(d.hashedString)];
   const owner = nullableRef(d.object);
   const shapeGlobals = installShapeGlobals(d, globals);
+  add((type) => wideLoad(d, type), [record, i32], any);
+  add((type) => wideStore(d, type), [record, i32, any]);
   const expand = add((type) => wideMaterializer(d, type), [record], nullableRef(d.propMap));
   const table = add((type) => wideTable(d, type), [shape], nullableRef(d.shapes));
   const absent = add((type) => absentOnParents(d, type, undefined), [owner, key, i32], i32);
@@ -114,6 +126,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     return { index, ordinary };
   };
   const place = nullableRef(d.place);
+  const arrays = d.arrays?.prototype === undefined ? undefined : { type: d.arrays.type, prototype: d.arrays.prototype };
   const placed = (
     [
       ["fused", reads.fused],
@@ -125,12 +138,9 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     return placedRead(read, add(reader, [any, any, place], any));
   });
   const set = general(source.set);
-  placed.push(
-    placedWrite(
-      set,
-      add((type) => wideKeyWriter(d, type, calls, set), [any, any, any, place], i32),
-    ),
-  );
+  const arrayWrite = arrays && add((type) => arrayKeyWriter(d, arrays, type), [any, key, any, place], i32);
+  const write = add((type) => wideKeyWriter(d, type, calls, set, arrayWrite), [any, any, any, place], i32);
+  placed.push(placedWrite(set, write));
 
   const signatures = indexPhysicalTypes(types).entries;
   const rewrite = (index: number | undefined, change: (fn: Fn, type: FuncTypeDef) => Fn) => {
@@ -156,6 +166,16 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   return {
     module: { ...mod, types, functions, globals },
     fast: guarded,
-    placeKeys: (complete) => usePlaces(complete, d, placed),
+    placeKeys: (complete) => {
+      const { module, keys } = usePlaces(complete, d, placed);
+      const runs = assignmentRuns(module, d, {
+        write,
+        initializers: new Set(slots.initializers),
+        isOrdinary: source.construction?.isOrdinary,
+        undefinedGlobal: source.undefinedGlobal,
+      });
+      const fixed = chooseFixedKeys(keys, new Set(runs.flatMap((run) => run?.keys ?? [])), shapeGlobals.fixedKeys);
+      return useFixedFields(fillRecords(module, d, runs, fixed), d, placed, keys, fixed, shapeGlobals.fixedKeys);
+    },
   };
 }

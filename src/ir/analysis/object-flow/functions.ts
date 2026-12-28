@@ -46,7 +46,10 @@ export interface Activation {
   readonly walk: Walk;
   /** The first moment at which it runs. */
   since: number;
+  /** What the body finds in `this`. */
   readonly self: Cell;
+  /** Whether that is another value than some call gives: a sloppy function makes an object of a primitive one. */
+  isBoxed: boolean;
   readonly parameters: readonly Cell[];
   readonly all: AbstractObject;
   readonly result: Cell;
@@ -99,6 +102,7 @@ export class Functions {
       walk: new Walk(),
       since: AFTER_THE_FILE,
       self: this.flow.cell(),
+      isBoxed: false,
       parameters: parameters.map(this.flow.cell),
       all: this.flow.objectAt(fn, "arguments", {
         name: "IArguments",
@@ -165,21 +169,12 @@ export class Functions {
   }
 
   #run(fn: FunctionNode, self: Known, args: Arguments): Known {
+    const { builtIns } = this.flow;
     const isBoxed = !this.flow.isStrict(fn) && [...self.types].some(isPrimitive);
-    this.enter(fn, isBoxed ? this.#boxed(self, fn) : self, args);
+    const own = isBoxed ? builtIns.asObject(self, fn, () => builtIns.globalObject) : self;
+    const activation = this.enter(fn, own, args);
+    activation.isBoxed ||= isBoxed;
     return this.resultOf(fn);
-  }
-
-  #boxed(self: Known, fn: FunctionNode): Known {
-    const types = [...self.types];
-    return join(
-      only(...objectsOf(self)),
-      openPart(self),
-      types.some(isNullish) ? this.flow.builtIns.globalObject(fn) : NONE,
-      types.some((type) => isPrimitive(type) && !isNullish(type))
-        ? open("this of a sloppy function", fn, From.given)
-        : NONE,
-    );
   }
 
   /** What a call of `fn` gives: the object that an async function or a generator makes, or what it returns. */

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of Object, Reflect, Function and JSON give, store and call.
+import type ts from "typescript";
 import {
   BOOLEAN,
   From,
@@ -15,11 +16,12 @@ import {
   ownObjects,
   present,
   STRING,
+  Reason,
 } from "../known.js";
 import type { Machine } from "../machine.js";
 import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key, UNKNOWN_KEYS } from "../objects.js";
 import { sharedIn } from "../provenance.js";
-import { asObject, type Call, first, type Row } from "./calls.js";
+import { type Call, first, type Row } from "./calls.js";
 
 /** Runs `row` for each key that the second argument can spell. */
 const forKeys = (path: string, call: Call, run: (key: Key) => void): void => keysOf(path, call, 1).forEach(run);
@@ -46,7 +48,7 @@ function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, 
   for (const object of machine.outside.changed(target, key))
     typeof key === "string" ? object.fix(key) : object.freeze();
   for (const accessor of ["get", "set"] as const)
-    machine.defineAccessor(target, key, accessor, present(machine.read(descriptor, accessor, at)));
+    machine.defineAccessor(target, key, accessor, present(machine.read(descriptor, accessor, at)), at);
 }
 
 function defineAll(call: Call, target: Known, descriptors: Known): void {
@@ -69,7 +71,7 @@ const defineAccessor =
   (call) => {
     const { machine } = call.in;
     for (const key of keysOf(path, call, 0))
-      machine.defineAccessor(call.self, machine.ownKey(key), accessor, present(argument(call.args, 1)));
+      machine.defineAccessor(call.self, machine.ownKey(key), accessor, present(argument(call.args, 1)), call.at);
     return only("undefined");
   };
 
@@ -84,23 +86,36 @@ const lookupAccessor =
 const setPrototype =
   (result: (call: Call) => Known): Row =>
   (call) => {
-    for (const { prototypes } of call.in.machine.outside.changed(first(call), "__proto__"))
-      prototypes.add(argument(call.args, 1));
+    const { machine } = call.in;
+    const prototype = argument(call.args, 1);
+    for (const object of machine.outside.changed(first(call), "__proto__")) {
+      object.prototypes.add(prototype);
+      machine.keptIn(object, prototype);
+    }
     return result(call);
   };
 
 const getPrototype = (call: Call): Known => call.in.machine.above(first(call), call.at);
 
+/** The getters of the properties `keys` where all are the language's own, undefined else. */
+function builtInGetters(call: Call, keys: readonly Key[]): Known[] | undefined {
+  const holders = first(call);
+  const getters = objectsOf(holders).flatMap((object) => keys.map((key) => call.in.getterOf(object, key)));
+  const known = getters.filter((getter) => getter !== undefined);
+  return holders.open || known.length < getters.length ? undefined : known;
+}
+
 /** The same object stands for the descriptors of all properties that `at` asks for. */
-function descriptor(call: Call, value: Known): Known {
+function descriptor(call: Call, keys: readonly Key[]): Known {
   const { machine } = call.in;
   const made = only(call.in.object(call.at, "descriptor"));
-  machine.define(made, "value", value);
+  machine.define(made, "value", join(...keys.map((key) => property(call, key))));
   const from = sharedIn(first(call)) ? From.reached : From.given;
+  const getters = builtInGetters(call, keys);
   for (const name of ["get", "set"] as const) {
-    const holders = ownObjects(first(call));
-    const own = holders.map((object) => object.accessors(name));
-    machine.define(made, name, join(open(`${name} of a descriptor`, call.at, from), ...own));
+    const own = objectsOf(first(call)).map((object) => object.accessors(name));
+    const others = (name === "get" && getters) || [open(`${name} of a descriptor`, call.at, from)];
+    machine.define(made, name, join(...others, ...own));
   }
   for (const name of ["writable", "enumerable", "configurable"]) machine.define(made, name, BOOLEAN);
   return made;
@@ -147,8 +162,9 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     return made;
   },
   "Object.assign": (call) => {
-    call.in.copy(argumentsFrom(call.args, 1), first(call), call.at);
-    return asObject(first(call), call.at);
+    const into = call.in.asObject(first(call), call.at);
+    call.in.copy(argumentsFrom(call.args, 1), into, call.at);
+    return into;
   },
   "Object.create": (call) => {
     const { machine } = call.in;
@@ -189,13 +205,12 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     return BOOLEAN;
   },
   "Object.getOwnPropertyDescriptor": (call) => {
-    const values: Known[] = [];
-    forKeys("Object.getOwnPropertyDescriptor", call, (key) => values.push(property(call, key)));
-    return join(descriptor(call, join(...values)), only("undefined"));
+    const keys = keysOf("Object.getOwnPropertyDescriptor", call, 1);
+    return join(descriptor(call, keys), only("undefined"));
   },
   "Object.getOwnPropertyDescriptors": (call) => {
     const made = only(call.in.object(call.at, "descriptors"));
-    for (const key of UNKNOWN_KEYS) call.in.machine.define(made, key, descriptor(call, property(call, key)));
+    for (const key of UNKNOWN_KEYS) call.in.machine.define(made, key, descriptor(call, [key]));
     return made;
   },
   "Object.getPrototypeOf": getPrototype,
@@ -243,6 +258,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Reflect.setPrototypeOf": setPrototype(() => BOOLEAN),
   "JSON.parse": ({ args, at, in: { machine } }) => {
+    machine.parseJson();
     machine.outside.handOutLoose(argumentsFrom(args, 0));
     const revived = machine.call(
       argument(args, 1),
@@ -250,7 +266,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
       { listed: [STRING], more: machine.outside.anything },
       at,
     );
-    return join(open("what a JSON text holds", at, From.given), revived);
+    return join(open(Reason.json, at, From.given), revived);
   },
   "JSON.stringify": (call) => {
     call.in.readAll(first(call), call.at);

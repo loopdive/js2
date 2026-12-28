@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#10129) A program whose packages are compiled apart and linked does what it does when it is compiled whole. */
+/** (#10129, #10172) A program whose packages are compiled apart and linked does what it does when it is compiled whole. */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -7,7 +7,8 @@ import { setImmediate } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CONSOLE_IMAGE } from "../src/compiler/library-image.js";
 import { type CompileOptions, type CompileResult, compileProject } from "../src/index.js";
-import { useLibraryStore } from "../src/ir-option/compiled-library-store.js";
+import { libraryQuestion, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
+import { answerJob, type PartJob, usePartThreads } from "../src/ir-option/part-compile.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { instantiateProject } from "./helpers/instantiate-project.js";
@@ -20,9 +21,10 @@ const parts = new Map<string, Uint8Array>();
 let made = 0;
 beforeAll(async () => {
   setPreparedValidation(false);
-  const library = await storedLibrary(CONSOLE_IMAGE.text, "mjs", { asksHost: true });
+  const library = await storedLibrary(CONSOLE_IMAGE.text, "mjs", { asksHost: true, besideLinear: true });
+  const questions = [false, true].map((besideLinear) => libraryQuestion({ text: CONSOLE_IMAGE.text, besideLinear }));
   useLibraryStore({
-    read: (question) => (question === CONSOLE_IMAGE.text ? library : parts.get(question)),
+    read: (question) => (questions.includes(question) ? library : parts.get(question)),
     write: (question, part) => {
       made++;
       parts.set(question, part);
@@ -33,6 +35,7 @@ beforeEach(() => {
   made = 0;
 });
 afterAll(() => {
+  usePartThreads(undefined);
   useLibraryStore(undefined);
   setPreparedValidation(checksItself);
   rmSync(directory, { recursive: true });
@@ -46,9 +49,15 @@ function write(files: Record<string, string>): void {
   }
 }
 
+let target: CompileOptions["target"];
 async function build(options: CompileOptions = {}): Promise<CompileResult> {
   await setImmediate(); // A build holds the thread for seconds, and the test runner has to hear from it in between.
-  const result = await compileProject(join(directory, "main.js"), { ir: true, packageLink: "static", ...options });
+  const result = await compileProject(join(directory, "main.js"), {
+    ir: true,
+    target,
+    packageLink: "static",
+    ...options,
+  });
   expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
   return result;
 }
@@ -108,7 +117,12 @@ true true false
 job of shapes true
 `;
 
-describe("packageLink", { timeout: 240_000 }, () => {
+describe.each(["standalone", "linear"] as const)("packageLink for %s", { timeout: 240_000 }, (name) => {
+  beforeAll(() => {
+    target = name;
+    parts.clear();
+  });
+
   it("gives the same program, and compiles only the part that changed", async () => {
     write(PROGRAM);
     const linked = await build();
@@ -139,7 +153,7 @@ describe("packageLink", { timeout: 240_000 }, () => {
 
   it("keeps the warnings of a part that it does not compile again, and runs with a frozen global object", async () => {
     write({
-      "node_modules/words/index.js": `${LARGE}export const load = (name) => new Function("a", "return " + name)(1);\nObject.freeze(globalThis);\n`,
+      "node_modules/words/index.js": `${LARGE}export const load = () => /a{10001}/;\nObject.freeze(globalThis);\n`,
       "main.js": `import { load } from "words"; console.log([typeof load]);\n`,
     });
     const first = await build();
@@ -176,6 +190,64 @@ console.log([n, k, new Map().is, isNaN(1), parseInt("1"), typeof WeakRef, typeof
     const linked = await build();
     expect(linked.errors.map(({ message }) => message)).toEqual([]);
     expect(stdoutOf((await start(linked)).exports)).toBe("1,2,replaced,replaced,by another name,undefined,undefined\n");
+  });
+
+  it("#10212 gives the same bytes and warnings when threads compile the parts, also when one fails", async () => {
+    write({
+      "node_modules/words/index.js": `${LARGE}export const at = [PLACE, () => /a{10001}/];\n`,
+      "node_modules/shapes/index.js": `${LARGE}export function area({ width, height }) { return width * height; }\n`,
+      "main.js": `import { at } from "words"; import { area } from "shapes"; console.log(at[0], area({ width: 2, height: 3 }));
+try { at[1](); } catch ({ message }) { console.log(message.slice(-15)); }\n`,
+    });
+    // The compiled text is longer than that of the user, whose places the warnings and the thrown errors name.
+    const options = { define: { PLACE: JSON.stringify("a place") } };
+    const alone = await build(options);
+    expect(alone.errors).not.toEqual([]);
+    expect(made).toBe(3);
+    parts.clear();
+    const jobs: PartJob[] = [];
+    let stopped = 0;
+    usePartThreads(() => ({
+      // As a message to a thread does, copies only data.
+      compile: async (job) => (jobs.push(structuredClone(job)) === 3 ? undefined : answerJob(jobs.at(-1)!)),
+      begun: async () => {},
+      stop: () => void stopped++,
+    }));
+    const together = await build(options).finally(() => usePartThreads(undefined));
+    expect([jobs.length, made, stopped]).toEqual([3, 6, 1]);
+    expect(together.errors).toEqual(alone.errors);
+    expect(Buffer.compare(together.binary, alone.binary)).toBe(0);
+    expect(stdoutOf((await start(together)).exports)).toBe("a place 6\n/index.js:2:27)\n");
+  });
+
+  it("#10208 cuts a large file, and reports of all its pieces and the last part name the places in it", async () => {
+    const filler = `"${"x".repeat(200_000)}";\n`;
+    write({
+      "big.js": `${filler}export const seen = [twice(2)];
+function twice(n) { return add(n, n); }
+${filler}function add(a, b) { return a + b; }
+export let last = add(1, 2);
+export const early = () => /a{10001}/;
+${filler}last++;
+export const late = () => [/a{10001}/, last];
+`,
+      "main.js": `import { early, last, late, seen } from "./big.js";
+const own = () => /a{10001}/;
+const place = (run) => { try { return run(); } catch ({ message }) { return message.split("/").at(-1); } };
+console.log(seen, last, place(early), place(late), place(own));
+`,
+    });
+    const linked = await build();
+    // The start of the parts and a piece. The other one is in the last part.
+    expect(made).toBe(2);
+    const places = linked.errors.map(({ file, line, column }) => [file!.split("/").at(-1), line, column]);
+    expect(places).toEqual([
+      ["big.js", 7, 22],
+      ["big.js", 10, 21],
+      ["main.js", 2, 13],
+    ]);
+    expect(linked.performanceReport).toBeDefined();
+    expect(stdoutOf((await start(linked)).exports)).toBe("[ 4 ] 4 big.js:7:22) big.js:10:21) main.js:2:13)\n");
   });
 
   it("compiles whole what cannot be cut, and says why", async () => {

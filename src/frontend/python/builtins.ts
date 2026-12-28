@@ -8,15 +8,10 @@ import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { askFormats } from "./formats.js";
+import { MATH_MODULE } from "./library.js";
 import { asFloat, floatConstant, numberOf, rangeOf } from "./numbers.js";
-import {
-  comparedExactly,
-  floatOfInteger,
-  isInteger,
-  isNumber,
-  shortInteger,
-  sizeOfInteger,
-} from "./objects/integers.js";
+import { isInteger, isNumber, shortInteger } from "./objects/integer-values.js";
+import { comparedExactly, floatOfInteger, sizeOfInteger } from "./objects/integers.js";
 import { writeText } from "./runtime-calls.js";
 import { hasOwnText, reprOf, textOf } from "./texts.js";
 import type { Expression, NumberComparison } from "./syntax.js";
@@ -172,7 +167,29 @@ const ofAngle =
     return result;
   };
 
+/** One that is written in Python (`math-code.ts`). */
+const written =
+  (name: string, count = 1): Builtin =>
+  (body, args, at) =>
+    args.length === count && args.every(({ type }) => isNumeric(type))
+      ? body.callLibrary(
+          MATH_MODULE,
+          name,
+          args.map((value) => numberOf(body, value)),
+          at,
+        )!
+      : refuse(`math.${name} takes one number`, at);
+
+const [LOG, LOG_TO] = [written("log"), written("_log_to", 2)];
+
 const MATH: Readonly<Record<string, Builtin>> = {
+  acos: written("acos"),
+  ceil: written("ceil"),
+  exp: written("exp"),
+  fabs: written("fabs"),
+  isfinite: written("isfinite"),
+  log: (body, args, at) => (args.length === 2 ? LOG_TO : LOG)(body, args, at),
+  log2: written("log2"),
   sin: ofAngle("sin"),
   cos: ofAngle("cos"),
   tan: ofAngle("tan"),

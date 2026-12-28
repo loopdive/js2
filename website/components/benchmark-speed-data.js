@@ -8,6 +8,26 @@ import "./t262-view-state.js";
 /** (#10056) What js2 compiles to, under the names of the conformance pages. */
 export const TARGETS = globalThis.t262ViewState.BACKENDS;
 
+const PARAM = "target";
+const ALL = "all";
+/** (#10176) What a page shows when its address names no target: js2's main one. */
+const DEFAULT = "linear";
+
+/** The key of the target that the address chooses, or null for all of them. */
+export function targetIn(href) {
+  const target = new URL(href).searchParams.get(PARAM);
+  if (target === ALL) return null;
+  return Object.hasOwn(TARGETS, target) ? target : DEFAULT;
+}
+
+/** The absolute address `href` with another choice. */
+export function withTarget(href, target) {
+  const url = new URL(href);
+  if (target === DEFAULT) url.searchParams.delete(PARAM);
+  else url.searchParams.set(PARAM, target ?? ALL);
+  return url.href;
+}
+
 export const notMeasured = (target) => (target ? `Not measured for ${TARGETS[target].label}` : "Not measured yet");
 
 /** The label of the target that `target` names in a results file. */
@@ -78,9 +98,9 @@ function smallProgramRows(rows) {
 }
 
 /** One row per name of a file that holds each scenario as a row of its own; `coldScenario` is the one shown as cold. */
-function scenarioRows(rows, coldScenario, describe) {
+function scenarioRows(rows, coldScenario, describe, time = "wasmUs") {
   const find = (name, scenario) => rows.find((row) => row.name === name && row.scenario === scenario);
-  const speed = (row) => (row ? relative(row.jsUs, row.wasmUs) : null);
+  const speed = (row) => (row ? relative(row.jsUs, row[time]) : null);
   return [...new Set(rows.map(({ name }) => name))].map((name) => ({
     ...describe(name),
     warm: speed(find(name, "warm")),
@@ -89,7 +109,11 @@ function scenarioRows(rows, coldScenario, describe) {
   }));
 }
 
-const wasmtimeRows = (rows) => scenarioRows(rows, "cold", (program) => ({ program, build: WASMGC }));
+const wasmtimeRows = (rows) =>
+  [
+    [WASMGC, "wasmUs"],
+    [LINEAR, "linearUs"],
+  ].flatMap(([build, time]) => scenarioRows(rows, "cold", (program) => ({ program, build }), time));
 
 /** (#9235) Every lane but JavaScript itself, which is the scale. */
 const acornRows = ({ benchmarks }) =>
@@ -99,12 +123,26 @@ const acornRows = ({ benchmarks }) =>
     (build) => ({ program: "Acorn", build }),
   );
 
-/** Every series: the file CI publishes, and how it becomes rows. */
+const inBytes = (bytes) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
+
+const evalRows = ({ programs }) =>
+  programs.flatMap(({ id, coldJsUs, jsUs, lanes }) =>
+    lanes.map(({ target, coldUs, warmUs, bytes }) => ({
+      program: id,
+      build: labelOf(target),
+      warm: relative(jsUs, warmUs),
+      cold: relative(coldJsUs, coldUs),
+      size: inBytes(bytes),
+    })),
+  );
+
+/** Every series: its published file, and how it becomes rows. */
 export const SERIES = {
   acorn: { file: "acorn-benchmark.json", rows: acornRows },
   octane: { file: "octane.json", rows: octaneRows },
   npm: { file: "npm-compat-perf.json", rows: npmRows },
   small: { file: "latest.json", rows: smallProgramRows },
+  eval: { file: "runtime-eval.json", rows: evalRows },
   wasmtime: { file: "wasm-host-wasmtime-hot-runtime.json", rows: wasmtimeRows },
 };
 

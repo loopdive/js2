@@ -19,13 +19,43 @@ export interface HashedProbeLocals {
   readonly probe: number;
 }
 
+/** Leaves to `depth` unless the key of `entry` is surely another text than the one with `hash`: both know their hashes. */
+export const unequalKeyHash = (
+  { entryTypeIdx, hashedStringType }: Pick<BuiltinFunctionPrototypeOperands, "entryTypeIdx" | "hashedStringType">,
+  {
+    entry,
+    hash,
+    occupiedKey,
+    occupiedHash,
+  }: Pick<HashedProbeLocals, "entry" | "hash" | "occupiedKey" | "occupiedHash">,
+  depth: number,
+): NeutralInstr[] => {
+  const uncertain: PlainInstr = { op: "br_if", depth };
+  return [
+    ...entryField({ entryTypeIdx }, entry, PROP_ENTRY_FIELD.key),
+    { op: "local.tee", index: occupiedKey },
+    { op: "object.is", type: hashedStringType },
+    { op: "i32.eqz" },
+    uncertain,
+    get(occupiedKey),
+    { op: "object.as", type: hashedStringType },
+    { op: "record.get", type: hashedStringType, field: HASHED_STRING_HASH_FIELD },
+    { op: "local.tee", index: occupiedHash },
+    { op: "i32.eqz" },
+    uncertain,
+    get(hash),
+    get(occupiedHash),
+    { op: "i32.eq" },
+    uncertain,
+  ];
+};
+
 /** A null slot proves absence after a bounded run of unequal known hashes. An uncertain slot takes the full lookup. */
 export function proveHashedOwnAbsence(
   d: Pick<BuiltinFunctionPrototypeOperands, "entryTypeIdx" | "mapTypeIdx" | "hashedStringType">,
   { entry, map, hash, occupiedKey, occupiedHash, probe }: HashedProbeLocals,
   uncertainDepth: number,
 ): NeutralInstr {
-  const { hashedStringType } = d;
   const localTee = (index: number): PlainInstr => ({ op: "local.tee", index });
   const uncertain: PlainInstr = { op: "br_if", depth: uncertainDepth };
   return {
@@ -53,21 +83,7 @@ export function proveHashedOwnAbsence(
           { op: "i32.add" },
           { op: "i32.eq" },
           uncertain,
-          ...entryField(d, entry, PROP_ENTRY_FIELD.key),
-          localTee(occupiedKey),
-          { op: "object.is", type: hashedStringType },
-          { op: "i32.eqz" },
-          uncertain,
-          get(occupiedKey),
-          { op: "object.as", type: hashedStringType },
-          { op: "record.get", type: hashedStringType, field: HASHED_STRING_HASH_FIELD },
-          localTee(occupiedHash),
-          { op: "i32.eqz" },
-          uncertain,
-          get(hash),
-          get(occupiedHash),
-          { op: "i32.eq" },
-          uncertain,
+          ...unequalKeyHash(d, { entry, hash, occupiedKey, occupiedHash }, uncertainDepth),
           get(probe),
           n(1),
           { op: "i32.add" },

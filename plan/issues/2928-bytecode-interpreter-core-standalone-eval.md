@@ -1,10 +1,10 @@
 ---
 id: 2928
 title: "Bytecode interpreter core + standalone new Function / indirect eval"
-status: ready
+status: wont-fix
 assignee: ttraenkler/s78-sendev-eval
 created: 2026-07-02
-updated: 2026-12-25
+updated: 2026-12-27
 priority: medium
 horizon: xl
 feasibility: hard
@@ -83,6 +83,9 @@ func-budget-allow:
   - tests/test262-shared.ts::runTest262Chunk
   - src/interp/loop.ts::run
 ---
+
+> **Closed 2026-12-27 (#10186).** The bytecode interpreter that this issue plans or repairs (`src/interp`) was never part
+> of a compile and has been removed by decision of the project lead. The text stays as a record.
 
 # #2928 — Bytecode interpreter core + standalone `new Function` / indirect eval
 

@@ -8,7 +8,7 @@ import type {
   MemoryDef,
   RealmCopySlots,
 } from "../wasm/model/module-records.js";
-import type { FuncHandle, ValType } from "../wasm/model/instructions.js";
+import type { FuncHandle, Instr, ValType } from "../wasm/model/instructions.js";
 export type {
   FuncHandle,
   GlobalHandle,
@@ -31,12 +31,14 @@ export interface ExternClassMeta {
   properties: Map<string, { type: ValType; readonly: boolean }>;
 }
 
-export interface WasmModule {
+export interface WasmModule<I = Instr> {
   invocationContext?: InvocationContextSlots;
   realmCopies?: RealmCopySlots;
   literalStringEquality?: LiteralStringEqualitySlots;
   copyingConcat?: CopyingConcatSlots;
   programTexts?: ProgramTextSlots;
+  /** The function that throws where a recursion goes too deep, of a program that can catch it. */
+  stackOverflow?: FuncHandle;
   /** (#8773) Exports only JavaScript reads, which sees an `externref` and an `anyref` alike. */
   javaScriptExports?: ReadonlySet<string>;
   types: TypeDef[];
@@ -51,11 +53,11 @@ export interface WasmModule {
     abiVersion: number;
   };
   imports: Import[];
-  functions: WasmFunction[];
+  functions: WasmFunction<I>[];
   exports: WasmExport[];
   tables: Table[];
-  elements: Element[];
-  globals: GlobalDef[];
+  elements: Element<I>[];
+  globals: GlobalDef<I>[];
   tags: TagDef[];
   stringPool: string[];
   /** Extern class metadata (for .d.ts and imports helper generation) */
@@ -111,18 +113,12 @@ export interface WasmModule {
    * 16384 all land inside them). `offset` is ignored for passive segments and
    * is kept only so the array element type stays uniform.
    */
-  dataSegments: { offset: number; bytes: Uint8Array; passive?: boolean }[];
+  dataSegments: { offset: number; bytes: Uint8Array; passive?: boolean; memory?: number }[];
   /** Whether the module has top-level executable statements (module init code) */
   hasTopLevelStatements?: boolean;
   /** Wasm start function index — runs automatically on instantiation (#907) */
   startFuncIdx?: FuncHandle;
-  /**
-   * Per-export TS-level type annotations (#1700). Surfaced so the JS-host
-   * `wrapExports` can faithfully marshal `Uint8Array` (and other TypedArray)
-   * params/results that share the same Wasm signature as `number[]`. Keyed
-   * by export name. Only populated for exports whose params/result reference
-   * TypedArray types.
-   */
+  /** The exports that take or return a Boolean or a promise, by name. */
   exportSignatures?: Record<string, ExportSignature>;
   /**
    * Codegen diagnostics produced while lowering this module (#1868). The
@@ -148,26 +144,14 @@ export interface WasmModule {
    * that dereference baked handles only have `mod`.
    */
   strictDroppedHostImports?: { module: string; name: string }[];
-  /**
-   * (#6979) `env` imports registered for an ambient `declare function` the
-   * embedder supplies (user source or a non-ECMAScript lib such as the DOM).
-   * The import manifest gives them the `declared_function` intent, which the
-   * host-import policy classifies as an explicit platform capability.
-   */
-  declaredFunctionImports?: Set<string>;
 }
 
-/** TS-level kind hint for a single export parameter or result (#1700). */
-export type TypedArrayKind = "uint8array" | "typed-array" | "other";
+/** What JavaScript has to know of an export's parameter or result beyond its Wasm type. */
+export type ExportBoundaryKind = "boolean" | "promise" | "other";
 
-/** Source-level value kind that needs an explicit JS/Wasm boundary adapter. */
-export type ExportBoundaryKind = TypedArrayKind | "boolean" | "string" | "symbol" | "promise" | "dynamic" | "aggregate";
-
-/** TS-level boundary classification of one export's params and result. */
 export interface ExportSignature {
-  /** Per-parameter boundary kind, positionally. */
+  /** By position. */
   params: ExportBoundaryKind[];
-  /** Boundary kind of the return value. */
   result: ExportBoundaryKind;
 }
 
@@ -198,6 +182,9 @@ export type {
   Element,
   GlobalDef,
 } from "../wasm/model/module-records.js";
+
+/** What a module says beside its code. It does not depend on how the bodies are kept. */
+export type ModuleHeader = Omit<WasmModule, "functions" | "globals" | "elements">;
 
 export function createEmptyModule(): WasmModule {
   return {

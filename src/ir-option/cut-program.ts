@@ -5,12 +5,13 @@
 // value taken then is the one an import would read, unless the exporting module changes it later. (#10208) A large file is
 // several modules for this, its pieces.
 
+import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { evaluationOrder } from "../ir/modules/module-evaluation-order.js";
 import { spelledPropertyNames } from "../shared/contracts/regexp-unicode-ranges.js";
 import { packageDirectory } from "../shared/package-directory.js";
 import { ts } from "../ts-api.js";
-import { editText, type Place, type TextEdit } from "./edited-text.js";
-import { type CutFiles, placeInWhole, withFilesCut } from "./large-files.js";
+import { editText, type TextEdit } from "./edited-text.js";
+import { type CutFiles, withFilesCut } from "./large-files.js";
 import {
   type ModuleGraph,
   moduleGraph,
@@ -37,8 +38,11 @@ const SMALL_PART = 100_000;
 export interface ProgramPart extends ProgramFiles {
   /** The large files that it has a piece of. */
   readonly cutFrom: readonly string[];
-  /** The place in the program that `row`, a place in the part, comes from. */
-  locate<Row extends Place>(row: Row): Row;
+}
+
+export interface CutProgram extends Pick<CutFiles, "origins"> {
+  /** In the order they run in. */
+  readonly parts: readonly ProgramPart[];
 }
 
 interface Stretch {
@@ -48,7 +52,7 @@ interface Stretch {
 }
 
 function ownerOf(file: string, origins: CutFiles["origins"]): string {
-  const origin = origins.get(file);
+  const origin = origins.get(normalizeMultiFileName(file));
   if (origin && origin.group !== origin.file) return origin.group;
   return file.startsWith("<node-") ? "<node>" : packageDirectory(file);
 }
@@ -301,8 +305,8 @@ function startPart({ files }: ProgramFiles): ProgramFiles {
   return { files: { [START_ENTRY]: text }, entry: START_ENTRY };
 }
 
-/** The parts of `program` in the order they run in. A large file is cut into pieces of about `pieceSize`. */
-export function cutProgram(uncut: ProgramFiles, pieceSize?: number): readonly ProgramPart[] {
+/** The parts of `program`. A large file is cut into pieces of about `pieceSize`. */
+export function cutProgram(uncut: ProgramFiles, pieceSize?: number): CutProgram {
   const modulesOf = ({ entry }: ModuleGraph) =>
     evaluationOrder([entry], ({ requests }) => requests.map(({ module }) => module));
   const whole = moduleGraph(uncut);
@@ -316,9 +320,7 @@ export function cutProgram(uncut: ProgramFiles, pieceSize?: number): readonly Pr
     throw new NotLinkable("its modules import each other in a circle");
   const last = stretches.pop()!;
   const parts = [startPart(program), ...stretches.map((part) => writer.early(part)), writer.last(last)];
-  return parts.map((part) => ({
-    ...part,
-    cutFrom: Object.keys(part.files).flatMap((file) => origins.get(file)?.file ?? []),
-    locate: (row) => placeInWhole(origins, row),
-  }));
+  const cutFrom = ({ files }: ProgramFiles): string[] =>
+    Object.keys(files).flatMap((file) => origins.get(normalizeMultiFileName(file))?.file ?? []);
+  return { parts: parts.map((part) => ({ ...part, cutFrom: cutFrom(part) })), origins };
 }

@@ -15,6 +15,7 @@ import {
 const VIEW = `const X = new Int32Array(new ArrayBuffer(4 * 6), 0, 6);`;
 
 const BUFFERS: Record<string, NumberProgram> = {
+  "a fill of a part": [VIEW, `X.fill(3, 1, -1); return X[0] + X[1] * 10 + X[4] * 100 + X[5] * 1000;`],
   "a view of all of its memory": [
     VIEW,
     `let s = 0; for (let i = 0; i < 6; i++) X[i] = i * i; for (let i = 0; i < 7; i++) s = (s + X[i]) | 0; return s * 10 + X.length;`,
@@ -71,7 +72,6 @@ const REALM: Record<string, NumberProgram> = {
     `class ArrayBuffer { constructor() { this.length = 2; this[0] = 7; } } const X = new Int32Array(new ArrayBuffer(8));`,
     `return X[0] * 10 + X.length;`,
   ],
-  "a fill of a part": [VIEW, `X.fill(3, 1, -1); return X[0] + X[1] * 10 + X[4] * 100 + X[5] * 1000;`],
   "a fill whose answer is used": [VIEW, `const Y = X.fill(3); return Y[1] * 1;`],
   "a fill of a table": [`const T = [1, 2, 3];`, `T.fill(4); return T[1] * 1;`],
   "another fill": [

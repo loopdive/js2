@@ -7,9 +7,12 @@
 // A library with Temporal and Intl has four million instructions, but only 81,000 different ones without a body of their
 // own. Each of those is stored once and is one object in all bodies, which takes a sixth of the memory.
 
+import { KeptLibrary } from "../backend/linear/kept-library.js";
 import type { WasmModule } from "../ir/types.js";
 import { replaceChildren, walkChildren } from "../wasm/model/instruction-walk.js";
 import type { ValType } from "../wasm/model/instructions.js";
+import { type MoveNeutralIndex, movedInstruction, movedValueType } from "../wasm/model/moved-indices.js";
+import { PackedCode } from "../wasm/physical/packed-code.js";
 import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import type { neutralProgram } from "../wasm/physical/neutral-program.js";
 
@@ -34,7 +37,10 @@ const readOddNumbers = (_key: string, value: { bigint?: string; number?: string 
   return typeof value?.number === "string" ? Number(value.number) : value;
 };
 
-function store({ functions, globals }: NeutralProgram): string {
+type Entries = Pick<NeutralProgram, "functions" | "globals">;
+
+/** The bodies of `functions` and `globals` as text. `resolve` answers the plain index of a handle that has none yet. */
+export function storeBodies({ functions, globals }: Entries, resolve?: MoveNeutralIndex): string {
   const places = new Map<string, number>();
   const placeOf = (instr: NeutralInstr): number => {
     const text = JSON.stringify(instr, withOddNumbers);
@@ -44,8 +50,9 @@ function store({ functions, globals }: NeutralProgram): string {
   };
   const storeBody = (body: readonly NeutralInstr[]): Stored[] =>
     body.map((instr) => {
-      const stored = replaceChildren(instr, (child) => storeBody(child) as NeutralInstr[]);
-      return stored === instr ? placeOf(instr) : stored;
+      const own = resolve ? movedInstruction(instr, resolve) : instr;
+      const stored = replaceChildren(own, (child) => storeBody(child) as NeutralInstr[]);
+      return stored === own ? placeOf(own) : stored;
     });
   const bodies: Omit<StoredBodies, "plain"> = {
     functions: functions.map(({ locals, body }) => ({ locals: locals.map(({ type }) => type), body: storeBody(body) })),
@@ -54,24 +61,29 @@ function store({ functions, globals }: NeutralProgram): string {
   return JSON.stringify({ ...bodies, plain: `[${[...places.keys()].join()}]` } satisfies StoredBodies);
 }
 
-interface RestoredBodies {
+export interface RestoredBodies {
   readonly functions: readonly Pick<NeutralProgram["functions"][number], "locals" | "body">[];
   readonly globals: readonly NeutralInstr[][];
 }
 
-function restore(text: string): RestoredBodies {
+/** The bodies that {@link storeBodies} made `text` of, with the indices that `move` gives them. */
+export function restoreBodies(text: string, move?: MoveNeutralIndex): RestoredBodies {
   const { plain, functions, globals } = JSON.parse(text) as StoredBodies;
-  const instructions = JSON.parse(plain, readOddNumbers) as NeutralInstr[];
+  const moved = (instr: NeutralInstr): NeutralInstr => (move ? movedInstruction(instr, move) : instr);
+  const instructions = (JSON.parse(plain, readOddNumbers) as NeutralInstr[]).map(moved);
   const restoreBody = (body: Stored[]): NeutralInstr[] => {
     body.forEach((stored, index) => {
       if (typeof stored === "number") body[index] = instructions[stored]!;
-      else walkChildren(stored, restoreBody);
+      else {
+        walkChildren(stored, restoreBody);
+        body[index] = moved(stored);
+      }
     });
     return body as NeutralInstr[];
   };
   return {
     functions: functions.map(({ locals, body }) => ({
-      locals: locals.map((type) => ({ name: "", type })),
+      locals: locals.map((type) => ({ name: "", type: move ? movedValueType(type, move) : type })),
       body: restoreBody(body),
     })),
     globals: globals.map(restoreBody),
@@ -80,21 +92,43 @@ function restore(text: string): RestoredBodies {
 
 export class LibraryBodies {
   #restored: RestoredBodies | undefined;
+  #packed: PackedCode | undefined;
+  /** What the linear backend made of them for the last program. */
+  readonly kept = new KeptLibrary();
 
   /** `text`: what a library keeps of them in its file. */
   constructor(readonly text: string) {}
 
   static of(library: NeutralProgram): LibraryBodies {
-    return new LibraryBodies(store(library));
+    return new LibraryBodies(storeBodies(library));
   }
 
-  /** `program` with the bodies of the library it is on, whose entries come first. */
-  putInto(program: NeutralProgram): NeutralProgram {
-    const { functions, globals } = (this.#restored ??= restore(this.text));
+  get #bodies(): RestoredBodies {
+    return (this.#restored ??= restoreBodies(this.text));
+  }
+
+  /** Code that has them, for a program on the library. What the program leaves as it is stays the same objects. */
+  code(keepsPositions: boolean): PackedCode {
+    if (!this.#packed) {
+      this.#packed = new PackedCode(false, "neutral", undefined, true);
+      for (const { body } of this.#bodies.functions) this.#packed.pack(body);
+    }
+    return this.#packed.continued(keepsPositions);
+  }
+
+  /**
+   * `program` with the bodies of the library it is on, whose entries come first and have `ownedGlobals` globals. The last
+   * of those can be numbers that the library's module got for its host after its bodies were stored (`withHostSlots`).
+   */
+  putInto(program: NeutralProgram, ownedGlobals: number): NeutralProgram {
+    const { functions, globals } = this.#bodies;
+    const unstored: NeutralInstr[] = [{ op: "f64.const", value: 0 }];
     return {
       ...program,
       functions: program.functions.map((fn, index) => ({ ...fn, ...functions[index] })),
-      globals: program.globals.map((global, index) => ({ ...global, init: globals[index] ?? global.init })),
+      globals: program.globals.map((global, index) =>
+        index < ownedGlobals ? { ...global, init: globals[index] ?? unstored } : global,
+      ),
     };
   }
 }

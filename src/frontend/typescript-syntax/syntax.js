@@ -204,6 +204,20 @@ function some(array, predicate) {
   }
   return false;
 }
+function getRangesWhere(arr, pred, cb) {
+  let start;
+  for (let i = 0; i < arr.length; i++) {
+    if (pred(arr[i])) {
+      start = start === void 0 ? i : start;
+    } else {
+      if (start !== void 0) {
+        cb(start, i);
+        start = void 0;
+      }
+    }
+  }
+  if (start !== void 0) cb(start, arr.length);
+}
 function concatenate(array1, array2) {
   if (array2 === void 0 || array2.length === 0) return array1;
   if (array1 === void 0 || array1.length === 0) return array2;
@@ -424,6 +438,41 @@ function multiMapRemove(key, value) {
     }
   }
 }
+function createQueue(items) {
+  const elements = (items == null ? void 0 : items.slice()) ?? [];
+  let headIndex = 0;
+  function isEmpty() {
+    return headIndex === elements.length;
+  }
+  function enqueue(...items2) {
+    elements.push(...items2);
+  }
+  function dequeue() {
+    if (isEmpty()) {
+      throw new Error("Queue is empty");
+    }
+    const result = elements[headIndex];
+    elements[headIndex] = void 0;
+    headIndex++;
+    if (headIndex > 100 && headIndex > elements.length >> 1) {
+      const newLength = elements.length - headIndex;
+      elements.copyWithin(
+        /*target*/
+        0,
+        /*start*/
+        headIndex
+      );
+      elements.length = newLength;
+      headIndex = 0;
+    }
+    return result;
+  }
+  return {
+    enqueue,
+    dequeue,
+    isEmpty
+  };
+}
 function isArray(value) {
   return Array.isArray(value);
 }
@@ -637,6 +686,18 @@ function startsWith(str, prefix, ignoreCase) {
 }
 function isPatternMatch({ prefix, suffix }, candidate) {
   return candidate.length >= prefix.length + suffix.length && startsWith(candidate, prefix) && endsWith(candidate, suffix);
+}
+function or(...fs) {
+  return (...args) => {
+    let lastResult;
+    for (const f of fs) {
+      lastResult = f(...args);
+      if (lastResult) {
+        return lastResult;
+      }
+    }
+    return lastResult;
+  };
 }
 function isNodeLikeSystem() {
   return typeof process !== "undefined" && !!process.nextTick && !process.browser && typeof require !== "undefined";
@@ -3824,6 +3885,9 @@ var Diagnostics = {
   Unexpected_token_A_constructor_method_accessor_or_property_was_expected: diag(1068, 1 /* Error */, "Unexpected_token_A_constructor_method_accessor_or_property_was_expected_1068", "Unexpected token. A constructor, method, accessor, or property was expected."),
   Unexpected_token_A_type_parameter_name_was_expected_without_curly_braces: diag(1069, 1 /* Error */, "Unexpected_token_A_type_parameter_name_was_expected_without_curly_braces_1069", "Unexpected token. A type parameter name was expected without curly braces."),
   Invalid_reference_directive_syntax: diag(1084, 1 /* Error */, "Invalid_reference_directive_syntax_1084", "Invalid 'reference' directive syntax."),
+  Invalid_use_of_0_in_strict_mode: diag(1100, 1 /* Error */, "Invalid_use_of_0_in_strict_mode_1100", "Invalid use of '{0}' in strict mode."),
+  with_statements_are_not_allowed_in_strict_mode: diag(1101, 1 /* Error */, "with_statements_are_not_allowed_in_strict_mode_1101", "'with' statements are not allowed in strict mode."),
+  delete_cannot_be_called_on_an_identifier_in_strict_mode: diag(1102, 1 /* Error */, "delete_cannot_be_called_on_an_identifier_in_strict_mode_1102", "'delete' cannot be called on an identifier in strict mode."),
   Expression_expected: diag(1109, 1 /* Error */, "Expression_expected_1109", "Expression expected."),
   Type_expected: diag(1110, 1 /* Error */, "Type_expected_1110", "Type expected."),
   Octal_literals_are_not_allowed_Use_the_syntax_0: diag(1121, 1 /* Error */, "Octal_literals_are_not_allowed_Use_the_syntax_0_1121", "Octal literals are not allowed. Use the syntax '{0}'."),
@@ -3854,15 +3918,29 @@ var Diagnostics = {
   Unexpected_token_expected: diag(1179, 1 /* Error */, "Unexpected_token_expected_1179", "Unexpected token. '{' expected."),
   Property_destructuring_pattern_expected: diag(1180, 1 /* Error */, "Property_destructuring_pattern_expected_1180", "Property destructuring pattern expected."),
   Array_element_destructuring_pattern_expected: diag(1181, 1 /* Error */, "Array_element_destructuring_pattern_expected_1181", "Array element destructuring pattern expected."),
+  Modifiers_cannot_appear_here: diag(1184, 1 /* Error */, "Modifiers_cannot_appear_here_1184", "Modifiers cannot appear here."),
   Merge_conflict_marker_encountered: diag(1185, 1 /* Error */, "Merge_conflict_marker_encountered_1185", "Merge conflict marker encountered."),
   An_extended_Unicode_escape_value_must_be_between_0x0_and_0x10FFFF_inclusive: diag(1198, 1 /* Error */, "An_extended_Unicode_escape_value_must_be_between_0x0_and_0x10FFFF_inclusive_1198", "An extended Unicode escape value must be between 0x0 and 0x10FFFF inclusive."),
   Unterminated_Unicode_escape_sequence: diag(1199, 1 /* Error */, "Unterminated_Unicode_escape_sequence_1199", "Unterminated Unicode escape sequence."),
   Invalid_optional_chain_from_new_expression_Did_you_mean_to_call_0: diag(1209, 1 /* Error */, "Invalid_optional_chain_from_new_expression_Did_you_mean_to_call_0_1209", "Invalid optional chain from new expression. Did you mean to call '{0}()'?"),
+  Code_contained_in_a_class_is_evaluated_in_JavaScript_s_strict_mode_which_does_not_allow_this_use_of_0_For_more_information_see_https_Colon_Slash_Slashdeveloper_mozilla_org_Slashen_US_Slashdocs_SlashWeb_SlashJavaScript_SlashReference_SlashStrict_mode: diag(1210, 1 /* Error */, "Code_contained_in_a_class_is_evaluated_in_JavaScript_s_strict_mode_which_does_not_allow_this_use_of__1210", "Code contained in a class is evaluated in JavaScript's strict mode which does not allow this use of '{0}'. For more information, see https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Strict_mode."),
+  Identifier_expected_0_is_a_reserved_word_in_strict_mode: diag(1212, 1 /* Error */, "Identifier_expected_0_is_a_reserved_word_in_strict_mode_1212", "Identifier expected. '{0}' is a reserved word in strict mode."),
+  Identifier_expected_0_is_a_reserved_word_in_strict_mode_Class_definitions_are_automatically_in_strict_mode: diag(1213, 1 /* Error */, "Identifier_expected_0_is_a_reserved_word_in_strict_mode_Class_definitions_are_automatically_in_stric_1213", "Identifier expected. '{0}' is a reserved word in strict mode. Class definitions are automatically in strict mode."),
+  Identifier_expected_0_is_a_reserved_word_in_strict_mode_Modules_are_automatically_in_strict_mode: diag(1214, 1 /* Error */, "Identifier_expected_0_is_a_reserved_word_in_strict_mode_Modules_are_automatically_in_strict_mode_1214", "Identifier expected. '{0}' is a reserved word in strict mode. Modules are automatically in strict mode."),
+  Invalid_use_of_0_Modules_are_automatically_in_strict_mode: diag(1215, 1 /* Error */, "Invalid_use_of_0_Modules_are_automatically_in_strict_mode_1215", "Invalid use of '{0}'. Modules are automatically in strict mode."),
   _0_tag_already_specified: diag(1223, 1 /* Error */, "_0_tag_already_specified_1223", "'{0}' tag already specified."),
   A_type_predicate_is_only_allowed_in_return_type_position_for_functions_and_methods: diag(1228, 1 /* Error */, "A_type_predicate_is_only_allowed_in_return_type_position_for_functions_and_methods_1228", "A type predicate is only allowed in return type position for functions and methods."),
+  Function_declarations_are_not_allowed_inside_blocks_in_strict_mode_when_targeting_ES5: diag(1250, 1 /* Error */, "Function_declarations_are_not_allowed_inside_blocks_in_strict_mode_when_targeting_ES5_1250", "Function declarations are not allowed inside blocks in strict mode when targeting 'ES5'."),
+  Function_declarations_are_not_allowed_inside_blocks_in_strict_mode_when_targeting_ES5_Class_definitions_are_automatically_in_strict_mode: diag(1251, 1 /* Error */, "Function_declarations_are_not_allowed_inside_blocks_in_strict_mode_when_targeting_ES5_Class_definiti_1251", "Function declarations are not allowed inside blocks in strict mode when targeting 'ES5'. Class definitions are automatically in strict mode."),
+  Function_declarations_are_not_allowed_inside_blocks_in_strict_mode_when_targeting_ES5_Modules_are_automatically_in_strict_mode: diag(1252, 1 /* Error */, "Function_declarations_are_not_allowed_inside_blocks_in_strict_mode_when_targeting_ES5_Modules_are_au_1252", "Function declarations are not allowed inside blocks in strict mode when targeting 'ES5'. Modules are automatically in strict mode."),
   Keywords_cannot_contain_escape_characters: diag(1260, 1 /* Error */, "Keywords_cannot_contain_escape_characters_1260", "Keywords cannot contain escape characters."),
+  Identifier_expected_0_is_a_reserved_word_at_the_top_level_of_a_module: diag(1262, 1 /* Error */, "Identifier_expected_0_is_a_reserved_word_at_the_top_level_of_a_module_1262", "Identifier expected. '{0}' is a reserved word at the top-level of a module."),
+  Global_module_exports_may_only_appear_in_module_files: diag(1314, 1 /* Error */, "Global_module_exports_may_only_appear_in_module_files_1314", "Global module exports may only appear in module files."),
+  Global_module_exports_may_only_appear_in_declaration_files: diag(1315, 1 /* Error */, "Global_module_exports_may_only_appear_in_declaration_files_1315", "Global module exports may only appear in declaration files."),
+  Global_module_exports_may_only_appear_at_top_level: diag(1316, 1 /* Error */, "Global_module_exports_may_only_appear_at_top_level_1316", "Global module exports may only appear at top level."),
   String_literal_with_double_quotes_expected: diag(1327, 1 /* Error */, "String_literal_with_double_quotes_expected_1327", "String literal with double quotes expected."),
   Property_value_can_only_be_string_literal_numeric_literal_true_false_null_object_literal_or_array_literal: diag(1328, 1 /* Error */, "Property_value_can_only_be_string_literal_numeric_literal_true_false_null_object_literal_or_array_li_1328", "Property value can only be string literal, numeric literal, 'true', 'false', 'null', object literal or array literal."),
+  A_label_is_not_allowed_here: diag(1344, 1 /* Error */, "A_label_is_not_allowed_here_1344", "'A label is not allowed here."),
   Print_the_final_configuration_instead_of_building: diag(1350, 3 /* Message */, "Print_the_final_configuration_instead_of_building_1350", "Print the final configuration instead of building."),
   An_identifier_or_keyword_cannot_immediately_follow_a_numeric_literal: diag(1351, 1 /* Error */, "An_identifier_or_keyword_cannot_immediately_follow_a_numeric_literal_1351", "An identifier or keyword cannot immediately follow a numeric literal."),
   A_bigint_literal_cannot_use_exponential_notation: diag(1352, 1 /* Error */, "A_bigint_literal_cannot_use_exponential_notation_1352", "A bigint literal cannot use exponential notation."),
@@ -3942,10 +4020,17 @@ var Diagnostics = {
   Unicode_escape_sequences_are_only_available_when_the_Unicode_u_flag_or_the_Unicode_Sets_v_flag_is_set: diag(1538, 1 /* Error */, "Unicode_escape_sequences_are_only_available_when_the_Unicode_u_flag_or_the_Unicode_Sets_v_flag_is_se_1538", "Unicode escape sequences are only available when the Unicode (u) flag or the Unicode Sets (v) flag is set."),
   The_project_root_is_ambiguous_but_is_required_to_resolve_export_map_entry_0_in_file_1_Supply_the_rootDir_compiler_option_to_disambiguate: diag(2209, 1 /* Error */, "The_project_root_is_ambiguous_but_is_required_to_resolve_export_map_entry_0_in_file_1_Supply_the_roo_2209", "The project root is ambiguous, but is required to resolve export map entry '{0}' in file '{1}'. Supply the `rootDir` compiler option to disambiguate."),
   The_project_root_is_ambiguous_but_is_required_to_resolve_import_map_entry_0_in_file_1_Supply_the_rootDir_compiler_option_to_disambiguate: diag(2210, 1 /* Error */, "The_project_root_is_ambiguous_but_is_required_to_resolve_import_map_entry_0_in_file_1_Supply_the_roo_2210", "The project root is ambiguous, but is required to resolve import map entry '{0}' in file '{1}'. Supply the `rootDir` compiler option to disambiguate."),
+  Duplicate_identifier_0: diag(2300, 1 /* Error */, "Duplicate_identifier_0_2300", "Duplicate identifier '{0}'."),
   Interface_name_cannot_be_0: diag(2427, 1 /* Error */, "Interface_name_cannot_be_0_2427", "Interface name cannot be '{0}'."),
+  Cannot_redeclare_block_scoped_variable_0: diag(2451, 1 /* Error */, "Cannot_redeclare_block_scoped_variable_0_2451", "Cannot redeclare block-scoped variable '{0}'."),
   Type_alias_name_cannot_be_0: diag(2457, 1 /* Error */, "Type_alias_name_cannot_be_0_2457", "Type alias name cannot be '{0}'."),
   An_AMD_module_cannot_have_multiple_name_assignments: diag(2458, 1 /* Error */, "An_AMD_module_cannot_have_multiple_name_assignments_2458", "An AMD module cannot have multiple name assignments."),
+  A_module_cannot_have_multiple_default_exports: diag(2528, 1 /* Error */, "A_module_cannot_have_multiple_default_exports_2528", "A module cannot have multiple default exports."),
+  Enum_declarations_can_only_merge_with_namespace_or_other_enum_declarations: diag(2567, 1 /* Error */, "Enum_declarations_can_only_merge_with_namespace_or_other_enum_declarations_2567", "Enum declarations can only merge with namespace or other enum declarations."),
   JSX_expressions_must_have_one_parent_element: diag(2657, 1 /* Error */, "JSX_expressions_must_have_one_parent_element_2657", "JSX expressions must have one parent element."),
+  export_modifier_cannot_be_applied_to_ambient_modules_and_module_augmentations_since_they_are_always_visible: diag(2668, 1 /* Error */, "export_modifier_cannot_be_applied_to_ambient_modules_and_module_augmentations_since_they_are_always__2668", "'export' modifier cannot be applied to ambient modules and module augmentations since they are always visible."),
+  The_first_export_default_is_here: diag(2752, 1 /* Error */, "The_first_export_default_is_here_2752", "The first export default is here."),
+  Another_export_default_is_here: diag(2753, 1 /* Error */, "Another_export_default_is_here_2753", "Another export default is here."),
   super_may_not_use_type_arguments: diag(2754, 1 /* Error */, "super_may_not_use_type_arguments_2754", "'super' may not use type arguments."),
   Declaration_or_statement_expected_This_follows_a_block_of_statements_so_if_you_intended_to_write_a_destructuring_assignment_you_might_need_to_wrap_the_whole_assignment_in_parentheses: diag(2809, 1 /* Error */, "Declaration_or_statement_expected_This_follows_a_block_of_statements_so_if_you_intended_to_write_a_d_2809", "Declaration or statement expected. This '=' follows a block of statements, so if you intended to write a destructuring assignment, you might need to wrap the whole assignment in parentheses."),
   Namespace_name_cannot_be_0: diag(2819, 1 /* Error */, "Namespace_name_cannot_be_0_2819", "Namespace name cannot be '{0}'."),
@@ -3954,6 +4039,7 @@ var Diagnostics = {
   Unknown_compiler_option_0: diag(5023, 1 /* Error */, "Unknown_compiler_option_0_5023", "Unknown compiler option '{0}'."),
   Compiler_option_0_requires_a_value_of_type_1: diag(5024, 1 /* Error */, "Compiler_option_0_requires_a_value_of_type_1_5024", "Compiler option '{0}' requires a value of type {1}."),
   Unknown_compiler_option_0_Did_you_mean_1: diag(5025, 1 /* Error */, "Unknown_compiler_option_0_Did_you_mean_1_5025", "Unknown compiler option '{0}'. Did you mean '{1}'?"),
+  Pattern_0_can_have_at_most_one_Asterisk_character: diag(5061, 1 /* Error */, "Pattern_0_can_have_at_most_one_Asterisk_character_5061", "Pattern '{0}' can have at most one '*' character."),
   File_specification_cannot_contain_a_parent_directory_that_appears_after_a_recursive_directory_wildcard_Asterisk_Asterisk_Colon_0: diag(5065, 1 /* Error */, "File_specification_cannot_contain_a_parent_directory_that_appears_after_a_recursive_directory_wildca_5065", "File specification cannot contain a parent directory ('..') that appears after a recursive directory wildcard ('**'): '{0}'."),
   Unknown_watch_option_0: diag(5078, 1 /* Error */, "Unknown_watch_option_0_5078", "Unknown watch option '{0}'."),
   Unknown_watch_option_0_Did_you_mean_1: diag(5079, 1 /* Error */, "Unknown_watch_option_0_Did_you_mean_1_5079", "Unknown watch option '{0}'. Did you mean '{1}'?"),
@@ -4016,6 +4102,7 @@ var Diagnostics = {
   Scoped_package_detected_looking_in_0: diag(6182, 3 /* Message */, "Scoped_package_detected_looking_in_0_6182", "Scoped package detected, looking in '{0}'"),
   Numeric_separators_are_not_allowed_here: diag(6188, 1 /* Error */, "Numeric_separators_are_not_allowed_here_6188", "Numeric separators are not allowed here."),
   Multiple_consecutive_numeric_separators_are_not_permitted: diag(6189, 1 /* Error */, "Multiple_consecutive_numeric_separators_are_not_permitted_6189", "Multiple consecutive numeric separators are not permitted."),
+  and_here: diag(6204, 3 /* Message */, "and_here_6204", "and here."),
   package_json_has_a_typesVersions_field_with_version_specific_path_mappings: diag(6206, 3 /* Message */, "package_json_has_a_typesVersions_field_with_version_specific_path_mappings_6206", "'package.json' has a 'typesVersions' field with version-specific path mappings."),
   package_json_does_not_have_a_typesVersions_entry_that_matches_version_0: diag(6207, 3 /* Message */, "package_json_does_not_have_a_typesVersions_entry_that_matches_version_0_6207", "'package.json' does not have a 'typesVersions' entry that matches version '{0}'."),
   package_json_has_a_typesVersions_entry_0_that_matches_compiler_version_1_looking_for_a_pattern_to_match_module_name_2: diag(6208, 3 /* Message */, "package_json_has_a_typesVersions_entry_0_that_matches_compiler_version_1_looking_for_a_pattern_to_ma_6208", "'package.json' has a 'typesVersions' entry '{0}' that matches compiler version '{1}', looking for a pattern to match module name '{2}'."),
@@ -4201,6 +4288,22 @@ var Diagnostics = {
   Platform_specific: diag(6912, 3 /* Message */, "Platform_specific_6912", "Platform specific"),
   true_for_ES2022_and_above_including_ESNext: diag(6930, 3 /* Message */, "true_for_ES2022_and_above_including_ESNext_6930", "`true` for ES2022 and above, including ESNext."),
   List_of_file_name_suffixes_to_search_when_resolving_a_module: diag(6931, 1 /* Error */, "List_of_file_name_suffixes_to_search_when_resolving_a_module_6931", "List of file name suffixes to search when resolving a module."),
+  Unreachable_code_detected: diag(
+    7027,
+    1 /* Error */,
+    "Unreachable_code_detected_7027",
+    "Unreachable code detected.",
+    /*reportsUnnecessary*/
+    true
+  ),
+  Unused_label: diag(
+    7028,
+    1 /* Error */,
+    "Unused_label_7028",
+    "Unused label.",
+    /*reportsUnnecessary*/
+    true
+  ),
   The_0_modifier_can_only_be_used_in_TypeScript_files: diag(8009, 1 /* Error */, "The_0_modifier_can_only_be_used_in_TypeScript_files_8009", "The '{0}' modifier can only be used in TypeScript files."),
   A_JSDoc_typedef_comment_may_not_contain_multiple_type_tags: diag(8033, 1 /* Error */, "A_JSDoc_typedef_comment_may_not_contain_multiple_type_tags_8033", "A JSDoc '@typedef' comment may not contain multiple '@type' tags."),
   The_tag_was_first_specified_here: diag(8034, 1 /* Error */, "The_tag_was_first_specified_here_8034", "The tag was first specified here."),
@@ -4218,6 +4321,7 @@ var Diagnostics = {
   The_files_list_in_config_file_0_is_empty: diag(18002, 1 /* Error */, "The_files_list_in_config_file_0_is_empty_18002", "The 'files' list in config file '{0}' is empty."),
   No_inputs_were_found_in_config_file_0_Specified_include_paths_were_1_and_exclude_paths_were_2: diag(18003, 1 /* Error */, "No_inputs_were_found_in_config_file_0_Specified_include_paths_were_1_and_exclude_paths_were_2_18003", "No inputs were found in config file '{0}'. Specified 'include' paths were '{1}' and 'exclude' paths were '{2}'."),
   Private_identifiers_cannot_be_used_as_parameters: diag(18009, 1 /* Error */, "Private_identifiers_cannot_be_used_as_parameters_18009", "Private identifiers cannot be used as parameters."),
+  constructor_is_a_reserved_word: diag(18012, 1 /* Error */, "constructor_is_a_reserved_word_18012", "'#constructor' is a reserved word."),
   Private_identifiers_are_not_allowed_outside_class_bodies: diag(18016, 1 /* Error */, "Private_identifiers_are_not_allowed_outside_class_bodies_18016", "Private identifiers are not allowed outside class bodies."),
   can_only_be_used_at_the_start_of_a_file: diag(18026, 1 /* Error */, "can_only_be_used_at_the_start_of_a_file_18026", "'#!' can only be used at the start of a file."),
   Private_identifiers_are_not_allowed_in_variable_declarations: diag(18029, 1 /* Error */, "Private_identifiers_are_not_allowed_in_variable_declarations_18029", "Private identifiers are not allowed in variable declarations."),
@@ -7790,6 +7894,15 @@ function getDeclarationIdentifier(node) {
   const name = getNameOfDeclaration(node);
   return name && isIdentifier(name) ? name : void 0;
 }
+function nodeHasName(statement, name) {
+  if (isNamedDeclaration(statement) && isIdentifier(statement.name) && idText(statement.name) === idText(name)) {
+    return true;
+  }
+  if (isVariableStatement(statement) && some(statement.declarationList.declarations, (d) => nodeHasName(d, name))) {
+    return true;
+  }
+  return false;
+}
 function getNameOfJSDocTypedef(declaration) {
   return declaration.name || nameForNamelessJSDocTypedef(declaration);
 }
@@ -8130,6 +8243,15 @@ function isOptionalChain(node) {
   const kind = node.kind;
   return !!(node.flags & 64 /* OptionalChain */) && (kind === 212 /* PropertyAccessExpression */ || kind === 213 /* ElementAccessExpression */ || kind === 214 /* CallExpression */ || kind === 236 /* NonNullExpression */);
 }
+function isOptionalChainRoot(node) {
+  return isOptionalChain(node) && !isNonNullExpression(node) && !!node.questionDotToken;
+}
+function isExpressionOfOptionalChainRoot(node) {
+  return isOptionalChainRoot(node.parent) && node.parent.expression === node;
+}
+function isOutermostOptionalChain(node) {
+  return !isOptionalChain(node.parent) || isOptionalChainRoot(node.parent) || node !== node.parent.expression;
+}
 function isNullishCoalesce(node) {
   return node.kind === 227 /* BinaryExpression */ && node.operatorToken.kind === 61 /* QuestionQuestionToken */;
 }
@@ -8273,6 +8395,15 @@ function isBindingName(node) {
 }
 function isFunctionLike(node) {
   return !!node && isFunctionLikeKind(node.kind);
+}
+function isFunctionLikeOrClassStaticBlockDeclaration(node) {
+  return !!node && (isFunctionLikeKind(node.kind) || isClassStaticBlockDeclaration(node));
+}
+function isFunctionLikeDeclaration(node) {
+  return node && isFunctionLikeDeclarationKind(node.kind);
+}
+function isBooleanLiteral(node) {
+  return node.kind === 112 /* TrueKeyword */ || node.kind === 97 /* FalseKeyword */;
 }
 function isFunctionLikeDeclarationKind(kind) {
   switch (kind) {
@@ -8510,6 +8641,9 @@ function isIterationStatement(node, lookInLabeledStatements) {
   }
   return false;
 }
+function isForInOrOfStatement(node) {
+  return node.kind === 250 /* ForInStatement */ || node.kind === 251 /* ForOfStatement */;
+}
 function isConciseBody(node) {
   return isBlock(node) || isExpression(node);
 }
@@ -8523,6 +8657,114 @@ function isModuleBody(node) {
 function isNamedImportBindings(node) {
   const kind = node.kind;
   return kind === 276 /* NamedImports */ || kind === 275 /* NamespaceImport */;
+}
+function canHaveSymbol(node) {
+  switch (node.kind) {
+    case 220 /* ArrowFunction */:
+    case 227 /* BinaryExpression */:
+    case 209 /* BindingElement */:
+    case 214 /* CallExpression */:
+    case 180 /* CallSignature */:
+    case 264 /* ClassDeclaration */:
+    case 232 /* ClassExpression */:
+    case 176 /* ClassStaticBlockDeclaration */:
+    case 177 /* Constructor */:
+    case 186 /* ConstructorType */:
+    case 181 /* ConstructSignature */:
+    case 213 /* ElementAccessExpression */:
+    case 267 /* EnumDeclaration */:
+    case 307 /* EnumMember */:
+    case 278 /* ExportAssignment */:
+    case 279 /* ExportDeclaration */:
+    case 282 /* ExportSpecifier */:
+    case 263 /* FunctionDeclaration */:
+    case 219 /* FunctionExpression */:
+    case 185 /* FunctionType */:
+    case 178 /* GetAccessor */:
+    case 80 /* Identifier */:
+    case 274 /* ImportClause */:
+    case 272 /* ImportEqualsDeclaration */:
+    case 277 /* ImportSpecifier */:
+    case 182 /* IndexSignature */:
+    case 265 /* InterfaceDeclaration */:
+    case 339 /* JSDocCallbackTag */:
+    case 341 /* JSDocEnumTag */:
+    case 318 /* JSDocFunctionType */:
+    case 342 /* JSDocParameterTag */:
+    case 349 /* JSDocPropertyTag */:
+    case 324 /* JSDocSignature */:
+    case 347 /* JSDocTypedefTag */:
+    case 323 /* JSDocTypeLiteral */:
+    case 292 /* JsxAttribute */:
+    case 293 /* JsxAttributes */:
+    case 294 /* JsxSpreadAttribute */:
+    case 201 /* MappedType */:
+    case 175 /* MethodDeclaration */:
+    case 174 /* MethodSignature */:
+    case 268 /* ModuleDeclaration */:
+    case 203 /* NamedTupleMember */:
+    case 281 /* NamespaceExport */:
+    case 271 /* NamespaceExportDeclaration */:
+    case 275 /* NamespaceImport */:
+    case 215 /* NewExpression */:
+    case 15 /* NoSubstitutionTemplateLiteral */:
+    case 9 /* NumericLiteral */:
+    case 211 /* ObjectLiteralExpression */:
+    case 170 /* Parameter */:
+    case 212 /* PropertyAccessExpression */:
+    case 304 /* PropertyAssignment */:
+    case 173 /* PropertyDeclaration */:
+    case 172 /* PropertySignature */:
+    case 179 /* SetAccessor */:
+    case 305 /* ShorthandPropertyAssignment */:
+    case 308 /* SourceFile */:
+    case 306 /* SpreadAssignment */:
+    case 11 /* StringLiteral */:
+    case 266 /* TypeAliasDeclaration */:
+    case 188 /* TypeLiteral */:
+    case 169 /* TypeParameter */:
+    case 261 /* VariableDeclaration */:
+      return true;
+    default:
+      return false;
+  }
+}
+function canHaveLocals(node) {
+  switch (node.kind) {
+    case 220 /* ArrowFunction */:
+    case 242 /* Block */:
+    case 180 /* CallSignature */:
+    case 270 /* CaseBlock */:
+    case 300 /* CatchClause */:
+    case 176 /* ClassStaticBlockDeclaration */:
+    case 195 /* ConditionalType */:
+    case 177 /* Constructor */:
+    case 186 /* ConstructorType */:
+    case 181 /* ConstructSignature */:
+    case 249 /* ForStatement */:
+    case 250 /* ForInStatement */:
+    case 251 /* ForOfStatement */:
+    case 263 /* FunctionDeclaration */:
+    case 219 /* FunctionExpression */:
+    case 185 /* FunctionType */:
+    case 178 /* GetAccessor */:
+    case 182 /* IndexSignature */:
+    case 339 /* JSDocCallbackTag */:
+    case 341 /* JSDocEnumTag */:
+    case 318 /* JSDocFunctionType */:
+    case 324 /* JSDocSignature */:
+    case 347 /* JSDocTypedefTag */:
+    case 201 /* MappedType */:
+    case 175 /* MethodDeclaration */:
+    case 174 /* MethodSignature */:
+    case 268 /* ModuleDeclaration */:
+    case 179 /* SetAccessor */:
+    case 308 /* SourceFile */:
+    case 266 /* TypeAliasDeclaration */:
+      return true;
+    default:
+      return false;
+  }
 }
 function isDeclarationKind(kind) {
   return kind === 220 /* ArrowFunction */ || kind === 209 /* BindingElement */ || kind === 264 /* ClassDeclaration */ || kind === 232 /* ClassExpression */ || kind === 176 /* ClassStaticBlockDeclaration */ || kind === 177 /* Constructor */ || kind === 267 /* EnumDeclaration */ || kind === 307 /* EnumMember */ || kind === 282 /* ExportSpecifier */ || kind === 263 /* FunctionDeclaration */ || kind === 219 /* FunctionExpression */ || kind === 178 /* GetAccessor */ || kind === 274 /* ImportClause */ || kind === 272 /* ImportEqualsDeclaration */ || kind === 277 /* ImportSpecifier */ || kind === 265 /* InterfaceDeclaration */ || kind === 292 /* JsxAttribute */ || kind === 175 /* MethodDeclaration */ || kind === 174 /* MethodSignature */ || kind === 268 /* ModuleDeclaration */ || kind === 271 /* NamespaceExportDeclaration */ || kind === 275 /* NamespaceImport */ || kind === 281 /* NamespaceExport */ || kind === 170 /* Parameter */ || kind === 304 /* PropertyAssignment */ || kind === 173 /* PropertyDeclaration */ || kind === 172 /* PropertySignature */ || kind === 179 /* SetAccessor */ || kind === 305 /* ShorthandPropertyAssignment */ || kind === 266 /* TypeAliasDeclaration */ || kind === 169 /* TypeParameter */ || kind === 261 /* VariableDeclaration */ || kind === 347 /* JSDocTypedefTag */ || kind === 339 /* JSDocCallbackTag */ || kind === 349 /* JSDocPropertyTag */ || kind === 203 /* NamedTupleMember */;
@@ -8541,6 +8783,9 @@ function isDeclaration(node) {
 }
 function isDeclarationStatement(node) {
   return isDeclarationStatementKind(node.kind);
+}
+function isStatementButNotDeclaration(node) {
+  return isStatementKindButNotDeclarationKind(node.kind);
 }
 function isStatement(node) {
   const kind = node.kind;
@@ -8685,6 +8930,15 @@ function isInternalDeclaration(node, sourceFile) {
 }
 
 // src/compiler/utilities.ts
+function createSymbolTable(symbols) {
+  const result = /* @__PURE__ */ new Map();
+  if (symbols) {
+    for (const symbol of symbols) {
+      result.set(symbol.escapedName, symbol);
+    }
+  }
+  return result;
+}
 function forEachEntry(map2, callback) {
   const iterator = map2.entries();
   for (const [key, value] of iterator) {
@@ -8789,6 +9043,9 @@ function getSourceTextOfNodeFromSourceFile(sourceFile, node, includeTrivia = fal
 function isJSDocTypeExpressionOrChild(node) {
   return !!findAncestor(node, isJSDocTypeExpression);
 }
+function moduleExportNameIsDefault(node) {
+  return (node.kind === 11 /* StringLiteral */ ? node.text : node.escapedText) === "default" /* Default */;
+}
 function getTextOfNodeFromSourceText(sourceText, node, includeTrivia = false) {
   if (nodeIsMissing(node)) {
     return "";
@@ -8805,6 +9062,64 @@ function getTextOfNode(node, includeTrivia = false) {
 function getEmitFlags(node) {
   const emitNode = node.emitNode;
   return emitNode && emitNode.flags || 0;
+}
+function isBlockOrCatchScoped(declaration) {
+  return (getCombinedNodeFlags(declaration) & 7 /* BlockScoped */) !== 0 || isCatchClauseVariableDeclarationOrBindingElement(declaration);
+}
+function isCatchClauseVariableDeclarationOrBindingElement(declaration) {
+  const node = getRootDeclaration(declaration);
+  return node.kind === 261 /* VariableDeclaration */ && node.parent.kind === 300 /* CatchClause */;
+}
+function isAmbientModule(node) {
+  return isModuleDeclaration(node) && (node.name.kind === 11 /* StringLiteral */ || isGlobalScopeAugmentation(node));
+}
+function isEffectiveModuleDeclaration(node) {
+  return isModuleDeclaration(node) || isIdentifier(node);
+}
+function isGlobalScopeAugmentation(module2) {
+  return !!(module2.flags & 2048 /* GlobalAugmentation */);
+}
+function isModuleAugmentationExternal(node) {
+  switch (node.parent.kind) {
+    case 308 /* SourceFile */:
+      return isExternalModule(node.parent);
+    case 269 /* ModuleBlock */:
+      return isAmbientModule(node.parent.parent) && isSourceFile(node.parent.parent.parent) && !isExternalModule(node.parent.parent.parent);
+  }
+  return false;
+}
+function isBlockScope(node, parentNode) {
+  switch (node.kind) {
+    case 308 /* SourceFile */:
+    case 270 /* CaseBlock */:
+    case 300 /* CatchClause */:
+    case 268 /* ModuleDeclaration */:
+    case 249 /* ForStatement */:
+    case 250 /* ForInStatement */:
+    case 251 /* ForOfStatement */:
+    case 177 /* Constructor */:
+    case 175 /* MethodDeclaration */:
+    case 178 /* GetAccessor */:
+    case 179 /* SetAccessor */:
+    case 263 /* FunctionDeclaration */:
+    case 219 /* FunctionExpression */:
+    case 220 /* ArrowFunction */:
+    case 173 /* PropertyDeclaration */:
+    case 176 /* ClassStaticBlockDeclaration */:
+      return true;
+    case 242 /* Block */:
+      return !isFunctionLikeOrClassStaticBlockDeclaration(parentNode);
+  }
+  return false;
+}
+function getEnclosingContainer(node) {
+  return findAncestor(node.parent, (n) => !!(getContainerFlags(n) & 1 /* IsContainer */));
+}
+function getEnclosingBlockScopeContainer(node) {
+  return findAncestor(node.parent, (current) => isBlockScope(current, current.parent));
+}
+function declarationNameToString(name) {
+  return !name || getFullWidth(name) === 0 ? "(Missing)" : getTextOfNode(name);
 }
 function isComputedNonLiteralName(name) {
   return name.kind === 168 /* ComputedPropertyName */ && !isStringOrNumericLiteralLike(name.expression);
@@ -8984,6 +9299,23 @@ function getErrorSpanForNode(sourceFile, node) {
   }
   return createTextSpanFromBounds(pos, errorNode.end);
 }
+function isExternalOrCommonJsModule(file) {
+  return (file.externalModuleIndicator || file.commonJsModuleIndicator) !== void 0;
+}
+function isJsonSourceFile(file) {
+  return file.scriptKind === 6 /* JSON */;
+}
+function isEnumConst(node) {
+  return !!(getCombinedModifierFlags(node) & 4096 /* Const */);
+}
+function isImportCall(n) {
+  if (n.kind !== 214 /* CallExpression */) return false;
+  const e = n.expression;
+  return e.kind === 102 /* ImportKeyword */ || isMetaProperty(e) && e.keywordToken === 102 /* ImportKeyword */ && e.name.escapedText === "defer";
+}
+function isLiteralImportTypeNode(n) {
+  return isImportTypeNode(n) && isLiteralTypeNode(n.argument) && isStringLiteral(n.argument.literal);
+}
 function isPrologueDirective(node) {
   return node.kind === 245 /* ExpressionStatement */ && node.expression.kind === 11 /* StringLiteral */;
 }
@@ -9111,6 +9443,12 @@ function isVariableLike(node) {
 function isFunctionBlock(node) {
   return node && node.kind === 242 /* Block */ && isFunctionLike(node.parent);
 }
+function isObjectLiteralMethod(node) {
+  return node && node.kind === 175 /* MethodDeclaration */ && node.parent.kind === 211 /* ObjectLiteralExpression */;
+}
+function isObjectLiteralOrClassExpressionMethodOrAccessor(node) {
+  return (node.kind === 175 /* MethodDeclaration */ || node.kind === 178 /* GetAccessor */ || node.kind === 179 /* SetAccessor */) && (node.parent.kind === 211 /* ObjectLiteralExpression */ || node.parent.kind === 232 /* ClassExpression */);
+}
 function forEachPropertyAssignment(objectLiteral, key, callback, key2) {
   return forEach(objectLiteral == null ? void 0 : objectLiteral.properties, (property) => {
     if (!isPropertyAssignment(property)) return void 0;
@@ -9130,9 +9468,94 @@ function getTsConfigPropArrayElementValue(tsConfigSourceFile, propKey, elementVa
 function forEachTsConfigPropArray(tsConfigSourceFile, propKey, callback) {
   return forEachPropertyAssignment(getTsConfigObjectLiteralExpression(tsConfigSourceFile), propKey, callback);
 }
+function getContainingClass(node) {
+  return findAncestor(node.parent, isClassLike);
+}
+function getThisContainer(node, includeArrowFunctions, includeClassComputedPropertyName) {
+  Debug.assert(node.kind !== 308 /* SourceFile */);
+  while (true) {
+    node = node.parent;
+    if (!node) {
+      return Debug.fail();
+    }
+    switch (node.kind) {
+      case 168 /* ComputedPropertyName */:
+        if (includeClassComputedPropertyName && isClassLike(node.parent.parent)) {
+          return node;
+        }
+        node = node.parent.parent;
+        break;
+      case 171 /* Decorator */:
+        if (node.parent.kind === 170 /* Parameter */ && isClassElement(node.parent.parent)) {
+          node = node.parent.parent;
+        } else if (isClassElement(node.parent)) {
+          node = node.parent;
+        }
+        break;
+      case 220 /* ArrowFunction */:
+        if (!includeArrowFunctions) {
+          continue;
+        }
+      // falls through
+      case 263 /* FunctionDeclaration */:
+      case 219 /* FunctionExpression */:
+      case 268 /* ModuleDeclaration */:
+      case 176 /* ClassStaticBlockDeclaration */:
+      case 173 /* PropertyDeclaration */:
+      case 172 /* PropertySignature */:
+      case 175 /* MethodDeclaration */:
+      case 174 /* MethodSignature */:
+      case 177 /* Constructor */:
+      case 178 /* GetAccessor */:
+      case 179 /* SetAccessor */:
+      case 180 /* CallSignature */:
+      case 181 /* ConstructSignature */:
+      case 182 /* IndexSignature */:
+      case 267 /* EnumDeclaration */:
+      case 308 /* SourceFile */:
+        return node;
+    }
+  }
+}
+function isInTopLevelContext(node) {
+  if (isIdentifier(node) && (isClassDeclaration(node.parent) || isFunctionDeclaration(node.parent)) && node.parent.name === node) {
+    node = node.parent;
+  }
+  const container = getThisContainer(
+    node,
+    /*includeArrowFunctions*/
+    true,
+    /*includeClassComputedPropertyName*/
+    false
+  );
+  return isSourceFile(container);
+}
+function getImmediatelyInvokedFunctionExpression(func) {
+  if (func.kind === 219 /* FunctionExpression */ || func.kind === 220 /* ArrowFunction */) {
+    let prev = func;
+    let parent2 = func.parent;
+    while (parent2.kind === 218 /* ParenthesizedExpression */) {
+      prev = parent2;
+      parent2 = parent2.parent;
+    }
+    if (parent2.kind === 214 /* CallExpression */ && parent2.expression === prev) {
+      return parent2;
+    }
+  }
+}
 function isSuperProperty(node) {
   const kind = node.kind;
   return (kind === 212 /* PropertyAccessExpression */ || kind === 213 /* ElementAccessExpression */) && node.expression.kind === 108 /* SuperKeyword */;
+}
+function isThisInitializedDeclaration(node) {
+  var _a;
+  return !!node && isVariableDeclaration(node) && ((_a = node.initializer) == null ? void 0 : _a.kind) === 110 /* ThisKeyword */;
+}
+function isPartOfTypeQuery(node) {
+  while (node.kind === 167 /* QualifiedName */ || node.kind === 80 /* Identifier */) {
+    node = node.parent;
+  }
+  return node.kind === 187 /* TypeQuery */;
 }
 function isInJSFile(node) {
   return !!node && !!(node.flags & 524288 /* JavaScriptFile */);
@@ -9140,8 +9563,84 @@ function isInJSFile(node) {
 function isInJSDoc(node) {
   return !!node && !!(node.flags & 16777216 /* JSDoc */);
 }
+function isRequireCall(callExpression, requireStringLiteralLikeArgument) {
+  if (callExpression.kind !== 214 /* CallExpression */) {
+    return false;
+  }
+  const { expression, arguments: args } = callExpression;
+  if (expression.kind !== 80 /* Identifier */ || expression.escapedText !== "require") {
+    return false;
+  }
+  if (args.length !== 1) {
+    return false;
+  }
+  const arg = args[0];
+  return !requireStringLiteralLikeArgument || isStringLiteralLike(arg);
+}
+function isVariableDeclarationInitializedToBareOrAccessedRequire(node) {
+  return isVariableDeclarationInitializedWithRequireHelper(
+    node,
+    /*allowAccessedRequire*/
+    true
+  );
+}
+function isVariableDeclarationInitializedWithRequireHelper(node, allowAccessedRequire) {
+  return isVariableDeclaration(node) && !!node.initializer && isRequireCall(
+    allowAccessedRequire ? getLeftmostAccessExpression(node.initializer) : node.initializer,
+    /*requireStringLiteralLikeArgument*/
+    true
+  );
+}
 function isStringDoubleQuoted(str, sourceFile) {
   return getSourceTextOfNodeFromSourceFile(sourceFile, str).charCodeAt(0) === 34 /* doubleQuote */;
+}
+function isAssignmentDeclaration(decl) {
+  return isBinaryExpression(decl) || isAccessExpression(decl) || isIdentifier(decl) || isCallExpression(decl);
+}
+function hasExpandoValueProperty(node, isPrototypeAssignment) {
+  return forEach(node.properties, (p) => isPropertyAssignment(p) && isIdentifier(p.name) && p.name.escapedText === "value" && p.initializer && getExpandoInitializer(p.initializer, isPrototypeAssignment));
+}
+function getAssignedExpandoInitializer(node) {
+  if (node && node.parent && isBinaryExpression(node.parent) && node.parent.operatorToken.kind === 64 /* EqualsToken */) {
+    const isPrototypeAssignment = isPrototypeAccess(node.parent.left);
+    return getExpandoInitializer(node.parent.right, isPrototypeAssignment) || getDefaultedExpandoInitializer(node.parent.left, node.parent.right, isPrototypeAssignment);
+  }
+  if (node && isCallExpression(node) && isBindableObjectDefinePropertyCall(node)) {
+    const result = hasExpandoValueProperty(node.arguments[2], node.arguments[1].text === "prototype");
+    if (result) {
+      return result;
+    }
+  }
+}
+function getExpandoInitializer(initializer, isPrototypeAssignment) {
+  if (isCallExpression(initializer)) {
+    const e = skipParentheses(initializer.expression);
+    return e.kind === 219 /* FunctionExpression */ || e.kind === 220 /* ArrowFunction */ ? initializer : void 0;
+  }
+  if (initializer.kind === 219 /* FunctionExpression */ || initializer.kind === 232 /* ClassExpression */ || initializer.kind === 220 /* ArrowFunction */) {
+    return initializer;
+  }
+  if (isObjectLiteralExpression(initializer) && (initializer.properties.length === 0 || isPrototypeAssignment)) {
+    return initializer;
+  }
+}
+function getDefaultedExpandoInitializer(name, initializer, isPrototypeAssignment) {
+  const e = isBinaryExpression(initializer) && (initializer.operatorToken.kind === 57 /* BarBarToken */ || initializer.operatorToken.kind === 61 /* QuestionQuestionToken */) && getExpandoInitializer(initializer.right, isPrototypeAssignment);
+  if (e && isSameEntityName(name, initializer.left)) {
+    return e;
+  }
+}
+function isSameEntityName(name, initializer) {
+  if (isPropertyNameLiteral(name) && isPropertyNameLiteral(initializer)) {
+    return getTextOfIdentifierOrLiteral(name) === getTextOfIdentifierOrLiteral(initializer);
+  }
+  if (isMemberName(name) && isLiteralLikeAccess(initializer) && (initializer.expression.kind === 110 /* ThisKeyword */ || isIdentifier(initializer.expression) && (initializer.expression.escapedText === "window" || initializer.expression.escapedText === "self" || initializer.expression.escapedText === "global"))) {
+    return isSameEntityName(name, getNameOrArgument(initializer));
+  }
+  if (isLiteralLikeAccess(name) && isLiteralLikeAccess(initializer)) {
+    return getElementOrPropertyAccessName(name) === getElementOrPropertyAccessName(initializer) && isSameEntityName(name.expression, initializer.expression);
+  }
+  return false;
 }
 function getRightMostAssignedExpression(node) {
   while (isAssignmentExpression(
@@ -9173,6 +9672,9 @@ function isBindableObjectDefinePropertyCall(expr) {
     true
   );
 }
+function isLiteralLikeAccess(node) {
+  return isPropertyAccessExpression(node) || isLiteralLikeElementAccess(node);
+}
 function isLiteralLikeElementAccess(node) {
   return isElementAccessExpression(node) && isStringOrNumericLiteralLike(node.argumentExpression);
 }
@@ -9192,6 +9694,12 @@ function isBindableStaticElementAccessExpression(node, excludeThisKeyword) {
 }
 function isBindableStaticNameExpression(node, excludeThisKeyword) {
   return isEntityNameExpression(node) || isBindableStaticAccessExpression(node, excludeThisKeyword);
+}
+function getNameOrArgument(expr) {
+  if (isPropertyAccessExpression(expr)) {
+    return expr.name;
+  }
+  return expr.argumentExpression;
 }
 function getAssignmentDeclarationKindWorker(expr) {
   if (isCallExpression(expr)) {
@@ -9282,6 +9790,45 @@ function getInitializerOfBinaryExpression(expr) {
   }
   return expr.right;
 }
+function isSpecialPropertyDeclaration(expr) {
+  return isInJSFile(expr) && expr.parent && expr.parent.kind === 245 /* ExpressionStatement */ && (!isElementAccessExpression(expr) || isLiteralLikeElementAccess(expr)) && !!getJSDocTypeTag(expr.parent);
+}
+function setValueDeclaration(symbol, node) {
+  const { valueDeclaration } = symbol;
+  if (!valueDeclaration || !(node.flags & 33554432 /* Ambient */ && !isInJSFile(node) && !(valueDeclaration.flags & 33554432 /* Ambient */)) && (isAssignmentDeclaration(valueDeclaration) && !isAssignmentDeclaration(node)) || valueDeclaration.kind !== node.kind && isEffectiveModuleDeclaration(valueDeclaration)) {
+    symbol.valueDeclaration = node;
+  }
+}
+function isFunctionSymbol(symbol) {
+  if (!symbol || !symbol.valueDeclaration) {
+    return false;
+  }
+  const decl = symbol.valueDeclaration;
+  return decl.kind === 263 /* FunctionDeclaration */ || isVariableDeclaration(decl) && decl.initializer && isFunctionLike(decl.initializer);
+}
+function getExternalModuleName(node) {
+  switch (node.kind) {
+    case 273 /* ImportDeclaration */:
+    case 279 /* ExportDeclaration */:
+    case 352 /* JSDocImportTag */:
+      return node.moduleSpecifier;
+    case 272 /* ImportEqualsDeclaration */:
+      return node.moduleReference.kind === 284 /* ExternalModuleReference */ ? node.moduleReference.expression : void 0;
+    case 206 /* ImportType */:
+      return isLiteralImportTypeNode(node) ? node.argument.literal : void 0;
+    case 214 /* CallExpression */:
+      return node.arguments[0];
+    case 268 /* ModuleDeclaration */:
+      return node.name.kind === 11 /* StringLiteral */ ? node.name : void 0;
+    default:
+      return Debug.assertNever(node);
+  }
+}
+function isJSDocConstructSignature(node) {
+  const param = isJSDocFunctionType(node) ? firstOrUndefined(node.parameters) : void 0;
+  const name = tryCast(param && param.name, isIdentifier);
+  return !!name && name.escapedText === "new";
+}
 function isJSDocTypeAlias(node) {
   return node.kind === 347 /* JSDocTypedefTag */ || node.kind === 339 /* JSDocCallbackTag */ || node.kind === 341 /* JSDocEnumTag */;
 }
@@ -9307,6 +9854,29 @@ function getSingleVariableOfVariableStatement(node) {
 }
 function getNestedModuleDeclaration(node) {
   return isModuleDeclaration(node) && node.body && node.body.kind === 268 /* ModuleDeclaration */ ? node.body : void 0;
+}
+function canHaveFlowNode(node) {
+  if (node.kind >= 244 /* FirstStatement */ && node.kind <= 260 /* LastStatement */) {
+    return true;
+  }
+  switch (node.kind) {
+    case 80 /* Identifier */:
+    case 110 /* ThisKeyword */:
+    case 108 /* SuperKeyword */:
+    case 167 /* QualifiedName */:
+    case 237 /* MetaProperty */:
+    case 213 /* ElementAccessExpression */:
+    case 212 /* PropertyAccessExpression */:
+    case 209 /* BindingElement */:
+    case 219 /* FunctionExpression */:
+    case 220 /* ArrowFunction */:
+    case 175 /* MethodDeclaration */:
+    case 178 /* GetAccessor */:
+    case 179 /* SetAccessor */:
+      return true;
+    default:
+      return false;
+  }
 }
 function canHaveJSDoc(node) {
   switch (node.kind) {
@@ -9427,6 +9997,22 @@ function getNextJSDocCommentLocation(node) {
     return parent2.parent.parent;
   }
 }
+function getEffectiveContainerForJSDocTemplateTag(node) {
+  if (isJSDoc(node.parent) && node.parent.tags) {
+    const typeAlias = find(node.parent.tags, isJSDocTypeAlias);
+    if (typeAlias) {
+      return typeAlias;
+    }
+  }
+  return getHostSignatureFromJSDoc(node);
+}
+function getHostSignatureFromJSDoc(node) {
+  const host = getEffectiveJSDocHost(node);
+  if (host) {
+    return isPropertySignature(host) && host.type && isFunctionLike(host.type) ? host.type : isFunctionLike(host) ? host : void 0;
+  }
+  return void 0;
+}
 function getEffectiveJSDocHost(node) {
   const host = getJSDocHost(node);
   if (host) {
@@ -9446,9 +10032,93 @@ function getJSDocHost(node) {
 function getJSDocRoot(node) {
   return findAncestor(node.parent, isJSDoc);
 }
+function getAssignmentTarget(node) {
+  let parent2 = node.parent;
+  while (true) {
+    switch (parent2.kind) {
+      case 227 /* BinaryExpression */:
+        const binaryExpression = parent2;
+        const binaryOperator = binaryExpression.operatorToken.kind;
+        return isAssignmentOperator(binaryOperator) && binaryExpression.left === node ? binaryExpression : void 0;
+      case 225 /* PrefixUnaryExpression */:
+      case 226 /* PostfixUnaryExpression */:
+        const unaryExpression = parent2;
+        const unaryOperator = unaryExpression.operator;
+        return unaryOperator === 46 /* PlusPlusToken */ || unaryOperator === 47 /* MinusMinusToken */ ? unaryExpression : void 0;
+      case 250 /* ForInStatement */:
+      case 251 /* ForOfStatement */:
+        const forInOrOfStatement = parent2;
+        return forInOrOfStatement.initializer === node ? forInOrOfStatement : void 0;
+      case 218 /* ParenthesizedExpression */:
+      case 210 /* ArrayLiteralExpression */:
+      case 231 /* SpreadElement */:
+      case 236 /* NonNullExpression */:
+        node = parent2;
+        break;
+      case 306 /* SpreadAssignment */:
+        node = parent2.parent;
+        break;
+      case 305 /* ShorthandPropertyAssignment */:
+        if (parent2.name !== node) {
+          return void 0;
+        }
+        node = parent2.parent;
+        break;
+      case 304 /* PropertyAssignment */:
+        if (parent2.name === node) {
+          return void 0;
+        }
+        node = parent2.parent;
+        break;
+      default:
+        return void 0;
+    }
+    parent2 = node.parent;
+  }
+}
+function isAssignmentTarget(node) {
+  return !!getAssignmentTarget(node);
+}
 function skipParentheses(node, excludeJSDocTypeAssertions) {
   const flags = excludeJSDocTypeAssertions ? 1 /* Parentheses */ | -2147483648 /* ExcludeJSDocTypeAssertion */ : 1 /* Parentheses */;
   return skipOuterExpressions(node, flags);
+}
+function isIdentifierName(node) {
+  const parent2 = node.parent;
+  switch (parent2.kind) {
+    case 173 /* PropertyDeclaration */:
+    case 172 /* PropertySignature */:
+    case 175 /* MethodDeclaration */:
+    case 174 /* MethodSignature */:
+    case 178 /* GetAccessor */:
+    case 179 /* SetAccessor */:
+    case 307 /* EnumMember */:
+    case 304 /* PropertyAssignment */:
+    case 212 /* PropertyAccessExpression */:
+      return parent2.name === node;
+    case 167 /* QualifiedName */:
+      return parent2.right === node;
+    case 209 /* BindingElement */:
+    case 277 /* ImportSpecifier */:
+      return parent2.propertyName === node;
+    case 282 /* ExportSpecifier */:
+    case 292 /* JsxAttribute */:
+    case 286 /* JsxSelfClosingElement */:
+    case 287 /* JsxOpeningElement */:
+    case 288 /* JsxClosingElement */:
+      return true;
+  }
+  return false;
+}
+function isAliasableExpression(e) {
+  return isEntityNameExpression(e) || isClassExpression(e);
+}
+function exportAssignmentIsAlias(node) {
+  const e = getExportAssignmentExpression(node);
+  return isAliasableExpression(e);
+}
+function getExportAssignmentExpression(node) {
+  return isExportAssignment(node) ? node.expression : node.right;
 }
 function isKeyword(token) {
   return 83 /* FirstKeyword */ <= token && token <= 166 /* LastKeyword */;
@@ -9459,11 +10129,25 @@ function isPunctuation(token) {
 function isKeywordOrPunctuation(token) {
   return isKeyword(token) || isPunctuation(token);
 }
+function isAsyncFunction(node) {
+  switch (node.kind) {
+    case 263 /* FunctionDeclaration */:
+    case 219 /* FunctionExpression */:
+    case 220 /* ArrowFunction */:
+    case 175 /* MethodDeclaration */:
+      return node.body !== void 0 && node.asteriskToken === void 0 && hasSyntacticModifier(node, 1024 /* Async */);
+  }
+  return false;
+}
 function isStringOrNumericLiteralLike(node) {
   return isStringLiteralLike(node) || isNumericLiteral(node);
 }
 function isSignedNumericLiteral(node) {
   return isPrefixUnaryExpression(node) && (node.operator === 40 /* PlusToken */ || node.operator === 41 /* MinusToken */) && isNumericLiteral(node.operand);
+}
+function hasDynamicName(declaration) {
+  const name = getNameOfDeclaration(declaration);
+  return !!name && isDynamicName(name);
 }
 function isDynamicName(name) {
   if (!(name.kind === 168 /* ComputedPropertyName */ || name.kind === 213 /* ElementAccessExpression */)) {
@@ -9472,8 +10156,38 @@ function isDynamicName(name) {
   const expr = isElementAccessExpression(name) ? skipParentheses(name.argumentExpression) : name.expression;
   return !isStringOrNumericLiteralLike(expr) && !isSignedNumericLiteral(expr);
 }
+function isPropertyNameLiteral(node) {
+  switch (node.kind) {
+    case 80 /* Identifier */:
+    case 11 /* StringLiteral */:
+    case 15 /* NoSubstitutionTemplateLiteral */:
+    case 9 /* NumericLiteral */:
+      return true;
+    default:
+      return false;
+  }
+}
 function getTextOfIdentifierOrLiteral(node) {
   return isMemberName(node) ? idText(node) : isJsxNamespacedName(node) ? getTextOfJsxNamespacedName(node) : node.text;
+}
+function getEscapedTextOfIdentifierOrLiteral(node) {
+  return isMemberName(node) ? node.escapedText : isJsxNamespacedName(node) ? getEscapedTextOfJsxNamespacedName(node) : escapeLeadingUnderscores(node.text);
+}
+function getSymbolNameForPrivateIdentifier(containingClassSymbol, description3) {
+  return `__#${getSymbolId(containingClassSymbol)}@${description3}`;
+}
+function isPushOrUnshiftIdentifier(node) {
+  return node.escapedText === "push" || node.escapedText === "unshift";
+}
+function isPartOfParameterDeclaration(node) {
+  const root = getRootDeclaration(node);
+  return root.kind === 170 /* Parameter */;
+}
+function getRootDeclaration(node) {
+  while (node.kind === 209 /* BindingElement */) {
+    node = node.parent.parent;
+  }
+  return node;
 }
 function nodeIsSynthesized(range) {
   return positionIsSynthesized(range.pos) || positionIsSynthesized(range.end);
@@ -9697,6 +10411,12 @@ function isNonTypeAliasTemplate(tag) {
 function hasSyntacticModifier(node, flags) {
   return !!getSelectedSyntacticModifierFlags(node, flags);
 }
+function isStatic(node) {
+  return isClassElement(node) && hasStaticModifier(node) || isClassStaticBlockDeclaration(node);
+}
+function hasStaticModifier(node) {
+  return hasSyntacticModifier(node, 256 /* Static */);
+}
 function hasAccessorModifier(node) {
   return hasSyntacticModifier(node, 512 /* Accessor */);
 }
@@ -9814,8 +10534,20 @@ function modifierToFlag(token) {
   }
   return 0 /* None */;
 }
+function isBinaryLogicalOperator(token) {
+  return token === 57 /* BarBarToken */ || token === 56 /* AmpersandAmpersandToken */;
+}
 function isLogicalOrCoalescingAssignmentOperator(token) {
   return token === 76 /* BarBarEqualsToken */ || token === 77 /* AmpersandAmpersandEqualsToken */ || token === 78 /* QuestionQuestionEqualsToken */;
+}
+function isLogicalOrCoalescingAssignmentExpression(expr) {
+  return isBinaryExpression(expr) && isLogicalOrCoalescingAssignmentOperator(expr.operatorToken.kind);
+}
+function isLogicalOrCoalescingBinaryOperator(token) {
+  return isBinaryLogicalOperator(token) || token === 61 /* QuestionQuestionToken */;
+}
+function isLogicalOrCoalescingBinaryExpression(expr) {
+  return isBinaryExpression(expr) && isLogicalOrCoalescingBinaryOperator(expr.operatorToken.kind);
 }
 function isAssignmentOperator(token) {
   return token >= 64 /* FirstAssignment */ && token <= 79 /* LastAssignment */;
@@ -9841,17 +10573,34 @@ function tryGetClassImplementingOrExtendingExpressionWithTypeArguments(node) {
 function isAssignmentExpression(node, excludeCompoundAssignment) {
   return isBinaryExpression(node) && (excludeCompoundAssignment ? node.operatorToken.kind === 64 /* EqualsToken */ : isAssignmentOperator(node.operatorToken.kind)) && isLeftHandSideExpression(node.left);
 }
+function isDestructuringAssignment(node) {
+  if (isAssignmentExpression(
+    node,
+    /*excludeCompoundAssignment*/
+    true
+  )) {
+    const kind = node.left.kind;
+    return kind === 211 /* ObjectLiteralExpression */ || kind === 210 /* ArrayLiteralExpression */;
+  }
+  return false;
+}
 function isExpressionWithTypeArgumentsInClassExtendsClause(node) {
   return tryGetClassExtendingExpressionWithTypeArguments(node) !== void 0;
 }
 function isEntityNameExpression(node) {
   return node.kind === 80 /* Identifier */ || isPropertyAccessEntityNameExpression(node);
 }
+function isDottedName(node) {
+  return node.kind === 80 /* Identifier */ || node.kind === 110 /* ThisKeyword */ || node.kind === 108 /* SuperKeyword */ || node.kind === 237 /* MetaProperty */ || node.kind === 212 /* PropertyAccessExpression */ && isDottedName(node.expression) || node.kind === 218 /* ParenthesizedExpression */ && isDottedName(node.expression);
+}
 function isPropertyAccessEntityNameExpression(node) {
   return isPropertyAccessExpression(node) && isIdentifier(node.name) && isEntityNameExpression(node.expression);
 }
 function isPrototypeAccess(node) {
   return isBindableStaticAccessExpression(node) && getElementOrPropertyAccessName(node) === "prototype";
+}
+function isEmptyObjectLiteral(expression) {
+  return expression.kind === 211 /* ObjectLiteralExpression */ && expression.properties.length === 0;
 }
 function tryExtractTSExtension(fileName) {
   return find(supportedTSExtensionsForExtractExtension, (extension) => fileExtensionIs(fileName, extension));
@@ -9900,6 +10649,12 @@ function isTypeNodeKind(kind) {
 }
 function isAccessExpression(node) {
   return node.kind === 212 /* PropertyAccessExpression */ || node.kind === 213 /* ElementAccessExpression */;
+}
+function getLeftmostAccessExpression(expr) {
+  while (isAccessExpression(expr)) {
+    expr = expr.expression;
+  }
+  return expr;
 }
 function getLeftmostExpression(node, stopAtCallExpressions) {
   while (true) {
@@ -10248,6 +11003,37 @@ function messageTextEqualityComparer(m1, m2) {
 function getLanguageVariant(scriptKind) {
   return scriptKind === 4 /* TSX */ || scriptKind === 2 /* JSX */ || scriptKind === 1 /* JS */ || scriptKind === 6 /* JSON */ ? 1 /* JSX */ : 0 /* Standard */;
 }
+function walkTreeForJSXTags(node) {
+  if (!(node.transformFlags & 2 /* ContainsJsx */)) return void 0;
+  return isJsxOpeningLikeElement(node) || isJsxFragment(node) ? node : forEachChild(node, walkTreeForJSXTags);
+}
+function isFileModuleFromUsingJSXTag(file) {
+  return !file.isDeclarationFile ? walkTreeForJSXTags(file) : void 0;
+}
+function isFileForcedToBeModuleByFormat(file, options) {
+  return (getImpliedNodeFormatForEmitWorker(file, options) === 99 /* ESNext */ || fileExtensionIsOneOf(file.fileName, [".cjs" /* Cjs */, ".cts" /* Cts */, ".mjs" /* Mjs */, ".mts" /* Mts */])) && !file.isDeclarationFile ? true : void 0;
+}
+function getSetExternalModuleIndicator(options) {
+  switch (getEmitModuleDetectionKind(options)) {
+    case 3 /* Force */:
+      return (file) => {
+        file.externalModuleIndicator = isFileProbablyExternalModule(file) || !file.isDeclarationFile || void 0;
+      };
+    case 1 /* Legacy */:
+      return (file) => {
+        file.externalModuleIndicator = isFileProbablyExternalModule(file);
+      };
+    case 2 /* Auto */:
+      const checks = [isFileProbablyExternalModule];
+      if (options.jsx === 4 /* ReactJSX */ || options.jsx === 5 /* ReactJSXDev */) {
+        checks.push(isFileModuleFromUsingJSXTag);
+      }
+      checks.push(isFileForcedToBeModuleByFormat);
+      const combined = or(...checks);
+      const callback = (file) => void (file.externalModuleIndicator = combined(file, options));
+      return callback;
+  }
+}
 function createComputedCompilerOptions(options) {
   return options;
 }
@@ -10488,9 +11274,18 @@ var _computedOptions = createComputedCompilerOptions({
   }
 });
 var getEmitScriptTarget = _computedOptions.target.computeValue;
+var getEmitModuleKind = _computedOptions.module.computeValue;
 var getEmitModuleResolutionKind = _computedOptions.moduleResolution.computeValue;
+var getEmitModuleDetectionKind = _computedOptions.moduleDetection.computeValue;
 var getResolveJsonModule = _computedOptions.resolveJsonModule.computeValue;
+var shouldPreserveConstEnums = _computedOptions.preserveConstEnums.computeValue;
 var getAllowJSCompilerOption = _computedOptions.allowJs.computeValue;
+function unreachableCodeIsError(options) {
+  return options.allowUnreachableCode === false;
+}
+function unusedLabelIsError(options) {
+  return options.allowUnusedLabels === false;
+}
 function moduleResolutionSupportsPackageJsonExportsAndImports(moduleResolution) {
   return moduleResolution >= 3 /* Node16 */ && moduleResolution <= 99 /* NodeNext */ || moduleResolution === 100 /* Bundler */;
 }
@@ -10499,6 +11294,19 @@ function getStrictOptionValue(compilerOptions, flag) {
 }
 function getNameOfScriptTarget(scriptTarget) {
   return forEachEntry(targetOptionDeclaration.type, (value, key) => value === scriptTarget ? key : void 0);
+}
+function getJSXImplicitImportBase(compilerOptions, file) {
+  const jsxImportSourcePragmas = file == null ? void 0 : file.pragmas.get("jsximportsource");
+  const jsxImportSourcePragma = isArray(jsxImportSourcePragmas) ? jsxImportSourcePragmas[jsxImportSourcePragmas.length - 1] : jsxImportSourcePragmas;
+  const jsxRuntimePragmas = file == null ? void 0 : file.pragmas.get("jsxruntime");
+  const jsxRuntimePragma = isArray(jsxRuntimePragmas) ? jsxRuntimePragmas[jsxRuntimePragmas.length - 1] : jsxRuntimePragmas;
+  if ((jsxRuntimePragma == null ? void 0 : jsxRuntimePragma.arguments.factory) === "classic") {
+    return void 0;
+  }
+  return compilerOptions.jsx === 4 /* ReactJSX */ || compilerOptions.jsx === 5 /* ReactJSXDev */ || compilerOptions.jsxImportSource || jsxImportSourcePragma || (jsxRuntimePragma == null ? void 0 : jsxRuntimePragma.arguments.factory) === "automatic" ? (jsxImportSourcePragma == null ? void 0 : jsxImportSourcePragma.arguments.factory) || compilerOptions.jsxImportSource || "react" : void 0;
+}
+function getJSXRuntimeImport(base, options) {
+  return base ? `${base}/${options.jsx === 5 /* ReactJSXDev */ ? "jsx-dev-runtime" : "jsx-runtime"}` : void 0;
 }
 var reservedCharacterPattern = /[^\w\s/]/g;
 var commonPackageFolders = ["node_modules", "bower_components", "jspm_packages"];
@@ -10743,6 +11551,11 @@ function matchPatternOrExact(parsedPatterns, candidate) {
   }
   return findBestPatternMatch(patterns, (_) => _, candidate);
 }
+function sliceAfter(arr, value) {
+  const index = arr.indexOf(value);
+  Debug.assert(index !== -1);
+  return arr.slice(index);
+}
 function addRelatedInfo(diagnostic, ...relatedInformation) {
   if (!relatedInformation.length) {
     return diagnostic;
@@ -10868,6 +11681,46 @@ function getTextOfJsxNamespacedName(node) {
 var stringReplace = String.prototype.replace;
 function replaceFirstStar(s, replacement) {
   return stringReplace.call(s, "*", replacement);
+}
+function forEachDynamicImportOrRequireCall(file, includeTypeSpaceImports, requireStringLiteralLikeArgument, cb) {
+  const isJavaScriptFile = isInJSFile(file);
+  const r = /import|require/g;
+  while (r.exec(file.text) !== null) {
+    const node = getNodeAtPosition(
+      file,
+      r.lastIndex,
+      /*includeJSDoc*/
+      includeTypeSpaceImports
+    );
+    if (isJavaScriptFile && isRequireCall(node, requireStringLiteralLikeArgument)) {
+      cb(node, node.arguments[0]);
+    } else if (isImportCall(node) && node.arguments.length >= 1 && (!requireStringLiteralLikeArgument || isStringLiteralLike(node.arguments[0]))) {
+      cb(node, node.arguments[0]);
+    } else if (includeTypeSpaceImports && isLiteralImportTypeNode(node)) {
+      cb(node, node.argument.literal);
+    } else if (includeTypeSpaceImports && isJSDocImportTag(node)) {
+      const moduleNameExpr = getExternalModuleName(node);
+      if (moduleNameExpr && isStringLiteral(moduleNameExpr) && moduleNameExpr.text) {
+        cb(node, moduleNameExpr);
+      }
+    }
+  }
+}
+function getNodeAtPosition(sourceFile, position, includeJSDoc) {
+  const isJavaScriptFile = isInJSFile(sourceFile);
+  let current = sourceFile;
+  const getContainingChild = (child) => {
+    if (child.pos <= position && (position < child.end || position === child.end && child.kind === 1 /* EndOfFileToken */)) {
+      return child;
+    }
+  };
+  while (true) {
+    const child = isJavaScriptFile && includeJSDoc && hasJSDocNodes(current) && forEach(current.jsDoc, getContainingChild) || forEachChild(current, getContainingChild);
+    if (!child || isMetaProperty(child)) {
+      return current;
+    }
+    current = child;
+  }
 }
 
 // src/compiler/factory/baseNodeFactory.ts
@@ -16884,6 +17737,133 @@ function isBinaryOperator(kind) {
 }
 function isBinaryOperatorToken(node) {
   return isBinaryOperator(node.kind);
+}
+var BinaryExpressionState;
+((BinaryExpressionState2) => {
+  function enter(machine, stackIndex, stateStack, nodeStack, userStateStack, _resultHolder, outerState) {
+    const prevUserState = stackIndex > 0 ? userStateStack[stackIndex - 1] : void 0;
+    Debug.assertEqual(stateStack[stackIndex], enter);
+    userStateStack[stackIndex] = machine.onEnter(nodeStack[stackIndex], prevUserState, outerState);
+    stateStack[stackIndex] = nextState(machine, enter);
+    return stackIndex;
+  }
+  BinaryExpressionState2.enter = enter;
+  function left(machine, stackIndex, stateStack, nodeStack, userStateStack, _resultHolder, _outerState) {
+    Debug.assertEqual(stateStack[stackIndex], left);
+    Debug.assertIsDefined(machine.onLeft);
+    stateStack[stackIndex] = nextState(machine, left);
+    const nextNode = machine.onLeft(nodeStack[stackIndex].left, userStateStack[stackIndex], nodeStack[stackIndex]);
+    if (nextNode) {
+      checkCircularity(stackIndex, nodeStack, nextNode);
+      return pushStack(stackIndex, stateStack, nodeStack, userStateStack, nextNode);
+    }
+    return stackIndex;
+  }
+  BinaryExpressionState2.left = left;
+  function operator(machine, stackIndex, stateStack, nodeStack, userStateStack, _resultHolder, _outerState) {
+    Debug.assertEqual(stateStack[stackIndex], operator);
+    Debug.assertIsDefined(machine.onOperator);
+    stateStack[stackIndex] = nextState(machine, operator);
+    machine.onOperator(nodeStack[stackIndex].operatorToken, userStateStack[stackIndex], nodeStack[stackIndex]);
+    return stackIndex;
+  }
+  BinaryExpressionState2.operator = operator;
+  function right(machine, stackIndex, stateStack, nodeStack, userStateStack, _resultHolder, _outerState) {
+    Debug.assertEqual(stateStack[stackIndex], right);
+    Debug.assertIsDefined(machine.onRight);
+    stateStack[stackIndex] = nextState(machine, right);
+    const nextNode = machine.onRight(nodeStack[stackIndex].right, userStateStack[stackIndex], nodeStack[stackIndex]);
+    if (nextNode) {
+      checkCircularity(stackIndex, nodeStack, nextNode);
+      return pushStack(stackIndex, stateStack, nodeStack, userStateStack, nextNode);
+    }
+    return stackIndex;
+  }
+  BinaryExpressionState2.right = right;
+  function exit(machine, stackIndex, stateStack, nodeStack, userStateStack, resultHolder, _outerState) {
+    Debug.assertEqual(stateStack[stackIndex], exit);
+    stateStack[stackIndex] = nextState(machine, exit);
+    const result = machine.onExit(nodeStack[stackIndex], userStateStack[stackIndex]);
+    if (stackIndex > 0) {
+      stackIndex--;
+      if (machine.foldState) {
+        const side = stateStack[stackIndex] === exit ? "right" : "left";
+        userStateStack[stackIndex] = machine.foldState(userStateStack[stackIndex], result, side);
+      }
+    } else {
+      resultHolder.value = result;
+    }
+    return stackIndex;
+  }
+  BinaryExpressionState2.exit = exit;
+  function done(_machine, stackIndex, stateStack, _nodeStack, _userStateStack, _resultHolder, _outerState) {
+    Debug.assertEqual(stateStack[stackIndex], done);
+    return stackIndex;
+  }
+  BinaryExpressionState2.done = done;
+  function nextState(machine, currentState) {
+    switch (currentState) {
+      case enter:
+        if (machine.onLeft) return left;
+      // falls through
+      case left:
+        if (machine.onOperator) return operator;
+      // falls through
+      case operator:
+        if (machine.onRight) return right;
+      // falls through
+      case right:
+        return exit;
+      case exit:
+        return done;
+      case done:
+        return done;
+      default:
+        Debug.fail("Invalid state");
+    }
+  }
+  BinaryExpressionState2.nextState = nextState;
+  function pushStack(stackIndex, stateStack, nodeStack, userStateStack, node) {
+    stackIndex++;
+    stateStack[stackIndex] = enter;
+    nodeStack[stackIndex] = node;
+    userStateStack[stackIndex] = void 0;
+    return stackIndex;
+  }
+  function checkCircularity(stackIndex, nodeStack, node) {
+    if (Debug.shouldAssert(2 /* Aggressive */)) {
+      while (stackIndex >= 0) {
+        Debug.assert(nodeStack[stackIndex] !== node, "Circular traversal detected.");
+        stackIndex--;
+      }
+    }
+  }
+})(BinaryExpressionState || (BinaryExpressionState = {}));
+var BinaryExpressionStateMachine = class {
+  constructor(onEnter, onLeft, onOperator, onRight, onExit, foldState) {
+    this.onEnter = onEnter;
+    this.onLeft = onLeft;
+    this.onOperator = onOperator;
+    this.onRight = onRight;
+    this.onExit = onExit;
+    this.foldState = foldState;
+  }
+};
+function createBinaryExpressionTrampoline(onEnter, onLeft, onOperator, onRight, onExit, foldState) {
+  const machine = new BinaryExpressionStateMachine(onEnter, onLeft, onOperator, onRight, onExit, foldState);
+  return trampoline;
+  function trampoline(node, outerState) {
+    const resultHolder = { value: void 0 };
+    const stateStack = [BinaryExpressionState.enter];
+    const nodeStack = [node];
+    const userStateStack = [void 0];
+    let stackIndex = 0;
+    while (stateStack[stackIndex] !== BinaryExpressionState.done) {
+      stackIndex = stateStack[stackIndex](machine, stackIndex, stateStack, nodeStack, userStateStack, resultHolder, outerState);
+    }
+    Debug.assertEqual(stackIndex, 0);
+    return resultHolder.value;
+  }
 }
 function formatGeneratedNamePart(part, generateName) {
   return typeof part === "object" ? formatGeneratedName(
@@ -28627,6 +29607,23 @@ function loadNodeModuleFromDirectory(extensions, candidate, onlyRecordFailures, 
   const packageInfo = considerPackageJson ? getPackageJsonInfo(candidate, onlyRecordFailures, state) : void 0;
   return withPackageId(packageInfo, loadNodeModuleFromDirectoryWorker(extensions, candidate, onlyRecordFailures, state, packageInfo), state);
 }
+function getTemporaryModuleResolutionState(packageJsonInfoCache, host, options) {
+  return {
+    host,
+    compilerOptions: options,
+    traceEnabled: isTraceEnabled(options, host),
+    failedLookupLocations: void 0,
+    affectingLocations: void 0,
+    packageJsonInfoCache,
+    features: 0 /* None */,
+    conditions: emptyArray,
+    requestContainingDirectory: void 0,
+    reportDiagnostic: noop,
+    isConfigLookup: false,
+    candidateIsFromPackageJsonField: false,
+    resolvedPackageDirectory: false
+  };
+}
 function getPackageScopeForPath(directory, state) {
   return forEachAncestorDirectoryStoppingAtGlobalCache(
     state.host,
@@ -29565,7 +30562,3005 @@ function useCaseSensitiveFileNames(state) {
   return !state.host.useCaseSensitiveFileNames ? true : typeof state.host.useCaseSensitiveFileNames === "boolean" ? state.host.useCaseSensitiveFileNames : state.host.useCaseSensitiveFileNames();
 }
 
+// src/compiler/binder.ts
+function getModuleInstanceState(node, visited) {
+  if (node.body && !node.body.parent) {
+    setParent(node.body, node);
+    setParentRecursive(
+      node.body,
+      /*incremental*/
+      false
+    );
+  }
+  return node.body ? getModuleInstanceStateCached(node.body, visited) : 1 /* Instantiated */;
+}
+function getModuleInstanceStateCached(node, visited = /* @__PURE__ */ new Map()) {
+  const nodeId = getNodeId(node);
+  if (visited.has(nodeId)) {
+    return visited.get(nodeId) || 0 /* NonInstantiated */;
+  }
+  visited.set(nodeId, void 0);
+  const result = getModuleInstanceStateWorker(node, visited);
+  visited.set(nodeId, result);
+  return result;
+}
+function getModuleInstanceStateWorker(node, visited) {
+  switch (node.kind) {
+    // 1. interface declarations, type alias declarations
+    case 265 /* InterfaceDeclaration */:
+    case 266 /* TypeAliasDeclaration */:
+      return 0 /* NonInstantiated */;
+    // 2. const enum declarations
+    case 267 /* EnumDeclaration */:
+      if (isEnumConst(node)) {
+        return 2 /* ConstEnumOnly */;
+      }
+      break;
+    // 3. non-exported import declarations
+    case 273 /* ImportDeclaration */:
+    case 272 /* ImportEqualsDeclaration */:
+      if (!hasSyntacticModifier(node, 32 /* Export */)) {
+        return 0 /* NonInstantiated */;
+      }
+      break;
+    // 4. Export alias declarations pointing at only uninstantiated modules or things uninstantiated modules contain
+    case 279 /* ExportDeclaration */:
+      const exportDeclaration = node;
+      if (!exportDeclaration.moduleSpecifier && exportDeclaration.exportClause && exportDeclaration.exportClause.kind === 280 /* NamedExports */) {
+        let state = 0 /* NonInstantiated */;
+        for (const specifier of exportDeclaration.exportClause.elements) {
+          const specifierState = getModuleInstanceStateForAliasTarget(specifier, visited);
+          if (specifierState > state) {
+            state = specifierState;
+          }
+          if (state === 1 /* Instantiated */) {
+            return state;
+          }
+        }
+        return state;
+      }
+      break;
+    // 5. other uninstantiated module declarations.
+    case 269 /* ModuleBlock */: {
+      let state = 0 /* NonInstantiated */;
+      forEachChild(node, (n) => {
+        const childState = getModuleInstanceStateCached(n, visited);
+        switch (childState) {
+          case 0 /* NonInstantiated */:
+            return;
+          case 2 /* ConstEnumOnly */:
+            state = 2 /* ConstEnumOnly */;
+            return;
+          case 1 /* Instantiated */:
+            state = 1 /* Instantiated */;
+            return true;
+          default:
+            Debug.assertNever(childState);
+        }
+      });
+      return state;
+    }
+    case 268 /* ModuleDeclaration */:
+      return getModuleInstanceState(node, visited);
+    case 80 /* Identifier */:
+      if (node.flags & 4096 /* IdentifierIsInJSDocNamespace */) {
+        return 0 /* NonInstantiated */;
+      }
+  }
+  return 1 /* Instantiated */;
+}
+function getModuleInstanceStateForAliasTarget(specifier, visited) {
+  const name = specifier.propertyName || specifier.name;
+  if (name.kind !== 80 /* Identifier */) {
+    return 1 /* Instantiated */;
+  }
+  let p = specifier.parent;
+  while (p) {
+    if (isBlock(p) || isModuleBlock(p) || isSourceFile(p)) {
+      const statements = p.statements;
+      let found;
+      for (const statement of statements) {
+        if (nodeHasName(statement, name)) {
+          if (!statement.parent) {
+            setParent(statement, p);
+            setParentRecursive(
+              statement,
+              /*incremental*/
+              false
+            );
+          }
+          const state = getModuleInstanceStateCached(statement, visited);
+          if (found === void 0 || state > found) {
+            found = state;
+          }
+          if (found === 1 /* Instantiated */) {
+            return found;
+          }
+          if (statement.kind === 272 /* ImportEqualsDeclaration */) {
+            found = 1 /* Instantiated */;
+          }
+        }
+      }
+      if (found !== void 0) {
+        return found;
+      }
+    }
+    p = p.parent;
+  }
+  return 1 /* Instantiated */;
+}
+function createFlowNode(flags, node, antecedent) {
+  return Debug.attachFlowNodeDebugInfo({ flags, id: 0, node, antecedent });
+}
+var binder = /* @__PURE__ */ createBinder();
+function bindSourceFile(file, options) {
+  mark("beforeBind");
+  binder(file, options);
+  mark("afterBind");
+  measure("Bind", "beforeBind", "afterBind");
+}
+function createBinder() {
+  var file;
+  var options;
+  var languageVersion;
+  var parent2;
+  var container;
+  var thisParentContainer;
+  var blockScopeContainer;
+  var lastContainer;
+  var delayedTypeAliases;
+  var seenThisKeyword;
+  var jsDocImports;
+  var currentFlow;
+  var currentBreakTarget;
+  var currentContinueTarget;
+  var currentReturnTarget;
+  var currentTrueTarget;
+  var currentFalseTarget;
+  var currentExceptionTarget;
+  var preSwitchCaseFlow;
+  var activeLabelList;
+  var hasExplicitReturn;
+  var inReturnPosition;
+  var hasFlowEffects;
+  var emitFlags;
+  var inStrictMode;
+  var inAssignmentPattern = false;
+  var symbolCount = 0;
+  var Symbol48;
+  var classifiableNames;
+  var unreachableFlow = createFlowNode(
+    1 /* Unreachable */,
+    /*node*/
+    void 0,
+    /*antecedent*/
+    void 0
+  );
+  var reportedUnreachableFlow = createFlowNode(
+    1 /* Unreachable */,
+    /*node*/
+    void 0,
+    /*antecedent*/
+    void 0
+  );
+  var bindBinaryExpressionFlow = createBindBinaryExpressionFlow();
+  return bindSourceFile2;
+  function createDiagnosticForNode2(node, message, ...args) {
+    return createDiagnosticForNodeInSourceFile(getSourceFileOfNode(node) || file, node, message, ...args);
+  }
+  function bindSourceFile2(f, opts) {
+    var _a, _b;
+    file = f;
+    options = opts;
+    languageVersion = getEmitScriptTarget(options);
+    inStrictMode = bindInStrictMode(file, opts);
+    classifiableNames = /* @__PURE__ */ new Set();
+    symbolCount = 0;
+    Symbol48 = objectAllocator.getSymbolConstructor();
+    Debug.attachFlowNodeDebugInfo(unreachableFlow);
+    Debug.attachFlowNodeDebugInfo(reportedUnreachableFlow);
+    if (!file.locals) {
+      (_a = tracing) == null ? void 0 : _a.push(
+        tracing.Phase.Bind,
+        "bindSourceFile",
+        { path: file.path },
+        /*separateBeginAndEnd*/
+        true
+      );
+      bind(file);
+      (_b = tracing) == null ? void 0 : _b.pop();
+      file.symbolCount = symbolCount;
+      file.classifiableNames = classifiableNames;
+      delayedBindJSDocTypedefTag();
+      bindJSDocImports();
+    }
+    file = void 0;
+    options = void 0;
+    languageVersion = void 0;
+    parent2 = void 0;
+    container = void 0;
+    thisParentContainer = void 0;
+    blockScopeContainer = void 0;
+    lastContainer = void 0;
+    delayedTypeAliases = void 0;
+    jsDocImports = void 0;
+    seenThisKeyword = false;
+    currentFlow = void 0;
+    currentBreakTarget = void 0;
+    currentContinueTarget = void 0;
+    currentReturnTarget = void 0;
+    currentTrueTarget = void 0;
+    currentFalseTarget = void 0;
+    currentExceptionTarget = void 0;
+    activeLabelList = void 0;
+    hasExplicitReturn = false;
+    inReturnPosition = false;
+    hasFlowEffects = false;
+    inAssignmentPattern = false;
+    emitFlags = 0 /* None */;
+  }
+  function bindInStrictMode(file2, opts) {
+    if (getStrictOptionValue(opts, "alwaysStrict") && !file2.isDeclarationFile) {
+      return true;
+    } else {
+      return !!file2.externalModuleIndicator;
+    }
+  }
+  function createSymbol(flags, name) {
+    symbolCount++;
+    return new Symbol48(flags, name);
+  }
+  function addDeclarationToSymbol(symbol, node, symbolFlags) {
+    symbol.flags |= symbolFlags;
+    node.symbol = symbol;
+    symbol.declarations = appendIfUnique(symbol.declarations, node);
+    if (symbolFlags & (32 /* Class */ | 384 /* Enum */ | 1536 /* Module */ | 3 /* Variable */) && !symbol.exports) {
+      symbol.exports = createSymbolTable();
+    }
+    if (symbolFlags & (32 /* Class */ | 64 /* Interface */ | 2048 /* TypeLiteral */ | 4096 /* ObjectLiteral */) && !symbol.members) {
+      symbol.members = createSymbolTable();
+    }
+    if (symbol.constEnumOnlyModule && symbol.flags & (16 /* Function */ | 32 /* Class */ | 256 /* RegularEnum */)) {
+      symbol.constEnumOnlyModule = false;
+    }
+    if (symbolFlags & 111551 /* Value */) {
+      setValueDeclaration(symbol, node);
+    }
+  }
+  function getDeclarationName(node) {
+    if (node.kind === 278 /* ExportAssignment */) {
+      return node.isExportEquals ? "export=" /* ExportEquals */ : "default" /* Default */;
+    }
+    const name = getNameOfDeclaration(node);
+    if (name) {
+      if (isAmbientModule(node)) {
+        const moduleName = getTextOfIdentifierOrLiteral(name);
+        return isGlobalScopeAugmentation(node) ? "__global" : `"${moduleName}"`;
+      }
+      if (name.kind === 168 /* ComputedPropertyName */) {
+        const nameExpression = name.expression;
+        if (isStringOrNumericLiteralLike(nameExpression)) {
+          return escapeLeadingUnderscores(nameExpression.text);
+        }
+        if (isSignedNumericLiteral(nameExpression)) {
+          return tokenToString(nameExpression.operator) + nameExpression.operand.text;
+        } else {
+          Debug.fail("Only computed properties with literal names have declaration names");
+        }
+      }
+      if (isPrivateIdentifier(name)) {
+        const containingClass = getContainingClass(node);
+        if (!containingClass) {
+          return void 0;
+        }
+        const containingClassSymbol = containingClass.symbol;
+        return getSymbolNameForPrivateIdentifier(containingClassSymbol, name.escapedText);
+      }
+      if (isJsxNamespacedName(name)) {
+        return getEscapedTextOfJsxNamespacedName(name);
+      }
+      return isPropertyNameLiteral(name) ? getEscapedTextOfIdentifierOrLiteral(name) : void 0;
+    }
+    switch (node.kind) {
+      case 177 /* Constructor */:
+        return "__constructor" /* Constructor */;
+      case 185 /* FunctionType */:
+      case 180 /* CallSignature */:
+      case 324 /* JSDocSignature */:
+        return "__call" /* Call */;
+      case 186 /* ConstructorType */:
+      case 181 /* ConstructSignature */:
+        return "__new" /* New */;
+      case 182 /* IndexSignature */:
+        return "__index" /* Index */;
+      case 279 /* ExportDeclaration */:
+        return "__export" /* ExportStar */;
+      case 308 /* SourceFile */:
+        return "export=" /* ExportEquals */;
+      case 227 /* BinaryExpression */:
+        if (getAssignmentDeclarationKind(node) === 2 /* ModuleExports */) {
+          return "export=" /* ExportEquals */;
+        }
+        Debug.fail("Unknown binary declaration kind");
+        break;
+      case 318 /* JSDocFunctionType */:
+        return isJSDocConstructSignature(node) ? "__new" /* New */ : "__call" /* Call */;
+      case 170 /* Parameter */:
+        Debug.assert(node.parent.kind === 318 /* JSDocFunctionType */, "Impossible parameter parent kind", () => `parent is: ${Debug.formatSyntaxKind(node.parent.kind)}, expected JSDocFunctionType`);
+        const functionType = node.parent;
+        const index = functionType.parameters.indexOf(node);
+        return "arg" + index;
+    }
+  }
+  function getDisplayName(node) {
+    return isNamedDeclaration(node) ? declarationNameToString(node.name) : unescapeLeadingUnderscores(Debug.checkDefined(getDeclarationName(node)));
+  }
+  function declareSymbol(symbolTable, parent3, node, includes, excludes, isReplaceableByMethod, isComputedName) {
+    Debug.assert(isComputedName || !hasDynamicName(node));
+    const isDefaultExport = hasSyntacticModifier(node, 2048 /* Default */) || isExportSpecifier(node) && moduleExportNameIsDefault(node.name);
+    const name = isComputedName ? "__computed" /* Computed */ : isDefaultExport && parent3 ? "default" /* Default */ : getDeclarationName(node);
+    let symbol;
+    if (name === void 0) {
+      symbol = createSymbol(0 /* None */, "__missing" /* Missing */);
+    } else {
+      symbol = symbolTable.get(name);
+      if (includes & 2885600 /* Classifiable */) {
+        classifiableNames.add(name);
+      }
+      if (!symbol) {
+        symbolTable.set(name, symbol = createSymbol(0 /* None */, name));
+        if (isReplaceableByMethod) symbol.isReplaceableByMethod = true;
+      } else if (isReplaceableByMethod && !symbol.isReplaceableByMethod) {
+        return symbol;
+      } else if (symbol.flags & excludes) {
+        if (symbol.isReplaceableByMethod) {
+          symbolTable.set(name, symbol = createSymbol(0 /* None */, name));
+        } else if (!(includes & 3 /* Variable */ && symbol.flags & 67108864 /* Assignment */)) {
+          if (isNamedDeclaration(node)) {
+            setParent(node.name, node);
+          }
+          let message = symbol.flags & 2 /* BlockScopedVariable */ ? Diagnostics.Cannot_redeclare_block_scoped_variable_0 : Diagnostics.Duplicate_identifier_0;
+          let messageNeedsName = true;
+          if (symbol.flags & 384 /* Enum */ || includes & 384 /* Enum */) {
+            message = Diagnostics.Enum_declarations_can_only_merge_with_namespace_or_other_enum_declarations;
+            messageNeedsName = false;
+          }
+          let multipleDefaultExports = false;
+          if (length(symbol.declarations)) {
+            if (isDefaultExport) {
+              message = Diagnostics.A_module_cannot_have_multiple_default_exports;
+              messageNeedsName = false;
+              multipleDefaultExports = true;
+            } else {
+              if (symbol.declarations && symbol.declarations.length && (node.kind === 278 /* ExportAssignment */ && !node.isExportEquals)) {
+                message = Diagnostics.A_module_cannot_have_multiple_default_exports;
+                messageNeedsName = false;
+                multipleDefaultExports = true;
+              }
+            }
+          }
+          const relatedInformation = [];
+          if (isTypeAliasDeclaration(node) && nodeIsMissing(node.type) && hasSyntacticModifier(node, 32 /* Export */) && symbol.flags & (2097152 /* Alias */ | 788968 /* Type */ | 1920 /* Namespace */)) {
+            relatedInformation.push(createDiagnosticForNode2(node, Diagnostics.Did_you_mean_0, `export type { ${unescapeLeadingUnderscores(node.name.escapedText)} }`));
+          }
+          const declarationName = getNameOfDeclaration(node) || node;
+          forEach(symbol.declarations, (declaration, index) => {
+            const decl = getNameOfDeclaration(declaration) || declaration;
+            const diag3 = messageNeedsName ? createDiagnosticForNode2(decl, message, getDisplayName(declaration)) : createDiagnosticForNode2(decl, message);
+            file.bindDiagnostics.push(
+              multipleDefaultExports ? addRelatedInfo(diag3, createDiagnosticForNode2(declarationName, index === 0 ? Diagnostics.Another_export_default_is_here : Diagnostics.and_here)) : diag3
+            );
+            if (multipleDefaultExports) {
+              relatedInformation.push(createDiagnosticForNode2(decl, Diagnostics.The_first_export_default_is_here));
+            }
+          });
+          const diag2 = messageNeedsName ? createDiagnosticForNode2(declarationName, message, getDisplayName(node)) : createDiagnosticForNode2(declarationName, message);
+          file.bindDiagnostics.push(addRelatedInfo(diag2, ...relatedInformation));
+          symbol = createSymbol(0 /* None */, name);
+        }
+      }
+    }
+    addDeclarationToSymbol(symbol, node, includes);
+    if (symbol.parent) {
+      Debug.assert(symbol.parent === parent3, "Existing symbol parent should match new one");
+    } else {
+      symbol.parent = parent3;
+    }
+    return symbol;
+  }
+  function declareModuleMember(node, symbolFlags, symbolExcludes) {
+    const hasExportModifier = !!(getCombinedModifierFlags(node) & 32 /* Export */) || jsdocTreatAsExported(node);
+    if (symbolFlags & 2097152 /* Alias */) {
+      if (node.kind === 282 /* ExportSpecifier */ || node.kind === 272 /* ImportEqualsDeclaration */ && hasExportModifier) {
+        return declareSymbol(container.symbol.exports, container.symbol, node, symbolFlags, symbolExcludes);
+      } else {
+        Debug.assertNode(container, canHaveLocals);
+        return declareSymbol(
+          container.locals,
+          /*parent*/
+          void 0,
+          node,
+          symbolFlags,
+          symbolExcludes
+        );
+      }
+    } else {
+      if (isJSDocTypeAlias(node)) Debug.assert(isInJSFile(node));
+      if (!isAmbientModule(node) && (hasExportModifier || container.flags & 128 /* ExportContext */)) {
+        if (!canHaveLocals(container) || !container.locals || hasSyntacticModifier(node, 2048 /* Default */) && !getDeclarationName(node)) {
+          return declareSymbol(container.symbol.exports, container.symbol, node, symbolFlags, symbolExcludes);
+        }
+        const exportKind = symbolFlags & 111551 /* Value */ ? 1048576 /* ExportValue */ : 0;
+        const local = declareSymbol(
+          container.locals,
+          /*parent*/
+          void 0,
+          node,
+          exportKind,
+          symbolExcludes
+        );
+        local.exportSymbol = declareSymbol(container.symbol.exports, container.symbol, node, symbolFlags, symbolExcludes);
+        node.localSymbol = local;
+        return local;
+      } else {
+        Debug.assertNode(container, canHaveLocals);
+        return declareSymbol(
+          container.locals,
+          /*parent*/
+          void 0,
+          node,
+          symbolFlags,
+          symbolExcludes
+        );
+      }
+    }
+  }
+  function jsdocTreatAsExported(node) {
+    if (node.parent && isModuleDeclaration(node)) {
+      node = node.parent;
+    }
+    if (!isJSDocTypeAlias(node)) return false;
+    if (!isJSDocEnumTag(node) && !!node.fullName) return true;
+    const declName = getNameOfDeclaration(node);
+    if (!declName) return false;
+    if (isPropertyAccessEntityNameExpression(declName.parent) && isTopLevelNamespaceAssignment(declName.parent)) return true;
+    if (isDeclaration(declName.parent) && getCombinedModifierFlags(declName.parent) & 32 /* Export */) return true;
+    return false;
+  }
+  function bindContainer(node, containerFlags) {
+    const saveContainer = container;
+    const saveThisParentContainer = thisParentContainer;
+    const savedBlockScopeContainer = blockScopeContainer;
+    const savedInReturnPosition = inReturnPosition;
+    if (node.kind === 220 /* ArrowFunction */ && node.body.kind !== 242 /* Block */) inReturnPosition = true;
+    if (containerFlags & 1 /* IsContainer */) {
+      if (node.kind !== 220 /* ArrowFunction */) {
+        thisParentContainer = container;
+      }
+      container = blockScopeContainer = node;
+      if (containerFlags & 32 /* HasLocals */) {
+        container.locals = createSymbolTable();
+        addToContainerChain(container);
+      }
+    } else if (containerFlags & 2 /* IsBlockScopedContainer */) {
+      blockScopeContainer = node;
+      if (containerFlags & 32 /* HasLocals */) {
+        blockScopeContainer.locals = void 0;
+      }
+    }
+    if (containerFlags & 4 /* IsControlFlowContainer */) {
+      const saveCurrentFlow = currentFlow;
+      const saveBreakTarget = currentBreakTarget;
+      const saveContinueTarget = currentContinueTarget;
+      const saveReturnTarget = currentReturnTarget;
+      const saveExceptionTarget = currentExceptionTarget;
+      const saveActiveLabelList = activeLabelList;
+      const saveHasExplicitReturn = hasExplicitReturn;
+      const isImmediatelyInvoked = containerFlags & 16 /* IsFunctionExpression */ && !hasSyntacticModifier(node, 1024 /* Async */) && !node.asteriskToken && !!getImmediatelyInvokedFunctionExpression(node) || node.kind === 176 /* ClassStaticBlockDeclaration */;
+      if (!isImmediatelyInvoked) {
+        currentFlow = createFlowNode(
+          2 /* Start */,
+          /*node*/
+          void 0,
+          /*antecedent*/
+          void 0
+        );
+        if (containerFlags & (16 /* IsFunctionExpression */ | 128 /* IsObjectLiteralOrClassExpressionMethodOrAccessor */)) {
+          currentFlow.node = node;
+        }
+      }
+      currentReturnTarget = isImmediatelyInvoked || node.kind === 177 /* Constructor */ || isInJSFile(node) && (node.kind === 263 /* FunctionDeclaration */ || node.kind === 219 /* FunctionExpression */) ? createBranchLabel() : void 0;
+      currentExceptionTarget = void 0;
+      currentBreakTarget = void 0;
+      currentContinueTarget = void 0;
+      activeLabelList = void 0;
+      hasExplicitReturn = false;
+      bindChildren(node);
+      node.flags &= ~5632 /* ReachabilityAndEmitFlags */;
+      if (!(currentFlow.flags & 1 /* Unreachable */) && containerFlags & 8 /* IsFunctionLike */ && nodeIsPresent(node.body)) {
+        node.flags |= 512 /* HasImplicitReturn */;
+        if (hasExplicitReturn) node.flags |= 1024 /* HasExplicitReturn */;
+        node.endFlowNode = currentFlow;
+      }
+      if (node.kind === 308 /* SourceFile */) {
+        node.flags |= emitFlags;
+        node.endFlowNode = currentFlow;
+      }
+      if (currentReturnTarget) {
+        addAntecedent(currentReturnTarget, currentFlow);
+        currentFlow = finishFlowLabel(currentReturnTarget);
+        if (node.kind === 177 /* Constructor */ || node.kind === 176 /* ClassStaticBlockDeclaration */ || isInJSFile(node) && (node.kind === 263 /* FunctionDeclaration */ || node.kind === 219 /* FunctionExpression */)) {
+          node.returnFlowNode = currentFlow;
+        }
+      }
+      if (!isImmediatelyInvoked) {
+        currentFlow = saveCurrentFlow;
+      }
+      currentBreakTarget = saveBreakTarget;
+      currentContinueTarget = saveContinueTarget;
+      currentReturnTarget = saveReturnTarget;
+      currentExceptionTarget = saveExceptionTarget;
+      activeLabelList = saveActiveLabelList;
+      hasExplicitReturn = saveHasExplicitReturn;
+    } else if (containerFlags & 64 /* IsInterface */) {
+      seenThisKeyword = false;
+      bindChildren(node);
+      Debug.assertNotNode(node, isIdentifier);
+      node.flags = seenThisKeyword ? node.flags | 256 /* ContainsThis */ : node.flags & ~256 /* ContainsThis */;
+    } else {
+      bindChildren(node);
+    }
+    inReturnPosition = savedInReturnPosition;
+    container = saveContainer;
+    thisParentContainer = saveThisParentContainer;
+    blockScopeContainer = savedBlockScopeContainer;
+  }
+  function bindEachFunctionsFirst(nodes) {
+    bindEach(nodes, (n) => n.kind === 263 /* FunctionDeclaration */ ? bind(n) : void 0);
+    bindEach(nodes, (n) => n.kind !== 263 /* FunctionDeclaration */ ? bind(n) : void 0);
+  }
+  function bindEach(nodes, bindFunction = bind) {
+    if (nodes === void 0) {
+      return;
+    }
+    forEach(nodes, bindFunction);
+  }
+  function bindEachChild(node) {
+    forEachChild(node, bind, bindEach);
+  }
+  function bindChildren(node) {
+    const saveInAssignmentPattern = inAssignmentPattern;
+    inAssignmentPattern = false;
+    if (checkUnreachable(node)) {
+      if (canHaveFlowNode(node) && node.flowNode) {
+        node.flowNode = void 0;
+      }
+      bindEachChild(node);
+      bindJSDoc(node);
+      inAssignmentPattern = saveInAssignmentPattern;
+      return;
+    }
+    if (node.kind >= 244 /* FirstStatement */ && node.kind <= 260 /* LastStatement */ && (!options.allowUnreachableCode || node.kind === 254 /* ReturnStatement */)) {
+      node.flowNode = currentFlow;
+    }
+    switch (node.kind) {
+      case 248 /* WhileStatement */:
+        bindWhileStatement(node);
+        break;
+      case 247 /* DoStatement */:
+        bindDoStatement(node);
+        break;
+      case 249 /* ForStatement */:
+        bindForStatement(node);
+        break;
+      case 250 /* ForInStatement */:
+      case 251 /* ForOfStatement */:
+        bindForInOrForOfStatement(node);
+        break;
+      case 246 /* IfStatement */:
+        bindIfStatement(node);
+        break;
+      case 254 /* ReturnStatement */:
+      case 258 /* ThrowStatement */:
+        bindReturnOrThrow(node);
+        break;
+      case 253 /* BreakStatement */:
+      case 252 /* ContinueStatement */:
+        bindBreakOrContinueStatement(node);
+        break;
+      case 259 /* TryStatement */:
+        bindTryStatement(node);
+        break;
+      case 256 /* SwitchStatement */:
+        bindSwitchStatement(node);
+        break;
+      case 270 /* CaseBlock */:
+        bindCaseBlock(node);
+        break;
+      case 297 /* CaseClause */:
+        bindCaseClause(node);
+        break;
+      case 245 /* ExpressionStatement */:
+        bindExpressionStatement(node);
+        break;
+      case 257 /* LabeledStatement */:
+        bindLabeledStatement(node);
+        break;
+      case 225 /* PrefixUnaryExpression */:
+        bindPrefixUnaryExpressionFlow(node);
+        break;
+      case 226 /* PostfixUnaryExpression */:
+        bindPostfixUnaryExpressionFlow(node);
+        break;
+      case 227 /* BinaryExpression */:
+        if (isDestructuringAssignment(node)) {
+          inAssignmentPattern = saveInAssignmentPattern;
+          bindDestructuringAssignmentFlow(node);
+          return;
+        }
+        bindBinaryExpressionFlow(node);
+        break;
+      case 221 /* DeleteExpression */:
+        bindDeleteExpressionFlow(node);
+        break;
+      case 228 /* ConditionalExpression */:
+        bindConditionalExpressionFlow(node);
+        break;
+      case 261 /* VariableDeclaration */:
+        bindVariableDeclarationFlow(node);
+        break;
+      case 212 /* PropertyAccessExpression */:
+      case 213 /* ElementAccessExpression */:
+        bindAccessExpressionFlow(node);
+        break;
+      case 214 /* CallExpression */:
+        bindCallExpressionFlow(node);
+        break;
+      case 236 /* NonNullExpression */:
+        bindNonNullExpressionFlow(node);
+        break;
+      case 347 /* JSDocTypedefTag */:
+      case 339 /* JSDocCallbackTag */:
+      case 341 /* JSDocEnumTag */:
+        bindJSDocTypeAlias(node);
+        break;
+      case 352 /* JSDocImportTag */:
+        bindJSDocImportTag(node);
+        break;
+      // In source files and blocks, bind functions first to match hoisting that occurs at runtime
+      case 308 /* SourceFile */: {
+        bindEachFunctionsFirst(node.statements);
+        bind(node.endOfFileToken);
+        break;
+      }
+      case 242 /* Block */:
+      case 269 /* ModuleBlock */:
+        bindEachFunctionsFirst(node.statements);
+        break;
+      case 209 /* BindingElement */:
+        bindBindingElementFlow(node);
+        break;
+      case 170 /* Parameter */:
+        bindParameterFlow(node);
+        break;
+      case 211 /* ObjectLiteralExpression */:
+      case 210 /* ArrayLiteralExpression */:
+      case 304 /* PropertyAssignment */:
+      case 231 /* SpreadElement */:
+        inAssignmentPattern = saveInAssignmentPattern;
+      // falls through
+      default:
+        bindEachChild(node);
+        break;
+    }
+    bindJSDoc(node);
+    inAssignmentPattern = saveInAssignmentPattern;
+  }
+  function isNarrowingExpression(expr) {
+    switch (expr.kind) {
+      case 80 /* Identifier */:
+      case 110 /* ThisKeyword */:
+        return true;
+      case 212 /* PropertyAccessExpression */:
+      case 213 /* ElementAccessExpression */:
+        return containsNarrowableReference(expr);
+      case 214 /* CallExpression */:
+        return hasNarrowableArgument(expr);
+      case 218 /* ParenthesizedExpression */:
+        if (isJSDocTypeAssertion(expr)) {
+          return false;
+        }
+      // fallthrough
+      case 236 /* NonNullExpression */:
+        return isNarrowingExpression(expr.expression);
+      case 227 /* BinaryExpression */:
+        return isNarrowingBinaryExpression(expr);
+      case 225 /* PrefixUnaryExpression */:
+        return expr.operator === 54 /* ExclamationToken */ && isNarrowingExpression(expr.operand);
+      case 222 /* TypeOfExpression */:
+        return isNarrowingExpression(expr.expression);
+    }
+    return false;
+  }
+  function isNarrowableReference(expr) {
+    switch (expr.kind) {
+      case 80 /* Identifier */:
+      case 110 /* ThisKeyword */:
+      case 108 /* SuperKeyword */:
+      case 237 /* MetaProperty */:
+        return true;
+      case 212 /* PropertyAccessExpression */:
+      case 218 /* ParenthesizedExpression */:
+      case 236 /* NonNullExpression */:
+        return isNarrowableReference(expr.expression);
+      case 213 /* ElementAccessExpression */:
+        return (isStringOrNumericLiteralLike(expr.argumentExpression) || isEntityNameExpression(expr.argumentExpression)) && isNarrowableReference(expr.expression);
+      case 227 /* BinaryExpression */:
+        return expr.operatorToken.kind === 28 /* CommaToken */ && isNarrowableReference(expr.right) || isAssignmentOperator(expr.operatorToken.kind) && isLeftHandSideExpression(expr.left);
+    }
+    return false;
+  }
+  function containsNarrowableReference(expr) {
+    return isNarrowableReference(expr) || isOptionalChain(expr) && containsNarrowableReference(expr.expression);
+  }
+  function hasNarrowableArgument(expr) {
+    if (expr.arguments) {
+      for (const argument of expr.arguments) {
+        if (containsNarrowableReference(argument)) {
+          return true;
+        }
+      }
+    }
+    if (expr.expression.kind === 212 /* PropertyAccessExpression */ && containsNarrowableReference(expr.expression.expression)) {
+      return true;
+    }
+    return false;
+  }
+  function isNarrowingTypeofOperands(expr1, expr2) {
+    return isTypeOfExpression(expr1) && isNarrowableOperand(expr1.expression) && isStringLiteralLike(expr2);
+  }
+  function isNarrowingBinaryExpression(expr) {
+    switch (expr.operatorToken.kind) {
+      case 64 /* EqualsToken */:
+      case 76 /* BarBarEqualsToken */:
+      case 77 /* AmpersandAmpersandEqualsToken */:
+      case 78 /* QuestionQuestionEqualsToken */:
+        return containsNarrowableReference(expr.left);
+      case 35 /* EqualsEqualsToken */:
+      case 36 /* ExclamationEqualsToken */:
+      case 37 /* EqualsEqualsEqualsToken */:
+      case 38 /* ExclamationEqualsEqualsToken */:
+        const left = skipParentheses(expr.left);
+        const right = skipParentheses(expr.right);
+        return isNarrowableOperand(left) || isNarrowableOperand(right) || isNarrowingTypeofOperands(right, left) || isNarrowingTypeofOperands(left, right) || (isBooleanLiteral(right) && isNarrowingExpression(left) || isBooleanLiteral(left) && isNarrowingExpression(right));
+      case 104 /* InstanceOfKeyword */:
+        return isNarrowableOperand(expr.left);
+      case 103 /* InKeyword */:
+        return isNarrowingExpression(expr.right);
+      case 28 /* CommaToken */:
+        return isNarrowingExpression(expr.right);
+    }
+    return false;
+  }
+  function isNarrowableOperand(expr) {
+    switch (expr.kind) {
+      case 218 /* ParenthesizedExpression */:
+        return isNarrowableOperand(expr.expression);
+      case 227 /* BinaryExpression */:
+        switch (expr.operatorToken.kind) {
+          case 64 /* EqualsToken */:
+            return isNarrowableOperand(expr.left);
+          case 28 /* CommaToken */:
+            return isNarrowableOperand(expr.right);
+        }
+    }
+    return containsNarrowableReference(expr);
+  }
+  function createBranchLabel() {
+    return createFlowNode(
+      4 /* BranchLabel */,
+      /*node*/
+      void 0,
+      /*antecedent*/
+      void 0
+    );
+  }
+  function createLoopLabel() {
+    return createFlowNode(
+      8 /* LoopLabel */,
+      /*node*/
+      void 0,
+      /*antecedent*/
+      void 0
+    );
+  }
+  function createReduceLabel(target, antecedents, antecedent) {
+    return createFlowNode(1024 /* ReduceLabel */, { target, antecedents }, antecedent);
+  }
+  function setFlowNodeReferenced(flow) {
+    flow.flags |= flow.flags & 2048 /* Referenced */ ? 4096 /* Shared */ : 2048 /* Referenced */;
+  }
+  function addAntecedent(label, antecedent) {
+    if (!(antecedent.flags & 1 /* Unreachable */) && !contains(label.antecedent, antecedent)) {
+      (label.antecedent || (label.antecedent = [])).push(antecedent);
+      setFlowNodeReferenced(antecedent);
+    }
+  }
+  function createFlowCondition(flags, antecedent, expression) {
+    if (antecedent.flags & 1 /* Unreachable */) {
+      return antecedent;
+    }
+    if (!expression) {
+      return flags & 32 /* TrueCondition */ ? antecedent : unreachableFlow;
+    }
+    if ((expression.kind === 112 /* TrueKeyword */ && flags & 64 /* FalseCondition */ || expression.kind === 97 /* FalseKeyword */ && flags & 32 /* TrueCondition */) && !isExpressionOfOptionalChainRoot(expression) && !isNullishCoalesce(expression.parent)) {
+      return unreachableFlow;
+    }
+    if (!isNarrowingExpression(expression)) {
+      return antecedent;
+    }
+    setFlowNodeReferenced(antecedent);
+    return createFlowNode(flags, expression, antecedent);
+  }
+  function createFlowSwitchClause(antecedent, switchStatement, clauseStart, clauseEnd) {
+    setFlowNodeReferenced(antecedent);
+    return createFlowNode(128 /* SwitchClause */, { switchStatement, clauseStart, clauseEnd }, antecedent);
+  }
+  function createFlowMutation(flags, antecedent, node) {
+    setFlowNodeReferenced(antecedent);
+    hasFlowEffects = true;
+    const result = createFlowNode(flags, node, antecedent);
+    if (currentExceptionTarget) {
+      addAntecedent(currentExceptionTarget, result);
+    }
+    return result;
+  }
+  function createFlowCall(antecedent, node) {
+    setFlowNodeReferenced(antecedent);
+    hasFlowEffects = true;
+    return createFlowNode(512 /* Call */, node, antecedent);
+  }
+  function finishFlowLabel(flow) {
+    const antecedents = flow.antecedent;
+    if (!antecedents) {
+      return unreachableFlow;
+    }
+    if (antecedents.length === 1) {
+      return antecedents[0];
+    }
+    return flow;
+  }
+  function isStatementCondition(node) {
+    const parent3 = node.parent;
+    switch (parent3.kind) {
+      case 246 /* IfStatement */:
+      case 248 /* WhileStatement */:
+      case 247 /* DoStatement */:
+        return parent3.expression === node;
+      case 249 /* ForStatement */:
+      case 228 /* ConditionalExpression */:
+        return parent3.condition === node;
+    }
+    return false;
+  }
+  function isLogicalExpression(node) {
+    while (true) {
+      if (node.kind === 218 /* ParenthesizedExpression */) {
+        node = node.expression;
+      } else if (node.kind === 225 /* PrefixUnaryExpression */ && node.operator === 54 /* ExclamationToken */) {
+        node = node.operand;
+      } else {
+        return isLogicalOrCoalescingBinaryExpression(node);
+      }
+    }
+  }
+  function isLogicalAssignmentExpression(node) {
+    return isLogicalOrCoalescingAssignmentExpression(skipParentheses(node));
+  }
+  function isTopLevelLogicalExpression(node) {
+    while (isParenthesizedExpression(node.parent) || isPrefixUnaryExpression(node.parent) && node.parent.operator === 54 /* ExclamationToken */) {
+      node = node.parent;
+    }
+    return !isStatementCondition(node) && !isLogicalExpression(node.parent) && !(isOptionalChain(node.parent) && node.parent.expression === node);
+  }
+  function doWithConditionalBranches(action, value, trueTarget, falseTarget) {
+    const savedTrueTarget = currentTrueTarget;
+    const savedFalseTarget = currentFalseTarget;
+    currentTrueTarget = trueTarget;
+    currentFalseTarget = falseTarget;
+    action(value);
+    currentTrueTarget = savedTrueTarget;
+    currentFalseTarget = savedFalseTarget;
+  }
+  function bindCondition(node, trueTarget, falseTarget) {
+    doWithConditionalBranches(bind, node, trueTarget, falseTarget);
+    if (!node || !isLogicalAssignmentExpression(node) && !isLogicalExpression(node) && !(isOptionalChain(node) && isOutermostOptionalChain(node))) {
+      addAntecedent(trueTarget, createFlowCondition(32 /* TrueCondition */, currentFlow, node));
+      addAntecedent(falseTarget, createFlowCondition(64 /* FalseCondition */, currentFlow, node));
+    }
+  }
+  function bindIterativeStatement(node, breakTarget, continueTarget) {
+    const saveBreakTarget = currentBreakTarget;
+    const saveContinueTarget = currentContinueTarget;
+    currentBreakTarget = breakTarget;
+    currentContinueTarget = continueTarget;
+    bind(node);
+    currentBreakTarget = saveBreakTarget;
+    currentContinueTarget = saveContinueTarget;
+  }
+  function setContinueTarget(node, target) {
+    let label = activeLabelList;
+    while (label && node.parent.kind === 257 /* LabeledStatement */) {
+      label.continueTarget = target;
+      label = label.next;
+      node = node.parent;
+    }
+    return target;
+  }
+  function bindWhileStatement(node) {
+    const preWhileLabel = setContinueTarget(node, createLoopLabel());
+    const preBodyLabel = createBranchLabel();
+    const postWhileLabel = createBranchLabel();
+    addAntecedent(preWhileLabel, currentFlow);
+    currentFlow = preWhileLabel;
+    bindCondition(node.expression, preBodyLabel, postWhileLabel);
+    currentFlow = finishFlowLabel(preBodyLabel);
+    bindIterativeStatement(node.statement, postWhileLabel, preWhileLabel);
+    addAntecedent(preWhileLabel, currentFlow);
+    currentFlow = finishFlowLabel(postWhileLabel);
+  }
+  function bindDoStatement(node) {
+    const preDoLabel = createLoopLabel();
+    const preConditionLabel = setContinueTarget(node, createBranchLabel());
+    const postDoLabel = createBranchLabel();
+    addAntecedent(preDoLabel, currentFlow);
+    currentFlow = preDoLabel;
+    bindIterativeStatement(node.statement, postDoLabel, preConditionLabel);
+    addAntecedent(preConditionLabel, currentFlow);
+    currentFlow = finishFlowLabel(preConditionLabel);
+    bindCondition(node.expression, preDoLabel, postDoLabel);
+    currentFlow = finishFlowLabel(postDoLabel);
+  }
+  function bindForStatement(node) {
+    const preLoopLabel = setContinueTarget(node, createLoopLabel());
+    const preBodyLabel = createBranchLabel();
+    const preIncrementorLabel = createBranchLabel();
+    const postLoopLabel = createBranchLabel();
+    bind(node.initializer);
+    addAntecedent(preLoopLabel, currentFlow);
+    currentFlow = preLoopLabel;
+    bindCondition(node.condition, preBodyLabel, postLoopLabel);
+    currentFlow = finishFlowLabel(preBodyLabel);
+    bindIterativeStatement(node.statement, postLoopLabel, preIncrementorLabel);
+    addAntecedent(preIncrementorLabel, currentFlow);
+    currentFlow = finishFlowLabel(preIncrementorLabel);
+    bind(node.incrementor);
+    addAntecedent(preLoopLabel, currentFlow);
+    currentFlow = finishFlowLabel(postLoopLabel);
+  }
+  function bindForInOrForOfStatement(node) {
+    const preLoopLabel = setContinueTarget(node, createLoopLabel());
+    const postLoopLabel = createBranchLabel();
+    bind(node.expression);
+    addAntecedent(preLoopLabel, currentFlow);
+    currentFlow = preLoopLabel;
+    if (node.kind === 251 /* ForOfStatement */) {
+      bind(node.awaitModifier);
+    }
+    addAntecedent(postLoopLabel, currentFlow);
+    bind(node.initializer);
+    if (node.initializer.kind !== 262 /* VariableDeclarationList */) {
+      bindAssignmentTargetFlow(node.initializer);
+    }
+    bindIterativeStatement(node.statement, postLoopLabel, preLoopLabel);
+    addAntecedent(preLoopLabel, currentFlow);
+    currentFlow = finishFlowLabel(postLoopLabel);
+  }
+  function bindIfStatement(node) {
+    const thenLabel = createBranchLabel();
+    const elseLabel = createBranchLabel();
+    const postIfLabel = createBranchLabel();
+    bindCondition(node.expression, thenLabel, elseLabel);
+    currentFlow = finishFlowLabel(thenLabel);
+    bind(node.thenStatement);
+    addAntecedent(postIfLabel, currentFlow);
+    currentFlow = finishFlowLabel(elseLabel);
+    bind(node.elseStatement);
+    addAntecedent(postIfLabel, currentFlow);
+    currentFlow = finishFlowLabel(postIfLabel);
+  }
+  function bindReturnOrThrow(node) {
+    const savedInReturnPosition = inReturnPosition;
+    inReturnPosition = true;
+    bind(node.expression);
+    inReturnPosition = savedInReturnPosition;
+    if (node.kind === 254 /* ReturnStatement */) {
+      hasExplicitReturn = true;
+      if (currentReturnTarget) {
+        addAntecedent(currentReturnTarget, currentFlow);
+      }
+    }
+    currentFlow = unreachableFlow;
+    hasFlowEffects = true;
+  }
+  function findActiveLabel(name) {
+    for (let label = activeLabelList; label; label = label.next) {
+      if (label.name === name) {
+        return label;
+      }
+    }
+    return void 0;
+  }
+  function bindBreakOrContinueFlow(node, breakTarget, continueTarget) {
+    const flowLabel = node.kind === 253 /* BreakStatement */ ? breakTarget : continueTarget;
+    if (flowLabel) {
+      addAntecedent(flowLabel, currentFlow);
+      currentFlow = unreachableFlow;
+      hasFlowEffects = true;
+    }
+  }
+  function bindBreakOrContinueStatement(node) {
+    bind(node.label);
+    if (node.label) {
+      const activeLabel = findActiveLabel(node.label.escapedText);
+      if (activeLabel) {
+        activeLabel.referenced = true;
+        bindBreakOrContinueFlow(node, activeLabel.breakTarget, activeLabel.continueTarget);
+      }
+    } else {
+      bindBreakOrContinueFlow(node, currentBreakTarget, currentContinueTarget);
+    }
+  }
+  function bindTryStatement(node) {
+    const saveReturnTarget = currentReturnTarget;
+    const saveExceptionTarget = currentExceptionTarget;
+    const normalExitLabel = createBranchLabel();
+    const returnLabel = createBranchLabel();
+    let exceptionLabel = createBranchLabel();
+    if (node.finallyBlock) {
+      currentReturnTarget = returnLabel;
+    }
+    addAntecedent(exceptionLabel, currentFlow);
+    currentExceptionTarget = exceptionLabel;
+    bind(node.tryBlock);
+    addAntecedent(normalExitLabel, currentFlow);
+    if (node.catchClause) {
+      currentFlow = finishFlowLabel(exceptionLabel);
+      exceptionLabel = createBranchLabel();
+      addAntecedent(exceptionLabel, currentFlow);
+      currentExceptionTarget = exceptionLabel;
+      bind(node.catchClause);
+      addAntecedent(normalExitLabel, currentFlow);
+    }
+    currentReturnTarget = saveReturnTarget;
+    currentExceptionTarget = saveExceptionTarget;
+    if (node.finallyBlock) {
+      const finallyLabel = createBranchLabel();
+      finallyLabel.antecedent = concatenate(concatenate(normalExitLabel.antecedent, exceptionLabel.antecedent), returnLabel.antecedent);
+      currentFlow = finallyLabel;
+      bind(node.finallyBlock);
+      if (currentFlow.flags & 1 /* Unreachable */) {
+        currentFlow = unreachableFlow;
+      } else {
+        if (currentReturnTarget && returnLabel.antecedent) {
+          addAntecedent(currentReturnTarget, createReduceLabel(finallyLabel, returnLabel.antecedent, currentFlow));
+        }
+        if (currentExceptionTarget && exceptionLabel.antecedent) {
+          addAntecedent(currentExceptionTarget, createReduceLabel(finallyLabel, exceptionLabel.antecedent, currentFlow));
+        }
+        currentFlow = normalExitLabel.antecedent ? createReduceLabel(finallyLabel, normalExitLabel.antecedent, currentFlow) : unreachableFlow;
+      }
+    } else {
+      currentFlow = finishFlowLabel(normalExitLabel);
+    }
+  }
+  function bindSwitchStatement(node) {
+    const postSwitchLabel = createBranchLabel();
+    bind(node.expression);
+    const saveBreakTarget = currentBreakTarget;
+    const savePreSwitchCaseFlow = preSwitchCaseFlow;
+    currentBreakTarget = postSwitchLabel;
+    preSwitchCaseFlow = currentFlow;
+    bind(node.caseBlock);
+    addAntecedent(postSwitchLabel, currentFlow);
+    const hasDefault = forEach(node.caseBlock.clauses, (c) => c.kind === 298 /* DefaultClause */);
+    node.possiblyExhaustive = !hasDefault && !postSwitchLabel.antecedent;
+    if (!hasDefault) {
+      addAntecedent(postSwitchLabel, createFlowSwitchClause(preSwitchCaseFlow, node, 0, 0));
+    }
+    currentBreakTarget = saveBreakTarget;
+    preSwitchCaseFlow = savePreSwitchCaseFlow;
+    currentFlow = finishFlowLabel(postSwitchLabel);
+  }
+  function bindCaseBlock(node) {
+    const clauses = node.clauses;
+    const isNarrowingSwitch = node.parent.expression.kind === 112 /* TrueKeyword */ || isNarrowingExpression(node.parent.expression);
+    let fallthroughFlow = unreachableFlow;
+    for (let i = 0; i < clauses.length; i++) {
+      const clauseStart = i;
+      while (!clauses[i].statements.length && i + 1 < clauses.length) {
+        if (fallthroughFlow === unreachableFlow) {
+          currentFlow = preSwitchCaseFlow;
+        }
+        bind(clauses[i]);
+        i++;
+      }
+      const preCaseLabel = createBranchLabel();
+      addAntecedent(preCaseLabel, isNarrowingSwitch ? createFlowSwitchClause(preSwitchCaseFlow, node.parent, clauseStart, i + 1) : preSwitchCaseFlow);
+      addAntecedent(preCaseLabel, fallthroughFlow);
+      currentFlow = finishFlowLabel(preCaseLabel);
+      const clause = clauses[i];
+      bind(clause);
+      fallthroughFlow = currentFlow;
+      if (!(currentFlow.flags & 1 /* Unreachable */) && i !== clauses.length - 1 && options.noFallthroughCasesInSwitch) {
+        clause.fallthroughFlowNode = currentFlow;
+      }
+    }
+  }
+  function bindCaseClause(node) {
+    const saveCurrentFlow = currentFlow;
+    currentFlow = preSwitchCaseFlow;
+    bind(node.expression);
+    currentFlow = saveCurrentFlow;
+    bindEach(node.statements);
+  }
+  function bindExpressionStatement(node) {
+    bind(node.expression);
+    maybeBindExpressionFlowIfCall(node.expression);
+  }
+  function maybeBindExpressionFlowIfCall(node) {
+    if (node.kind === 214 /* CallExpression */) {
+      const call = node;
+      if (call.expression.kind !== 108 /* SuperKeyword */ && isDottedName(call.expression)) {
+        currentFlow = createFlowCall(currentFlow, call);
+      }
+    }
+  }
+  function bindLabeledStatement(node) {
+    const postStatementLabel = createBranchLabel();
+    activeLabelList = {
+      next: activeLabelList,
+      name: node.label.escapedText,
+      breakTarget: postStatementLabel,
+      continueTarget: void 0,
+      referenced: false
+    };
+    bind(node.label);
+    bind(node.statement);
+    if (!activeLabelList.referenced && !options.allowUnusedLabels) {
+      errorOrSuggestionOnNode(unusedLabelIsError(options), node.label, Diagnostics.Unused_label);
+    }
+    activeLabelList = activeLabelList.next;
+    addAntecedent(postStatementLabel, currentFlow);
+    currentFlow = finishFlowLabel(postStatementLabel);
+  }
+  function bindDestructuringTargetFlow(node) {
+    if (node.kind === 227 /* BinaryExpression */ && node.operatorToken.kind === 64 /* EqualsToken */) {
+      bindAssignmentTargetFlow(node.left);
+    } else {
+      bindAssignmentTargetFlow(node);
+    }
+  }
+  function bindAssignmentTargetFlow(node) {
+    if (isNarrowableReference(node)) {
+      currentFlow = createFlowMutation(16 /* Assignment */, currentFlow, node);
+    } else if (node.kind === 210 /* ArrayLiteralExpression */) {
+      for (const e of node.elements) {
+        if (e.kind === 231 /* SpreadElement */) {
+          bindAssignmentTargetFlow(e.expression);
+        } else {
+          bindDestructuringTargetFlow(e);
+        }
+      }
+    } else if (node.kind === 211 /* ObjectLiteralExpression */) {
+      for (const p of node.properties) {
+        if (p.kind === 304 /* PropertyAssignment */) {
+          bindDestructuringTargetFlow(p.initializer);
+        } else if (p.kind === 305 /* ShorthandPropertyAssignment */) {
+          bindAssignmentTargetFlow(p.name);
+        } else if (p.kind === 306 /* SpreadAssignment */) {
+          bindAssignmentTargetFlow(p.expression);
+        }
+      }
+    }
+  }
+  function bindLogicalLikeExpression(node, trueTarget, falseTarget) {
+    const preRightLabel = createBranchLabel();
+    if (node.operatorToken.kind === 56 /* AmpersandAmpersandToken */ || node.operatorToken.kind === 77 /* AmpersandAmpersandEqualsToken */) {
+      bindCondition(node.left, preRightLabel, falseTarget);
+    } else {
+      bindCondition(node.left, trueTarget, preRightLabel);
+    }
+    currentFlow = finishFlowLabel(preRightLabel);
+    bind(node.operatorToken);
+    if (isLogicalOrCoalescingAssignmentOperator(node.operatorToken.kind)) {
+      doWithConditionalBranches(bind, node.right, trueTarget, falseTarget);
+      bindAssignmentTargetFlow(node.left);
+      addAntecedent(trueTarget, createFlowCondition(32 /* TrueCondition */, currentFlow, node));
+      addAntecedent(falseTarget, createFlowCondition(64 /* FalseCondition */, currentFlow, node));
+    } else {
+      bindCondition(node.right, trueTarget, falseTarget);
+    }
+  }
+  function bindPrefixUnaryExpressionFlow(node) {
+    if (node.operator === 54 /* ExclamationToken */) {
+      const saveTrueTarget = currentTrueTarget;
+      currentTrueTarget = currentFalseTarget;
+      currentFalseTarget = saveTrueTarget;
+      bindEachChild(node);
+      currentFalseTarget = currentTrueTarget;
+      currentTrueTarget = saveTrueTarget;
+    } else {
+      bindEachChild(node);
+      if (node.operator === 46 /* PlusPlusToken */ || node.operator === 47 /* MinusMinusToken */) {
+        bindAssignmentTargetFlow(node.operand);
+      }
+    }
+  }
+  function bindPostfixUnaryExpressionFlow(node) {
+    bindEachChild(node);
+    if (node.operator === 46 /* PlusPlusToken */ || node.operator === 47 /* MinusMinusToken */) {
+      bindAssignmentTargetFlow(node.operand);
+    }
+  }
+  function bindDestructuringAssignmentFlow(node) {
+    if (inAssignmentPattern) {
+      inAssignmentPattern = false;
+      bind(node.operatorToken);
+      bind(node.right);
+      inAssignmentPattern = true;
+      bind(node.left);
+    } else {
+      inAssignmentPattern = true;
+      bind(node.left);
+      inAssignmentPattern = false;
+      bind(node.operatorToken);
+      bind(node.right);
+    }
+    bindAssignmentTargetFlow(node.left);
+  }
+  function createBindBinaryExpressionFlow() {
+    return createBinaryExpressionTrampoline(
+      onEnter,
+      onLeft,
+      onOperator,
+      onRight,
+      onExit,
+      /*foldState*/
+      void 0
+    );
+    function onEnter(node, state) {
+      if (state) {
+        state.stackIndex++;
+        setParent(node, parent2);
+        const saveInStrictMode = inStrictMode;
+        bindWorker(node);
+        const saveParent = parent2;
+        parent2 = node;
+        state.skip = false;
+        state.inStrictModeStack[state.stackIndex] = saveInStrictMode;
+        state.parentStack[state.stackIndex] = saveParent;
+      } else {
+        state = {
+          stackIndex: 0,
+          skip: false,
+          inStrictModeStack: [void 0],
+          parentStack: [void 0]
+        };
+      }
+      const operator = node.operatorToken.kind;
+      if (isLogicalOrCoalescingBinaryOperator(operator) || isLogicalOrCoalescingAssignmentOperator(operator)) {
+        if (isTopLevelLogicalExpression(node)) {
+          const postExpressionLabel = createBranchLabel();
+          const saveCurrentFlow = currentFlow;
+          const saveHasFlowEffects = hasFlowEffects;
+          hasFlowEffects = false;
+          bindLogicalLikeExpression(node, postExpressionLabel, postExpressionLabel);
+          currentFlow = hasFlowEffects ? finishFlowLabel(postExpressionLabel) : saveCurrentFlow;
+          hasFlowEffects || (hasFlowEffects = saveHasFlowEffects);
+        } else {
+          bindLogicalLikeExpression(node, currentTrueTarget, currentFalseTarget);
+        }
+        state.skip = true;
+      }
+      return state;
+    }
+    function onLeft(left, state, node) {
+      if (!state.skip) {
+        const maybeBound = maybeBind2(left);
+        if (node.operatorToken.kind === 28 /* CommaToken */) {
+          maybeBindExpressionFlowIfCall(left);
+        }
+        return maybeBound;
+      }
+    }
+    function onOperator(operatorToken, state, _node) {
+      if (!state.skip) {
+        bind(operatorToken);
+      }
+    }
+    function onRight(right, state, node) {
+      if (!state.skip) {
+        const maybeBound = maybeBind2(right);
+        if (node.operatorToken.kind === 28 /* CommaToken */) {
+          maybeBindExpressionFlowIfCall(right);
+        }
+        return maybeBound;
+      }
+    }
+    function onExit(node, state) {
+      if (!state.skip) {
+        const operator = node.operatorToken.kind;
+        if (isAssignmentOperator(operator) && !isAssignmentTarget(node)) {
+          bindAssignmentTargetFlow(node.left);
+          if (operator === 64 /* EqualsToken */ && node.left.kind === 213 /* ElementAccessExpression */) {
+            const elementAccess = node.left;
+            if (isNarrowableOperand(elementAccess.expression)) {
+              currentFlow = createFlowMutation(256 /* ArrayMutation */, currentFlow, node);
+            }
+          }
+        }
+      }
+      const savedInStrictMode = state.inStrictModeStack[state.stackIndex];
+      const savedParent = state.parentStack[state.stackIndex];
+      if (savedInStrictMode !== void 0) {
+        inStrictMode = savedInStrictMode;
+      }
+      if (savedParent !== void 0) {
+        parent2 = savedParent;
+      }
+      state.skip = false;
+      state.stackIndex--;
+    }
+    function maybeBind2(node) {
+      if (node && isBinaryExpression(node) && !isDestructuringAssignment(node)) {
+        return node;
+      }
+      bind(node);
+    }
+  }
+  function bindDeleteExpressionFlow(node) {
+    bindEachChild(node);
+    if (node.expression.kind === 212 /* PropertyAccessExpression */) {
+      bindAssignmentTargetFlow(node.expression);
+    }
+  }
+  function bindConditionalExpressionFlow(node) {
+    const trueLabel = createBranchLabel();
+    const falseLabel = createBranchLabel();
+    const postExpressionLabel = createBranchLabel();
+    const saveCurrentFlow = currentFlow;
+    const saveHasFlowEffects = hasFlowEffects;
+    hasFlowEffects = false;
+    bindCondition(node.condition, trueLabel, falseLabel);
+    currentFlow = finishFlowLabel(trueLabel);
+    if (inReturnPosition) {
+      node.flowNodeWhenTrue = currentFlow;
+    }
+    bind(node.questionToken);
+    bind(node.whenTrue);
+    addAntecedent(postExpressionLabel, currentFlow);
+    currentFlow = finishFlowLabel(falseLabel);
+    if (inReturnPosition) {
+      node.flowNodeWhenFalse = currentFlow;
+    }
+    bind(node.colonToken);
+    bind(node.whenFalse);
+    addAntecedent(postExpressionLabel, currentFlow);
+    currentFlow = hasFlowEffects ? finishFlowLabel(postExpressionLabel) : saveCurrentFlow;
+    hasFlowEffects || (hasFlowEffects = saveHasFlowEffects);
+  }
+  function bindInitializedVariableFlow(node) {
+    const name = !isOmittedExpression(node) ? node.name : void 0;
+    if (isBindingPattern(name)) {
+      for (const child of name.elements) {
+        bindInitializedVariableFlow(child);
+      }
+    } else {
+      currentFlow = createFlowMutation(16 /* Assignment */, currentFlow, node);
+    }
+  }
+  function bindVariableDeclarationFlow(node) {
+    bindEachChild(node);
+    if (node.initializer || isForInOrOfStatement(node.parent.parent)) {
+      bindInitializedVariableFlow(node);
+    }
+  }
+  function bindBindingElementFlow(node) {
+    bind(node.dotDotDotToken);
+    bind(node.propertyName);
+    bindInitializer(node.initializer);
+    bind(node.name);
+  }
+  function bindParameterFlow(node) {
+    bindEach(node.modifiers);
+    bind(node.dotDotDotToken);
+    bind(node.questionToken);
+    bind(node.type);
+    bindInitializer(node.initializer);
+    bind(node.name);
+  }
+  function bindInitializer(node) {
+    if (!node) {
+      return;
+    }
+    const entryFlow = currentFlow;
+    bind(node);
+    if (entryFlow === unreachableFlow || entryFlow === currentFlow) {
+      return;
+    }
+    const exitFlow = createBranchLabel();
+    addAntecedent(exitFlow, entryFlow);
+    addAntecedent(exitFlow, currentFlow);
+    currentFlow = finishFlowLabel(exitFlow);
+  }
+  function bindJSDocTypeAlias(node) {
+    bind(node.tagName);
+    if (node.kind !== 341 /* JSDocEnumTag */ && node.fullName) {
+      setParent(node.fullName, node);
+      setParentRecursive(
+        node.fullName,
+        /*incremental*/
+        false
+      );
+    }
+    if (typeof node.comment !== "string") {
+      bindEach(node.comment);
+    }
+  }
+  function bindJSDocClassTag(node) {
+    bindEachChild(node);
+    const host = getHostSignatureFromJSDoc(node);
+    if (host && host.kind !== 175 /* MethodDeclaration */) {
+      addDeclarationToSymbol(host.symbol, host, 32 /* Class */);
+    }
+  }
+  function bindJSDocImportTag(node) {
+    bind(node.tagName);
+    bind(node.moduleSpecifier);
+    bind(node.attributes);
+    if (typeof node.comment !== "string") {
+      bindEach(node.comment);
+    }
+  }
+  function bindOptionalExpression(node, trueTarget, falseTarget) {
+    doWithConditionalBranches(bind, node, trueTarget, falseTarget);
+    if (!isOptionalChain(node) || isOutermostOptionalChain(node)) {
+      addAntecedent(trueTarget, createFlowCondition(32 /* TrueCondition */, currentFlow, node));
+      addAntecedent(falseTarget, createFlowCondition(64 /* FalseCondition */, currentFlow, node));
+    }
+  }
+  function bindOptionalChainRest(node) {
+    switch (node.kind) {
+      case 212 /* PropertyAccessExpression */:
+        bind(node.questionDotToken);
+        bind(node.name);
+        break;
+      case 213 /* ElementAccessExpression */:
+        bind(node.questionDotToken);
+        bind(node.argumentExpression);
+        break;
+      case 214 /* CallExpression */:
+        bind(node.questionDotToken);
+        bindEach(node.typeArguments);
+        bindEach(node.arguments);
+        break;
+    }
+  }
+  function bindOptionalChain(node, trueTarget, falseTarget) {
+    const preChainLabel = isOptionalChainRoot(node) ? createBranchLabel() : void 0;
+    bindOptionalExpression(node.expression, preChainLabel || trueTarget, falseTarget);
+    if (preChainLabel) {
+      currentFlow = finishFlowLabel(preChainLabel);
+    }
+    doWithConditionalBranches(bindOptionalChainRest, node, trueTarget, falseTarget);
+    if (isOutermostOptionalChain(node)) {
+      addAntecedent(trueTarget, createFlowCondition(32 /* TrueCondition */, currentFlow, node));
+      addAntecedent(falseTarget, createFlowCondition(64 /* FalseCondition */, currentFlow, node));
+    }
+  }
+  function bindOptionalChainFlow(node) {
+    if (isTopLevelLogicalExpression(node)) {
+      const postExpressionLabel = createBranchLabel();
+      const saveCurrentFlow = currentFlow;
+      const saveHasFlowEffects = hasFlowEffects;
+      bindOptionalChain(node, postExpressionLabel, postExpressionLabel);
+      currentFlow = hasFlowEffects ? finishFlowLabel(postExpressionLabel) : saveCurrentFlow;
+      hasFlowEffects || (hasFlowEffects = saveHasFlowEffects);
+    } else {
+      bindOptionalChain(node, currentTrueTarget, currentFalseTarget);
+    }
+  }
+  function bindNonNullExpressionFlow(node) {
+    if (isOptionalChain(node)) {
+      bindOptionalChainFlow(node);
+    } else {
+      bindEachChild(node);
+    }
+  }
+  function bindAccessExpressionFlow(node) {
+    if (isOptionalChain(node)) {
+      bindOptionalChainFlow(node);
+    } else {
+      bindEachChild(node);
+    }
+  }
+  function bindCallExpressionFlow(node) {
+    if (isOptionalChain(node)) {
+      bindOptionalChainFlow(node);
+    } else {
+      const expr = skipParentheses(node.expression);
+      if (expr.kind === 219 /* FunctionExpression */ || expr.kind === 220 /* ArrowFunction */) {
+        bindEach(node.typeArguments);
+        bindEach(node.arguments);
+        bind(node.expression);
+      } else {
+        bindEachChild(node);
+        if (node.expression.kind === 108 /* SuperKeyword */) {
+          currentFlow = createFlowCall(currentFlow, node);
+        }
+      }
+    }
+    if (node.expression.kind === 212 /* PropertyAccessExpression */) {
+      const propertyAccess = node.expression;
+      if (isIdentifier(propertyAccess.name) && isNarrowableOperand(propertyAccess.expression) && isPushOrUnshiftIdentifier(propertyAccess.name)) {
+        currentFlow = createFlowMutation(256 /* ArrayMutation */, currentFlow, node);
+      }
+    }
+  }
+  function addToContainerChain(next) {
+    if (lastContainer) {
+      lastContainer.nextContainer = next;
+    }
+    lastContainer = next;
+  }
+  function declareSymbolAndAddToSymbolTable(node, symbolFlags, symbolExcludes) {
+    switch (container.kind) {
+      // Modules, source files, and classes need specialized handling for how their
+      // members are declared (for example, a member of a class will go into a specific
+      // symbol table depending on if it is static or not). We defer to specialized
+      // handlers to take care of declaring these child members.
+      case 268 /* ModuleDeclaration */:
+        return declareModuleMember(node, symbolFlags, symbolExcludes);
+      case 308 /* SourceFile */:
+        return declareSourceFileMember(node, symbolFlags, symbolExcludes);
+      case 232 /* ClassExpression */:
+      case 264 /* ClassDeclaration */:
+        return declareClassMember(node, symbolFlags, symbolExcludes);
+      case 267 /* EnumDeclaration */:
+        return declareSymbol(container.symbol.exports, container.symbol, node, symbolFlags, symbolExcludes);
+      case 188 /* TypeLiteral */:
+      case 323 /* JSDocTypeLiteral */:
+      case 211 /* ObjectLiteralExpression */:
+      case 265 /* InterfaceDeclaration */:
+      case 293 /* JsxAttributes */:
+        return declareSymbol(container.symbol.members, container.symbol, node, symbolFlags, symbolExcludes);
+      case 185 /* FunctionType */:
+      case 186 /* ConstructorType */:
+      case 180 /* CallSignature */:
+      case 181 /* ConstructSignature */:
+      case 324 /* JSDocSignature */:
+      case 182 /* IndexSignature */:
+      case 175 /* MethodDeclaration */:
+      case 174 /* MethodSignature */:
+      case 177 /* Constructor */:
+      case 178 /* GetAccessor */:
+      case 179 /* SetAccessor */:
+      case 263 /* FunctionDeclaration */:
+      case 219 /* FunctionExpression */:
+      case 220 /* ArrowFunction */:
+      case 318 /* JSDocFunctionType */:
+      case 176 /* ClassStaticBlockDeclaration */:
+      case 266 /* TypeAliasDeclaration */:
+      case 201 /* MappedType */:
+        if (container.locals) Debug.assertNode(container, canHaveLocals);
+        return declareSymbol(
+          container.locals,
+          /*parent*/
+          void 0,
+          node,
+          symbolFlags,
+          symbolExcludes
+        );
+    }
+  }
+  function declareClassMember(node, symbolFlags, symbolExcludes) {
+    return isStatic(node) ? declareSymbol(container.symbol.exports, container.symbol, node, symbolFlags, symbolExcludes) : declareSymbol(container.symbol.members, container.symbol, node, symbolFlags, symbolExcludes);
+  }
+  function declareSourceFileMember(node, symbolFlags, symbolExcludes) {
+    return isExternalModule(file) ? declareModuleMember(node, symbolFlags, symbolExcludes) : declareSymbol(
+      file.locals,
+      /*parent*/
+      void 0,
+      node,
+      symbolFlags,
+      symbolExcludes
+    );
+  }
+  function hasExportDeclarations(node) {
+    const body = isSourceFile(node) ? node : tryCast(node.body, isModuleBlock);
+    return !!body && body.statements.some((s) => isExportDeclaration(s) || isExportAssignment(s));
+  }
+  function setExportContextFlag(node) {
+    if (node.flags & 33554432 /* Ambient */ && !hasExportDeclarations(node)) {
+      node.flags |= 128 /* ExportContext */;
+    } else {
+      node.flags &= ~128 /* ExportContext */;
+    }
+  }
+  function bindModuleDeclaration(node) {
+    setExportContextFlag(node);
+    if (isAmbientModule(node)) {
+      if (hasSyntacticModifier(node, 32 /* Export */)) {
+        errorOnFirstToken(node, Diagnostics.export_modifier_cannot_be_applied_to_ambient_modules_and_module_augmentations_since_they_are_always_visible);
+      }
+      if (isModuleAugmentationExternal(node)) {
+        declareModuleSymbol(node);
+      } else {
+        let pattern;
+        if (node.name.kind === 11 /* StringLiteral */) {
+          const { text } = node.name;
+          pattern = tryParsePattern(text);
+          if (pattern === void 0) {
+            errorOnFirstToken(node.name, Diagnostics.Pattern_0_can_have_at_most_one_Asterisk_character, text);
+          }
+        }
+        const symbol = declareSymbolAndAddToSymbolTable(node, 512 /* ValueModule */, 110735 /* ValueModuleExcludes */);
+        file.patternAmbientModules = append(file.patternAmbientModules, pattern && !isString(pattern) ? { pattern, symbol } : void 0);
+      }
+    } else {
+      const state = declareModuleSymbol(node);
+      if (state !== 0 /* NonInstantiated */) {
+        const { symbol } = node;
+        symbol.constEnumOnlyModule = !(symbol.flags & (16 /* Function */ | 32 /* Class */ | 256 /* RegularEnum */)) && state === 2 /* ConstEnumOnly */ && symbol.constEnumOnlyModule !== false;
+      }
+    }
+  }
+  function declareModuleSymbol(node) {
+    const state = getModuleInstanceState(node);
+    const instantiated = state !== 0 /* NonInstantiated */;
+    declareSymbolAndAddToSymbolTable(
+      node,
+      instantiated ? 512 /* ValueModule */ : 1024 /* NamespaceModule */,
+      instantiated ? 110735 /* ValueModuleExcludes */ : 0 /* NamespaceModuleExcludes */
+    );
+    return state;
+  }
+  function bindFunctionOrConstructorType(node) {
+    const symbol = createSymbol(131072 /* Signature */, getDeclarationName(node));
+    addDeclarationToSymbol(symbol, node, 131072 /* Signature */);
+    const typeLiteralSymbol = createSymbol(2048 /* TypeLiteral */, "__type" /* Type */);
+    addDeclarationToSymbol(typeLiteralSymbol, node, 2048 /* TypeLiteral */);
+    typeLiteralSymbol.members = createSymbolTable();
+    typeLiteralSymbol.members.set(symbol.escapedName, symbol);
+  }
+  function bindObjectLiteralExpression(node) {
+    return bindAnonymousDeclaration(node, 4096 /* ObjectLiteral */, "__object" /* Object */);
+  }
+  function bindJsxAttributes(node) {
+    return bindAnonymousDeclaration(node, 4096 /* ObjectLiteral */, "__jsxAttributes" /* JSXAttributes */);
+  }
+  function bindJsxAttribute(node, symbolFlags, symbolExcludes) {
+    return declareSymbolAndAddToSymbolTable(node, symbolFlags, symbolExcludes);
+  }
+  function bindAnonymousDeclaration(node, symbolFlags, name) {
+    const symbol = createSymbol(symbolFlags, name);
+    if (symbolFlags & (8 /* EnumMember */ | 106500 /* ClassMember */)) {
+      symbol.parent = container.symbol;
+    }
+    addDeclarationToSymbol(symbol, node, symbolFlags);
+    return symbol;
+  }
+  function bindBlockScopedDeclaration(node, symbolFlags, symbolExcludes) {
+    switch (blockScopeContainer.kind) {
+      case 268 /* ModuleDeclaration */:
+        declareModuleMember(node, symbolFlags, symbolExcludes);
+        break;
+      case 308 /* SourceFile */:
+        if (isExternalOrCommonJsModule(container)) {
+          declareModuleMember(node, symbolFlags, symbolExcludes);
+          break;
+        }
+      // falls through
+      default:
+        Debug.assertNode(blockScopeContainer, canHaveLocals);
+        if (!blockScopeContainer.locals) {
+          blockScopeContainer.locals = createSymbolTable();
+          addToContainerChain(blockScopeContainer);
+        }
+        declareSymbol(
+          blockScopeContainer.locals,
+          /*parent*/
+          void 0,
+          node,
+          symbolFlags,
+          symbolExcludes
+        );
+    }
+  }
+  function delayedBindJSDocTypedefTag() {
+    if (!delayedTypeAliases) {
+      return;
+    }
+    const saveContainer = container;
+    const saveLastContainer = lastContainer;
+    const saveBlockScopeContainer = blockScopeContainer;
+    const saveParent = parent2;
+    const saveCurrentFlow = currentFlow;
+    for (const typeAlias of delayedTypeAliases) {
+      const host = typeAlias.parent.parent;
+      container = getEnclosingContainer(host) || file;
+      blockScopeContainer = getEnclosingBlockScopeContainer(host) || file;
+      currentFlow = createFlowNode(
+        2 /* Start */,
+        /*node*/
+        void 0,
+        /*antecedent*/
+        void 0
+      );
+      parent2 = typeAlias;
+      bind(typeAlias.typeExpression);
+      const declName = getNameOfDeclaration(typeAlias);
+      if ((isJSDocEnumTag(typeAlias) || !typeAlias.fullName) && declName && isPropertyAccessEntityNameExpression(declName.parent)) {
+        const isTopLevel = isTopLevelNamespaceAssignment(declName.parent);
+        if (isTopLevel) {
+          bindPotentiallyMissingNamespaces(
+            file.symbol,
+            declName.parent,
+            isTopLevel,
+            !!findAncestor(declName, (d) => isPropertyAccessExpression(d) && d.name.escapedText === "prototype"),
+            /*containerIsClass*/
+            false
+          );
+          const oldContainer = container;
+          switch (getAssignmentDeclarationPropertyAccessKind(declName.parent)) {
+            case 1 /* ExportsProperty */:
+            case 2 /* ModuleExports */:
+              if (!isExternalOrCommonJsModule(file)) {
+                container = void 0;
+              } else {
+                container = file;
+              }
+              break;
+            case 4 /* ThisProperty */:
+              container = declName.parent.expression;
+              break;
+            case 3 /* PrototypeProperty */:
+              container = declName.parent.expression.name;
+              break;
+            case 5 /* Property */:
+              container = isExportsOrModuleExportsOrAlias(file, declName.parent.expression) ? file : isPropertyAccessExpression(declName.parent.expression) ? declName.parent.expression.name : declName.parent.expression;
+              break;
+            case 0 /* None */:
+              return Debug.fail("Shouldn't have detected typedef or enum on non-assignment declaration");
+          }
+          if (container) {
+            declareModuleMember(typeAlias, 524288 /* TypeAlias */, 788968 /* TypeAliasExcludes */);
+          }
+          container = oldContainer;
+        }
+      } else if (isJSDocEnumTag(typeAlias) || !typeAlias.fullName || typeAlias.fullName.kind === 80 /* Identifier */) {
+        parent2 = typeAlias.parent;
+        bindBlockScopedDeclaration(typeAlias, 524288 /* TypeAlias */, 788968 /* TypeAliasExcludes */);
+      } else {
+        bind(typeAlias.fullName);
+      }
+    }
+    container = saveContainer;
+    lastContainer = saveLastContainer;
+    blockScopeContainer = saveBlockScopeContainer;
+    parent2 = saveParent;
+    currentFlow = saveCurrentFlow;
+  }
+  function bindJSDocImports() {
+    if (jsDocImports === void 0) {
+      return;
+    }
+    const saveContainer = container;
+    const saveLastContainer = lastContainer;
+    const saveBlockScopeContainer = blockScopeContainer;
+    const saveParent = parent2;
+    const saveCurrentFlow = currentFlow;
+    for (const jsDocImportTag of jsDocImports) {
+      const host = getJSDocHost(jsDocImportTag);
+      const enclosingContainer = host ? getEnclosingContainer(host) : void 0;
+      const enclosingBlockScopeContainer = host ? getEnclosingBlockScopeContainer(host) : void 0;
+      container = enclosingContainer || file;
+      blockScopeContainer = enclosingBlockScopeContainer || file;
+      currentFlow = createFlowNode(
+        2 /* Start */,
+        /*node*/
+        void 0,
+        /*antecedent*/
+        void 0
+      );
+      parent2 = jsDocImportTag;
+      bind(jsDocImportTag.importClause);
+    }
+    container = saveContainer;
+    lastContainer = saveLastContainer;
+    blockScopeContainer = saveBlockScopeContainer;
+    parent2 = saveParent;
+    currentFlow = saveCurrentFlow;
+  }
+  function checkContextualIdentifier(node) {
+    if (!file.parseDiagnostics.length && !(node.flags & 33554432 /* Ambient */) && !(node.flags & 16777216 /* JSDoc */) && !isIdentifierName(node)) {
+      const originalKeywordKind = identifierToKeywordKind(node);
+      if (originalKeywordKind === void 0) {
+        return;
+      }
+      if (inStrictMode && originalKeywordKind >= 119 /* FirstFutureReservedWord */ && originalKeywordKind <= 127 /* LastFutureReservedWord */) {
+        file.bindDiagnostics.push(createDiagnosticForNode2(node, getStrictModeIdentifierMessage(node), declarationNameToString(node)));
+      } else if (originalKeywordKind === 135 /* AwaitKeyword */) {
+        if (isExternalModule(file) && isInTopLevelContext(node)) {
+          file.bindDiagnostics.push(createDiagnosticForNode2(node, Diagnostics.Identifier_expected_0_is_a_reserved_word_at_the_top_level_of_a_module, declarationNameToString(node)));
+        } else if (node.flags & 65536 /* AwaitContext */) {
+          file.bindDiagnostics.push(createDiagnosticForNode2(node, Diagnostics.Identifier_expected_0_is_a_reserved_word_that_cannot_be_used_here, declarationNameToString(node)));
+        }
+      } else if (originalKeywordKind === 127 /* YieldKeyword */ && node.flags & 16384 /* YieldContext */) {
+        file.bindDiagnostics.push(createDiagnosticForNode2(node, Diagnostics.Identifier_expected_0_is_a_reserved_word_that_cannot_be_used_here, declarationNameToString(node)));
+      }
+    }
+  }
+  function getStrictModeIdentifierMessage(node) {
+    if (getContainingClass(node)) {
+      return Diagnostics.Identifier_expected_0_is_a_reserved_word_in_strict_mode_Class_definitions_are_automatically_in_strict_mode;
+    }
+    if (file.externalModuleIndicator) {
+      return Diagnostics.Identifier_expected_0_is_a_reserved_word_in_strict_mode_Modules_are_automatically_in_strict_mode;
+    }
+    return Diagnostics.Identifier_expected_0_is_a_reserved_word_in_strict_mode;
+  }
+  function checkPrivateIdentifier(node) {
+    if (node.escapedText === "#constructor") {
+      if (!file.parseDiagnostics.length) {
+        file.bindDiagnostics.push(createDiagnosticForNode2(node, Diagnostics.constructor_is_a_reserved_word, declarationNameToString(node)));
+      }
+    }
+  }
+  function checkStrictModeBinaryExpression(node) {
+    if (inStrictMode && isLeftHandSideExpression(node.left) && isAssignmentOperator(node.operatorToken.kind)) {
+      checkStrictModeEvalOrArguments(node, node.left);
+    }
+  }
+  function checkStrictModeCatchClause(node) {
+    if (inStrictMode && node.variableDeclaration) {
+      checkStrictModeEvalOrArguments(node, node.variableDeclaration.name);
+    }
+  }
+  function checkStrictModeDeleteExpression(node) {
+    if (inStrictMode && node.expression.kind === 80 /* Identifier */) {
+      const span = getErrorSpanForNode(file, node.expression);
+      file.bindDiagnostics.push(createFileDiagnostic(file, span.start, span.length, Diagnostics.delete_cannot_be_called_on_an_identifier_in_strict_mode));
+    }
+  }
+  function isEvalOrArgumentsIdentifier(node) {
+    return isIdentifier(node) && (node.escapedText === "eval" || node.escapedText === "arguments");
+  }
+  function checkStrictModeEvalOrArguments(contextNode, name) {
+    if (name && name.kind === 80 /* Identifier */) {
+      const identifier = name;
+      if (isEvalOrArgumentsIdentifier(identifier)) {
+        const span = getErrorSpanForNode(file, name);
+        file.bindDiagnostics.push(createFileDiagnostic(file, span.start, span.length, getStrictModeEvalOrArgumentsMessage(contextNode), idText(identifier)));
+      }
+    }
+  }
+  function getStrictModeEvalOrArgumentsMessage(node) {
+    if (getContainingClass(node)) {
+      return Diagnostics.Code_contained_in_a_class_is_evaluated_in_JavaScript_s_strict_mode_which_does_not_allow_this_use_of_0_For_more_information_see_https_Colon_Slash_Slashdeveloper_mozilla_org_Slashen_US_Slashdocs_SlashWeb_SlashJavaScript_SlashReference_SlashStrict_mode;
+    }
+    if (file.externalModuleIndicator) {
+      return Diagnostics.Invalid_use_of_0_Modules_are_automatically_in_strict_mode;
+    }
+    return Diagnostics.Invalid_use_of_0_in_strict_mode;
+  }
+  function checkStrictModeFunctionName(node) {
+    if (inStrictMode && !(node.flags & 33554432 /* Ambient */)) {
+      checkStrictModeEvalOrArguments(node, node.name);
+    }
+  }
+  function getStrictModeBlockScopeFunctionDeclarationMessage(node) {
+    if (getContainingClass(node)) {
+      return Diagnostics.Function_declarations_are_not_allowed_inside_blocks_in_strict_mode_when_targeting_ES5_Class_definitions_are_automatically_in_strict_mode;
+    }
+    if (file.externalModuleIndicator) {
+      return Diagnostics.Function_declarations_are_not_allowed_inside_blocks_in_strict_mode_when_targeting_ES5_Modules_are_automatically_in_strict_mode;
+    }
+    return Diagnostics.Function_declarations_are_not_allowed_inside_blocks_in_strict_mode_when_targeting_ES5;
+  }
+  function checkStrictModeFunctionDeclaration(node) {
+    if (languageVersion < 2 /* ES2015 */) {
+      if (blockScopeContainer.kind !== 308 /* SourceFile */ && blockScopeContainer.kind !== 268 /* ModuleDeclaration */ && !isFunctionLikeOrClassStaticBlockDeclaration(blockScopeContainer)) {
+        const errorSpan = getErrorSpanForNode(file, node);
+        file.bindDiagnostics.push(createFileDiagnostic(file, errorSpan.start, errorSpan.length, getStrictModeBlockScopeFunctionDeclarationMessage(node)));
+      }
+    }
+  }
+  function checkStrictModePostfixUnaryExpression(node) {
+    if (inStrictMode) {
+      checkStrictModeEvalOrArguments(node, node.operand);
+    }
+  }
+  function checkStrictModePrefixUnaryExpression(node) {
+    if (inStrictMode) {
+      if (node.operator === 46 /* PlusPlusToken */ || node.operator === 47 /* MinusMinusToken */) {
+        checkStrictModeEvalOrArguments(node, node.operand);
+      }
+    }
+  }
+  function checkStrictModeWithStatement(node) {
+    if (inStrictMode) {
+      errorOnFirstToken(node, Diagnostics.with_statements_are_not_allowed_in_strict_mode);
+    }
+  }
+  function checkStrictModeLabeledStatement(node) {
+    if (inStrictMode && getEmitScriptTarget(options) >= 2 /* ES2015 */) {
+      if (isDeclarationStatement(node.statement) || isVariableStatement(node.statement)) {
+        errorOnFirstToken(node.label, Diagnostics.A_label_is_not_allowed_here);
+      }
+    }
+  }
+  function errorOnFirstToken(node, message, ...args) {
+    const span = getSpanOfTokenAtPosition(file, node.pos);
+    file.bindDiagnostics.push(createFileDiagnostic(file, span.start, span.length, message, ...args));
+  }
+  function errorOrSuggestionOnNode(isError, node, message) {
+    errorOrSuggestionOnRange(isError, node, node, message);
+  }
+  function errorOrSuggestionOnRange(isError, startNode2, endNode2, message) {
+    addErrorOrSuggestionDiagnostic(isError, { pos: getTokenPosOfNode(startNode2, file), end: endNode2.end }, message);
+  }
+  function addErrorOrSuggestionDiagnostic(isError, range, message) {
+    const diag2 = createFileDiagnostic(file, range.pos, range.end - range.pos, message);
+    if (isError) {
+      file.bindDiagnostics.push(diag2);
+    } else {
+      file.bindSuggestionDiagnostics = append(file.bindSuggestionDiagnostics, { ...diag2, category: 2 /* Suggestion */ });
+    }
+  }
+  function bind(node) {
+    if (!node) {
+      return;
+    }
+    setParent(node, parent2);
+    if (tracing) node.tracingPath = file.path;
+    const saveInStrictMode = inStrictMode;
+    bindWorker(node);
+    if (node.kind > 166 /* LastToken */) {
+      const saveParent = parent2;
+      parent2 = node;
+      const containerFlags = getContainerFlags(node);
+      if (containerFlags === 0 /* None */) {
+        bindChildren(node);
+      } else {
+        bindContainer(node, containerFlags);
+      }
+      parent2 = saveParent;
+    } else {
+      const saveParent = parent2;
+      if (node.kind === 1 /* EndOfFileToken */) parent2 = node;
+      bindJSDoc(node);
+      parent2 = saveParent;
+    }
+    inStrictMode = saveInStrictMode;
+  }
+  function bindJSDoc(node) {
+    if (hasJSDocNodes(node)) {
+      if (isInJSFile(node)) {
+        for (const j of node.jsDoc) {
+          bind(j);
+        }
+      } else {
+        for (const j of node.jsDoc) {
+          setParent(j, node);
+          setParentRecursive(
+            j,
+            /*incremental*/
+            false
+          );
+        }
+      }
+    }
+  }
+  function updateStrictModeStatementList(statements) {
+    if (!inStrictMode) {
+      for (const statement of statements) {
+        if (!isPrologueDirective(statement)) {
+          return;
+        }
+        if (isUseStrictPrologueDirective(statement)) {
+          inStrictMode = true;
+          return;
+        }
+      }
+    }
+  }
+  function isUseStrictPrologueDirective(node) {
+    const nodeText2 = getSourceTextOfNodeFromSourceFile(file, node.expression);
+    return nodeText2 === '"use strict"' || nodeText2 === "'use strict'";
+  }
+  function bindWorker(node) {
+    switch (node.kind) {
+      /* Strict mode checks */
+      case 80 /* Identifier */:
+        if (node.flags & 4096 /* IdentifierIsInJSDocNamespace */) {
+          let parentNode = node.parent;
+          while (parentNode && !isJSDocTypeAlias(parentNode)) {
+            parentNode = parentNode.parent;
+          }
+          bindBlockScopedDeclaration(parentNode, 524288 /* TypeAlias */, 788968 /* TypeAliasExcludes */);
+          break;
+        }
+      // falls through
+      case 110 /* ThisKeyword */:
+        if (currentFlow && (isExpression(node) || parent2.kind === 305 /* ShorthandPropertyAssignment */)) {
+          node.flowNode = currentFlow;
+        }
+        return checkContextualIdentifier(node);
+      case 167 /* QualifiedName */:
+        if (currentFlow && isPartOfTypeQuery(node)) {
+          node.flowNode = currentFlow;
+        }
+        break;
+      case 237 /* MetaProperty */:
+      case 108 /* SuperKeyword */:
+        node.flowNode = currentFlow;
+        break;
+      case 81 /* PrivateIdentifier */:
+        return checkPrivateIdentifier(node);
+      case 212 /* PropertyAccessExpression */:
+      case 213 /* ElementAccessExpression */:
+        const expr = node;
+        if (currentFlow && isNarrowableReference(expr)) {
+          expr.flowNode = currentFlow;
+        }
+        if (isSpecialPropertyDeclaration(expr)) {
+          bindSpecialPropertyDeclaration(expr);
+        }
+        if (isInJSFile(expr) && file.commonJsModuleIndicator && isModuleExportsAccessExpression(expr) && !lookupSymbolForName(blockScopeContainer, "module")) {
+          declareSymbol(
+            file.locals,
+            /*parent*/
+            void 0,
+            expr.expression,
+            1 /* FunctionScopedVariable */ | 134217728 /* ModuleExports */,
+            111550 /* FunctionScopedVariableExcludes */
+          );
+        }
+        break;
+      case 227 /* BinaryExpression */:
+        const specialKind = getAssignmentDeclarationKind(node);
+        switch (specialKind) {
+          case 1 /* ExportsProperty */:
+            bindExportsPropertyAssignment(node);
+            break;
+          case 2 /* ModuleExports */:
+            bindModuleExportsAssignment(node);
+            break;
+          case 3 /* PrototypeProperty */:
+            bindPrototypePropertyAssignment(node.left, node);
+            break;
+          case 6 /* Prototype */:
+            bindPrototypeAssignment(node);
+            break;
+          case 4 /* ThisProperty */:
+            bindThisPropertyAssignment(node);
+            break;
+          case 5 /* Property */:
+            const expression = node.left.expression;
+            if (isInJSFile(node) && isIdentifier(expression)) {
+              const symbol = lookupSymbolForName(blockScopeContainer, expression.escapedText);
+              if (isThisInitializedDeclaration(symbol == null ? void 0 : symbol.valueDeclaration)) {
+                bindThisPropertyAssignment(node);
+                break;
+              }
+            }
+            bindSpecialPropertyAssignment(node);
+            break;
+          case 0 /* None */:
+            break;
+          default:
+            Debug.fail("Unknown binary expression special property assignment kind");
+        }
+        return checkStrictModeBinaryExpression(node);
+      case 300 /* CatchClause */:
+        return checkStrictModeCatchClause(node);
+      case 221 /* DeleteExpression */:
+        return checkStrictModeDeleteExpression(node);
+      case 226 /* PostfixUnaryExpression */:
+        return checkStrictModePostfixUnaryExpression(node);
+      case 225 /* PrefixUnaryExpression */:
+        return checkStrictModePrefixUnaryExpression(node);
+      case 255 /* WithStatement */:
+        return checkStrictModeWithStatement(node);
+      case 257 /* LabeledStatement */:
+        return checkStrictModeLabeledStatement(node);
+      case 198 /* ThisType */:
+        seenThisKeyword = true;
+        return;
+      case 183 /* TypePredicate */:
+        break;
+      // Binding the children will handle everything
+      case 169 /* TypeParameter */:
+        return bindTypeParameter(node);
+      case 170 /* Parameter */:
+        return bindParameter(node);
+      case 261 /* VariableDeclaration */:
+        return bindVariableDeclarationOrBindingElement(node);
+      case 209 /* BindingElement */:
+        node.flowNode = currentFlow;
+        return bindVariableDeclarationOrBindingElement(node);
+      case 173 /* PropertyDeclaration */:
+      case 172 /* PropertySignature */:
+        return bindPropertyWorker(node);
+      case 304 /* PropertyAssignment */:
+      case 305 /* ShorthandPropertyAssignment */:
+        return bindPropertyOrMethodOrAccessor(node, 4 /* Property */, 0 /* PropertyExcludes */);
+      case 307 /* EnumMember */:
+        return bindPropertyOrMethodOrAccessor(node, 8 /* EnumMember */, 900095 /* EnumMemberExcludes */);
+      case 180 /* CallSignature */:
+      case 181 /* ConstructSignature */:
+      case 182 /* IndexSignature */:
+        return declareSymbolAndAddToSymbolTable(node, 131072 /* Signature */, 0 /* None */);
+      case 175 /* MethodDeclaration */:
+      case 174 /* MethodSignature */:
+        return bindPropertyOrMethodOrAccessor(node, 8192 /* Method */ | (node.questionToken ? 16777216 /* Optional */ : 0 /* None */), isObjectLiteralMethod(node) ? 0 /* PropertyExcludes */ : 103359 /* MethodExcludes */);
+      case 263 /* FunctionDeclaration */:
+        return bindFunctionDeclaration(node);
+      case 177 /* Constructor */:
+        return declareSymbolAndAddToSymbolTable(
+          node,
+          16384 /* Constructor */,
+          /*symbolExcludes:*/
+          0 /* None */
+        );
+      case 178 /* GetAccessor */:
+        return bindPropertyOrMethodOrAccessor(node, 32768 /* GetAccessor */, 46015 /* GetAccessorExcludes */);
+      case 179 /* SetAccessor */:
+        return bindPropertyOrMethodOrAccessor(node, 65536 /* SetAccessor */, 78783 /* SetAccessorExcludes */);
+      case 185 /* FunctionType */:
+      case 318 /* JSDocFunctionType */:
+      case 324 /* JSDocSignature */:
+      case 186 /* ConstructorType */:
+        return bindFunctionOrConstructorType(node);
+      case 188 /* TypeLiteral */:
+      case 323 /* JSDocTypeLiteral */:
+      case 201 /* MappedType */:
+        return bindAnonymousTypeWorker(node);
+      case 333 /* JSDocClassTag */:
+        return bindJSDocClassTag(node);
+      case 211 /* ObjectLiteralExpression */:
+        return bindObjectLiteralExpression(node);
+      case 219 /* FunctionExpression */:
+      case 220 /* ArrowFunction */:
+        return bindFunctionExpression(node);
+      case 214 /* CallExpression */:
+        const assignmentKind = getAssignmentDeclarationKind(node);
+        switch (assignmentKind) {
+          case 7 /* ObjectDefinePropertyValue */:
+            return bindObjectDefinePropertyAssignment(node);
+          case 8 /* ObjectDefinePropertyExports */:
+            return bindObjectDefinePropertyExport(node);
+          case 9 /* ObjectDefinePrototypeProperty */:
+            return bindObjectDefinePrototypeProperty(node);
+          case 0 /* None */:
+            break;
+          // Nothing to do
+          default:
+            return Debug.fail("Unknown call expression assignment declaration kind");
+        }
+        if (isInJSFile(node)) {
+          bindCallExpression(node);
+        }
+        break;
+      // Members of classes, interfaces, and modules
+      case 232 /* ClassExpression */:
+      case 264 /* ClassDeclaration */:
+        inStrictMode = true;
+        return bindClassLikeDeclaration(node);
+      case 265 /* InterfaceDeclaration */:
+        return bindBlockScopedDeclaration(node, 64 /* Interface */, 788872 /* InterfaceExcludes */);
+      case 266 /* TypeAliasDeclaration */:
+        return bindBlockScopedDeclaration(node, 524288 /* TypeAlias */, 788968 /* TypeAliasExcludes */);
+      case 267 /* EnumDeclaration */:
+        return bindEnumDeclaration(node);
+      case 268 /* ModuleDeclaration */:
+        return bindModuleDeclaration(node);
+      // Jsx-attributes
+      case 293 /* JsxAttributes */:
+        return bindJsxAttributes(node);
+      case 292 /* JsxAttribute */:
+        return bindJsxAttribute(node, 4 /* Property */, 0 /* PropertyExcludes */);
+      // Imports and exports
+      case 272 /* ImportEqualsDeclaration */:
+      case 275 /* NamespaceImport */:
+      case 277 /* ImportSpecifier */:
+      case 282 /* ExportSpecifier */:
+        return declareSymbolAndAddToSymbolTable(node, 2097152 /* Alias */, 2097152 /* AliasExcludes */);
+      case 271 /* NamespaceExportDeclaration */:
+        return bindNamespaceExportDeclaration(node);
+      case 274 /* ImportClause */:
+        return bindImportClause(node);
+      case 279 /* ExportDeclaration */:
+        return bindExportDeclaration(node);
+      case 278 /* ExportAssignment */:
+        return bindExportAssignment(node);
+      case 308 /* SourceFile */:
+        updateStrictModeStatementList(node.statements);
+        return bindSourceFileIfExternalModule();
+      case 242 /* Block */:
+        if (!isFunctionLikeOrClassStaticBlockDeclaration(node.parent)) {
+          return;
+        }
+      // falls through
+      case 269 /* ModuleBlock */:
+        return updateStrictModeStatementList(node.statements);
+      case 342 /* JSDocParameterTag */:
+        if (node.parent.kind === 324 /* JSDocSignature */) {
+          return bindParameter(node);
+        }
+        if (node.parent.kind !== 323 /* JSDocTypeLiteral */) {
+          break;
+        }
+      // falls through
+      case 349 /* JSDocPropertyTag */:
+        const propTag = node;
+        const flags = propTag.isBracketed || propTag.typeExpression && propTag.typeExpression.type.kind === 317 /* JSDocOptionalType */ ? 4 /* Property */ | 16777216 /* Optional */ : 4 /* Property */;
+        return declareSymbolAndAddToSymbolTable(propTag, flags, 0 /* PropertyExcludes */);
+      case 347 /* JSDocTypedefTag */:
+      case 339 /* JSDocCallbackTag */:
+      case 341 /* JSDocEnumTag */:
+        return (delayedTypeAliases || (delayedTypeAliases = [])).push(node);
+      case 340 /* JSDocOverloadTag */:
+        return bind(node.typeExpression);
+      case 352 /* JSDocImportTag */:
+        return (jsDocImports || (jsDocImports = [])).push(node);
+    }
+  }
+  function bindPropertyWorker(node) {
+    const isAutoAccessor = isAutoAccessorPropertyDeclaration(node);
+    const includes = isAutoAccessor ? 98304 /* Accessor */ : 4 /* Property */;
+    const excludes = isAutoAccessor ? 13247 /* AccessorExcludes */ : 0 /* PropertyExcludes */;
+    return bindPropertyOrMethodOrAccessor(node, includes | (node.questionToken ? 16777216 /* Optional */ : 0 /* None */), excludes);
+  }
+  function bindAnonymousTypeWorker(node) {
+    return bindAnonymousDeclaration(node, 2048 /* TypeLiteral */, "__type" /* Type */);
+  }
+  function bindSourceFileIfExternalModule() {
+    setExportContextFlag(file);
+    if (isExternalModule(file)) {
+      bindSourceFileAsExternalModule();
+    } else if (isJsonSourceFile(file)) {
+      bindSourceFileAsExternalModule();
+      const originalSymbol = file.symbol;
+      declareSymbol(file.symbol.exports, file.symbol, file, 4 /* Property */, -1 /* All */);
+      file.symbol = originalSymbol;
+    }
+  }
+  function bindSourceFileAsExternalModule() {
+    bindAnonymousDeclaration(file, 512 /* ValueModule */, `"${removeFileExtension(file.fileName)}"`);
+  }
+  function bindExportAssignment(node) {
+    if (!container.symbol || !container.symbol.exports) {
+      bindAnonymousDeclaration(node, 111551 /* Value */, getDeclarationName(node));
+    } else {
+      const flags = exportAssignmentIsAlias(node) ? 2097152 /* Alias */ : 4 /* Property */;
+      const symbol = declareSymbol(container.symbol.exports, container.symbol, node, flags, -1 /* All */);
+      if (node.isExportEquals) {
+        setValueDeclaration(symbol, node);
+      }
+    }
+  }
+  function bindNamespaceExportDeclaration(node) {
+    if (some(node.modifiers)) {
+      file.bindDiagnostics.push(createDiagnosticForNode2(node, Diagnostics.Modifiers_cannot_appear_here));
+    }
+    const diag2 = !isSourceFile(node.parent) ? Diagnostics.Global_module_exports_may_only_appear_at_top_level : !isExternalModule(node.parent) ? Diagnostics.Global_module_exports_may_only_appear_in_module_files : !node.parent.isDeclarationFile ? Diagnostics.Global_module_exports_may_only_appear_in_declaration_files : void 0;
+    if (diag2) {
+      file.bindDiagnostics.push(createDiagnosticForNode2(node, diag2));
+    } else {
+      file.symbol.globalExports = file.symbol.globalExports || createSymbolTable();
+      declareSymbol(file.symbol.globalExports, file.symbol, node, 2097152 /* Alias */, 2097152 /* AliasExcludes */);
+    }
+  }
+  function bindExportDeclaration(node) {
+    if (!container.symbol || !container.symbol.exports) {
+      bindAnonymousDeclaration(node, 8388608 /* ExportStar */, getDeclarationName(node));
+    } else if (!node.exportClause) {
+      declareSymbol(container.symbol.exports, container.symbol, node, 8388608 /* ExportStar */, 0 /* None */);
+    } else if (isNamespaceExport(node.exportClause)) {
+      setParent(node.exportClause, node);
+      declareSymbol(container.symbol.exports, container.symbol, node.exportClause, 2097152 /* Alias */, 2097152 /* AliasExcludes */);
+    }
+  }
+  function bindImportClause(node) {
+    if (node.name) {
+      declareSymbolAndAddToSymbolTable(node, 2097152 /* Alias */, 2097152 /* AliasExcludes */);
+    }
+  }
+  function setCommonJsModuleIndicator(node) {
+    if (file.externalModuleIndicator && file.externalModuleIndicator !== true) {
+      return false;
+    }
+    if (!file.commonJsModuleIndicator) {
+      file.commonJsModuleIndicator = node;
+      if (!file.externalModuleIndicator) {
+        bindSourceFileAsExternalModule();
+      }
+    }
+    return true;
+  }
+  function bindObjectDefinePropertyExport(node) {
+    if (!setCommonJsModuleIndicator(node)) {
+      return;
+    }
+    const symbol = forEachIdentifierInEntityName(
+      node.arguments[0],
+      /*parent*/
+      void 0,
+      (id, symbol2) => {
+        if (symbol2) {
+          addDeclarationToSymbol(symbol2, id, 1536 /* Module */ | 67108864 /* Assignment */);
+        }
+        return symbol2;
+      }
+    );
+    if (symbol) {
+      const flags = 4 /* Property */ | 1048576 /* ExportValue */;
+      declareSymbol(symbol.exports, symbol, node, flags, 0 /* None */);
+    }
+  }
+  function bindExportsPropertyAssignment(node) {
+    if (!setCommonJsModuleIndicator(node)) {
+      return;
+    }
+    const symbol = forEachIdentifierInEntityName(
+      node.left.expression,
+      /*parent*/
+      void 0,
+      (id, symbol2) => {
+        if (symbol2) {
+          addDeclarationToSymbol(symbol2, id, 1536 /* Module */ | 67108864 /* Assignment */);
+        }
+        return symbol2;
+      }
+    );
+    if (symbol) {
+      const isAlias = isAliasableExpression(node.right) && (isExportsIdentifier(node.left.expression) || isModuleExportsAccessExpression(node.left.expression));
+      const flags = isAlias ? 2097152 /* Alias */ : 4 /* Property */ | 1048576 /* ExportValue */;
+      setParent(node.left, node);
+      declareSymbol(symbol.exports, symbol, node.left, flags, 0 /* None */);
+    }
+  }
+  function bindModuleExportsAssignment(node) {
+    if (!setCommonJsModuleIndicator(node)) {
+      return;
+    }
+    const assignedExpression = getRightMostAssignedExpression(node.right);
+    if (isEmptyObjectLiteral(assignedExpression) || container === file && isExportsOrModuleExportsOrAlias(file, assignedExpression)) {
+      return;
+    }
+    if (isObjectLiteralExpression(assignedExpression) && every(assignedExpression.properties, isShorthandPropertyAssignment)) {
+      forEach(assignedExpression.properties, bindExportAssignedObjectMemberAlias);
+      return;
+    }
+    const flags = exportAssignmentIsAlias(node) ? 2097152 /* Alias */ : 4 /* Property */ | 1048576 /* ExportValue */ | 512 /* ValueModule */;
+    const symbol = declareSymbol(file.symbol.exports, file.symbol, node, flags | 67108864 /* Assignment */, 0 /* None */);
+    setValueDeclaration(symbol, node);
+  }
+  function bindExportAssignedObjectMemberAlias(node) {
+    declareSymbol(file.symbol.exports, file.symbol, node, 2097152 /* Alias */ | 67108864 /* Assignment */, 0 /* None */);
+  }
+  function bindThisPropertyAssignment(node) {
+    Debug.assert(isInJSFile(node));
+    const hasPrivateIdentifier = isBinaryExpression(node) && isPropertyAccessExpression(node.left) && isPrivateIdentifier(node.left.name) || isPropertyAccessExpression(node) && isPrivateIdentifier(node.name);
+    if (hasPrivateIdentifier) {
+      return;
+    }
+    const thisContainer = getThisContainer(
+      node,
+      /*includeArrowFunctions*/
+      false,
+      /*includeClassComputedPropertyName*/
+      false
+    );
+    switch (thisContainer.kind) {
+      case 263 /* FunctionDeclaration */:
+      case 219 /* FunctionExpression */:
+        let constructorSymbol = thisContainer.symbol;
+        if (isBinaryExpression(thisContainer.parent) && thisContainer.parent.operatorToken.kind === 64 /* EqualsToken */) {
+          const l = thisContainer.parent.left;
+          if (isBindableStaticAccessExpression(l) && isPrototypeAccess(l.expression)) {
+            constructorSymbol = lookupSymbolForPropertyAccess(l.expression.expression, thisParentContainer);
+          }
+        }
+        if (constructorSymbol && constructorSymbol.valueDeclaration) {
+          constructorSymbol.members = constructorSymbol.members || createSymbolTable();
+          if (hasDynamicName(node)) {
+            bindDynamicallyNamedThisPropertyAssignment(node, constructorSymbol, constructorSymbol.members);
+          } else {
+            declareSymbol(constructorSymbol.members, constructorSymbol, node, 4 /* Property */ | 67108864 /* Assignment */, 0 /* PropertyExcludes */ & ~4 /* Property */);
+          }
+          addDeclarationToSymbol(constructorSymbol, constructorSymbol.valueDeclaration, 32 /* Class */);
+        }
+        break;
+      case 177 /* Constructor */:
+      case 173 /* PropertyDeclaration */:
+      case 175 /* MethodDeclaration */:
+      case 178 /* GetAccessor */:
+      case 179 /* SetAccessor */:
+      case 176 /* ClassStaticBlockDeclaration */:
+        const containingClass = thisContainer.parent;
+        const symbolTable = isStatic(thisContainer) ? containingClass.symbol.exports : containingClass.symbol.members;
+        if (hasDynamicName(node)) {
+          bindDynamicallyNamedThisPropertyAssignment(node, containingClass.symbol, symbolTable);
+        } else {
+          declareSymbol(
+            symbolTable,
+            containingClass.symbol,
+            node,
+            4 /* Property */ | 67108864 /* Assignment */,
+            0 /* None */,
+            /*isReplaceableByMethod*/
+            true
+          );
+        }
+        break;
+      case 308 /* SourceFile */:
+        if (hasDynamicName(node)) {
+          break;
+        } else if (thisContainer.commonJsModuleIndicator) {
+          declareSymbol(thisContainer.symbol.exports, thisContainer.symbol, node, 4 /* Property */ | 1048576 /* ExportValue */, 0 /* None */);
+        } else {
+          declareSymbolAndAddToSymbolTable(node, 1 /* FunctionScopedVariable */, 111550 /* FunctionScopedVariableExcludes */);
+        }
+        break;
+      // Namespaces are not allowed in javascript files, so do nothing here
+      case 268 /* ModuleDeclaration */:
+        break;
+      default:
+        Debug.failBadSyntaxKind(thisContainer);
+    }
+  }
+  function bindDynamicallyNamedThisPropertyAssignment(node, symbol, symbolTable) {
+    declareSymbol(
+      symbolTable,
+      symbol,
+      node,
+      4 /* Property */,
+      0 /* None */,
+      /*isReplaceableByMethod*/
+      true,
+      /*isComputedName*/
+      true
+    );
+    addLateBoundAssignmentDeclarationToSymbol(node, symbol);
+  }
+  function addLateBoundAssignmentDeclarationToSymbol(node, symbol) {
+    if (symbol) {
+      (symbol.assignmentDeclarationMembers || (symbol.assignmentDeclarationMembers = /* @__PURE__ */ new Map())).set(getNodeId(node), node);
+    }
+  }
+  function bindSpecialPropertyDeclaration(node) {
+    if (node.expression.kind === 110 /* ThisKeyword */) {
+      bindThisPropertyAssignment(node);
+    } else if (isBindableStaticAccessExpression(node) && node.parent.parent.kind === 308 /* SourceFile */) {
+      if (isPrototypeAccess(node.expression)) {
+        bindPrototypePropertyAssignment(node, node.parent);
+      } else {
+        bindStaticPropertyAssignment(node);
+      }
+    }
+  }
+  function bindPrototypeAssignment(node) {
+    setParent(node.left, node);
+    setParent(node.right, node);
+    bindPropertyAssignment(
+      node.left.expression,
+      node.left,
+      /*isPrototypeProperty*/
+      false,
+      /*containerIsClass*/
+      true
+    );
+  }
+  function bindObjectDefinePrototypeProperty(node) {
+    const namespaceSymbol = lookupSymbolForPropertyAccess(node.arguments[0].expression);
+    if (namespaceSymbol && namespaceSymbol.valueDeclaration) {
+      addDeclarationToSymbol(namespaceSymbol, namespaceSymbol.valueDeclaration, 32 /* Class */);
+    }
+    bindPotentiallyNewExpandoMemberToNamespace(
+      node,
+      namespaceSymbol,
+      /*isPrototypeProperty*/
+      true
+    );
+  }
+  function bindPrototypePropertyAssignment(lhs, parent3) {
+    const classPrototype = lhs.expression;
+    const constructorFunction = classPrototype.expression;
+    setParent(constructorFunction, classPrototype);
+    setParent(classPrototype, lhs);
+    setParent(lhs, parent3);
+    bindPropertyAssignment(
+      constructorFunction,
+      lhs,
+      /*isPrototypeProperty*/
+      true,
+      /*containerIsClass*/
+      true
+    );
+  }
+  function bindObjectDefinePropertyAssignment(node) {
+    let namespaceSymbol = lookupSymbolForPropertyAccess(node.arguments[0]);
+    const isToplevel = node.parent.parent.kind === 308 /* SourceFile */;
+    namespaceSymbol = bindPotentiallyMissingNamespaces(
+      namespaceSymbol,
+      node.arguments[0],
+      isToplevel,
+      /*isPrototypeProperty*/
+      false,
+      /*containerIsClass*/
+      false
+    );
+    bindPotentiallyNewExpandoMemberToNamespace(
+      node,
+      namespaceSymbol,
+      /*isPrototypeProperty*/
+      false
+    );
+  }
+  function bindSpecialPropertyAssignment(node) {
+    var _a;
+    const parentSymbol = lookupSymbolForPropertyAccess(node.left.expression, blockScopeContainer) || lookupSymbolForPropertyAccess(node.left.expression, container);
+    if (!isInJSFile(node) && !isFunctionSymbol(parentSymbol)) {
+      return;
+    }
+    const rootExpr = getLeftmostAccessExpression(node.left);
+    if (isIdentifier(rootExpr) && ((_a = lookupSymbolForName(container, rootExpr.escapedText)) == null ? void 0 : _a.flags) & 2097152 /* Alias */) {
+      return;
+    }
+    setParent(node.left, node);
+    setParent(node.right, node);
+    if (isIdentifier(node.left.expression) && container === file && isExportsOrModuleExportsOrAlias(file, node.left.expression)) {
+      bindExportsPropertyAssignment(node);
+    } else if (hasDynamicName(node)) {
+      bindAnonymousDeclaration(node, 4 /* Property */ | 67108864 /* Assignment */, "__computed" /* Computed */);
+      const sym = bindPotentiallyMissingNamespaces(
+        parentSymbol,
+        node.left.expression,
+        isTopLevelNamespaceAssignment(node.left),
+        /*isPrototypeProperty*/
+        false,
+        /*containerIsClass*/
+        false
+      );
+      addLateBoundAssignmentDeclarationToSymbol(node, sym);
+    } else {
+      bindStaticPropertyAssignment(cast(node.left, isBindableStaticNameExpression));
+    }
+  }
+  function bindStaticPropertyAssignment(node) {
+    Debug.assert(!isIdentifier(node));
+    setParent(node.expression, node);
+    bindPropertyAssignment(
+      node.expression,
+      node,
+      /*isPrototypeProperty*/
+      false,
+      /*containerIsClass*/
+      false
+    );
+  }
+  function bindPotentiallyMissingNamespaces(namespaceSymbol, entityName, isToplevel, isPrototypeProperty, containerIsClass) {
+    if ((namespaceSymbol == null ? void 0 : namespaceSymbol.flags) & 2097152 /* Alias */) {
+      return namespaceSymbol;
+    }
+    if (isToplevel && !isPrototypeProperty) {
+      const flags = 1536 /* Module */ | 67108864 /* Assignment */;
+      const excludeFlags = 110735 /* ValueModuleExcludes */ & ~67108864 /* Assignment */;
+      namespaceSymbol = forEachIdentifierInEntityName(entityName, namespaceSymbol, (id, symbol, parent3) => {
+        if (symbol) {
+          addDeclarationToSymbol(symbol, id, flags);
+          return symbol;
+        } else {
+          const table = parent3 ? parent3.exports : file.jsGlobalAugmentations || (file.jsGlobalAugmentations = createSymbolTable());
+          return declareSymbol(table, parent3, id, flags, excludeFlags);
+        }
+      });
+    }
+    if (containerIsClass && namespaceSymbol && namespaceSymbol.valueDeclaration) {
+      addDeclarationToSymbol(namespaceSymbol, namespaceSymbol.valueDeclaration, 32 /* Class */);
+    }
+    return namespaceSymbol;
+  }
+  function bindPotentiallyNewExpandoMemberToNamespace(declaration, namespaceSymbol, isPrototypeProperty) {
+    if (!namespaceSymbol || !isExpandoSymbol(namespaceSymbol)) {
+      return;
+    }
+    const symbolTable = isPrototypeProperty ? namespaceSymbol.members || (namespaceSymbol.members = createSymbolTable()) : namespaceSymbol.exports || (namespaceSymbol.exports = createSymbolTable());
+    let includes = 0 /* None */;
+    let excludes = 0 /* None */;
+    if (isFunctionLikeDeclaration(getAssignedExpandoInitializer(declaration))) {
+      includes = 8192 /* Method */;
+      excludes = 103359 /* MethodExcludes */;
+    } else if (isCallExpression(declaration) && isBindableObjectDefinePropertyCall(declaration)) {
+      if (some(declaration.arguments[2].properties, (p) => {
+        const id = getNameOfDeclaration(p);
+        return !!id && isIdentifier(id) && idText(id) === "set";
+      })) {
+        includes |= 65536 /* SetAccessor */ | 4 /* Property */;
+        excludes |= 78783 /* SetAccessorExcludes */;
+      }
+      if (some(declaration.arguments[2].properties, (p) => {
+        const id = getNameOfDeclaration(p);
+        return !!id && isIdentifier(id) && idText(id) === "get";
+      })) {
+        includes |= 32768 /* GetAccessor */ | 4 /* Property */;
+        excludes |= 46015 /* GetAccessorExcludes */;
+      }
+    }
+    if (includes === 0 /* None */) {
+      includes = 4 /* Property */;
+      excludes = 0 /* PropertyExcludes */;
+    }
+    declareSymbol(symbolTable, namespaceSymbol, declaration, includes | 67108864 /* Assignment */, excludes & ~67108864 /* Assignment */);
+  }
+  function isTopLevelNamespaceAssignment(propertyAccess) {
+    return isBinaryExpression(propertyAccess.parent) ? getParentOfBinaryExpression(propertyAccess.parent).parent.kind === 308 /* SourceFile */ : propertyAccess.parent.parent.kind === 308 /* SourceFile */;
+  }
+  function bindPropertyAssignment(name, propertyAccess, isPrototypeProperty, containerIsClass) {
+    let namespaceSymbol = lookupSymbolForPropertyAccess(name, blockScopeContainer) || lookupSymbolForPropertyAccess(name, container);
+    const isToplevel = isTopLevelNamespaceAssignment(propertyAccess);
+    namespaceSymbol = bindPotentiallyMissingNamespaces(namespaceSymbol, propertyAccess.expression, isToplevel, isPrototypeProperty, containerIsClass);
+    bindPotentiallyNewExpandoMemberToNamespace(propertyAccess, namespaceSymbol, isPrototypeProperty);
+  }
+  function isExpandoSymbol(symbol) {
+    if (symbol.flags & (16 /* Function */ | 32 /* Class */ | 1024 /* NamespaceModule */)) {
+      return true;
+    }
+    const node = symbol.valueDeclaration;
+    if (node && isCallExpression(node)) {
+      return !!getAssignedExpandoInitializer(node);
+    }
+    let init = !node ? void 0 : isVariableDeclaration(node) ? node.initializer : isBinaryExpression(node) ? node.right : isPropertyAccessExpression(node) && isBinaryExpression(node.parent) ? node.parent.right : void 0;
+    init = init && getRightMostAssignedExpression(init);
+    if (init) {
+      const isPrototypeAssignment = isPrototypeAccess(isVariableDeclaration(node) ? node.name : isBinaryExpression(node) ? node.left : node);
+      return !!getExpandoInitializer(isBinaryExpression(init) && (init.operatorToken.kind === 57 /* BarBarToken */ || init.operatorToken.kind === 61 /* QuestionQuestionToken */) ? init.right : init, isPrototypeAssignment);
+    }
+    return false;
+  }
+  function getParentOfBinaryExpression(expr) {
+    while (isBinaryExpression(expr.parent)) {
+      expr = expr.parent;
+    }
+    return expr.parent;
+  }
+  function lookupSymbolForPropertyAccess(node, lookupContainer = container) {
+    if (isIdentifier(node)) {
+      return lookupSymbolForName(lookupContainer, node.escapedText);
+    } else {
+      const symbol = lookupSymbolForPropertyAccess(node.expression);
+      return symbol && symbol.exports && symbol.exports.get(getElementOrPropertyAccessName(node));
+    }
+  }
+  function forEachIdentifierInEntityName(e, parent3, action) {
+    if (isExportsOrModuleExportsOrAlias(file, e)) {
+      return file.symbol;
+    } else if (isIdentifier(e)) {
+      return action(e, lookupSymbolForPropertyAccess(e), parent3);
+    } else {
+      const s = forEachIdentifierInEntityName(e.expression, parent3, action);
+      const name = getNameOrArgument(e);
+      if (isPrivateIdentifier(name)) {
+        Debug.fail("unexpected PrivateIdentifier");
+      }
+      return action(name, s && s.exports && s.exports.get(getElementOrPropertyAccessName(e)), s);
+    }
+  }
+  function bindCallExpression(node) {
+    if (!file.commonJsModuleIndicator && isRequireCall(
+      node,
+      /*requireStringLiteralLikeArgument*/
+      false
+    )) {
+      setCommonJsModuleIndicator(node);
+    }
+  }
+  function bindClassLikeDeclaration(node) {
+    if (node.kind === 264 /* ClassDeclaration */) {
+      bindBlockScopedDeclaration(node, 32 /* Class */, 899503 /* ClassExcludes */);
+    } else {
+      const bindingName = node.name ? node.name.escapedText : "__class" /* Class */;
+      bindAnonymousDeclaration(node, 32 /* Class */, bindingName);
+      if (node.name) {
+        classifiableNames.add(node.name.escapedText);
+      }
+    }
+    const { symbol } = node;
+    const prototypeSymbol = createSymbol(4 /* Property */ | 4194304 /* Prototype */, "prototype");
+    const symbolExport = symbol.exports.get(prototypeSymbol.escapedName);
+    if (symbolExport) {
+      if (node.name) {
+        setParent(node.name, node);
+      }
+      file.bindDiagnostics.push(createDiagnosticForNode2(symbolExport.declarations[0], Diagnostics.Duplicate_identifier_0, symbolName(prototypeSymbol)));
+    }
+    symbol.exports.set(prototypeSymbol.escapedName, prototypeSymbol);
+    prototypeSymbol.parent = symbol;
+  }
+  function bindEnumDeclaration(node) {
+    return isEnumConst(node) ? bindBlockScopedDeclaration(node, 128 /* ConstEnum */, 899967 /* ConstEnumExcludes */) : bindBlockScopedDeclaration(node, 256 /* RegularEnum */, 899327 /* RegularEnumExcludes */);
+  }
+  function bindVariableDeclarationOrBindingElement(node) {
+    if (inStrictMode) {
+      checkStrictModeEvalOrArguments(node, node.name);
+    }
+    if (!isBindingPattern(node.name)) {
+      const possibleVariableDecl = node.kind === 261 /* VariableDeclaration */ ? node : node.parent.parent;
+      if (isInJSFile(node) && isVariableDeclarationInitializedToBareOrAccessedRequire(possibleVariableDecl) && !getJSDocTypeTag(node) && !(getCombinedModifierFlags(node) & 32 /* Export */)) {
+        declareSymbolAndAddToSymbolTable(node, 2097152 /* Alias */, 2097152 /* AliasExcludes */);
+      } else if (isBlockOrCatchScoped(node)) {
+        bindBlockScopedDeclaration(node, 2 /* BlockScopedVariable */, 111551 /* BlockScopedVariableExcludes */);
+      } else if (isPartOfParameterDeclaration(node)) {
+        declareSymbolAndAddToSymbolTable(node, 1 /* FunctionScopedVariable */, 111551 /* ParameterExcludes */);
+      } else {
+        declareSymbolAndAddToSymbolTable(node, 1 /* FunctionScopedVariable */, 111550 /* FunctionScopedVariableExcludes */);
+      }
+    }
+  }
+  function bindParameter(node) {
+    if (node.kind === 342 /* JSDocParameterTag */ && container.kind !== 324 /* JSDocSignature */) {
+      return;
+    }
+    if (inStrictMode && !(node.flags & 33554432 /* Ambient */)) {
+      checkStrictModeEvalOrArguments(node, node.name);
+    }
+    if (isBindingPattern(node.name)) {
+      bindAnonymousDeclaration(node, 1 /* FunctionScopedVariable */, "__" + node.parent.parameters.indexOf(node));
+    } else {
+      declareSymbolAndAddToSymbolTable(node, 1 /* FunctionScopedVariable */, 111551 /* ParameterExcludes */);
+    }
+    if (isParameterPropertyDeclaration(node, node.parent)) {
+      const classDeclaration = node.parent.parent;
+      declareSymbol(classDeclaration.symbol.members, classDeclaration.symbol, node, 4 /* Property */ | (node.questionToken ? 16777216 /* Optional */ : 0 /* None */), 0 /* PropertyExcludes */);
+    }
+  }
+  function bindFunctionDeclaration(node) {
+    if (!file.isDeclarationFile && !(node.flags & 33554432 /* Ambient */)) {
+      if (isAsyncFunction(node)) {
+        emitFlags |= 4096 /* HasAsyncFunctions */;
+      }
+    }
+    checkStrictModeFunctionName(node);
+    if (inStrictMode) {
+      checkStrictModeFunctionDeclaration(node);
+      bindBlockScopedDeclaration(node, 16 /* Function */, 110991 /* FunctionExcludes */);
+    } else {
+      declareSymbolAndAddToSymbolTable(node, 16 /* Function */, 110991 /* FunctionExcludes */);
+    }
+  }
+  function bindFunctionExpression(node) {
+    if (!file.isDeclarationFile && !(node.flags & 33554432 /* Ambient */)) {
+      if (isAsyncFunction(node)) {
+        emitFlags |= 4096 /* HasAsyncFunctions */;
+      }
+    }
+    if (currentFlow) {
+      node.flowNode = currentFlow;
+    }
+    checkStrictModeFunctionName(node);
+    const bindingName = node.name ? node.name.escapedText : "__function" /* Function */;
+    return bindAnonymousDeclaration(node, 16 /* Function */, bindingName);
+  }
+  function bindPropertyOrMethodOrAccessor(node, symbolFlags, symbolExcludes) {
+    if (!file.isDeclarationFile && !(node.flags & 33554432 /* Ambient */) && isAsyncFunction(node)) {
+      emitFlags |= 4096 /* HasAsyncFunctions */;
+    }
+    if (currentFlow && isObjectLiteralOrClassExpressionMethodOrAccessor(node)) {
+      node.flowNode = currentFlow;
+    }
+    return hasDynamicName(node) ? bindAnonymousDeclaration(node, symbolFlags, "__computed" /* Computed */) : declareSymbolAndAddToSymbolTable(node, symbolFlags, symbolExcludes);
+  }
+  function getInferTypeContainer(node) {
+    const extendsType = findAncestor(node, (n) => n.parent && isConditionalTypeNode(n.parent) && n.parent.extendsType === n);
+    return extendsType && extendsType.parent;
+  }
+  function bindTypeParameter(node) {
+    if (isJSDocTemplateTag(node.parent)) {
+      const container2 = getEffectiveContainerForJSDocTemplateTag(node.parent);
+      if (container2) {
+        Debug.assertNode(container2, canHaveLocals);
+        container2.locals ?? (container2.locals = createSymbolTable());
+        declareSymbol(
+          container2.locals,
+          /*parent*/
+          void 0,
+          node,
+          262144 /* TypeParameter */,
+          526824 /* TypeParameterExcludes */
+        );
+      } else {
+        declareSymbolAndAddToSymbolTable(node, 262144 /* TypeParameter */, 526824 /* TypeParameterExcludes */);
+      }
+    } else if (node.parent.kind === 196 /* InferType */) {
+      const container2 = getInferTypeContainer(node.parent);
+      if (container2) {
+        Debug.assertNode(container2, canHaveLocals);
+        container2.locals ?? (container2.locals = createSymbolTable());
+        declareSymbol(
+          container2.locals,
+          /*parent*/
+          void 0,
+          node,
+          262144 /* TypeParameter */,
+          526824 /* TypeParameterExcludes */
+        );
+      } else {
+        bindAnonymousDeclaration(node, 262144 /* TypeParameter */, getDeclarationName(node));
+      }
+    } else {
+      declareSymbolAndAddToSymbolTable(node, 262144 /* TypeParameter */, 526824 /* TypeParameterExcludes */);
+    }
+  }
+  function shouldReportErrorOnModuleDeclaration(node) {
+    const instanceState = getModuleInstanceState(node);
+    return instanceState === 1 /* Instantiated */ || instanceState === 2 /* ConstEnumOnly */ && shouldPreserveConstEnums(options);
+  }
+  function checkUnreachable(node) {
+    if (!(currentFlow.flags & 1 /* Unreachable */)) {
+      return false;
+    }
+    if (currentFlow === unreachableFlow) {
+      const reportError = (
+        // report error on all statements except empty ones
+        isStatementButNotDeclaration(node) && node.kind !== 243 /* EmptyStatement */ || // report error on class declarations
+        node.kind === 264 /* ClassDeclaration */ || // report errors on enums with preserved emit
+        isEnumDeclarationWithPreservedEmit(node, options) || // report error on instantiated modules
+        node.kind === 268 /* ModuleDeclaration */ && shouldReportErrorOnModuleDeclaration(node)
+      );
+      if (reportError) {
+        currentFlow = reportedUnreachableFlow;
+        if (!options.allowUnreachableCode) {
+          const isError = unreachableCodeIsError(options) && !(node.flags & 33554432 /* Ambient */) && (!isVariableStatement(node) || !!(getCombinedNodeFlags(node.declarationList) & 7 /* BlockScoped */) || node.declarationList.declarations.some((d) => !!d.initializer));
+          eachUnreachableRange(node, options, (start, end) => errorOrSuggestionOnRange(isError, start, end, Diagnostics.Unreachable_code_detected));
+        }
+      }
+    }
+    return true;
+  }
+}
+function isEnumDeclarationWithPreservedEmit(node, options) {
+  return node.kind === 267 /* EnumDeclaration */ && (!isEnumConst(node) || shouldPreserveConstEnums(options));
+}
+function eachUnreachableRange(node, options, cb) {
+  if (isStatement(node) && isExecutableStatement(node) && isBlock(node.parent)) {
+    const { statements } = node.parent;
+    const slice = sliceAfter(statements, node);
+    getRangesWhere(slice, isExecutableStatement, (start, afterEnd) => cb(slice[start], slice[afterEnd - 1]));
+  } else {
+    cb(node, node);
+  }
+  function isExecutableStatement(s) {
+    return !isFunctionDeclaration(s) && !isPurelyTypeDeclaration(s) && // `var x;` may declare a variable used above
+    !(isVariableStatement(s) && !(getCombinedNodeFlags(s) & 7 /* BlockScoped */) && s.declarationList.declarations.some((d) => !d.initializer));
+  }
+  function isPurelyTypeDeclaration(s) {
+    switch (s.kind) {
+      case 265 /* InterfaceDeclaration */:
+      case 266 /* TypeAliasDeclaration */:
+        return true;
+      case 268 /* ModuleDeclaration */:
+        return getModuleInstanceState(s) !== 1 /* Instantiated */;
+      case 267 /* EnumDeclaration */:
+        return !isEnumDeclarationWithPreservedEmit(s, options);
+      default:
+        return false;
+    }
+  }
+}
+function isExportsOrModuleExportsOrAlias(sourceFile, node) {
+  let i = 0;
+  const q = createQueue();
+  q.enqueue(node);
+  while (!q.isEmpty() && i < 100) {
+    i++;
+    node = q.dequeue();
+    if (isExportsIdentifier(node) || isModuleExportsAccessExpression(node)) {
+      return true;
+    } else if (isIdentifier(node)) {
+      const symbol = lookupSymbolForName(sourceFile, node.escapedText);
+      if (!!symbol && !!symbol.valueDeclaration && isVariableDeclaration(symbol.valueDeclaration) && !!symbol.valueDeclaration.initializer) {
+        const init = symbol.valueDeclaration.initializer;
+        q.enqueue(init);
+        if (isAssignmentExpression(
+          init,
+          /*excludeCompoundAssignment*/
+          true
+        )) {
+          q.enqueue(init.left);
+          q.enqueue(init.right);
+        }
+      }
+    }
+  }
+  return false;
+}
+function getContainerFlags(node) {
+  switch (node.kind) {
+    case 232 /* ClassExpression */:
+    case 264 /* ClassDeclaration */:
+    case 267 /* EnumDeclaration */:
+    case 211 /* ObjectLiteralExpression */:
+    case 188 /* TypeLiteral */:
+    case 323 /* JSDocTypeLiteral */:
+    case 293 /* JsxAttributes */:
+      return 1 /* IsContainer */;
+    case 265 /* InterfaceDeclaration */:
+      return 1 /* IsContainer */ | 64 /* IsInterface */;
+    case 268 /* ModuleDeclaration */:
+    case 266 /* TypeAliasDeclaration */:
+    case 201 /* MappedType */:
+    case 182 /* IndexSignature */:
+      return 1 /* IsContainer */ | 32 /* HasLocals */;
+    case 308 /* SourceFile */:
+      return 1 /* IsContainer */ | 4 /* IsControlFlowContainer */ | 32 /* HasLocals */;
+    case 178 /* GetAccessor */:
+    case 179 /* SetAccessor */:
+    case 175 /* MethodDeclaration */:
+      if (isObjectLiteralOrClassExpressionMethodOrAccessor(node)) {
+        return 1 /* IsContainer */ | 4 /* IsControlFlowContainer */ | 32 /* HasLocals */ | 8 /* IsFunctionLike */ | 128 /* IsObjectLiteralOrClassExpressionMethodOrAccessor */;
+      }
+    // falls through
+    case 177 /* Constructor */:
+    case 263 /* FunctionDeclaration */:
+    case 174 /* MethodSignature */:
+    case 180 /* CallSignature */:
+    case 324 /* JSDocSignature */:
+    case 318 /* JSDocFunctionType */:
+    case 185 /* FunctionType */:
+    case 181 /* ConstructSignature */:
+    case 186 /* ConstructorType */:
+    case 176 /* ClassStaticBlockDeclaration */:
+      return 1 /* IsContainer */ | 4 /* IsControlFlowContainer */ | 32 /* HasLocals */ | 8 /* IsFunctionLike */;
+    case 352 /* JSDocImportTag */:
+      return 1 /* IsContainer */ | 4 /* IsControlFlowContainer */ | 32 /* HasLocals */;
+    case 219 /* FunctionExpression */:
+    case 220 /* ArrowFunction */:
+      return 1 /* IsContainer */ | 4 /* IsControlFlowContainer */ | 32 /* HasLocals */ | 8 /* IsFunctionLike */ | 16 /* IsFunctionExpression */;
+    case 269 /* ModuleBlock */:
+      return 4 /* IsControlFlowContainer */;
+    case 173 /* PropertyDeclaration */:
+      return node.initializer ? 4 /* IsControlFlowContainer */ : 0;
+    case 300 /* CatchClause */:
+    case 249 /* ForStatement */:
+    case 250 /* ForInStatement */:
+    case 251 /* ForOfStatement */:
+    case 270 /* CaseBlock */:
+      return 2 /* IsBlockScopedContainer */ | 32 /* HasLocals */;
+    case 242 /* Block */:
+      return isFunctionLike(node.parent) || isClassStaticBlockDeclaration(node.parent) ? 0 /* None */ : 2 /* IsBlockScopedContainer */ | 32 /* HasLocals */;
+  }
+  return 0 /* None */;
+}
+function lookupSymbolForName(container, name) {
+  var _a, _b, _c, _d;
+  const local = (_b = (_a = tryCast(container, canHaveLocals)) == null ? void 0 : _a.locals) == null ? void 0 : _b.get(name);
+  if (local) {
+    return local.exportSymbol ?? local;
+  }
+  if (isSourceFile(container) && container.jsGlobalAugmentations && container.jsGlobalAugmentations.has(name)) {
+    return container.jsGlobalAugmentations.get(name);
+  }
+  if (canHaveSymbol(container)) {
+    return (_d = (_c = container.symbol) == null ? void 0 : _c.exports) == null ? void 0 : _d.get(name);
+  }
+}
+
 // src/compiler/checker.ts
+var nextSymbolId = 1;
 var nextNodeId = 1;
 var TypeFacts = /* @__PURE__ */ ((TypeFacts3) => {
   TypeFacts3[TypeFacts3["None"] = 0] = "None";
@@ -29674,6 +33669,13 @@ function getNodeId(node) {
   }
   return node.id;
 }
+function getSymbolId(symbol) {
+  if (!symbol.id) {
+    symbol.id = nextSymbolId;
+    nextSymbolId++;
+  }
+  return symbol.id;
+}
 
 // src/compiler/visitorPublic.ts
 function visitNode(node, visitor, test, lift) {
@@ -29716,6 +33718,11 @@ function getCommonSourceDirectory(options, emittedFiles, currentDirectory, getCa
 }
 
 // src/compiler/program.ts
+function resolveTripleslashReference(moduleName, containingFile) {
+  const basePath = getDirectoryPath(containingFile);
+  const referencedFileName = isRootedDiskPath(moduleName) ? moduleName : combinePaths(basePath, moduleName);
+  return normalizePath(referencedFileName);
+}
 function computeCommonSourceDirectoryOfFilenames(fileNames, currentDirectory, getCanonicalFileName) {
   let commonPathComponents;
   const failed2 = forEach(fileNames, (sourceFile) => {
@@ -29768,6 +33775,34 @@ function flattenDiagnosticMessageText(diag2, newLine, indent3 = 0) {
     }
   }
   return result;
+}
+function getImpliedNodeFormatForFileWorker(fileName, packageJsonInfoCache, host, options) {
+  const moduleResolution = getEmitModuleResolutionKind(options);
+  const shouldLookupFromPackageJson = 3 /* Node16 */ <= moduleResolution && moduleResolution <= 99 /* NodeNext */ || pathContainsNodeModules(fileName);
+  return fileExtensionIsOneOf(fileName, [".d.mts" /* Dmts */, ".mts" /* Mts */, ".mjs" /* Mjs */]) ? 99 /* ESNext */ : fileExtensionIsOneOf(fileName, [".d.cts" /* Dcts */, ".cts" /* Cts */, ".cjs" /* Cjs */]) ? 1 /* CommonJS */ : shouldLookupFromPackageJson && fileExtensionIsOneOf(fileName, [".d.ts" /* Dts */, ".ts" /* Ts */, ".tsx" /* Tsx */, ".js" /* Js */, ".jsx" /* Jsx */]) ? lookupFromPackageJson() : void 0;
+  function lookupFromPackageJson() {
+    const state = getTemporaryModuleResolutionState(packageJsonInfoCache, host, options);
+    const packageJsonLocations = [];
+    state.failedLookupLocations = packageJsonLocations;
+    state.affectingLocations = packageJsonLocations;
+    const packageJsonScope = getPackageScopeForPath(getDirectoryPath(fileName), state);
+    const impliedNodeFormat = (packageJsonScope == null ? void 0 : packageJsonScope.contents.packageJsonContent.type) === "module" ? 99 /* ESNext */ : 1 /* CommonJS */;
+    return { impliedNodeFormat, packageJsonLocations, packageJsonScope };
+  }
+}
+function getImpliedNodeFormatForEmitWorker(sourceFile, options) {
+  var _a, _b;
+  const moduleKind = getEmitModuleKind(options);
+  if (100 /* Node16 */ <= moduleKind && moduleKind <= 199 /* NodeNext */) {
+    return sourceFile.impliedNodeFormat;
+  }
+  if (sourceFile.impliedNodeFormat === 1 /* CommonJS */ && (((_a = sourceFile.packageJsonScope) == null ? void 0 : _a.contents.packageJsonContent.type) === "commonjs" || fileExtensionIsOneOf(sourceFile.fileName, [".cjs" /* Cjs */, ".cts" /* Cts */]))) {
+    return 1 /* CommonJS */;
+  }
+  if (sourceFile.impliedNodeFormat === 99 /* ESNext */ && (((_b = sourceFile.packageJsonScope) == null ? void 0 : _b.contents.packageJsonContent.type) === "module" || fileExtensionIsOneOf(sourceFile.fileName, [".mjs" /* Mjs */, ".mts" /* Mts */]))) {
+    return 99 /* ESNext */;
+  }
+  return void 0;
 }
 
 // src/services/utilities.ts
@@ -30332,6 +34367,39 @@ var TokenOrIdentifierObject = class {
     return void 0;
   }
 };
+var SymbolObject = class {
+  constructor(flags, name) {
+    this.flags = flags;
+    this.escapedName = name;
+    this.declarations = void 0;
+    this.valueDeclaration = void 0;
+    this.id = 0;
+    this.mergeId = 0;
+    this.parent = void 0;
+    this.members = void 0;
+    this.exports = void 0;
+    this.exportSymbol = void 0;
+    this.constEnumOnlyModule = void 0;
+    this.isReferenced = void 0;
+    this.lastAssignmentPos = void 0;
+    this.links = void 0;
+  }
+  getFlags() {
+    return this.flags;
+  }
+  get name() {
+    return symbolName(this);
+  }
+  getEscapedName() {
+    return this.escapedName;
+  }
+  getName() {
+    return this.name;
+  }
+  getDeclarations() {
+    return this.declarations;
+  }
+};
 var TokenObject = class extends TokenOrIdentifierObject {
   constructor(kind, pos, end) {
     super(kind, pos, end);
@@ -30513,6 +34581,7 @@ setObjectAllocator({
   getIdentifierConstructor: () => IdentifierObject,
   getPrivateIdentifierConstructor: () => PrivateIdentifierObject,
   getSourceFileConstructor: () => SourceFileObject,
+  getSymbolConstructor: () => SymbolObject,
 });
 
 export {
@@ -30549,6 +34618,7 @@ export {
   SourceMapSource,
   SymbolFlags,
   SymbolFormatFlags,
+  SymbolObject,
   SyntaxKind,
   Token,
   TokenFlags,
@@ -30558,6 +34628,7 @@ export {
   WatchDirectoryFlags,
   WatchDirectoryKind,
   WatchFileKind,
+  bindSourceFile,
   canHaveDecorators,
   canHaveModifiers,
   collapseTextChangeRangesAcrossMultipleVersions,
@@ -30573,6 +34644,7 @@ export {
   findAncestor,
   flattenDiagnosticMessageText,
   forEachChild,
+  forEachDynamicImportOrRequireCall,
   forEachLeadingCommentRange,
   forEachTrailingCommentRange,
   getAllJSDocTags,
@@ -30583,6 +34655,8 @@ export {
   getDefaultLibFileName,
   getEffectiveConstraintOfTypeParameter,
   getEffectiveTypeParameterDeclarations,
+  getErrorSpanForNode,
+  getImpliedNodeFormatForFileWorker,
   getJSDocAugmentsTag,
   getJSDocClassTag,
   getJSDocCommentsAndTags,
@@ -30604,6 +34678,8 @@ export {
   getJSDocType,
   getJSDocTypeParameterTags,
   getJSDocTypeTag,
+  getJSXImplicitImportBase,
+  getJSXRuntimeImport,
   getLeadingCommentRanges,
   getLineAndCharacterOfPosition,
   getModifiers,
@@ -30612,6 +34688,7 @@ export {
   getOriginalNode,
   getParseTreeNode,
   getPositionOfLineAndCharacter,
+  getSetExternalModuleIndicator,
   getShebang,
   getTextOfJSDocComment,
   getTrailingCommentRanges,
@@ -30924,6 +35001,7 @@ export {
   isWhiteSpaceSingleLine,
   isWithStatement,
   isYieldExpression,
+  libMap,
   parseIsolatedEntityName,
   parseJsonConfigFileContent,
   parseJsonText,
@@ -30932,6 +35010,7 @@ export {
   reduceEachLeadingCommentRange,
   reduceEachTrailingCommentRange,
   resolveModuleName,
+  resolveTripleslashReference,
   setOriginalNode,
   setTextRange,
   skipParentheses,
@@ -30956,6 +35035,7 @@ export {
   updateSourceFile,
   validateLocaleAndSetLanguage,
   version,
+  versionMajorMinor,
   visitNodes,
   walkUpBindingElementsAndPatterns,
 };

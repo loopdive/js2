@@ -269,8 +269,16 @@ def text() -> str:
 describe("what the compiler reports", () => {
   it("checks the calls against Python's annotations", async () => {
     const main = `import { mean, _hidden, calls } from "./stats.py";\nmean("a"); mean();`;
-    const { errors } = await compileMulti({ "main.ts": main, "stats.py": STATS }, "main.ts", { ir: true });
+    const files = { "main.ts": main, "stats.py": STATS };
+    const { errors } = await compileMulti(files, "main.ts", { ir: true, checkTypes: true });
     expect(errors.map(({ code, line }) => `${line}: ${code}`)).toEqual(["1: 2305", "1: 2305", "2: 2345", "2: 2554"]);
+  });
+
+  it("refuses to use a name that the Python file has not, also without a check of the types", async () => {
+    const files = { "main.ts": `import { _hidden } from "./stats.py";\nconsole.log(_hidden);`, "stats.py": STATS };
+    const { success, errors } = await compileMulti(files, "main.ts", { ir: true });
+    expect(success).toBe(false);
+    expect(errors).toMatchObject([{ file: "main.ts", line: 1, message: expect.stringContaining("_hidden") }]);
   });
 
   it("names the place in the Python file", async () => {

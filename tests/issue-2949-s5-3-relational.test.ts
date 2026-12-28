@@ -89,7 +89,7 @@ describe("#2949 S5.3 — emitDynToNumber emits a verifier-clean f64 dyn.to_numbe
       ],
     };
     const errs = verifyIrFunction(bad);
-    expect(errs.some((e) => /dyn\.to_number operand must be a dynamic/.test(e.message))).toBe(true);
+    expect(errs.some((e) => /dyn\.to_number value must be dynamic/.test(e.message))).toBe(true);
   });
 });
 

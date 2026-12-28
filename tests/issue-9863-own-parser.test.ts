@@ -77,15 +77,12 @@ describe("#9863 js2's own copy of TypeScript's parser", () => {
     expect(errors[0]).toMatchObject({ message: "Expression expected.", line: 1, column: 9 });
   });
 
-  it("leaves the package to the type checker's module", () => {
+  it("imports nothing of the package before it is asked (#10033)", () => {
     const sources = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" })
       .filter((name) => name.endsWith(".ts") && !name.endsWith(".d.ts"))
       .map((name) => ({ name, text: readFileSync(join(root, "src", name), "utf8") }));
     const those = (pattern: RegExp) => sources.filter(({ text }) => pattern.test(text)).map(({ name }) => name);
-    expect(those(/^(?:import (?!type )|export |\}).*from "typescript";/m).sort()).toEqual([
-      "frontend/typescript-names.ts",
-      "type-checker.ts",
-    ]);
+    expect(those(/^(?:import (?!type )|export |\}).*from "typescript";/m)).toEqual([]);
     // `ts` has these of the package, for test files alone.
     const ofPackage =
       /^(?!\s*(?:\/\/|\*)).*\bts\.(?:create(?:CompilerHost|Program)|getPreEmitDiagnostics|transpile(?:Module)?)\(/m;

@@ -8,13 +8,14 @@ import { describe, expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
 import { compileSourceProgram } from "../src/compiler/source-program.js";
 import { emitBinary } from "../src/emit/binary.js";
-import { ObjectLibrary } from "../src/frontend/python/objects/library.js";
+import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
 import { pythonProgram } from "../src/frontend/python/program.js";
 import { joinLibrary } from "../src/compiler/joined-library.js";
 
 const file = (path: string): Buffer => readFileSync(new URL(path, import.meta.url));
 const fixture = (name: string): string => file(`fixtures/python/${name}`).toString("utf8");
-const objects = new ObjectLibrary(file("../third_party/cpython/objects.wasm"));
+const library = file("../third_party/cpython/objects.wasm");
+const objects = new ObjectLibrary(library, new IntegerLibrary(file("../third_party/cpython/integers.wasm")));
 const compile = (source: string): Uint8Array => compilePython(source, { backend: "wasmgc", objects });
 const SURROGATE =
   "UnicodeEncodeError: 'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed";
@@ -34,6 +35,18 @@ describe("Python values without a known type", () => {
     "versions",
     "integers",
     "integers-everywhere",
+    "integers-alone",
+    "empty-containers",
+    "empty-arguments",
+    "missing-keys",
+    "long-integers-in-containers",
+    "long-literals",
+    "steps",
+    "classes-without-types",
+    "values-that-can-be-none",
+    "integers-at-the-top-level",
+    "values-for-the-library",
+    "loop-else",
   ])("print what CPython prints: %s", async (name) => {
     const { output, error } = await run(fixture(`objects/${name}.py`));
     expect(error).toBeUndefined();
@@ -63,22 +76,34 @@ describe("Python values without a known type", () => {
     expect({ output, error }).toEqual({ output: "before\n", error: expected });
   });
 
-  it.each(["references", "returning"])("releases what a program no longer holds: %s", async (name) => {
-    const pagesAfter = async (times: number): Promise<number> => {
-      const source = fixture(`objects/${name}.py`).replace("TIMES = 50", `TIMES = ${times}`);
-      const { input, objects: use } = pythonProgram(source, "main.py", objects);
-      const program = compileSourceProgram(input, "main.py", "wasmgc", 0);
-      const module = joinLibrary(program, objects.library, use!.stubs, objects.selection(use!.names));
-      module.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
-      const { instance } = await WebAssembly.instantiate(emitBinary(module) as BufferSource, {});
-      (instance.exports.__module_init as () => void)();
-      return (instance.exports.memory as WebAssembly.Memory).buffer.byteLength;
-    };
-    expect(await pagesAfter(400)).toBe(await pagesAfter(20));
+  it.each(["references", "returning", "integers-in-lists", "fields"])(
+    "releases what a program no longer holds: %s",
+    async (name) => {
+      const pagesAfter = async (times: number): Promise<number> => {
+        const source = fixture(`objects/${name}.py`).replace("TIMES = 50", `TIMES = ${times}`);
+        const { input, objects: use } = pythonProgram(source, "main.py", objects);
+        const program = compileSourceProgram(input, "main.py", "wasmgc", 0);
+        const module = joinLibrary(program, use!.library, use!.stubs, use!.selection);
+        module.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
+        const { instance } = await WebAssembly.instantiate(emitBinary(module) as BufferSource, {});
+        (instance.exports.__module_init as () => void)();
+        return (instance.exports.memory as WebAssembly.Memory).buffer.byteLength;
+      };
+      expect(await pagesAfter(400)).toBe(await pagesAfter(20));
+    },
+  );
+
+  it("takes integers of any length from a small library if the program has no other objects", async () => {
+    const source = fixture("objects/integers-alone.py");
+    const whole = compilePython(source, { backend: "wasmgc", objects: new ObjectLibrary(library) });
+    expect(compile(source).length).toBeLessThan(130_000);
+    expect(whole.length).toBeGreaterThan(600_000);
+    // Both have the same code for integers.
+    expect((await runPython(whole)).output).toBe(fixture("objects/integers-alone.txt"));
   });
 
   it("have a smaller library than the program that uses more of it", () => {
-    const small = compile("def add(a, b):\n    return a + b\nprint(add(1, 2))").length;
+    const small = compile("def same(a):\n    a = 'a' if a else a\n    return a\nprint(same(1), same(None))").length;
     expect(small).toBeLessThan(710_000);
     expect(compile(fixture("objects/values.py")).length).toBeGreaterThan(small);
   });
@@ -95,7 +120,10 @@ describe("Python values without a known type", () => {
   });
 
   it.each([
-    ["class C:\n    def __init__(self, x):\n        self.x = x", "a field cannot hold any object yet"],
+    [
+      "class C:\n    def __init__(self, x):\n        self.x = x\ndef f(x):\n    return x + 1\nf(C(1))",
+      "a value of type C cannot be used as an object yet",
+    ],
     ["def f(x):\n    return x\nf([1, 2, *[3]])", "'*' in front of a value is not supported"],
     ["def f(x):\n    return x.__class__\nf([1, 'a'][0])", "the attribute '__class__' is not supported"],
     ["def f(x):\n    return x.__len__()\nf([1, 'a'][0])", "the attribute '__len__' is not supported"],
@@ -106,7 +134,10 @@ describe("Python values without a known type", () => {
     ],
     ["def f(x):\n    return x is 5\nf([1, 'a'][0])", "'is' between numbers or texts is not supported"],
     ["def f(x):\n    return hash(x)\nf([1, 'a'][0])", "the function 'hash' is not defined or not supported"],
-    ["def g(xs: list[int]):\n    return sorted(xs)", "a value of type list[int] cannot be used as an object yet"],
+    [
+      "def g(xs: list[int], y):\n    y.append(xs)\ng([1], [1, 'a'])",
+      "a value of type list[int] cannot be used as an object yet",
+    ],
   ])("are refused where they are not supported yet: %s", (source, message) => {
     expect(() => compile(source)).toThrow(message);
   });

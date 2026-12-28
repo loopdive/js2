@@ -9,22 +9,25 @@ import {
   type Initializer,
   type NativeModule,
   NativeUnsupportedError,
+  type Signature,
   type ValueType,
 } from "./decode-module.js";
-import {
-  functionReference,
-  functionToLlvm,
-  LLVM_TYPES,
-  type ModuleNames,
-  parameters,
-  resultType,
-} from "./function-to-llvm.js";
-import { number, zero } from "./llvm-constants.js";
+import { given, handedFor, handedVariables, received } from "./handed-arguments.js";
+import { functionReference, functionToLlvm, type ModuleNames } from "./function-to-llvm.js";
+import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
+import { defineFunction, defineVariable, type LlvmFunction, type LlvmVariable } from "./llvm-definitions.js";
+import type { Machine } from "./machine.js";
+import { nativeMachine } from "./native-machine.js";
 import { CodeReader } from "./code-reader.js";
 import { walk } from "./immediates.js";
 import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
+import { parameters, resultType } from "./signature-text.js";
+import { StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { throwingFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
+import { SHARED_BYTES, SHARED_BYTES_IMPORT } from "../shared/contracts/shared-bytes.js";
+import { THREAD_HOST_IMPORT } from "../shared/contracts/thread-host.js";
+import { SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { WASI_FUNCTIONS } from "./wasi-c.js";
 
 const MOST_PAGES = 65536;
@@ -35,45 +38,99 @@ export interface NativeEntries {
   readonly names: readonly string[];
   /** The exported tag whose exceptions C reads from `js2_thrown`. Without it an exception that leaves an entry ends the program. */
   readonly thrown?: string;
+  /** What the names for C begin with in place of `js2_`. */
+  readonly prefix?: string;
 }
 
-export function moduleToLlvm(bytes: Uint8Array, entries: NativeEntries = { names: ["_start"] }): string {
+/**
+ * `system` is the one that the clang which reads the text makes programs for, in its own words. `library` is the module
+ * whose imports are functions of C, `js2_<library>_<name>`, that take the memory first and answer nothing.
+ */
+export const moduleToLlvm = (
+  bytes: Uint8Array,
+  entries: NativeEntries = { names: ["_start"] },
+  system = "",
+  library?: string,
+): string => wholeModule(translateModule(bytes, entries, system, library));
+
+export const wholeModule = ({ functions, variables, start, frame }: TranslatedModule): string =>
+  frame([
+    ...variables.map((variable) => defineVariable(variable, "internal")),
+    ...functions.map((fn) => defineFunction(fn, "internal")),
+    ...start,
+  ]);
+
+export interface TranslatedModule {
+  readonly functions: readonly LlvmFunction[];
+  readonly variables: readonly LlvmVariable[];
+  /** What C calls and reads. It names functions and variables of the module. */
+  readonly start: readonly string[];
+  /** A whole LLVM module of these definitions, with what every one of them can name. */
+  readonly frame: (definitions: readonly string[]) => string;
+}
+
+export function translateModule(
+  bytes: Uint8Array,
+  entries: NativeEntries,
+  system = "",
+  library?: string,
+): TranslatedModule {
   const module = decodeModule(bytes);
-  const names = moduleNames(module);
-  const functions = [
-    ...systemCalls(module, names),
-    ...module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn)),
-    initialize(module, names),
-    ...entries.names.map((name) => entryPoint(module, names, name, entries.thrown === undefined)),
-  ].join("\n");
+  const names = moduleNames(module, (signatureId, changes) =>
+    nativeMachine(module, signatureId, handedFor(system, changes)),
+  );
+  const prefix = entries.prefix ?? "js2_";
+  const host = hostFunctions(module, names, library);
   const slots = Math.max(1, ...module.tags.map((tag) => module.types[tag]!.params.length));
-  return `${[
-    "%function_ref = type { ptr, i32 }",
-    "%memory = type { ptr, i32, i32 }",
-    "; The exception on its way to its handler: tag 0 is none, otherwise the tag's number from 1.",
-    `%exception = type { i32, [${slots} x i64] }`,
-    "@thrown = internal global %exception zeroinitializer, align 8",
-    ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
-    ...memories(module),
-    ...module.globals.map(
-      ({ type, mutable, init }, i) =>
-        `@g${i} = internal ${mutable ? "global" : "constant"} ${LLVM_TYPES[type]} ${initial(names, type, init)}`,
-    ),
-    ...tables(module, names),
-    "declare void @js2_trap(i32) cold noreturn nounwind",
-    "declare i32 @js2_memory_grow(ptr, i32) nounwind",
-    "declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)",
-    "declare void @llvm.memmove.p0.p0.i32(ptr, ptr, i32, i1)",
-    "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
-    ...libraryFor(functions),
-    functions,
-    ...BRANCH_WEIGHTS,
-    "!1 = !{}",
-    ...aliasScopes(module),
-  ].join("\n")}\n`;
+  // Before the globals, which get their names here.
+  const functions = module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn));
+  return {
+    functions: [...host.functions, ...functions],
+    variables: [
+      { name: "@thrown", kind: "global", type: "%exception", value: "zeroinitializer", align: 8 },
+      ...memories(module),
+      ...module.globals.map(({ type, mutable, init }, i): LlvmVariable => {
+        const kind = mutable ? "global" : "constant";
+        return { name: names.globals.of(i), kind, type: LLVM_TYPES[type], value: initial(names, type, init) };
+      }),
+      ...tables(module, names),
+      ...handedVariables(module.types, names.machine.handed),
+    ],
+    start: [
+      ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
+      `@${prefix}memory_count = constant i32 ${module.memories.length}`,
+      `@${prefix}memories = constant [${module.memories.length} x ptr] [${module.memories.map((_, i) => `ptr @memory${i}`).join(", ")}]`,
+      initialize(module, names, prefix),
+      ...entries.names.map((name) => entryPoint(module, names, name, prefix, entries.thrown === undefined)),
+    ],
+    frame: (definitions) => {
+      const text = definitions.join("\n");
+      return `${[
+        "%function_ref = type { ptr, i32 }",
+        "%memory = type { ptr, i32, i32 }",
+        "; The exception on its way to its handler: tag 0 is none, otherwise the tag's number from 1.",
+        `%exception = type { i32, [${slots} x i64] }`,
+        "declare void @js2_trap(i32) cold noreturn nounwind",
+        "declare i32 @js2_memory_grow(ptr, i32) nounwind",
+        "declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)",
+        "declare void @llvm.memmove.p0.p0.i32(ptr, ptr, i32, i1)",
+        "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
+        ...host.declarations,
+        ...libraryFor(text),
+        text,
+        ...BRANCH_WEIGHTS,
+        "!1 = !{}",
+        ...aliasScopes(module),
+      ].join("\n")}\n`;
+    },
+  };
 }
 
-function moduleNames(module: NativeModule): ModuleNames {
+/** `machine` builds the machine from the ids of the signatures and from those between which tail calls change. */
+export function moduleNames(
+  module: NativeModule,
+  machine: (signatureId: (type: number) => number, changes: (signature: Signature) => boolean) => Machine,
+): ModuleNames {
   const ids = new Map<string, number>();
   const signatures = module.types.map(({ key }) => {
     if (!ids.has(key)) ids.set(key, ids.size + 1);
@@ -82,13 +139,16 @@ function moduleNames(module: NativeModule): ModuleNames {
   const throwing = throwingFunctions(module);
   const throwingSignatures = new Set([...throwing].map((index) => signatures[module.functionTypes[index]!]!));
   const changing = changingTailCalls(module, signatures);
+  const functionNames = stableFunctionNames(module);
   const names: ModuleNames = {
     module,
-    convention: (type) => (changing.has(signatures[type]!) ? "tailcc" : "fastcc"),
-    functionName: (index) => {
-      const name = (module.names.get(index) ?? "").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 60);
-      return `@fn${index}${name && `_${name}`}`;
-    },
+    machine: machine(
+      (type) => signatures[type]!,
+      ({ key }) => changing.has(ids.get(key)!),
+    ),
+    convention: (type) => (changing.has(signatures[type]!) ? names.machine.tailConvention : "fastcc"),
+    functionName: (index) => functionNames[index]!,
+    globals: new StableGlobalNames(functionNames),
     mayThrow: (index) => throwing.has(index),
     signatureId: (type) => signatures[type]!,
     signatureMayThrow: (type) => throwingSignatures.has(signatures[type]!),
@@ -137,23 +197,25 @@ function aliasScopes({ memories }: NativeModule): string[] {
   ];
 }
 
-function memories({ memories, data }: NativeModule): string[] {
+function memories({ memories, data }: NativeModule): LlvmVariable[] {
   return [
     ...memories.map(
-      ({ min, max }, i) =>
-        `@memory${i} = internal global %memory { ptr null, i32 ${min}, i32 ${Math.min(max ?? MOST_PAGES, MOST_PAGES)} }, align 8`,
+      ({ min, max }, i): LlvmVariable => ({
+        name: `@memory${i}`,
+        kind: "global",
+        type: "%memory",
+        value: `{ ptr null, i32 ${min}, i32 ${Math.min(max ?? MOST_PAGES, MOST_PAGES)} }`,
+        align: 8,
+      }),
     ),
-    `@js2_memory_count = constant i32 ${memories.length}`,
-    `@js2_memories = constant [${memories.length} x ptr] [${memories.map((_, i) => `ptr @memory${i}`).join(", ")}]`,
-    ...data.flatMap(({ bytes, offset }, i) => [
-      `@data${i} = internal constant [${bytes.length} x i8] c"${escaped(bytes)}"`,
+    ...data.flatMap(({ bytes, offset }, i): LlvmVariable[] => [
+      { name: `@data${i}`, kind: "constant", type: `[${bytes.length} x i8]`, value: `c"${escaped(bytes)}"` },
       // The start uses up a segment with an offset.
-      `@data${i}_size = internal global i32 ${offset ? 0 : bytes.length}`,
+      { name: `@data${i}_size`, kind: "global", type: "i32", value: String(offset ? 0 : bytes.length) },
     ]),
   ];
 }
-const HEX = Array.from({ length: 256 }, (_, i) => `\\${i.toString(16).toUpperCase().padStart(2, "0")}`);
-const escaped = (bytes: Uint8Array): string => Array.from(bytes, (byte) => HEX[byte]).join("");
+const escaped = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex").replace(/../g, "\\$&");
 
 /** An initial value as a constant. What another global gives is known, because it never changes. */
 function initial(names: ModuleNames, type: ValueType, init: Initializer): string {
@@ -172,8 +234,8 @@ function initial(names: ModuleNames, type: ValueType, init: Initializer): string
   }
 }
 
-function tables({ tables, elements }: NativeModule, names: ModuleNames): string[] {
-  return tables.map(({ min }, index) => {
+function tables({ tables, elements }: NativeModule, names: ModuleNames): LlvmVariable[] {
+  return tables.map(({ min }, index): LlvmVariable => {
     const entries = Array.from({ length: min }, () => "%function_ref zeroinitializer");
     for (const { mode, table, offset, items } of elements) {
       if (mode === "passive") throw new NativeUnsupportedError("a passive element segment");
@@ -185,33 +247,69 @@ function tables({ tables, elements }: NativeModule, names: ModuleNames): string[
         entries[first + i] = `%function_ref ${initial(names, "funcref", item)}`;
       });
     }
-    return `@table${index} = internal global [${min} x %function_ref] ${min ? `[\n  ${entries.join(",\n  ")}\n]` : "zeroinitializer"}, align 16`;
+    const value = min ? `[\n  ${entries.join(",\n  ")}\n]` : "zeroinitializer";
+    return { name: `@table${index}`, kind: "global", type: `[${min} x %function_ref]`, value, align: 16 };
   });
 }
 
-/** Imports of WASI as functions of the module, which hand on the memory that the module exports. */
-function systemCalls(module: NativeModule, names: ModuleNames): string[] {
+/** A function in C or in LLVM beside the module. */
+interface HostFunction {
+  readonly symbol: string;
+  readonly params: readonly string[];
+  readonly results: readonly string[];
+  /** Whether it gets the memory that the module exports, in front of its parameters. */
+  readonly takesMemory: boolean;
+}
+
+function hostFunction(
+  { module: from, name }: NativeModule["imports"][number],
+  { params: own }: Signature,
+  library: string | undefined,
+): HostFunction | undefined {
+  if (from === library) return { symbol: `@js2_${from}_${name}`, params: own, results: [], takesMemory: true };
+  if (from === SHARED_BYTES_IMPORT && Object.hasOwn(SHARED_BYTES, name)) {
+    const { params, results } = SHARED_BYTES[name as keyof typeof SHARED_BYTES];
+    return { symbol: `@${SHARED_BYTES_PREFIX}${name}`, params, results, takesMemory: false };
+  }
+  if (from === THREAD_HOST_IMPORT)
+    return { symbol: "@js2_ask_threads", params: ["f64", "f64", "f64"], results: ["f64"], takesMemory: false };
+  const params = from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
+  return params && { symbol: `@js2_${name}`, params, results: name === "proc_exit" ? [] : ["i32"], takesMemory: true };
+}
+
+/** The imports as functions of the module that call those of the host. */
+function hostFunctions(
+  module: NativeModule,
+  names: ModuleNames,
+  library: string | undefined,
+): { readonly declarations: Iterable<string>; readonly functions: readonly LlvmFunction[] } {
   const memory = module.exports.find(({ kind, name }) => kind === "memory" && name === "memory")?.index;
-  const declared = new Set<string>();
-  const functions = module.imports.map(({ module: from, name, type }, index) => {
-    const known = from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
+  const declarations = new Set<string>();
+  const functions = module.imports.map((imported, index): LlvmFunction => {
+    const { module: from, name, type } = imported;
     const signature = module.types[type]!;
-    const answers = name === "proc_exit" ? "" : "i32";
-    if (!known) throw new NativeUnsupportedError(`the import ${from}.${name}`);
-    if (signature.params.join() !== known.join() || signature.results.join() !== answers)
-      throw new NativeUnsupportedError(`the import ${from}.${name} with other parameters or results than in WASI`);
-    if (memory === undefined) throw new NativeUnsupportedError("system calls without an exported memory");
+    const host = hostFunction(imported, signature, library);
+    if (!host) throw new NativeUnsupportedError(`the import ${from}.${name}`);
+    const { symbol, params, takesMemory } = host;
+    if (signature.params.join() !== params.join() || signature.results.join() !== host.results.join())
+      throw new NativeUnsupportedError(`the import ${from}.${name} with other parameters or results than its host has`);
+    if (takesMemory && memory === undefined)
+      throw new NativeUnsupportedError("system calls without an exported memory");
     const result = resultType(signature);
-    declared.add(`declare ${result} @js2_${name}(${["ptr", ...known].join(", ")}) nounwind`);
-    const passed = [`ptr @memory${memory}`, ...known.map((param, i) => `${param} %p${i}`)].join(", ");
-    const call = `call ${result} @js2_${name}(${passed})`;
-    return [
-      `define internal ${names.convention(type)} ${result} ${names.functionName(index)}(${parameters(signature)}) nounwind {`,
-      ...(result === "void" ? [`  ${call}`, "  ret void"] : [`  %r = ${call}`, `  ret ${result} %r`]),
-      "}",
-    ].join("\n");
+    const types = params.map((param) => LLVM_TYPES[param as ValueType]);
+    declarations.add(`declare ${result} ${symbol}(${[...(takesMemory ? ["ptr"] : []), ...types].join(", ")}) nounwind`);
+    const passed = [...(takesMemory ? [`ptr @memory${memory}`] : []), ...types.map((param, i) => `${param} %p${i}`)];
+    const call = `call ${result} ${symbol}(${passed.join(", ")})`;
+    const own = received(signature, names.machine.handed);
+    return {
+      head: `${names.convention(type)} ${result} ${names.functionName(index)}(${own.text})`,
+      body: [
+        ...own.lines,
+        ...(result === "void" ? [`  ${call}`, "  ret void"] : [`  %r = ${call}`, `  ret ${result} %r`]),
+      ].join("\n"),
+    };
   });
-  return [...declared, ...functions];
+  return { declarations, functions };
 }
 
 const TEST_THROWN = [
@@ -219,12 +317,14 @@ const TEST_THROWN = [
   "  %thrown = icmp ne i32 %tag, 0",
   `  br i1 %thrown, label %stop, label %go, ${RARELY}`,
   "stop:",
+  // The runtime may call another function of the program to tell what happened.
+  "  store i32 0, ptr @thrown",
   ...trap("uncaught exception").map((line) => `  ${line}`),
   "go:",
 ];
 
 /** What WebAssembly does when a module starts: copies the data into the memories and runs the start function. */
-function initialize(module: NativeModule, names: ModuleNames): string {
+function initialize(module: NativeModule, names: ModuleNames, prefix: string): string {
   const copies = module.data.flatMap(({ memory, offset, bytes }, i) => {
     if (!offset) return [];
     const at = BigInt.asUintN(32, BigInt(initial(names, "i32", offset)));
@@ -240,7 +340,7 @@ function initialize(module: NativeModule, names: ModuleNames): string {
     module.start === undefined
       ? []
       : [`  call ${names.convention(module.functionTypes[module.start]!)} void ${names.functionName(module.start)}()`];
-  return ["define void @js2_initialize() nounwind {", ...copies, ...start, ...TEST_THROWN, "  ret void", "}"].join(
+  return [`define void @${prefix}initialize() nounwind {`, ...copies, ...start, ...TEST_THROWN, "  ret void", "}"].join(
     "\n",
   );
 }
@@ -254,7 +354,13 @@ function thrownForC(module: NativeModule, name: string): string[] {
   ];
 }
 
-function entryPoint(module: NativeModule, names: ModuleNames, name: string, stopsOnThrow: boolean): string {
+function entryPoint(
+  module: NativeModule,
+  names: ModuleNames,
+  name: string,
+  prefix: string,
+  stopsOnThrow: boolean,
+): string {
   const entry = module.exports.find((candidate) => candidate.kind === "func" && candidate.name === name);
   if (!entry) throw new NativeUnsupportedError(`a program without the export ${name}`);
   const type = module.functionTypes[entry.index]!;
@@ -262,9 +368,12 @@ function entryPoint(module: NativeModule, names: ModuleNames, name: string, stop
   if (name === "_start" && signature.params.length + signature.results.length > 0)
     throw new NativeUnsupportedError("a _start that takes or returns something");
   const result = resultType(signature);
-  const call = `call ${names.convention(type)} ${result} ${names.functionName(entry.index)}(${parameters(signature)})`;
+  const operands = signature.params.map((_, i) => `%p${i}`);
+  const own = given(signature, operands, names.machine.handed);
+  const call = `call ${names.convention(type)} ${result} ${names.functionName(entry.index)}(${own.text})`;
   return [
-    `define ${result} @js2_${name}(${parameters(signature)}) nounwind {`,
+    `define ${result} @${prefix}${name}(${parameters(signature)}) nounwind {`,
+    ...own.lines.map((line) => `  ${line}`),
     `  ${result === "void" ? "" : "%r = "}${call}`,
     ...(stopsOnThrow ? TEST_THROWN : []),
     `  ret ${result}${result === "void" ? "" : " %r"}`,

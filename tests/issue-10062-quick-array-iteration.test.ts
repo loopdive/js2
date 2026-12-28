@@ -2,6 +2,7 @@
 /** (#10062) An array is iterated by its indices after one look at two kept property entries, until a program changes them. */
 import { describe, expect, it } from "vitest";
 import { type Backend, buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
+import { expectedTexts, textProgram } from "./helpers/text-programs.js";
 
 const SAVED = `const P = Array.prototype, I = Symbol.iterator, saved = Object.getOwnPropertyDescriptor(P, I);`;
 const NEXT = `const N = Object.getPrototypeOf([][Symbol.iterator]()), saved = Object.getOwnPropertyDescriptor(N, "next");`;
@@ -30,15 +31,11 @@ const BODIES: Record<string, string> = {
 };
 
 const names = Object.keys(BODIES);
-/** One program for all bodies: each call of `run` answers the hash of what the next body returns. */
-const PROGRAM = `function each(o) { let text = ""; for (const x of o) text += String(x) + ","; return text + ";"; }
-function numberOf(text) { let n = 0; for (let i = 0; i < text.length; i++) n = (n * 31 + text.charCodeAt(i)) % 1000000007; return n; }
-${names.map((name, index) => `function body${index}() { ${BODIES[name]} }`).join("\n")}
-const bodies = [${names.map((_, index) => `body${index}`).join()}];
-let at = 0;
-export function run() { return numberOf(bodies[at++]()); }`;
-/** What the calls of `run` answer in the JS engine. */
-const EXPECTED = names.map((_, index) => expectedNumber(PROGRAM.replace("at = 0", `at = ${index}`)));
+const PROGRAM = textProgram(
+  `function each(o) { let text = ""; for (const x of o) text += String(x) + ","; return text + ";"; }`,
+  Object.values(BODIES),
+);
+const EXPECTED = expectedTexts(PROGRAM, names.length);
 
 /** Programs that iterate and make no array, so that their realm has none. */
 const WITHOUT_ARRAYS = {

@@ -67,10 +67,14 @@
     "node": ">=20"
   },
   "peerDependencies": {
-    "binaryen": "^132.0.0"
+    "binaryen": "^132.0.0",
+    "typescript": "*"
   },
   "peerDependenciesMeta": {
     "binaryen": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   },
@@ -107,7 +111,6 @@
     "check:jstag-seam": "node scripts/check-jstag-seam.mjs",
     "check:ir-layering": "node scripts/check-ir-layering.mjs",
     "check:prepared-closure": "node scripts/check-prepared-closure.mjs",
-    "check:experimental-isolation": "node scripts/check-experimental-isolation.mjs",
     "check:import-cycles": "node scripts/check-import-cycles.mjs",
     "check:flat-dir-budget": "node scripts/check-flat-dir-budget.mjs",
     "check:compiler-boundaries": "node scripts/check-compiler-boundaries.mjs",
@@ -131,6 +134,7 @@
     "c": "tsx scripts/run-c.mts",
     "rust": "tsx scripts/run-rust.mts",
     "python": "tsx scripts/run-python.mts",
+    "build:library-facts": "node --import tsx scripts/build-library-facts.mts",
     "build:python-library": "node scripts/build-python-library.mjs",
     "census:entries": "node scripts/wasm-entry-census.mjs",
     "check:coercion-sites": "node scripts/check-coercion-sites.mjs",
@@ -200,6 +204,8 @@
     "dogfood:react-dom-upstream-suite": "node --import tsx tests/dogfood/react-jest-suite.mjs --package=react-dom",
     "dogfood:tailwindcss": "node --import tsx tests/dogfood/npm-compat-catalog-harness.mjs --package tailwindcss",
     "dogfood:tailwindcss-upstream-suite": "node --import tsx tests/dogfood/tailwindcss-upstream-suite.mjs",
+    "dogfood:linkedom": "node --import tsx tests/dogfood/npm-compat-catalog-harness.mjs --package linkedom",
+    "dogfood:linkedom-upstream-suite": "node --import tsx tests/dogfood/linkedom-upstream-suite.mjs",
     "dogfood:typescript-upstream-suite": "node --import tsx tests/dogfood/typescript-upstream-suite.mjs",
     "dogfood:npm-compat-upstream-sources": "node tests/dogfood/npm-compat-upstream-sources.mjs",
     "dogfood:npm-compat-upstream": "node tests/dogfood/npm-compat-upstream.mjs",
@@ -258,6 +264,8 @@
     "benchmark:lit:perf": "npx tsx scripts/generate-npm-compat-report.mjs --only lit --no-write --perf-only",
     "benchmark:tailwindcss": "npx tsx scripts/generate-npm-compat-report.mjs --only tailwindcss --no-write",
     "benchmark:tailwindcss:perf": "npx tsx scripts/generate-npm-compat-report.mjs --only tailwindcss --no-write --perf-only",
+    "benchmark:linkedom": "node --import tsx scripts/generate-npm-compat-report.mjs --only linkedom --no-write",
+    "benchmark:linkedom:perf": "node --import tsx scripts/generate-npm-compat-report.mjs --only linkedom --no-write --perf-only",
     "prepublishOnly": "pnpm run build && pnpm run build:compiled-libraries",
     "refresh:benchmarks": "npx tsx --experimental-wasm-stringref --experimental-wasm-custom-descriptors benchmarks/run.ts && pnpm run build:compiler-bundle && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-playground-benchmark-sidebar.mjs && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-playground-benchmark-sidebar-no-jit.mjs && pnpm run generate:size-benchmarks && node scripts/generate-browser-runtime-benchmarks.mjs",
     "refresh:benchmarks:no-jit": "pnpm run build:compiler-bundle && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-playground-benchmark-sidebar-no-jit.mjs",
@@ -265,7 +273,9 @@
     "refresh:benchmarks:octane": "node benchmarks/octane/run.mjs --lanes node,ir,ir-linear,native --timeout 600 && node benchmarks/octane/publish.mjs",
     "check:speed": "node benchmarks/speed-guard/run.mjs",
     "check:npm": "npx tsx scripts/npm-corpus/run.mts --guard --compare scripts/npm-corpus/guard.jsonl --out .tmp/npm-guard.jsonl --jobs 4",
+    "check:npm-command": "npx tsx scripts/npm-corpus/command-line.mts",
     "check:library": "bash scripts/build-test262-bundles.sh && node scripts/library-guard/run.mjs",
+    "refresh:benchmarks:eval": "npx tsx scripts/generate-eval-benchmark.mts",
     "refresh:benchmarks:acorn": "pnpm run build:compiler-bundle && node scripts/generate-acorn-benchmark.mjs",
     "benchmark:octane": "node benchmarks/octane/run.mjs",
     "benchmark:octane:fetch": "node benchmarks/octane/fetch.mjs",
@@ -283,6 +293,7 @@
     "typecheck:ts7": "pnpm run typecheck",
     "generate:intl-data": "node scripts/generate-intl-locale-data.mjs && node scripts/generate-intl-stdlib-data.mjs",
     "generate:intl-break-data": "node scripts/generate-intl-break-data.mjs",
+    "import:intl-numbering-systems": "node scripts/import-intl-numbering-systems.mjs",
     "generate:temporal-time-zones": "node scripts/generate-temporal-time-zones.mjs",
     "compare:ts7": "tsx scripts/compare-ts-frontends.mts",
     "generate:editions": "npx tsx scripts/generate-editions.ts",
@@ -319,9 +330,6 @@
     "check:issue-ids:against-main": "node scripts/check-issue-ids.mjs --against-main",
     "check:issue-ids:against-open-prs": "node scripts/check-issue-ids.mjs --against-open-prs",
     "new:issue-id:allocate": "node scripts/claim-issue.mjs --allocate"
-  },
-  "dependencies": {
-    "typescript": "5.9.3"
   },
   "optionalDependencies": {
     "@wasm-opt/darwin-arm64": "2.0.1",
@@ -368,6 +376,7 @@
     "three": "0.185.1",
     "ts-morph": "^27.0.2",
     "tsx": "4.23.1",
+    "typescript": "5.9.3",
     "typescript7": "npm:typescript@^7.1.2",
     "uuid": "14.0.1",
     "vite": "^6",

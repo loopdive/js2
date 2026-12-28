@@ -42,6 +42,7 @@
  * create a *new* binding and the existing one is still readable
  * (`*-skip-param`, `*-skip-early-err` without a suffix).
  */
+import { containsArguments } from "./identifier-positions.js";
 import { isStrictContext } from "./is-strict-function.js";
 import { isVarDeclarationList } from "./var-declaration-lists.js";
 import { isFunctionConstructor } from "./new-target-reads.js";
@@ -420,6 +421,9 @@ export interface AnnexBBlockFunction {
   readonly varExists: boolean;
 }
 
+/** Whether evaluating the declaration gives the var scope a binding that nothing else there declares. */
+export const addsVar = ({ writesVar, varExists }: AnnexBBlockFunction): boolean => writesVar && !varExists;
+
 const BLOCK_FUNCTIONS_CACHE = new WeakMap<ts.Node, readonly AnnexBBlockFunction[]>();
 
 /**
@@ -462,11 +466,29 @@ export function hidesNameByBlockFunction(
 ): boolean {
   return (
     (ts.isFunctionLike(node) &&
-      annexBBlockFunctions(node).some(
-        ({ declaration, writesVar, varExists }) => writesVar && !varExists && isBound(declaration.name.text, node),
-      )) ||
+      annexBBlockFunctions(node).some((fn) => addsVar(fn) && isBound(fn.declaration.name.text, node))) ||
     ts.forEachChild(node, (child) => hidesNameByBlockFunction(child, isBound)) === true
   );
+}
+
+/**
+ * The function that `name` means from outside the block that declares it, by the `var` that it gives the function or file
+ * around the block. `declared` is the declaration that strict code finds, which counts where it is nearer.
+ */
+export function blockFunctionNamed(
+  name: ts.Identifier,
+  declared: ts.Node | undefined,
+): AnnexBBlockFunction["declaration"] | undefined {
+  for (let child: ts.Node = name, scope = child.parent; scope; child = scope, scope = child.parent) {
+    if (!isVarScopeBoundary(scope)) continue;
+    if (declared && ts.findAncestor(declared.parent, (node) => node === scope)) return undefined;
+    // The name of a function, its parameters and their default values do not see the names of its body.
+    const isInBody = !opensVarScope(scope) || scope.body === child;
+    const found =
+      isInBody && annexBBlockFunctions(scope).find((fn) => fn.declaration.name.text === name.text && addsVar(fn));
+    if (found) return found.declaration;
+  }
+  return undefined;
 }
 
 /** Whether a script-level declaration contributes a name to its var scope. */
@@ -474,11 +496,15 @@ export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.Funct
   return annexBDeclaringRange(declaration) === null || writesVar(declaration, source);
 }
 
+/** Whether `node` is a var scope, or the block of one. */
+const isScopeBody = (node: ts.Node): boolean =>
+  isVarScopeBoundary(node) || (ts.isBlock(node) && opensVarScope(node.parent));
+
 /** Whether a block around the one that declares `declaration` declares a function of its name too, lexically. */
-function outerBlockDeclaresFunction(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {
+function outerBlockDeclaresFunction(declaration: ts.FunctionDeclaration): boolean {
   const { text } = declaration.name!;
-  const { body } = varScope as { readonly body?: ts.Node };
-  for (let node = annexBDeclaringRange(declaration)!.parent; node !== varScope && node !== body; node = node.parent)
+  // The body of a rewritten `with` keeps the parents it had, which do not lead to the scope that is asked about.
+  for (let node = annexBDeclaringRange(declaration)!.parent; !isScopeBody(node); node = node.parent)
     if (blockScopeStatements(node)?.some((s) => ts.isFunctionDeclaration(s) && s.name?.text === text)) return true;
   return false;
 }
@@ -488,12 +514,20 @@ function writesVar(declaration: ts.FunctionDeclaration, varScope: ts.Node): bool
   return (
     isFunctionConstructor(declaration) &&
     !isStrictContext(declaration.parent) &&
-    !outerBlockDeclaresFunction(declaration, varScope) &&
+    !outerBlockDeclaresFunction(declaration) &&
     !hasInterveningLexicalBinder(declaration.parent, name, varScope) &&
     !listBindsLexically(scopeStatements(varScope), name) &&
-    !scopeBindsNameAsParameter(varScope, name)
+    !scopeBindsNameAsParameter(varScope, name) &&
+    !(name === "arguments" && parametersReadArguments(varScope))
   );
 }
+
+/**
+ * (#10096) Whether a parameter's expression reads `arguments`, whose binding is then another than the body's (§10.2.11
+ * step 28). js2 has one binding, so a block function of that name does not replace it there.
+ */
+const parametersReadArguments = (varScope: ts.Node): boolean =>
+  ts.isFunctionLike(varScope) && varScope.parameters.some(containsArguments);
 
 /**
  * (#7372 slice 2a-3) Whether evaluating an Annex B block function of the script `sourceFile` writes its var scope's

@@ -29,6 +29,7 @@ import { isPythonFile } from "../compiler/python-files.js";
 import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
 import { shippedModule } from "../node-library/shipped-modules.js";
+import { linksVm } from "../node-library/vm-methods.js";
 import type { ModuleResolver } from "../resolve.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
@@ -36,7 +37,7 @@ import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph } from "./keyed-project-graph.js";
-import { directExportNames, importSpecifier, parseModule } from "./module-specifiers.js";
+import { directExportNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
 export const MADE_FOR = "cjs:self";
@@ -47,8 +48,6 @@ const CYCLE = "cjs:cycle";
 const createdRequireOf = (specifier: string): string => `cjs:require:${specifier}`;
 
 const isJson = (filePath: string): boolean => filePath.endsWith(".json");
-
-const isPackageFile = (filePath: string): boolean => /[\\/]node_modules[\\/]/.test(filePath);
 
 function readText(filePath: string): string | undefined {
   try {
@@ -201,7 +200,7 @@ class CjsLoaderGraph {
     const { createdRequire, source } = file;
     const text = createdRequire ? this.linkCreated(createdRequire, filePath, file) : source.text;
     // A program's own ES modules import `process` themselves; `build` writes the CommonJS files.
-    const readsProcess = !file.isCommonJs && isPackageFile(filePath) && wrapperNames(source).readsProcess;
+    const readsProcess = !file.isCommonJs && packageOfFile(filePath) && wrapperNames(source).readsProcess;
     this.files.set(filePath, readsProcess ? `${text}\n${PROCESS_IMPORT}` : text);
     return file;
   }
@@ -246,19 +245,24 @@ class CjsLoaderGraph {
   }
 
   /** What the graph has of the modules a file requires: its file, or null for one that `joinNodeModules` adds. */
-  private requiredModules(uses: RequireUses, filePath: string): ReadonlyMap<string, string | null> {
+  private requiredModules(
+    uses: RequireUses,
+    filePath: string,
+    source?: ts.SourceFile,
+  ): ReadonlyMap<string, string | null> {
     const modules = new Map<string, string | null>();
     for (const specifier of requiredSpecifiers(uses)) {
       const target = this.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target)) modules.set(specifier, target);
-      else if (shippedModule(specifier, this.hasSystem) !== undefined) modules.set(specifier, null);
+      else if (shippedModule(specifier, this.hasSystem) !== undefined || linksVm(specifier, source))
+        modules.set(specifier, null);
     }
     return modules;
   }
 
   private linkRequires(filePath: string, file: LoadedFile): void {
     const { source, imports, linked, loads } = file;
-    const modules = this.requiredModules(wrapperNames(source), filePath);
+    const modules = this.requiredModules(wrapperNames(source), filePath, source);
     for (const [specifier, target] of modules) if (target === null) linked.add(specifier);
     const leading = leadingCode(source, (specifier) => modules.has(specifier));
     file.isTimeless = leading.isWholeFile;

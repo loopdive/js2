@@ -8,6 +8,7 @@ const largeGraphs = new Set([
   "eslint",
   "jest",
   "jsdom",
+  "linkedom", // The worker needs 122 s for Prepared codegen alone, before wasm-opt (#10244).
   "lodash",
   "stylelint",
   "tailwindcss",

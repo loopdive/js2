@@ -144,6 +144,16 @@ export function buildProxySlotDefinition(
   };
 }
 
+/** Puts the target of param 0 in its place where that is a proxy, and goes on with `then`. */
+export const targetOfProxy = (proxyTypeIdx: number, then: readonly NeutralInstr[] = []): NeutralInstr[] => [
+  ...holds(proxyTypeIdx, 0),
+  {
+    op: "if",
+    blockType: { kind: "empty" },
+    then: [...buildProxySlotDefinition(proxyTypeIdx, "target").body, { op: "local.set", index: 0 }, ...then],
+  },
+];
+
 /**
  * (#8602) `(externref) -> i32`: IsCallable(param 0). `isFunction` answers for a value that is no proxy; a proxy has
  * [[Call]] where its target has it (§10.5.14 step 7), so param 0 walks to the innermost target first. The realm's own
@@ -158,18 +168,7 @@ export const buildProxyCallableDefinition = (
     {
       op: "loop",
       blockType: { kind: "empty" },
-      body: [
-        ...holds(proxyTypeIdx, 0),
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            ...buildProxySlotDefinition(proxyTypeIdx, "target").body,
-            { op: "local.set", index: 0 },
-            { op: "br", depth: 1 },
-          ],
-        },
-      ],
+      body: targetOfProxy(proxyTypeIdx, [{ op: "br", depth: 1 }]),
     },
     { op: "local.get", index: 0 },
     ...isFunction,

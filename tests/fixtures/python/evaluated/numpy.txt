@@ -1,0 +1,1336 @@
+import numpy as np
+a = np.arange(6).reshape(2, 3); f = a / 3
+for name in "add subtract multiply divide true_divide floor_divide remainder mod power maximum minimum fmax fmin equal not_equal less less_equal greater greater_equal logical_and logical_or logical_xor arctan2 hypot logaddexp copysign".split():
+    fn = getattr(np, name, None)
+    if name in ("heaviside", "nextafter", "float_power"): continue
+    print(name, fn(f, 2.0), fn(f, f.mean()), fn(a, 2) if name != "x" else 0)
+a = np.array([0.1, 0.5, 0.9])
+for name in "negative positive absolute abs fabs sign rint floor ceil trunc sqrt square cbrt exp exp2 expm1 log log2 log10 log1p sin cos tan arcsin arccos arctan sinh cosh tanh arcsinh arctanh deg2rad rad2deg degrees radians isnan isinf isfinite signbit logical_not".split():
+    if name in ("fabs",): continue
+    r = getattr(np, name)(a)
+    print(name, r if r.dtype == bool else np.round(r, 12))
+print(np.arccosh([1.0, 1.5, 100.0]), np.gcd([12, 18], 8), np.lcm([4, 6], 10), np.bitwise_and([12, 10], 6), np.bitwise_or([12, 10], 6), np.bitwise_xor([12, 10], 6), np.invert([1, 2]), np.left_shift([1, 2], 3), np.right_shift([16, -9], 2))
+print(np.add.reduce([1, 2, 3]), np.multiply.reduce([[1, 2], [3, 4]], axis=1), np.add.accumulate([1, 2, 3]), np.maximum.accumulate([1, 5, 3]), np.multiply.outer([1, 2], [3, 4]), np.maximum.reduce([3, 9, 2]))
+a = np.arange(10.0)
+-->
+add [[2.         2.33333333 2.66666667]
+ [3.         3.33333333 3.66666667]] [[0.83333333 1.16666667 1.5       ]
+ [1.83333333 2.16666667 2.5       ]] [[2 3 4]
+ [5 6 7]]
+subtract [[-2.         -1.66666667 -1.33333333]
+ [-1.         -0.66666667 -0.33333333]] [[-0.83333333 -0.5        -0.16666667]
+ [ 0.16666667  0.5         0.83333333]] [[-2 -1  0]
+ [ 1  2  3]]
+multiply [[0.         0.66666667 1.33333333]
+ [2.         2.66666667 3.33333333]] [[0.         0.27777778 0.55555556]
+ [0.83333333 1.11111111 1.38888889]] [[ 0  2  4]
+ [ 6  8 10]]
+divide [[0.         0.16666667 0.33333333]
+ [0.5        0.66666667 0.83333333]] [[0.  0.4 0.8]
+ [1.2 1.6 2. ]] [[0.  0.5 1. ]
+ [1.5 2.  2.5]]
+true_divide [[0.         0.16666667 0.33333333]
+ [0.5        0.66666667 0.83333333]] [[0.  0.4 0.8]
+ [1.2 1.6 2. ]] [[0.  0.5 1. ]
+ [1.5 2.  2.5]]
+floor_divide [[0. 0. 0.]
+ [0. 0. 0.]] [[0. 0. 0.]
+ [1. 1. 2.]] [[0 0 1]
+ [1 2 2]]
+remainder [[0.         0.33333333 0.66666667]
+ [1.         1.33333333 1.66666667]] [[0.         0.33333333 0.66666667]
+ [0.16666667 0.5        0.        ]] [[0 1 0]
+ [1 0 1]]
+mod [[0.         0.33333333 0.66666667]
+ [1.         1.33333333 1.66666667]] [[0.         0.33333333 0.66666667]
+ [0.16666667 0.5        0.        ]] [[0 1 0]
+ [1 0 1]]
+power [[0.         0.11111111 0.44444444]
+ [1.         1.77777778 2.77777778]] [[0.         0.40031232 0.71327546]
+ [1.         1.27091239 1.53064317]] [[ 0  1  4]
+ [ 9 16 25]]
+maximum [[2. 2. 2.]
+ [2. 2. 2.]] [[0.83333333 0.83333333 0.83333333]
+ [1.         1.33333333 1.66666667]] [[2 2 2]
+ [3 4 5]]
+minimum [[0.         0.33333333 0.66666667]
+ [1.         1.33333333 1.66666667]] [[0.         0.33333333 0.66666667]
+ [0.83333333 0.83333333 0.83333333]] [[0 1 2]
+ [2 2 2]]
+fmax [[2. 2. 2.]
+ [2. 2. 2.]] [[0.83333333 0.83333333 0.83333333]
+ [1.         1.33333333 1.66666667]] [[2 2 2]
+ [3 4 5]]
+fmin [[0.         0.33333333 0.66666667]
+ [1.         1.33333333 1.66666667]] [[0.         0.33333333 0.66666667]
+ [0.83333333 0.83333333 0.83333333]] [[0 1 2]
+ [2 2 2]]
+equal [[False False False]
+ [False False False]] [[False False False]
+ [False False False]] [[False False  True]
+ [False False False]]
+not_equal [[ True  True  True]
+ [ True  True  True]] [[ True  True  True]
+ [ True  True  True]] [[ True  True False]
+ [ True  True  True]]
+less [[ True  True  True]
+ [ True  True  True]] [[ True  True  True]
+ [False False False]] [[ True  True False]
+ [False False False]]
+less_equal [[ True  True  True]
+ [ True  True  True]] [[ True  True  True]
+ [False False False]] [[ True  True  True]
+ [False False False]]
+greater [[False False False]
+ [False False False]] [[False False False]
+ [ True  True  True]] [[False False False]
+ [ True  True  True]]
+greater_equal [[False False False]
+ [False False False]] [[False False False]
+ [ True  True  True]] [[False False  True]
+ [ True  True  True]]
+logical_and [[False  True  True]
+ [ True  True  True]] [[False  True  True]
+ [ True  True  True]] [[False  True  True]
+ [ True  True  True]]
+logical_or [[ True  True  True]
+ [ True  True  True]] [[ True  True  True]
+ [ True  True  True]] [[ True  True  True]
+ [ True  True  True]]
+logical_xor [[ True False False]
+ [False False False]] [[ True False False]
+ [False False False]] [[ True False False]
+ [False False False]]
+arctan2 [[0.         0.16514868 0.32175055]
+ [0.46364761 0.5880026  0.69473828]] [[0.         0.38050638 0.67474094]
+ [0.87605805 1.01219701 1.10714872]] [[0.         0.46364761 0.78539816]
+ [0.98279372 1.10714872 1.19028995]]
+hypot [[2.         2.02758751 2.10818511]
+ [2.23606798 2.40370085 2.60341656]] [[0.83333333 0.89752747 1.06718737]
+ [1.30170828 1.57233019 1.86338998]] [[2.         2.23606798 2.82842712]
+ [3.60555128 4.47213595 5.38516481]]
+logaddexp [[2.12692801 2.17300799 2.23396253]
+ [2.31326169 2.41437009 2.54030557]] [[1.19421815 1.30741032 1.44661539]
+ [1.61328206 1.80741032 2.02755148]] [[2.12692801 2.31326169 2.69314718]
+ [3.31326169 4.12692801 5.04858735]]
+copysign [[0.         0.33333333 0.66666667]
+ [1.         1.33333333 1.66666667]] [[0.         0.33333333 0.66666667]
+ [1.         1.33333333 1.66666667]] [[0. 1. 2.]
+ [3. 4. 5.]]
+negative [-0.1 -0.5 -0.9]
+positive [0.1 0.5 0.9]
+absolute [0.1 0.5 0.9]
+abs [0.1 0.5 0.9]
+sign [1. 1. 1.]
+rint [0. 0. 1.]
+floor [0. 0. 0.]
+ceil [1. 1. 1.]
+trunc [0. 0. 0.]
+sqrt [0.31622777 0.70710678 0.9486833 ]
+square [0.01 0.25 0.81]
+cbrt [0.46415888 0.79370053 0.96548938]
+exp [1.10517092 1.64872127 2.45960311]
+exp2 [1.07177346 1.41421356 1.86606598]
+expm1 [0.10517092 0.64872127 1.45960311]
+log [-2.30258509 -0.69314718 -0.10536052]
+log2 [-3.32192809 -1.         -0.15200309]
+log10 [-1.         -0.30103    -0.04575749]
+log1p [0.09531018 0.40546511 0.64185389]
+sin [0.09983342 0.47942554 0.78332691]
+cos [0.99500417 0.87758256 0.62160997]
+tan [0.10033467 0.54630249 1.26015822]
+arcsin [0.10016742 0.52359878 1.11976951]
+arccos [1.47062891 1.04719755 0.45102681]
+arctan [0.09966865 0.46364761 0.7328151 ]
+sinh [0.10016675 0.52109531 1.02651673]
+cosh [1.00500417 1.12762597 1.43308639]
+tanh [0.09966799 0.46211716 0.71629787]
+arcsinh [0.09983408 0.48121183 0.80886694]
+arctanh [0.10033535 0.54930614 1.47221949]
+deg2rad [0.00174533 0.00872665 0.01570796]
+rad2deg [ 5.72957795 28.64788976 51.56620156]
+degrees [ 5.72957795 28.64788976 51.56620156]
+radians [0.00174533 0.00872665 0.01570796]
+isnan [False False False]
+isinf [False False False]
+isfinite [ True  True  True]
+signbit [False False False]
+logical_not [False False False]
+[0.         0.96242365 5.29829237] [4 2] [20 30] [4 2] [14 14] [10 12] [-2 -3] [ 8 16] [ 4 -3]
+6 [ 2 12] [1 3 6] [1 5 5] [[3 4]
+ [6 8]] 9
+
+====
+import numpy as np
+print(np.cumsum(a), np.cumprod(a + 1), np.diff(a, n=2))
+a = np.array([[3, 1, 2], [9, 7, 8]])
+print(np.sort(a, axis=0), np.sort(a, axis=None), np.argsort(a, axis=1), a.argsort(axis=0), np.max(a), np.amax(a, axis=0), np.amin(a), np.argmax(a, axis=1), np.argmin(a))
+a.sort(axis=1); print(a)
+a = np.array([1, 2, 2, 3, 5, 8])
+-->
+!NameError: name 'a' is not defined
+====
+import numpy as np
+print(np.searchsorted(a, 2), np.searchsorted(a, [2, 4], side="right"), a.searchsorted(9), np.average(a), np.average(a, weights=[1, 1, 1, 1, 1, 5]))
+a = np.arange(9).reshape(3, 3)
+print(np.diag(a), np.diag([1, 2, 3]), np.diag(a, 1), np.trace(a), np.tri(3), np.tril(a), np.triu(a), np.triu(a, 1), np.diagonal(a), np.eye(2, 3, 1), np.vander([1, 2, 3], 3) if hasattr(np, "vander") else 0)
+a = np.arange(8)
+print(np.split(a, 4), np.split(a, [3, 5]), np.array_split(a, 3), np.hsplit(a.reshape(2, 4), 2), np.vsplit(a.reshape(2, 4), 2))
+-->
+!NameError: name 'a' is not defined
+====
+import numpy as np
+print(np.meshgrid([1, 2, 3], [4, 5]), np.meshgrid([1, 2], [3, 4], indexing="ij"))
+print(np.array_equal([1, 2], [1, 2]), np.array_equal([1, 2], [1, 3]), np.allclose([1.0, 2.0], [1.0, 2.0 + 1e-9]), np.isclose([1.0, 2.0], [1.0, 2.1]), np.array_equal([1], [1, 2]))
+print(np.cross([1, 2, 3], [4, 5, 6]), np.inner([1, 2], [3, 4]), np.vdot([1, 2], [3, 4]), np.tensordot(np.ones((2, 3)), np.ones((3, 2)), axes=1), np.kron([1, 2], [1, 1]))
+a = np.arange(6)
+print(np.expand_dims(a, 0).shape, np.squeeze(a[None, :, None]).shape, np.atleast_1d(3).shape, np.atleast_2d(a).shape, np.column_stack([a, a]), np.dstack([a, a]).shape, np.rot90(a.reshape(2, 3)), np.fliplr(a.reshape(2, 3)), np.flipud(a.reshape(2, 3)))
+a = np.arange(6)
+print(np.append(a, 7), np.append(a, [8, 9]))
+a = np.array([1, 0, 3, 0])
+print(np.nonzero(a), a.nonzero()[0], np.flatnonzero(a), np.argwhere(a), np.count_nonzero(a), np.compress([True, False, True], [1, 2, 3]))
+a = np.arange(12).reshape(3, 4)
+print(np.take(a, [0, 2], axis=1), np.take(a, 5), a.take([1, 2]), a[[0, 2], [1, 3]], a[[0, 2]], a[:, [1, 3]], a[a % 2 == 0], a[np.array([True, False, True])])
+x = np.linspace(0, 1, 5)
+print(np.logspace(0, 3, 4), np.geomspace(1, 1000, 4), np.linspace(0, 10, 5, endpoint=False), np.linspace(1, 2, 3, retstep=True), np.arange(0, 1, 0.25), np.arange(5, 0, -2), np.arange(3.0))
+-->
+(array([[1, 2, 3],
+       [1, 2, 3]]), array([[4, 4, 4],
+       [5, 5, 5]])) (array([[1, 1],
+       [2, 2]]), array([[3, 4],
+       [3, 4]]))
+True False True [ True False] False
+[-3  6 -3] 11 11 [[3. 3.]
+ [3. 3.]] [1 1 2 2]
+(1, 6) (6,) (1,) (1, 6) [[0 0]
+ [1 1]
+ [2 2]
+ [3 3]
+ [4 4]
+ [5 5]] (1, 6, 2) [[2 5]
+ [1 4]
+ [0 3]] [[2 1 0]
+ [5 4 3]] [[3 4 5]
+ [0 1 2]]
+[0 1 2 3 4 5 7] [0 1 2 3 4 5 8 9]
+(array([0, 2]),) [0 2] [0 2] [[0]
+ [2]] 2 [1 3]
+[[ 0  2]
+ [ 4  6]
+ [ 8 10]] 5 [1 2] [ 1 11] [[ 0  1  2  3]
+ [ 8  9 10 11]] [[ 1  3]
+ [ 5  7]
+ [ 9 11]] [ 0  2  4  6  8 10] [[ 0  1  2  3]
+ [ 8  9 10 11]]
+[   1.   10.  100. 1000.] [   1.   10.  100. 1000.] [0. 2. 4. 6. 8.] (array([1. , 1.5, 2. ]), np.float64(0.5)) [0.   0.25 0.5  0.75] [5 3 1] [0. 1. 2.]
+
+====
+import numpy as np
+print(np.zeros_like([1, 2]), np.ones_like([1.5]), np.full_like([1, 2], 7), np.empty((2, 0)), np.zeros(3, dtype=int), np.ones((2, 2), dtype=bool), np.asarray([1, 2], dtype=float))
+a = np.array([1.5, np.nan, 3.0])
+print(np.result_type(int, float), np.promote_types(int, bool), np.issubdtype(np.int64, np.integer), np.dtype(float), repr(np.dtype(int)), np.float64, np.dtype("float64") == float)
+print([1, 2, 3, 4, 5][::2], (1, 2, 3, 4)[1::2], "abcdef"[::-2], [1, 2, 3, 4][3:0:-1], "abc"[-9:2], [1, 2, 3][5:1:-1], 2 * [1, 2], 3 * (1,))
+-->
+[0 0] [1.] [7 7] [] [0 0 0] [[ True  True]
+ [ True  True]] [1. 2.]
+float64 int64 True float64 dtype('int64') <class 'numpy.float64'> True
+[1, 3, 5] (2, 4) fdb [4, 3, 2] ab [3] [1, 2, 1, 2] (1, 1, 1)
+
+====
+import numpy as np
+a = np.array([1.0, 2.5, 3.0])
+print(a)
+print(a + 1)
+a = np.arange(12).reshape(3, 4)
+print(a); print(a.shape, a.dtype, a.ndim, a.size, a.strides, a.itemsize, a.nbytes)
+print(a * 2 + 1); print(a / 4); print(a // 3, a % 3, a ** 2)
+print(a.T); print(a[1]); print(a[:, 1]); print(a[1:, ::2]); print(a[-1, -1], a[0, 2])
+print(repr(a)); print(repr(a.T)); print(repr(a / 7))
+a = np.arange(12.0).reshape(3, 4)
+print(a.sum(), a.sum(axis=0), a.sum(axis=1), a.mean(), a.mean(axis=0), a.std(), a.var(axis=1))
+print(a.max(), a.min(axis=0), a.prod(), a.argmax(), a.argmin(axis=1), np.ptp(a, axis=0))
+print(repr(a.sum()), repr(a.sum(axis=0, keepdims=True)), np.sum(a), np.mean(a, axis=1), np.std(a), np.max(a, axis=1))
+a = np.array([[1, 2], [3, 4]]); b = np.array([[5, 6], [7, 8]])
+print(a @ b, a.dot(b), np.dot(a, b), a * b, a @ np.array([1.0, -1.0]), np.array([1, 2]) @ np.array([3, 4]))
+print(np.eye(3)); print(np.zeros((2, 3))); print(np.ones(3)); print(np.full((2, 2), 7)); print(np.linspace(0, 1, 5))
+print(np.outer([1, 2, 3], [4, 5]), np.identity(2))
+a = np.array([3, 1, 4, 1, 5, 9, 2, 6])
+print(a > 3, a[a > 3], (a > 2) & (a < 6), ~(a > 2), np.where(a > 3, a, 0), np.where(a > 3))
+print(np.sort(a), np.argsort(a), a.cumsum(), np.any(a > 8), np.all(a > 0), np.count_nonzero(a > 2))
+a[a > 4] = 0; print(a); a[2:4] = [7, 8]; print(a); a += 1; print(a); a[[0, 1]] = a[[1, 0]]; print(a)
+b = a[1:3]; b[0] = 100; print(a, b)
+x = np.linspace(0, 2 * np.pi, 7)
+print(np.sin(x)); print(np.exp(-x)); print(np.sqrt(x)); print(np.round(np.cos(x), 3)); print(np.log1p(x))
+print(np.sqrt(2), np.exp(1), np.floor(2.7), repr(np.float64(3) / 2), np.int64(7) // 2, np.pi)
+print(f"{np.mean(x):.3f} {x[1]:8.2f} {np.int64(5):3d}")
+-->
+[1.  2.5 3. ]
+[2.  3.5 4. ]
+[[ 0  1  2  3]
+ [ 4  5  6  7]
+ [ 8  9 10 11]]
+(3, 4) int64 2 12 (32, 8) 8 96
+[[ 1  3  5  7]
+ [ 9 11 13 15]
+ [17 19 21 23]]
+[[0.   0.25 0.5  0.75]
+ [1.   1.25 1.5  1.75]
+ [2.   2.25 2.5  2.75]]
+[[0 0 0 1]
+ [1 1 2 2]
+ [2 3 3 3]] [[0 1 2 0]
+ [1 2 0 1]
+ [2 0 1 2]] [[  0   1   4   9]
+ [ 16  25  36  49]
+ [ 64  81 100 121]]
+[[ 0  4  8]
+ [ 1  5  9]
+ [ 2  6 10]
+ [ 3  7 11]]
+[4 5 6 7]
+[1 5 9]
+[[ 4  6]
+ [ 8 10]]
+11 2
+array([[ 0,  1,  2,  3],
+       [ 4,  5,  6,  7],
+       [ 8,  9, 10, 11]])
+array([[ 0,  4,  8],
+       [ 1,  5,  9],
+       [ 2,  6, 10],
+       [ 3,  7, 11]])
+array([[0.        , 0.14285714, 0.28571429, 0.42857143],
+       [0.57142857, 0.71428571, 0.85714286, 1.        ],
+       [1.14285714, 1.28571429, 1.42857143, 1.57142857]])
+66.0 [12. 15. 18. 21.] [ 6. 22. 38.] 5.5 [4. 5. 6. 7.] 3.452052529534663 [1.25 1.25 1.25]
+11.0 [0. 1. 2. 3.] 0.0 11 [0 0 0] [8. 8. 8. 8.]
+np.float64(66.0) array([[12., 15., 18., 21.]]) 66.0 [1.5 5.5 9.5] 3.452052529534663 [ 3.  7. 11.]
+[[19 22]
+ [43 50]] [[19 22]
+ [43 50]] [[19 22]
+ [43 50]] [[ 5 12]
+ [21 32]] [-1. -1.] 11
+[[1. 0. 0.]
+ [0. 1. 0.]
+ [0. 0. 1.]]
+[[0. 0. 0.]
+ [0. 0. 0.]]
+[1. 1. 1.]
+[[7 7]
+ [7 7]]
+[0.   0.25 0.5  0.75 1.  ]
+[[ 4  5]
+ [ 8 10]
+ [12 15]] [[1. 0.]
+ [0. 1.]]
+[False False  True False  True  True False  True] [4 5 9 6] [ True False  True False  True False False False] [False  True False  True False False  True False] [0 0 4 0 5 9 0 6] (array([2, 4, 5, 7]),)
+[1 1 2 3 4 5 6 9] [1 3 6 0 2 4 7 5] [ 3  4  8  9 14 23 25 31] True True 5
+[3 1 4 1 0 0 2 0]
+[3 1 7 8 0 0 2 0]
+[4 2 8 9 1 1 3 1]
+[2 4 8 9 1 1 3 1]
+[  2 100   8   9   1   1   3   1] [100   8]
+[ 0.00000000e+00  8.66025404e-01  8.66025404e-01  1.22464680e-16
+ -8.66025404e-01 -8.66025404e-01 -2.44929360e-16]
+[1.         0.35091981 0.12314471 0.04321392 0.01516462 0.00532157
+ 0.00186744]
+[0.         1.02332671 1.44720251 1.77245385 2.04665342 2.28822808
+ 2.50662827]
+[ 1.   0.5 -0.5 -1.  -0.5  0.5  1. ]
+[0.         0.71647181 1.12959244 1.42108041 1.64650057 1.83033699
+ 1.98556831]
+1.4142135623730951 2.718281828459045 2.0 np.float64(1.5) 3 3.141592653589793
+3.142     1.05   5
+
+====
+import numpy as np
+a = np.arange(24).reshape(2, 3, 4)
+print(a); print(a.sum(axis=(0, 2)), a.transpose(2, 0, 1).shape, np.swapaxes(a, 0, 1).shape, a[1, ..., 0], a[:, None].shape)
+print(a.reshape(4, -1), a.ravel(), a.flatten()[::-1], np.moveaxis(a, 0, -1).shape, a[..., np.newaxis].shape)
+a = np.array([[1.5, 2.0], [3.0, 4.0]]); b = np.array([10.0, 20.0])
+print(a + b, a + b[:, None], np.vstack([a, b]), np.hstack([a, a]), np.concatenate([a, a], axis=1), np.stack([a, a]).shape)
+print(np.tile(b, 2), np.repeat(b, 2), np.repeat(a, 2, axis=0), np.flip(b), np.roll(np.arange(5), 2), np.diff(b), np.clip(a, 2, 3))
+print(np.array([1e-10, 1.0, 1e10]), np.array([np.nan, 1, np.inf, -np.inf]), np.array([0.1, 0.12, 123.456]), np.array([1e20]), np.array(3.5), np.array([]), np.arange(2000), np.arange(30) * 1.5)
+print(np.array([True, False]), np.array([-0.0, 0.0]), np.array([1, -100]), repr(np.array([1.0])), repr(np.arange(40)))
+def mandel(n):
+    y, x = np.mgrid if False else (np.linspace(-1, 1, n)[:, None], np.linspace(-2, 1, n)[None, :])
+    zr = np.zeros((n, n)); zi = np.zeros((n, n)); count = np.zeros((n, n), dtype=int)
+    for i in range(20):
+        inside = zr * zr + zi * zi <= 4
+        zr, zi = np.where(inside, zr * zr - zi * zi + x, zr), np.where(inside, 2 * zr * zi + y, zi)
+        count += inside
+    return count
+print(mandel(12))
+x = np.linspace(-1, 1, 20); y = 3 * x + 2
+w = 0.0; b = 0.0
+for i in range(200):
+    error = w * x + b - y
+    w -= 0.1 * (2 * error * x).mean()
+    b -= 0.1 * 2 * error.mean()
+print(w, b)
+grid = np.zeros((6, 6)); grid[0] = 100.0
+for step in range(50):
+    grid[1:-1, 1:-1] = 0.25 * (grid[:-2, 1:-1] + grid[2:, 1:-1] + grid[1:-1, :-2] + grid[1:-1, 2:])
+print(np.round(grid, 2))
+print(grid)
+-->
+[[[ 0  1  2  3]
+  [ 4  5  6  7]
+  [ 8  9 10 11]]
+
+ [[12 13 14 15]
+  [16 17 18 19]
+  [20 21 22 23]]]
+[ 60  92 124] (4, 2, 3) (3, 2, 4) [12 16 20] (2, 1, 3, 4)
+[[ 0  1  2  3  4  5]
+ [ 6  7  8  9 10 11]
+ [12 13 14 15 16 17]
+ [18 19 20 21 22 23]] [ 0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18 19 20 21 22 23] [23 22 21 20 19 18 17 16 15 14 13 12 11 10  9  8  7  6  5  4  3  2  1  0] (3, 4, 2) (2, 3, 4, 1)
+[[11.5 22. ]
+ [13.  24. ]] [[11.5 12. ]
+ [23.  24. ]] [[ 1.5  2. ]
+ [ 3.   4. ]
+ [10.  20. ]] [[1.5 2.  1.5 2. ]
+ [3.  4.  3.  4. ]] [[1.5 2.  1.5 2. ]
+ [3.  4.  3.  4. ]] (2, 2, 2)
+[10. 20. 10. 20.] [10. 10. 20. 20.] [[1.5 2. ]
+ [1.5 2. ]
+ [3.  4. ]
+ [3.  4. ]] [20. 10.] [3 4 0 1 2] [10.] [[2. 2.]
+ [3. 3.]]
+[1.e-10 1.e+00 1.e+10] [ nan   1.  inf -inf] [1.00000e-01 1.20000e-01 1.23456e+02] [1.e+20] 3.5 [] [   0    1    2 ... 1997 1998 1999] [ 0.   1.5  3.   4.5  6.   7.5  9.  10.5 12.  13.5 15.  16.5 18.  19.5
+ 21.  22.5 24.  25.5 27.  28.5 30.  31.5 33.  34.5 36.  37.5 39.  40.5
+ 42.  43.5]
+[ True False] [-0.  0.] [   1 -100] array([1.]) array([ 0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15, 16,
+       17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
+       34, 35, 36, 37, 38, 39])
+[[ 1  2  3  3  3  4  5  9  4  3  2  2]
+ [ 1  2  3  3  4  4  6 20  5  3  2  2]
+ [ 1  3  3  3  4  8 20 20 10  5  3  2]
+ [ 1  3  3  6  6 20 20 20 20  6  3  2]
+ [ 1  4  5 18 20 20 20 20 20  7  3  2]
+ [ 1  5  8 20 20 20 20 20 20  6  3  2]
+ [ 1  5  8 20 20 20 20 20 20  6  3  2]
+ [ 1  4  5 18 20 20 20 20 20  7  3  2]
+ [ 1  3  3  6  6 20 20 20 20  6  3  2]
+ [ 1  3  3  3  4  8 20 20 10  5  3  2]
+ [ 1  2  3  3  4  4  6 20  5  3  2  2]
+ [ 1  2  3  3  3  4  5  9  4  3  2  2]]
+2.9999993255734987 1.9999999999999998
+[[100.   100.   100.   100.   100.   100.  ]
+ [  0.    45.45  59.47  59.47  45.45   0.  ]
+ [  0.    22.35  32.95  32.95  22.35   0.  ]
+ [  0.    10.98  17.04  17.04  10.98   0.  ]
+ [  0.     4.55   7.2    7.2    4.55   0.  ]
+ [  0.     0.     0.     0.     0.     0.  ]]
+[[100.         100.         100.         100.         100.
+  100.        ]
+ [  0.          45.45421824  59.46916753  59.46916753  45.45421824
+    0.        ]
+ [  0.          22.34795541  32.95368881  32.95368881  22.34795541
+    0.        ]
+ [  0.          10.98431905  17.0445979   17.0445979   10.98431905
+    0.        ]
+ [  0.           4.54512733   7.19644026   7.19644026   4.54512733
+    0.        ]
+ [  0.           0.           0.           0.           0.
+    0.        ]]
+
+====
+import numpy as np
+a = np.zeros(5); n = len([c for c in "abc"])
+for i in range(100): a = a * 0.5 + i
+print(a)
+a = np.arange(5.0); total = 0.0
+for i in range(1000):
+    a[i % 5] += i; total += a.sum()
+print(a, total)
+a = np.zeros((3, 3))
+for i in range(3):
+    for j in range(3): a[i, j] = i * 10 + j
+print(a)
+a = np.arange(100.0); i = 0
+while a.sum() > 1: a = a / 2; i += 1
+print(i, a[:5], a.max())
+def newton(x):
+    for _ in range(50): x = x - (x * x - 2) / (2 * x)
+    return x
+print(newton(np.array([1.0, 3.0])))
+def power(m, n):
+    v = np.ones(m.shape[0])
+    for _ in range(n):
+        w = m @ v; v = w / np.sqrt((w * w).sum())
+    return v @ m @ v
+print(power(np.array([[2.0, 1.0], [1.0, 3.0]]), 100))
+-->
+[196. 196. 196. 196. 196.]
+[ 99500.  99701.  99902. 100103. 100304.] 166676500.0
+[[ 0.  1.  2.]
+ [10. 11. 12.]
+ [20. 21. 22.]]
+13 [0.         0.00012207 0.00024414 0.00036621 0.00048828] 0.0120849609375
+[1.41421356 1.41421356]
+3.6180339887498953
+
+====
+import numpy as np
+primes = np.ones(200, dtype=bool); primes[:2] = False
+for i in range(2, 15):
+    if primes[i]: primes[i * i::i] = False
+print(np.nonzero(primes)[0], primes.sum())
+x = np.linspace(0, 1, 11); w = np.zeros(3)
+for epoch in range(300):
+    features = np.column_stack([np.ones_like(x), x, x ** 2])
+    grad = features.T @ (features @ w - np.sin(x)) / len(x)
+    w -= 0.5 * grad
+print(np.round(w, 10))
+board = np.zeros((8, 8), dtype=int); board[1, 2] = board[2, 3] = board[3, 1] = board[3, 2] = board[3, 3] = 1
+for step in range(12):
+    neighbours = sum(np.roll(np.roll(board, i, 0), j, 1) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j)
+    board = ((neighbours == 3) | ((board == 1) & (neighbours == 2))).astype(int)
+print(board)
+state = 12345; samples = np.zeros(1000)
+for i in range(1000):
+    state = (state * 1103515245 + 12345) % 2147483648 if False else (state * 16807) % 2147483647
+    samples[i] = state / 2147483647
+print(samples.mean(), samples.std(), samples[:3], np.sort(samples)[:3])
+a = np.arange(5)
+for i in range(60):
+    b = a[a > 2]
+    a = a + 1 if len(b) < 3 else a - 1
+print(a, b)
+a, b = np.zeros(3), np.ones(3)
+for i in range(101): a, b = b, a + 0.01
+print(a, b)
+-->
+[  2   3   5   7  11  13  17  19  23  29  31  37  41  43  47  53  59  61
+  67  71  73  79  83  89  97 101 103 107 109 113 127 131 137 139 149 151
+ 157 163 167 173 179 181 191 193 197 199] 46
+[0.05779047 0.70390404 0.13229388]
+[[0 0 0 0 0 0 0 0]
+ [0 0 0 0 0 0 0 0]
+ [0 0 0 0 0 0 0 0]
+ [0 0 0 0 0 0 0 0]
+ [0 0 0 0 0 1 0 0]
+ [0 0 0 0 0 0 1 0]
+ [0 0 0 0 1 1 1 0]
+ [0 0 0 0 0 0 0 0]]
+0.4912281235294548 0.2864752767852832 [0.09661653 0.83399463 0.9477025 ] [4.24333848e-05 2.50511291e-03 2.62612151e-03]
+[0 1 2 3 4] [3 4 5]
+[1.5 1.5 1.5] [0.51 0.51 0.51]
+
+====
+import numpy as np
+history = []
+x = np.array([1.0, 2.0])
+for i in range(3): x = x * 2; history.append(x)
+print(history, np.array(history), np.stack(history).sum(axis=0))
+x = np.array([5.0])
+for i in range(100):
+    y = x
+    x = x * 0.9
+print(x, y, y - x)
+a = np.arange(6.0).reshape(2, 3)
+for i in range(40):
+    v = a[0]; v += 1; a = a.copy() if i % 7 == 0 else a
+print(a, v)
+a = np.zeros(3); total = 0
+for i in range(30):
+    try: a = a + np.ones(3)
+    except ValueError: total += 1
+print(a, total)
+for i in range(30):
+    a = np.full(3, float(i))
+    if i % 10 == 0: print(i, a, a.sum(), f"{a.mean():.2f}")
+-->
+[array([2., 4.]), array([4., 8.]), array([ 8., 16.])] [[ 2.  4.]
+ [ 4.  8.]
+ [ 8. 16.]] [14. 28.]
+[0.00013281] [0.00014756] [1.47563327e-05]
+[[40. 41. 42.]
+ [ 3.  4.  5.]] [40. 41. 42.]
+[30. 30. 30.] 0
+0 [0. 0. 0.] 0.0 0.00
+10 [10. 10. 10.] 30.0 10.00
+20 [20. 20. 20.] 60.0 20.00
+
+====
+import numpy as np
+v0 = np.array([-158.498, 0.0, 2.854, 0.0]).reshape((1, 4))
+print(v0)
+print(v0 @ v0.T, repr(v0), v0.tolist())
+v0[0] += 3
+print(v0)
+v1 = v0 < v0
+print(v1)
+v2 = v0[-1, ::1]
+print(v2)
+v0 = np.array([4.55223, -154.93, 8237287.042, 6960428.31929, 0.6404, 0.0007, 0.0, -0.0, 0.0]).reshape((3, 3))
+print(v0)
+v1 = np.array([2.2675, 6.3413, 0.00014, 2.63]).reshape((1, 4))
+print(v1)
+v2 = np.array([False, True, True, True, True, False, False, True, True]).reshape((3, 3))
+print(v2)
+print(v1[v1 > 2], np.where(v1 > 1, v1, 0), np.count_nonzero(v1))
+v3 = v2.reshape((1, 9))
+print(v3)
+v4 = v0[:, :]
+print(v4)
+print(v0[v0 > 3], np.where(v0 > 1, v0, 0), np.count_nonzero(v0))
+v5 = v4.reshape((-1,))
+print(v5)
+v6 = v4[1::-2, ::-2]
+print(v6)
+v0 = np.array([7.10094, -2.0, -0.0, 0.2237, 1.0, -1.0845]).reshape((6,))
+print(v0)
+print(np.sign(v0))
+print(v0[v0 > 5], np.where(v0 > 1, v0, 0), np.count_nonzero(v0))
+v0 = np.array([0.0, -169.48597, 8720859.3079, 0.0]).reshape((4,))
+print(v0)
+v1 = v0[:, None]
+print(v1)
+print(v0[v0 > 9], np.where(v0 > 1, v0, 0), np.count_nonzero(v0))
+v2 = v1.reshape((-1,))
+print(v2)
+v0 = np.array([True, False, True, False, True, False]).reshape((6,))
+print(v0)
+v1 = np.array([9.0, -215.0, 800.61, 1.99]).reshape((4,))
+print(v1)
+v2 = np.array([7544615.0, 6832969.3274, -9e-05, 3106484.953, 1.2, 5089836.171]).reshape((2, 3))
+print(v2)
+print(v1.all(axis=-1, keepdims=True))
+v3 = v2[:-2:-2, ::-1]
+print(v3)
+print(np.round(v2))
+v4 = v3.reshape((-1,))
+print(v4)
+v0 = np.array([-1.4, -444381.66, 3070661.8, 107.0, -17.7726, -0.0001, 0.849, 1.6, 1.0908]).reshape((3, 3))
+print(v0)
+v1 = np.maximum(v0, v0)
+print(v1)
+print(v0.std(axis=-1))
+print(v0[v0 > 2], np.where(v0 > 1, v0, 0), np.count_nonzero(v0))
+v2 = v0 + v1
+print(v2)
+print(np.sort(v2))
+v3 = v0[-3, ::1]
+print(v3)
+v0 = np.array([False, False, False, False, False, True, True, True, True, False, False, False]).reshape((2, 2, 3))
+print(v0)
+v1 = v0[:-3:-2, 0, 1::2]
+print(v1)
+v0 = np.array([1.69, 0.93, 7722002.95, 1.012, 3947825.2358, -0.0, 1.82, 7410672.61138, -3.0]).reshape((3, 3))
+print(v0)
+v1 = np.array([0.0, 3.02, 3.11124]).reshape((3, 1))
+print(v1)
+v2 = np.array([0, 0, 11, 10, -3, 23]).reshape((2, 3))
+print(v2)
+v3 = v1 * v0
+print(v3)
+v4 = v0.T
+print(v4)
+print(np.round(v4))
+v5 = v3.reshape((-1,))
+print(v5)
+print(v0 @ v0.T, repr(v0), v0.tolist())
+v0 = np.array([5.185, 0.0004, 0.001, 1.75, 0.0, 0.0]).reshape((2, 3))
+print(v0)
+v1 = np.array([-1340590.6, 0.11, 0.0, -1929033.259]).reshape((4,))
+print(v1)
+v2 = np.array([24, 11, 23, 19]).reshape((4,))
+print(v2)
+v3 = v0.T
+print(v3)
+print(np.diff(v3))
+v0 = np.array([-2.0, 4743461.15, 3.1]).reshape((3, 1))
+print(v0)
+v1 = np.array([718.79, 5.41539, 0.0]).reshape((3, 1))
+print(v1)
+v2 = v1 // v0
+print(v2)
+v3 = v1 / 2
+print(v3)
+v4 = v2[:, -1]
+print(v4)
+print(v0.mean(axis=-2))
+print(np.square(v4))
+print(v0[v0 > 1], np.where(v0 > 1, v0, 0), np.count_nonzero(v0))
+v0 = np.array([True, False, True, False, True, True]).reshape((6,))
+print(v0)
+v1 = np.array([False, False, True, True, False, False, False, False, True, False, True, True]).reshape((2, 2, 3))
+print(v1)
+print(v1.cumsum(axis=2))
+v0 = np.array([3.847, 0.0, -1.58314, 3.54345, -2.1, 6665746.746, 5127154.9484, -298.986, 0.0001, 0.00011, 2907589.5947, 0.0002]).reshape((2, 2, 3))
+print(v0)
+v1 = np.array([5667457.30177, -613448.74, 7015121.834, 543.47]).reshape((4,))
+print(v1)
+v2 = v0.T
+print(v2)
+v3 = v2 < v2
+print(v3)
+v4 = v3[-3:-1, :, 3:]
+print(v4)
+-->
+[[-158.498    0.       2.854    0.   ]]
+[[25129.76132]] array([[-158.498,    0.   ,    2.854,    0.   ]]) [[-158.498, 0.0, 2.854, 0.0]]
+[[-155.498    3.       5.854    3.   ]]
+[[False False False False]]
+[-155.498    3.       5.854    3.   ]
+[[ 4.55223000e+00 -1.54930000e+02  8.23728704e+06]
+ [ 6.96042832e+06  6.40400000e-01  7.00000000e-04]
+ [ 0.00000000e+00 -0.00000000e+00  0.00000000e+00]]
+[[2.2675e+00 6.3413e+00 1.4000e-04 2.6300e+00]]
+[[False  True  True]
+ [ True  True False]
+ [False  True  True]]
+[2.2675 6.3413 2.63  ] [[2.2675 6.3413 0.     2.63  ]] 4
+[[False  True  True  True  True False False  True  True]]
+[[ 4.55223000e+00 -1.54930000e+02  8.23728704e+06]
+ [ 6.96042832e+06  6.40400000e-01  7.00000000e-04]
+ [ 0.00000000e+00 -0.00000000e+00  0.00000000e+00]]
+[4.55223000e+00 8.23728704e+06 6.96042832e+06] [[4.55223000e+00 0.00000000e+00 8.23728704e+06]
+ [6.96042832e+06 0.00000000e+00 0.00000000e+00]
+ [0.00000000e+00 0.00000000e+00 0.00000000e+00]] 6
+[ 4.55223000e+00 -1.54930000e+02  8.23728704e+06  6.96042832e+06
+  6.40400000e-01  7.00000000e-04  0.00000000e+00 -0.00000000e+00
+  0.00000000e+00]
+[[7.00000000e-04 6.96042832e+06]]
+[ 7.10094 -2.      -0.       0.2237   1.      -1.0845 ]
+[ 1. -1.  0.  1.  1. -1.]
+[7.10094] [7.10094 0.      0.      0.      0.      0.     ] 5
+[ 0.00000000e+00 -1.69485970e+02  8.72085931e+06  0.00000000e+00]
+[[ 0.00000000e+00]
+ [-1.69485970e+02]
+ [ 8.72085931e+06]
+ [ 0.00000000e+00]]
+[8720859.3079] [      0.           0.     8720859.3079       0.    ] 2
+[ 0.00000000e+00 -1.69485970e+02  8.72085931e+06  0.00000000e+00]
+[ True False  True False  True False]
+[   9.   -215.    800.61    1.99]
+[[ 7.54461500e+06  6.83296933e+06 -9.00000000e-05]
+ [ 3.10648495e+06  1.20000000e+00  5.08983617e+06]]
+[ True]
+[[5.08983617e+06 1.20000000e+00 3.10648495e+06]]
+[[ 7.544615e+06  6.832969e+06 -0.000000e+00]
+ [ 3.106485e+06  1.000000e+00  5.089836e+06]]
+[5.08983617e+06 1.20000000e+00 3.10648495e+06]
+[[-1.4000000e+00 -4.4438166e+05  3.0706618e+06]
+ [ 1.0700000e+02 -1.7772600e+01 -1.0000000e-04]
+ [ 8.4900000e-01  1.6000000e+00  1.0908000e+00]]
+[[-1.4000000e+00 -4.4438166e+05  3.0706618e+06]
+ [ 1.0700000e+02 -1.7772600e+01 -1.0000000e-04]
+ [ 8.4900000e-01  1.6000000e+00  1.0908000e+00]]
+[1.56283136e+06 5.51090685e+01 3.13005658e-01]
+[3.0706618e+06 1.0700000e+02] [[0.0000000e+00 0.0000000e+00 3.0706618e+06]
+ [1.0700000e+02 0.0000000e+00 0.0000000e+00]
+ [0.0000000e+00 1.6000000e+00 1.0908000e+00]] 9
+[[-2.8000000e+00 -8.8876332e+05  6.1413236e+06]
+ [ 2.1400000e+02 -3.5545200e+01 -2.0000000e-04]
+ [ 1.6980000e+00  3.2000000e+00  2.1816000e+00]]
+[[-8.8876332e+05 -2.8000000e+00  6.1413236e+06]
+ [-3.5545200e+01 -2.0000000e-04  2.1400000e+02]
+ [ 1.6980000e+00  2.1816000e+00  3.2000000e+00]]
+[-1.4000000e+00 -4.4438166e+05  3.0706618e+06]
+[[[False False False]
+  [False False  True]]
+
+ [[ True  True  True]
+  [False False False]]]
+[[ True]]
+[[ 1.69000000e+00  9.30000000e-01  7.72200295e+06]
+ [ 1.01200000e+00  3.94782524e+06 -0.00000000e+00]
+ [ 1.82000000e+00  7.41067261e+06 -3.00000000e+00]]
+[[0.     ]
+ [3.02   ]
+ [3.11124]]
+[[ 0  0 11]
+ [10 -3 23]]
+[[ 0.00000000e+00  0.00000000e+00  0.00000000e+00]
+ [ 3.05624000e+00  1.19224322e+07 -0.00000000e+00]
+ [ 5.66245680e+00  2.30563811e+07 -9.33372000e+00]]
+[[ 1.69000000e+00  1.01200000e+00  1.82000000e+00]
+ [ 9.30000000e-01  3.94782524e+06  7.41067261e+06]
+ [ 7.72200295e+06 -0.00000000e+00 -3.00000000e+00]]
+[[ 2.000000e+00  1.000000e+00  2.000000e+00]
+ [ 1.000000e+00  3.947825e+06  7.410673e+06]
+ [ 7.722003e+06 -0.000000e+00 -3.000000e+00]]
+[ 0.00000000e+00  0.00000000e+00  0.00000000e+00  3.05624000e+00
+  1.19224322e+07 -0.00000000e+00  5.66245680e+00  2.30563811e+07
+ -9.33372000e+00]
+[[ 5.96293296e+13  3.67147918e+06 -1.62740802e+07]
+ [ 3.67147918e+06  1.55853241e+13  2.92560403e+13]
+ [-1.62740802e+07  2.92560403e+13  5.49180686e+13]] array([[ 1.69000000e+00,  9.30000000e-01,  7.72200295e+06],
+       [ 1.01200000e+00,  3.94782524e+06, -0.00000000e+00],
+       [ 1.82000000e+00,  7.41067261e+06, -3.00000000e+00]]) [[1.69, 0.93, 7722002.95], [1.012, 3947825.2358, -0.0], [1.82, 7410672.61138, -3.0]]
+[[5.185e+00 4.000e-04 1.000e-03]
+ [1.750e+00 0.000e+00 0.000e+00]]
+[-1.34059060e+06  1.10000000e-01  0.00000000e+00 -1.92903326e+06]
+[24 11 23 19]
+[[5.185e+00 1.750e+00]
+ [4.000e-04 0.000e+00]
+ [1.000e-03 0.000e+00]]
+[[-3.435e+00]
+ [-4.000e-04]
+ [-1.000e-03]]
+[[-2.00000000e+00]
+ [ 4.74346115e+06]
+ [ 3.10000000e+00]]
+[[718.79   ]
+ [  5.41539]
+ [  0.     ]]
+[[-360.]
+ [   0.]
+ [   0.]]
+[[359.395   ]
+ [  2.707695]
+ [  0.      ]]
+[-360.    0.    0.]
+[1581154.08333333]
+[129600.      0.      0.]
+[4.74346115e+06 3.10000000e+00] [[0.00000000e+00]
+ [4.74346115e+06]
+ [3.10000000e+00]] 3
+[ True False  True False  True  True]
+[[[False False  True]
+  [ True False False]]
+
+ [[False False  True]
+  [False  True  True]]]
+[[[0 0 1]
+  [1 1 1]]
+
+ [[0 0 1]
+  [0 1 2]]]
+[[[ 3.84700000e+00  0.00000000e+00 -1.58314000e+00]
+  [ 3.54345000e+00 -2.10000000e+00  6.66574675e+06]]
+
+ [[ 5.12715495e+06 -2.98986000e+02  1.00000000e-04]
+  [ 1.10000000e-04  2.90758959e+06  2.00000000e-04]]]
+[ 5.66745730e+06 -6.13448740e+05  7.01512183e+06  5.43470000e+02]
+[[[ 3.84700000e+00  5.12715495e+06]
+  [ 3.54345000e+00  1.10000000e-04]]
+
+ [[ 0.00000000e+00 -2.98986000e+02]
+  [-2.10000000e+00  2.90758959e+06]]
+
+ [[-1.58314000e+00  1.00000000e-04]
+  [ 6.66574675e+06  2.00000000e-04]]]
+[[[False False]
+  [False False]]
+
+ [[False False]
+  [False False]]
+
+ [[False False]
+  [False False]]]
+[]
+
+====
+import numpy as np
+print(repr(np.array([0.0006694689143859696, 0.0, -2.293910094631911e-05, -0.0007383269512797096, np.inf, 0.001453, -0.0, -0.0, -0.00029655723739244774, -0.0, 0.0007198188084746986, -0.00030724620955959814]).reshape(3, 4)))
+print(repr(np.array([-2.1114793481161378e+99, -6.033195608387187e+99, 0.0])))
+print(np.array([-1.5001395434153252e+16, 4.581803273452421e+16, -62621220719681.41, 1.1148612817823896e+17, -7415352547170155.0]))
+print(repr(np.array([1.1565426233504238e-11, -0.0, 0.0])))
+print(repr(np.array([169550.39069353254, 22037602.02301788, 11233.614285])))
+for x in np.array([-0.4614009713584645, -1.11, 0.333075]).ravel(): print(x, repr(x), f'{x:.4g}')
+print(repr(np.array([4.250303740292979e-10, -0.0])))
+print(np.array([-np.inf, -2.291438891547425e-10, -7.790182509252003e-10, 0.0, 0.0, -1.434102743645373e-10, -1.8714032485132592e-09, -1.2197313894050153e-09, -1.396220216311848e-10, 8.212424000912434e-10, 1.5353168013976505e-09, -4.3745345847215324e-10]).reshape(3, 4))
+print(np.array([-2.3261061788950738e-10, 0.0]))
+print(repr(np.array([-30469.1, 2983.298, -2077.6467374823364, -8055959.3148, -26137.872])))
+print(np.array([-0.08433478095673083, 1.0, 1.0776391332614088, -0.6238966224622837, -1.556819907453993]))
+print(repr(np.array([2008993505140644.2, -np.inf, -2.581004320892921e+17, 1108821862104976.5, -0.0, 4650188919436837.0, 1.1330503441034888e+17, -8349147771191068.0, -1.0746445082801444e+16, 9148720461335864.0, 1.544384658261883e+17, -1642953262628981.8])))
+print(np.array([-4839.59, 43796.50521008355, -84964.0, -111808.4175, -3563.0]))
+print(np.array([0.003545]))
+print(np.array([-4776064743850943.0, -5.900610808034326e+17]))
+for x in np.array([2.1572776702904604e+16]).ravel(): print(x, repr(x), f'{x:.4g}')
+print(np.array([-0.001]))
+print(repr(np.array([-7.50024021186673e-10, 0.0, 5.305360646998186e-12])))
+for x in np.array([7116361731615444.0, -1.8645304632234876e+16, np.nan]).ravel(): print(x, repr(x), f'{x:.4g}')
+print(repr(np.array([81895.00538379289, 0.0, -799358.6715433651, 200091.21461586177, 178826.8, 141672.5395, -66079.84055690706, 71925.58091219583, -96963.0, 38900.37081117009, 109337.9866, -4945.387535]).reshape(2, 3, 2)))
+print(repr(np.array([997419484877627.2, 2.0832034113949668e+16])))
+print(repr(np.array([0.0])))
+for x in np.array([0.4, 0.034743376638827254]).ravel(): print(x, repr(x), f'{x:.4g}')
+print(np.array([0.0, 0.0, -0.0, np.nan, -2.5510486618073838e-08]))
+print(np.array([-0.5540724083170098]))
+for x in np.array([-0.0, 0.0]).ravel(): print(x, repr(x), f'{x:.4g}')
+print(repr(np.array([74.88977836831626, 0.043884018008323256, -0.6564806395978939, 0.8182208846241167, 12.715945])))
+print(np.array([-0.0, -0.0, np.inf, 0.0005685621254769597, 0.0]))
+print(np.array([-0.97026947435103, -2.139703238544921, -1.539, -0.08019083851099275, np.nan, 0.35, -0.55, -46.910207904085766, 0.102, 0.7, -0.9881749446490847, 0.4338685974721506]).reshape(3, 4))
+print(np.array([0.0, -3.560907766327871e-11, -0.0, -1.6882470285281494e-10, -0.0]))
+for x in np.array([-68428.22593769808, 25777.5642995094]).ravel(): print(x, repr(x), f'{x:.4g}')
+for x in np.array([-8.466729541543681e+99]).ravel(): print(x, repr(x), f'{x:.4g}')
+print(repr(np.array([1.4906702370360954, 0.20945500416620214, 0.30815210020265127, -12.7949, -0.0, -0.05337468702338476, 0.0, -0.08181779628918438, -0.37792076112030054, -10.0, -1.3706220251844508, 99.43831765456856])))
+print(repr(np.array([1.8496372938355704e-05, -0.0014667768814262984, 0.0, 5.707456368761254e-05, 0.0])))
+print(np.array([-2621176384521233.0, 76836395443392.89, 2622347676550505.0, 5944528704658081.0, -3.8591442697785896e+16, -4.711047046063044e+16, 52867744324569.02, 3.881635743721906e+16, 5232672980104506.0, -1.491117164603496e+16, 29727637918870.777, 8.338302262058044e+17]).reshape(3, 4))
+print(np.array([36426.32090501063, -131067.99849659437, 308564.77756454714, 864.22, 9813.29741]))
+print(np.array([0.0, -0.0]))
+print(np.array([0.153, 0.0235]))
+print(np.array([1.2617577132070282e+16, -1.356394326044585e+16, 1.0836595765716916e+16]))
+print(repr(np.array([-0.306, np.inf])))
+for x in np.array([-0.0018039067982551327, 0.0]).ravel(): print(x, repr(x), f'{x:.4g}')
+print(np.array([1.0232889385012895e+100]))
+print(np.array([1.8645635301851249, 0.21750288553774313, np.inf, 0.5, 0.27180688531590613]))
+for x in np.array([-0.6863991175776752, 0.5024810439595891, 0.15848]).ravel(): print(x, repr(x), f'{x:.4g}')
+print(repr(np.array([np.inf])))
+print(repr(np.array([175195382095301.94, -7369422755020666.0])))
+print(repr(np.array([-1.941, -1.164138, -0.67, 32.8142, 1.0])))
+print(repr(np.array([-2681781968415304.5])))
+print(np.array([-0.0, 0.0006690009365859462, -0.012320552700556812]))
+print(np.array([7.635267, -0.5424659237008327, 0.0, -0.24809, -135.0, -0.4046933782093875, 1.15, -0.04576550884638924, 0.8, -1.0, 1.2636581885330287, 73.0268]).reshape(2, 3, 2))
+print(repr(np.array([209749.87085601082, -138559.14473983645])))
+for x in np.array([-5018119160326560.0, -156629316811470.25, 1313152872533647.5]).ravel(): print(x, repr(x), f'{x:.4g}')
+print(repr(np.array([-0.592437144051164, -0.16438366590449666])))
+print(np.array([-0.0]))
+print(np.array([107600.0, -140380.56, -37121.64455, -33519.21744540612, -29569.12087555692, -61607.28172003285, 30002.046429172937, 458.10011328409684, -113841.50388036254, -50639.474, -57831.9, 162873.2]).reshape(3, 4))
+print(np.array([-0.00053, -0.000617151516818344, 0.0, -0.001197111532367625, -0.0]))
+print(repr(np.array([-11823.884953271712, 12523.699447, -37220.30698, 181948.49263971017, 130641.66656624641, 11694.3, -4999.453706983268, 6764.569426748479, -443.0, -56912.67631495435, -56591.30294840867, 152910.29828377103]).reshape(3, 4)))
+print(repr(np.array([0.0, 1.6975622159194083e+101, 1.548359914215444e+99, -0.0, 7.010490310871925e+99, -1.1885805158673965e+101, 8.341129746098421e+99, 3.6763891351690405e+99, -1.3184831120806993e+97, -9.834124682867553e+100, 7.761137857386585e+99, -1.944373105542655e+99]).reshape(3, 4)))
+print(np.array([-1.128441075531645e+100, -1.735810440168231e+100, 1.777907265899742e+100, 5.306991781677197e+99, 5.185785853054241e+99]))
+print(repr(np.array([114124.0, -200665.155, 220298.32005030356, 101210.65729980794, -197929.04731, 1905812.0, -113456.88755, 136105.75740221466, 36500.72685609318, 99435.09, 588703.8556229415, -205201.75108159357]).reshape(3, 4)))
+np.set_printoptions(precision=3, suppress=True)
+print(np.array([1e-5, 1.23456789, 1000.5]))
+with np.printoptions(precision=2, threshold=5, edgeitems=2): print(np.arange(20) / 3)
+print(np.arange(5) / 3)
+np.set_printoptions(linewidth=40)
+print(np.arange(30) * 1.5)
+-->
+array([[ 6.69468914e-04,  0.00000000e+00, -2.29391009e-05,
+        -7.38326951e-04],
+       [            inf,  1.45300000e-03, -0.00000000e+00,
+        -0.00000000e+00],
+       [-2.96557237e-04, -0.00000000e+00,  7.19818808e-04,
+        -3.07246210e-04]])
+array([-2.11147935e+99, -6.03319561e+99,  0.00000000e+00])
+[-1.50013954e+16  4.58180327e+16 -6.26212207e+13  1.11486128e+17
+ -7.41535255e+15]
+array([ 1.15654262e-11, -0.00000000e+00,  0.00000000e+00])
+array([1.69550391e+05, 2.20376020e+07, 1.12336143e+04])
+-0.4614009713584645 np.float64(-0.4614009713584645) -0.4614
+-1.11 np.float64(-1.11) -1.11
+0.333075 np.float64(0.333075) 0.3331
+array([ 4.25030374e-10, -0.00000000e+00])
+[[           -inf -2.29143889e-10 -7.79018251e-10  0.00000000e+00]
+ [ 0.00000000e+00 -1.43410274e-10 -1.87140325e-09 -1.21973139e-09]
+ [-1.39622022e-10  8.21242400e-10  1.53531680e-09 -4.37453458e-10]]
+[-2.32610618e-10  0.00000000e+00]
+array([-3.04691000e+04,  2.98329800e+03, -2.07764674e+03, -8.05595931e+06,
+       -2.61378720e+04])
+[-0.08433478  1.          1.07763913 -0.62389662 -1.55681991]
+array([ 2.00899351e+15,            -inf, -2.58100432e+17,  1.10882186e+15,
+       -0.00000000e+00,  4.65018892e+15,  1.13305034e+17, -8.34914777e+15,
+       -1.07464451e+16,  9.14872046e+15,  1.54438466e+17, -1.64295326e+15])
+[  -4839.59         43796.50521008  -84964.         -111808.4175
+   -3563.        ]
+[0.003545]
+[-4.77606474e+15 -5.90061081e+17]
+2.1572776702904604e+16 np.float64(2.1572776702904604e+16) 2.157e+16
+[-0.001]
+array([-7.50024021e-10,  0.00000000e+00,  5.30536065e-12])
+7116361731615444.0 np.float64(7116361731615444.0) 7.116e+15
+-1.8645304632234876e+16 np.float64(-1.8645304632234876e+16) -1.865e+16
+nan np.float64(nan) nan
+array([[[  81895.00538379,       0.        ],
+        [-799358.67154337,  200091.21461586],
+        [ 178826.8       ,  141672.5395    ]],
+
+       [[ -66079.84055691,   71925.5809122 ],
+        [ -96963.        ,   38900.37081117],
+        [ 109337.9866    ,   -4945.387535  ]]])
+array([9.97419485e+14, 2.08320341e+16])
+array([0.])
+0.4 np.float64(0.4) 0.4
+0.034743376638827254 np.float64(0.034743376638827254) 0.03474
+[ 0.00000000e+00  0.00000000e+00 -0.00000000e+00             nan
+ -2.55104866e-08]
+[-0.55407241]
+-0.0 np.float64(-0.0) -0
+0.0 np.float64(0.0) 0
+array([ 7.48897784e+01,  4.38840180e-02, -6.56480640e-01,  8.18220885e-01,
+        1.27159450e+01])
+[-0.         -0.                 inf  0.00056856  0.        ]
+[[ -0.97026947  -2.13970324  -1.539       -0.08019084]
+ [         nan   0.35        -0.55       -46.9102079 ]
+ [  0.102        0.7         -0.98817494   0.4338686 ]]
+[ 0.00000000e+00 -3.56090777e-11 -0.00000000e+00 -1.68824703e-10
+ -0.00000000e+00]
+-68428.22593769808 np.float64(-68428.22593769808) -6.843e+04
+25777.5642995094 np.float64(25777.5642995094) 2.578e+04
+-8.466729541543681e+99 np.float64(-8.466729541543681e+99) -8.467e+99
+array([ 1.49067024e+00,  2.09455004e-01,  3.08152100e-01, -1.27949000e+01,
+       -0.00000000e+00, -5.33746870e-02,  0.00000000e+00, -8.18177963e-02,
+       -3.77920761e-01, -1.00000000e+01, -1.37062203e+00,  9.94383177e+01])
+array([ 1.84963729e-05, -1.46677688e-03,  0.00000000e+00,  5.70745637e-05,
+        0.00000000e+00])
+[[-2.62117638e+15  7.68363954e+13  2.62234768e+15  5.94452870e+15]
+ [-3.85914427e+16 -4.71104705e+16  5.28677443e+13  3.88163574e+16]
+ [ 5.23267298e+15 -1.49111716e+16  2.97276379e+13  8.33830226e+17]]
+[  36426.32090501 -131067.99849659  308564.77756455     864.22
+    9813.29741   ]
+[ 0. -0.]
+[0.153  0.0235]
+[ 1.26175771e+16 -1.35639433e+16  1.08365958e+16]
+array([-0.306,    inf])
+-0.0018039067982551327 np.float64(-0.0018039067982551327) -0.001804
+0.0 np.float64(0.0) 0
+[1.02328894e+100]
+[1.86456353 0.21750289        inf 0.5        0.27180689]
+-0.6863991175776752 np.float64(-0.6863991175776752) -0.6864
+0.5024810439595891 np.float64(0.5024810439595891) 0.5025
+0.15848 np.float64(0.15848) 0.1585
+array([inf])
+array([ 1.75195382e+14, -7.36942276e+15])
+array([-1.941   , -1.164138, -0.67    , 32.8142  ,  1.      ])
+array([-2.68178197e+15])
+[-0.          0.000669   -0.01232055]
+[[[ 7.63526700e+00 -5.42465924e-01]
+  [ 0.00000000e+00 -2.48090000e-01]
+  [-1.35000000e+02 -4.04693378e-01]]
+
+ [[ 1.15000000e+00 -4.57655088e-02]
+  [ 8.00000000e-01 -1.00000000e+00]
+  [ 1.26365819e+00  7.30268000e+01]]]
+array([ 209749.87085601, -138559.14473984])
+-5018119160326560.0 np.float64(-5018119160326560.0) -5.018e+15
+-156629316811470.25 np.float64(-156629316811470.25) -1.566e+14
+1313152872533647.5 np.float64(1313152872533647.5) 1.313e+15
+array([-0.59243714, -0.16438367])
+[-0.]
+[[ 107600.         -140380.56        -37121.64455     -33519.21744541]
+ [ -29569.12087556  -61607.28172003   30002.04642917     458.10011328]
+ [-113841.50388036  -50639.474       -57831.9         162873.2       ]]
+[-0.00053    -0.00061715  0.         -0.00119711 -0.        ]
+array([[-11823.88495327,  12523.699447  , -37220.30698   ,
+        181948.49263971],
+       [130641.66656625,  11694.3       ,  -4999.45370698,
+          6764.56942675],
+       [  -443.        , -56912.67631495, -56591.30294841,
+        152910.29828377]])
+array([[ 0.00000000e+000,  1.69756222e+101,  1.54835991e+099,
+        -0.00000000e+000],
+       [ 7.01049031e+099, -1.18858052e+101,  8.34112975e+099,
+         3.67638914e+099],
+       [-1.31848311e+097, -9.83412468e+100,  7.76113786e+099,
+        -1.94437311e+099]])
+[-1.12844108e+100 -1.73581044e+100  1.77790727e+100  5.30699178e+099
+  5.18578585e+099]
+array([[ 114124.        , -200665.155     ,  220298.3200503 ,
+         101210.65729981],
+       [-197929.04731   , 1905812.        , -113456.88755   ,
+         136105.75740221],
+       [  36500.72685609,   99435.09      ,  588703.85562294,
+        -205201.75108159]])
+[   0.       1.235 1000.5  ]
+[0.   0.33 ... 6.   6.33]
+[0.    0.333 0.667 1.    1.333]
+[ 0.   1.5  3.   4.5  6.   7.5  9.
+ 10.5 12.  13.5 15.  16.5 18.  19.5
+ 21.  22.5 24.  25.5 27.  28.5 30.
+ 31.5 33.  34.5 36.  37.5 39.  40.5
+ 42.  43.5]
+
+====
+import numpy as np
+a = np.arange(5); b = a[::2]; b[:] = 0; print(a); print(a.flags if False else 0)
+try:
+    np.zeros(2) + np.zeros(3)
+except ValueError as error:
+    print("caught", error)
+print(type(np.zeros(2)), type(np.float64(1)), type(np.sum([1, 2])), isinstance(np.zeros(1), np.ndarray), type(np.arange(3)[0]), type(np.bool(True)))
+print(1 // np.array([0]), np.array([1.0, -1, 0]) / 0, np.array([5, -5]) // 0, np.array([5]) % 0, np.array([7, -7]) % 3, np.array([7.5, -7.5]) % 2, np.array([7, -7]) // 2)
+print(np.arange(3) + True, np.array([True, True]) + np.array([True, False]), np.array([True, False]) * 3, np.sum([True, True]))
+a = np.arange(6).reshape(2, 3)
+for row in a: print(row, row.sum())
+for v in a[0]: print(v, v + 1, v / 2)
+print(list(a[0]), a.tolist(), a[0].tolist(), [x for x in a.flat], list(a.shape), len(a), 3 in a, 9 in a)
+for i, row in enumerate(a): print(i, row)
+for x, y in zip(a[0], a[1]): print(x * y)
+print(np.float64(1.5) + 1, np.float64(1) == 1, np.int64(3) / 2, np.int64(3) ** 2, -np.int64(3), abs(np.float64(-2)), np.float64(2) ** 0.5, round(np.float64(2.567), 2), int(np.float64(3.7)), float(np.int64(2)), max(np.array([1, 5, 2])), sum(np.array([1, 5, 2])), min(np.float64(1), 2))
+print(repr(np.float64(1.5)), repr(np.int64(3)), repr(np.bool(True)), [np.float64(1)], (np.int64(1), 2), str(np.float64(1e20)), repr(np.float64(1e-5)), np.float64("nan"), {"a": np.float64(1)})
+print("%d %s %.2f" % (np.int64(3), np.float64(1.5), np.float64(2.345)), f"{np.arange(3)}", f"{np.arange(3)!r}", str(np.arange(3)))
+print(np.sum(5), np.max(3.0), np.mean([1, 2, 3]), np.sum((1, 2)), np.max([[1, 5], [2, 3]], axis=0), np.prod([1.5, 2]), np.std([1, 2, 3, 4]), np.any([0, 1]), np.all([]), np.sum([]), np.round(2.567, 1), np.clip(5, 0, 3), np.mean(4))
+-->
+[0 1 0 3 0]
+0
+caught operands could not be broadcast together with shapes (2,) (3,) 
+<class 'numpy.ndarray'> <class 'numpy.float64'> <class 'numpy.int64'> True <class 'numpy.int64'> <class 'numpy.bool'>
+[0] [ inf -inf  nan] [0 0] [0] [1 2] [1.5 0.5] [ 3 -4]
+[1 2 3] [ True  True] [3 0] 2
+[0 1 2] 3
+[3 4 5] 12
+0 1 0.0
+1 2 0.5
+2 3 1.0
+[np.int64(0), np.int64(1), np.int64(2)] [[0, 1, 2], [3, 4, 5]] [0, 1, 2] [np.int64(0), np.int64(1), np.int64(2), np.int64(3), np.int64(4), np.int64(5)] [2, 3] 2 True False
+0 [0 1 2]
+1 [3 4 5]
+0
+4
+10
+2.5 True 1.5 9 -3 2.0 1.4142135623730951 2.57 3 2.0 5 8 1.0
+np.float64(1.5) np.int64(3) np.True_ [np.float64(1.0)] (np.int64(1), 2) 1e+20 np.float64(1e-05) nan {'a': np.float64(1.0)}
+3 1.5 2.35 [0 1 2] array([0, 1, 2]) [0 1 2]
+5 3.0 2.0 3 [2 5] 3.0 1.118033988749895 True True 0.0 2.6 3 4.0
+
+====
+import numpy as np
+def attempt(function):
+    try: function()
+    except Exception as error: print(type(error).__name__, error)
+def try0(): np.array([1, 2]) + np.array([1, 2, 3])
+attempt(try0)
+def try1(): np.arange(6).reshape(4, 2)
+attempt(try1)
+def try2(): np.arange(6)[7]
+attempt(try2)
+def try3(): np.arange(6).reshape(2, 3)[0, 3]
+attempt(try3)
+def try4(): np.arange(6).reshape(2, 3)[0, 1, 2]
+attempt(try4)
+def try5(): np.zeros(3) @ np.zeros(4)
+attempt(try5)
+def try6(): np.sum([1, 2], axis=1)
+attempt(try6)
+def try7(): np.max([])
+attempt(try7)
+def try8(): np.concatenate([np.zeros((2, 2)), np.zeros((2, 3))])
+attempt(try8)
+def try9(): np.vstack([np.zeros(2), np.zeros(3)])
+attempt(try9)
+def try10(): np.arange(3)[np.array([True, False])]
+attempt(try10)
+def try11(): a = np.arange(3); a[:] = [1, 2]
+attempt(try11)
+def try12(): a = np.arange(3); a += 0.5
+attempt(try12)
+def try13(): np.stack([np.zeros(2), np.zeros(3)])
+attempt(try13)
+def try14(): np.swapaxes(np.zeros((2, 3)), 0, 5)
+attempt(try14)
+def try15(): np.arange(3).transpose(1, 0)
+attempt(try15)
+def try16(): np.array([[1, 2], [3]])
+attempt(try16)
+def try17(): np.linspace(0, 1, -1)
+attempt(try17)
+def try19(): np.squeeze(np.zeros((2, 3)), axis=0)
+attempt(try19)
+def try20(): len(np.float64(1))
+attempt(try20)
+def try21(): int(np.array([1, 2]))
+attempt(try21)
+def try22(): np.split(np.arange(5), 2)
+attempt(try22)
+def try23(): np.expand_dims(np.zeros(3), 4)
+attempt(try23)
+def try24(): np.broadcast_to(np.zeros(3), (2, 2))
+attempt(try24)
+def try25(): a = np.broadcast_to(np.zeros(3), (2, 3)); a[0, 0] = 1
+attempt(try25)
+def try26(): np.zeros((2, 2)).item()
+attempt(try26)
+def try27(): np.arange(3)["a"]
+attempt(try27)
+def try28(): np.arange(3)[1.5]
+attempt(try28)
+def try29(): np.zeros(-1)
+attempt(try29)
+def try30(): np.array([1.5, 2]) & 1
+attempt(try30)
+def try31(): ~np.array([1.5])
+attempt(try31)
+def try32(): -np.array([True])
+attempt(try32)
+def try33(): np.array([True]) - np.array([True])
+attempt(try33)
+def try34(): np.dot(np.zeros((2, 3)), np.zeros((2, 3)))
+attempt(try34)
+def try35(): np.reshape(np.arange(4), (-1, 3))
+attempt(try35)
+def try36(): np.where([True, False], [1, 2, 3], 0)
+attempt(try36)
+def try37(): np.arange(4).reshape(-1, 3, 2)
+attempt(try37)
+def try38(): np.sort(5)
+attempt(try38)
+def try39(): [1, 2].foo
+attempt(try39)
+def try40(): (1.5).foo
+attempt(try40)
+-->
+ValueError operands could not be broadcast together with shapes (2,) (3,) 
+ValueError cannot reshape array of size 6 into shape (4,2)
+IndexError index 7 is out of bounds for axis 0 with size 6
+IndexError index 3 is out of bounds for axis 1 with size 3
+IndexError too many indices for array: array is 2-dimensional, but 3 were indexed
+ValueError matmul: Input operand 1 has a mismatch in its core dimension 0, with gufunc signature (n?,k),(k,m?)->(n?,m?) (size 4 is different from 3)
+AxisError axis 1 is out of bounds for array of dimension 1
+ValueError zero-size array to reduction operation maximum which has no identity
+ValueError all the input array dimensions except for the concatenation axis must match exactly, but along dimension 1, the array at index 0 has size 2 and the array at index 1 has size 3
+ValueError all the input array dimensions except for the concatenation axis must match exactly, but along dimension 1, the array at index 0 has size 2 and the array at index 1 has size 3
+IndexError boolean index did not match indexed array along axis 0; size of axis is 3 but size of corresponding boolean axis is 2
+ValueError could not broadcast input array from shape (2,) into shape (3,)
+UFuncTypeError Cannot cast ufunc 'add' output from dtype('float64') to dtype('int64') with casting rule 'same_kind'
+ValueError all input arrays must have the same shape
+AxisError axis2: axis 5 is out of bounds for array of dimension 2
+ValueError axes don't match array
+ValueError setting an array element with a sequence. The requested array has an inhomogeneous shape after 1 dimensions. The detected shape was (2,) + inhomogeneous part.
+ValueError Number of samples, -1, must be non-negative.
+ValueError cannot select an axis to squeeze out which has size not equal to one
+TypeError object of type 'numpy.float64' has no len()
+TypeError only 0-dimensional arrays can be converted to Python scalars
+ValueError array split does not result in an equal division
+AxisError axis 4 is out of bounds for array of dimension 2
+ValueError operands could not be broadcast together with remapped shapes [original->remapped]: (3,)  and requested shape (2,2)
+ValueError assignment destination is read-only
+ValueError can only convert an array of size 1 to a Python scalar
+IndexError only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+IndexError only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+ValueError negative dimensions are not allowed
+TypeError ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+TypeError ufunc 'invert' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+TypeError The numpy boolean negative, the `-` operator, is not supported, use the `~` operator or the logical_not function instead.
+TypeError numpy boolean subtract, the `-` operator, is not supported, use the bitwise_xor, the `^` operator, or the logical_xor function instead.
+ValueError shapes (2,3) and (2,3) not aligned: 3 (dim 1) != 2 (dim 0)
+ValueError cannot reshape array of size 4 into shape (3)
+ValueError operands could not be broadcast together with shapes (2,) (3,) () 
+ValueError cannot reshape array of size 4 into shape (3,2)
+AxisError axis -1 is out of bounds for array of dimension 0
+AttributeError 'list' object has no attribute 'foo'
+AttributeError 'float' object has no attribute 'foo'
+
+====
+import numpy as np
+if np.array([1, 2]): print(1)
+-->
+!ValueError: The truth value of an array with more than one element is ambiguous. Use a.any() or a.all()
+====
+import numpy as np
+d = {np.int64(1): "a"}; print(d[1], 1 in d, np.float64(1) in d, np.int64(1) in {1, 2}, np.int64(2) in [1, 2])
+{np.zeros(2): 1}
+-->
+a True True True True
+!TypeError: unhashable type: 'numpy.ndarray'
+====
+import numpy as np
+a = np.arange(3); a[[0, 5]]
+-->
+!IndexError: index 5 is out of bounds for axis 0 with size 3
+====
+import numpy as np
+np.arange(4) ** -1
+-->
+!ValueError: Integers to negative integer powers are not allowed.
+====
+import numpy as np
+a = np.array([2**40, 3]); b = a * a; print(b, a * 2**20, b.max(), (a * 5000)[0], a.sum() * 1000, int(a[0]) * 4000, a.prod(), np.cumsum(a * 3000))
+print(np.linspace(0, 1, 3, dtype=int), np.full(3, True), np.full((2,), 1.5, dtype=int), np.arange(3, dtype=float), np.arange(1.5, 4), np.eye(2, dtype=int), np.zeros((), int), np.ones(2, bool))
+a = np.arange(10); b = a[2:5]; b += 1; a[a % 2 == 0] *= 10; print(a, b, a[::-1][:3], a[-3:], a[8:2:-2])
+a = np.arange(12).reshape(3, 4); a[1] = a[0]; a[:, 0] = a[:, 1]; a[a > 5] -= 1; print(a); a[1:] = a[:-1]; print(a); a[:, ::-1] = a.copy(); print(a)
+a = np.arange(5); a[1:] = a[:-1]; print(a); a[:-1] += a[1:]; print(a); a = np.arange(5.0); np.add(a[:-1], a[1:], out=a[1:]); print(a)
+a = np.zeros((3, 3)); a[[0, 1], [1, 2]] = 5; a[2, [0, 2]] += [1, 2]; a[np.array([0, 0, 0]), 0] += 1; print(a)
+a = np.arange(4); print(a / 0, a // 0, a % 0, -a // 3, a ** 0, a ** 0.5, 2 ** a, 2.0 ** -a, (-2) ** a, a << 2, a & 1, a | 4, a ^ 3, ~a)
+a = np.array([1e308, -1e308]); print(a * 10, a - a * 10, np.sqrt([-1.0]), np.log([0.0, -1.0]), np.array([0.0]) / 0, np.max([1.0, np.nan]), np.min([np.nan, 1]), np.fmax([1.0], [np.nan]), np.argmax([1, np.nan, 3]), np.sort([3, np.nan, 1]))
+print(np.round([0.5, 1.5, 2.5, -0.5]), np.round(1234.567, -2), np.around(2.675, 2), np.rint(3.5), np.array([1.005]).round(2))
+-->
+[0 9] [1152921504606846976             3145728] 9 5497558138880000 1099511627779000 4398046511104000 3298534883328 [3298534883328000 3298534883337000]
+[0 0 1] [ True  True  True] [1 1] [0. 1. 2.] [1.5 2.5 3.5] [[1 0]
+ [0 1]] 0 [ True  True]
+[ 0  1  3 40  5  5 60  7 80  9] [ 3 40  5] [ 9 80  7] [ 7 80  9] [80 60  5]
+[[ 1  1  2  3]
+ [ 1  1  2  3]
+ [ 8  8  9 10]]
+[[1 1 2 3]
+ [1 1 2 3]
+ [1 1 2 3]]
+[[3 2 1 1]
+ [3 2 1 1]
+ [3 2 1 1]]
+[0 0 1 2 3]
+[0 1 3 5 3]
+[0. 1. 3. 5. 7.]
+[[1. 5. 0.]
+ [0. 0. 5.]
+ [1. 0. 2.]]
+[nan inf inf inf] [0 0 0 0] [0 0 0 0] [ 0 -1 -1 -1] [1 1 1 1] [0.         1.         1.41421356 1.73205081] [1 2 4 8] [1.    0.5   0.25  0.125] [ 1 -2  4 -8] [ 0  4  8 12] [0 1 0 1] [4 5 6 7] [3 2 1 0] [-1 -2 -3 -4]
+[ inf -inf] [-inf  inf] [nan] [-inf  nan] [nan] nan nan [1.] 1 [ 1.  3. nan]
+[ 0.  2.  2. -0.] 1200.0 2.68 4.0 [1.]
+
+====
+import numpy as np
+print(np.mean([True, False]), np.mean(np.arange(4)), np.var([1, 2, 3, 4], ddof=1), np.std([[1, 2], [3, 5]], axis=0))
+print(np.where(np.arange(4) > 1), np.where([[1, 0], [0, 1]]), np.argwhere([[1, 0], [0, 1]]), np.where([True, False], 1, 2.5), np.where(np.array([1, 0]), np.array([1, 2]), np.array([3.5, 4])))
+print(np.arange(6).reshape(2, 3) @ np.arange(3), np.arange(3) @ np.arange(6).reshape(3, 2), np.ones((2, 2, 3)) @ np.ones((3, 2)), np.dot(3, [1, 2]), np.matmul([[1, 0], [0, 1]], [[4, 1], [2, 2]]), np.dot(np.ones((2, 3)), np.arange(3)))
+print(np.array([[1, 2], [3, 4]]).sum(axis=-1), np.arange(8).reshape(2, 2, 2).max(axis=(0, 1)), np.sum([[1, 2], [3, 4]], axis=0, dtype=float), np.arange(3).sum(dtype=float), np.arange(6).reshape(2, 3).argmax(), np.arange(6).reshape(2, 3).cumsum(axis=1), np.arange(6).reshape(2, 3).cumprod(axis=0))
+a = np.arange(3.0); a[1] = np.nan; print(a == a, a != a, np.isnan(a), np.nan == np.nan, (a > 0).sum(), np.sum(a[~np.isnan(a)]))
+a = np.arange(3); b = a; b += 1; print(a); c = a.copy(); c[0] = 9; print(a, c); d = a.view(); d[1] = 7; print(a); e = a.reshape(3, 1); e[2] = 8; print(a); f = a.ravel(); f[0] = 5; print(a); g = a.flatten(); g[0] = 0; print(a); h = a.astype(int); h[0] = 1; print(a); i = np.asarray(a); i[0] = 4; print(a); j = np.array(a); j[0] = 3; print(a)
+def f(a): a[0] = 99; a = a + 1; return a
+x = np.zeros(2); y = f(x); print(x, y)
+print(np.zeros((2, 3)).shape == (2, 3), np.zeros(3).dtype == np.float64, np.zeros(3).dtype == float, np.zeros(3).dtype == "float64", np.arange(3).dtype.name, np.arange(3).dtype.kind, np.arange(3).dtype.itemsize)
+print(1 in np.arange(3), np.arange(3).max().item(), np.float64(3).item(), (np.arange(3) == [0, 1, 5]).all(), bool(np.array([1])), bool(np.array(0)), not np.array(0.0), np.array([5]).item(), float(np.array(2.5)), int(np.array(3)))
+-->
+0.5 1.5 1.6666666666666667 [1.  1.5]
+(array([2, 3]),) (array([0, 1]), array([0, 1])) [[0 0]
+ [1 1]] [1.  2.5] [1. 4.]
+[ 5 14] [10 13] [[[3. 3.]
+  [3. 3.]]
+
+ [[3. 3.]
+  [3. 3.]]] [3 6] [[4 1]
+ [2 2]] [3. 3.]
+[3 7] [6 7] [4. 6.] 3.0 5 [[ 0  1  3]
+ [ 3  7 12]] [[ 0  1  2]
+ [ 0  4 10]]
+[ True False  True] [False  True False] [False  True False] False 1 2.0
+[1 2 3]
+[1 2 3] [9 2 3]
+[1 7 3]
+[1 7 8]
+[5 7 8]
+[5 7 8]
+[5 7 8]
+[4 7 8]
+[4 7 8]
+[99.  0.] [100.   1.]
+True True True True int64 i 8
+True 2 3.0 False True False True 5 2.5 3
+
+====
+import numpy as np
+print(np.array([[1.5, 2], [3, 4]]).tolist(), np.array(3).tolist(), np.array(3).shape, np.array([[]]).shape, np.array([[1, 2]]).T.shape, np.arange(0), np.zeros((0, 3)), np.zeros((2, 0, 3)).sum(axis=1))
+print(np.sort([3, 1, 2], kind="stable"), np.argsort([3, 1, 3, 1]))
+a = np.arange(6).reshape(2, 3); print(np.array(a, copy=False) is a, np.array(a, ndmin=3).shape, np.asarray(a) is a, np.array(a, copy=None) is a)
+b = np.arange(6); m = b[b > 4]; a = np.zeros(3); a[b[:3] > 0] = m[0]; print(a, m + 1, m.sum(), m.shape, len(m), b[b > 9], b[b > 9].sum(), (b[b > 2] * b[b > 2]).sum(), np.concatenate([m, b[b < 2]]), m.mean(), np.sort(b[b > 1])[::-1])
+b = np.arange(6); m = b[b > 1]; print(m.reshape(2, 2), m[1:], m[-1], m[::2], m.max(), np.cumsum(m), m @ m, m[:, None].shape, m.reshape(-1, 2), np.where(m > 3, 1, 0))
+-->
+[[1.5, 2.0], [3.0, 4.0]] 3 () (1, 0) (2, 1) [] [] [[0. 0. 0.]
+ [0. 0. 0.]]
+[1 2 3] [1 3 0 2]
+True (1, 2, 3) True True
+[0. 5. 5.] [6] 5 (1,) 1 [] 0 50 [5 0 1] 5.0 [5 4 3 2]
+[[2 3]
+ [4 5]] [3 4 5] 5 [2 4] 5 [ 2  5  9 14] 54 (4, 1) [[2 3]
+ [4 5]] [0 0 1 1]
+
+====
+import numpy as np
+b = np.arange(6); m = b[b > 1]; m[10]
+-->
+!IndexError: index 10 is out of bounds for axis 0 with size 4
+====
+import numpy as np
+b = np.arange(6); m = b[b > 1]; m.reshape(3, 3)
+-->
+!ValueError: cannot reshape array of size 4 into shape (3,3)
+====
+import numpy as np
+b = np.arange(6.0); m = b[b > 10]; print(m.sum(), m.max())
+-->
+!ValueError: zero-size array to reduction operation maximum which has no identity
+====
+import numpy as np
+b = np.arange(6); m = b[b > 1]; print(m.tolist(), m.reshape(-1, 2))
+-->
+[2, 3, 4, 5] [[2 3]
+ [4 5]]
+
+====

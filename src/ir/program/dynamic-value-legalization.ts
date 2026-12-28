@@ -69,6 +69,7 @@ import {
 import type { TagId } from "../core/tag-domain.js";
 import type { IrType } from "../core/types.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { typeofComparisons } from "./typeof-comparisons.js";
@@ -141,6 +142,7 @@ import {
   IR_DYN_ITERATOR_CLOSE_THROW,
   IR_DYN_ITERATOR_DELEGATE,
   IR_DYN_ITERATOR_OPEN,
+  IR_DYN_ITERATOR_OPEN_SINGLE,
   IR_DYN_ITERATOR_STEP,
   IR_DYN_ITERATOR_VALUE,
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
@@ -170,6 +172,7 @@ import {
   dynamicIteratorCloseThrow,
   dynamicIteratorDelegate,
   dynamicIteratorOpen,
+  dynamicIteratorOpenSingle,
   dynamicIteratorStep,
   dynamicIteratorValue,
 } from "./dynamic-iterator-record.js";
@@ -334,6 +337,19 @@ function valueUses(
   const guardSourceEntries = program.objects.functions && program.observesNewTarget === false;
   let sourceEntries: Map<IrValueId, string | null> | undefined;
   const useCounts = new Map<IrValueId, number>();
+  // A profitability hint only. Reads of the same slot can carry different
+  // values after a callback, so the actual key is always tested at the read.
+  const subjects = new Set<IrValueId>();
+  const subjectSlots = new Set<number>();
+  const unwrapped = (value: IrValueId) => {
+    const source = definitions.get(value);
+    return source?.kind === "coerce.to_externref" ? source.value : value;
+  };
+  const testedKey = (key: IrValueId) => {
+    const value = unwrapped(key);
+    const read = definitions.get(value);
+    return subjects.has(value) || (read?.kind === "slot.read" && subjectSlots.has(read.slotIndex));
+  };
   let keyUses: Map<IrValueId, number> | undefined;
   const updatedSlots = new Set<number>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
@@ -341,6 +357,15 @@ function valueUses(
     for (const root of block.instrs)
       forEachInstrDeep(root, (instr) => {
         directUses(instr).forEach(countUse);
+        if (
+          instr.kind === "call" &&
+          irOrdinaryObjectCallableDeclaration(instr.target)?.feature === "js.object.try-regexp-test"
+        ) {
+          const value = unwrapped(instr.args[1]!);
+          subjects.add(value);
+          const read = definitions.get(value);
+          if (read?.kind === "slot.read") subjectSlots.add(read.slotIndex);
+        }
         if (instr.kind === "dyn.member_get" || instr.kind === "dyn.member_set") {
           keyUses ??= new Map();
           keyUses.set(instr.key, (keyUses.get(instr.key) ?? 0) + 1);
@@ -369,7 +394,7 @@ function valueUses(
     const count = keyUses?.get(id);
     return count !== undefined && count > 1 && count === useCounts.get(id);
   };
-  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey };
+  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey };
 }
 
 /**
@@ -394,6 +419,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
   [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],
+  [IR_DYN_ITERATOR_OPEN_SINGLE, dynamicIteratorOpenSingle],
   [IR_DYN_ITERATOR_STEP, dynamicIteratorStep],
   [IR_DYN_ITERATOR_VALUE, dynamicIteratorValue],
   [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],
@@ -573,6 +599,7 @@ export function legalizeDynamicValues(
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
     sharesComputedAccess: sharesConverting(program),
+    testedKey: uses.testedKey,
     sharedNames: program.sharedNames,
     guardsKeys: program.guardsKeys === true,
     freezesBuiltIns: program.freezesBuiltIns === true,

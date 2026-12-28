@@ -49,7 +49,7 @@
 //      post-DCE) so the flip stays byte-identical.
 // ---------------------------------------------------------------------------
 
-import type { FuncHandle, GlobalHandle, TypeHandle, WasmModule } from "../ir/types.js";
+import type { FuncHandle, GlobalHandle, TypeHandle, ModuleHeader } from "../ir/types.js";
 
 import { STABLE_FUNC_BASE } from "../wasm/physical/function-handles.js";
 export { STABLE_FUNC_BASE, inLiveShiftRange } from "../wasm/physical/function-handles.js";
@@ -61,7 +61,7 @@ export { STABLE_FUNC_BASE, inLiveShiftRange } from "../wasm/physical/function-ha
  * the codegen-context path, be `ctx.numImportFuncs`, which the add/remove
  * passes keep in lockstep).
  */
-export function absoluteFuncIndexCached(mod: WasmModule, numImportFuncs: number, h: FuncHandle): number {
+export function absoluteFuncIndexCached(mod: ModuleHeader, numImportFuncs: number, h: FuncHandle): number {
   // (#3009) A baked funcIdx of `undefined` / NaN is NOT a stable-handle producer
   // bug: it is the strict `--no-host-imports` degrade path leaking. `addImport`
   // dropped an `env` host import (pushing a `degrade` diagnostic) but a producer
@@ -124,7 +124,7 @@ export interface ModuleLayout {
  * through `absoluteFuncIndex`, which at this post-churn point IS the final
  * index (import count settled, positions settled).
  */
-export function resolveLayout(mod: WasmModule): ModuleLayout {
+export function resolveLayout(mod: ModuleHeader): ModuleLayout {
   let numImportFuncs = 0;
   for (const imp of mod.imports) if (imp.desc.kind === "func") numImportFuncs++;
   return {

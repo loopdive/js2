@@ -3,7 +3,9 @@
 import { refuse } from "../diagnostics.js";
 import type { Expression, ExpressionOf, Node, Parameter } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
+import { exact } from "./arithmetic.js";
 import { chosen } from "./branches.js";
+import { comprehended } from "./comprehensions.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { keyName } from "./dicts.js";
@@ -11,7 +13,6 @@ import { isPythonBuiltin } from "./python-names.js";
 import { itemOf } from "./items.js";
 import { enter } from "./dicts.js";
 import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
-import { collected, elementType } from "./loops.js";
 import { comparison, isKnownTrue, negation, operated, truth } from "./operators.js";
 import { calculated, negated } from "./scalars.js";
 import { Scope } from "./scope.js";
@@ -19,6 +20,7 @@ import { assign } from "./targets.js";
 import { formatted, joined, reprOf, textOf } from "./text.js";
 import {
   bool,
+  bytes,
   Cells,
   DictObject,
   float,
@@ -26,6 +28,7 @@ import {
   int,
   isNumber,
   IteratorObject,
+  type LaterList,
   ListObject,
   NONE,
   type Scalar,
@@ -40,11 +43,12 @@ import {
 type Evaluate<K extends Expression["kind"]> = (run: Evaluator, scope: Scope, expression: ExpressionOf<K>) => Value;
 
 const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
-  int: (_, __, { value }) => int(value),
+  int: (_, __, literal) => exact(literal.value, literal),
   float: (_, __, { value }) => float(value),
   bool: (_, __, { value }) => bool(value),
   none: () => NONE,
   ellipsis: () => ({ kind: "ellipsis" }),
+  bytes: (_, __, { value }) => bytes(value),
   str: (_, __, { value }) => str(value),
   name: (run, scope, at) => {
     if (at.name === "super" && scope.method) return { kind: "builtin", name: "super", call: () => superOf(scope) };
@@ -242,66 +246,4 @@ export function functionOf(
     ),
   );
   return new FunctionObject(name, parameters, defaults, body, scope.inside, at, scope.qualified(name));
-}
-
-function comprehended(run: Evaluator, outer: Scope, at: ExpressionOf<"comprehension">): Value {
-  const cells: Cells = new Cells();
-  const scope = new Scope(cells, outer.inside, outer.module);
-  const [first] = at.clauses;
-  const iterable = evaluate(run, outer, first!.iterable);
-  const makesList = at.result === "list" || at.result === "generator";
-  if (iterable.kind === "dynamic" && makesList && at.clauses.length === 1 && !first!.conditions.length)
-    return collected(run, run.residual.of(iterable), run.residual.fresh(elementType(iterable)), at, (item) => {
-      assign(run, scope, first!.target, item);
-      return evaluate(run, scope, at.element);
-    });
-  const values = lazily(run, scope, at, iteratorOf(run, iterable, first!.iterable));
-  if (at.result === "generator") return values;
-  if (makesList) return new ListObject([...valuesIn(values, at)]);
-  const made = new DictObject(at.key ? "dict" : "set");
-  for (const entry of valuesIn(values, at)) {
-    const [key, value] = at.key ? (entry as Tuple).items : [entry, NONE];
-    enter(made, key!, value!, at);
-  }
-  return made;
-}
-
-/** The elements of a comprehension, each made when it is asked for: a tuple of key and value for a dict. */
-function lazily(
-  run: Evaluator,
-  scope: Scope,
-  at: ExpressionOf<"comprehension">,
-  outermost: IteratorObject,
-): IteratorObject {
-  // The iterators of the clauses that run, by their number, and that of the innermost one.
-  const state = new Cells([
-    ["0", outermost],
-    ["depth", int(0)],
-  ]);
-  const last = at.clauses.length - 1;
-  const goTo = (depth: number): void => run.heap.set(state, "depth", int(depth));
-  return new IteratorObject("generator", (node) => {
-    const start = state.get("depth")!;
-    if (start.kind !== "int") return refuse("the position of this generator is known only at run time", node);
-    let depth = start.value;
-    while (depth >= 0) {
-      const { target, conditions } = at.clauses[depth]!;
-      const value = (state.get(String(depth)) as IteratorObject).next(node);
-      if (!value) {
-        goTo(--depth);
-        continue;
-      }
-      assign(run, scope, target, value);
-      if (!conditions.every((condition) => isKnownTrue(run, evaluate(run, scope, condition), condition))) continue;
-      if (depth === last) {
-        const key = at.key && evaluate(run, scope, at.key);
-        const element = evaluate(run, scope, at.element);
-        return key ? tuple([key, element]) : element;
-      }
-      const { iterable } = at.clauses[depth + 1]!;
-      goTo(++depth);
-      run.heap.set(state, String(depth), iteratorOf(run, evaluate(run, scope, iterable), iterable));
-    }
-    return undefined;
-  });
 }

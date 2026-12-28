@@ -8,9 +8,21 @@ import { refuse } from "./diagnostics.js";
 import { lowerOnce } from "./iteration.js";
 import { elementOf } from "./iterators.js";
 import { alike, isEmpty, isEmptySet, MAX_ELEMENTS } from "./literals.js";
+import { emptySetType } from "./empty-literals.js";
+import { lengthened } from "./open-types.js";
 import { newList } from "./lists.js";
 import { iterableOf } from "./loops.js";
-import { askSet, elementFor, isSet, isSetName, newSet, runSet, type SetName, type SetValue } from "./sets.js";
+import {
+  askSet,
+  elementFor,
+  isSet,
+  isSetName,
+  newSet,
+  runSet,
+  type SetName,
+  type SetType,
+  type SetValue,
+} from "./sets.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { isTupleValue } from "./tuples.js";
 import { listOf, type ValueType } from "./types.js";
@@ -38,8 +50,9 @@ function isConstant(expression: Expression): boolean {
 export function lowerSet(body: PythonBody, at: ExpressionOf<"set">, expected?: ValueType): PythonValue {
   const { elements, isIterated } = at;
   if (elements.length > MAX_ELEMENTS) refuse(`a set of more than ${MAX_ELEMENTS} elements is not supported`, at);
-  const { type, values } = alike(body, elements, expected && isSet(expected) ? expected.element : undefined);
-  const set = newSet(body, body.module.setOf("set", type, at));
+  const wanted = expected && isSet(expected) ? expected : undefined;
+  const { type, values } = alike(body, elements, wanted?.element);
+  const set = newSet(body, wanted ?? lengthened(body.module, body.module.setOf("set", type, at), at));
   // The order of the elements shows that CPython makes this one from another one.
   const isKnown = elements.every(isConstant);
   if (!isKnown || (elements.length < 3 && !isIterated)) {
@@ -58,17 +71,18 @@ export function setCall(body: PythonBody, at: ExpressionOf<"call">, expected?: V
   const [values, more] = at.args;
   if (more || at.keywords.length) refuse(`${name}() takes at most one argument`, at);
   const wanted = expected && isSet(expected) ? expected.element : undefined;
-  if (isEmptySet(at)) {
-    const element = wanted ?? refuse(`an empty set needs a type: name: ${name}[int] = ${name}()`, at);
-    return newSet(body, body.module.setOf(name, element, at));
-  }
+  const wantedType = wanted && body.module.setOf(name, wanted, at);
+  if (isEmptySet(at)) return newSet(body, wantedType ?? emptySetType(body, name, at));
   if (isGenerator(values!)) {
     const type = wanted && body.module.setOf("set", wanted, at);
     return named(body, name, comprehension(body, { ...values!, result: "set" }, type) as SetValue, at);
   }
   const given = valuesFrom(body, values!, wanted);
-  const element = wanted ?? elementOf(given.type) ?? refuse(`a set of ${given.type} is not supported`, at);
-  const set = newSet(body, body.module.setOf(name, element, at));
+  const elementsType = (): SetType => {
+    const element = elementOf(given.type) ?? refuse(`a set of ${given.type} is not supported`, at);
+    return lengthened(body.module, body.module.setOf(name, element, at), at);
+  };
+  const set = newSet(body, wantedType ?? elementsType());
   runSet(body, "update", [set, given], at);
   return set;
 }

@@ -12,6 +12,7 @@ import { isLocalAccess, walkInstructionDag, rewriteChildren, withBody } from "..
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 
@@ -28,6 +29,7 @@ import { specializeGuardedFieldPredicates } from "./guarded-field-predicates.js"
 import { groupGuardedFieldMisses } from "./grouped-field-misses.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
 import { foldSloppyReceivers } from "./sloppy-receiver-prologue.js";
+import { specializeLiteralArguments } from "./literal-string-equality.js";
 import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
 import { wideRecords } from "./wide-records.js";
@@ -38,8 +40,8 @@ import { specializeScopeScanGuards } from "./scope-scan-guards.js";
 import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
 import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
-import { inlineGuardedMethods, type InlinedGuardSite } from "./inline-guarded-methods.js";
-import { specializeArrayReads } from "./array-reads.js";
+import { inlineGuardedMethods, type InlinedGuardSites } from "./inline-guarded-methods.js";
+import { shareEmptyElements, specializeArrayReads } from "./array-reads.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { localGet as local } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -79,7 +81,7 @@ function preparePropertyReads<
 >(
   original: M,
   lifted: M,
-  training?: PropertyReadTrainingRequest<M>,
+  isTraining: boolean,
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
 ) {
   const slots = slotsByTypes.get(original.types);
@@ -167,7 +169,7 @@ function preparePropertyReads<
   const isCall = directCallMatcher(closed);
   const isGlobal = (op: NeutralInstr | undefined): op is Extract<PlainInstr, { op: "global.get" }> =>
     op?.op === "global.get" && !closed.globals[op.index]?.mutable;
-  const owners = training && new Set<number>();
+  const owners = isTraining ? new Set<number>() : undefined;
   const guards = seek([], closed, { calls: [slots.guard] });
   const functions = closed.functions.map((fn, functionIndex) => {
     if (!contains(fn.body, guards)) return fn;
@@ -282,20 +284,21 @@ export function fusePropertyReads<
 >(
   original: M,
   lifted: M,
-  training?: PropertyReadTrainingRequest<M>,
+  pack: (module: M) => Packed<M>,
+  populate: (module: Packed<M>) => Packed<M>,
+  training?: PropertyReadTrainingRequest<Packed<M>>,
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
   compactRecordParentCache = false,
   targetProfile?: CallTargetPlan,
   inlineHeat?: ReturnType<typeof preparedGuardedCallHeat>,
-  populate: (module: M) => M = (module) => module,
-): M {
-  const finish = (module: M, project: (module: M) => M, sites?: OwnDataReadSites) => {
+): Packed<M> {
+  const finish = (module: M, project: (module: M) => Packed<M>, sites?: OwnDataReadSites) => {
     if (!training) return project(module);
     const fingerprint = (baseline: M) => training.fingerprint(project(baseline));
     return project(profileOwnDataReads(module, { ...training, fingerprint }, sites));
   };
-  const prepared = preparePropertyReads(original, lifted, training, finalize);
-  if (prepared.kind === "complete") return finish(prepared.complete, populate);
+  const prepared = preparePropertyReads(original, lifted, !!training, finalize);
+  if (prepared.kind === "complete") return finish(prepared.complete, (module) => populate(pack(module)));
   const { slots, helper, emitted, objectTest, receiverReads, fast, getter, owners } = prepared;
   let layout: NativeReceiverSlots | undefined = prepared.layout;
   const getters = [slots.get, helper, ...(slots.probes ?? [])];
@@ -330,7 +333,7 @@ export function fusePropertyReads<
         fast,
         rewriteChildren,
         compactRecordParentCache ? receivers?.retireParents : undefined,
-        slots.numbers?.boxNumber,
+        slots.numbers,
       )
     : {
         module: fused,
@@ -350,7 +353,7 @@ export function fusePropertyReads<
   const paired = result.specializeWrites ? result.specializeWrites(bound) : bound;
   const fieldReaders: { predicate?: number; value?: number } = {};
   const fields =
-    receivers && layout?.fieldTest
+    receivers && layout?.fieldTest && !recorded.placeKeys
       ? fuseFieldTests(
           paired,
           layout,
@@ -421,6 +424,7 @@ export function fusePropertyReads<
         identity,
         undefinedGlobal: context.undefinedGlobal,
         closure: typed.carrier,
+        proof: receivers.argumentsLayout.nestedPlan?.proof,
         ownSlot: receivers.ownSlot,
         ...receivers.contextFields,
       });
@@ -499,11 +503,14 @@ export function fusePropertyReads<
       arrayScan === undefined ? undefined : moved?.cursors.get(arrayScan),
     );
     const lowered = receivers?.lowerReads(outlined, fieldReaders) ?? outlined;
-    const switches = forwardI32SwitchCalls(lowered, moved?.direct, numberProjection);
-    const proven = inlineHeat && new WeakMap<NeutralInstr, InlinedGuardSite>();
-    const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
+    const shared = layout?.arrays ? shareEmptyElements(lowered, layout.arrays) : lowered;
+    const switches = forwardI32SwitchCalls(pack(shared), moved?.direct, numberProjection);
+    const proven = inlineHeat && (new Map() as InlinedGuardSites);
+    const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat, moved?.adapted);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    const complete = specializeArrayReads(outlineBuiltinArms(inlined, builtinIdentity), layout, {
+    const predicates =
+      folded && identity !== undefined ? specializeLiteralArguments(inlined, folded, identity) : inlined;
+    const complete = specializeArrayReads(outlineBuiltinArms(predicates, builtinIdentity), layout, {
       get: slots.get,
       fused: helper,
     });

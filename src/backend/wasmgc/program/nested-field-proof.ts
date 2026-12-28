@@ -19,7 +19,7 @@ import { holding, rowsOf, seek, siteAt } from "../../../wasm/physical/code-colum
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { descriptorStoreKey, literalName } from "./literal-property-key.js";
+import { descriptorStoreKeyAt, literalName } from "./literal-property-key.js";
 import { objectSubclasses } from "./receiver-field-storage.js";
 import { projectionRewriter } from "./closed-projection.js";
 import type { NestedReceiverPlan } from "./nested-receiver-fields.js";
@@ -41,12 +41,18 @@ export interface NestedProof {
   active: number;
   predicates: Set<number>;
   live: Set<number>;
+  // One validated batch tied to the current nested owner and view.
+  store?: { owner: number; slots: ReadonlySet<number>; includeWrite: (slot: number, consumer: number) => boolean };
   // One bit per check site, valid only for the exact active view. Multiple
   // sites reading the same slot can require different expected methods.
   methods?: { bits: number; root: number; keys: Map<number, number>; groups: number };
 }
 
-function reserveProof(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots, plan: NestedReceiverPlan) {
+export function reserveNestedProof(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  plan: NestedReceiverPlan,
+) {
   if (!plan.proof) {
     const view = receiverViewType(slots);
     plan.proof = { active: mod.globals.length, predicates: new Set(), live: new Set() };
@@ -73,7 +79,7 @@ export function checkedMethodGroup(
   restore: NeutralInstr[],
 ): NeutralInstr[] {
   if (!plan || slots.fieldTest?.falseGlobal === undefined) return checks;
-  const proof = reserveProof(mod, slots, plan);
+  const proof = reserveNestedProof(mod, slots, plan);
   if (!proof.methods) {
     proof.methods = { bits: mod.globals.length, root, groups: 0, keys: new Map() };
     mod.globals.push({ name: "checkedMethods", type: i32, mutable: true, init: [n(0)] });
@@ -114,7 +120,7 @@ export function checkedNestedPredicates(
 ): NeutralInstr[] {
   if (!plan || slots.fieldTest?.falseGlobal === undefined || !keys.every((key) => plan.fields.has(key)))
     return original;
-  const proof = reserveProof(mod, slots, plan);
+  const proof = reserveNestedProof(mod, slots, plan);
   for (const key of keys) proof.predicates.add(key);
   return [
     ...proofHit(proof, view),
@@ -143,7 +149,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   const proof = plan.proof;
   const boxedFalse = slots.fieldTest?.falseGlobal;
   if (!proof || plan.refill === undefined || !proof.predicates.size || boxedFalse === undefined) return mod;
-  const { active, predicates, live, methods } = proof;
+  const { active, predicates, live, methods, store } = proof;
   const refill = plan.refill;
   const view = receiverViewType(slots),
     entry = slots.propEntry;
@@ -166,7 +172,18 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   const reset: NeutralInstr[] = methods ? [n(0), { op: "global.set", index: methods.bits }] : [];
   const read = (index: number) => recordGet(view, index);
   const payload = recordGet(entry, PROP_ENTRY_FIELD.value);
-  const clear: NeutralInstr[] = [...reset, { op: "object.null", type: view }, { op: "global.set", index: active }];
+  const retire: NeutralInstr[] = store
+    ? [
+        { op: "object.null", type: slots.object },
+        { op: "global.set", index: store.owner },
+      ]
+    : [];
+  const clear: NeutralInstr[] = [
+    ...retire,
+    ...reset,
+    { op: "object.null", type: view },
+    { op: "global.set", index: active },
+  ];
   const check: NeutralInstr[] = [];
   for (const slot of cells) {
     check.push(
@@ -230,7 +247,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   // be unknown, so test the old payload before overwriting it. Changes to
   // descriptor flags always retire method proofs, even for the same value.
   function descriptorGuard(flagsWrite: boolean) {
-    const guards: NeutralInstr[] = [];
+    const guards: NeutralInstr[] = flagsWrite ? [...retire] : [];
     if (methods) {
       if (flagsWrite) guards.push(...reset);
       else guards.push(get(0), payload, { op: "object.is", type: methods.root }, ifEmpty(reset));
@@ -256,23 +273,33 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   const rewrite = (exported: boolean) =>
     projectionRewriter(exported ? STORES_AND_EXITS : STORES, (ops, child) => {
       const out: NeutralInstr[] = [];
-      for (const op of ops) {
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i]!;
         if (op.op === "record.set") {
           const { field: f, type: t } = op;
+          // Rebasing a view or invalidating the batch marker makes any
+          // cached identity unusable, even when the nested option is intact.
+          if (t === view && store?.slots.has(f)) out.push(...retire);
           if ((f === CLOSURE_BAG_FIELD_IDX && closures?.has(t)) || (t === view && methods?.keys.has(f))) {
             out.push(op, ...reset);
             continue;
           }
           if (t === entry && (f === PROP_ENTRY_FIELD.flags || f === PROP_ENTRY_FIELD.value)) {
-            const key = descriptorStoreKey(mod, op, slots);
+            const flagsWrite = f === PROP_ENTRY_FIELD.flags;
+            const key = flagsWrite ? undefined : descriptorStoreKeyAt(mod, ops, i, slots);
             if (key === undefined || names.has(key)) {
-              const flagsWrite = f === PROP_ENTRY_FIELD.flags;
               out.push(write(op, flagsWrite ? i32 : { kind: "anyref" }, descriptorGuard(flagsWrite)));
               continue;
             }
           }
           if (subclasses.has(t) && f === OBJECT_FIELD.flags) {
-            out.push(write(op, i32, ifActive([globalGet(active), read(plan.marker), get(0), equal, ifEmpty(clear)])));
+            out.push(
+              write(
+                op,
+                i32,
+                ifActive([...retire, globalGet(active), read(plan.marker), get(0), equal, ifEmpty(clear)]),
+              ),
+            );
             continue;
           }
           if (t === view && (cells.has(f) || f === plan.marker)) {

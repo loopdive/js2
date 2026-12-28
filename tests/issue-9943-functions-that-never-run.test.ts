@@ -2,30 +2,13 @@
 //
 // (#9943) A function that nothing runs has no code in the module, also in a bundle of CommonJS modules.
 import { afterEach, describe, expect, it } from "vitest";
+import { BUNDLER } from "./helpers/bundler-helpers.js";
 import { comparedWithNode } from "./helpers/functions-that-run.js";
 import { BACKENDS, compiled, keepsText, runs } from "./helpers/whole-program.js";
 
 const SLOW = 120_000;
 const both = <T>(programs: Record<string, T>) =>
   BACKENDS.flatMap((backend) => Object.entries(programs).map(([name, code]) => [backend, name, code] as const));
-
-/** Esbuild's wrapper, and the copy that an import of such a module gets. */
-const BUNDLER = `
-var { defineProperty: define, getOwnPropertyDescriptor: describe, getOwnPropertyNames: names } = Object;
-var hasOwn = Object.prototype.hasOwnProperty;
-var commonJS = (cb, mod) => function require() {
-  return mod || (0, cb[names(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
-};
-var copy = (to, from, except, desc) => {
-  if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of names(from))
-      if (!hasOwn.call(to, key) && key !== except)
-        define(to, key, { get: () => from[key], enumerable: !(desc = describe(from, key)) || desc.enumerable });
-  }
-  return to;
-};
-var toESM = (mod) => copy(define(Object.create(Object.getPrototypeOf(mod)), "default", { value: mod, enumerable: true }), mod);
-`;
 
 /** Nothing runs the function that holds "unused", and the program still sees its object. */
 const DROPS: Record<string, string> = {
@@ -35,6 +18,11 @@ const DROPS: Record<string, string> = {
   "a generator that nobody resumes": `function* g() { yield "unused"; } if (typeof g !== "function") throw 1;`,
   "what only such a function calls": `function f() { g(); } function g() { return "unused"; } if (typeof f !== "function") throw 1;`,
   "a function in such a function": `const f = () => [1].map(() => "unused"); if (typeof f !== "function") throw 1;`,
+  // (#10163) Nothing parses the text as JSON.
+  "a method of a property, beside a source text with the key __proto__": `
+    const source = 'o["__proto__"]', o = {};
+    o[source.slice(3)] = { m() { return "unused"; } };
+    if (o.m?.()) throw 1;`,
   "a CommonJS module's export": `${BUNDLER}
     var requireLib = commonJS({ "lib.js"(exports, module) {
       function List() { this.size = 0; }
@@ -120,6 +108,16 @@ const RUNS: Record<string, readonly string[]> = {
     `new Set([1]).union({size:1,has(){return true},keys(){ran();return [][Symbol.iterator]()}})`,
     `[1].values().map(()=>{ran()}).next()`,
     `Iterator.from({next(){ran();return {done:true}}}).next()`,
+    `function* h(){yield 1};var h1=h();h1.next=()=>{ran();return {done:true}};for(const x of h1);`,
+    `function* h(){yield 1};var h1=h();h1.return=()=>{ran();return {}};for(const x of h1)break;`,
+    `function* h(){yield 1};var h1=h();Object.defineProperty(h1,"next",{get(){ran();return ()=>({done:true})}});[...h1]`,
+    `function* h(){yield 1};var h1=h();h1.next=()=>{ran();return {done:true}};var [q1]=h1`,
+    `function* h(){yield 1};var h1=h();h1.next=()=>{ran();return {done:true}};Array.from(h1)`,
+    `function* h(){yield 1};var h1=h();h1.next=()=>{ran();return {done:true}};new Set(h1)`,
+    `function* h(){yield 1};var h1=h();h1.next=()=>{ran();return {done:true}};function* g(){yield* h1};[...g()]`,
+    `async function* h(){yield 1};var h1=h();h1.next=async()=>{ran();return {done:true}};(async()=>{for await(const x of h1);})()`,
+    `var h1=[1].values();h1.next=()=>{ran();return {done:true}};Math.max(...h1)`,
+    `var h1=[1].values();h1.next=()=>{ran();return {done:true}};h1.map((x)=>x).next()`,
   ],
   "callbacks of built-ins": [
     `JSON.stringify({a:1},(k,v)=>{ran();return v})`,
@@ -245,6 +243,12 @@ const CARRIED: readonly string[] = [
   `var o={length(){ran()},name(){}};for(const k of Object.getOwnPropertyNames((()=>{}).bind()))o[k]()`,
   `var t={};t[Object.keys({["__proto__"]:1})[0]]={f(){ran()}};t.f()`,
   `var t={};for(const k of Object.keys(JSON.parse('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(globalThis.JSON.parse('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(JSON[["par","se"].join("")]('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(['{"__proto__":1}'].map(JSON.parse)[0]))t[k]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(new Proxy(JSON.parse,{})('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(Object.getOwnPropertyDescriptors(JSON).parse.value('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `var keys=(s)=>Object.keys(JSON.parse(s)),t={};for(const k of keys('{"__proto__":1}'))t[k]={f(){ran()}};t.f()`,
   `Array.prototype[1]="b";var o={a(){},b(){ran()}};o[Object.keys({a:1})[1]]()`,
   `import({toString(){ran();throw 1}}).catch(()=>{})`,
   `Object.defineProperty(String.prototype,"toLocaleString",{get(){ran();return ()=>""}});["a"].toLocaleString()`,

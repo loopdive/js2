@@ -44,9 +44,15 @@ vi.mock("../src/ir/prepared-program/program-prepare-ir.js", async (importOrigina
     for (const [object, was] of before) {
       const is = state(object);
       // (#9451) The functions are the preparation's own: it freezes them in place, and changes nothing else in them.
+      // Its caller, whose private packet the input is, puts the optimized module in place of the one it lowered.
       if (
         was.length !== is.length ||
-        was.some((part, i) => !Object.is(part, is[i]) && !(i === 0 && functions.has(object)))
+        was.some(
+          (part, i) =>
+            !Object.is(part, is[i]) &&
+            !(i === 0 && functions.has(object)) &&
+            !(object === input && was[i - 1] === "ir"),
+        )
       )
         observed.changed.push(object);
     }

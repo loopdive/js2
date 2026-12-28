@@ -43,6 +43,8 @@ export interface SubTypeDef {
 export interface FieldDef {
   /** An immutable pending function argument that can carry the stored source text until it reaches the function bag. */
   keepsSourceText?: true;
+  /** A collection size slot identifies the carrier and the location of its private list for evaluated startup. */
+  weakCollectionList?: number;
   name: string;
   type: ValType;
   mutable: boolean;
@@ -125,6 +127,13 @@ export interface InvocationContextSlots {
   constructRecord: readonly number[];
   adapters: readonly FuncHandle[];
   argumentHelpers?: readonly FuncHandle[];
+  /**
+   * Helpers that set the count and the further arguments for the direct call that follows. Its callee takes both and
+   * leaves -1 and null, and the reader of the count traps on -1: nobody reads the state after a call.
+   */
+  publishers?: readonly FuncHandle[];
+  /** Helpers with which the callee reads the further arguments, before the reader of the count takes the state. */
+  extrasReaders?: readonly FuncHandle[];
   /** Source targets whose actual native method arm passes and returns JavaScript values without conversion. */
   sourceMethods?: {
     readonly undefinedGlobal: number;

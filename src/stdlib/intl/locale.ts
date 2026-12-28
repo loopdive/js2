@@ -245,7 +245,7 @@ export class Locale extends nullClassBase {
     return numberingSystemsOf(requireLocale(this).id);
   }
 
-  getTextInfo(): { direction: string } {
+  getTextInfo(): { direction: string | undefined } {
     return { direction: textDirectionOf(requireLocale(this).id) };
   }
 

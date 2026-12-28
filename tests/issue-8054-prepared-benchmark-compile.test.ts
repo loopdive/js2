@@ -157,6 +157,18 @@ fs.writeFileSync(args[args.indexOf("-o") + 1], Buffer.concat([input, section]));
     if (build.ok) return;
     expect(build.error).toMatch(/^1 abort body\(ies\): bench: /);
   }, 60_000);
+
+  it("measures a program whose unsupported code throws when it is reached, for a harness that asks (#10209)", async () => {
+    const js = `function lacking() { return ${ENGINE_REFUSED_REGEXP}.test("a"); }
+export function bench(reach) { return reach ? lacking() : 7; }
+`;
+    const program = typedEntryProgram(js, [{ name: "bench", arity: 1 }]);
+    const build = await compilePreparedBenchmark(program, { target: "standalone", unsupportedCode: "throw" });
+    if (!build.ok) throw new Error(build.error);
+    const { bench } = await exportsOf(build.binary);
+    expect(bench!(0)).toBe(7);
+    expect(() => bench!(1)).toThrow(WebAssembly.Exception);
+  }, 60_000);
 });
 
 describe("#8054 a compile that throws is a failed row, not a dead run", () => {

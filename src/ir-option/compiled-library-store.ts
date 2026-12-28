@@ -52,18 +52,29 @@ export async function optimizedLibrary(
 function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined {
   try {
     const library = compiled && decodeLibrary(compiled);
-    return library?.slots === undefined ? undefined : library;
+    return library?.host === "none" ? undefined : library;
   } catch {
     return undefined;
   }
 }
 
 /** What a library is compiled from. */
-export type LibrarySource = Pick<LibraryImageSource, "text" | "holds">;
+export interface LibrarySource extends Pick<LibraryImageSource, "text" | "holds"> {
+  /** Its programs can be for linear memory too. */
+  readonly besideLinear?: boolean;
+}
 
 /** A library for programs that may ask their host for the time (#9595). */
-export const compileForStore = ({ text, holds }: LibrarySource): Promise<Uint8Array> =>
-  compileRealmLibrary(text, { hostServices: true, realmLibraries: heldLibraries(holds) });
+export const compileForStore = ({ text, holds, besideLinear }: LibrarySource): Promise<Uint8Array> =>
+  compileRealmLibrary(text, { hostServices: true, besideLinear, realmLibraries: heldLibraries(holds) });
+
+/** (#10172) What a store is asked for a library. With what linear memory takes, the file is another one. */
+export const libraryQuestion = ({ text, besideLinear }: Omit<LibrarySource, "holds">): string =>
+  besideLinear ? `linear memory\n${text}` : text;
+
+/** (#10012) A library for WASI commands. */
+export const compileForCommands = ({ text, holds }: LibrarySource): Promise<Uint8Array> =>
+  compileRealmLibrary(text, { target: "wasi", realmLibraries: heldLibraries(holds) });
 
 export const hasLibraryStore = (): boolean => store !== undefined;
 
@@ -78,9 +89,10 @@ export async function compiledLibrary(
   source: LibrarySource,
   compile: (source: LibrarySource) => Promise<Uint8Array> = compileForStore,
 ): Promise<CompiledLibrary> {
-  const known = storedLibrary(source.text);
+  const question = libraryQuestion(source);
+  const known = storedLibrary(question);
   if (known) return known;
   const compiled = await compile(source);
-  libraryStore().write(source.text, compiled);
+  libraryStore().write(question, compiled);
   return decodeLibrary(compiled);
 }

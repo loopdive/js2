@@ -3,13 +3,14 @@
 import type { ImportedPython, MakeKernels } from "../frontend/python/imported/join.js";
 import type { KernelImage } from "../frontend/python/staged/kernels.js";
 import type { FindForeign } from "../frontend/python/staged/foreign.js";
-import type { ResidualProgram, SourceFile } from "../frontend/python/staged/program.js";
+import type { FindModule, ResidualProgram } from "../frontend/python/staged/program.js";
 import type { Accelerator } from "../frontend/python/staged/support.js";
 import type { ImportedNames, Statement } from "../frontend/python/syntax.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
-import { isPythonFile, type ProgramFiles } from "./python-files.js";
+import { ts } from "../ts-api.js";
+import { isPythonFile, moduleFinder, type ProgramFiles } from "./python-files.js";
 
 /** A Python file that cannot be compiled. */
 interface PythonFailure {
@@ -125,25 +126,31 @@ function withFacades<Program extends PythonProgram>(
   const entry = facadeName(program.entry);
   return {
     program: { ...program, entry, files, ...(resolutions && { resolutions: facadeResolutions(resolutions) }) },
-    joinSources: (nameOf) => (sources) =>
-      [...modules].reduce(
-        (joined, [file, module]) => module.join(joined, normalizeMultiFileName(nameOf(facadeName(file)))),
-        sources,
-      ),
+    joinSources: (nameOf) => {
+      const byName = new Map(
+        [...modules].map(([file, module]) => [normalizeMultiFileName(nameOf(facadeName(file))), module]),
+      );
+      return {
+        join: (sources) => [...byName].reduce((joined, [name, module]) => module.join(joined, name), sources),
+        replacesBody: (fn) =>
+          ts.isFunctionDeclaration(fn) && byName.get(fn.getSourceFile().fileName)?.places.has(fn.name!.text) === true,
+      };
+    },
   };
 }
 
 const isSameFile = (one: string, other: string): boolean =>
   normalizeMultiFileName(one) === normalizeMultiFileName(other);
 
-/** Finds the module `a.b` in `a/b.py` beside the program's entry. */
-const moduleIn =
-  ({ files, entry }: PythonProgram) =>
-  (module: string): SourceFile | undefined => {
-    const wanted = `${entry}/../${module.replaceAll(".", "/")}.py`;
-    const name = Object.keys(files).find((file) => isSameFile(file, wanted));
-    return name === undefined ? undefined : { name, text: files[name]! };
-  };
+/** Finds the module `a.b` beside the program's entry. */
+export function moduleIn({ files, entry }: Pick<PythonProgram, "files" | "entry">): FindModule {
+  const texts = new Map(Object.entries(files).map(([name, text]) => [normalizeMultiFileName(name), text]));
+  return moduleFinder(
+    [normalizeMultiFileName(entry).replace(/[^/]*$/, "")],
+    (path) => texts.get(normalizeMultiFileName(path)),
+    (path) => [...texts.keys()].some((name) => name.startsWith(path)),
+  );
+}
 
 const facadeResolutions = (resolutions: ProjectModuleResolutions): ProjectModuleResolutions =>
   Object.fromEntries(

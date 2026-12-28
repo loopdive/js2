@@ -6,6 +6,7 @@ import * as emitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const scan = "function scan(r,s){runs++;return r.test(s)?1:0}";
 const words = 'var r=new RegExp((0,"^(?:w0z|w1z|w2z|w3z|w4z|w5z|w6z|w7z)$"));';
@@ -60,7 +61,7 @@ it("tests the live RegExp directly where its methods are the realm's, and keeps 
     });
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const captured = spy.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(spy);
     if (!captured) throw new Error("Missing Wasm emission");
     const mod = structuredClone(captured);
     const probe = mod.functions.find((fn) => fn.name.endsWith("source-objects:js.object.try-regexp-test"));

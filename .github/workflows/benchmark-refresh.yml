@@ -106,7 +106,6 @@ jobs:
                 scripts/lib/landing-benchmark-corpus.mjs \
                 scripts/lib/landing-module-size.mjs \
                 scripts/lib/landing-runtime-timing.mjs \
-                scripts/lib/landing-wasmtime-runtime.mjs \
                 website/public/benchmarks/competitive/programs
             )"
             if [ -n "$changed" ]; then

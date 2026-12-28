@@ -11,7 +11,7 @@ import {
   type DemandedLibraries,
   demandedLibraries,
   parsedDynamicCode,
-  markLibrarySources,
+  markSuppliedSource,
   missesCompiledGlobal,
   missesLibraryName,
   type RealmLibrarySupply,
@@ -20,19 +20,21 @@ import {
 } from "../compiler/realm-library-supply.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
+import { type AnalyzeOptions, analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
   normalizeMultiFileName,
   type ProjectModuleResolutions,
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
-import { makesRealms } from "../ir/realm/realm-entry.js";
+import { makesRealms, realmCopyCount } from "../ir/realm/realm-entry.js";
+import { SHADOW_REALM_LIBRARY } from "../compiler/shadow-realm-library.js";
 import { withEveryRealmLibrary } from "../ir/realm/realm-library-text.js";
 import { deferredModulesFile, isDeferredModulesFile } from "../shared/contracts/deferred-modules.js";
 import { withDeferredModules } from "./deferred-modules.js";
 import { sloppyScriptOrError } from "../frontend/eval/script.js";
-import { withRealmCode } from "../ir/realm/realm-code-text.js";
+import { realmCodeHolder, withRealmTexts } from "./realm-texts-in-files.js";
+import { REALM_CODE_FILE } from "../shared/contracts/realm-code-file.js";
 import { elideDeadCode } from "./prepared-dead-bindings.js";
 import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
@@ -40,6 +42,7 @@ import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inline
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import { linkError } from "./prepared-module-linking.js";
+import { sameBytes } from "./same-bytes.js";
 import {
   preparedFrontendRejectionObservation,
   runPreparedIrPipelinePresentation,
@@ -62,6 +65,7 @@ import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from ".
 import { failResult } from "../compiler/output.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
+import { type UnknownsOfSources, unknownsOfSources } from "../compiler/program-unknowns.js";
 import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
@@ -278,7 +282,6 @@ function typedArrayGetter<T>(key: PropertyKey): (view: object) => T {
 const typedArrayTag = typedArrayGetter<string | undefined>(Symbol.toStringTag);
 const typedArrayBuffer = typedArrayGetter<ArrayBufferLike>("buffer");
 const typedArrayOffset = typedArrayGetter<number>("byteOffset");
-const typedArrayLength = typedArrayGetter<number>("length");
 const arrayBufferMode = Function.prototype.call.bind(
   (Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable") ??
     Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength"))!.get!,
@@ -333,12 +336,6 @@ function observeResult(value: object): readonly DataRow[] {
   };
   visit(value);
   return rows;
-}
-function sameBytes(view: Uint8Array, bytes: Uint8Array): boolean {
-  const length = typedArrayLength(bytes);
-  if (typedArrayLength(view) !== length) return false;
-  for (let index = 0; index < length; index++) if (view[index] !== bytes[index]) return false;
-  return true;
 }
 function unchanged(rows: readonly DataRow[]): boolean {
   for (const row of rows) {
@@ -657,6 +654,17 @@ function present(
   };
   const givenUp = new GivenUp();
   const analyze = (graph: Record<string, string>, holdsEvals = analysis.writtenOver.size > 0) => {
+    const ofTarget: AnalyzeOptions = standalone
+      ? standaloneSourceAnalysis(
+          {
+            isScript: scriptGoal,
+            sharesRealm: options.sharesRealm,
+            guardsKeys: options.guardKeys,
+            globalNames: options.globalNames,
+          },
+          givenUp,
+        )
+      : {};
     const ast = analyzeMultiSource(
       graph,
       entryFile,
@@ -665,23 +673,15 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone &&
-          standaloneSourceAnalysis(
-            {
-              isScript: scriptGoal,
-              sharesRealm: options.sharesRealm,
-              guardsKeys: options.guardKeys,
-              globalNames: options.globalNames,
-            },
-            givenUp,
-          )),
+        ...ofTarget,
+        prepareSource: (source, isEntry) => {
+          markSuppliedSource(source, analysis.libraries);
+          ofTarget.prepareSource?.(source, isEntry);
+        },
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );
-    // (#9178) The proof of the types takes the parts of a program as they are before its libraries are marked.
-    if (analysis.libraries.length > 0) void ast.checker;
-    markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
     if (readable && !holdsEvals) keepSourcePlaces(ast.entryFile, source, readable);
     return withoutDiagnostics(
@@ -692,10 +692,9 @@ function present(
   // Module code is strict, so no direct eval in it runs as a sloppy Script, but a `Function` text is one everywhere.
   // A text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // The gates and elision need the original graph. When they change its texts, finish with that
   // checker before analyzing the replacement. The fallback for written forms uses the elided graph.
-  const selectSources = (): CompileResult | { files: Record<string, string>; checked?: MultiTypedAST } => {
+  const selectSources = (): CompileResult | SelectedSources => {
     // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
     const { files: parserFiles, ast: suppliedAst } = linkedGraph(
       readable ? { ...exactFiles, [entryFile]: readable.source } : exactFiles,
@@ -713,16 +712,22 @@ function present(
     const deferringFiles = withDeferredModules(parserFiles, suppliedAst);
     if (deferringFiles !== parserFiles) importable.add(deferredModulesFile(suppliedAst.entryFile.fileName));
     const deferringAst = deferringFiles === parserFiles ? suppliedAst : analyze(deferringFiles);
-    // (#9218) The texts the Script gives other realms join it at its end, where no place of its own moves.
-    const givesTexts = standalone && scriptGoal && options.allowJs === true;
+    // (#9218) The texts a Script gives other realms join it at its end, where no place of its own moves.
+    const givesTexts = standalone && options.allowJs === true;
     const unelided = elide(deferringFiles, deferringAst, profile, options, importable);
-    const elidedFiles = givesTexts ? withRealmTexts(unelided, entryFile) : unelided;
-    return { files: elidedFiles, checked: elidedFiles === deferringFiles ? deferringAst : undefined };
+    const elidedFiles = givesTexts ? withRealmTexts(unelided, entryKeyOf(unelided, entryFile), importable, scriptGoal) : unelided;
+    const unknowns =
+      options.performanceReport === "unknowns"
+        ? unknownsOfSources(deferringAst.sourceFiles, deferringAst.entryFile, importable.size > 0)
+        : undefined;
+    return { files: elidedFiles, checked: elidedFiles === deferringFiles ? deferringAst : undefined, unknowns };
   };
+  let unknowns: UnknownsOfSources | undefined;
   const plan = (graph: Graph): LibraryPlan | CompileResult => {
     const { writtenOver } = graph;
     const joins = (libraries: readonly SourceSupply[]) => Object.assign(analysis, { libraries, writtenOver });
     joins([]);
+    const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, unknowns };
     return planWithTexts(request, graph, analyze, joins);
   };
   // (#10027) End the selection frame before building a new graph. Only overwritten texts need the old graph for retry.
@@ -731,6 +736,7 @@ function present(
     const selected = selectSources();
     if ("success" in selected) return selected;
     const { files, checked } = selected;
+    unknowns = selected.unknowns;
     const ast = checked ?? analyze(files);
     if (!standalone || options.allowJs !== true) return plan({ files, ast, writtenOver: new Map() });
     // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
@@ -749,13 +755,6 @@ function present(
 
 const entryKeyOf = (files: Record<string, string>, entryFile: string): string =>
   Object.keys(files).find((key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile))!;
-
-/** (#9218) `files`, whose entry is a Script, with the function of the texts it gives other realms; itself without any. */
-function withRealmTexts(files: Record<string, string>, entryFile: string): Record<string, string> {
-  const key = entryKeyOf(files, entryFile);
-  const text = withRealmCode(key, files[key]!, sloppyScriptOrError);
-  return text === files[key] ? files : { ...files, [key]: text };
-}
 
 interface LibraryPlan {
   readonly request: PresentRequest;
@@ -813,7 +812,7 @@ function planWithTexts(
   const supplies = intl ? suppliesOf(options, intl, makesOthers) : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
   const beside = sourcesBeside(demanded);
-  const joined = options.allowJs && makesOthers && beside ? withLibraryInScript(analyzedFiles, entryKey, beside) : undefined;
+  const joined = options.allowJs && makesOthers && beside ? withLibraryInScript(analyzedFiles, analyzedAst.entryFile, realmCodeHolder(analyzedFiles, entryKey), beside) : undefined;
   if (joined) {
     const { files, named } = joined;
     const next = { ...request, options: { ...options, realmLibraries: [...(options.realmLibraries ?? []), named] } };
@@ -900,13 +899,14 @@ const imageMisfit = (file: string, reason = "unknown"): CompileError => ({
  * (#9753) `files` whose Script holds the library of `sources` that every realm has, and that library without code, whose
  * names the program still has. None without one, or where the Script cannot hold it.
  */
-function withLibraryInScript(files: Record<string, string>, entryKey: string, sources: readonly SourceSupply[]) {
+function withLibraryInScript(files: Record<string, string>, entry: ts.SourceFile, holder: string, sources: readonly SourceSupply[]) {
   const supply = sources.find(({ inEveryRealm }) => inEveryRealm !== undefined);
   if (!supply) return undefined;
   const { library, inEveryRealm } = supply;
-  const script = withEveryRealmLibrary(entryKey, files[entryKey]!, { name: library.name, ...inEveryRealm!() });
+  const realms = holder === REALM_CODE_FILE ? realmCopyCount(entry) : undefined;
+  const script = withEveryRealmLibrary(holder, files[holder]!, { name: library.name, ...inEveryRealm!() }, realms);
   const named: SourceSupply = { library, kind: "source", text: "export {};\n" };
-  return script === undefined ? undefined : { files: { ...files, [entryKey]: script }, named };
+  return script === undefined ? undefined : { files: { ...files, [holder]: script }, named };
 }
 
 /**
@@ -919,7 +919,7 @@ export function suppliesOf(
   intl: SourceSupply,
   makesOthers: boolean,
 ): readonly RealmLibrarySupply[] {
-  const own = [...GLOBAL_LIBRARIES, intl];
+  const own = [...GLOBAL_LIBRARIES, SHADOW_REALM_LIBRARY, intl];
   const takesPlaceOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
     one.library.name === library.name || one.library.globals.some((name) => library.globals.includes(name));
   const given = realmLibraries.filter(
@@ -931,11 +931,21 @@ export function suppliesOf(
     return { ...supply, library: { ...supply.library, members: [...supply.library.members, ...members] } };
   });
   // (#9549) Intl is the last: it writes methods of Temporal.
-  return [...GLOBAL_LIBRARIES.filter(isOwn), ...brought, ...[intl].filter(isOwn)];
+  return [...GLOBAL_LIBRARIES.filter(isOwn), ...brought, ...[SHADOW_REALM_LIBRARY].filter(isOwn), ...[intl].filter(isOwn)];
 }
 /** The sources of a graph of Modules but the literal texts, each of which is a Script. */
 const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
-  new Set(Object.keys(graph).map(normalizeMultiFileName).filter((fileName) => !isLiteralDynamicCodeFile({ fileName })));
+  new Set(Object.keys(graph).map(normalizeMultiFileName).filter((fileName) => fileName !== REALM_CODE_FILE && !isLiteralDynamicCodeFile({ fileName })));
+
+/** The program after the gates and elision. */
+interface SelectedSources {
+  readonly files: Record<string, string>;
+  /** Its checked graph, where that is there already. */
+  readonly checked?: MultiTypedAST;
+  /** (#9864) What the sources show before unused functions are left out of them, for a report that asks. */
+  readonly unknowns?: UnknownsOfSources;
+}
+
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
   readonly exactFiles: Record<string, string>;
@@ -951,6 +961,8 @@ interface PresentRequest {
   readonly pipeline: Pipeline;
   /** The discovery's `allowPublication`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
+  /** (#9864) For a compile that asks for them. */
+  readonly unknowns?: UnknownsOfSources;
   /** Hears of the abort sites ({@link AbortBodies}). */
   readonly meetAbort?: (reason: string) => boolean;
   /** Why the program is not on the image it asked for: a warning of the result. */
@@ -995,7 +1007,7 @@ function suppliedSourceMap(json: string, files: Record<string, string>): string 
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, meetAbort, misfit }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, unknowns, meetAbort, misfit }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -1145,7 +1157,7 @@ function presentAnalyzed(
           }
         : {}),
       ...(reported &&
-        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: library ? undefined : result.binary })),
+        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: library ? undefined : result.binary }, unknowns)),
       ...(throws && {
         unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
       }),

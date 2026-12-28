@@ -1,5 +1,7 @@
-// #9357: every number, vector and memory instruction gives the bits that V8 gives.
+// #9357: every number, vector and memory instruction gives the bits that V8 gives, as a native program and (#10170) as
+// a module whose functions LLVM made.
 import { describe, expect, it } from "vitest";
+import { optimizeModule } from "../src/native/webassembly/optimize-module.js";
 import { assemble, nativeProgram, writtenInV8 } from "./native-helpers.js";
 
 type Type = "i32" | "i64" | "f32" | "f64" | "v128";
@@ -190,10 +192,16 @@ function program(cases: readonly Case[]): { text: string; runs: { label: string;
   const text = `(module
     (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
     (memory (export "memory") ${pages})
+    (type $case (func)) (table ${functions.length} funcref)
+    (elem (i32.const 0) ${functions.map((_, i) => i + 1).join(" ")})
     ${functions.join("\n")}
     (func (export "_start")
       ${stores.join("\n")}
-      ${functions.map((_, i) => `(call ${i + 1})`).join(" ")}
+      ${
+        /* Direct calls would become one block, for which LLVM takes minutes. */ functions
+          .map((_, i) => `(call_indirect (type $case) (i32.const ${i}))`)
+          .join(" ")
+      }
       (i32.store (i32.const 0) (i32.const ${RESULTS})) (i32.store (i32.const 4) (i32.const ${16 * runs.length}))
       (loop $more
         (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))
@@ -204,6 +212,16 @@ function program(cases: readonly Case[]): { text: string; runs: { label: string;
 }
 
 const OLD_PROCESSOR = process.arch === "x64" ? "x86-64-v2" : "generic";
+
+/** The results in `written` that are others than V8 gives for `binary`. */
+function wrong(runs: ReturnType<typeof program>["runs"], written: Buffer, binary: Uint8Array): string[] {
+  const expected = writtenInV8(binary);
+  expect(written.length).toBe(16 * runs.length);
+  return runs.flatMap(({ label, entry }, i) => {
+    const [mine, theirs] = [written, expected].map((bytes) => settled(entry, bytes.subarray(16 * i, 16 * i + 16)));
+    return mine === theirs ? [] : [`${label}: ${mine} instead of ${theirs}`];
+  });
+}
 
 describe("#9357: native instructions", { timeout: 120_000 }, () => {
   it.each([
@@ -218,12 +236,16 @@ describe("#9357: native instructions", { timeout: 120_000 }, () => {
     const { stdout, stderr } = native.run();
     native.remove();
     expect(stderr).toBe("");
-    const expected = writtenInV8(binary);
-    expect(stdout.length).toBe(16 * runs.length);
-    const wrong = runs.flatMap(({ label, entry }, i) => {
-      const [mine, theirs] = [stdout, expected].map((bytes) => settled(entry, bytes.subarray(16 * i, 16 * i + 16)));
-      return mine === theirs ? [] : [`${label}: ${mine} instead of ${theirs}`];
-    });
-    expect(wrong).toEqual([]);
+    expect(wrong(runs, stdout, binary)).toEqual([]);
+  });
+
+  // Apple's clang cannot make WebAssembly.
+  it.skipIf(process.platform === "darwin").each([
+    ["numbers", NUMBERS],
+    ["vectors", VECTOR_CASES],
+  ])("%s in WebAssembly", async (_, cases) => {
+    const { text, runs } = program(cases);
+    const binary = await assemble(text);
+    expect(wrong(runs, writtenInV8(optimizeModule(binary, "-O2")), binary)).toEqual([]);
   });
 });

@@ -3,7 +3,7 @@
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import {
   codeRows,
   contains,
@@ -17,7 +17,8 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
-import { literalPropertyKey } from "./literal-property-key.js";
+import { ordinaryOwnerBefore } from "./own-layout-read.js";
+import { descriptorCellOperand, literalPropertyKey } from "./literal-property-key.js";
 
 export type HelperSites = WeakMap<NeutralInstr[], Map<number, { key: number; owner?: number; proven?: boolean }>> & {
   readonly provenKeys: ReadonlyMap<number, number>;
@@ -74,29 +75,11 @@ export function nativeCursorReceiver(fn: WasmFunction<NeutralInstr>, object: num
   const block = fn.body[0];
   if (block?.op !== "block" || block.blockType.kind !== "empty") return;
   for (let i = 0; i + 9 < block.body.length; i++) {
-    const [arg, raw, test, inverse, exit, reload, cast, save, flags, reject] = block.body.slice(i, i + 10);
-    if (
-      arg?.op !== "local.get" ||
-      arg.index !== 0 ||
-      raw?.op !== "local.tee" ||
-      test?.op !== "object.is" ||
-      test.type !== object ||
-      inverse?.op !== "i32.eqz" ||
-      exit?.op !== "br_if" ||
-      exit.depth !== 0 ||
-      reload?.op !== "local.get" ||
-      reload.index !== raw.index ||
-      cast?.op !== "object.as" ||
-      cast.nullable ||
-      cast.type !== object ||
-      save?.op !== "local.tee" ||
-      flags?.op !== "record.get" ||
-      flags.type !== object ||
-      flags.field !== OBJECT_FIELD.flags ||
-      reject?.op !== "br_if" ||
-      reject.depth !== 0
-    )
-      continue;
+    const arg = block.body[i];
+    if (arg?.op !== "local.get" || arg.index !== 0) continue;
+    const prefix = ordinaryOwnerBefore(block.body, i + 10, object);
+    if (!prefix || prefix.miss.depth !== 0 || prefix.reject.depth !== 0) continue;
+    const { save } = prefix;
     let writes = 0;
     for (const row of rowsOf(fn.body, LOCAL_WRITES)) if (codeRows().operand[row] === save.index) writes++;
     if (writes === 1) return save.index;
@@ -141,6 +124,16 @@ function collectProbes(slots: NativeReceiverSlots, fn: WasmFunction<NeutralInstr
   return { probes, uncertain };
 }
 
+/** A prediction for guarded accesses. A definition can be conditional. */
+export function observeLiteralWrite(
+  locals: Map<number, number | undefined>,
+  index: number,
+  operand: NeutralInstr | undefined,
+) {
+  const global = operand?.op === "global.get" ? operand.index : undefined;
+  locals.set(index, !locals.has(index) || locals.get(index) === global ? global : undefined);
+}
+
 /**
  * The global that every write of a local loads. The writes need not dominate a use, and a parameter has the caller's
  * value before them, so for a parameter this only predicts what is worth guarding.
@@ -150,9 +143,7 @@ export function literalLocals(fn: WasmFunction<NeutralInstr>) {
   for (const row of rowsOf(fn.body, LOCAL_WRITES)) {
     const { ops, i, op } = siteAt(row);
     if (op.op !== "local.set" && op.op !== "local.tee") continue;
-    const value = ops[i - 1];
-    const global = value?.op === "global.get" ? value.index : undefined;
-    locals.set(op.index, !locals.has(op.index) || locals.get(op.index) === global ? global : undefined);
+    observeLiteralWrite(locals, op.index, ops[i - 1]);
   }
   return locals;
 }
@@ -166,24 +157,6 @@ export function literalOperands(fn: WasmFunction<NeutralInstr>) {
       : key?.op === "local.get"
         ? (locals ??= literalLocals(fn)).get(key.index)
         : undefined;
-}
-
-/**
- * The literal property key that an operand of a function of `mod` loads: {@link literalOperands}, where the function's
- * writes say all.
- */
-export function literalKeyOperands(mod: PhysicalModuleStorage<NeutralInstr>, hashedString: number) {
-  const signatures = indexPhysicalTypes(mod.types).entries;
-  return (fn: WasmFunction<NeutralInstr>) => {
-    const { params } = signatures[fn.typeIdx]!.definition as FuncTypeDef;
-    const literalOf = literalOperands(fn);
-    return (key: NeutralInstr | undefined): number | undefined => {
-      // A parameter can hold another key than the function's writes to it say.
-      if (key?.op === "local.get" && key.index < params.length) return;
-      const global = literalOf(key);
-      return global !== undefined && literalPropertyKey(mod.globals[global], hashedString) ? global : undefined;
-    };
-  };
 }
 
 function observeCalls(
@@ -224,8 +197,8 @@ function observeCalls(
 }
 
 // A scanner keeps its resolved PropEntry in a nullable local. Its key is
-// immutable. Each definition must resolve the same proven literal through
-// the registered own lookup. The default null cannot complete a record.set.
+// immutable. A unique key for all definitions also covers joins and loops.
+// The default null cannot complete a record.set.
 function cursorStoreKeys(
   fn: WasmFunction<NeutralInstr>,
   slots: NativeReceiverSlots,
@@ -254,14 +227,22 @@ function cursorStoreKeys(
   return (ops: NeutralInstr[], at: number) => {
     const store = ops[at];
     if (store?.op !== "record.set" || store.type !== slots.propEntry || store.field !== PROP_ENTRY_FIELD.value) return;
-    let i = at - 1;
-    if (ops[i]?.op === "integer.box") {
-      i--;
-      if (ops[i]?.op === "i32.add" && ops[i - 1]?.op === "i32.const") i -= 2;
-      if (ops[i]?.op !== "local.get") return;
-    } else if (ops[i]?.op !== "global.get" && ops[i]?.op !== "local.get") return;
-    const cell = ops[i - 1];
-    if (cell?.op === "local.get") return cells.get(cell.index);
+    const index = descriptorCellOperand(ops, at);
+    if (index === undefined) return;
+    const cell = ops[index];
+    if (cell?.op !== "local.get") return;
+    const key = cells.get(cell.index);
+    if (key !== undefined) return key;
+    // A scratch local can serve several lookups. The last definition in
+    // this straight-line segment dominates the store even on a backedge.
+    // Calls cannot change a caller local or an existing entry's key.
+    const assignments = sources.get(ops);
+    if (!assignments || !cells.has(cell.index)) return;
+    for (let i = index - 1; i >= 0; --i) {
+      const op = ops[i]!;
+      if (op.op === "block" || op.op === "loop" || op.op === "if" || op.op === "try_table") return;
+      if ((op.op === "local.set" || op.op === "local.tee") && op.index === cell.index) return assignments.get(i);
+    }
   };
 }
 
@@ -293,7 +274,7 @@ export function receiverHelperSites(
       helpers.set(i, { arity: sig.params.length, probes, keys: new Map(), uncertain });
     }
   }
-  for (const { desc } of mod.exports) if (desc.kind === "func") helpers.delete(desc.index);
+  for (const { desc } of mod.exports) if (desc.kind === "func") helpers.delete(physicalFunctionIndex(mod, desc.index));
   for (const element of mod.elements)
     for (const h of element.funcIndices) helpers.delete(physicalFunctionIndex(mod, h));
   for (const h of mod.declaredFuncRefs) helpers.delete(physicalFunctionIndex(mod, h));

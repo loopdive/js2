@@ -5,7 +5,8 @@
 
 import type { NumericType } from "./decode-module.js";
 import { define, intrinsic, VECTOR } from "./llvm-library.js";
-import { LLVM_NUMBERS as LLVM, type Operation } from "./numeric-operations.js";
+import { LLVM_NUMBERS as LLVM } from "./llvm-constants.js";
+import type { Operation } from "./numeric-operations.js";
 
 interface Shape {
   readonly name: string;

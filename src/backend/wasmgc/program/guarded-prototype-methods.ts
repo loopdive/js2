@@ -15,9 +15,21 @@ import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.
 import { methodCandidates } from "../../../shared/contracts/method-candidates.js";
 import { freeName } from "./function-names.js";
 import { predicateFlow } from "./predicate-flow.js";
-import { guardedHitCounters, type CallTargetPlan } from "./call-target-profile.js";
+import {
+  callbackProbeLimit,
+  callbackUnits,
+  guardedHitCounters,
+  uniqueCallbackSites,
+  type CallTargetPlan,
+} from "./call-target-profile.js";
 import { polymorphicMethod, type TagCarrier } from "./polymorphic-methods.js";
-import { movePredicate, predicateShape, predicateUndefinedSource, type PredicateShape } from "./predicate-entries.js";
+import {
+  movePredicate,
+  projectPredicateInputs,
+  predicateShape,
+  predicateUndefinedSource,
+  type PredicateShape,
+} from "./predicate-entries.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { scopeScanGuardTargets } from "../../../shared/contracts/scope-scan-guard.js";
 import { CLOSURE_CAPTURE_FIELD_BASE } from "../../../runtime/wasmgc/values/closure-layouts.js";
@@ -29,12 +41,11 @@ const SITES = seek(["record.new", "call"]);
 type Resources = NonNullable<InvocationContextSlots["sourceMethods"]>;
 type Allocation = Extract<NeutralInstr, { op: "record.new" }>;
 
-const privateTags = new WeakMap<NeutralInstr, TagCarrier & { tag: number }>();
-export const privateMethodTag = (allocation: NeutralInstr) => privateTags.get(allocation);
 type MethodTarget = Resources["targets"][number];
 
 interface MethodPlan {
   shape?: PredicateShape;
+  readonly demanded: Set<number>;
   sig: FuncTypeDef;
   arity: number;
   entry?: number;
@@ -50,17 +61,17 @@ interface GuardedCall {
   typeIdx: number;
   abi: FuncTypeDef;
   plan: MethodPlan;
-  variants: Map<number, number>;
+  variants: Map<string, number>;
   counter?: number;
 }
 
-type TypedEntry = PredicateShape & { entry: number; consume: boolean; input: boolean };
+type TypedEntry = PredicateShape & { entry: number; consume: boolean; inputs: readonly number[] };
 
 /** The private body of a predicate, once some call has asked for it. */
-function typedEntry(plan: MethodPlan, consume: boolean, input: boolean): TypedEntry | undefined {
+function typedEntry(plan: MethodPlan, consume: boolean, inputs: readonly number[]): TypedEntry | undefined {
   const { shape } = plan;
   const entry = shape?.truthOnly && consume ? plan.truthEntry : plan.entry;
-  return shape && entry !== undefined ? { ...shape, entry, consume, input } : undefined;
+  return shape && entry !== undefined ? { ...shape, entry, consume, inputs } : undefined;
 }
 
 /** Reserve wrappers per target, fallback function and actual consumer. A shared instruction
@@ -70,39 +81,40 @@ function methodEntries(
   undefinedGlobal: number,
   append: (t: FuncTypeDef) => number,
 ) {
-  const signatures = new Map<number, number>();
+  const signatures = new Map<string, number>();
   const pending = new Map<number, () => WasmFunction<NeutralInstr>>();
   const polymorphic = new Map<string | readonly GuardedCall[], number>();
-  function resolve(call: GuardedCall, before?: NeutralInstr, next?: NeutralInstr, shapedInput?: boolean) {
+  function resolve(call: GuardedCall, inputs: readonly number[], next?: NeutralInstr) {
     const { plan, index, variants, arity, abi } = call;
     const { shape } = plan;
-    // The final argument can stay unboxed without moving any operands. The
-    // miss recreates the interned JS value for the ordinary dispatcher.
-    const input = shapedInput ?? shape?.boxedInput(arity, before) ?? false;
     const consume = shape?.consumes(next) ?? false;
-    const mode = Number(consume) + 2 * Number(input);
-    // Two calls of equal arity may need different built-ins on a miss.
-    const key = 4 * call.dispatcher + mode;
+    const mode = Number(consume) + "/" + inputs.join(",");
+    // Equal arity alone proves neither fallback function nor operand types.
+    const key = call.dispatcher + "/" + mode;
     const old = variants.get(key);
-    if (old !== undefined) return { funcIdx: old, input, consume };
+    if (old !== undefined) return { funcIdx: old, consume };
     let typeIdx = call.typeIdx;
-    if (mode) {
-      const typeKey = 4 * typeIdx + mode;
+    if (consume || inputs.length) {
+      const typeKey = typeIdx + "/" + mode;
       typeIdx =
         signatures.get(typeKey) ??
         append({
           kind: "func",
-          params: input ? [...abi.params.slice(0, -1), { kind: "i32" }] : abi.params,
+          params: abi.params.map((p, i) => (inputs.includes(i - 1) ? { kind: "i32" } : p)),
           results: consume ? [{ kind: "i32" }] : abi.results,
         });
       signatures.set(typeKey, typeIdx);
     }
+    if (shape)
+      for (const i of shape.parameters) {
+        if (i > arity || inputs.includes(i)) plan.demanded.add(i);
+      }
     if (shape?.truthOnly && consume) {
       plan.truthEntry ??= functions.push(functions[index]!) - 1;
     } else if (
       shape &&
       plan.entry === undefined &&
-      (mode || shape.repeated || [...shape.parameters].some((i) => i > arity))
+      (consume || inputs.length || shape.repeated || [...shape.parameters].some((i) => i > arity))
     ) {
       plan.entry = functions.push(functions[index]!) - 1;
     }
@@ -110,9 +122,9 @@ function methodEntries(
     // together so a value consumer never needs to go through its public adapter.
     const funcIdx = functions.length;
     functions.push(functions[index]!);
-    pending.set(funcIdx, () => methodWrapper(call, typeIdx, undefinedGlobal, typedEntry(plan, consume, input)));
+    pending.set(funcIdx, () => methodWrapper(call, typeIdx, undefinedGlobal, typedEntry(plan, consume, inputs)));
     variants.set(key, funcIdx);
-    return { funcIdx, input, consume };
+    return { funcIdx, consume };
   }
   /** One entry for every call with these candidates. They get and return JavaScript values. One test of the closure
    * serves them all: a callee with another layout than the first candidate goes to the dispatcher. */
@@ -133,7 +145,7 @@ function methodEntries(
         carrier,
         calls.map((call) => ({
           tag: call.index,
-          enter: enterMethod(call, undefinedGlobal, typedEntry(call.plan, false, false)),
+          enter: enterMethod(call, undefinedGlobal, typedEntry(call.plan, false, [])),
         })),
       ),
     );
@@ -160,10 +172,12 @@ export function guardedEntrySites(resources: Resources, profile?: CallTargetPlan
   const uses = new Map<string, Set<Extract<NeutralInstr, { op: "call" }>>>();
   const scopeTargets = new Set<string>();
   const profiledAllocations = new Set<Allocation>();
-  const profiledTargets = new Set<string>();
+  const callbacks = profile?.callbackTraining;
+  const profiledTargets = callbacks ? callbackUnits(resources.targets, callbacks) : new Set<string>();
   function inspect(op: NeutralInstr) {
-    if (profile?.size) {
-      if (op.op === "record.new" && op.sourceClosure) profiledAllocations.add(op);
+    if (profile && (profile.size || callbacks)) {
+      if (op.op === "record.new" && op.sourceClosure && (!callbacks || profiledAllocations.size < callbackProbeLimit))
+        profiledAllocations.add(op);
       if (op.op === "call" && op.callTargetProfile) {
         const { unitId, value } = op.callTargetProfile;
         for (const target of profile.get(unitId)?.get(value) ?? []) profiledTargets.add(target);
@@ -188,6 +202,7 @@ export function guardedEntrySites(resources: Resources, profile?: CallTargetPlan
     profiledAllocations,
     profiledTargets,
     training: profile?.training,
+    callbackTraining: !!callbacks,
     inspect,
   };
 }
@@ -205,6 +220,7 @@ export function guardSourceEntries<
     scopeTargets,
     profiledAllocations,
     profiledTargets,
+    callbackTraining,
     training,
   }: ReturnType<typeof guardedEntrySites>,
   masks: readonly number[],
@@ -249,9 +265,10 @@ export function guardSourceEntries<
   };
 
   const mark = (allocation: Allocation, carrier: TagCarrier, index: number) => {
-    const taggedAllocation = { ...allocation, type: carrier.type };
-    privateTags.set(taggedAllocation, { ...carrier, tag: index });
-    replacements.set(allocation, [{ op: "i32.const", value: index }, taggedAllocation]);
+    replacements.set(allocation, [
+      { op: "i32.const", value: index },
+      { ...allocation, type: carrier.type, methodTag: { ...carrier, tag: index } },
+    ]);
   };
   for (const [id, allocation] of allocations) {
     const sites = uses.get(id);
@@ -280,10 +297,11 @@ export function guardSourceEntries<
     const plan: MethodPlan = plans.get(index) ?? {
       sig,
       arity: target.arity,
+      demanded: new Set(),
       shape: helpers && predicateShape(mod, mod.functions[index]!.body, target.arity, helpers, isUndefined),
     };
     plans.set(index, plan);
-    const variants = new Map<number, number>();
+    const variants = new Map<string, number>();
     const scopeProof = scopeTargets.has(id) && target.arity === 0 && base.fields.length === CLOSURE_CAPTURE_FIELD_BASE;
     let selected = scopeProof ? reserveCarrier(target.allocation, base) : undefined;
     for (const site of sites ?? []) {
@@ -323,9 +341,12 @@ export function guardSourceEntries<
     }
     if (selected) mark(allocation, selected, index);
   }
+  const firstExtraType = nextType;
+  const extraTags = callbackTraining ? new Set<Allocation>() : undefined;
   if (profiledTargets.size) {
+    const unique = callbackTraining && uniqueCallbackSites(mod);
     for (const allocation of profiledAllocations) {
-      if (replacements.has(allocation)) continue;
+      if (replacements.has(allocation) || (unique && !unique.has(allocation))) continue;
       const index = physicalFunctionIndex(mod, allocation.sourceClosure!.target);
       const target = targets.get(index);
       if (
@@ -340,6 +361,7 @@ export function guardSourceEntries<
       if (base.kind !== "struct" || (def.kind === "sub" ? def.final : base.final || base.superTypeIdx === undefined))
         continue;
       mark(allocation, reserveCarrier(target.allocation, base), index);
+      extraTags?.add(allocation);
     }
   }
   if (!replacements.size) return mod;
@@ -347,7 +369,16 @@ export function guardSourceEntries<
   // impersonate an emitted tag. All selected allocations with the same parent share one tag layout.
   const ids = canonicalTypes(types, new Map(), { id: 0 });
   const originals = new Set(ids.slice(0, entries.length));
-  if (ids.slice(entries.length).some((id) => originals.has(id))) return mod;
+  if (ids.slice(entries.length, firstExtraType).some((id) => originals.has(id))) return mod;
+  if (ids.slice(firstExtraType).some((id) => originals.has(id))) {
+    // Drop optional probes as a group. No wrapper references a type added
+    // after guarded planning. Preserve its counters and forced-miss choices.
+    if (!extraTags) return mod;
+    for (const allocation of extraTags) replacements.delete(allocation);
+    if (!replacements.size) return mod;
+    types.length -= nextType - firstExtraType;
+    nextType = firstExtraType;
+  }
   const capable = (shape?: PredicateShape) => shape?.result || shape?.truthOnly;
   // Only sites admitted to the authenticated tag guard participate. A
   // wrapper inherits the ability to get a truth result, not a JS result kind.
@@ -372,7 +403,7 @@ export function guardSourceEntries<
       for (const caller of waiting.get(plan) ?? []) pending.add(caller);
     }
   }
-  const returning = new Map<NeutralInstr, { call: GuardedCall; input: boolean }>();
+  const returning = new Map<NeutralInstr, { call: GuardedCall; inputs: readonly number[] }>();
   const methods = methodEntries(functions, resources.undefinedGlobal, (type) => {
     types.push(type);
     return nextType++;
@@ -393,15 +424,12 @@ export function guardSourceEntries<
       else if (candidates && candidates.length > 1 && op.op === "call")
         out.push({ ...op, funcIdx: methods.resolveSeveral(candidates) });
       else if (call && op.op === "call") {
-        const { funcIdx, consume, input } = methods.resolve(call, ops[j - 1], ops[j + 1]);
-        if (input) {
-          out.pop();
-          out.push({ op: "i32.eqz" }, { op: "i32.eqz" });
-        }
+        const inputs = projectPredicateInputs(call.plan.shape, call.arity, out);
+        const { funcIdx, consume } = methods.resolve(call, inputs, ops[j + 1]);
         const guarded = { ...op, funcIdx };
         out.push(guarded);
         if (consume) j++;
-        else if (ops[j + 1]?.op === "return") returning.set(guarded, { call, input });
+        else if (ops[j + 1]?.op === "return") returning.set(guarded, { call, inputs });
       } else out.push(rewriteChildren(op, rewrite));
     }
     return out;
@@ -412,10 +440,35 @@ export function guardSourceEntries<
       const shape = soleCall(op)?.plan.shape;
       return !!(shape?.result || shape?.truthOnly);
     });
-  for (const [i, fn] of mod.functions.entries()) {
-    const sig = entries[fn.typeIdx]?.definition;
-    const source = flow && sig?.kind === "func" ? flow(fn, sig.params.length) : fn;
+  // Flow can turn the only copy of a parameter into an immediate
+  // ToBoolean. Refresh those inputs before choosing any caller ABI, even
+  // for calls earlier in the module. Keep the return fixed point intact.
+  if (flow && helpers) {
+    for (const [i, fn] of mod.functions.entries()) {
+      const sig = entries[fn.typeIdx]?.definition;
+      if (sig?.kind !== "func") continue;
+      const source = flow(fn, sig.params.length);
+      functions[i] = source;
+      const plan = plans.get(i);
+      if (!plan || source === fn || !source.locals.some((local, j) => local.type.kind !== fn.locals[j]!.type.kind))
+        continue;
+      const inputs = predicateShape(mod, source.body, plan.arity, helpers);
+      if (!inputs?.parameters.size) continue;
+      const { parameters, needsBit, repeated } = inputs;
+      if (plan.shape) plan.shape = { ...plan.shape, parameters, needsBit, repeated };
+      else if (!capable(inputs)) plan.shape = inputs;
+    }
+  }
+  for (const i of mod.functions.keys()) {
+    const source = functions[i]!;
     functions[i] = withBody(source, rewrite(source.body));
+  }
+  // All direct edges have requested their input types, including any
+  // forwarded calls resolved again below. A lone conditional use of another
+  // parameter should keep its guarded ToBoolean at the original branch.
+  for (const plan of plans.values()) {
+    if (plan.shape && !plan.shape.repeated && plan.demanded.size)
+      plan.shape = { ...plan.shape, parameters: plan.demanded };
   }
   const names = new Set(functions.map((fn) => fn.name));
   const sources = new Map([...plans].map(([i]) => [i, functions[i]!]));
@@ -436,7 +489,7 @@ export function guardSourceEntries<
         if (!helpers || !truthOnly || !shape.forwarded || op.op !== "call") return;
         const edge = returning.get(op);
         if (!edge || !capable(edge.call.plan.shape)) return;
-        const resolved = methods.resolve(edge.call, undefined, { op: "call", funcIdx: helpers.check }, edge.input);
+        const resolved = methods.resolve(edge.call, edge.inputs, { op: "call", funcIdx: helpers.check });
         if (!resolved.consume) return;
         pending.add(edge.call.index);
         return { ...op, funcIdx: resolved.funcIdx };
@@ -465,7 +518,7 @@ function enterMethod(
   const fast: NeutralInstr[] = [get(1), { op: "object.as", type: target.self }];
   for (let i = 0; i < target.arity; i++) {
     if (!typed?.parameters.has(i + 1)) fast.push(i < arity ? get(i + 2) : { op: "global.get", index: undefinedGlobal });
-    else if (typed.input && i === arity - 1) fast.push(get(i + 2));
+    else if (typed.inputs.includes(i + 1)) fast.push(get(i + 2));
     else if (i < arity) fast.push(get(i + 2), { op: "call", funcIdx: typed.check });
     else fast.push({ op: "i32.const", value: 0 });
   }
@@ -495,7 +548,12 @@ function methodWrapper(
   const { index, carrier, arity, dispatcher } = call;
   return {
     name:
-      "__guarded_method_" + index + "_" + arity + (typed?.consume ? "__truth" : "") + (typed?.input ? "__input" : ""),
+      "__guarded_method_" +
+      index +
+      "_" +
+      arity +
+      (typed?.consume ? "__truth" : "") +
+      (typed?.inputs.length ? "__input" : ""),
     typeIdx,
     exported: false,
     locals: [],
@@ -517,8 +575,9 @@ function methodWrapper(
           ...enterMethod(call, undefinedGlobal, typed),
         ],
       },
-      ...Array.from({ length: arity + 2 }, (_, i) => get(i)),
-      ...(typed?.input ? [{ op: "call" as const, funcIdx: typed.box }] : []),
+      ...Array.from({ length: arity + 2 }, (_, i) =>
+        typed?.inputs.includes(i - 1) ? [get(i), { op: "call" as const, funcIdx: typed.box }] : [get(i)],
+      ).flat(),
       { op: "call", funcIdx: dispatcher },
       ...(typed?.consume ? [{ op: "call" as const, funcIdx: typed.check }] : []),
     ],

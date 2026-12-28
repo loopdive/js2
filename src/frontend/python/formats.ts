@@ -10,6 +10,7 @@ import { FORMATS_MODULE } from "./library.js";
 import { type Conversion, percentParts } from "./percent.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isOptional } from "./optionals.js";
+import { isInteger } from "./objects/integer-values.js";
 import { reprOf, textOf } from "./texts.js";
 import { elementsOf, isTuple, isTupleValue } from "./tuples.js";
 import { OBJECT, type ValueType } from "./types.js";
@@ -93,7 +94,8 @@ export function percentFormatted(body: PythonBody, template: string, value: Pyth
 }
 
 type Given = (body: PythonBody, value: PythonValue, code: string, at: Node) => PythonValue;
-const intFor: Given = (body, value, code, at) => askFormats(body, "_int_for", [value, textConstant(body, code)], at);
+const intFor: Given = (body, value, code, at) =>
+  isInteger(value) ? value : askFormats(body, "_int_for", [value, textConstant(body, code)], at);
 const floatFor: Given = (body, value, _, at) => askFormats(body, "_float_for", [value], at);
 
 /** What the conversion with this letter makes of a value first; the others take a `float`. */

@@ -3,8 +3,7 @@
 // (#9366) Which functions of a compiled library a program on it can reach. The realm's set-up refers to every built-in,
 // so that alone keeps nothing out: a built-in's algorithm counts as reached where other code names the built-in.
 
-import type { Instr } from "../wasm/model/instructions.js";
-import { walkInstructionDag } from "../wasm/model/instruction-walk.js";
+import { type AnyInstr, walkInstructionDag } from "../wasm/model/instruction-walk.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import type { PhysicalModuleStorage } from "../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
@@ -37,10 +36,14 @@ const TEXT = "native-string-values:v1:u16:";
 const isRealm = ({ key, name }: NamedEntry): boolean =>
   key.startsWith(REALM) || key === SELECTION || name === REALM_BUILTIN_CALLER_NAME;
 
-function entriesIn(module: PhysicalModuleStorage, instrs: readonly Instr[]): Entry[] {
+/** A module of either form: its functions may be neutral. */
+type AnyModule = PhysicalModuleStorage<AnyInstr>;
+
+function entriesIn(module: AnyModule, instrs: readonly AnyInstr[]): Entry[] {
   const found = new Set<Entry>();
   walkInstructionDag(instrs, (instr) => {
     if ("funcIdx" in instr) found.add(physicalFunctionIndex(module, instr.funcIdx));
+    else if (instr.op === "function.value") found.add(physicalFunctionIndex(module, instr.function));
     else if (instr.op === "global.get" || instr.op === "global.set") found.add(~instr.index);
   });
   return [...found];
@@ -104,7 +107,7 @@ const withBrought = (entries: readonly Entry[], brought: ReadonlyMap<Entry, read
 ];
 
 /** The entries that `program` itself refers to, whose own come after the library's. */
-export function namedEntries(program: PhysicalModuleStorage, links: LibraryLinks): readonly Entry[] {
+export function namedEntries(program: AnyModule, links: LibraryLinks): readonly Entry[] {
   const own = [
     ...program.functions.slice(links.functions.length).map(({ body }) => body),
     ...program.globals.slice(links.globals.length).map(({ init }) => init),
@@ -116,9 +119,10 @@ export function namedEntries(program: PhysicalModuleStorage, links: LibraryLinks
   return [...own, ...shown, ...start];
 }
 
-/** The functions of the library that `program` can reach. */
-export function reachedFunctions(program: PhysicalModuleStorage, links: LibraryLinks): ReadonlySet<number> {
+/** The functions of the library that `program` can reach. `obtainsAll`: it may pick a built-in by a value. */
+export function reachedFunctions(program: AnyModule, links: LibraryLinks, obtainsAll = false): ReadonlySet<number> {
   const waiting = withBrought(namedEntries(program, links), new Map(links.brought));
+  if (obtainsAll) waiting.push(...links.brought.flatMap(([, algorithms]) => algorithms));
   const reached = new Set<Entry>();
   for (let entry = waiting.pop(); entry !== undefined; entry = waiting.pop()) {
     if (reached.has(entry)) continue;

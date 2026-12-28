@@ -4,6 +4,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { fixedStartupLayout } from "../startup/own-data-rows.js";
 import { callOperands, type CallOperands } from "./call-operands.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
 import { receiverPrologue } from "./receiver-helper-sites.js";
@@ -192,8 +193,11 @@ export function specializeRecordAllocations(
 ) {
   const calls = callOperands(mod);
   const readers = new Set<number>();
+  const seenRead = new WeakSet<NeutralInstr[]>();
   const replacements = new Set<number>();
   const constructors = new Map<number, number | null>();
+  const fixed = fixedStartupLayout(mod);
+  const registered = fixed && new Map<number, number>();
   const captures = new Map<number, (field: number) => number | undefined>();
   const candidates = new Map<number, Allocation[]>();
   /** The allocations of a function that takes their constructor as its first parameter, by function. */
@@ -213,8 +217,9 @@ export function specializeRecordAllocations(
       if (callee === source.create) allocations.push([ops, i]);
       if (source.replace !== undefined && callee === source.replace) replacements.add(index);
       if (op.op === "call" && op.funcIdx === fused) {
-        const previous = ops[i - 5];
-        if (previous?.op === "call" && previous.funcIdx === fused) readers.add(index);
+        // Number projections and local copies can separate reads of the same record.
+        if (seenRead.has(ops)) readers.add(index);
+        else seenRead.add(ops);
       }
     }
     if (!writes.length && !allocations.length) continue;
@@ -235,6 +240,7 @@ export function specializeRecordAllocations(
       const closure = value?.op === "record.new" && initialized.has(value) && value.sourceClosure;
       const entry = closure && !constructors.has(write.index) ? physicalFunctionIndex(mod, closure.target) : null;
       constructors.set(write.index, entry);
+      if (entry !== null) registered?.set(entry, index);
       if (entry != null) captures.set(entry, heldGlobals(calls, made!, origin));
     }
     for (const [ops, i] of allocations) {
@@ -307,6 +313,11 @@ export function specializeRecordAllocations(
       const entries = bindings.map(entryOf).filter((entry) => entry != null);
       if (entries.length < bindings.length && !slots.recordsOnly) continue;
       if (2 * entries.filter(keysOf).length < entries.length) continue;
+      // Preserve ordinary allocation at a constructor's registration site
+      // when the scanner can bind its fixed startup row. Other callers of
+      // that constructor remain eligible for compact records.
+      if (fixed && entries.length === 1 && registered!.get(entries[0]!) === index && fixed(keysOf(entries[0]!)!))
+        continue;
       const offsets = selected.get(ops) ?? new Set<number>();
       selected.set(ops, offsets.add(i));
       matched = true;
