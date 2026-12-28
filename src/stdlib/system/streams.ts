@@ -24,8 +24,14 @@ function __js2b_poll_oneoff(subscriptions: number, _events: number, _count: numb
   return subscriptions;
 }
 
-const [VECTOR, SIZE, SUBSCRIPTIONS, EVENTS] = [WORDS, WORDS + 8, WORDS + 16, WORDS + 112];
+export const [VECTOR, SIZE, SUBSCRIPTIONS, EVENTS] = [WORDS, WORDS + 8, WORDS + 16, WORDS + 112];
 const CLOCK = 0;
+
+/** Names the front of the shared bytes to a call of the host. */
+export function shareBytes(length: number): void {
+  storeNumber(VECTOR, BYTES);
+  storeNumber(VECTOR + 4, length);
+}
 export const READ = 1;
 export const WRITE = 2;
 
@@ -65,8 +71,7 @@ export function bytesOf(view: ArrayBufferView): Uint8Array {
 /** Reads up to `length` bytes into the shared memory and answers how many, 0 at the end of the file. */
 function receive(descriptor: number, length: number): number {
   if (length === 0) return 0;
-  storeNumber(VECTOR, BYTES);
-  storeNumber(VECTOR + 4, Math.min(length, BYTES_SIZE));
+  shareBytes(Math.min(length, BYTES_SIZE));
   let error = __js2b_fd_read(descriptor, VECTOR, 1, SIZE);
   while (error === ERROR.again) {
     waitFor(descriptor, READ);
@@ -92,8 +97,7 @@ export function writeBytes(descriptor: number, bytes: Uint8Array): void {
   do {
     length = __js2b_store_bytes(bytes, from, BYTES, BYTES_SIZE);
     if (length === 0 && from > 0) return;
-    storeNumber(VECTOR, BYTES);
-    storeNumber(VECTOR + 4, length);
+    shareBytes(length);
     const error = __js2b_fd_write(descriptor, VECTOR, 1, SIZE);
     if (error === ERROR.again) waitFor(descriptor, WRITE);
     else {

@@ -52,7 +52,7 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
         const evaluates = graph?.modules.includes(module)
           ? { graphFrom: indexOf(module) }
           : imports.evaluationOrder(module).map(indexOf);
-        return { ...names(target), namespace: homeOf(module), evaluates };
+        return { ...names(target), namespace: homeOf(target.sourceBinding ?? module), evaluates };
       });
       return { modules, unloadable: unloadable.map(names), takeOptions };
     },

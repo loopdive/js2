@@ -340,11 +340,13 @@ test("a full run takes the gated editions from the queue's measurement of the sa
   }
   assert.equal((await plan("merge_group", { RUN_SHARDS: "true" })).editions, "gated");
 });
-test("every merge to main measures only the configured current edition, under its own artifact name", async () => {
-  const { edition, chunks } = JSON.parse(currentEdition);
+test("every measured push gates all numbered editions under the edition artifact name", async () => {
+  const { edition, gatedThrough, chunks } = JSON.parse(currentEdition);
+  assert.equal(gatedThrough, "all");
   const { selected, outputs } = await planMeasurement("push", 3, { ACTOR: "a-developer" });
   assert.deepEqual(selected.cells, [{ target: "standalone", scope: "edition", edition, chunks }]);
   assert.equal(outputs.scope, "edition");
+  assert.equal(outputs.editions, "gated");
   assert.equal(outputs.edition, edition);
   assert.equal(outputs.chunks, String(chunks));
   assert.deepEqual(
@@ -357,8 +359,14 @@ test("every merge to main measures only the configured current edition, under it
   // The edition run is on the merge queue's critical path: never throttled below its chunk count.
   assert.ok(Number(outputs.max_parallel) >= chunks, `max_parallel ${outputs.max_parallel} < ${chunks} chunks`);
 });
-test("a merge with an unusable current-edition config fails the plan instead of measuring the wrong scope", async () => {
-  for (const config of [{ edition: "ES5" }, { edition: "ES5", chunks: 0 }, { chunks: 8 }])
+test("a merge fails the plan on an invalid matrix or an edition cap", async () => {
+  const valid = JSON.parse(currentEdition);
+  for (const config of [
+    { ...valid, edition: undefined },
+    { ...valid, chunks: 0 },
+    { ...valid, chunks: 257 },
+    { ...valid, gatedThrough: "ES2015" },
+  ])
     await assert.rejects(planMeasurement("push", 3, { ACTOR: "a-developer", CURRENT_EDITION: JSON.stringify(config) }));
 });
 test("a bot push, a pull request and a test262-irrelevant queue group select no IR measurement", async () => {
@@ -367,12 +375,14 @@ test("a bot push, a pull request and a test262-irrelevant queue group select no 
   assert.deepEqual(await selectMeasurement("pull_request", 1), none);
   assert.deepEqual(await selectMeasurement("merge_group", 1, { RUN_SHARDS: "false" }), none);
 });
-test("the merge queue measures the current edition; the push after it reuses that measurement", async () => {
+test("the merge queue and queue_check measure all editions and the push reuses the measurement", async () => {
   const { edition, chunks } = JSON.parse(currentEdition);
   const edition_cell = [{ target: "standalone", scope: "edition", edition, chunks }];
+  assert.equal((await planMeasurement("workflow_dispatch", 1, { QUEUE_CHECK: "true" })).outputs.editions, "gated");
   // run_shards true, or unknown because `changes` failed: measure (fail-safe).
   for (const RUN_SHARDS of ["true", ""]) {
     const { selected, outputs } = await planMeasurement("merge_group", 1, { RUN_SHARDS });
+    assert.equal(outputs.editions, "gated");
     assert.deepEqual(selected.cells, edition_cell);
     assert.deepEqual(artifacts(outputs), ["test262-ir-standalone-edition-measurement"]);
   }
@@ -962,12 +972,13 @@ test("explicit unavailable status suppresses an older IR score instead of servin
     false,
     ["test262-standalone-ir-status.json"],
   ));
-test("the Temporal library is compiled for a full standalone run, and no shard depends on it (#9413)", () => {
+test("only active measurements precompile Temporal, and every shard has a fallback (#9413, #10335)", () => {
   const start = workflow.indexOf("  compile-realm-library:");
   const library = workflow.slice(start, workflow.indexOf("  test262-ir-measurement-shard:"));
   const shard = workflow.slice(start + library.length, workflow.indexOf("  merge-ir-measurement:"));
-  // Without `needs:` and without the queue's events it is skipped before a shard of the queue could wait.
-  assert.doesNotMatch(library, /needs:|merge_group|'push'/);
+  assert.match(library, /needs: \[compiler-path-measurement-plan\]/);
+  assert.match(library, /outputs\.run == 'true'/);
+  assert.match(library, /outputs\.deferred == ''/);
   assert.match(library, /\n {4}continue-on-error: true\n/);
   assert.match(library, /timeout-minutes: 10\n/);
   const fetch = shard.slice(shard.indexOf("- name: Fetch the Temporal library"), shard.indexOf("- name: Take the"));
@@ -975,6 +986,10 @@ test("the Temporal library is compiled for a full standalone run, and no shard d
   const take = shard.slice(shard.indexOf("- name: Take the Temporal library"), shard.indexOf("- name: Run shard"));
   assert.match(take, /if node scripts\/check-test262-realm-library\.mjs; then\s+echo "TEST262_REALM_LIBRARY=compiled"/);
   assert.equal(workflow.split("TEST262_REALM_LIBRARY").length, 2);
+  const merge = workflow.slice(workflow.indexOf("  merge-ir-measurement:"));
+  assert.match(merge, /env\.SCOPE == 'edition' && needs\.compile-realm-library\.outputs\.built == 'true'/);
+  const rerun = fs.readFileSync(join(workflowRoot, "scripts/test262-rerun-paths.sh"), "utf8");
+  assert.match(rerun, /node scripts\/check-test262-realm-library\.mjs; then\s+export TEST262_REALM_LIBRARY=compiled/);
 });
 
 test("IR shards keep the actual dynamic full-corpus harness and completion boundary", () => {

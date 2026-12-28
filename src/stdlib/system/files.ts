@@ -1,11 +1,28 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) The synchronous functions of `node:fs` over a WASI host, which opens files below the directories it granted. */
-import { BYTES, BYTES_SIZE, ERROR, WORDS, __js2b_load, __js2b_load_word, check, refusal } from "./memory.js";
+import {
+  BYTES,
+  BYTES_SIZE,
+  ERROR,
+  WORDS,
+  __js2b_load,
+  __js2b_load_bytes,
+  __js2b_load_word,
+  __js2b_store_bytes,
+  check,
+  refusal,
+} from "./memory.js";
 import { APPEND, CREATE, EXCLUSIVE, MAY_ASK, MAY_READ, MAY_WRITE, TRUNCATE, locate } from "./places.js";
-import { bytesOf, readBytes, readInto, writeBytes } from "./streams.js";
+import { SIZE, VECTOR, bytesOf, readBytes, readInto, shareBytes, writeBytes } from "./streams.js";
 import { type Buffer, type Encoding, decode, encode, joined } from "./text-coding.js";
 
 function __js2b_fd_close(descriptor: number): number {
+  return descriptor;
+}
+function __js2b_fd_pread(descriptor: number, _vectors: number, _count: number, _at: number, _size: number): number {
+  return descriptor;
+}
+function __js2b_fd_pwrite(descriptor: number, _vectors: number, _count: number, _at: number, _size: number): number {
   return descriptor;
 }
 function __js2b_path_open(
@@ -89,22 +106,61 @@ export function existsSync(path: string): boolean {
 
 const isDirectory = (path: string): boolean => statusOf(path, "open") === 0 && __js2b_load(WORDS + 16) === DIRECTORY;
 
-function refusePosition(position: number | null | undefined): void {
-  if (typeof position === "number" && position >= 0)
-    throw new Error("node:fs under WASI reads and writes a file from where it is: the position must be null");
+type Position = number | bigint | null | undefined;
+/** The position of an operation that goes on from where the file is. */
+const CURRENT = -1;
+
+function readingPosition(position: Position): number {
+  if (position === null || position === undefined) return CURRENT;
+  const at = typeof position === "bigint" ? Number(position) : position;
+  if (typeof at !== "number") throw refusal('The "position" argument must be of type bigint or integer.');
+  if (Number.isSafeInteger(at) && at >= CURRENT) return at;
+  const expected = Number.isInteger(at) ? `>= -1 && <= ${Number.MAX_SAFE_INTEGER}` : "an integer";
+  throw refusal(`The value of "position" is out of range. It must be ${expected}. Received ${at}`, RangeError);
 }
+
+/** Node writes at the current position where the argument is none. */
+const writingPosition = (position: unknown): number =>
+  typeof position === "number" && Number.isSafeInteger(position) && position >= 0 ? position : CURRENT;
+
+/** Calls `transfer` for one block after the other, which says how much of it was done, until one was not whole. */
+function inBlocks(total: number, transfer: (done: number, wanted: number) => number): number {
+  let done = 0;
+  let wanted = 0;
+  let size = 0;
+  do {
+    wanted = Math.min(total - done, BYTES_SIZE);
+    size = transfer(done, wanted);
+    done += size;
+  } while (size === wanted && done < total);
+  return done;
+}
+
+const readAt = (descriptor: number, bytes: Uint8Array, position: number): number =>
+  inBlocks(bytes.length, (done, wanted) => {
+    shareBytes(wanted);
+    check(__js2b_fd_pread(descriptor, VECTOR, 1, position + done, SIZE), "read");
+    return __js2b_load_bytes(bytes, done, BYTES, __js2b_load_word(SIZE));
+  });
+
+const writeAt = (descriptor: number, bytes: Uint8Array, position: number): number =>
+  inBlocks(bytes.length, (done, wanted) => {
+    shareBytes(__js2b_store_bytes(bytes, done, BYTES, wanted));
+    check(__js2b_fd_pwrite(descriptor, VECTOR, 1, position + done, SIZE), "write");
+    return __js2b_load_word(SIZE);
+  });
 
 interface Range {
   readonly offset?: number;
   readonly length?: number;
-  readonly position?: number | null;
+  readonly position?: Position;
 }
 
-/** The part of `view` that the arguments behind it name, by itself or as the fields of one object. */
-function rangeOf(view: ArrayBufferView, first: number | Range | null | undefined, ...rest: unknown[]): Uint8Array {
-  const [length, position] = rest as [number | undefined, number | null | undefined];
-  const range: Range = typeof first === "object" ? (first ?? {}) : { offset: first, length, position };
-  refusePosition(range.position);
+/** What the arguments behind the bytes name, by themselves or as the fields of one object. */
+const rangeOf = (first: number | Range | null | undefined, length: unknown, position: unknown): Range =>
+  typeof first === "object" ? (first ?? {}) : ({ offset: first, length, position } as Range);
+
+function partOf(view: ArrayBufferView, range: Range): Uint8Array {
   const bytes = bytesOf(view);
   const from = range.offset ?? 0;
   const count = range.length ?? bytes.length - from;
@@ -121,9 +177,12 @@ export function readSync(
   view: ArrayBufferView,
   offsetOrOptions?: number | Range | null,
   length?: number,
-  position?: number | null,
+  position?: Position,
 ): number {
-  return readInto(descriptor, rangeOf(view, offsetOrOptions, length, position));
+  const range = rangeOf(offsetOrOptions, length, position);
+  const bytes = partOf(view, range);
+  const at = readingPosition(range.position);
+  return at === CURRENT ? readInto(descriptor, bytes) : readAt(descriptor, bytes, at);
 }
 
 export function writeSync(
@@ -133,13 +192,11 @@ export function writeSync(
   lengthOrEncoding?: number | Encoding,
   position?: number | null,
 ): number {
-  if (typeof data !== "string") {
-    const bytes = rangeOf(data, offsetOrOptions, lengthOrEncoding, position);
-    writeBytes(descriptor, bytes);
-    return bytes.length;
-  }
-  refusePosition(offsetOrOptions as number | null | undefined);
-  const bytes = encode(data, lengthOrEncoding as Encoding);
+  const isText = typeof data === "string";
+  const range = isText ? { position: offsetOrOptions } : rangeOf(offsetOrOptions, lengthOrEncoding, position);
+  const bytes = isText ? encode(data, lengthOrEncoding as Encoding) : partOf(data, range as Range);
+  const at = writingPosition(range.position);
+  if (at !== CURRENT) return writeAt(descriptor, bytes, at);
   writeBytes(descriptor, bytes);
   return bytes.length;
 }

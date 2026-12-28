@@ -9,6 +9,9 @@ import { importPhase } from "../../shared/import-calls.js";
 import { type DynamicImports, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
 import { liftModuleHelper } from "../modules/import-call-lowering.js";
 import { asyncModuleInit, importCallPlan, sourceIndex } from "./program-module-plans.js";
+import { accessorFamily } from "../classes/shared-accessors.js";
+import { rewriteBlocks } from "../passes/rewriting.js";
+import { shareAccessors } from "../program/shared-accessor-bodies.js";
 import type { SealedProgram } from "../classes/sealed-program.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
@@ -86,6 +89,7 @@ export interface SourceUnitLowering {
     readonly policy: RuntimeManifestPolicy;
     readonly sourceFiles: readonly ts.SourceFile[];
     readonly freezesBuiltIns?: boolean;
+    readonly guardsKeys?: boolean;
   };
   readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
   readonly allocations: AllocSiteRegistry;
@@ -490,7 +494,27 @@ function lowerUnitOnce(
       isLiteralFunctionSite(lowering.literalCode, call) ||
       (ts.isCallExpression(call) && dynamicContracts.conversions.preparedConversionCall(call)),
   );
-  return { lowered, functions };
+  // Resolve named accesses and calls before any of their literal operands can become captures.
+  const shared =
+    !input.guardsKeys &&
+    !lowering.sourceMap &&
+    nativeDynamicLane(input.policy) &&
+    shareAccessors(lowered.lifted, functions, {
+      familyOf: accessorFamily,
+      allocations: lowering.allocations,
+      readBase: dynamicContracts.readBaseDemand,
+      rewriteBlocks,
+    });
+  if (!shared) return { lowered, functions };
+  return {
+    functions: shared.functions,
+    lowered: {
+      ...lowered,
+      main: shared.functions[0]!,
+      lifted: shared.functions.slice(1),
+      liftedUnitProvenance: lowered.liftedUnitProvenance.filter(({ id }) => shared.retained(id)),
+    },
+  };
 }
 
 /**

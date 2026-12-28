@@ -4,11 +4,10 @@
  * arrays, node/bytecode/range appends, the parse cursor, and the range-set
  * algebra (sort+merge, complement, case-fold images) that class parsing needs.
  */
+import { defineClassOffset } from "../regexp-class-table.js";
 import {
   ERR_SYNTAX,
   ERR_UNSUPPORTED,
-  F_CTAB,
-  F_CLEN,
   F_NCOUNT,
   F_NODES,
   F_PC,
@@ -281,23 +280,7 @@ export function defineCoreHelpers(E: RxEnv): void {
     ]),
   ]);
 
-  // classOffset(st, start, count) -> class-table offset of a copy of the
-  // `count` pool pairs at `start` (layout: [count, lo0, hi0, …]).
-  defineRxFn(E, "classOffset", [I32, I32], [I32], (L) => {
-    const OFF = L.add("off");
-    const I = L.add("i");
-    return [
-      ...set(OFF, sg(E, F_CLEN)),
-      ...ss(E, F_CTAB, call(fn.grow, sg(E, F_CTAB), add(add(get(OFF), c(1)), mul(get(2), c(2))))),
-      ...as(E, sg(E, F_CTAB), get(OFF), get(2)),
-      ...whileLoop("copy", lt(get(I), mul(get(2), c(2))), [
-        ...as(E, sg(E, F_CTAB), add(add(get(OFF), c(1)), get(I)), ag(E, sg(E, F_RP), add(get(1), get(I)))),
-        ...inc(I),
-      ]),
-      ...ss(E, F_CLEN, add(add(get(OFF), c(1)), mul(get(2), c(2)))),
-      ...get(OFF),
-    ];
-  });
+  defineClassOffset(E);
 }
 
 /** sortMerge(st, start, end) -> new end: insertion-sort the pool pairs in

@@ -159,7 +159,7 @@ export function reserveNativeStaticRegExpVm(
       : undefined;
   const direct = reserveDirectRegExpMatchers(tx, key + ":direct", { words, stringData }, literals, linear?.search);
 
-  function fill(stepCapThrow: readonly NeutralInstr[], indexedWords = false, indexedTest?: FuncHandle): void {
+  function fill(stepCapThrow: readonly NeutralInstr[], dynamicPatterns = false, indexedTest?: FuncHandle): void {
     const i32ArrayTypeIdx = words.typeIndex;
     const strDataTypeIdx = stringData.typeIndex;
     tx.fillGlobal(emptyCaptures, [
@@ -168,7 +168,7 @@ export function reserveNativeStaticRegExpVm(
     ]);
     if (withFrames) {
       const { frame, frames, classMatch } = withFrames;
-      tx.fillFunction(classMatch, buildRegExpClassMatchBody({ i32ArrayTypeIdx }));
+      tx.fillFunction(classMatch, buildRegExpClassMatchBody({ i32ArrayTypeIdx, dynamicPatterns }));
       const shared = {
         i32ArrayTypeIdx,
         strDataTypeIdx,
@@ -203,7 +203,7 @@ export function reserveNativeStaticRegExpVm(
       });
       return;
     }
-    const indexed = indexedWords
+    const indexed = dynamicPatterns
       ? buildIndexedAnchoredLiteralAltSearch(i32ArrayTypeIdx, strDataTypeIdx, true, indexedTest)
       : { locals: [], body: [] };
     tx.fillFunction(
