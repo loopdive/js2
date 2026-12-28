@@ -38,3 +38,5 @@ and chart paths. The actual component rendered the ba8f8b59860ebc snapshot
 in jsdom with 78 cards, 22 validated entries, two compile failures and 54
 missing reports. No card linked to an empty npm version. The underlying
 committed report and history are unchanged.
+
+Regression coverage in tests/issue-10067-npm-coverage-view.test.ts, tests/npm-compat-partials.test.ts and tests/npm-compat-page-freshness.test.ts.
