@@ -43,7 +43,7 @@ nullable branches, sticky searches and programs without such a proof.
 
 ## Result
 
-CHAR, ANY and CLASS reuse the split predicate. A miss decides the
+CHAR, ANY and CLASS reuse the split predicate and its opcode guard. A miss decides the
 assertion before any effects. A hit decides it only immediately before
 MATCH. All other cases enter the original VM at the original position.
 The two search masks already rule out empty matches within a bounded
@@ -77,14 +77,15 @@ The shared host was busy.
 
 | Workload | Main µs | Both µs | Node µs | Paired time saved | Main-thread CPU saved |
 | --- | ---: | ---: | ---: | --- | --- |
-| lodash-es | 28.83 | 23.68 | 1.54 | 17.3% (9.0 to 24.8) | 14.6% (13.5 to 16.7) |
-| marked | 36.99 | 36.29 | 5.73 | 1.1% (−2.2 to 3.6) | −0.1% (−1.4 to 1.9) |
+| lodash-es | 8.76 | 7.53 | 0.756 | 15.95% (14.83 to 17.03) | 15.60% (14.49 to 16.81) |
+| marked | 32.56 | 32.97 | 4.655 | 1.85% (−0.71 to 4.26) | 0.98% (−0.84 to 1.53) |
 
-Adding the end check to the assertion change alone saved 8.7% wall
+Before sharing the opcode guard, adding the end check to the assertion change alone saved 8.7% wall
 time in a separate 600-batch lodash-es comparison. There is no clear
 speedup for marked. An early marked comparison mixed unoptimized and
 optimized binaries during a build. The hash check rejected that pair.
-Only the final O4 binaries enter the table.
+The warm table uses the final O4 binaries (SHA-256 prefixes 26f45f1572f6
+and d1956546c2d8) against b0009c8c4c5f and bd4972fc9522 respectively.
 
 The following cold medians in milliseconds use six fresh processes per
 variant. Setup covers harness imports and fixture lookup. Module covers
@@ -94,16 +95,19 @@ file reads and shutdown are outside these times.
 
 | Workload | Variant | Setup | Module | Initialization | First 11 operations |
 | --- | --- | ---: | ---: | ---: | ---: |
-| lodash-es | main | 8.10 | 0.86 | 1.27 | 5.48 |
-| lodash-es | both | 7.24 | 0.83 | 1.41 | 5.53 |
-| lodash-es | Node | 7.62 | 145.85 | — | 0.56 |
-| marked | main | 3.59 | 2.27 | 3.24 | 24.48 |
-| marked | both | 3.37 | 2.24 | 2.88 | 22.35 |
-| marked | Node | 3.53 | 7.52 | — | 10.65 |
+| lodash-es | main | 8.37 | 1.21 | 0.98 | 3.93 |
+| lodash-es | both | 9.14 | 1.39 | 1.76 | 6.94 |
+| lodash-es | Node | 8.30 | 179.55 | — | 0.52 |
+| marked | main | 4.29 | 2.31 | 3.80 | 28.78 |
+| marked | both | 4.10 | 2.77 | 3.38 | 27.27 |
+| marked | Node | 3.84 | 6.33 | — | 12.11 |
 
 Separate one-off compiler timings including optimization were 16.04 s
-and 12.15 s for lodash-es, 116.14 s and 117.26 s for marked (main and
+and 4.86 s for lodash-es, 116.14 s and 27.17 s for marked (main and
 both). No compiler speed claim follows from those single observations.
+
+Both cold and warm runs matched the expected checksums. The first
+lodash-es batch took longer in this series despite the warm improvement.
 
 A local differential probe compared all capture bounds with Node in
 931,840 searches, including 264,254 matches. It varied direction, flags,

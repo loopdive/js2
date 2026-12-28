@@ -298,6 +298,11 @@ export const foldedCharArm = () => consumeUnit(and(get(INB), eq([...get(CH), ...
 export const anyArm = () => consumeUnit(anyMatches(get(A)));
 export const classArm = (operands: Operands) => consumeUnit(classMatches(operands, get(A), get(B)));
 
+/** CHAR, ANY and CLASS are the contiguous single-unit opcodes 0..2. */
+export function loadUnitOpcode(operands: Operands): NeutralInstr[] {
+  return geU(c(ReOp.CLASS), tee(OP, readProg(operands.i32ArrayTypeIdx, 0, A)));
+}
+
 /** OP is the first opcode at A. Keep both operands of the enclosing
  * split or assertion intact in case execution must resume there. */
 export function choiceUnitMatches(operands: Operands): NeutralInstr[] {
@@ -1018,13 +1023,12 @@ function recursiveLookaround(operands: Operands): NeutralInstr[] {
 export function lookaroundArm(operands: Operands): NeutralInstr[] {
   const fallback = recursiveLookaround(operands);
   if (operands.inlineLiteralAssertions === false) return fallback;
-  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, A);
+  const next = readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH, A);
   const unit = sel(I32, lookBehind(), neighbourUnit(operands, false), neighbourUnit(operands, true));
-  // CHAR, ANY and CLASS are the contiguous single-unit opcodes 0..2.
-  const decided = andThen(geU(c(ReOp.CLASS), tee(OP, word(0))), [
+  const decided = andThen(loadUnitOpcode(operands), [
     ...set(INB, ge(tee(CH, unit), c(0))),
     ...set(TMPI, choiceUnitMatches(operands)),
-    ...or(eqz(get(TMPI)), eq(word(INSTR_WIDTH), c(ReOp.MATCH))),
+    ...or(eqz(get(TMPI)), eq(next, c(ReOp.MATCH))),
   ]);
   // A mask miss decides only a forward assertion strictly inside the subject.
   // At the end an anchor could match. Colliding bits always take the full path.

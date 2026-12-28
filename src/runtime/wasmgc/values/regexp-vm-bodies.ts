@@ -59,6 +59,7 @@ import {
   frameField,
   lookaroundArm,
   readProg,
+  loadUnitOpcode,
   progressArm,
   protectCaptures,
   restoreCaps,
@@ -427,10 +428,8 @@ function repeatCost(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
 function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   if (operands.deferBacktrackFrames === false) return [];
   const jump = () => set(PC, get(A));
-  const next = readProg(operands.i32ArrayTypeIdx, 0, A);
-  // Opcodes 0 through CLASS consume exactly one unit on success. Leave
-  // the last available step to SPLIT itself and let the loop handle exhaustion.
-  const fuse = andThen(lt(get(STEPS), get(BUDGET)), lt(tee(OP, next), c(ReOp.CLASS + 1)));
+  // Leave the last available step to SPLIT itself and let the loop handle exhaustion.
+  const fuse = andThen(lt(get(STEPS), get(BUDGET)), loadUnitOpcode(operands));
   // The preferred path can repeat directly (x+), through a jump (x*)
   // or through a failed lazy exit. Charge the unit alone on entry,
   // then the whole cycle. All three paths advance by DIR.
