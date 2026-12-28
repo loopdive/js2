@@ -11,10 +11,13 @@ import {
   dynamicMemberRead,
 } from "./function-object-lowering.js";
 
-type Step = { named: ts.PropertyAccessExpression } | { indexed: ts.ElementAccessExpression; argument: number };
+interface Step {
+  readonly access: ts.PropertyAccessExpression | ts.ElementAccessExpression;
+  readonly argument?: number;
+}
 
 /** A fresh arrow which cannot observe its call frame. Every reference in the expression
- * names a plain parameter. Complete the proof before committing to argument evaluation. */
+ * is a plain parameter or a literal key. Complete the proof before committing to argument evaluation. */
 function immediateMemberRead(call: ts.CallExpression, arrow: ts.ArrowFunction) {
   if (
     call.questionDotToken ||
@@ -35,13 +38,12 @@ function immediateMemberRead(call: ts.CallExpression, arrow: ts.ArrowFunction) {
     if (value.questionDotToken) return;
     if (ts.isPropertyAccessExpression(value)) {
       if (!ts.isIdentifier(value.name)) return;
-      steps.push({ named: value });
+      steps.push({ access: value });
     } else {
       const key = skipOuterExpressions(value.argumentExpression);
-      if (!ts.isIdentifier(key)) return;
-      const argument = parameters.get(key.text);
-      if (argument === undefined) return;
-      steps.push({ indexed: value, argument });
+      const argument = ts.isIdentifier(key) ? parameters.get(key.text) : undefined;
+      if (argument === undefined && !ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return;
+      steps.push({ access: value, argument });
     }
     value = skipOuterExpressions(value.expression);
   }
@@ -64,12 +66,12 @@ export function lowerImmediateRead(
   const args = call.arguments.map((arg) => functionObjectDynamicValue(cx.lowerExpression(arg), arg, cx));
   const expression = skipOuterExpressions(call.arguments[read.root]!);
   let value = args[read.root]!;
-  for (const step of read.steps) {
-    if ("named" in step) {
-      const { name } = step.named;
-      const live = step === read.steps[0] && ts.isIdentifier(expression) ? namespace({ expression, name }) : undefined;
-      value = live ?? dynamicMemberRead(step.named, value, cx);
-    } else value = dynamicMemberRead(step.indexed, value, cx, args[step.argument]!);
+  for (const { access, argument } of read.steps) {
+    const live =
+      access === read.steps[0]!.access && ts.isPropertyAccessExpression(access) && ts.isIdentifier(expression)
+        ? namespace({ expression, name: access.name })
+        : undefined;
+    value = live ?? dynamicMemberRead(access, value, cx, argument === undefined ? undefined : args[argument]);
   }
   return value;
 }

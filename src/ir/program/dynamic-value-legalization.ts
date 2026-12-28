@@ -351,7 +351,8 @@ function valueUses(
   };
   let readsLiteral = false;
   let keyUses: Map<IrValueId, number> | undefined;
-  const updatedSlots = new Set<number>();
+  const updatedSlots = new Set<number>(),
+    loopReads = new Set<IrValueId>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
   for (const block of fn.blocks) {
     for (const root of block.instrs)
@@ -371,8 +372,11 @@ function valueUses(
           keyUses ??= new Map();
           keyUses.set(instr.key, (keyUses.get(instr.key) ?? 0) + 1);
         }
-        if (instr.kind === "for.loop")
+        if (instr.kind === "for.loop") {
           for (const step of instr.update) if (step.kind === "slot.write") updatedSlots.add(step.slotIndex);
+          for (const step of instr.body)
+            if (step.kind === "dyn.member_get" && step.result !== null) loopReads.add(step.result);
+        }
         if (instr.kind !== "global.set" || !guardSourceEntries) return;
         const closure = projectedClosure(instr.value, definitions);
         if (closure === undefined) return;
@@ -395,7 +399,7 @@ function valueUses(
     const count = keyUses?.get(id);
     return count !== undefined && count > 1 && count === useCounts.get(id);
   };
-  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey, readsLiteral };
+  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey, readsLiteral, loopReads };
 }
 
 /**
@@ -838,7 +842,7 @@ export function legalizeDynamicValues(
   );
   const lower = (instr: IrInstr): IrInstr[] =>
     atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
-  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, strings.isCallee);
+  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, strings.isCallee, slot);
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, mapBuffer),
     valueCount: builders.valueCount(),

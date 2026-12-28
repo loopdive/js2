@@ -129,6 +129,7 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.key-path-unresolved": FINDS_PROPERTY,
   "js.object.try-element-field-read": FINDS_PROPERTY,
   "js.object.try-read-own-data": FINDS_PROPERTY,
+  "js.object.try-read-fixed-data": FINDS_PROPERTY,
   "js.object.try-read-symbol-method": FINDS_PROPERTY,
   "js.object.try-read-string-prototype-data": FINDS_PROPERTY,
   "js.object.try-read-function-prototype-data": FINDS_PROPERTY,
