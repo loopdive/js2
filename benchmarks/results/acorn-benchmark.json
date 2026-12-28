@@ -1,6 +1,6 @@
 {
   "acornVersion": "8.16.0",
-  "measuredAt": "2026-12-28T19:38:52.696Z",
+  "measuredAt": "2026-12-28T20:31:05.222Z",
   "nodeVersion": "v25.7.0",
   "wasmtimeVersion": "wasmtime 46.0.1",
   "compilerPath": "prepared-ir",
@@ -8,152 +8,177 @@
   "wasmBytes": {
     "native": 1628696,
     "linear": 2281789,
-    "standalone": 1175999
+    "standalone": 1175999,
+    "trained": 1327410
   },
   "benchmarks": [
     {
       "name": "JavaScript, Node.js",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 10574.149000000001,
-      "wasmUs": 10574.149000000001,
-      "label": "11 ms"
+      "jsUs": 8822.019,
+      "wasmUs": 8822.019,
+      "label": "8.8 ms"
     },
     {
       "name": "JavaScript, Node.js",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 49339.90499999999,
-      "wasmUs": 49339.90499999999,
-      "label": "49 ms"
+      "jsUs": 58167.794,
+      "wasmUs": 58167.794,
+      "label": "58 ms"
     },
     {
       "name": "JavaScript, Node.js",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7193.906000000084,
-      "wasmUs": 7193.906000000084,
-      "label": "7.2 ms"
+      "jsUs": 9437.750999999935,
+      "wasmUs": 9437.750999999935,
+      "label": "9.4 ms"
     },
     {
       "name": "Native",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 10574.149000000001,
-      "wasmUs": 631.423,
-      "label": "0.6 ms"
+      "jsUs": 8822.019,
+      "wasmUs": 651.848,
+      "label": "0.7 ms"
     },
     {
       "name": "Native",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 49339.90499999999,
-      "wasmUs": 18994.746,
-      "label": "19 ms"
+      "jsUs": 58167.794,
+      "wasmUs": 24878.048,
+      "label": "25 ms"
     },
     {
       "name": "Native",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7193.906000000084,
-      "wasmUs": 12735.331,
-      "label": "13 ms"
-    },
-    {
-      "name": "Linear memory, Wasmtime",
-      "path": "acorn",
-      "scenario": "start",
-      "jsUs": 10574.149000000001,
-      "wasmUs": 1089.3190000000002,
-      "label": "1.1 ms"
-    },
-    {
-      "name": "Linear memory, Wasmtime",
-      "path": "acorn",
-      "scenario": "first",
-      "jsUs": 49339.90499999999,
-      "wasmUs": 35823.473,
-      "label": "36 ms"
-    },
-    {
-      "name": "Linear memory, Wasmtime",
-      "path": "acorn",
-      "scenario": "warm",
-      "jsUs": 7193.906000000084,
-      "wasmUs": 28564.862,
-      "label": "29 ms"
-    },
-    {
-      "name": "Linear memory, Node.js",
-      "path": "acorn",
-      "scenario": "start",
-      "jsUs": 10574.149000000001,
-      "wasmUs": 27306.912,
-      "label": "27 ms"
-    },
-    {
-      "name": "Linear memory, Node.js",
-      "path": "acorn",
-      "scenario": "first",
-      "jsUs": 49339.90499999999,
-      "wasmUs": 199162.249,
-      "label": "199 ms"
-    },
-    {
-      "name": "Linear memory, Node.js",
-      "path": "acorn",
-      "scenario": "warm",
-      "jsUs": 7193.906000000084,
-      "wasmUs": 18013.306000000284,
+      "jsUs": 9437.750999999935,
+      "wasmUs": 18182.663,
       "label": "18 ms"
     },
     {
+      "name": "Linear memory, Wasmtime",
+      "path": "acorn",
+      "scenario": "start",
+      "jsUs": 8822.019,
+      "wasmUs": 1014.0389999999999,
+      "label": "1.0 ms"
+    },
+    {
+      "name": "Linear memory, Wasmtime",
+      "path": "acorn",
+      "scenario": "first",
+      "jsUs": 58167.794,
+      "wasmUs": 48516.218,
+      "label": "49 ms"
+    },
+    {
+      "name": "Linear memory, Wasmtime",
+      "path": "acorn",
+      "scenario": "warm",
+      "jsUs": 9437.750999999935,
+      "wasmUs": 36511.56,
+      "label": "37 ms"
+    },
+    {
+      "name": "Linear memory, Node.js",
+      "path": "acorn",
+      "scenario": "start",
+      "jsUs": 8822.019,
+      "wasmUs": 37114.198000000004,
+      "label": "37 ms"
+    },
+    {
+      "name": "Linear memory, Node.js",
+      "path": "acorn",
+      "scenario": "first",
+      "jsUs": 58167.794,
+      "wasmUs": 257777.214,
+      "label": "258 ms"
+    },
+    {
+      "name": "Linear memory, Node.js",
+      "path": "acorn",
+      "scenario": "warm",
+      "jsUs": 9437.750999999935,
+      "wasmUs": 24469.681000000037,
+      "label": "24 ms"
+    },
+    {
       "name": "WasmGC, Node.js",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 10574.149000000001,
-      "wasmUs": 31520.667,
-      "label": "32 ms"
+      "jsUs": 8822.019,
+      "wasmUs": 36750.31,
+      "label": "37 ms"
     },
     {
       "name": "WasmGC, Node.js",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 49339.90499999999,
-      "wasmUs": 154490.949,
-      "label": "154 ms"
+      "jsUs": 58167.794,
+      "wasmUs": 221536.559,
+      "label": "222 ms"
     },
     {
       "name": "WasmGC, Node.js",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7193.906000000084,
-      "wasmUs": 15594.724000000042,
-      "label": "16 ms"
+      "jsUs": 9437.750999999935,
+      "wasmUs": 21301.70599999974,
+      "label": "21 ms"
+    },
+    {
+      "name": "WasmGC, Node.js, trained on sample runs",
+      "path": "acorn",
+      "scenario": "start",
+      "jsUs": 8822.019,
+      "wasmUs": 34344.77700000001,
+      "label": "34 ms"
+    },
+    {
+      "name": "WasmGC, Node.js, trained on sample runs",
+      "path": "acorn",
+      "scenario": "first",
+      "jsUs": 58167.794,
+      "wasmUs": 199987.959,
+      "label": "200 ms"
+    },
+    {
+      "name": "WasmGC, Node.js, trained on sample runs",
+      "path": "acorn",
+      "scenario": "warm",
+      "jsUs": 9437.750999999935,
+      "wasmUs": 16561.419000000114,
+      "label": "17 ms"
     },
     {
       "name": "WasmGC, Wasmtime",
       "path": "acorn",
       "scenario": "start",
-      "jsUs": 10574.149000000001,
-      "wasmUs": 6115.914,
-      "label": "6.1 ms"
+      "jsUs": 8822.019,
+      "wasmUs": 7757.084,
+      "label": "7.8 ms"
     },
     {
       "name": "WasmGC, Wasmtime",
       "path": "acorn",
       "scenario": "first",
-      "jsUs": 49339.90499999999,
-      "wasmUs": 97331.863,
-      "label": "97 ms"
+      "jsUs": 58167.794,
+      "wasmUs": 135189.152,
+      "label": "135 ms"
     },
     {
       "name": "WasmGC, Wasmtime",
       "path": "acorn",
       "scenario": "warm",
-      "jsUs": 7193.906000000084,
-      "wasmUs": 56249.613,
-      "label": "56 ms"
+      "jsUs": 9437.750999999935,
+      "wasmUs": 79978.33999999998,
+      "label": "80 ms"
     }
   ]
 }
