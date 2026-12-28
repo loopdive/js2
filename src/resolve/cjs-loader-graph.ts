@@ -34,6 +34,7 @@ import { linksVm } from "../node-library/vm-methods.js";
 import type { ModuleResolver } from "../resolve.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
+import { DependencyFilenames } from "./dependency-filenames.js";
 import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
@@ -85,6 +86,7 @@ interface ProgramKind extends Pick<NodeImportOptions, "privateFs"> {
 }
 
 class CjsLoaderGraph {
+  readonly dependencies = new DependencyFilenames();
   /** Every module, those made for a file included, after what it imports. */
   readonly files = new Map<string, string>();
   private readonly imports = new Map<string, ReadonlyMap<string, string>>();
@@ -111,6 +113,7 @@ class CjsLoaderGraph {
   build(entry: string): string | undefined {
     const module = this.importTarget(entry);
     if (module === undefined || isPythonFile(entry)) return module;
+    if (this.virtualRoot) this.dependencies.assign(this.virtualRoot, this.visited);
     const inOrder = modulesLoadedInOrder(entry, this.visited);
     const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
     for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
@@ -209,7 +212,9 @@ class CjsLoaderGraph {
   /** The file that `find` has for `specifier`, or the one that a package names in its place for a page. */
   private resolve(specifier: string, filePath: string, find: (specifier: string) => string | null): string | null {
     const { browserFiles } = this.resolver;
-    return browserFiles ? browserFiles.resolve(specifier, filePath, find) : find(specifier);
+    const target = browserFiles ? browserFiles.resolve(specifier, filePath, find) : find(specifier);
+    if (target && this.virtualRoot && this.kind.hasProcess) this.dependencies.resolved(specifier, target);
+    return target;
   }
 
   /** Resolution is a path query. Never add, read or evaluate a target reached only this way. */
@@ -217,7 +222,10 @@ class CjsLoaderGraph {
     const root = this.virtualRoot;
     if (!root) return;
     const filename = projectGuestFilename(root, filePath);
-    if (!filename) return;
+    if (!filename) {
+      const dependency = this.dependencies.names.get(filePath);
+      return dependency ? { filename: dependency, resolve: () => undefined } : undefined;
+    }
     const resolve = (relative: string) => {
       // Reject a traversal before lookup, then check the actual target after package and symlink resolution.
       const candidate = path.posix.join(path.posix.dirname(filename.slice(1)), relative);
@@ -377,5 +385,5 @@ export function resolveCjsLoaderGraph(
   const { modules, entryModule } = built;
   const graph = keyedProjectGraph(modules.files, rootDir, modules);
   if (entryModule !== undefined) graph.fileKeys.set(entry, graph.fileKeys.get(entryModule)!);
-  return graph;
+  return modules.dependencies.names.size ? { ...graph, dependencyFilenames: modules.dependencies.names } : graph;
 }

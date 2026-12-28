@@ -14,6 +14,8 @@ export function projectGuestFilename(root: string, file: string): string | undef
 
 /** A resolved import graph in the shape the multi-file compilers take (see `keyedProjectGraph`). */
 export interface KeyedProjectGraph {
+  /** Private names for already linked dependencies outside the project. */
+  readonly dependencyFilenames?: ReadonlyMap<string, string>;
   /** Each file's source, keyed by its path from the virtual root (`./`-prefixed unless it starts with a dot). */
   readonly files: Record<string, string>;
   /** Canonical file path to its key in `files`. */

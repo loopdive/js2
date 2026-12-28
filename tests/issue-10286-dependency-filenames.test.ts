@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { afterEach, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { resolveProject } from "../src/project-resolution.js";
+import { compileProject } from "../src/index.js";
+import { DependencyFilenames } from "../src/resolve/dependency-filenames.js";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+const options = { target: "standalone", platform: "node", allowJs: true, privateFs: true, ir: true } as const;
+
+function fixture() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "js2-10286-")));
+  roots.push(root);
+  function add(relative: string, text: string) {
+    const file = join(root, relative);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    return file;
+  }
+  const dep = add(
+    "store/snapshot/node_modules/@scope/lib/index.js",
+    `
+ const name=typeof __filename!=="undefined" ? __filename : undefined;
+ const nested=require("./other");
+ module.exports=()=>name===__dirname+"/index.js" && nested===__dirname+"/other.js";`,
+  );
+  add("store/snapshot/node_modules/@scope/lib/other.js", "module.exports=__filename;");
+  add("project/.dependencies/keep.js", "module.exports=1;");
+  const entry = add(
+    "project/main.ts",
+    `import check from "@scope/lib";
+ import value from "./.dependencies/keep.js";
+ export function run():number{return check()?value:0;}`,
+  );
+  mkdirSync(join(root, "project/node_modules/@scope"), { recursive: true });
+  symlinkSync(dirname(dep), join(root, "project/node_modules/@scope/lib"), "dir");
+  return { add, dep, root, entry };
+}
+
+it("shares only guest names between the private CommonJS wrapper and the compiled graph", async () => {
+  const { dep, entry, root } = fixture();
+  const { program, fileKeys, failures } = resolveProject(entry, options);
+  expect(failures).toEqual([]);
+  const key = fileKeys.get(dep)!;
+  const name = program.guestFiles?.[key];
+  expect(name).toBe("/.dependencies_/0/node_modules/@scope/lib/index.js");
+  expect(program.files[key]).toContain(JSON.stringify(name));
+  expect(program.files[key]).not.toContain(root);
+  const result = await compileProject(entry, options);
+  if (!result.success) throw new Error(JSON.stringify(result.errors));
+  expect(Buffer.from(result.binary).includes(Buffer.from(root))).toBe(false);
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  expect((instance.exports.run as () => number)()).toBe(1);
+}, 60000);
+
+it("does not grant path lookups into the store or enable ordinary graphs", () => {
+  const { dep, entry, add } = fixture();
+  const secret = add("store/snapshot/node_modules/@scope/lib/not-imported.js", "throw 42");
+  writeFileSync(dep, 'module.exports=()=>[__filename,require.resolve("./not-imported.js")];');
+  const graph = resolveProject(entry, options);
+  expect(graph.fileKeys.has(secret)).toBe(false);
+  expect(graph.program.files[graph.fileKeys.get(dep)!]).toContain("__cjs_unsupported_require_resolve");
+  const ordinary = resolveProject(entry, { ...options, privateFs: false });
+  expect(ordinary.program.files[ordinary.fileKeys.get(dep)!]).toContain("__cjs_unsupported___filename");
+});
+
+it("keeps copies distinct and excludes relative imports and unrelated paths", () => {
+  const project = join(tmpdir(), "project");
+  const dep = (copy: string) => join(tmpdir(), copy, "node_modules", "lib", "a.js");
+  const names = new DependencyFilenames();
+  names.resolved("lib", dep("first"));
+  names.resolved("lib/a", dep("second"));
+  names.resolved("../../elsewhere", dep("third"));
+  names.resolved("other", dep("fourth"));
+  names.assign(project, new Map(["first", "second", "third", "fourth"].map((x) => [dep(x), true])));
+  expect([...names.names.values()]).toEqual([
+    "/.dependencies/0/node_modules/lib/a.js",
+    "/.dependencies/1/node_modules/lib/a.js",
+  ]);
+});
