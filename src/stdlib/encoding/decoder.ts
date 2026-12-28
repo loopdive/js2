@@ -132,7 +132,7 @@ class TextDecoder {
 
   decode(input?: ArrayBuffer | ArrayBufferView, options?: TextDecodeOptions): string {
     const bytes = input === undefined ? undefined : bytesOf(input);
-    const goesOn = options?.stream === true;
+    const goesOn = Boolean(options?.stream);
     // A final call ends the stream even if decoding throws.
     const atStart = this.#isAtStart;
     if (!goesOn) this.#isAtStart = true;

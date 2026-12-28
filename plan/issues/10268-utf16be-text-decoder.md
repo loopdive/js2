@@ -64,13 +64,27 @@ In the same standalone probe, 20 alternating warm measurements of 2,500
 on a shared machine. The probe grew from 227,112 to 229,971 bytes. These
 measurements cover only the decoder probe.
 
-The expanded test run passed 12 of 14 tests across four files. Both new
+The first expanded run passed 12 of 14 tests across four files. Both new
 decoder checks and all four WASI encoding tests passed. The Axios closure
 in `issue-6714-standalone-textencoder-u8-carrier.test.ts` failed with
 `inst.exports.test is not a function` on both the patch and an isolated
 rerun with unchanged sources at a86568080fab57. Both TextDecoder cases in
 `issue-9755-private-names-of-libraries.test.ts` passed. Its Blob case hit
 the 120 s limit and Vitest reported a worker timeout on `onTaskUpdate`.
+
+After integrating ea111ca3, a second regression check exercised two
+fatal errors in one stream. Node also coerces a numeric stream option
+to boolean. The new comparison failed before this change. With the
+updated option conversion, the import-free 220,682-byte decoder probe
+and the generated library again matched all 56,960 calls in 14,240
+sequences. The earlier timing and size comparison predates this merge.
+
+The Blob case passed on the next run. The Axios test called a raw Wasm
+export even though its untyped JavaScript return value uses the value
+bridge. Calling the public export through wrapCompiledExports yields
+the same seven bytes as Node. The import checks, original JS and expected
+result are unchanged. All 14 tests passed in two focused runs (9 + 5),
+with no worker errors. Typechecking and library regeneration checks passed.
 
 In the original 900 s diagnostic on ab46d45bbfecd7, before the streaming
 fix, the seven jsdom dispatcher tests passed in Node. Standalone compilation took 334.125 s

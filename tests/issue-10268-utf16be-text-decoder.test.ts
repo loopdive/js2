@@ -42,6 +42,13 @@ function probe() {
         record(decoder, more ? b(66) : b(0, 66));
       }
     }
+    // Recover twice without a final decode in between. Web IDL coerces stream to boolean.
+    for (let pass = 0; pass < 2; pass++) {
+      record(decoder, bad.subarray(0, 2), { stream: 1 });
+      record(decoder, bad.subarray(2), stream);
+      record(decoder, bad.subarray(3), stream);
+    }
+    record(decoder, b());
   }
   for (const label of ["utf16be", "\u00a0utf-16be"]) {
     try { result.push(new TextDecoder(label).encoding); }
