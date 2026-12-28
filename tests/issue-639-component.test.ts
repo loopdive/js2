@@ -3,8 +3,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setImmediate as yieldToWorker } from "node:timers/promises";
 import { componentWit, transpile } from "@bytecodealliance/jco";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { bindComponentJspi, compile, compileMulti, type CompileResult } from "../src/index.js";
 
 // Execute the actual component through jco, including canonical lowering and lifting.
@@ -45,6 +46,13 @@ function invoke(component: Uint8Array, call: string, expected: string) {
 }
 
 describe("Component Model on the IR path", () => {
+  // Consecutive synchronous Wasm builds can starve Vitest's worker IPC. Give it
+  // a turn to send batched test results and another to receive the acknowledgement.
+  afterEach(async () => {
+    await yieldToWorker();
+    await yieldToWorker();
+  });
+
   it("uses one checked world for WIT and the component, keeping the core usable", async () => {
     const source = `
       export interface Point { x: number; isReady: boolean; title: string }
