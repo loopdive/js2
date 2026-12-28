@@ -133,6 +133,12 @@ describe("ES entry on the same compiled Node library", () => {
     120_000,
   );
 
+  it("reads a failure during module evaluation before the launcher can finish", async () => {
+    const { exitCode, row } = await compare('import "node:path"; throw new Error("module failed");');
+    expect(exitCode).toBe(1);
+    expect(row).toMatchObject({ status: "fail", reason: "Error: module failed" });
+  }, 300_000);
+
   it("observes a throw from a callback after evaluation with a fresh library", async () => {
     const observation = await compare(
       'import { setImmediate } from "node:timers"; setImmediate(() => { throw Error("late"); });',

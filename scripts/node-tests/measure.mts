@@ -42,7 +42,12 @@ async function compileProgram(
       const compiled = cached ?? decodeLibrary(await compileNodeLibrary(source, builtins));
       if (modules) {
         const { files, entryKey, projectResolutions } = modules.onLibrary();
-        return compileModulesOnLibrary(files, entryKey, compiled, { ...options, projectResolutions });
+        // A throw during ES evaluation escapes before the launcher can print its ending.
+        return compileModulesOnLibrary(files, entryKey, compiled, {
+          ...options,
+          projectResolutions,
+          exceptionKindExport: true,
+        });
       }
       return compileOnLibrary(script!.onLibrary(), compiled, options);
     }
