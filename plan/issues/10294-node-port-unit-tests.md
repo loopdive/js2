@@ -1,0 +1,45 @@
+---
+id: 10294
+title: "Run the Node port unit tests on macOS and Linux"
+status: done
+assignee: ttraenkler/codex-node-unit-tests
+created: 2026-12-28
+updated: 2026-12-28
+completed: 2026-12-28
+priority: high
+horizon: m
+feasibility: high
+task_type: bugfix
+area: ir
+language_feature: node-builtins
+goal: node-compatibility
+sprint: current
+related: [8549, 8987, 9227, 9405, 9576, 10012, 10064]
+# 2026-12-28. Four generated lines for Node’s glob module and bundled matcher.
+# The build script emits one table of sources and bindings for the loader.
+loc-budget-allow:
+  - src/node-library/generated/node-files.ts
+---
+
+# Node port unit tests
+
+## Implementation Plan
+
+- Teach object flow about calls from realm built-ins using the existing
+  `isRealmCode` and `handOutLoose` helpers. Check the object layout before
+  reading brand flags in `buildHasBrandDefinition`.
+- In `prepareForIr`, exclude the Node library source replaced by the command
+  image when looking for dynamic code. Keep checking user files.
+- Load Node's own minimatch bundle through the existing lazy module tables
+  for `path.matchesGlob`. Verify that a join-only program omits it.
+- Reuse the library builder for generated binding comparisons and the test
+  runner's RPC helper before long builds. Assert Linux target semantics on
+  other hosts. Exercise the late TCP write with the complete reply.
+- Accept when all 36 Node port suites pass together without skipping tests,
+  and the pinned path tests run through the standalone IR runner.
+
+## Verification
+
+The 36 suites passed all 683 tests with Node 26 on macOS. In the additional
+Node 24.24.0 sample, 15 of 16 upstream path files passed. The other file
+skips itself outside Windows, which the runner records as a failure.

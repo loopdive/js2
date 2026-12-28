@@ -5,6 +5,7 @@
 // annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { isRealmCode } from "../../realm/realm-code.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
 import { CallLimit } from "./call-limit.js";
@@ -208,7 +209,8 @@ function knownTypesOf(
       const objects = only(...flow.contexts.each(fn, () => flow.madeAt(fn, "function")).filter((made) => !!made));
       // `with` or `eval` can call anything, and what a library never calls itself is there for others to call.
       flow.clock.at(since, () => {
-        if (index.isDynamic) flow.outside.handOutLoose(objects);
+        // Realm built-ins call the generated dispatcher without a call in the source.
+        if (index.isDynamic || isRealmCode(fn)) flow.outside.handOutLoose(objects);
         else if (isLibrary && !isCalled) flow.outside.handOut(objects);
       });
     }
