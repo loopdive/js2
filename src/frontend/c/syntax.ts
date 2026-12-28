@@ -93,8 +93,9 @@ export interface Variable extends Node {
 }
 
 export type Statement =
-  | (Node & { readonly kind: "goto"; readonly label: string })
-  | (Node & { readonly kind: "block"; readonly exit?: string; readonly statements: readonly Statement[] })
+  | (Node & { readonly kind: "goto"; readonly name: string })
+  | (Node & { readonly kind: "label"; readonly name: string; readonly body: Statement })
+  | (Node & { readonly kind: "block"; readonly statements: readonly Statement[] })
   | (Node & { readonly kind: "declaration"; readonly variables: readonly Variable[] })
   | (Node & { readonly kind: "expression"; readonly value: Expression })
   | (Node & {
@@ -133,6 +134,8 @@ export interface FunctionDefinition extends Node {
 }
 
 export interface TranslationUnit {
+  /** File-scope names with internal linkage. */
+  readonly internal: ReadonlySet<string>;
   readonly functions: ReadonlyMap<string, FunctionDefinition>;
   readonly variables: ReadonlyMap<string, Variable>;
 }

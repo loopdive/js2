@@ -2,7 +2,6 @@
 /** Reads a C program: the statements, and the functions and variables outside of them. */
 import { DeclarationParser, type Declarator, type Specifiers } from "./declaration-parser.js";
 import { refuse } from "./diagnostics.js";
-import { ForwardExits } from "./forward-exits.js";
 import { Scope } from "./scope.js";
 import type { Expression, FunctionDefinition, Statement, SwitchClause, TranslationUnit, Variable } from "./syntax.js";
 import type { Token } from "./tokens.js";
@@ -12,13 +11,13 @@ export function parseC(tokens: readonly Token[], file: string): TranslationUnit 
 }
 
 class Parser extends DeclarationParser {
-  private exits!: ForwardExits;
+  private readonly internal = new Set<string>();
   private readonly functions = new Map<string, FunctionDefinition>();
   private readonly globals = new Map<string, Variable>();
 
   unit(): TranslationUnit {
     while (this.next.kind !== "end") if (!this.accept(";")) this.external();
-    return { functions: this.functions, variables: this.globals };
+    return { internal: this.internal, functions: this.functions, variables: this.globals };
   }
 
   private external(): void {
@@ -26,18 +25,24 @@ class Parser extends DeclarationParser {
     if (this.accept(";")) return;
     const first = this.declarator(specifiers.type);
     if (first.type.kind === "function" && specifiers.storage !== "typedef") {
+      if (specifiers.storage === "static") this.internal.add(first.name);
       if (this.is("{")) this.function(first, true);
       else this.prototypes(specifiers, first);
       return;
     }
-    for (const variable of this.variables(specifiers, false, first)) this.global(variable);
+    for (const variable of this.variables(specifiers, false, first)) {
+      if (specifiers.storage === "static") this.internal.add(variable.name);
+      this.global(variable);
+    }
   }
 
-  private prototypes({ type }: Specifiers, first: Declarator): void {
+  private prototypes({ type, storage }: Specifiers, first: Declarator): void {
     this.function(first, false);
     while (!this.accept(";")) {
       this.expect(",");
-      this.function(this.declarator(type), false);
+      const fn = this.declarator(type);
+      if (storage === "static") this.internal.add(fn.name);
+      this.function(fn, false);
     }
   }
 
@@ -54,15 +59,7 @@ class Parser extends DeclarationParser {
   private body(parameters: readonly Variable[]): Statement[] {
     for (const { name, local } of parameters) this.scope.define(name, "other", local);
     this.expect("{");
-    this.exits = new ForwardExits();
-    while (!this.accept("}")) {
-      if (this.next.kind === "end") refuse("} is missing", this.next);
-      if (this.next.kind === "name" && this.is(":", this.ahead(1))) {
-        this.exits.label(this.take());
-        this.take();
-      } else this.exits.append(this.statement());
-    }
-    return this.exits.finish();
+    return this.statementsUntil("}");
   }
 
   private global(variable: Variable): void {
@@ -119,13 +116,17 @@ class Parser extends DeclarationParser {
         this.expect(";");
         return { kind: text, position };
       case "goto": {
-        const at = this.take();
-        const label = this.name().text;
+        this.take();
+        const name = this.name().text;
         this.expect(";");
-        return this.exits.jump(label, at);
+        return { kind: "goto", name, position };
       }
     }
-    if (this.is(":", this.ahead(1))) refuse(`the label ${text} is not supported here`, this.next);
+    if (this.is(":", this.ahead(1))) {
+      this.take();
+      this.take();
+      return { kind: "label", name: text, body: this.statement(), position };
+    }
     if (!this.startsType()) return this.expressionStatement();
     return { kind: "declaration", variables: this.variables(this.specifiers(), true), position };
   }

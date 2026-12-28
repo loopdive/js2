@@ -50,6 +50,21 @@ The sizes are those of wasm32: `int`, `long`, `size_t` and pointers have 4
 bytes. The stack has 8 MiB and lies below the variables, so one that is too deep traps.
 `#pragma` lines are skipped.
 
+## Calls and control flow
+
+Functions with labels use a loop and a switch over the next block. Declarations
+reserve their storage on entry, while initializers still run at the declaration.
+Direct calls and callbacks share the same parameters. A struct result goes into
+storage in the caller's frame, passed as the first argument. A function pointer
+is a nonzero index within this program. Its dispatcher checks the machine
+signature and calls the matching address-taken function. Null and unknown
+indices trap. The indices are private to the module.
+
+`compileC(source, { units, exports })` compiles additional translation units
+with independent file scopes. Omitting `exports` builds a command with
+`main`. Supplying a list builds a reactor. Call `_start()` once to initialize
+the stack, then call the requested functions. See the [llhttp build](../../../examples/workerd-node/llhttp/build.mjs).
+
 ## The rule
 
 A program does what clang's does with `-fwrapv -ffp-contract=off`, or the
@@ -59,16 +74,9 @@ differences are known: a constant that becomes a `float` is rounded to `double`
 first, which changes the last bit of about one in a billion, and `printf`
 writes at most 340 digits behind the point.
 
-A `goto` can leave nested statements for a later label in the function's
-outermost block. `forward-exits.ts` wraps the statements from the first
-jump up to the label in a block. Jumps leave it without running the
-remaining statements. Loops and switches keep their own targets.
-
-Not supported, and refused: jumps backwards, jumps to nested labels,
-jumps across outermost declarations, bit fields, calls through a pointer,
-functions that return a struct, variable-length arrays, `_Generic`, inner
-arrays without braces of their own, a `switch` over a `long long`, a member of
-`c ? a : b`. `long double` is a `double`. A function that the
+Unsupported constructs include bit fields, computed goto, variable-length
+arrays, `_Generic`, inner arrays without braces of their own and a `switch`
+over a `long long`. `long double` is a `double`. A function that the
 headers declare and the library lacks is refused where it is called.
 
 ## Modules
@@ -76,6 +84,7 @@ headers declare and the library lacks is refused where it is called.
 - `tokens.ts` → `macros.ts`, `preprocessor.ts` → `parser.ts` with
   `declaration-parser.ts` and `expression-parser.ts` (tree: `syntax.ts`,
   types: `types.ts`, names: `scope.ts`)
+- `jumps.ts` resolves function-scope labels and goto before lowering
 - `lower-function.ts` with `lower-statement.ts`, `lower-expression.ts` and
   `lower-call.ts`; arithmetic and conversions: `code.ts`; which variables lie in
   memory: `frame.ts`; what an expression names: `places.ts`

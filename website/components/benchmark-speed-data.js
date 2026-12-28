@@ -127,11 +127,12 @@ const inBytes = (bytes) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} kB` : `${(
 
 const evalRows = ({ programs }) =>
   programs.flatMap(({ id, coldJsUs, jsUs, lanes }) =>
-    lanes.map(({ target, coldUs, warmUs, bytes }) => ({
+    lanes.map(({ target, compileMs, coldUs, warmUs, bytes }) => ({
       program: id,
       build: labelOf(target),
       warm: relative(jsUs, warmUs),
       cold: relative(coldJsUs, coldUs),
+      compile: compileMs && `${(compileMs / 1e3).toFixed(1)} s`,
       size: inBytes(bytes),
     })),
   );

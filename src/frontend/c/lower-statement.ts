@@ -14,18 +14,11 @@ import { type CType, INT, isScalar, sizeOf } from "./types.js";
 export function lowerStatement(body: FunctionBody, statement: Statement): boolean {
   const { builder, inside } = body.code;
   switch (statement.kind) {
-    case "block": {
-      if (!statement.exit) return lowerStatements(body, statement.statements);
-      const label = builder.freshLoopLabel();
-      body.exits.set(statement.exit, label);
-      const parts = inside(() => lowerStatements(body, statement.statements));
-      body.exits.delete(statement.exit);
-      builder.emitLabeledBlock({ label, body: parts });
-      return true;
-    }
     case "goto":
-      builder.emitBrLabel(body.exits.get(statement.label)!, "break");
-      return false;
+    case "label":
+      return refuse("unresolved label", statement);
+    case "block":
+      return lowerStatements(body, statement.statements);
     case "declaration":
       for (const variable of statement.variables) declare(body, variable);
       return true;
@@ -115,6 +108,8 @@ export function returnedValue(body: FunctionBody, { value, ...at }: ReturnStatem
   const { code, returns } = body;
   const given = value && lowerExpression(body, value);
   if (returns.kind !== "void" && !given) refuse("the function has to return a value", at);
+  if (given && returns.kind === "struct")
+    write(code, { type: returns, address: body.destination!, offset: 0 }, given, at);
   const result = given && isScalar(returns) ? code.converted(given, returns, at).id : null;
   body.leave();
   return result;
