@@ -199,6 +199,7 @@ import {
 } from "./arrays/array-prototype-borrow-call.js";
 import { REGEXP_CARRIER_METHODS } from "./regexp/regexp-runtime-contract.js";
 import { makesRealmRegExp, nativeStaticRegExpBuilt, regExpPairOf } from "./regexp/regexp-literal-admission.js";
+import { internFactoryPattern } from "./regexp/regexp-factory.js";
 import { lowerHoleyArrayFilter } from "./array-methods/holey-filter.js";
 import { matchRegExpCarrierCall, type RegExpCarrierCall } from "../shared/regexp-static.js";
 // (#1373b C-1) Leaf-module async helpers (no codegen/index cycle).
@@ -3449,6 +3450,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     moduleBinding || content || promoteI32Slot ? undefined : boxedForOtherStores(d, d.initializer, value, cx);
   if (moduleBinding) {
     loweringTrace.typed(d, moduleBinding.type);
+    if (isConst && functionObjects.onPreparedDynamicLane(cx.resolver))
+      value = internFactoryPattern(d, value, cx.builder);
     storeModuleBinding(name, moduleBinding, value, cx, stringEncoding);
     const stored = cx.scope.get(name);
     const closureType = cx.builder.typeOf(closure);
@@ -4619,15 +4622,7 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
   return cx.builder.emitVecNewFixed(storedElementIds, storedElementType, resultType);
 }
 
-/**
- * Slice 10 (#1169i) — lower a static RegExp construction: a `/pattern/flags`
- * literal, or (#7106 lever R, host-free lanes) `new RegExp(p?, f?)` over string
- * literals (`staticRegExpPair`). The flags string is `""` when no flags are
- * present (matches the legacy `compileRegExpLiteral` convention — see
- * `src/codegen/typeof-delete.ts:166-168`); a `null` flags arg would otherwise
- * produce `RegExp("...", null)` at runtime, which JS rejects as
- * `TypeError: Invalid flags 'null'`.
- */
+/** A literal or a static constructor pair. Omitted flags become "" because null converts to the invalid "null". */
 function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, shared = false): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, shared));

@@ -2,11 +2,35 @@
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { clampToLength, localGet, localSet, localTee } from "./emit-idioms.js";
-import { search } from "./sequence-scans.js";
+import { find, search } from "./sequence-scans.js";
 import { flatStringParams } from "./string-flat-params.js";
 import { NATIVE_STR_FIELD_LEN, flatStringField, flatStringStart, type NativeStringLayout } from "./string-layouts.js";
 
 type StringSearchLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
+
+/** Search from zero for a known UTF-16 unit. The shared scan returns an index relative to the slice. */
+export function buildStringIndexOfUnitDefinition(layout: StringSearchLayout, flatten: number): NeutralFunction {
+  const { nativeStrTypeIdx: flat, nativeStrDataTypeIdx: data } = layout;
+  const { preamble, locals, sources, slots } = flatStringParams(flat, flatten, ["text"], {
+    params: ["text", "wanted"],
+    locals: [
+      { name: "a", type: { kind: "ref", typeIdx: data } },
+      { name: "aStart", type: { kind: "i32" } },
+      { name: "place", type: { kind: "i32" } },
+      { name: "last", type: { kind: "i32" } },
+    ],
+  });
+  return {
+    locals,
+    body: [
+      ...preamble,
+      ...flatStringStart(sources[0]!, flat),
+      ...flatStringField(sources[0]!, flat, NATIVE_STR_FIELD_LEN),
+      localGet(slots.wanted),
+      find(data, slots),
+    ],
+  };
+}
 
 /** UTF-16 search over two native strings and an integer starting position. */
 export function buildStringIndexOfDefinition(
