@@ -377,6 +377,36 @@ export function labelDriverShapeRefusal(spec, diagnostic) {
     : diagnostic;
 }
 
+// A module can retain process.env at import. Change just the fixture keys, in place,
+// for the single-package lane and restore absent as well as present variables.
+export async function withProbeEnvironment(spec, run) {
+  if (!spec.environment) return run();
+  const set = (name, value) => {
+    if (value === null || value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  const saved = new Map();
+  try {
+    for (const [name, value] of Object.entries(spec.environment)) {
+      saved.set(name, process.env[name]);
+      set(name, value);
+    }
+    return await run();
+  } finally {
+    for (const [name, value] of saved) set(name, value);
+  }
+}
+
+function driverEnvironment(spec) {
+  if (!spec.environment) return "";
+  return Object.entries(spec.environment)
+    .map(([name, value]) => {
+      const key = "process.env[" + JSON.stringify(name) + "]";
+      return "\n  " + (value === null ? "delete " + key + ";" : key + " = " + JSON.stringify(value) + ";");
+    })
+    .join("");
+}
+
 /**
  * The JS driver one standalone lane compiles on the Prepared path. Everything it keeps lives inside the exported
  * function: the Prepared path refuses top-level driver state ("module binding … has no exact typed storage"), and the
@@ -394,9 +424,10 @@ export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane) {
   const imports = spec.defaultImports
     ? spec.defaultImports.map((name) => `import ${name} from ${JSON.stringify(directory + name + ".js")};`).join("\n")
     : `import ${spec.importClause} from ${JSON.stringify(packageSpecifier)};`;
-  return `${imports}
+  const processImport = spec.environment ? '\nimport process from "node:process";' : "";
+  return `${imports}${processImport}
 
-export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {${driverEnvironment(spec)}
   const __npmCompatStaticInput = ${JSON.stringify(spec.staticInput)};
   ${spec.helperSource?.trim() ?? ""}
   let checksum = 0;

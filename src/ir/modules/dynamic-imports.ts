@@ -83,11 +83,13 @@ export const NO_DYNAMIC_IMPORTS: DynamicImports = Object.freeze({
 });
 
 /** The program an analysis reads: its literal dynamic-code sources are no modules. */
-interface ProgramSources {
+export interface ProgramSources {
   readonly checker: ts.TypeChecker;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly entrySource: ts.SourceFile;
   readonly entrySourceGoal?: "script" | "module";
+  /** (#8894) The sources that only an `import()` may load. Startup does not run them. */
+  readonly importableModules?: readonly ts.SourceFile[];
 }
 
 export function programDynamicImports({
@@ -95,6 +97,7 @@ export function programDynamicImports({
   sourceFiles,
   entrySource,
   entrySourceGoal,
+  importableModules = [],
 }: ProgramSources): DynamicImports {
   const calls = new Map(sourceFiles.map((source) => [source, importCalls(source)]));
   const modules = sourceFiles.filter(
@@ -107,7 +110,8 @@ export function programDynamicImports({
   const evaluator = sourceFiles.find(({ fileName }) => isDeferredModulesFile(fileName));
   const ordersAtRunTime =
     evaluator !== undefined || modules.some((source) => source !== entrySource && suspendsAtAwait(source));
-  if (!ordersAtRunTime && [...calls.values()].every((held) => held.length === 0)) return NO_DYNAMIC_IMPORTS;
+  const mayDefer = importableModules.length > 0 || [...calls.values()].some((held) => held.length > 0);
+  if (!ordersAtRunTime && !mayDefer) return NO_DYNAMIC_IMPORTS;
   const moduleOf = programModuleOf(checker, sourceFiles);
   const evaluating = new Map([...calls].map(([source, held]) => [source, inPhase(held, "evaluation")]));
   const named = new Map(
