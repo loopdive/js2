@@ -22,6 +22,7 @@ import {
   VALUES_BEGIN,
   VALUES_END,
 } from "./shared/contracts/value-bridge-abi.js";
+import { exportSignatureForSlots, type ExportSignature } from "./ir/types.js";
 import { ADDRESS_CALL, MAILBOX_CALLS } from "./shared/contracts/text-copy-abi.js";
 import { RUNS_LATER } from "./compiler/global-libraries.js";
 import { type BridgedExport, takesOnlyNumbers } from "./value-bridge-exports.js";
@@ -39,6 +40,8 @@ export interface HandleBridge {
   readonly bridge: string;
   /** The typed entry that exports the numbers. */
   readonly entry: string;
+  /** What the numeric entry cannot express about the calls JavaScript makes directly. */
+  readonly scalarSignatures: Record<string, ExportSignature> | undefined;
 }
 
 /** A value has one number however often it crosses, so that JavaScript can tell objects apart. */
@@ -192,9 +195,9 @@ class BridgeSources {
     return "";
   };
 
-  finish(bridgeSpecifier: string): HandleBridge {
+  finish(bridgeSpecifier: string, scalarSignatures: HandleBridge["scalarSignatures"]): HandleBridge {
     const imports = `import { ${this.imported.join(", ")} } from ${JSON.stringify(bridgeSpecifier)};\n`;
-    return { bridge: this.bridge, entry: imports + this.entry };
+    return { bridge: this.bridge, entry: imports + this.entry, scalarSignatures };
   }
 }
 
@@ -229,7 +232,7 @@ export function handleBridge(
     (target) => target.mayAnswerOther || !takesOnlyNumbers(target) || requiredHandles?.has(target.exportName),
   );
   if (bridged.length > 0) addValueFunctions(sources, bridged, names, texts);
-  return sources.finish(specifiers.bridge);
+  return sources.finish(specifiers.bridge, scalarExportSignatures(targets, bridged));
 }
 
 function addValueFunctions(
@@ -269,6 +272,24 @@ export function ${RESUME}() { ${RESUME_REALM}(); }
 
 /** What queues a promise job. */
 export const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;
+
+/** (#10349) The numeric entry hides Boolean slots. The value bridge already handles all its own calls. */
+function scalarExportSignatures(
+  targets: readonly BridgedExport[],
+  bridged: readonly BridgedExport[],
+): HandleBridge["scalarSignatures"] {
+  if (bridged.length === targets.length) return undefined;
+  const handles = new Set(bridged);
+  let signatures: Record<string, ExportSignature> | undefined;
+  for (const target of targets) {
+    if (!target.scalars || handles.has(target)) continue;
+    const signature = exportSignatureForSlots(target.scalars.params, [target.scalars.result]);
+    if (!signature) continue;
+    signatures ??= Object.create(null) as Record<string, ExportSignature>;
+    signatures[target.exportName] = signature;
+  }
+  return signatures;
+}
 
 function addNumberFunction(
   sources: BridgeSources,
