@@ -228,18 +228,29 @@ export class SealedMember implements MemberSite {
   /** The receivers that have the key as a field or among the `accessors`. */
   private placesOf(accessors: Running): Places {
     const { receivers, key, hasOtherReceivers } = this.access;
-    const placeIn = ({ shape, slots }: SealedShape, maker: SealedConstructor): Place[] => {
-      const [slot, accessor] = [slots.get(key), accessors.get(maker)];
-      if (slot) return [{ shape, storage: slot.storage }];
-      return accessor ? [{ shape, accessor }] : [];
+    const placeIn = ({ shape, slots }: SealedShape, maker: SealedConstructor): Place | undefined => {
+      const slot = slots.get(key);
+      if (slot) return { shape: slot.declaredBy ?? shape, storage: slot.storage };
+      const accessor = accessors.get(maker);
+      return accessor && { shape, accessor };
     };
     const common = this.shapes.commonOf(receivers);
     // The class above all of them can be that of every struct, so it tells no other receiver apart.
     const isOneAccessor = !hasOtherReceivers && new Set(receivers.map((maker) => accessors.get(maker))).size === 1;
     if (common.slots.has(key) || (accessors.size > 0 && isOneAccessor))
-      return { places: placeIn(common, receivers[0]!), count: 1 };
-    const places = receivers.flatMap((maker) => placeIn(this.shapes.of.get(maker)!, maker));
-    return { places, count: receivers.length };
+      return { places: [placeIn(common, receivers[0]!)!], count: 1 };
+
+    // One test of the declaring class covers every descendant with that
+    // slot. Keep misses in the count so the last test still falls through
+    // to the prototype. Accessors keep their individual receiver types.
+    const distinct = new Map<IrClassShape, Place>();
+    let missing = 0;
+    for (const maker of receivers) {
+      const place = placeIn(this.shapes.of.get(maker)!, maker);
+      if (place) distinct.set(place.shape, place);
+      else missing++;
+    }
+    return { places: [...distinct.values()], count: distinct.size + missing };
   }
 
   /** The receiver as an instance of an alternative, which a test has shown unless it is the last one. */

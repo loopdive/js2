@@ -81,6 +81,8 @@ export interface StructShape {
 }
 
 export interface SealedSlot {
+  /** The ancestor that first declared a shared slot, if any. */
+  readonly declaredBy?: IrClassShape;
   readonly field: Field;
   readonly storage: SlotStorage;
 }
@@ -270,7 +272,8 @@ export function sealedShapes(
     const parent = family ? shapes.get(family)! : root;
     const own = new Map(fields.map((field) => [field.name, field]));
     const slots = new Map<string, SealedSlot>();
-    for (const [key, slot] of parent.slots) slots.set(key, { ...slot, field: own.get(key) ?? slot.field });
+    for (const [key, slot] of parent.slots)
+      slots.set(key, { ...slot, declaredBy: slot.declaredBy ?? parent.shape, field: own.get(key) ?? slot.field });
     for (const [key, field] of own) if (!slots.has(key)) slots.set(key, { field, storage: storage(field.type) });
     const descriptors = [...slots].map(([key, slot]) => ({ name: slotOf(key), type: slot.storage.type }));
     shapes.set(target, { shape: shapeOf(classIds.get(target)!, name, [HEADER, ...descriptors], parent.shape), slots });
