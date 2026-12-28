@@ -15,14 +15,24 @@
  */
 import { type Blank, isPureInitializer, withBlanks } from "./deadcode-elide.js";
 import { directExportNames, hasModifier } from "./resolve/module-specifiers.js";
-import { isBindingSiteName, isNonReferenceName } from "./shared/binding-writes.js";
+import {
+  identifierWritesOf,
+  isBindingSiteName,
+  isLexicalBindingWrite,
+  isNonReferenceName,
+} from "./shared/binding-writes.js";
+import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { isDeferredModulesFile } from "./shared/contracts/deferred-modules.js";
 import { isDecorated, isStaticElement } from "./shared/class-syntax.js";
+import { memberOn } from "./shared/intrinsic-prototype-writes.js";
 import { importedNamespaces } from "./shared/module-requests.js";
+import { outermostTransparent, skipTransparentExpressions } from "./shared/transparent-expressions.js";
 import { forEachChild, ts } from "./ts-api.js";
 
 /** A module's namespace object is used as a value, which reaches every export. */
-const EVERY_EXPORT = "export *";
+const EVERY_EXPORT = "*";
+/** A second edge for a call that passes a module namespace as `this`. */
+const WITH_NAMESPACE = "call with namespace ";
 const exportKey = (name: string): string => `export ${name}`;
 const localKey = (name: string, node: ts.Node): string => `${node.getSourceFile().fileName} ${name}`;
 
@@ -85,6 +95,8 @@ const declaresCode = (node: ts.Node): boolean =>
 /** The places that may use every export, or everything in their file. */
 class Unknowns {
   readonly places = new Set<ts.Node>();
+  /** Exports initialized by arbitrary code and bindings whose value can change. */
+  readonly uncertain = new Map<string, ts.Node>();
   constructor(private readonly areIgnored = false) {}
 
   /** Whether `place`, if there is one, counts. */
@@ -103,10 +115,10 @@ function unreachedOf(
   const units: Unit[] = [];
   const roots = new Set<string>(anyExport ? [EVERY_EXPORT] : []);
   for (const source of sources) addSource(source, source === entry, units, roots, unknowns);
-  return unreachedNodes(units, roots);
+  return unreachedNodes(units, roots, unknowns);
 }
 
-function unreachedNodes(units: readonly Unit[], roots: ReadonlySet<string>): ReadonlySet<ts.Node> {
+function unreachedNodes(units: readonly Unit[], roots: ReadonlySet<string>, unknowns: Unknowns): ReadonlySet<ts.Node> {
   const byKey = new Map<string, Unit[]>();
   for (const unit of units) {
     for (const key of unit.keys) {
@@ -118,9 +130,15 @@ function unreachedNodes(units: readonly Unit[], roots: ReadonlySet<string>): Rea
   const unreached = new Set(units.map(({ node }) => node));
   // A set also iterates what is added on the way.
   const reached = new Set(roots);
-  for (const key of reached)
+  for (const key of reached) {
+    if (key.startsWith(WITH_NAMESPACE)) {
+      const target = key.slice(WITH_NAMESPACE.length);
+      if (unknowns.counts(unknowns.uncertain.get(target))) reached.add(EVERY_EXPORT);
+      for (const unit of byKey.get(target) ?? []) addReceiverUses(unit, target, reached, unknowns);
+    }
     for (const { node, reaches } of byKey.get(key) ?? [])
       if (unreached.delete(node)) for (const next of reaches) reached.add(next);
+  }
   return unreached;
 }
 
@@ -143,7 +161,10 @@ function addSource(
     const own = [...names.map((name) => localKey((name as ts.Identifier).text, node)), ...exportNames.map(exportKey)];
     for (const key of own) {
       // A name that a file gives twice may be an error, which only both of them show.
-      if (declared.has(key)) roots.add(key);
+      if (declared.has(key)) {
+        roots.add(key);
+        unknowns.uncertain.set(key, node);
+      }
       declared.add(key);
     }
     if (isEntry) for (const name of exportNames) roots.add(exportKey(name));
@@ -164,8 +185,10 @@ function addSource(
       } else if (exportClause || isEntry) roots.add(EVERY_EXPORT);
     } else {
       const names = keepsAll ? undefined : inertDeclarationNames(statement);
-      if (!names) addUses(statement, [], roots, unknowns);
-      else {
+      if (!names) {
+        addUses(statement, [], roots, unknowns);
+        for (const name of directExportNames(statement)) unknowns.uncertain.set(exportKey(name), statement);
+      } else {
         const reaches = new Set<string>();
         addUses(statement, names, reaches, unknowns);
         add(statement, names, [...directExportNames(statement)], reaches);
@@ -178,8 +201,10 @@ function addSource(
   function addExport(element: ts.ExportSpecifier, keyOf: (name: string) => string): void {
     const reached = keyOf((element.propertyName ?? element.name).text);
     const isKept = keepsAll || (keyOf !== exportKey && !declared.has(reached));
-    if (isKept) roots.add(reached);
-    else add(element, [], [element.name.text], new Set([reached]));
+    if (isKept) {
+      roots.add(reached);
+      unknowns.uncertain.set(exportKey(element.name.text), element);
+    } else add(element, [], [element.name.text], new Set([reached]));
   }
 }
 
@@ -242,11 +267,9 @@ function namespaceReads(source: ts.SourceFile, unknowns: Unknowns): ReadonlyMap<
   const bindings = importedNamespaces(source);
   const reads = new Map(bindings.map(({ text }) => [text, new Set<string>()]));
   const visit = (node: ts.Node): void => {
-    const own = ts.isIdentifier(node) ? reads.get(node.text) : undefined;
-    if (own && !bindings.includes(node as ts.Identifier) && !isNonReferenceName(node as ts.Identifier)) {
-      const { parent } = node;
-      if (ts.isPropertyAccessExpression(parent)) own.add(exportKey(parent.name.text));
-      else if (unknowns.counts(node)) own.add(EVERY_EXPORT);
+    if (ts.isIdentifier(node)) {
+      const own = reads.get(node.text);
+      if (own && !bindings.includes(node) && !isNonReferenceName(node)) addNamespaceUse(node, own, unknowns);
     }
     forEachChild(node, visit);
   };
@@ -254,12 +277,72 @@ function namespaceReads(source: ts.SourceFile, unknowns: Unknowns): ReadonlyMap<
   return reads;
 }
 
+/** (#10362) Both `ns.f()` and `this.f()` in a namespace method pass the namespace on. */
+function addNamespaceUse(node: ts.Expression, reaches: Set<string>, unknowns: Unknowns): void {
+  const access = memberOn(node);
+  let name: string;
+  if (access && ts.isPropertyAccessExpression(access)) name = access.name.text;
+  else if (access && ts.isStringLiteralLike(access.argumentExpression)) name = access.argumentExpression.text;
+  else {
+    if (unknowns.counts(node)) reaches.add(EVERY_EXPORT);
+    return;
+  }
+  const key = exportKey(name);
+  reaches.add(key);
+  let member = outermostTransparent(access);
+  while (ts.isExpressionWithTypeArguments(member.parent)) member = outermostTransparent(member.parent);
+  const use = member.parent;
+  if (
+    (ts.isCallExpression(use) && use.expression === member) ||
+    (ts.isTaggedTemplateExpression(use) && use.tag === member)
+  )
+    reaches.add(WITH_NAMESPACE + key);
+}
+
+/** Follow aliases and the called function's own receiver, including parameters and nested arrows. */
+function addReceiverUses({ node, reaches }: Unit, target: string, reached: Set<string>, unknowns: Unknowns): void {
+  if (ts.isExportSpecifier(node) || ts.isImportSpecifier(node) || ts.isIdentifier(node)) {
+    for (const next of reaches) reached.add(WITH_NAMESPACE + next);
+    return;
+  }
+  const local = (id: ts.Identifier) => localKey(id.text, id);
+  const binding = ts.isVariableStatement(node)
+    ? node.declarationList.declarations.find(
+        ({ name }) => ts.isIdentifier(name) && (target === local(name) || target === exportKey(name.text)),
+      )
+    : ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)
+      ? node
+      : undefined;
+  if (!binding) return;
+  if (binding.name && ts.isIdentifier(binding.name) && unknowns.counts(unknowns.uncertain.get(local(binding.name))))
+    reached.add(EVERY_EXPORT);
+  const value = ts.isVariableDeclaration(binding)
+    ? binding.initializer && skipTransparentExpressions(binding.initializer)
+    : binding;
+  if (!value) return;
+  // Even an identifier admitted by isPureInitializer (such as NaN) can be shadowed.
+  if (ts.isIdentifier(value) && unknowns.counts(value)) reached.add(EVERY_EXPORT);
+  if ((ts.isFunctionDeclaration(value) || ts.isFunctionExpression(value)) && value.body)
+    forEachOwnScopeUse(
+      [...value.parameters, value.body],
+      (use) => use.kind === ts.SyntaxKind.ThisKeyword,
+      (use) => addNamespaceUse(use, reached, unknowns),
+    );
+}
+
 /** Adds what the code of `root` reaches. `own` are the names it declares itself. */
 function addUses(root: ts.Node, own: readonly ts.Identifier[], reaches: Set<string>, unknowns: Unknowns): void {
   const visit = (node: ts.Node): void => {
     // A declaration of the name inside counts too: whether it hides the outer one is not asked.
-    if (ts.isIdentifier(node) && !own.includes(node) && (isBindingSiteName(node) || !isNonReferenceName(node)))
-      reaches.add(localKey(node.text, node));
+    if (ts.isIdentifier(node) && !own.includes(node) && (isBindingSiteName(node) || !isNonReferenceName(node))) {
+      const key = localKey(node.text, node);
+      reaches.add(key);
+      if (isLexicalBindingWrite(node)) unknowns.uncertain.set(key, node);
+    }
+    // A var declaration can store into an existing binding, including in loop heads.
+    if (ts.isVariableDeclaration(node) || ts.isForInStatement(node) || ts.isForOfStatement(node))
+      for (const { target } of identifierWritesOf(node))
+        if (!own.includes(target)) unknowns.uncertain.set(localKey(target.text, target), target);
     // `import()` and `require` answer a namespace object.
     const isWhole = node.kind === ts.SyntaxKind.ImportKeyword || ts.isExternalModuleReference(node);
     if (isWhole && unknowns.counts(node.parent)) reaches.add(EVERY_EXPORT);
@@ -269,7 +352,7 @@ function addUses(root: ts.Node, own: readonly ts.Identifier[], reaches: Set<stri
 }
 
 function evalName(source: ts.SourceFile): ts.Node | undefined {
-  if (!source.text.includes("eval")) return undefined;
+  if (!source.text.includes("eval") && !source.text.includes("\\u")) return undefined;
   const visit = (node: ts.Node): ts.Node | undefined =>
     ts.isIdentifier(node) && node.text === "eval" && !isNonReferenceName(node) ? node : forEachChild(node, visit);
   return visit(source);
