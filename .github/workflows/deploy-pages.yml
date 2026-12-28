@@ -237,9 +237,29 @@ jobs:
           git push origin HEAD:labs/graph-data
 
       - name: Upload Pages artifact
+        id: upload
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist/pages
+
+      # The upload can finish before the run lists its artifact. Only retry the read, never the deployment.
+      - name: Verify the Pages upload is listed
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+        run: |
+          set -eu
+          : "${ARTIFACT_ID:?missing Pages upload ID}"
+          path="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages"
+          for delay in 1 2 4 8; do
+            sleep "$delay"
+            if listed=$(gh api "$path" --jq '.artifacts[] | select(.expired == false) | .id') && [ "$listed" = "$ARTIFACT_ID" ]; then
+              exit 0
+            fi
+          done
+          echo "::error::Could not confirm Pages artifact $ARTIFACT_ID for run $GITHUB_RUN_ID."
+          exit 1
 
       # In the same job (#9610): a job of its own waits for a runner again, ten minutes behind a busy queue.
       - name: Deploy to GitHub Pages
