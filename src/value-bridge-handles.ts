@@ -122,7 +122,7 @@ function memoryHelpers(helper: HelperWriter): string {
 }
 
 /** Lets go of the values from the number `from` on. */
-export const FORGET =
+const FORGET =
   `for (let i = from; i < ${B}kept; i++) ${B}numbers.delete(${B}values[i]); ` +
   `if (from < ${B}kept) ${B}values.length = ${B}kept = from;`;
 
@@ -208,7 +208,7 @@ export function handleBridge(
   names: PreludeTarget["names"],
   texts: TextWay = "packs",
   callsMain = false,
-  component?: { handles: ReadonlySet<string>; extend: (helper: HelperWriter) => string },
+  component?: { handles: ReadonlySet<string>; extend: (helper: HelperWriter, forget: string) => string },
 ): HandleBridge {
   const sources = new BridgeSources();
   const program = JSON.stringify(specifiers.program);
@@ -229,7 +229,7 @@ export function handleBridge(
     (target) => target.mayAnswerOther || !takesOnlyNumbers(target) || component?.handles.has(target.exportName),
   );
   if (bridged.length > 0) addValueFunctions(sources, bridged, names, texts);
-  if (component) sources.add(component.extend(sources.helper));
+  if (component) sources.add(component.extend(sources.helper, FORGET));
   return sources.finish(specifiers.bridge);
 }
 

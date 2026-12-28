@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The parts of the value bridge that depend on a particular WIT world. */
 import { COMPONENT_CALL, RUN_REALM_JOBS, VALUE_BRIDGE_PREFIX as B } from "../../shared/contracts/value-bridge-abi.js";
-import { FORGET } from "../../value-bridge-handles.js";
 import type { HelperWriter } from "../../value-bridge-helpers.js";
 import type { ComponentWorld } from "./world.js";
 
@@ -9,12 +8,12 @@ export function componentBridge({ imports, functions, wide, resources, character
   const handles = new Set(functions.filter((fn) => !fn.direct).map((fn) => fn.coreName));
   const names = imports.map((fn) => fn.coreName);
   const declarations = names.map((name, i) => `import { ${B}host${i} as ${name} } from "./${B}values.js";`).join("\n");
-  function extend(helper: HelperWriter) {
+  function extend(helper: HelperWriter, forget: string) {
     const code: string[] = [];
     const channels = resources.some((r) => typeof r !== "string");
     if (imports.length || channels) {
       code.push(`function ${COMPONENT_CALL}(id, args) { return 0; }`);
-      code.push(`function ${B}forgetImport(from){${FORGET}}`);
+      code.push(`function ${B}forgetImport(from){${forget}}`);
       imports.forEach(({ params, async }, i) => {
         const args = params.map((_, j) => "p" + j).join(", ");
         code.push(`export function ${B}host${i}(${args}) {
