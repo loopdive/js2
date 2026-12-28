@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { NeutralModule } from "./helpers/neutral-programs.js";
 import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
@@ -102,7 +104,7 @@ function fixture(extraKeys: number, target = "C.prototype", primitives = true) {
   `;
 }
 
-const literal = (mod: WasmModule, index: number, name: string) =>
+const literal = (mod: WasmModule | NeutralModule, index: number, name: string) =>
   mod.globals[index]!.init.some((op) => op.op === "i32.const" && op.value === nativeStringLiteralHash(name));
 
 function observedBoundRead(op: Instr) {
@@ -233,26 +235,26 @@ function directReads(
   let different = 0;
   for (const fn of mod.functions) {
     const [, load, save] = fn.body;
-    const seen = new WeakSet<Instr[]>();
-    function lower(ops: Instr[]) {
+    const seen = new WeakSet<NeutralInstr[]>();
+    function lower(ops: NeutralInstr[]) {
       if (seen.has(ops)) return;
       seen.add(ops);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
         walkChildren(op, lower);
-        if (op.op !== "call" || absoluteFuncIndex(mod, op.funcIdx) !== get) continue;
+        if (op.op !== "call" || physicalFunctionIndex(mod, op.funcIdx) !== get) continue;
         const test = ops[i - 4],
           key = ops[i - 2],
           receiver = ops[i - 1];
         if (key?.op !== "global.get" || receiver?.op !== "local.get") continue;
         if (mixed && literal(mod, key.index, "inherited")) continue;
-        if (test?.op === "call" && absoluteFuncIndex(mod, test.funcIdx) === guard && ops[i - 3]?.op === "if") {
+        if (test?.op === "call" && physicalFunctionIndex(mod, test.funcIdx) === guard && ops[i - 3]?.op === "if") {
           ops.splice(i - 4, 2);
           i -= 2;
         }
         if (literal(mod, key.index, "peerValue")) {
           // Both objects inherit this getter. Search from a but pass b as its receiver.
-          if (load?.op !== "call" || absoluteFuncIndex(mod, load.funcIdx) !== receiverLayout.receiver)
+          if (load?.op !== "call" || physicalFunctionIndex(mod, load.funcIdx) !== receiverLayout.receiver)
             throw new Error("Missing method receiver");
           if (save?.op !== "local.set" || save.index === receiver.index) throw new Error("Expected distinct locals");
           ops[i - 3] = localGet(save.index);
@@ -266,10 +268,10 @@ function directReads(
   if (mode === "bare") {
     // Since #8090 a constant-key store asks the guard too. The calls that are left ask a copy.
     const kept = mod.functions.push({ ...mod.functions[guard]!, name: "keptGuard" }) - 1;
-    const seen = new WeakSet<Instr>();
+    const seen = new WeakSet<NeutralInstr>();
     for (const fn of mod.functions)
       walkInstructionDag(fn.body, (op) => {
-        if (op.op !== "call" || seen.has(op) || absoluteFuncIndex(mod, op.funcIdx) !== guard) return;
+        if (op.op !== "call" || seen.has(op) || physicalFunctionIndex(mod, op.funcIdx) !== guard) return;
         seen.add(op);
         op.funcIdx = kept;
       });

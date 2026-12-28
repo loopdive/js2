@@ -15,7 +15,7 @@ import {
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { descriptorStoreKey, literalName } from "./literal-property-key.js";
+import { descriptorStoreKeyAt, literalName } from "./literal-property-key.js";
 import type { ModuleFieldStorage } from "./module-field-storage.js";
 
 type Module = PhysicalModuleStorage<NeutralInstr>;
@@ -55,10 +55,11 @@ export function moduleObjects(mod: Module, plan: ModuleFieldStorage, storage: nu
       ifEmpty([nil, globalSet(index)]),
     );
   let writer: NeutralInstr | undefined;
-  function barrier(op: NeutralInstr) {
+  function barrier(ops: NeutralInstr[], at: number) {
+    const op = ops[at]!;
     if (!bindings.size || op.op !== "record.set" || op.type !== propEntry || op.field !== PROP_ENTRY_FIELD.value)
       return;
-    const name = descriptorStoreKey(mod, op, plan);
+    const name = descriptorStoreKeyAt(mod, ops, at, plan);
     if (name !== undefined && !names.has(name)) return;
     if (!writer) {
       const retire = mod.functions.length;

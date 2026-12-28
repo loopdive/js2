@@ -151,7 +151,7 @@ function numberBoxFixture() {
   const f64: ValType = { kind: "f64" };
   const ext: ValType = { kind: "externref" };
   base.types.push(
-    { kind: "struct", fields: [{ name: "value", type: f64, mutable: false }] },
+    { kind: "struct", name: "Number", fields: [{ name: "value", type: f64, mutable: false }] },
     { kind: "func", params: [f64], results: [ext] },
     { kind: "func", params: [ext], results: [f64] },
     { kind: "func", params: [ext], results: [i32] },

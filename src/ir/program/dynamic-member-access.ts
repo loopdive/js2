@@ -115,6 +115,7 @@ export interface MemberAccessBuilders
   readonly propertyReadBase?: () => IrFuncRef;
   /** (#8863) Whether a site calls the shared function of an access by a computed key. */
   readonly sharesComputedAccess: boolean;
+  readonly testedKey?: (key: IrValueId) => boolean;
   /** (#9600) The names whose accesses have shared functions. */
   readonly sharedNames?: SharedNames;
   /** (#9190) Whether the source's accesses by a computed key are {@link MemberSite.guarded}. */
@@ -709,6 +710,10 @@ function generalAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValu
   const call = (shared: SharedMemberAccess, ...value: IrValueId[]) => {
     const helper = SHARED_MEMBER_ACCESS.helperOf(shared);
     const other: Arm = (r) => [sharedCall(instr, helper, [recv, key, ...value], r, b.carrier)];
+    // A likely word lookup can avoid dispatching on a numeric index. The
+    // normal probe checks the current string and ordinary data property.
+    if (shared === "get" && !site.guarded && b.testedKey?.(key) && b.kindsOf(key).includes("string"))
+      return probeRead(b, "js.object.try-read-own-data", recv, key, other)(result);
     return b.kindsOf(key).length === 1 ? elementOr(b, site, other, result) : other(result);
   };
   if (sharesOperands(b, site)) {

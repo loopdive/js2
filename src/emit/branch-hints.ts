@@ -9,7 +9,7 @@ import {
   opensBlock,
   type CodeImmediate,
 } from "../wasm/code-immediates.js";
-import { inlineHotCalls, type HotCall } from "./hot-calls.js";
+import { inlineHotCalls, type HotCall, type HotPath } from "./hot-calls.js";
 import { specializeTypedBranches, type TypedBranch } from "./typed-branches.js";
 import { outlineColdArms } from "./cold-arms.js";
 import { customName } from "./cold-arm-types.js";
@@ -37,6 +37,8 @@ export interface WasmBranchProfile {
   readonly schema: "wasmgc-branch-hints-v1";
   readonly functions: readonly Sample[];
   readonly hotCalls?: readonly HotCall[];
+  /** Absent on older profiles. An empty list authorizes only the first level. */
+  readonly hotPaths?: readonly HotPath[];
   /** Call offsets after cold arms have moved to helpers. */
   readonly outlinedCalls?: readonly HotCall[];
   readonly typedBranches?: readonly TypedBranch[];
@@ -140,6 +142,15 @@ function validateProfile(profile: WasmBranchProfile) {
     for (const edge of sites)
       check(Array.isArray(edge) && edge.length === width && edge.every((i) => Number.isSafeInteger(i) && i >= 0));
   }
+  if (profile.hotPaths !== undefined) {
+    check(Array.isArray(profile.hotPaths) && (profile.hotPaths.length === 0 || profile.hotCalls?.length));
+    for (const route of profile.hotPaths)
+      check(
+        Array.isArray(route) &&
+          (route.length === 5 || route.length === 7) &&
+          route.every((i) => Number.isSafeInteger(i) && i >= 0),
+      );
+  }
   for (const f of profile.functions) {
     check(
       typeof f?.name === "string" &&
@@ -224,7 +235,9 @@ export function applyWasmBranchProfile(
   validateProfile(profile);
   const samples = index(profile.functions, true);
   const input = inspectWasmCode(binary);
-  const expanded = profile.hotCalls?.length ? inlineHotCalls(binary, input, profile.hotCalls) : binary;
+  const expanded = profile.hotCalls?.length
+    ? inlineHotCalls(binary, input, profile.hotCalls, { hotPaths: profile.hotPaths })
+    : binary;
   const inlined = expanded === binary ? input : inspectWasmCode(expanded);
   const typed = profile.typedBranches?.length
     ? specializeTypedBranches(expanded, inlined, profile.typedBranches)
@@ -239,15 +252,15 @@ export function applyWasmBranchProfile(
     const id = key(fn);
     const directions = samples.exact.get(id)?.directions;
     if (directions && targets.exact.get(id) === fn) {
-      const removed = split?.removed.get(j);
-      return removed?.size ? directions.filter((_, i) => !removed.has(i)) : directions;
+      const sources = split?.sources.get(j);
+      return sources ? sources.map((i) => (i === null ? null : directions[i]!)) : directions;
     }
     const source = samples.names.get(fn.name);
     if (source && targets.names.get(fn.name) === fn) return matchWindows(source, fn);
   });
   if (split && profile.outlinedCalls?.length) {
     const copied = new Map<number, Direction[]>();
-    const late = inlineHotCalls(split.binary, output, profile.outlinedCalls, { directions, copied });
+    const late = inlineHotCalls(split.binary, output, profile.outlinedCalls, { outlined: { directions, copied } });
     if (late !== split.binary)
       return writeBranchHints(late, inspectWasmCode(late), ({ j }) => copied.get(j) ?? directions[j]);
   }

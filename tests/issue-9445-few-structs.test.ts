@@ -16,8 +16,9 @@ function test() { var reader = new Reader("abc"), token = reader.next(); return 
 const TOKEN = "token.start, token.end";
 
 describe("#9445 structs only where they take enough of the accesses", () => {
-  it("makes none for a small class beside a much larger general one", () =>
-    check(program(TOKEN, ...Array<string>(30).fill("reader.end - reader.at")), []));
+  it("makes none for a small class beside a general one with three times as many accesses", () =>
+    check(program(TOKEN, ...Array<string>(3).fill("reader.end - reader.at")), []));
 
-  it("makes them where a general class is not that much larger", () => check(program(TOKEN, "reader.rest"), ["Token"]));
+  it("makes them where a general class is not that much larger", () =>
+    check(program(TOKEN, TOKEN, "reader.rest"), ["Token"]));
 });
