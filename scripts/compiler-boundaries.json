@@ -4104,6 +4104,14 @@
       "nextBoundary": "The performance report on the command line (#9476): moves with src/cli.ts, its only caller."
     },
     {
+      "path": "src/cli/llvm-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10100",
+      "nextBoundary": "Move with src/cli-build-store.ts, which keys finished builds by the same clang."
+    },
+    {
       "path": "src/cli/source-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7038,6 +7046,14 @@
       "destination": "frontend-ts",
       "owner": "9227",
       "nextBoundary": "The generated files as a library (#9227); moves with library-text.ts."
+    },
+    {
+      "path": "src/node-library/private-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10253",
+      "nextBoundary": "Keep guest file validation and UTF-8 staging with the standalone Node module loader when module-files.ts moves."
     },
     {
       "path": "src/node-library/shipped-modules.ts",

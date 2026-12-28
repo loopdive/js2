@@ -90,7 +90,7 @@ describe("npm compatibility performance coverage", () => {
     expect(pkg.Linter).toBe(api.Linter);
     for (const lane of ["standalone-static", "standalone-dynamic"] as const) {
       const driver = buildNpmCompatPerfDriver(spec, specifier, lane);
-      const program = await resolvedDriverProgram(driverRoot, lane, driver, spec.observeFunctions);
+      const program = await resolvedDriverProgram(driverRoot, lane, driver, spec);
       expect(program.observedFunctionTexts).toHaveLength(1);
       expect(program.observedFunctionTexts[0].at(-1)).toContain("validate.schema");
       const files = Object.keys(program.files);

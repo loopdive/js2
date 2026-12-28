@@ -11,9 +11,6 @@ const SCHEME_TYPES = { __proto__: null, http: 0, https: 2, ws: 3, ftp: 4, wss: 5
 const NOT_SPECIAL = 1;
 const OMITTED = 0xffffffff;
 
-const unsupported = {};
-absent(unsupported, ["idna"]);
-
 const isSpecial = (scheme) => scheme in DEFAULT_PORTS;
 const isSlash = (url, char) => char === "/" || (char === "\\" && isSpecial(url.scheme));
 const isDriveLetter = (text) => /^[a-z][:|]$/i.test(text);
@@ -114,7 +111,49 @@ function parseIPv6(text) {
 const FORBIDDEN_HOST = /[\0\t\n\r #/:<>?@[\\\]^|]/;
 const FORBIDDEN_DOMAIN = /[\0-\x20#%/:<>?@[\\\]^|\x7f]/;
 
-const hasPunycode = (host) => /(?:^|\.)xn--/i.test(host);
+const idna = () => requireBuiltin.library.internalBinding("idna");
+const IDNA_OPTIONS = { checkBidi: true, checkJoiners: true };
+const MAX_IDNA_BYTES = 16384; // ada::idna::max_domain_input_bytes
+
+/** Ada in Node 24.24 checks direction within each label, so a numeric neighbour of an RTL label is valid. */
+function asciiHost(domain, escaped) {
+  if (!/[^\0-\x7f]/.test(domain)) {
+    const ascii = domain.toLowerCase();
+    // The simple ASCII path bypasses Ada's IDNA input limit. It also keeps malformed ACE labels.
+    if (ascii.length > MAX_IDNA_BYTES && (escaped || ascii.includes("xn-"))) return null;
+    return ascii;
+  }
+  if (domain.length > MAX_IDNA_BYTES) return null;
+  if (domain.length * 3 > MAX_IDNA_BYTES) {
+    let bytes = 0;
+    for (const char of domain) {
+      const code = char.codePointAt(0);
+      bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+      if (bytes > MAX_IDNA_BYTES) return null;
+    }
+  }
+  // Split on the four IDNA separators. Let UTS 46 map case, including a final Greek capital sigma.
+  const labels = domain.split(/[.\u3002\uff0e\uff61]/);
+  for (let i = 0; i < labels.length; i++) {
+    const ascii = idna().toASCII(labels[i], IDNA_OPTIONS);
+    if (ascii === null) return null;
+    labels[i] = ascii;
+  }
+  return labels.join(".");
+}
+
+/** Only decode the ACE labels. An opaque host retains its case and may contain invalid Punycode. */
+function unicodeHost(host) {
+  if (host.length > MAX_IDNA_BYTES || !host.includes("xn--")) return host;
+  return host
+    .split(".")
+    .map((label) => {
+      if (!label.startsWith("xn--") || /[A-Z]/.test(label)) return label;
+      const result = idna().toUnicode(label, IDNA_OPTIONS);
+      return result.error ? label : result.domain;
+    })
+    .join(".");
+}
 
 /** The host as it is written, or null. */
 function parseHost(text, special) {
@@ -123,12 +162,12 @@ function parseHost(text, special) {
   let domain;
   try {
     // What is no UTF-8, or no percent-encoding, holds a character that no domain has.
-    domain = decodeURIComponent(text).toLowerCase();
+    domain = decodeURIComponent(text);
   } catch {
     return null;
   }
-  if (/[^\0-\x7f]/.test(domain) || hasPunycode(domain)) unsupported.idna();
-  if (domain === "" || FORBIDDEN_DOMAIN.test(domain)) return null;
+  domain = asciiHost(domain, text.includes("%"));
+  if (domain === null || domain === "" || FORBIDDEN_DOMAIN.test(domain)) return null;
   return endsInNumber(domain) ? parseIPv4(domain) : domain;
 }
 
@@ -437,7 +476,7 @@ module.exports.pathToFileURL = (path, isWindows, hostname) => {
 
 module.exports.format = (href, hash, unicode, search, auth) => {
   const url = parseRecord(href, null);
-  if (unicode && hasPunycode(url.host ?? "")) unsupported.idna();
+  if (unicode && url.host !== null) url.host = unicodeHost(url.host);
   if (!hash) url.fragment = null;
   if (!search) url.query = null;
   if (!auth) url.username = url.password = "";
@@ -456,5 +495,4 @@ module.exports.domainToASCII = (domain) => {
   return updateHost(url, domain, false) ? url.host : "";
 };
 
-// A domain with a label in Punycode does not come here: `parseHost` refuses it by name.
-module.exports.domainToUnicode = module.exports.domainToASCII;
+module.exports.domainToUnicode = (domain) => unicodeHost(module.exports.domainToASCII(domain));

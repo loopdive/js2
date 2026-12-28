@@ -19,6 +19,8 @@ import {
   eq,
   eqz,
   ge,
+  geU,
+  gt,
   tee,
   get,
   if_,
@@ -31,6 +33,7 @@ import {
   sel,
   set,
   shl,
+  sub,
   xor,
 } from "./regexp-pattern-compiler/dsl.js";
 import {
@@ -300,8 +303,13 @@ export const foldedCharArm = () => consumeUnit(and(get(INB), eq([...get(CH), ...
 export const anyArm = () => consumeUnit(anyMatches(get(A)));
 export const classArm = (operands: Operands) => consumeUnit(classMatches(operands, get(A), get(B)));
 
-/** OP is the first opcode of the preferred path. A and B still hold
- * the split targets, so read that opcode's operands relative to A. */
+/** CHAR, ANY and CLASS are the contiguous single-unit opcodes 0..2. */
+export function loadUnitOpcode(operands: Operands): NeutralInstr[] {
+  return geU(c(ReOp.CLASS), tee(OP, readProg(operands.i32ArrayTypeIdx, 0, A)));
+}
+
+/** OP is the first opcode at A. Keep both operands of the enclosing
+ * split or assertion intact in case execution must resume there. */
 export function choiceUnitMatches(operands: Operands): NeutralInstr[] {
   const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, A);
   return sel(
@@ -647,25 +655,15 @@ export function anchorArm(operands: Operands, eol: boolean): NeutralInstr[] {
  * in a lookbehind (dir -1) is the one before sp.
  */
 function neighbourUnit(operands: Operands, after: boolean): NeutralInstr[] {
-  const { strDataTypeIdx: strDataIdx } = operands;
-  return [
-    { op: "local.get", index: SP },
-    after ? { op: "local.get", index: SLEN } : { op: "i32.const", value: 0 },
-    after ? { op: "i32.lt_s" } : { op: "i32.gt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: SDATA },
-        { op: "local.get", index: SOFF },
-        { op: "local.get", index: SP },
-        { op: "i32.add" },
-        ...((after ? [] : [{ op: "i32.const", value: 1 }, { op: "i32.sub" }]) satisfies NeutralInstr[]),
-        { op: "sequence.get_unsigned", type: strDataIdx },
-      ],
-      else: [{ op: "i32.const", value: -1 }],
-    },
-  ];
+  const present = after ? lt(get(SP), get(SLEN)) : gt(get(SP), c(0));
+  const at = add(get(SOFF), get(SP));
+  const index = after ? at : sub(at, c(1));
+  return sel(
+    I32,
+    present,
+    [...get(SDATA), ...index, { op: "sequence.get_unsigned", type: operands.strDataTypeIdx }],
+    c(-1),
+  );
 }
 
 /** Push i32 1/0: is the line-boundary neighbour (the unit at sp for EOL, at sp-1 for BOL) a line terminator? */
@@ -1024,18 +1022,18 @@ function recursiveLookaround(operands: Operands): NeutralInstr[] {
   ];
 }
 
-/** An exact CHAR miss decides even a long assertion before any capture can
- * change. A hit decides it only before MATCH. Otherwise recurse from the
- * original position with the full step budget. */
+/** A unit miss decides even a longer assertion before any capture can
+ * change. A hit decides it only before MATCH. Otherwise recurse from
+ * the original position with the full step budget. */
 export function lookaroundArm(operands: Operands): NeutralInstr[] {
   const fallback = recursiveLookaround(operands);
   if (operands.inlineLiteralAssertions === false) return fallback;
-  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, A);
-  // A CHAR operand is a UTF-16 code unit, never neighbourUnit's -1 sentinel.
+  const next = readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH, A);
   const unit = sel(I32, lookBehind(), neighbourUnit(operands, false), neighbourUnit(operands, true));
-  const decided = andThen(eq(word(0), c(ReOp.CHAR)), [
-    ...set(TMPI, eq(unit, word(1))),
-    ...or(eqz(get(TMPI)), eq(word(INSTR_WIDTH), c(ReOp.MATCH))),
+  const decided = andThen(loadUnitOpcode(operands), [
+    ...set(INB, ge(tee(CH, unit), c(0))),
+    ...set(TMPI, choiceUnitMatches(operands)),
+    ...or(eqz(get(TMPI)), eq(next, c(ReOp.MATCH))),
   ]);
   // A mask miss decides only a forward assertion strictly inside the subject.
   // At the end an anchor could match. Colliding bits always take the full path.
@@ -1043,7 +1041,7 @@ export function lookaroundArm(operands: Operands): NeutralInstr[] {
   const possible = or(get(B), c(~LOOKAROUND_STARTS));
   const bit = shl(c(1), neighbourUnit(operands, true));
   const miss = and(lt(get(SP), get(SLEN)), eqz(and(possible, bit)));
-  // A nonempty mask proves the first opcode is SPLIT, so the CHAR test cannot apply.
+  // A nonempty mask proves the first opcode is SPLIT, so the unit test cannot apply.
   const known = sel(I32, mask, [...set(TMPI, c(0)), ...miss], decided);
   return if_(known, if_(xor(get(TMPI), negatedAssertion()), inc(PC), set(FAILED, c(1))), fallback);
 }

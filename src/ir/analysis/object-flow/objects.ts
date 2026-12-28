@@ -146,8 +146,8 @@ export interface Code {
   readonly isClass?: boolean;
 }
 
-/** The property that the language gives an object, by name. */
-type Inherent = (name: string) => Known | undefined;
+/** A property the language gives the object. Only a read supplies `run` to invoke a getter on the receiver. */
+type Inherent = (name: string, run?: Run) => Known | undefined;
 
 /** How an object starts out. */
 export interface Shape {
@@ -159,7 +159,7 @@ export interface Shape {
   /** Names that can be such properties, where the language gives only these. */
   readonly inherentNames?: readonly string[];
   /** What a key that the file does not spell can give of those properties. */
-  readonly unspelled?: (key: typeof ANY | typeof NUMBERED) => Known | undefined;
+  readonly unspelled?: (key: typeof ANY | typeof NUMBERED, run: Run) => Known | undefined;
   /** An array, or another object that the language iterates by itself. */
   readonly isIterable?: boolean;
   /**
@@ -546,11 +546,11 @@ export class AbstractObject {
     if (setters.length > getters.length) found.add(UNDEFINED);
     found.add(this.#others);
     if (canMeet(this.#elementKey, key)) found.add(this.elements);
-    if (key === ANY || key === NUMBERED) found.add(this.shape.unspelled?.(key) ?? NONE);
+    if (key === ANY || key === NUMBERED) found.add(this.shape.unspelled?.(key, run) ?? NONE);
     const others = this.#standIns();
     for (const other of others) other.read(key, run, found, NONE, seen);
     if (typeof key === "string" && this.isAlways(key)) return;
-    const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
+    const inherent = typeof key === "string" ? this.shape.inherent?.(key, run) : undefined;
     if (inherent) {
       found.add(inherent);
       // Where even the name is unknown, as on the global object, it can be a prototype's.

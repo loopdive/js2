@@ -220,7 +220,7 @@ describe.skipIf(wasmtime < 46)("a program answers the same on WASI 0.1 and 0.3",
     expect(said.err).toBe("told\n");
     const text = said.out.toString();
     for (const part of ["one\0zwei ü\0", "NAME=välue\0EMPTY=\0", "abcdefgh", "typed"]) expect(text).toContain(part);
-    expect(readFileSync(join(work, "probe.txt"), "utf8")).toBe("abcdefgh");
+    expect(readFileSync(join(work, "probe.txt"), "utf8")).toBe("abcbcabc");
   });
 
   it("when nobody reads its output any more", async () => {

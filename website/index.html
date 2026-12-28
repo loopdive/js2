@@ -3810,13 +3810,7 @@ match (value) {
       <section class="section-pad" id="node-compatibility">
         <div class="intro">
           <h2>Node.js compatibility.</h2>
-          <p>
-            On
-            <time datetime="2026-12-28">28 December 2026</time>
-            we ran the js2 port’s unit tests and a sample of the Node.js v24.24.0 test suite for the
-            <code>node:path</code>
-            module.
-          </p>
+          <p>Node.js support is a work in progress. Some APIs are still missing.</p>
         </div>
         <div class="features-grid node-results">
           <article class="feature-card">
@@ -3827,25 +3821,22 @@ match (value) {
             </p>
             <progress aria-label="Port unit tests passed" value="683" max="683"></progress>
             <p>
-              These 36 suites cover module loading, files, streams, compression and HTTP servers. Support is partial.
-              For example, programs cannot launch child processes.
+              36 suites ·
+              <time datetime="2026-12-28">28 Dec 2026</time>
             </p>
           </article>
           <article class="feature-card">
-            <h3>Node.js · node:path</h3>
+            <h3>Node.js v24.24.0 · node:path</h3>
             <p>
-              <strong>15 / 16</strong>
-              test files passed
+              <strong>15 / 15</strong>
+              test files passed on Linux
             </p>
-            <progress aria-label="Upstream path test files passed" value="15" max="16"></progress>
-            <p>
-              JS² compiled the original Node.js tests to WasmGC. One Windows-only test skipped itself on the Linux
-              target. The runner counts that skip as a failure.
-            </p>
+            <progress aria-label="Upstream path test files passed on Linux" value="15" max="15"></progress>
+            <p>One additional file runs only on Windows.</p>
           </article>
         </div>
         <div class="compatibility-report-actions">
-          <a class="btn-outline" href="./node-compatibility.csv" download>Results by file (CSV)</a>
+          <a class="btn-outline" href="./node-compatibility/">View test results</a>
           <a class="btn-outline" href="./demos/node/">Try Node.js programs</a>
         </div>
         <article class="node-workerd" id="node-workerd">
@@ -4000,6 +3991,7 @@ match (value) {
         <div class="compatibility-report-actions">
           <span class="compatibility-report-label">28 Dec 2026 · Wasmtime 52.0.1</span>
           <a class="btn-outline" href="./wasi-compatibility.csv" download>All results (CSV)</a>
+          <a class="btn-outline" href="./demos/native-sandbox/">Try sandbox permissions</a>
           <a class="btn-outline" href="https://github.com/WebAssembly/wasi-testsuite/tree/de056c60895ff589996da758c91200cda41feebe">
             Official WASI tests
           </a>
@@ -4412,6 +4404,7 @@ document.querySelector("#account"); // null
               <li><a href="#wasi-compatibility">WASI Compatibility</a></li>
               <li><a href="./packages/">Packages to Download</a></li>
               <li><a href="./demos/module-sandbox/">Module Sandbox</a></li>
+              <li><a href="./demos/native-sandbox/">Native Sandbox</a></li>
               <li><a href="./demos/package-sandbox/">Package Sandbox</a></li>
               <li><a href="./demos/python-import/">Python Import</a></li>
               <li><a href="./demos/edge/">Servers and Shop Rules</a></li>
