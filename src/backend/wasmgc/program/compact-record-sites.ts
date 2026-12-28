@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import { withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
@@ -35,7 +36,7 @@ interface ConstructorPart {
 }
 
 /** How the parts of a constructor are found and what they write. */
-interface ConstructorReader {
+interface ReceiverReader {
   readonly mod: PhysicalModuleStorage<NeutralInstr>;
   readonly calls: CallOperands;
   readonly source: RecordSlots;
@@ -43,6 +44,9 @@ interface ConstructorReader {
   readonly slots: NativeReceiverSlots;
   /** The calls that write a key on an object. */
   readonly writes: Sought;
+}
+
+interface ConstructorReader extends ReceiverReader {
   /** The entry of the constructor that the closure of `entry` holds in a field. */
   readonly captured: (entry: number, field: number) => number | null | undefined;
 }
@@ -68,6 +72,14 @@ function constructedParents({ mod, calls, slots }: ConstructorReader, entry: num
   };
 }
 
+function receiverPart({ mod, source, prologue }: ReceiverReader, index: number): ConstructorPart | undefined {
+  const fn = mod.functions[index]!;
+  const receiver = prologue?.(fn);
+  if (!receiver) return undefined;
+  const saved = fn.body[receiver.end - 2];
+  return { index, write: source.set, isReceiver: (origin) => origin === saved };
+}
+
 /**
  * What `new` runs on the object after it entered the function `entry`: a class's field initializer, then the
  * constructor's body, either of which can be missing. A constructor used as a value can have a forwarding entry before
@@ -76,15 +88,8 @@ function constructedParents({ mod, calls, slots }: ConstructorReader, entry: num
  * and then runs the initializer. Undefined where the entry takes no object, or the parent is not known.
  */
 function constructorParts(reader: ConstructorReader, entry: number): Construction | undefined {
-  const { mod, calls, source, slots, prologue, captured } = reader;
-  const bodyAt = (index: number): ConstructorPart | undefined => {
-    const fn = mod.functions[index]!;
-    const receiver = prologue?.(fn);
-    if (!receiver) return undefined;
-    const saved = fn.body[receiver.end - 2];
-    return { index, write: source.set, isReceiver: (origin) => origin === saved };
-  };
-  const direct = bodyAt(entry);
+  const { mod, calls, source, slots, captured } = reader;
+  const direct = receiverPart(reader, entry);
   if (direct) return { parts: [direct] };
   const { define } = source;
   const { body } = mod.functions[entry]!;
@@ -96,7 +101,7 @@ function constructorParts(reader: ConstructorReader, entry: number): Constructio
     if (PASSES_OPERANDS.has(body[at]!.op)) continue;
     const index = calls.target(body[at]);
     if (index === undefined || !mod.functions[index]) break;
-    const forwarded = bodyAt(index);
+    const forwarded = receiverPart(reader, index);
     if (forwarded) return { parts: [...parts, forwarded] };
     takesObject ||= index === slots.receiver;
     const held = parentAt(at);
@@ -115,20 +120,49 @@ function constructorParts(reader: ConstructorReader, entry: number): Constructio
 }
 
 /** The globals of the literal keys that `part` writes on the new object, `undefined` where one is not known. */
-function writtenKeys({ mod, calls, slots, writes }: ConstructorReader, part: ConstructorPart): number[] | undefined {
+function writtenKeys(
+  { mod, calls, slots, writes }: ReceiverReader,
+  part: ConstructorPart,
+  minimum = 0,
+): number[] | undefined {
   const fn = mod.functions[part.index]!;
+  const rows = rowsOf(fn.body, writes);
+  if (rows.length < minimum) return undefined;
   const { origin } = localOrigins(fn);
   const keys: number[] = [];
-  for (const row of rowsOf(fn.body, writes)) {
+  for (const row of rows) {
     const { ops, i: at, op } = siteAt(row);
     if (calls.target(op) !== part.write) continue;
     const object = calls.operand(ops, at, 4);
-    if (object !== undefined && !part.isReceiver(origin(ops, object))) continue;
+    // A compact layout must account for possible writes. A lower bound counts only proven ones.
+    if (object === undefined ? minimum > 0 : !part.isReceiver(origin(ops, object))) continue;
     const key = origin(ops, calls.operand(ops, at, 3));
     if (key?.op !== "global.get" || !literalPropertyKey(mod.globals[key.index], slots.hashedString)) return undefined;
     keys.push(key.index);
   }
   return keys;
+}
+
+/** A cost signal only. Writes on a receiver can outgrow a compact record even in a program
+ * with no large prototype. The wide writer must still check every actual layout and prototype. */
+export function hasWideReceiver(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  source: RecordSlots,
+): boolean {
+  // The added helpers have a fixed cost. Look for enough names to fill even a doubled property table.
+  const minimum = 2 * NATIVE_OBJECT_INITIAL_CAPACITY;
+  const prologue = receiverPrologue(mod, slots);
+  if (!prologue) return false;
+  const writes = seek([], mod, { calls: [source.set] });
+  const reader = { mod, slots, source, prologue, writes, calls: callOperands(mod) };
+  for (const index of mod.functions.keys()) {
+    const part = receiverPart(reader, index);
+    if (!part) continue;
+    const keys = writtenKeys(reader, part, minimum);
+    if (keys && new Set(keys).size >= minimum) return true;
+  }
+  return false;
 }
 
 /**

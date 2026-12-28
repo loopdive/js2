@@ -159,7 +159,7 @@ put(A.made);`;
   );
 
   it(
-    "only a program with receiver layouts and unknown constructors holds them",
+    "these short constructors use wide records only with a large prototype",
     async () => {
       const holds = async (source: string) => {
         const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });

@@ -9,7 +9,8 @@
 // address in an i32, and a function is its slot in the function table. (#8647) In a closed module the tag of a boxed
 // reference is the number of the object's type.
 
-import type { ValType } from "../../wasm/model/instructions.js";
+import { constant } from "../../wasm/model/constants.js";
+import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
 import { NO_OBJECT } from "../../wasm/model/neutral-instructions.js";
 import type { RecordRole } from "../../wasm/model/record-roles.js";
@@ -196,6 +197,15 @@ export class DeclaredTypes {
     return { first: tag, last: tag };
   }
 
+  /** Null, or zero for a number. */
+  zero(type: ValType): number | bigint {
+    if (this.isValue(type)) return this.encoding.nil;
+    return type.kind === "i64" ? 0n : 0;
+  }
+  /** `[] -> [reference]`: null of `type`. */
+  null(type: ValType): Instr {
+    return constant({ type, value: this.zero(type) });
+  }
   /** Whether a value of `type` is a whole `JSValue`. */
   isValue(type: ValType): boolean {
     switch (type.kind) {
