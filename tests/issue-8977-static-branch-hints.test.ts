@@ -320,10 +320,13 @@ ${copy}`,
         () => optimizeBinaryAsync(input, { level, wasmBranchProfile: trained(input) }),
       );
     const repeated = [line, line, ""].join("\r\n");
-    const result = await run(repeated);
-    expect(result.optimized).toBe(true);
-    expect(result.warning).toBe(O4_BR_ON_FLATTEN_OMISSION);
-    expect(hintsOf(result.binary)).toEqual([[1, 1]]);
+    for (const diagnostic of [repeated, line + line, line + line + "\n\n"]) {
+      const result = await run(diagnostic);
+      expect(result.optimized).toBe(true);
+      expect(result.warning).toBe(O4_BR_ON_FLATTEN_OMISSION);
+      expect(hintsOf(result.binary)).toEqual([[1, 1]]);
+    }
+    expect((await run(line + line + "Cast")).optimized).toBe(false);
     expect((await run(repeated, 3)).optimized).toBe(false);
     expect((await run(" " + repeated)).optimized).toBe(false);
     expect((await run(line + "\n" + "x".repeat(241))).optimized).toBe(false);

@@ -153,6 +153,9 @@ const route = new Named("https://:sub.example.org/docs/:section/:id(\\\\d+)?#*",
 const result = route.exec("HTTPS://DOCS.EXAMPLE.ORG/Docs/Math/42#toc");
 console.log(route.hasRegExpGroups, result.hostname.groups.sub, result.pathname.groups.section, result.pathname.groups.id, result.hash.groups[0]);
 console.log(route.test("https://a.example.org/docs/Math"), route.test("https://a.example.org/docs/Math/abc"));
+const unicode = new Named("https://café.example/:item");
+console.log(unicode.hostname, unicode.test("https://xn--caf-dma.example/tea"));
+console.log(new Named({hostname:"xn--h78h.com"}).exec("http://🚲.com/").hostname.input);
 try { new URLPattern({pathname:"/:id/:id"}); } catch (e) { console.log(e.code); }`;
   const { printed, errors } = await runOnIrPath(source, { platform: "node" });
   expect(errors).toEqual([]);
@@ -160,6 +163,8 @@ try { new URLPattern({pathname:"/:id/:id"}); } catch (e) { console.log(e.code); 
     "true true",
     "true docs Math 42 toc",
     "true false",
+    "xn--caf-dma.example true",
+    "xn--h78h.com",
     "ERR_INVALID_URL_PATTERN",
   ]);
 });

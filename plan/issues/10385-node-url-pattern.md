@@ -55,7 +55,7 @@ dictionary, exposes absent captures as own properties with value
 `undefined` and propagates exceptions from the caller's getters.
 
 On 2026-12-28 the generated library grew by 22,499 bytes relative to
-`e86bbc419395c3`. Its new records contain the matcher modules. The
+`e2c0e3e307e3af`. Its new records contain the matcher modules. The
 constructor previously selected a short stub. It now also selects the
 URL parser. The library source selected for `URL`, `URLSearchParams`,
 `domainToASCII`, `events.EventEmitter`, `path.join`, `buffer.Buffer` and
@@ -83,16 +83,15 @@ in the compiled module. The three original parallel test files for
 All 78 existing tests in the Node bindings and globals suites passed,
 as did type checking and the generated library check.
 
-The compiled program agreed byte for byte on 366 of 369 entries.
-Cases 152, 153 and 154 (zero-based) need the international hostname
+All 369 entries agreed byte for byte in the compiled program, including
+the 44 rejected patterns. Before merging `e2c0e3e307e3af` from upstream,
+cases 152, 153 and 154 (zero-based) needed the international hostname
 support in [#10141](https://github.com/loopdive/js2/pull/10141).
-In a second compilation we used that PR's URL and IDNA bindings, with
-no other change. All 369 entries then agreed, including the 44 rejected
-patterns. This PR leaves IDNA in its own change.
+The public API test also checks a Unicode hostname, an ASCII label in
+Punycode and a URL with an emoji in its hostname.
 
 On 697 additional input pairs we compared backslashes, punctuation,
 default ports, component normalization, relative URLs, optional and
-repeated captures and Unicode names. The combined build matched all
+repeated captures and Unicode names. The Wasm program matched all
 values. In eight of those pairs the same three named groups enumerate
 in a different order than they do with Node's native unordered map.
-The standalone change also differs on six international hostname cases.

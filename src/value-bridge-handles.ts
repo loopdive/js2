@@ -25,13 +25,7 @@ import {
 import { ADDRESS_CALL, MAILBOX_CALLS } from "./shared/contracts/text-copy-abi.js";
 import { RUNS_LATER } from "./compiler/global-libraries.js";
 import { type BridgedExport, takesOnlyNumbers } from "./value-bridge-exports.js";
-import {
-  type HelperWriter,
-  type ParamType,
-  preludeTarget,
-  type PreludeTarget,
-  usedTypedArrays,
-} from "./value-bridge-helpers.js";
+import { type HelperWriter, type ParamType, preludeTarget, type PreludeTarget } from "./value-bridge-helpers.js";
 import { valuePrelude } from "./value-bridge-prelude.js";
 
 export interface HandleBridge {
@@ -244,9 +238,6 @@ function addValueFunctions(
   // Untyped code takes any value as it is. What `valuePrelude` returns are the lines between the helpers.
   const untyped = targets.map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
   sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper, text }));
-  // The IR path tells typed arrays apart, so the caller need not know the declared type.
-  const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
-  if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
   // Every handle (even for undefined) is nonnegative. Report a hole with -1 in the same call as a read.
   sources.number(
     `${B}array_at`,
