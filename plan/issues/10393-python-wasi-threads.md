@@ -73,8 +73,10 @@ test_threading, test_threading_local, test_threadsignals, test_free_threading,
 test_thread_local_bytecode and test_threadedtempfile. Each target used
 --timeout-ms 900000 with the five freshly compiled C test extensions.
 
-All 74 focused project tests in 12 files passed. The new production test
-failed on the previous build at the reported thread name. A C extension
+All 74 focused project tests in 12 files passed. The regression in
+`tests/issue-10103-python-interpreter.test.ts` checks the reported
+thread name and preserves thread-local state across a failed start.
+It failed on the previous build at the reported thread name. A C extension
 created, set, read and deleted keys with a destructor twice and received
 ENOSYS from pthread_create. It compiled against the same headers as C++.
 The native and Wasm programs agreed. The Wasm probe also confirmed the
