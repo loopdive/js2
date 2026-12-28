@@ -287,15 +287,25 @@ export function functionSiteTexts(
   return texts;
 }
 
-/** (#10041) Only a dynamic body with exactly these literal parameter arguments can use the sample.
- * The selected function still has to pass the runtime checks on the callee and every argument. */
+/** A literal parameter must match. A bare template substitution produces a string
+ * whose value, like the body's, is checked at run time along with the constructor. */
+function matchesParameter(arg: ts.Expression, text: string): boolean {
+  if (ts.isStringLiteralLike(arg)) return arg.text === text;
+  return (
+    ts.isTemplateExpression(arg) &&
+    arg.head.text === "" &&
+    arg.templateSpans.length === 1 &&
+    arg.templateSpans[0]!.literal.text === ""
+  );
+}
+
 function acceptsSample(site: FunctionSite, parts: readonly string[]): boolean {
   const args = site.arguments;
   return (
     !!args?.length &&
     args.length === parts.length &&
     !ts.isSpreadElement(args[args.length - 1]!) &&
-    args.slice(0, -1).every((arg, i) => ts.isStringLiteralLike(arg) && arg.text === parts[i])
+    args.slice(0, -1).every((arg, i) => matchesParameter(arg, parts[i]!))
   );
 }
 

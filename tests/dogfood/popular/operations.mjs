@@ -15,6 +15,9 @@ function probe(sampleOp, samples, call, named = false) {
     samples,
   });
 }
+// Observe constructor arguments in a separate Node process. Keep the driver identical.
+const profiledProbe = (...args) => Object.freeze({ ...probe(...args), observeFunctions: true });
+
 export const popularSpecs = {
   semver: probe("semver.major(version)", ["3.2.1", "12.5.0", "1.0.0-beta.3"], (p, s) => p.major(s)),
   minimatch: probe(
@@ -68,7 +71,7 @@ export const popularSpecs = {
   ),
   "emoji-regex": probe("emojiRegex().test(text)", ["🎉", "hello", "🐈"], (p, s) => Number(p().test(s))),
   "wrap-ansi": probe("wrapAnsi(text, 5).length", ["ab cd ef", "ab", "longer line"], (p, s) => p(s, 5).length),
-  ajv: probe("Ajv.validate(string schema)", ["a", "abc", "longer"], (p, s) =>
+  ajv: profiledProbe("Ajv.validate(string schema)", ["a", "abc", "longer"], (p, s) =>
     Number(new p().validate({ type: "string", minLength: 3 }, s)),
   ),
   "eslint-visitor-keys": probe(
