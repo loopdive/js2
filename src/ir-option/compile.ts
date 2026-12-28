@@ -29,12 +29,18 @@ import { runTimeCode } from "../compiler/run-time-code-library.js";
 import { loadTypescriptPackage } from "../frontend/typescript-package.js";
 import { ts } from "../ts-api.js";
 import { OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
-import { type BridgedExport, callableExports, isIdentifierName, type ExportTypes } from "../value-bridge-exports.js";
+import {
+  type BridgedExport,
+  callableExports,
+  isIdentifierName,
+  takesOnlyNumbers,
+  type ExportTypes,
+} from "../value-bridge-exports.js";
 import type { KernelImage } from "../frontend/python/staged/kernels.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
-import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
+import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
 import { withPythonModules } from "../compiler/python-modules.js";
@@ -308,6 +314,7 @@ function addBridge(
   queues: (word: RegExp) => boolean,
   { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
+  handles?: ReadonlySet<string>,
 ): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
@@ -316,6 +323,7 @@ function addBridge(
     queues,
     requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
     callsMain,
+    handles,
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
@@ -454,6 +462,11 @@ async function withOptimizedLibrary(result: CompileResult, options: CompileOptio
   return { ...result, libraryModule: library };
 }
 
+function componentFailure(entry: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return failResult([entryRow(entry, "Component Model: " + message, "error")]);
+}
+
 /** Finish checking before Prepared builds its own syntax trees. Only source texts, mappings and results cross over. */
 async function prepareForIr(
   given: IrPathProgram,
@@ -483,6 +496,8 @@ async function prepareForIr(
     const message = `The arrays and clocks of Python's libraries compile for WasmGC only, not for target "${target}"`;
     return failResult([entryRow(given.entry, message, "error")]);
   }
+  if (python.withKernels && (options.component || options.wit))
+    return failResult([entryRow(given.entry, "Python kernels cannot be packaged as components", "error")]);
   if (python.withKernels) {
     const { compileWithKernels } = await import("../compiler/python-program.js");
     return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
@@ -503,7 +518,7 @@ async function prepareForIr(
   if (nodeLacks.length) return failResult(lackRows(nodeLacks));
   const duplicate = duplicateSource(program.files);
   if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
-  if (options.checkTypes && !options.skipSemanticDiagnostics) {
+  if ((options.checkTypes && !options.skipSemanticDiagnostics) || (!isCommand && (options.wit || options.component))) {
     const lacks = await loadTypescriptPackage().catch(({ message }: Error) => message);
     if (lacks) return failResult([entryRow(program.entry, lacks, "error")]);
   }
@@ -544,6 +559,15 @@ async function prepareForIr(
   // The host gets the functions of a Python program. Its other names, and what a `main` is, mean nothing to it.
   const isPython = isPythonFile(given.entry);
   const lost = isPython ? [] : lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
+  let component: import("../compiler/component/wrap.js").ComponentPlan | undefined;
+  if (options.component || options.wit) {
+    try {
+      const { planComponent } = await import("../compiler/component/wrap.js");
+      component = planComponent(ast, targets, lost, options);
+    } catch (error) {
+      return componentFailure(given.entry, error);
+    }
+  }
   // A module without a function for the outside starts by itself.
   const hasFunctions = targets.length > 0 || callsMain || lost.some(isFunction);
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
@@ -581,7 +605,7 @@ async function prepareForIr(
   const evals = isPython ? undefined : await runTimeCode(ast.sourceFiles, options.runtimeEvalProvider !== false);
   const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
   const entry = hasBridgeEntry
-    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
+    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options, component?.handles)
     : javaScript.entry;
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
   const fitsNone = !fitsImage || isCommand || page !== undefined;
@@ -606,6 +630,7 @@ async function prepareForIr(
   return {
     javaScript,
     entry,
+    component: component?.finish,
     originalEntry: program.entry,
     checkedFile: ast.entryFile.fileName,
     anchor: getApproxSourceLocation(ast.entryFile),
@@ -771,6 +796,13 @@ async function compileOne(
     applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"));
   const compiled = await withOptimizedLibrary(await optimized(result, options), options);
   if (!compiled.success) return compiled;
+  if (plan.component) {
+    try {
+      return { ...compiled, ...(await plan.component(compiled.binary)) };
+    } catch (error) {
+      return componentFailure(given.entry, error);
+    }
+  }
   let optimizedLinear: Promise<CompileResult> | undefined;
   const linearProgram = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
     const own = { ...options, ...linearMemoryOf(options), laneWidth, besideLinear: false, besideNative: false };

@@ -1,23 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // node --import tsx tests/dogfood/python-quopri.mjs /path/to/Python-3.13.18/Lib
-// Exercise the four pure byte helpers. The whole module also imports binascii and sys.
+// Import the complete original module and exercise its four pure byte helpers.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { compileEvaluatedPython, runPython } from "../../src/compiler/python-program.ts";
+import { finderFor, tryImport } from "./python-stdlib-imports.ts";
 
 const directory = process.argv[2];
 if (!directory) throw new Error("Pass the Lib directory of unpacked CPython 3.13.18");
 const source = readFileSync(join(directory, "quopri.py"), "utf8");
-function section(start, end) {
-  const first = source.indexOf(start);
-  const last = source.indexOf(end, first);
-  assert(first >= 0 && last > first, "Expected CPython 3.13.18 quopri.py");
-  return source.slice(first, last);
-}
-const helpers =
-  section("ESCAPE =", "try:") + section("def needsquoting(", "def encode(") + section("def ishex(", "def main(");
 // Supply each input as a literal so the evaluator knows it during translation.
 const probe = Array.from(
   { length: 256 },
@@ -27,13 +19,16 @@ const probe = Array.from(
     '"\n' +
     "print(needsquoting(b, True, True), needsquoting(b, False, False), quote(b), ishex(b), unhex(quote(b)[1:]))\n",
 ).join("");
-const program = compileEvaluatedPython({ name: "main.py", text: helpers + probe }, () => undefined);
-const { output, error } = await runPython(program);
-assert.equal(error, undefined);
 // Only the compiler reads the supplied source. The oracle uses the host's own stdlib.
+const code = "from quopri import needsquoting, quote, ishex, unhex\n" + probe;
 const expected = execFileSync("python3", ["-I", "-"], {
-  input: "from quopri import needsquoting, quote, ishex, unhex\n" + probe,
+  input: code,
   encoding: "utf8",
 });
-assert.equal(output, expected);
-console.log("quopri helpers match CPython for all 256 byte values");
+const find = finderFor(new Map([["quopri.py", source]]));
+for (const backend of ["wasmgc", "linear"]) {
+  const result = await tryImport("quopri.py", source, find, backend, { code, expected });
+  assert.equal(result.source, "supplied", result.error);
+  assert.equal(result.matched, true, result.error ?? result.actual);
+  console.log(backend, "quopri helpers match CPython for all 256 byte values");
+}
