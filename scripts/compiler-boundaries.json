@@ -92,7 +92,8 @@
         "src/frontend/typescript-names.ts",
         "src/frontend/typescript-package.ts",
         "src/frontend/typescript-syntax",
-        "src/frontend/function-export-signature.ts"
+        "src/frontend/function-export-signature.ts",
+        "src/ir/classes/shared-accessors.ts"
       ],
       "required": true,
       "entries": [
@@ -3315,6 +3316,11 @@
       "destination": "ir-core",
       "owner": "7838-prepared-classes",
       "nextBoundary": "Frontend lowering of the initializers decorators add (#10131); moves with class-values.ts."
+    },
+    {
+      "path": "src/ir/classes/shared-accessors.ts",
+      "state": "clean",
+      "layer": "frontend-ts"
     },
     {
       "path": "src/ir/classes/class-values.ts",
