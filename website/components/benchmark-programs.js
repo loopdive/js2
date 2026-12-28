@@ -81,7 +81,7 @@ const NPM_CALLS = {
   redux: "Creates a store and changes it",
   uuid: "Checks an id",
 };
-const NPM_LANES = { WasmGC: "standalone", "Linear memory": "linear" };
+const NPM_LANES = { WasmGC: "standalone", "Linear memory": "linear", Native: "native" };
 
 function npm([rows, { runs }]) {
   const trend = ({ program, build }) =>

@@ -652,9 +652,13 @@ jobs:
       TEST262_IT_TIMEOUT_MS: "300000"
 
     steps:
+      # Sparse checkout can lose its connection while materializing blobs,
+      # after the initial fetch has succeeded. Retry only the setup step.
       - name: Checkout
+        id: shard_checkout
+        continue-on-error: true
         uses: actions/checkout@v5
-        with:
+        with: &shard-checkout
           submodules: recursive
           fetch-depth: 1
           # (#8931) Everything but the folders no shard reads. The merge job
@@ -669,6 +673,11 @@ jobs:
             !/tests/equivalence/
             /tests/test262-*
           sparse-checkout-cone-mode: false
+
+      - name: Checkout shard again after a failed transfer
+        if: steps.shard_checkout.outcome == 'failure'
+        uses: actions/checkout@v5
+        with: *shard-checkout
 
       - name: Setup Node and pnpm (cached)
         uses: ./.github/actions/setup-node-pnpm
