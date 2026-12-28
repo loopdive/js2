@@ -25,6 +25,8 @@ import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
   /** Internal resolved projection requests; all consume the same semantic module. */
+  /** Guest paths indexed by the checker name. Never derived from a normalized host path. */
+  readonly virtualFilenames?: ReadonlyMap<string, string>;
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
   readonly inlineProfile?: {
     readonly profile: CallTargetProfile;

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as path from "path";
 import type { CompileOptions } from "./index.js";
+import { virtualFilename } from "./shared/contracts/virtual-filename.js";
 import { SES_PACKAGE } from "./shared/contracts/ses-package.js";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { resolveCjsLoaderGraph } from "./resolve/cjs-loader-graph.js";
@@ -10,6 +11,16 @@ import { isWasiCommand } from "./target-profile.js";
 export function projectGraphRoot(entry: string): string {
   const boundary = entry.indexOf(`${path.sep}node_modules${path.sep}`);
   return boundary < 0 ? path.dirname(entry) : entry.slice(0, boundary + 1);
+}
+
+/** Use the original project boundary even if key collisions moved the resolver's internal root. */
+export function projectGuestFiles(root: string, keys: ReadonlyMap<string, string>): Record<string, string> {
+  const paths: Record<string, string> = {};
+  for (const [file, key] of keys) {
+    const guest = virtualFilename(path.relative(root, file).split(path.sep).join("/"));
+    if (guest) paths[key] = guest;
+  }
+  return paths;
 }
 
 /**
@@ -33,13 +44,19 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
     ? resolveCjsLoaderGraph(resolvedEntry, rootDir, resolver, {
         exportsEntry: true,
         hasSystem: isWasiCommand(options),
+        privateFs: options?.privateFs,
         hasProcess: options?.platform === "node",
       })
     : keyedProjectGraph(resolveAllImports(resolvedEntry, resolver), rootDir, resolver);
   const entry = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
   return {
     options,
-    program: { files, entry, resolutions: projectResolutions },
+    program: {
+      files,
+      entry,
+      resolutions: projectResolutions,
+      ...(options?.privateFs && { guestFiles: projectGuestFiles(rootDir, fileKeys) }),
+    },
     failures: resolver.getDiagnostics(),
     fileKeys,
     resolvedEntry,

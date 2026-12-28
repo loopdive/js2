@@ -40,10 +40,13 @@ export type PreparedBenchmarkTarget = "standalone" | "linear" | "wasi";
 
 /** A source graph and its entry file, as `compileMulti` takes them. */
 export interface PreparedBenchmarkProgram {
+  /** The source graph has already installed its private files. Give its modules guest URLs. */
+  readonly privateFs?: boolean;
   readonly files: Readonly<Record<string, string>>;
   readonly entry: string;
   /** A package graph resolved on disk keeps its import edges (`keyedProjectGraph`): bare specifiers need them. */
   readonly projectResolutions?: ProjectModuleResolutions;
+  readonly guestFiles?: Readonly<Record<string, string>>;
   /** Argument strings observed in a training run, never the result of a call. */
   readonly observedFunctionTexts?: readonly (readonly string[])[];
 }
@@ -214,6 +217,7 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     target,
     prefer,
     laneWidth,
+    ...(program.privateFs ? { privateFs: true, guestFiles: program.guestFiles } : {}),
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     ...(forcedMisses ? { forcedMisses } : {}),
     ...(options.truthinessProfiling ? { truthinessProfiling: options.truthinessProfiling } : {}),

@@ -872,9 +872,10 @@ function perfLaneInChild(name, lane) {
 async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const spec = getNpmCompatPerfSpec(name);
 
-  let entry;
+  let entry, privateFs;
   try {
     const setup = setupFactory();
+    privateFs = setup.privateFs ?? spec.privateFs;
     entry = packagePerfEntry(setup, hasPopularEntry(name) ? { importPath: setup.pin.entryModule } : spec);
   } catch (error) {
     return packagePerfFailure(spec, errorText(error));
@@ -898,7 +899,11 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
         entry.driverRoot,
         lane,
         buildNpmCompatPerfDriver(spec, entry.specifier, lane),
-        spec.observeFunctions && !reuseStandaloneBinaryPath && !oracleFailure,
+        {
+          observeFunctions: spec.observeFunctions && !reuseStandaloneBinaryPath && !oracleFailure,
+          privateFs,
+          platform: spec.platform,
+        },
       );
     } catch (error) {
       return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
