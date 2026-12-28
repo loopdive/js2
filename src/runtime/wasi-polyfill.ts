@@ -24,6 +24,8 @@
 export function buildWasiPolyfill(options?: { env?: Record<string, string | undefined> }): {
   fd_write: (fd: number, iovs: number, iovs_len: number, nwritten: number) => number;
   fd_read: (fd: number, iovs: number, iovs_len: number, nread: number) => number;
+  fd_pread: () => number;
+  fd_pwrite: () => number;
   proc_exit: (code: number) => void;
   poll_oneoff: (in_ptr: number, out_ptr: number, nsubs: number, nevents_out: number) => number;
   fd_fdstat_set_flags: (fd: number, flags: number) => number;
@@ -94,6 +96,10 @@ export function buildWasiPolyfill(options?: { env?: Record<string, string | unde
       view.setUint32(nread, totalRead, true);
       return 0; // __WASI_ERRNO_SUCCESS
     },
+
+    /** The standard streams have no positions, and there are no files: ESPIPE. */
+    fd_pread: () => 70,
+    fd_pwrite: () => 70,
 
     fd_write(fd: number, iovs: number, iovs_len: number, nwritten: number): number {
       if (!memory) return -1; // EBADF-ish: memory not set

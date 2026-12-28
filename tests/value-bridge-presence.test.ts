@@ -17,6 +17,17 @@ export function visit(x) {
   return [x.length, 1 in x, Object.keys(x), n];
 }
 export function identity(x) { return x; }
+export function match(pattern, text) { return [pattern.test(text), pattern.lastIndex]; }
+export function make(flags, index) {
+  const pattern = new RegExp("a", flags);
+  pattern.lastIndex = index;
+  return pattern;
+}
+export function change(x, y) { x[0] = 42; return [y[0], y.byteOffset, x === y]; }
+export function pair() {
+  const whole = new Uint8Array([0, 5, 7, 9]);
+  return [whole, whole.subarray(1, 3), new Uint16Array(whole.buffer, 2, 1)];
+}
 export function sparse() { return [1, , undefined, ,]; }
 `;
 
@@ -142,5 +153,55 @@ describe.each(["standalone", "linear"] as const)("JavaScript value presence on %
     expect(output[1]).toBe(output);
     expect(output[3]).toStrictEqual(child);
     expect(output[5]).toBe(output[3]);
+  });
+
+  it("preserves RegExp.lastIndex in both directions and keeps changes in the copy", () => {
+    for (const flags of ["g", "y"]) {
+      const pattern = new RegExp("a", flags);
+      expect(api.match!(pattern, "a")).toEqual([true, 1]);
+      expect(pattern.lastIndex).toBe(0);
+      pattern.lastIndex = 1;
+      expect(api.match!(pattern, "a")).toEqual([false, 0]);
+      expect(api.match!(pattern, "ba")).toEqual([true, 2]);
+      expect(pattern.lastIndex).toBe(1);
+      expect((api.make!(flags, 3) as RegExp).lastIndex).toBe(3);
+    }
+  });
+
+  it("copies each backing store once and retains view offsets without changing the source", () => {
+    const bytes = new Uint8Array([0, 5, 7, 0xff]);
+    const view = bytes.subarray(1, 3);
+    expect(api.change!(view, view)).toEqual([42, 1, true]);
+    expect(api.change!(view, bytes.subarray(1))).toEqual([42, 1, false]);
+    expect(api.change!(view, bytes.slice(1))).toEqual([5, 0, false]);
+    expect(bytes[1]).toBe(5);
+
+    const [whole, part, words] = api.pair!() as [Uint8Array, Uint8Array, Uint16Array];
+    expect(part.buffer).toBe(whole.buffer);
+    expect(words.buffer).toBe(whole.buffer);
+    expect(words).toBeInstanceOf(Uint16Array);
+    expect([part.byteOffset, part.length, words.byteOffset, words.length]).toEqual([1, 2, 2, 1]);
+    whole[1] = 99;
+    expect(part[0]).toBe(99);
+    const copied = api.identity!([view, view, new Uint16Array(bytes.buffer)]) as [Uint8Array, Uint8Array, Uint16Array];
+    expect(copied[0]).toBe(copied[1]);
+    expect(copied[2].buffer).toBe(copied[0].buffer);
+    expect(copied[2].buffer).not.toBe(bytes.buffer);
+    expect(new Uint8Array(copied[2].buffer)).toEqual(bytes);
+
+    const odd = new Uint8Array([0xff, 5, 7]);
+    const tail = api.identity!(odd.subarray(1)) as Uint8Array;
+    expect(tail.byteOffset).toBe(1);
+    expect(new Uint8Array(tail.buffer)).toEqual(odd);
+  });
+
+  it("defines __proto__ as an own data field", () => {
+    const object = JSON.parse('{"regular":9,"__proto__":8}');
+    const copy = api.identity!(object);
+    expect(Object.getPrototypeOf(copy)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(copy, "__proto__")).toEqual(
+      Object.getOwnPropertyDescriptor(object, "__proto__"),
+    );
+    expect(copy).toEqual(object);
   });
 });

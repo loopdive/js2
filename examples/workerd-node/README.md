@@ -1,11 +1,12 @@
 # A persistent Node HTTP server on Cloudflare workerd through WASI
 
-[server.js](server.js) serves JSON and echoes a binary upload. The same file
+[server.js](server.js) serves JSON, echoes binary uploads and handles conditional requests. The same file
 runs under Node, under [Cloudflare's node:http](https://developers.cloudflare.com/workers/runtime-apis/nodejs/http/)
 and compiled to Wasm with either compact HTTP or Node’s own modules.
 
-| Mode | HTTP implementation in workerd | Lifetime |
+| Mode | HTTP implementation | Lifetime |
 | --- | --- | --- |
+| `node` (reference) | Native Node outside workerd | One server per process |
 | `native` | Cloudflare's `nodejs_compat` through `httpServerHandler` | One JS server per isolate |
 | `fresh` | js2's compact `node:http` in `command.wasm` | New instance per request |
 | `persistent` (default) | Same `command.wasm` | Reuse one idle instance |
@@ -35,6 +36,8 @@ instance. For two requests in sequence it should go from 1 to 2.
 ```sh
 curl -i http://127.0.0.1:8787/
 curl -i --data-binary 'Grüße 🌍' http://127.0.0.1:8787/echo
+curl -i -H 'X-Request-Id: demo' http://127.0.0.1:8787/headers
+curl -i -H 'If-None-Match: "demo-v1"' http://127.0.0.1:8787/headers
 ```
 
 These commands start their own servers on temporary loopback ports:
@@ -81,7 +84,14 @@ of Node parser errors. It adds a second linear memory and copies bytes.
 
 Pass `--llhttp` to the benchmark to include this mode. Add `--original`
 to compare with the JS parser after building the separate `original.wasm`
-above. The historical table below predates the C option.
+above. To compare all six servers after building both variants, run
+
+```sh
+npx --yes --package=workerd@1.20261223.1 -- node tests/dogfood/workerd-node-test.mjs --original --llhttp
+npx --yes --package=workerd@1.20261223.1 -- node examples/workerd-node/bench.mjs --original --llhttp
+```
+
+Append `--json` to the benchmark to save individual latencies in round order.
 
 ## How reuse and streaming work
 
@@ -100,8 +110,18 @@ above. The historical table below predates the C option.
    stays cached. A trap discards the affected instance. Application globals
    can persist, so they must never hold private data from a previous request.
 
-This local example forwards only the method, request target and body, and
-returns status, content type and body. It handles the demo's responses only.
+[headers.js](headers.js) passes end-to-end fields between Fetch and Node.
+The adapter derives the host from the URL, computes request length and lets
+workerd frame the response. It removes connection-specific fields, including
+those named by `Connection`, and reserves `x-wasm-request` for the counter.
+Fetch can normalize casing and combine field values. Response cookies remain
+separate. Each request head including the request line has a 16 KiB limit
+(431). An oversized response head or transfer-coded response fails with 502.
+
+`GET /headers` returns the supplied `X-Request-Id`, two cookies and an ETag.
+It demonstrates a single exact `If-None-Match` match with a bodyless 304.
+The adapter also omits the body for HEAD, 204 and 205 responses.
+
 There is no filesystem, outbound network, upgrade or durable storage. The
 adapter advances a virtual clock for short scheduler sleeps with a 100 ms
 budget per request and a limit of 256 polls without read progress. Hosted
@@ -109,22 +129,42 @@ Cloudflare Workers have not been tested.
 
 ## Local HTTP latency
 
-One run on a busy Apple Silicon Mac, 2026-12-27, with Node 25.9.0 as the
-client and workerd 1.20261223.1. The unoptimized compact module was
-1,527,907 bytes and the original-module build was 8,839,699 bytes.
+[bench.mjs](bench.mjs) starts one server in a separate process on a new
+loopback port for each mode and round. The modes rotate across six rounds.
+Each process handles 25 warmups per case before measurement and 50 measured
+requests per case. GET and both binary echo sizes are interleaved. The
+first case rotates. Each cell covers 300 sequential requests. Timings
+include the client, local HTTP and reading the last byte. Process startup
+and checks of status, media type, exact bytes and instance reuse are outside
+the timer. The `fresh` mode includes instantiation on every request.
 
-| Mode | GET / p50 | GET / p95 | POST /echo p50 | POST /echo p95 |
-| --- | ---: | ---: | ---: | ---: |
-| native | 1.567 ms | 5.622 ms | 2.068 ms | 6.256 ms |
-| fresh | 6.443 ms | 78.099 ms | 9.688 ms | 89.790 ms |
-| persistent | 2.420 ms | 15.655 ms | 5.894 ms | 40.499 ms |
-| original | 6.206 ms | 57.707 ms | 7.441 ms | 71.387 ms |
+Measured on 2026-12-28 on a shared Apple M4 with Node 25.9.0 and
+workerd 1.20261223.1. Values show **p50 / p95 in milliseconds** with
+the header adapter. Both POST requests use `/echo`.
 
-[bench.mjs](bench.mjs) rotates the order over four rounds with a new
-workerd process per mode each round. Each cell covers 200 sequential
-requests (50 per round after 10 warmups). The timer covers loopback HTTP
-through the last byte, including the 4 KiB echo body. After each request
-the client checks the instance counter and compares status, media type
-and bytes with Node. Only fresh and persistent use identical Wasm and
-isolate the effect of reuse. The tails varied under load. These numbers
-do not predict production latency or include workerd startup.
+| Mode | GET / | POST 4 KiB | POST 64 KiB |
+| --- | ---: | ---: | ---: |
+| `node` | 0.382 / 1.654 | 0.551 / 1.350 | 0.668 / 1.358 |
+| `native` | 0.902 / 1.952 | 1.138 / 2.224 | 1.814 / 3.788 |
+| `fresh` | 4.694 / 7.743 | 6.774 / 11.285 | 32.592 / 56.543 |
+| `persistent` | 1.669 / 3.746 | 3.866 / 7.133 | 27.348 / 41.080 |
+| `original` | 3.693 / 8.396 | 4.368 / 8.243 | 9.868 / 16.687 |
+| `llhttp` | 3.426 / 6.378 | 4.153 / 6.744 | 9.768 / 16.268 |
+
+Native Node had the lowest median for all three cases. With a 64 KiB
+upload, the persistent compact server took 2.8 times as long as llhttp.
+With GET, llhttp took 2.1 times as long as the persistent compact server.
+Only `fresh` and `persistent` use the same binary and isolate reuse.
+
+The two original-module builds were close. With llhttp, median latency
+was 7.2%, 4.9% and 1.0% lower in the three columns. The faster parser
+varied by round. Running the previous example with the same benchmark
+gave the opposite ordering (llhttp medians 3.736, 4.308 and 10.428 ms
+versus 3.580, 4.211 and 10.186 ms for the JS parser). The machine ran
+other jobs during both runs. These results include the WASI bridge,
+memory copies and application code. They cannot establish a parser-only
+speedup or predict hosted latency.
+
+The unoptimized compact module was 1,562,763 bytes. The original Node
+build was 13,504,412 bytes with the JS parser. The C variant used a
+13,317,071-byte server and an 80,565-byte parser.

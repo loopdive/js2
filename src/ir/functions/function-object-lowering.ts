@@ -65,8 +65,8 @@ import {
   namesGlobalProperty,
   realmIntrinsicRead,
 } from "../bindings/identifier-read.js";
-import { checkerOracleOf } from "../modules/module-bindings.js";
-import type { IrFromAstResolver } from "../from-ast.js";
+import { checkerOracleOf, isStatementDynamicModuleCall } from "../modules/module-bindings.js";
+import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { guardedMemberRead, type GuardedKeyContext } from "../dynamic/guarded-keys.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
@@ -723,11 +723,12 @@ export function dynamicMemberRead(
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   receiver: IrValueId,
   cx: FunctionObjectLoweringHost,
+  evaluatedKey?: IrValueId,
 ): IrValueId {
   const sealed = cx.sealedSites?.member(access);
   if (ts.isPropertyAccessExpression(access))
     return sealed ? sealed.readDynamic(cx.builder, receiver) : namedMemberRead(cx.builder, receiver, access.name.text);
-  const key = dynamicMemberKey(access, cx);
+  const key = evaluatedKey ?? dynamicMemberKey(access, cx);
   return sealed
     ? sealed.readDynamic(cx.builder, receiver, key)
     : guardedMemberRead(receiver, access.argumentExpression, key, cx);
@@ -868,6 +869,22 @@ export function lowerPreparedValueCallee(
   if (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))
     return undefined;
   return lowerBindingCall(expr, undefined, host());
+}
+
+/** Whether the call must fetch a dynamic module binding before dispatch. */
+export function readsDynamicModuleCallee(
+  call: ts.CallExpression,
+  name: ts.Identifier,
+  binding: ScopeBinding | undefined,
+  lane: boolean,
+  cx: { readonly resolver?: IrFromAstResolver; readonly directCalls?: ReadonlyMap<ts.CallExpression, unknown> },
+): boolean {
+  const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
+  return (
+    (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
+    !cx.directCalls?.has(call) &&
+    (lane ? inHome(name) : isStatementDynamicModuleCall(call, inHome))
+  );
 }
 
 /**

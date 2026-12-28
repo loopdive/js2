@@ -10,9 +10,11 @@ import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
 import { misplacedDecorators, olderDecoratorErrors } from "../checker/older-decorators.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { llvmObjects } from "./build-store.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
+import { isWasiVersion, wasiFormat } from "../shared/contracts/wasi-version.js";
 import { isWasiCommand, linearMemoryOf, rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import {
   compileMulti,
@@ -22,7 +24,7 @@ import {
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
-import { isNodeLibraryFile, LIBRARY_FILE } from "../shared/contracts/node-library-files.js";
+import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { virtualFilename } from "../shared/contracts/virtual-filename.js";
 import { privateFileError } from "../node-library/private-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
@@ -361,15 +363,6 @@ const languageWarnings = ({
     return { at, message: `${message} (docs/cli.md, "Temporal and Intl").` };
   });
 
-function isAsync(ast: MultiTypedAST, name: string): boolean {
-  return ast.entryFile.statements.some(
-    (statement) =>
-      ts.isFunctionDeclaration(statement) &&
-      statement.name?.text === name &&
-      statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword),
-  );
-}
-
 /**
  * Whether an image has what the options ask: it holds neither frozen built-ins, guarded keys nor a time that stands
  * still, has no text and one module for RegExp, and leaves a program neither the host's strings, a source map nor WebGPU.
@@ -514,7 +507,9 @@ async function prepareForIr(
   // A command has no library beside it.
   const isLinkedInside = options.libraryLink === undefined || options.libraryLink === "static";
   const inLinearMemory = options.target === "linear";
-  const mayTakeLibrary = isCommand && !inLinearMemory && fitsImage && isLinkedInside && mayBeOnLibrary;
+  // The stored command library imports every system call, even ones the 0.3 adapter cannot provide.
+  const preview3 = options.wasiVersion && wasiFormat(options.wasiVersion).startsWith("0.3.");
+  const mayTakeLibrary = isCommand && !preview3 && !inLinearMemory && fitsImage && isLinkedInside && mayBeOnLibrary;
   const nodeLacks: Lack[] = [];
   const program = await withNodeModules(python.program, {
     unsupported: (what, at) => nodeLacks.push({ what, at }),
@@ -610,17 +605,7 @@ async function prepareForIr(
   // Behind a bridge the program is a module, so a Script keeps its goal only without one.
   const opened = openWholeFileFunction(javaScript.files[javaScript.entry]!, hasBridgeEntry);
   if (opened) javaScript.files[javaScript.entry] = opened.text;
-  const evals = isPython
-    ? undefined
-    : await runTimeCode(
-        // On the command image this file is replaced by the loader. Its copy of Function
-        // in Node's primordials must not request a text engine for the program.
-        ast.sourceFiles.filter(
-          ({ isDeclarationFile, fileName }) =>
-            !isDeclarationFile && !(program.onCompiledLibrary && fileName === LIBRARY_FILE),
-        ),
-        options.runtimeEvalProvider !== false,
-      );
+  const evals = isPython ? undefined : await runTimeCode(ast.sourceFiles, options.runtimeEvalProvider !== false);
   const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
   const entry = hasBridgeEntry
     ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options, component?.handles)
@@ -674,7 +659,7 @@ async function prepareForIr(
     // The bridge adds a statement and exports of its own.
     hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
-    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
+    dts: generateDts({ sourceFile: ast.entryFile, checker: ast.checker }, { targets, types }),
   };
 }
 
@@ -682,8 +667,19 @@ async function prepareForIr(
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
  * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
  */
-export const compileOnIrPath = (given: IrPathProgram, options: CompileOptions): Promise<CompileResult> =>
-  compileWithThreads(given, options, compileOne);
+export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+  const { wasiVersion } = options;
+  if (wasiVersion === undefined) return compileWithThreads(given, options, compileOne);
+  if (!isWasiVersion(wasiVersion))
+    return componentFailure(given.entry, `Unknown WASI version '${wasiVersion}' (expected 0.1, 0.2, 0.3 or latest)`);
+  if (!isWasiCommand(options)) return componentFailure(given.entry, "wasiVersion requires a WASI command");
+  const component = wasiFormat(wasiVersion) !== "0.1";
+  if (!component && (options.component || options.wit))
+    return componentFailure(given.entry, "WASI 0.1 is a core module and cannot provide a component or WIT");
+  if (component && options.component === false)
+    return componentFailure(given.entry, "WASI 0.2 and 0.3 require a component");
+  return compileWithThreads(given, { ...options, component }, compileOne);
+}
 
 /**
  * `mayBeOnLibrary`: whether a command can take Node's modules from the compiled library, whose programs share no bytes
@@ -820,7 +816,7 @@ async function compileOne(
   // The optimizer may tell equal types of functions apart where it has the whole program. The engine's calls through its
   // table make it do that, in a form that only engines with garbage collection read.
   const optimized = (result: CompileResult, own: CompileOptions): Promise<CompileResult> =>
-    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"));
+    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"), llvmObjects());
   const compiled = await withOptimizedLibrary(await optimized(result, options), options);
   if (!compiled.success) return compiled;
   if (plan.component) {

@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7628) The values a key expression may evaluate to, as a bounded set. One evaluator for three callers: the realm write
+ * (#7628) The values a key expression may evaluate to, as a bounded set. One evaluator for four callers: the realm write
  * scan (`realm-member-writes.ts`), which resolves names and asks whether a computed read may name a key writer, (#8496)
  * the scan for RegExp operands (`regexp-pattern-operands.ts`), which asks the same of the names it looks for, and the
- * Prepared accessor key (`class-accessor-safety.ts`), which resolves no name and takes one exact value. And the key that
- * a member access spells ({@link memberKeyOf}).
+ * Prepared accessor key (`class-accessor-safety.ts`), which resolves no name and takes one exact value, and (#10243) the
+ * scan for the keys that a program asks for (`asked-keys.ts`). And the key that a member access spells ({@link memberKeyOf}).
  */
 import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -24,7 +24,8 @@ const CAP = 64;
  * the texts `undefined`, `NaN`, `function`, `class` and `[object`: so the domain may leave out the value a `var` holds before its
  * initializer runs (`undefined`, or the realm's global property of that name) and the element a typed array lacks, whose text or sum contains one of them,
  * and no operator of the domain removes text. A caller that asks for a new name has to check both for it: at most this
- * long, and none of those texts in it.
+ * long, and none of those texts in it. (#10243) That holds for the methods of built-ins but for `isNaN`, and a sum of a text
+ * and a number that is not known is any value.
  */
 const LONGEST_ASKED_NAME = 25;
 
@@ -141,6 +142,8 @@ export interface BuiltinKnowledge {
   readonly isTypedArray?: (name: ts.Identifier) => boolean;
   /** The callee is a built-in `Math` method, which answers a number. */
   readonly isMathMethod?: (callee: ts.Expression) => boolean;
+  /** The program may read a global by the name, which it does not declare. */
+  readonly isGlobal?: (name: ts.Identifier) => boolean;
 }
 
 /** What is known of the names in a key. */

@@ -36,7 +36,9 @@ describe("#10137 what is stored about the libraries", () => {
   it("is current: else run node --import tsx scripts/build-library-facts.mts", () => {
     const texts = proven.flatMap((library) => library.parts ?? [library]);
     expect(new Set(texts.map(({ text }) => fnv1a64(text)))).toEqual(LEAVES_BUILT_INS);
-    expect(texts.map(({ library }) => library.name)).toEqual(expect.arrayContaining(["timers", "web-urls"]));
+    expect(texts.map(({ library }) => library.name)).toEqual(
+      expect.arrayContaining(["timers", "web-urls", "console-assert"]),
+    );
   });
 
   it("counts on an audit that walks every function a program can reach", () => {

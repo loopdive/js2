@@ -17,6 +17,7 @@ export const DOM_FREE_LIB_NAME = "lib.no-dom.d.ts";
 export const HOSTLESS_LIB_NAME = "lib.no-host.d.ts";
 
 const REALM_CONSOLE = `interface Console {
+  assert(condition?: unknown, ...data: unknown[]): void;
 ${CONSOLE_METHODS.map((method) => `  ${method}(...data: any[]): void;`).join("\n")}
 }
 declare var console: Console;`;

@@ -24,9 +24,9 @@ import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
-  /** Internal resolved projection requests; all consume the same semantic module. */
   /** Guest paths indexed by the checker name. Never derived from a normalized host path. */
   readonly virtualFilenames?: ReadonlyMap<string, string>;
+  /** Internal resolved projection requests; all consume the same semantic module. */
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
   readonly inlineProfile?: {
     readonly profile: CallTargetProfile;
@@ -48,7 +48,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
         runtimePolicies: policies,
         controls,
         wholeRuntime: input.libraryRole && true,
-        askedKeys: askedKeys(input.sourceFiles, checkerOracleOf(input.checker)),
+        askedKeys: askedKeys(input.sourceFiles, checkerOracleOf(input.checker), input.checker),
         ownsFunctions: true,
       },
       counters,

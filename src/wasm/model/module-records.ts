@@ -112,6 +112,8 @@ export interface ProgramTextSlots {
   readonly oversized: readonly { readonly make: FuncHandle; readonly text: string }[];
   /** The function whose last argument is the source text that a new function object keeps. */
   readonly keepSourceText?: FuncHandle;
+  /** (#10258) The functions that make an error of the message that is their first argument. */
+  readonly makeError: readonly FuncHandle[];
 }
 
 /** Physical slots owned by Prepared native invocation. Scoped adapters save and restore

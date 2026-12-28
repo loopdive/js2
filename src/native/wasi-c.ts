@@ -312,6 +312,18 @@ COLD int wasi_clock(u32 id, u64 *now) {
   *now = (u64)time.tv_sec * 1000000000u + (u64)time.tv_nsec;
   return 1;
 }
+/* The embedder ABI uses milliseconds and unsigned 32-bit samples, both as doubles. */
+static double milliseconds(u32 id) {
+  u64 now;
+  if (!wasi_clock(id, &now)) trap("clock unavailable");
+  return id ? (double)now / 1000000.0 : (double)(now / 1000000u);
+}
+double js2___date_now(void) { return milliseconds(0); }
+double js2___monotonic_now(void) { return milliseconds(1); }
+double js2___random_bits(void) {
+  u32 bits;
+  return getentropy(&bits, sizeof(bits)) ? __builtin_nan("") : (double)bits;
+}
 u32 js2_clock_time_get(const memory *m, u32 id, u64 precision, u32 at) {
   u64 now;
   (void)precision;

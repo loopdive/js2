@@ -1,14 +1,11 @@
-;; Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** WASI Preview 1 calls implemented with the WASI 0.3 host. Keep the WAT in the lazy adapter bundle. */
+export const CALLS_WAT = String.raw`
+;; Two memories. $program belongs to the program, which grows it as it likes, so nothing of ours may live there.
+;; $own holds what the host returns to us. A stream copies straight from and to $program.
 ;;
-;; The calls of `wasi_snapshot_preview1` that a js2 program makes, answered with the interfaces of WASI 0.3.
-;; `scripts/wasi-p3-component.mjs` links this module, the program and the host into one component.
-;;
-;; Two memories. `$program` belongs to the program, which grows it as it likes, so nothing of ours may live there.
-;; `$own` holds what the host returns to us. A stream copies straight from and to `$program`.
-;;
-;; A call that has to wait suspends the whole component until the host has an answer: `run` is an `async func`, so the
+;; A call that has to wait suspends the whole component until the host has an answer: run is an async func, so the
 ;; host can do other work in the meantime.
-(module
   ;; ---- the host ----
   (import "host" "waitable-set.new" (func $waitable-set.new (result i32)))
   (import "host" "waitable-set.wait" (func $waitable-set.wait (param i32 i32) (result i32)))
@@ -57,19 +54,13 @@
   (import "program" "memory" (memory $program 0))
   (import "program" "_start" (func $start))
 
-  ;; What the program imported before this module existed: slot n of the table is call n of the component's list.
-  (import "calls" "table" (table 16 funcref))
-  (elem (i32.const 0) func
-    $fd_read $fd_write $fd_close $fd_fdstat_set_flags $path_open $poll_oneoff $clock_time_get $random_get $environ_sizes_get
-    $environ_get $proc_exit $args_sizes_get $args_get $fd_prestat_get $fd_prestat_dir_name $path_filestat_get)
-
   ;; ---- $own ----
   ;;   0  what a host call returns (longest: what is known of a file, 112 bytes)
   ;; 128  the event of a wait: the waitable, then its payload
   ;; 1024  the descriptors, 32 bytes each
   ;;   +0 kind  +4 its handle  +8 the result of its stream  +12 flags  +16 offset (i64), or the name of a directory
   ;; 65536  standard input that arrived while the program waited for it, one page
-  ;; 131072  what `realloc` hands out, up to the next `free`; the names of the directories stay
+  ;; 131072  what realloc hands out, up to the next free; the names of the directories stay
   (global $kind-closed i32 (i32.const 0))
   (global $kind-input i32 (i32.const 1))
   (global $kind-output i32 (i32.const 2))
@@ -86,13 +77,14 @@
   (global $EINVAL i32 (i32.const 28))
   (global $EMFILE i32 (i32.const 33))
   (global $EPIPE i32 (i32.const 64))
+  (global $ESPIPE i32 (i32.const 70))
 
-  ;; P1 number of each `error-code`, in the order of the WIT files.
+  ;; P1 number of each error-code, in the order of the WIT files.
   (data (memory $own) (i32.const 256) "\1d\19\40")
   (data (memory $own) (i32.const 260)
     "\02\07\08\0a\10\13\14\16\19\1a\1b\1c\1d\1f\20\22\23\25\2b\2c\2e\30\33\36\37\38\3a\3b\3c\3d\3f\40\45\46\4a\4b\1d")
 
-  ;; P1 number of each `descriptor-type`.
+  ;; P1 number of each descriptor-type.
   (data (memory $own) (i32.const 320) "\01\02\03\00\07\04\06\00")
 
   (global $waiting (mut i32) (i32.const 0))
@@ -133,7 +125,7 @@
     (call $file-result.drop (local.get $result))
     (call $returned-errno (i32.const 4)))
 
-  ;; The errno of the `result<T, error-code>` of a file call at 0, whose error is at `error`: that depends on T.
+  ;; The errno of the result<T, error-code> of a file call at 0, whose error is at error: that depends on T.
   (func $returned-errno (param $error i32) (result i32)
     (if (result i32) (i32.load8_u $own (i32.const 0))
       (then (i32.load8_u $own offset=260 (i32.load8_u $own (local.get $error))))
@@ -151,7 +143,7 @@
   (data (memory $own) (i32.const 1056) "\02")
   (data (memory $own) (i32.const 1088) "\02")
 
-  ;; Gives `handle` the lowest free number; -1 when none is left.
+  ;; Gives handle the lowest free number; -1 when none is left.
   (func $describe (param $kind i32) (param $handle i32) (param $flags i32) (result i32)
     (local $fd i32) (local $record i32)
     (local.set $fd (i32.const 3))
@@ -224,7 +216,7 @@
     (i32.and (i32.load $own offset=12 (call $record (local.get $fd))) (local.get $flag)))
 
   ;; ---- output ----
-  ;; The first of `count` buffers from `vectors` on that is not empty; its address in the vector list, or -1.
+  ;; The first of count buffers from vectors on that is not empty; its address in the vector list, or -1.
   ;; (0 is an address like any other.)
   (func $filled (param $vectors i32) (param $count i32) (result i32)
     (loop $next
@@ -235,7 +227,7 @@
       (br $next))
     (unreachable))
 
-  ;; Whether the last `write-all` found nobody left to read.
+  ;; Whether the last write-all found nobody left to read.
   (global $reader-gone (mut i32) (i32.const 0))
 
   ;; Writes until all is taken or the reader is gone; answers how many bytes were taken.
@@ -291,7 +283,8 @@
     (call $stdio-errno (i32.load $own offset=8 (local.get $record))))
 
   ;; A stream of its own for each write, so that its bytes and its error are there when the call returns.
-  (func $write-file (param $fd i32) (param $from i32) (param $length i32) (param $written i32) (result i32)
+  (func $write-file
+    (param $fd i32) (param $from i32) (param $length i32) (param $position i64) (param $written i32) (result i32)
     (local $record i32) (local $taken i32) (local $ends i64) (local $readable i32) (local $writable i32)
     (local $result i32) (local $errno i32)
     (local.set $record (call $record (local.get $fd)))
@@ -303,18 +296,35 @@
         (then (call $file-append (i32.load $own offset=4 (local.get $record)) (local.get $readable)))
         (else
           (call $file-write (i32.load $own offset=4 (local.get $record)) (local.get $readable)
-            (i64.load $own offset=16 (local.get $record))))))
+            (local.get $position)))))
     (local.set $taken (call $write-all (local.get $writable) (local.get $from) (local.get $length)))
     (call $bytes.drop-writable (local.get $writable))
     (local.set $errno (call $file-errno (local.get $result)))
     (if (local.get $errno) (then (return (local.get $errno))))
-    (call $advance (local.get $record) (local.get $taken))
     (i32.store $program (local.get $written) (local.get $taken))
     (i32.const 0))
 
-  (func $advance (param $record i32) (param $by i32)
-    (i64.store $own offset=16 (local.get $record)
-      (i64.add (i64.load $own offset=16 (local.get $record)) (i64.extend_i32_u (local.get $by)))))
+  (func $offset (param $fd i32) (result i64)
+    (i64.load $own offset=16 (call $record (local.get $fd))))
+
+  ;; The descriptor goes on behind the bytes that a call without an error says it moved. Answers the errno.
+  (func $advance (param $fd i32) (param $moved i32) (param $errno i32) (result i32)
+    (if (i32.eqz (local.get $errno))
+      (then
+        (i64.store $own offset=16 (call $record (local.get $fd))
+          (i64.add (call $offset (local.get $fd)) (i64.extend_i32_u (i32.load $program (local.get $moved)))))))
+    (local.get $errno))
+
+  ;; Whether a call at a position can go on: only a file has positions.
+  (func $positioned-errno (param $fd i32) (result i32)
+    (local $kind i32)
+    (local.set $kind (call $kind (local.get $fd)))
+    (if (i32.eq (local.get $kind) (global.get $kind-file)) (then (return (i32.const 0))))
+    (if (i32.or
+          (i32.eq (local.get $kind) (global.get $kind-input))
+          (i32.eq (local.get $kind) (global.get $kind-output)))
+      (then (return (global.get $ESPIPE))))
+    (global.get $EBADF))
 
   ;; Takes the first buffer that is not empty: a program has to call again for the rest anyway.
   (func $fd_write (param $fd i32) (param $vectors i32) (param $count i32) (param $written i32) (result i32)
@@ -331,9 +341,22 @@
     (if (i32.eq (local.get $kind) (global.get $kind-file))
       (then
         (return
-          (call $write-file (local.get $fd) (i32.load $program (local.get $vector))
-            (i32.load $program offset=4 (local.get $vector)) (local.get $written)))))
+          (call $advance (local.get $fd) (local.get $written)
+            (call $write-file (local.get $fd) (i32.load $program (local.get $vector))
+              (i32.load $program offset=4 (local.get $vector)) (call $offset (local.get $fd))
+              (local.get $written))))))
     (global.get $EBADF))
+
+  (func $fd_pwrite
+    (param $fd i32) (param $vectors i32) (param $count i32) (param $position i64) (param $written i32) (result i32)
+    (local $vector i32) (local $errno i32)
+    (local.set $errno (call $positioned-errno (local.get $fd)))
+    (if (local.get $errno) (then (return (local.get $errno))))
+    (local.set $vector (call $filled (local.get $vectors) (local.get $count)))
+    (if (i32.eq (local.get $vector) (i32.const -1))
+      (then (i32.store $program (local.get $written) (i32.const 0)) (return (i32.const 0))))
+    (call $write-file (local.get $fd) (i32.load $program (local.get $vector))
+      (i32.load $program offset=4 (local.get $vector)) (local.get $position) (local.get $written)))
 
   ;; ---- input ----
   (func $open-input
@@ -399,11 +422,11 @@
         (global.set $input-result (i32.const 0))))
     (local.get $errno))
 
-  (func $read-file (param $fd i32) (param $into i32) (param $length i32) (param $read i32) (result i32)
+  (func $read-file
+    (param $fd i32) (param $into i32) (param $length i32) (param $position i64) (param $read i32) (result i32)
     (local $record i32) (local $stream i32) (local $result i32) (local $status i32) (local $got i32) (local $errno i32)
     (local.set $record (call $record (local.get $fd)))
-    (call $file-read (i32.load $own offset=4 (local.get $record)) (i64.load $own offset=16 (local.get $record))
-      (i32.const 0))
+    (call $file-read (i32.load $own offset=4 (local.get $record)) (local.get $position) (i32.const 0))
     (local.set $stream (i32.load $own (i32.const 0)))
     (local.set $result (i32.load $own (i32.const 4)))
     (local.set $status
@@ -414,9 +437,11 @@
     (if (i32.eqz (local.get $got))
       (then (local.set $errno (call $file-errno (local.get $result))))
       (else (call $file-result.drop (local.get $result))))
-    (call $advance (local.get $record) (local.get $got))
     (i32.store $program (local.get $read) (local.get $got))
     (local.get $errno))
+
+  (func $readable-length (param $vector i32) (result i32)
+    (call $at-most (i32.load $program offset=4 (local.get $vector)) (i32.const 0x0fffffff)))
 
   (func $fd_read (param $fd i32) (param $vectors i32) (param $count i32) (param $read i32) (result i32)
     (local $vector i32) (local $kind i32) (local $into i32) (local $length i32)
@@ -425,12 +450,27 @@
     (if (i32.eq (local.get $vector) (i32.const -1))
       (then (i32.store $program (local.get $read) (i32.const 0)) (return (i32.const 0))))
     (local.set $into (i32.load $program (local.get $vector)))
-    (local.set $length (call $at-most (i32.load $program offset=4 (local.get $vector)) (i32.const 0x0fffffff)))
+    (local.set $length (call $readable-length (local.get $vector)))
     (if (i32.eq (local.get $kind) (global.get $kind-input))
       (then (return (call $read-input (local.get $into) (local.get $length) (local.get $read)))))
     (if (i32.eq (local.get $kind) (global.get $kind-file))
-      (then (return (call $read-file (local.get $fd) (local.get $into) (local.get $length) (local.get $read)))))
+      (then
+        (return
+          (call $advance (local.get $fd) (local.get $read)
+            (call $read-file (local.get $fd) (local.get $into) (local.get $length) (call $offset (local.get $fd))
+              (local.get $read))))))
     (global.get $EBADF))
+
+  (func $fd_pread
+    (param $fd i32) (param $vectors i32) (param $count i32) (param $position i64) (param $read i32) (result i32)
+    (local $vector i32) (local $errno i32)
+    (local.set $errno (call $positioned-errno (local.get $fd)))
+    (if (local.get $errno) (then (return (local.get $errno))))
+    (local.set $vector (call $filled (local.get $vectors) (local.get $count)))
+    (if (i32.eq (local.get $vector) (i32.const -1))
+      (then (i32.store $program (local.get $read) (i32.const 0)) (return (i32.const 0))))
+    (call $read-file (local.get $fd) (i32.load $program (local.get $vector))
+      (call $readable-length (local.get $vector)) (local.get $position) (local.get $read)))
 
   ;; ---- files ----
   (func $own-copy (param $from i32) (param $length i32) (result i32)
@@ -507,7 +547,7 @@
       (if (result i64) (local.get $clock) (then (call $monotonic-now)) (else (call $real-now))))
     (i32.const 0))
 
-  ;; When a clock subscription is due, on the monotonic clock. `now` is one reading for all subscriptions of a call.
+  ;; When a clock subscription is due, on the monotonic clock. now is one reading for all subscriptions of a call.
   (func $due (param $subscription i32) (param $now i64) (result i64)
     (local $timeout i64) (local $clock-now i64) (local $sum i64)
     (local.set $timeout (i64.load $program offset=24 (local.get $subscription)))
@@ -521,7 +561,7 @@
     ;; A sum that wrapped is later than any time.
     (select (local.get $sum) (i64.const -1) (i64.ge_u (local.get $sum) (local.get $now))))
 
-  ;; Waits for standard input or for `deadline` (-1: none), whichever is first.
+  ;; Waits for standard input or for deadline (-1: none), whichever is first.
   (func $wait-for-any (param $for-input i32) (param $deadline i64)
     (local $timer i32) (local $status i32)
     (if (i64.ne (local.get $deadline) (i64.const -1))
@@ -624,8 +664,8 @@
         (br $more)))
     (i32.const 0))
 
-  ;; A list of the host at 0, as Preview 1 wants it: `(a)` for arguments, `(name=value)` for the environment, each with
-  ;; a zero behind it. An entry has `$strings` strings of 8 bytes each. The program asks for the sizes first; both calls
+  ;; A list of the host at 0, as Preview 1 wants it: (a) for arguments, (name=value) for the environment, each with
+  ;; a zero behind it. An entry has $strings strings of 8 bytes each. The program asks for the sizes first; both calls
   ;; ask the host anew.
   (func $list-end (param $strings i32) (result i32)
     (i32.add (i32.load $own (i32.const 0))
@@ -682,7 +722,7 @@
     (call $arguments (i32.const 0))
     (call $strings (i32.const 1) (local.get $list) (local.get $into)))
 
-  ;; Copies the string at `string` and `last` behind it; answers where it ends.
+  ;; Copies the string at string and last behind it; answers where it ends.
   (func $put (param $into i32) (param $string i32) (param $last i32) (result i32)
     (memory.copy $program $own (local.get $into) (i32.load $own (local.get $string))
       (i32.load $own offset=4 (local.get $string)))
@@ -699,8 +739,9 @@
     (call $exit (local.get $status))
     (unreachable))
 
-  ;; `wasi:cli/run`: 0 is `ok`.
+  ;; wasi:cli/run: 0 is ok.
   (func (export "run") (result i32)
     (call $start)
     (call $end-outputs)
-    (i32.const 0)))
+    (i32.const 0))
+`;
