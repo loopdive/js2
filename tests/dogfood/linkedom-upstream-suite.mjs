@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // LinkeDOM's test/index.js requires each file as a single unit. Use the public worker
-// build once for the synchronous units that need no private CommonJS modules.
+// build once for the units that need no private CommonJS modules.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,36 +20,68 @@ import {
 const deferred = new Set([
   "test/html/classes.js", // private MIME symbol
   "test/html/document.js", // private DocumentFragment implementation
-  "test/interface/custom-element-registry.js", // whenDefined callbacks
-  "test/interface/mutation-observer.js", // asynchronous delivery
 ]);
 
 // test/assert.js uses Object.is and exits the process on a mismatch. Remember
 // failure outside the body so a test's own try/catch cannot mask an assertion.
 const register = `
-function linkedomUnit(file, body) {
+function linkedomUnit(file, required, body) {
   it(file, () => {
     let count = 0;
     let failure = "";
-    body((actual, expected, message) => {
+    const completion = body((actual, expected, message) => {
       count++;
       if (!Object.is(actual, expected)) {
         failure = message || "assertion " + count + " failed";
         throw new Error(failure);
       }
     });
-    if (failure || !count) throw new Error(failure || "no assertions");
+    function check() {
+      if (failure || !count) throw new Error(failure || "no assertions");
+      if (required && count !== required) throw new Error("Expected " + required + " assertions, got " + count);
+    }
+    if (required) return completion.then(check);
+    check();
   });
 }`;
 
-function unit(root, file) {
-  const source = readFileSync(join(root, file), "utf8");
-  const body = source
+// The original CommonJS test leaves an assignment to node undeclared and
+// registers three promise callbacks before and after the matching defines.
+// Keep their order, then wait for the assertions in all three callbacks.
+function collectDefinitions(source) {
+  const pending = [];
+  const body = source.replace(/^customElements\.whenDefined\(/gm, () => {
+    const name = `definition${pending.length}`;
+    pending.push(name);
+    return `const ${name} = customElements.whenDefined(`;
+  });
+  if (pending.length !== 3) throw new Error("Expected three LinkeDOM whenDefined callbacks");
+  return `let node;\n${body}\nreturn Promise.all([${pending.join(", ")}]);`;
+}
+
+function unit({ file, source }) {
+  let body = source
     .replace(/^const assert = require\('\.\.\/assert\.js'\)\.for\('[^']+'\);$/m, "")
     .replace("global[Symbol.for('linkedom')]", "linkedom");
   if (body.includes("require(") || !body.includes("= linkedom;") || !body.includes("assert("))
     throw new Error(`Unexpected LinkeDOM test dependencies in ${file}`);
-  return `linkedomUnit(${JSON.stringify(file)}, (assert) => {\n${body}\n});`;
+
+  // Pinned 0.18.15 assertion counts from test/assert.js, including late delivery.
+  let required = 0;
+  if (file === "test/interface/custom-element-registry.js") {
+    body = collectDefinitions(body);
+    required = 34;
+  } else if (file === "test/interface/mutation-observer.js") {
+    const start = /^\(async \(\) => \{$/m;
+    if (!start.test(body)) throw new Error("Expected the LinkeDOM mutation observer async test");
+    body = body.replace(start, "return $&");
+    required = 13;
+  }
+  return `linkedomUnit(${JSON.stringify(file)}, ${required}, (assert) => {\n${body}\n});`;
+}
+
+export function linkedomUnits(files) {
+  return [register, ...files.map(unit)].join("\n");
 }
 
 /** Preserve the callback index in both lanes. The shared runner checks the name before scoring. */
@@ -67,8 +99,7 @@ export async function runHarness({ quiet = false } = {}) {
   const source = [
     `import * as linkedom from "./${setup.pin.entryModule}";`,
     UPSTREAM_TEST_SHIM,
-    register,
-    ...selectedFiles.map((file) => unit(root, file)),
+    linkedomUnits(selectedFiles.map((file) => ({ file, source: readFileSync(join(root, file), "utf8") }))),
     UPSTREAM_TEST_EXPORTS,
   ].join("\n");
   const generatedPath = join(setup.root, "units.ts");
