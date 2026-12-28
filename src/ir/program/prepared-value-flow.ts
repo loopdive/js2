@@ -608,11 +608,9 @@ export interface PreparedValues extends KnownKinds {
   readonly pathsOf: (packed: PackedFunction) => ReturnType<typeof preparedPath>;
 }
 
-/** Solve kinds and bounds on the legalized Prepared IR. Only nominal unit references
- * authenticate call targets. Slot and value joins use the same fixed point.
- * `visit` gets the values of one function at a time: the types and definitions
- * of all functions together outweigh the graph, so none outlives its use. */
-export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (values: PreparedValues) => T): T[] {
+// Keep graph construction out of the visitor scope. Even closures that use only
+// the solved facts could otherwise retain the targets, filters and outgoing edges.
+function solveProgramKinds(functions: readonly IrFunction[]) {
   const graph = new KindGraph(KIND_ORDER);
   let next = 0;
   const bodies = functions.map((fn) => {
@@ -643,7 +641,15 @@ export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (v
     const prepared = { directReturn, aliases, fresh: () => next++ };
     addKindFlow(graph, { fn, types: irValueTypes(fn), definitions: definitionsOf(fn), offset, returned, prepared });
   }
-  const lookup = graph.solve();
+  return { bodies, lookup: graph.solve() };
+}
+
+/** Solve kinds and bounds on the legalized Prepared IR. Only nominal unit references
+ * authenticate call targets. Slot and value joins use the same fixed point.
+ * `visit` gets the values of one function at a time: the types and definitions
+ * of all functions together outweigh the graph, so none outlives its use. */
+export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (values: PreparedValues) => T): T[] {
+  const { bodies, lookup } = solveProgramKinds(functions);
   return bodies.map(({ fn, offset, aliases }) => {
     const facts = lookup(offset);
     const types = irValueTypes(fn);

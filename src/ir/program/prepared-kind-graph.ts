@@ -129,9 +129,12 @@ export class KindGraph {
     page[index] = next === undefined && !accepts ? target : { target, accepts, next };
   }
 
+  #flow(source: number): Flow | undefined {
+    return this.#outgoing[Math.floor(source / WIDTH)]?.[source % WIDTH];
+  }
+
   solve(): (offset: number) => KnownKinds {
     const answers = this.#answers;
-    const outgoing = (source: number) => this.#outgoing[Math.floor(source / WIDTH)]?.[source % WIDTH];
     let pending: number[] = [];
     // Only joins and analyzed calls start at bottom. The others contribute
     // the full domain when nothing more is known of them.
@@ -149,7 +152,7 @@ export class KindGraph {
         // Clear first so a backedge can schedule this very value again.
         answers.page(value).flags[value % WIDTH]! &= ~QUEUED;
         const source = answers.factOf(value);
-        let flow: Flow | undefined = outgoing(value);
+        let flow: Flow | undefined = this.#flow(value);
         while (flow !== undefined) {
           const target = typeof flow === "number" ? flow : flow.target;
           const accepts = typeof flow === "number" ? undefined : flow.accepts;
@@ -159,7 +162,7 @@ export class KindGraph {
           const next = widen(source, accepts, facts[index], answers.unknown.kinds);
           if (!next) continue;
           facts[index] = next;
-          if (!(flags[index]! & QUEUED) && outgoing(target) !== undefined) {
+          if (!(flags[index]! & QUEUED) && this.#flow(target) !== undefined) {
             flags[index]! |= QUEUED;
             pending.push(target);
           }
@@ -167,6 +170,6 @@ export class KindGraph {
       }
     }
     // Visitors need the answers only. The edges can die before the first visit.
-    return (offset) => answers.forBody(offset);
+    return answers.forBody.bind(answers);
   }
 }
