@@ -24,6 +24,8 @@
 ## State check
 
 10. [ ] Read `MEMORY.md` — check for stale entries, update if needed
+    - Cloud session that leads the team: subscribe to the main-red alarm, PR 10177 (`subscribe_pr_activity`), unless
+      another session holds it. How to handle one: `docs/ci-policy.md`, "When main turns red".
 11. [ ] Read `plan/log/dependency-graph.md` — check what's ready to work on
 12. [ ] Check `plan/issues/` for any issues with `status: suspended` — these have unfinished work
 13. [ ] Read last session's notes in `project_next_session.md` memory file

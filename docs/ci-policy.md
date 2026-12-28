@@ -95,6 +95,24 @@ only (detected after merge). A failure here does not block a merge.
 | `test262 standalone shard 1..102` | `.github/workflows/test262-sharded.yml`       | Individual shard results feed into `merge shard reports`, which is the required check. Individual shard failures are visible for diagnosis but the aggregated signal is what gates.                                                                                                                                                                                                                                                                                                                                               |
 | `measure-and-gate`                                         | `.github/workflows/benchmark-refresh.yml`     | Same-run benchmark regression gate. Currently informational at the branch-protection level, but the workflow itself fails on substantial PR regressions (§6 below). Promote to required once the expanded suite has a longer stable signal window.                                                                                                                                                                                                                                                                                |
 
+### When main turns red (#10391)
+
+When a workflow turns from green to red on `main`, `.github/workflows/main-red-alarm.yml` writes a comment into the
+standing draft PR [10177](https://github.com/loopdive/js2/pull/10177): the link to the run, the failed jobs and the
+commits since the last green run. One Claude cloud session subscribes to that PR (`subscribe_pr_activity`) and gets each
+comment as a message, also while it is idle.
+
+- **The session** checks that `main` is still red and that nobody fixes it already. When one PR is clearly the cause and
+  the Claude session that opened it can be reached (its link ends the PR's description), it hands the alarm to that
+  session. Otherwise it starts one subagent.
+- **Whoever takes it** finds the cause and opens a fix PR, never weakens a test, and never merges, enqueues or reverts.
+- Only one session can subscribe to a PR. When it is archived, the next lead session subscribes.
+- A row of red runs raises one alarm, and a check that keeps flipping raises the next one only after three hours
+  without red.
+- A new workflow that runs on `main` belongs in the list of the alarm workflow. The test262 workflows have an alarm of
+  their own (§3).
+- By hand, for a workflow that has been red for long: `gh workflow run main-red-alarm.yml -f run_id=<red run>`.
+
 ### Reading a PR's check state — three facts that have each caused a wrong call
 
 **1. A SKIPPED required check SATISFIES the requirement.** A job skipped by its
