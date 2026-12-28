@@ -11,6 +11,7 @@
 #error "Python.h advertises threads but the guest's pthread_create returns ENOSYS"
 #endif
 
+PyMODINIT_FUNC PyInit_mmap(void);
 PyMODINIT_FUNC PyInit_zlib(void);
 PyMODINIT_FUNC PyInit__bz2(void);
 PyMODINIT_FUNC PyInit__lzma(void);
@@ -31,6 +32,7 @@ __attribute__((export_name("js2_allocate"))) void *js2_allocate(uint32_t size) {
 
 __attribute__((export_name("js2_start"))) void js2_start(void) {
   js2_add_folders();
+  PyImport_AppendInittab("mmap", PyInit_mmap);
   PyImport_AppendInittab("zlib", PyInit_zlib);
   PyImport_AppendInittab("_bz2", PyInit__bz2);
   PyImport_AppendInittab("_lzma", PyInit__lzma);

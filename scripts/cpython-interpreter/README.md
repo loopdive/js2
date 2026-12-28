@@ -45,6 +45,21 @@ guest thread would be waiting for itself. WASI polling can report queued data, r
 space and hangup. No host pipe is opened. CPython's vector I/O functions are enabled here
 because both the file and pipe implementations support multiple buffers in one request.
 
+The guest builds CPython's original `Modules/mmapmodule.c`. Anonymous and private
+maps have independent memory. Shared views of a file use ordinary guest storage
+outside the mapped ranges. Inside a range all file descriptors and contained
+views see the same bytes. Flush and final close write changes back a page at
+a time. If allocation fails on final close, the affected range remains part of
+the inode until truncation or deletion. Unlinking or closing a descriptor does
+not invalidate live views.
+
+Linear memory cannot alias two arbitrary virtual addresses. Partially overlapping
+shared ranges that would require moving a live view fail with `EBUSY`. The same
+restriction applies to resizing a shared range while another view exists.
+Only this module defers the file size change until the new storage is available.
+CPython still enforces the usual buffer and access rules. Executable mappings
+are denied. No host files, processes or executable memory are involved.
+
 | File | |
 | --- | --- |
 | `program.c` | what the compiler and the program's host call |
@@ -52,6 +67,7 @@ because both the file and pipe implementations support multiple buffers in one r
 | `paths.c` | resolves up to 40 symbolic links per lookup, relative to their parent or to the guest root. Temporary names can contain raw bytes. The compiler exchanges paths as UTF-8. |
 | `pipes.c` | bounded anonymous pipes shared by guest descriptors, including across subinterpreters |
 | `modes.c` | creation masks and file permissions for the single guest user |
+| `mappings.c` | anonymous memory, independent copies and shared mappings of guest file ranges |
 | `storage.c` | contiguous bytecode and file prefixes, with 4 KiB pages for distant writes and zero reads across holes |
 | `sqlite.c` | SQLite build options and the Unix VFS record locks for the private filesystem |
 | `system.c` | the rest of WASI: the time and random bits from the host, and what does not exist here |
@@ -61,7 +77,7 @@ because both the file and pipe implementations support multiple buffers in one r
 | `calls.s` | calls a function of a package with as many arguments as it takes |
 | `library.mjs` | packs `Lib/` and the guest's `_sysconfigdata` module |
 | `build_settings.py` | reads the WASI Makefile and `pyconfig.h` for packages and the interpreter |
-| `library/` | modules that CPython has in C, for what a program here has no use for: `ssl` and `mmap` can be imported |
+| `library/` | the offline `_ssl` interface used by CPython’s `ssl` module |
 | `extension.py` | builds a package with parts in C, C++ or Rust |
 | `compiler.sh`, `exceptions.c` | clang as the build of a package calls it, and what C++ needs of its runtime |
 
