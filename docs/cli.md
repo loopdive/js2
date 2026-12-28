@@ -386,6 +386,37 @@ Strings, arrays and objects cross the exports
 through `wrapExports`, on `--target standalone` and `--target linear`. The raw
 exports of the instance hold only functions that take and return numbers.
 
+#### Worker
+
+With `--target wasi` and `--native` (in the API with `environment: "wasi"`, also for `target: "linear"`) a program can
+start others on threads of their own, as in Node:
+
+```js
+import { Worker } from "node:worker_threads";
+
+const worker = new Worker(
+  `const { parentPort, workerData } = require("node:worker_threads");
+   parentPort.postMessage(workerData * 2);`,
+  { eval: true, workerData: 21 },
+);
+worker.on("message", (value) => console.log(value)); // 42
+```
+
+- js2 compiles the program of a `Worker` too, so it must know its text: a constant, or what the program puts together
+  from constants before it reads any input. It warns of each other `Worker`, and starting one throws. Files are not supported yet.
+- There are `Worker`, `parentPort`, `workerData`, `isMainThread`, `threadId` and `MessagePort`, with `postMessage`,
+  `terminate`, `ref`, `unref` and the events `message`, `error` and `exit`. A `SharedArrayBuffer` is shared, other data copied.
+  What a worker throws arrives as an `Error` with the same name and message, whatever it was.
+- A native program runs each `Worker` in a process of its own.
+- The `.wasm` file needs a host that starts threads. In Node `runCommand` is one:
+
+```js
+import { readFileSync } from "node:fs";
+import { runCommand } from "@loopdive/js2/threads";
+
+process.exitCode = runCommand(readFileSync("app.wasm"), { args: ["app"], env: process.env });
+```
+
 #### Temporal and Intl
 
 A program that names `Temporal` or `Intl` gets it, compiled from js2's own library, on every

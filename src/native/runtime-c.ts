@@ -45,9 +45,12 @@ COLD __attribute__((noreturn)) void trap(const char *reason);
 typedef struct { u8 *base; u32 pages, max; } memory;
 extern memory *const js2_memories[];
 extern const u32 js2_memory_count;
+/* Those of the module that runs: a thread runs another one than the program does at first. */
+static memory *const *own_memories;
+static u32 own_memory_count;
 COLD int is_in_memory(const u8 *at) {
-  for (u32 i = 0; i < js2_memory_count; i++)
-    if (at >= js2_memories[i]->base && at < js2_memories[i]->base + RESERVED) return 1;
+  for (u32 i = 0; i < own_memory_count; i++)
+    if (at >= own_memories[i]->base && at < own_memories[i]->base + RESERVED) return 1;
   return 0;
 }
 `;
@@ -63,7 +66,10 @@ COLD void write_error(const char *text) {
   }
 }
 static const char *const trap_reasons[] = {TRAP_REASONS};
+/* (#10123) What a program with threads does before it ends early. Whether it told somebody the reason, if there is one. */
+static int (*when_ended)(u32 code, const char *reason);
 COLD __attribute__((noreturn)) void trap(const char *reason) {
+  if (when_ended && when_ended(134, reason)) system_exit(134);
   write_error("js2: the program stopped: ");
   write_error(reason);
   write_error("\n");
@@ -95,14 +101,19 @@ ACCESS(u8) ACCESS(u16) ACCESS(u32) ACCESS(u64)
 
 /* Everything a program needs before its first instruction. */
 void js2_initialize(void);
+static void enter_module(memory *const *memories, u32 count, void (*initialize)(void)) {
+  own_memories = memories;
+  own_memory_count = count;
+  for (u32 i = 0; i < count; i++) memory_reserve(memories[i]);
+  initialize();
+}
 static int argument_count;
 static char **arguments;
 static __attribute__((noinline)) void js2_prepare(int count, char **list) {
   system_start(&count, &list);
   argument_count = count;
   arguments = list;
-  for (u32 i = 0; i < js2_memory_count; i++) memory_reserve(js2_memories[i]);
-  js2_initialize();
+  enter_module(js2_memories, js2_memory_count, js2_initialize);
 }
 `;
 

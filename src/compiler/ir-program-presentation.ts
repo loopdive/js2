@@ -130,6 +130,8 @@ export interface PreparedProfileOptions {
    * still measure. Keep secrets in another process. See docs/untrusted-code.md.
    */
   hideTime?: boolean;
+  /** (#10123) A WASI command that another program starts on a thread: the exception that ends it is for that program. */
+  isThread?: boolean;
 }
 
 export function preparedBackendOptions(
