@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## v0.73.0 - @@DATE@@
+## v0.73.0 - 2026-12-28
 
 **This release has breaking changes.** The compiler is new, the older one is removed, and
 modules run without a JavaScript host. If your compiled code calls functions of the browser
@@ -107,7 +107,20 @@ Version 0.72.0 was prepared but not published. This entry covers everything sinc
 
 ### Test262
 
-@@TEST262@@
+Measured on the code of this release on 2026-12-28, with the same numbers for WasmGC, linear memory and
+native programs:
+
+| Part of test262 | Passed | Tests |
+| --- | ---: | ---: |
+| ES5 to ES2026 | 41,950 | 41,950 |
+| The standard suite, with ES2027 and tests without an edition | 48,621 | 48,621 |
+| `Intl` (ECMA-402) | 3,436 | 3,436 |
+| Staging | 1,475 | 1,487 |
+| Proposals | 562 | 567 |
+
+0.71.0 passed 33,687 of 48,232 tests of the standard suite without a JavaScript host. The runs are public
+([run 52230506070](https://github.com/loopdive/js2/actions/runs/52230506070)). test262 says nothing about
+Node's modules, web APIs or npm packages.
 
 ### New
 
