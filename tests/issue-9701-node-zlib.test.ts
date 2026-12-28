@@ -215,6 +215,10 @@ it("#9701 a WASI command has the `zlib` of Node", { timeout: 900_000 }, async ()
     wasi.lines.filter((line) => line.startsWith("reject:") === sought),
   );
   expect(garbage).toEqual([expect.stringMatching(/^reject: TypeError ERR_TRAILING_JUNK_AFTER_STREAM_END /)]);
-  expect(others).toEqual(node.lines.filter((line) => !line.startsWith("reject:")));
+  // Byte 9 identifies the compressor's OS. js2 writes Unix (3), while Darwin writes 19.
+  const expected = node.lines.filter((line) => !line.startsWith("reject:"));
+  expect(others).toEqual(
+    expected.map((line) => line.replace(/^(gzip: [0-9a-f]{18})[0-9a-f]{2}/, (_, header) => header + "03")),
+  );
   expect([wasi.code, wasi.errors]).toEqual([0, ""]);
 });
