@@ -20,6 +20,7 @@ import {
 } from "../compiler/realm-library-supply.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
+import { virtualFilename } from "../shared/contracts/virtual-filename.js";
 import { type AnalyzeOptions, analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -94,6 +95,7 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly backend?: "wasmgc" | "linear";
   /** (#8054) A Prepared compile of a package graph resolved on disk: the import edges `keyedProjectGraph` found. */
   readonly projectResolutions?: ProjectModuleResolutions;
+  readonly guestFiles?: Readonly<Record<string, string>>;
   /** Candidate argument lists for dynamic Function calls in imported modules. */
   readonly observedFunctionTexts?: readonly (readonly string[])[];
   /** (#8373) The realm libraries a single-source program that names one of their keys gets. */
@@ -1062,6 +1064,10 @@ function presentAnalyzed(
     multiAst: singleSource ? null : ast,
     errors,
     sourcesContent: new Map(ast.sourceFiles.map((source) => [source.fileName, source.text])),
+    ...(options.privateFs && { virtualFilenames: new Map(Object.keys(exactFiles).flatMap(name => {
+      const guest = options.guestFiles ? options.guestFiles[name] : virtualFilename(name);
+      return guest ? [[normalizeMultiFileName(name), guest] as const] : [];
+    })) }),
     diagnosticAnchor: ast.entryFile,
     runEarlyErrorsOnAllowJs: singleSource || options.enforceJsEarlyErrors === true,
     options: pipelineOptions,

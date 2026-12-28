@@ -184,6 +184,8 @@ function __npmCompatPackageOperation(input) {
     nativeOperation: (namespace, input) => (namespace.version === undefined ? input.length : input.length + 1),
   }),
   jsdom: SPEC({
+    privateFs: true,
+    platform: "node",
     sampleOp: "JSDOM(html).querySelectorAll('p').length",
     importPath: "package/lib/api.js",
     staticInput: "<!doctype html><body><p>hello</p></body>",
@@ -285,6 +287,8 @@ function __npmCompatPackageOperation(input) {
     nativeOperation: (namespace, input) => valueOf(namespace)(input).format("YYYY-MM-DD").length,
   }),
   stylelint: SPEC({
+    privateFs: true,
+    platform: "node",
     sampleOp: "typeof stylelint.lint + source.length",
     importPath: "package/lib/index.mjs",
     staticInput: "a { color: red; }",

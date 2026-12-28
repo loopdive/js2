@@ -608,6 +608,13 @@ export interface CompileOptions extends PreparedProfileOptions {
    * today's output; pass `--target node`/`deno` explicitly to scope it.
    */
   platform?: "web" | "node" | "deno";
+  /**
+   * Provide node:fs and node:fs/promises in memory, local to each standalone instance.
+   * Pass true for empty storage, or a map of absolute guest paths to UTF-8 text.
+   * Project modules have virtual file URLs. No host files are mounted.
+   * Incompatible with a WASI command.
+   */
+  privateFs?: boolean | Readonly<Record<string, string>>;
   /** No effect: what a module imports, such as the time for `Date.now()`, follows from its program alone. */
   strictNoHostImports?: boolean;
 }
