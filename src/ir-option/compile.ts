@@ -124,7 +124,10 @@ function duplicateSource(files: IrPathProgram["files"]): string | undefined {
 function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
-  if (options.jsStringBuiltins && (target === "linear" || options.besideLinear || options.besideNative))
+  if (
+    options.jsStringBuiltins &&
+    (options.besideNative || (isWasiCommand(options) && (options.besideLinear || target === "linear")))
+  )
     reasons.push("'jsStringBuiltins' with linear memory");
   if (options.threads && (target !== "linear" || isWasiCommand(options)))
     reasons.push("'threads' for anything but linear memory in a JavaScript engine");
@@ -320,11 +323,12 @@ function addBridge(
   handles?: ReadonlySet<string>,
 ): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
+  const linear = requestedCompileTarget(options) === "linear";
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
     queues,
-    requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
+    options.jsStringBuiltins ? (linear ? "linearMailbox" : "mailbox") : linear ? "memory" : "packs",
     callsMain,
     handles,
   );
@@ -602,7 +606,7 @@ async function prepareForIr(
     !options.webgpu
       ? joinDirectDom(javaScript, page, options.domBatching ?? true, options.domCommandBuffer === true)
       : undefined;
-  if (page && !directPage) joinPage(javaScript, page);
+  if (page && !directPage) joinPage(javaScript, page, options.jsStringBuiltins);
   const runsLater = mayRunLater(ast);
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
   // await at its top level, and the top-level bindings of a script that another file runs have no storage.
@@ -745,6 +749,7 @@ async function compileOne(
         performanceReport: options.performanceReport ?? true,
         hostServices: true,
         directPage: plan.directPage,
+        jsStringBuiltins: options.jsStringBuiltins && !isWasiCommand(options),
         realmLibraries: [
           ...realmLibraries,
           ...[plan.library, thread.library, texts?.library].flatMap((library) => library ?? []),

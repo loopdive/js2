@@ -36,11 +36,12 @@ describe("#9314 strings copied by the engine", async () => {
   // An engine that provides the functions does not list them as imports.
   const provided = Module.imports(module).length === 0;
 
-  it("imports the two copies and nothing else", () => {
+  it("imports the two copies and the length of an incoming JS string", () => {
     expect(result.errors).toEqual([]);
     expect(Module.imports(new Module(result.binary))).toEqual([
       { module: "wasm:js-string", name: "intoCharCodeArray", kind: "function" },
       { module: "wasm:js-string", name: "fromCharCodeArray", kind: "function" },
+      { module: "wasm:js-string", name: "length", kind: "function" },
     ]);
   });
 
@@ -54,12 +55,6 @@ describe("#9314 strings copied by the engine", async () => {
       [false, true].map((jsStringBuiltins) => build(numbers, { fileName: "add.ts", jsStringBuiltins })),
     );
     expect(on!.binary).toEqual(off!.binary);
-  });
-
-  it("is refused with linear memory", async () => {
-    const { success, errors } = await build(PROGRAM, { target: "linear", jsStringBuiltins: true });
-    expect(success).toBe(false);
-    expect(errors[0]!.message).toContain("'jsStringBuiltins' with linear memory");
   });
 
   describe.runIf(provided)("in an engine that has them", () => {
@@ -88,11 +83,11 @@ describe("#9314 strings copied by the engine", async () => {
       expect(() => api.fail!("no such text")).toThrow(new TypeError("no such text"));
     });
 
-    it("keeps no string alive", () => {
-      expect(api.same!("text")).toBe("text");
-      expect((exports[MAILBOX_EXPORT] as WebAssembly.Global).value).toBeNull();
+    it("takes and returns JS strings without exposing mutable storage", () => {
+      expect(exports[MAILBOX_EXPORT]).toBeUndefined();
+      (exports.__js2b_text_receive as Function)("text");
+      expect((exports.__js2b_text_send as Function)((exports.__js2b_text_end as Function)())).toBe("text");
       expect(api.count!("text")).toBe(4);
-      expect((exports[MAILBOX_EXPORT] as WebAssembly.Global).value).toBeNull();
     });
 
     it("works beside the page and the clock, in an optimized module", async () => {
@@ -103,7 +98,7 @@ describe("#9314 strings copied by the engine", async () => {
       expect(page.errors).toEqual([]);
       expect(page.capabilityProviderDiagnostics ?? []).toEqual([]);
       const root = new JSDOM("<main></main>").window.document.querySelector("main")!;
-      const imports = buildCompiledImports(page, { dateNow: () => 1234 }, { domRoot: root });
+      const imports = buildCompiledImports(page, { dateNow: () => 1234 }, { pageAccess: "trusted", domRoot: root });
       const instance = new Instance(new Module(page.binary, BUILTINS), imports as unknown as WebAssembly.Imports);
       imports.setInstance!(instance);
       const { show } = wrapCompiledExports(page, instance.exports) as { show(text: string): string };

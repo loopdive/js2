@@ -9,12 +9,13 @@ import { SHARED_BYTES_CAPABILITY, SHARED_BYTES_IMPORT } from "./shared/contracts
 import { THREAD_HOST_IMPORT } from "./shared/contracts/thread-host.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
-import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
+import { EMBEDDER_PAGE, EMBEDDER_PAGE_TEXT } from "./shared/contracts/page-abi.js";
 import { physicalTypeDefinition } from "./wasm/physical/type-layout.js";
 
 export type CapabilityProviderId = "wasi-preview1" | "embedder";
 
 export interface CapabilityProviderImportContract {
+  readonly optional?: boolean;
   readonly name: string;
   readonly kind: HostImportInventoryEntry["kind"];
   readonly params?: readonly string[];
@@ -27,7 +28,7 @@ export interface CapabilityProviderDefinition {
   readonly importNamespace: string;
   /** When present, every emitted import for this provider must match one of these ABI signatures. */
   readonly imports?: readonly CapabilityProviderImportContract[];
-  /** Require exactly one occurrence of every registered import contract. */
+  /** Require each mandatory import once, and each optional import at most once. */
   readonly completeImportContract?: boolean;
 }
 
@@ -168,11 +169,27 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
       ),
     ],
   ),
-  page: f64Service(
-    EMBEDDER_PAGE,
+  page: capability(
+    EMBEDDER_PAGE.capabilityId,
     ["dom:subtree-read", "dom:subtree-write", "dom:create-element", "dom:event-listen", "dom:style-write"],
-    ["f64"],
-    ["f64"],
+    [
+      provider(
+        "embedder",
+        ["none", "unknown"],
+        "env",
+        [
+          { name: EMBEDDER_PAGE.name, kind: "func", params: ["f64"], results: ["f64"] },
+          {
+            name: EMBEDDER_PAGE_TEXT.name,
+            kind: "func",
+            params: ["externref"],
+            results: ["externref"],
+            optional: true,
+          },
+        ],
+        true,
+      ),
+    ],
   ),
   // (#10122) The memory that programs on several threads share. One module, the same for all of them, has the functions.
   [SHARED_BYTES_CAPABILITY]: capability(
@@ -354,10 +371,10 @@ export function validatePlatformCapabilityRequirements(
       if (
         providerDefinition.completeImportContract &&
         providerDefinition.imports &&
-        (selectedImports.length !== providerDefinition.imports.length ||
-          providerDefinition.imports.some(
-            (expected) => selectedImports.filter((actual) => importContractMatches(actual, expected)).length !== 1,
-          ))
+        providerDefinition.imports.some((expected) => {
+          const count = selectedImports.filter((actual) => importContractMatches(actual, expected)).length;
+          return count !== 1 && !(expected.optional && count === 0);
+        })
       ) {
         report(
           "provider-import-mismatch",

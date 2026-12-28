@@ -6,6 +6,8 @@
 import {
   CONVERSION,
   EXCHANGE_CALL,
+  WRITE_TEXT,
+  READ_TEXT,
   SYMBOL,
   KEPT_TEXT,
   NEXT,
@@ -25,6 +27,7 @@ import {
   TEXT_CALLS,
   VALUE_BRIDGE_PREFIX as B,
 } from "../shared/contracts/value-bridge-abi.js";
+import { MAILBOX_CALLS } from "../shared/contracts/text-copy-abi.js";
 import { type MemberKind, pageObjects } from "./page-objects.js";
 import { errorsOf } from "./page-errors.js";
 import { INSTANCES, LISTENERS, probes, PROTOTYPES, STATICS, SUBCLASSES } from "./page-classes.js";
@@ -173,10 +176,11 @@ function readBytes(tag, length) {
 `;
 
 /** How the program's side of `page-abi.ts` sends values and reads them. Nothing here runs code of the program. */
-const LINE = (parts: ReadonlySet<LibraryPart>, prototyped: boolean): string => `
+const LINE = (parts: ReadonlySet<LibraryPart>, prototyped: boolean, jsStrings: boolean): string => `
 /** The compiler puts the import in place of a call of this, whose argument it must see to be a number. */
 function ${EXCHANGE_CALL}(number) { return number; }
 ${TEXT_CALL_TYPES}
+${jsStrings ? `function ${MAILBOX_CALLS.send}(t) {}\nfunction ${MAILBOX_CALLS.receive}(t) {}` : ""}
 /** A value that is no primitive, list or object of the page: its tag, and its number or the value that follows. */
 class Tagged {
   constructor(tag, content) { this.tag = tag; this.content = content; }
@@ -201,7 +205,11 @@ function writeText(text) {
     writeHead(${TAG.keptText}, textCount++);
     ${EXCHANGE_CALL}(+text.length);
   } else writeHead(${TAG.text}, text.length);
-  for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(${TEXT_CALLS.unitAt}(text, index));
+  ${
+    jsStrings
+      ? `${MAILBOX_CALLS.send}(text); ${EXCHANGE_CALL}(${WRITE_TEXT});`
+      : `for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(${TEXT_CALLS.unitAt}(text, index));`
+  }
 }
 
 function writeNumber(number) {
@@ -233,7 +241,11 @@ ${parts.has("bytes") ? BYTES.send : ""}  else if (value instanceof Tagged) {
 
 function readText(length) {
   const text = ${TEXT_CALLS.create}(+length);
-  for (let index = 0; index < length; index++) ${TEXT_CALLS.put}(text, index, ${EXCHANGE_CALL}(${NEXT}));
+  ${
+    jsStrings
+      ? `${EXCHANGE_CALL}(${READ_TEXT}); ${MAILBOX_CALLS.receive}(text);`
+      : `for (let index = 0; index < length; index++) ${TEXT_CALLS.put}(text, index, ${EXCHANGE_CALL}(${NEXT}));`
+  }
   return text;
 }
 
@@ -299,7 +311,7 @@ const replaceable = (name: string): string => `Object.defineProperty(globalThis,
 const windowGlobal = (name: string): string =>
   `Object.defineProperty(objectOf(${WINDOW}), "${name}", { configurable: true, get: () => ${name} });`;
 
-export function pageLibrary(names: PageNames): string {
+export function pageLibrary(names: PageNames, jsStrings = false): string {
   const { globals, members: used, realm, statics, probed, mirrored, replaced, parts } = names;
   const when = (part: LibraryPart, text: string, otherwise = ""): string => (parts.has(part) ? text : otherwise);
   const isExtended = parts.has("subclasses");
@@ -323,7 +335,7 @@ export function pageLibrary(names: PageNames): string {
   return `
 ${pageObjects({ members, accessors: prototype, symbols, hasNames: parts.has("names"), hasPrototypes })}
 
-${LINE(parts, hasPrototypes)}
+${LINE(parts, hasPrototypes, jsStrings)}
 const objects = ${when("names", "slots()", "[]")};
 const functions = [];
 const numbers = new Map();

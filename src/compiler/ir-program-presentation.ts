@@ -123,6 +123,10 @@ export interface PreparedProfileOptions {
    * its own questions let time pass, and there is no page.
    */
   hostServices?: boolean;
+  /** Use externref strings at JavaScript imports and exports on either backend.
+   * Requires a JS engine with wasm:js-string (instantiateWasm enables the builtins).
+   * Leave off for portable modules and native hosts. Internal strings keep their native layout. */
+  jsStringBuiltins?: boolean;
   /** Compiler-owned specialization of the page service. */
   directPage?: import("../shared/contracts/direct-dom.js").DirectDom;
   /**

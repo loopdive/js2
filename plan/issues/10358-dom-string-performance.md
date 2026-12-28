@@ -451,3 +451,64 @@ el.textContent = i & 2 ? "selected" : "plain";
 const value = el.getAttribute("data-id");
 if (value !== null && value.length > 0) count++;
 ```
+
+## JS host string ABI on both backends
+
+Opt in with `jsStringBuiltins: true` or `--js-string-builtins`. The adapter
+runs after lowering. Fixed scalar exports take and return strings as
+`externref`, while dynamic values and nested strings use whole-string helpers.
+Page messages keep numeric headers and handles and pass text separately via
+`env.__page_text`. Direct DOM imports continue to use host strings. No host
+reference enters the program heap. The linear adapter copies through a packed
+WasmGC array, retaining at most 128 KiB for reuse. The default linear target
+does not require that array. The native and WASI targets retain their ABI.
+
+### Wrapped string round trip
+
+Run `node --import tsx benchmarks/js-host-strings.mjs --roundtrip`.
+The function returns its input with an exclamation mark appended. Times
+include the wrapper and both copies. Each process alternates the order of the
+two builds, warms up for 8 rounds and measures 31. Median of three process
+medians in µs per call, Node v25.9.0, optimization level 3. Other work ran on
+the machine during these tests, so absolute times varied substantially.
+
+| UTF-16 units | GC default | GC JS strings | Linear default | Linear JS strings |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.99 | 0.16 | 1.32 | 0.22 |
+| 1,024 | 21.83 | 1.33 | 2.74 | 1.69 |
+| 16,384 | 558.68 | 19.01 | 68.22 | 48.75 |
+
+### Should the JS host provide Intl and RegExp?
+
+Run `node --import tsx benchmarks/js-host-strings.mjs`. Node v25.9.0,
+optimization level 3, 100 operations per call. Each of five processes rotates
+the order, warms up for 8 rounds and measures 19. Times are medians of process
+medians in ns per operation. Lower is faster. All receivers are reused.
+Each compiled variant checks 100 individual results against JS before timing.
+The timed loops check an aggregate result.
+
+The page columns use a test double for one host method through the real page
+protocol. The separate direct import probe uses a small hand-written Wasm
+loop with host strings throughout. It omits conversion to the internal string
+layout and estimates the best case for a future specialized import. Neither
+probe changes which implementation the compiler selects for these APIs.
+
+| Operation | JS | Direct probe | GC internal | GC page | Linear internal | Linear page |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RegExp.test, identifier | 13 | 18 | 23 | 1,514 | 30 | 1,470 |
+| RegExp.test, email pattern | 38 | 57 | 34 | 1,102 | 31 | 1,007 |
+| Intl.NumberFormat | 607 | 560 | 46,419 | 3,947 | 37,353 | 3,916 |
+| Intl.DateTimeFormat, UTC | 1,017 | 764 | 15,346 | 3,585 | 15,045 | 3,465 |
+| Intl.Collator | 132 | 140 | 54,656 | 2,006 | 51,777 | 1,942 |
+
+Prefer an explicit JS host option for these Intl methods. Keep the receiver
+in its own realm and reuse it across calls. Only select a direct import when
+construction and method lookup preserve observable behavior. Keep the built-in
+library available for reproducible locale data and hosts without JS. These
+measurements use de-DE and exclude construction. Different ICU data, default
+time zones and options can change results. The machine was under load, so
+the short probe timings do not establish an advantage over JS.
+
+Keep simple RegExp tests internal. The two literal patterns say little about
+dynamic construction or more complex searches. Any future host path should
+check lastIndex, custom exec, captures, callbacks and thrown errors separately.

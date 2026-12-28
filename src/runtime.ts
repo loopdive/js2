@@ -1,4 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { JS_SCALAR } from "./shared/contracts/text-copy-abi.js";
+import { PageStrings } from "./runtime/page-line.js";
+import { EMBEDDER_PAGE_TEXT } from "./shared/contracts/page-abi.js";
 import { domImports, domStrings } from "./runtime/direct-dom.js";
 /**
  * Instantiation helpers for `@loopdive/js2` (the `/runtime` entry point).
@@ -75,7 +78,14 @@ export function buildImports(
 ): BuildImportsResult {
   const env: Record<string, Function> = Object.create(null);
   let exports: Record<string, Function> | undefined;
+  const strings = manifest.some(
+    ({ module, name, intent }) =>
+      module === "env" && name === EMBEDDER_PAGE_TEXT.name && intent.type === "page_exchange",
+  )
+    ? new PageStrings()
+    : undefined;
   const embedder = {
+    strings,
     page: options,
     clock: embedderClock(ownClock(deps)),
     exports: () => exports,
@@ -89,7 +99,9 @@ export function buildImports(
       if (intent.type === "direct_dom") {
         if (!direct || !Object.hasOwn(direct, name)) throw new TypeError("Unknown direct DOM operation");
         env[name] = direct[name as keyof typeof direct];
-      } else env[name] = hostService(intent, embedder);
+      } else if (strings && name === EMBEDDER_PAGE_TEXT.name && intent.type === "page_exchange")
+        env[name] = strings.exchange;
+      else env[name] = hostService(intent, embedder);
     }
   const setExports = (own: Record<string, Function>): void => {
     exports = own;
@@ -181,17 +193,42 @@ export function wrapExports(
   const exports: Exports = isInstance(instanceOrExports) ? instanceOrExports.exports : instanceOrExports;
   const { wrapped, remaining, afterCall } = splitValueBridge(exports, options?.marshal !== false, options);
   const signatures = options?.signatures ?? {};
-  for (const name of remaining) {
+  // Keep the dynamic entry for missing or non-scalar arguments. Its handling
+  // of defaults, rest parameters and untyped values must remain observable.
+  const scalar = new Map<string, string>();
+  if (options?.marshal !== false)
+    for (const key of Object.keys(exports)) {
+      if (!key.startsWith(JS_SCALAR)) continue;
+      const split = key.indexOf("_", JS_SCALAR.length);
+      const name = key.slice(split + 1);
+      if (Object.hasOwn(wrapped, name)) scalar.set(name, key.slice(JS_SCALAR.length, split));
+    }
+  for (const name of [...remaining, ...scalar.keys()]) {
     const value = exports[name];
     const signature = Object.hasOwn(signatures, name) ? signatures[name] : undefined;
-    if (typeof value !== "function" || (name.startsWith("__") && !signature)) {
+    if (typeof value !== "function" || (name.startsWith("__") && !signature && !scalar.has(name))) {
       wrapped[name] = value;
       continue;
     }
-    const call = signature ? withBooleans(value, signature) : value;
+    const types = scalar.get(name);
+    const fallback = wrapped[name];
+    const call = signature && !types ? withBooleans(value, signature) : value;
     wrapped[name] = (...args: unknown[]) => {
+      if (
+        types &&
+        (args.length !== types.length - 1 ||
+          !args.every((value, i) =>
+            types[i] === "s"
+              ? typeof value === "string"
+              : types[i] === "b"
+                ? typeof value === "boolean"
+                : typeof value === "number",
+          ))
+      )
+        return fallback(...args);
       try {
-        return afterCall(name, call(...args));
+        const result = afterCall(name, call(...args));
+        return types?.endsWith("b") ? result !== 0 : result;
       } catch (error) {
         const thrown = moduleExceptionToHost(error, exports);
         printConsoleOutput(exports);

@@ -284,13 +284,6 @@ export interface CompileOptions extends PreparedProfileOptions {
    * the reason when it is reached. `false` asked for the older compiler and is an error (#8896). See docs/cli.md.
    */
   ir?: boolean;
-  /**
-   * (#9314) On the IR path with target `standalone`: copy each string that JavaScript passes or gets in one call, through
-   * the engine's `wasm:js-string` functions (default: false). It pays for long strings. The module then runs only in an
-   * engine that has them, instantiated with `{ builtins: ["js-string"] }` as the third argument; `instantiateWasm` passes
-   * it.
-   */
-  jsStringBuiltins?: boolean;
   /** Opt into direct DOM imports for local operations on fresh elements. Requires a
    * full document without page observers and stable standard DOM methods. The JS embedder
    * binds individual method imports at instantiation. Leave off for dynamic overrides or scoped pages. */

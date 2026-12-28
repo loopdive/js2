@@ -6,8 +6,9 @@
  *   `TEXT_MEMORY`. `text_create(length)` answers the address of a new string's units, and `text_address()` that of the
  *   units of the string that `text_open` opened. It is valid until the next call. They are UTF-16, little-endian.
  *   All of it happens between `VALUES_BEGIN` and `VALUES_END`.
- * - With WasmGC and `jsStringBuiltins` the string waits in the exported global `MAILBOX`, and the engine's
- *   `wasm:js-string` functions copy it into or out of the module's own array of code units.
+ * - With `jsStringBuiltins` the JS boundary takes and returns externref. A private mailbox holds one
+ *   string between a JS boundary entry and its copy. The engine copies UTF-16 to/from a module array
+ *   on WasmGC or a temporary adapter array on linear memory. Older binaries exported that mailbox.
  */
 import { VALUE_BRIDGE_PREFIX } from "./value-bridge-abi.js";
 
@@ -34,8 +35,12 @@ export const MAILBOX_CALLS = {
 export const FILL_UNITS = "fill-units";
 export const SEND_UNITS = "send-units";
 
-/** The global's name behind `VALUE_BRIDGE_PREFIX`. */
+/** The mailbox name behind `VALUE_BRIDGE_PREFIX`. */
 export const MAILBOX = "mailbox";
+
+/** Private numeric entries. The embedder replaces them with their externref signatures after lowering. */
+export const JS_ARGUMENT = VALUE_BRIDGE_PREFIX + "js_arg_";
+export const JS_SCALAR = VALUE_BRIDGE_PREFIX + "js_scalar_";
 
 export const JS_STRING_MODULE = "wasm:js-string";
 export const JS_STRING_COPIES = { fill: "intoCharCodeArray", send: "fromCharCodeArray" } as const;

@@ -294,7 +294,9 @@ export function lowerPreparedProgram(
   if (!services && !separate && !usesSharedBytes(module)) return { module, started };
   // All three renumber functions, and read the numbers from GC instructions.
   const lowered = gcProgram(unpacked(module));
-  const finished = connectSharedBytes(services ? withHostServices(lowered, hidesTime, options.directPage) : lowered);
+  const finished = connectSharedBytes(
+    services ? withHostServices(lowered, hidesTime, options.directPage, options.jsStringBuiltins) : lowered,
+  );
   if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
   return { module: finished, started };
 }

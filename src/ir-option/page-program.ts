@@ -257,13 +257,13 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
 }
 
 /** Joins the page library to the program. */
-export function joinPage({ files, nameOf }: JavaScriptProgram, use: JoinedPage): void {
+export function joinPage({ files, nameOf }: JavaScriptProgram, use: JoinedPage, jsStrings = false): void {
   for (const [file, globals] of use.files) {
     const names = [...globals].map((name) => `${pageGlobal(name)} as ${name}`).join(", ");
     // Behind the program's own text, whose lines stay where they are.
     files[nameOf(file)] += `\nimport { ${names} } from "${PAGE_LIBRARY}";\n`;
   }
-  files[PAGE_LIBRARY] = pageLibrary(use);
+  files[PAGE_LIBRARY] = pageLibrary(use, jsStrings);
 }
 
 /** The typed export through which the page calls a function of the program. */

@@ -12,6 +12,7 @@ import {
   type DirectDom,
 } from "../../../shared/contracts/direct-dom.js";
 import { JS_STRING_MODULE } from "../../../shared/contracts/text-copy-abi.js";
+import { stringLength } from "./js-strings.js";
 import type { HostFunction } from "../host-functions.js";
 
 const REF = { kind: "externref" } as const;
@@ -135,7 +136,7 @@ export function directDomService(plan: DirectDom) {
       : {
           key: literal(read),
           get: fused ? undefined : call("Element_getAttribute"),
-          length: slot({ module: JS_STRING_MODULE, name: "length", params: [REF], results: [I32] }),
+          length: slot(stringLength),
         };
   return {
     finish,
