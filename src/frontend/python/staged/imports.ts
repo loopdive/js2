@@ -3,6 +3,7 @@
 import { refuse } from "../diagnostics.js";
 import type { ImportedNames, Node, StatementOf } from "../syntax.js";
 import { findAttribute, requirePresent } from "./attributes.js";
+import type { Call } from "./builtins.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import type { FileScope, Scope } from "./scope.js";
@@ -65,3 +66,22 @@ function absolute(name: string, { packageName }: FileScope, at: Node): string {
 
 const bind = (run: Evaluator, scope: Scope, name: string, value: Value): void =>
   run.heap.set(scope.target(name), name, value);
+
+/** __import__ with an absolute name and an optional star fromlist, as used by encodings. */
+export const importByName: Call = (run, [module], at, keywords) => {
+  const level = keywords.get("level");
+  if (level && (level.kind !== "int" || level.value !== 0))
+    return refuse("only absolute imports are supported here", at);
+  const from = keywords.get("fromlist");
+  const parts = from && from.kind !== "none" ? run.iterate(from, at) : [];
+  if (parts.length && (parts.length !== 1 || parts[0]?.kind !== "str" || parts[0].value !== "*"))
+    return refuse("this fromlist is not supported", at);
+  if (module?.kind !== "str" || !/^\w+(?:\.\w+)*$/.test(module.value))
+    return refuse("expected an absolute module name", at);
+  const path = module.value;
+  const loaded = run.importModule(path, at);
+  if (loaded.origin === "absent") return refuse(`the module '${path}' is not supported`, at);
+  if (parts.length && loaded.cells.has("__all__"))
+    return refuse("a star import with __all__ is not supported here", at);
+  return parts.length ? loaded : run.importModule(path.split(".")[0]!, at);
+};
