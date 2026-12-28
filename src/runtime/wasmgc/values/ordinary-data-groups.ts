@@ -20,7 +20,7 @@ import { localGet as get, localSet as set, localTee as tee, i32Const as i32, nul
 const empty = { kind: "empty" } as const;
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 
-/** Only single reads allow integrity flags. All writes still require unmarked ordinary storage. */
+/** Single reads also admit array tables and integrity flags. All writes still require unmarked ordinary storage. */
 function admitOrdinaryReceiver(
   d: BuiltinFunctionPrototypeOperands,
   owner: number,
@@ -93,7 +93,9 @@ export function buildOrdinaryOwnDataAccess(
         op: "block",
         blockType: empty,
         body: [
-          ...admitOrdinaryReceiver(d, owner, scratch, writing ? 0 : FROZEN_OBJECT),
+          // An array's length and exposed indices are ordinary own entries.
+          // A dense index absent from the table still takes the full access.
+          ...admitOrdinaryReceiver(d, owner, scratch, writing ? 0 : FROZEN_OBJECT | flags.arrayExotic),
           get(1),
           { op: "value.to_object" },
           tee(scratch),

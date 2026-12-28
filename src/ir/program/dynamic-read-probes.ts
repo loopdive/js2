@@ -52,7 +52,11 @@ export function probeElement(
     member.recv,
     (kind) => kind === "string",
     dispatch(["string"]),
-    (rest) => probeRead(b, "js.object.dense-element", member.recv, index, dispatch(rest)),
+    (rest) => {
+      // Freezing an array moves its elements into the descriptor table.
+      const exposed = probeRead(b, "js.object.try-read-own-data", member.recv, member.key, dispatch(rest));
+      return probeRead(b, "js.object.dense-element", member.recv, index, exposed);
+    },
     result,
     b.carrier,
     kinds,

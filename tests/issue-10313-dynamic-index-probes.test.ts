@@ -60,6 +60,28 @@ const cases = {
     Object.freeze(t);
     const value=read(t,"a"); value[0]=8;
     return ""+first(read(t,"a"))+read(t,"b")+read(t,"c")+read(t,"inherited")+read(t,"absent")+count;`,
+  "fixed array entries and writable sealed indices": `
+    let s="";
+    for(const a of [Object.freeze([1]),Object.seal([2]),Object.preventExtensions([3]),Object.freeze([null])]){
+      s+=first(a)+":"+read(a,"0")+":"+read(a,"length")+":"+write(a,0,9)+":"+first(a)+";";
+    }
+    return s;`,
+  "an exposed entry can change kind or disappear": `
+    const a=[5];
+    let count=0;
+    Object.defineProperty(a,0,{enumerable:false});
+    let s=""+first(a);
+    Object.defineProperty(a,0,{get(){count++;return this.length+6;}});
+    s+=first(a);
+    a.length=0;
+    Object.setPrototypeOf(a, {0:11});
+    return s+first(a)+read(a,"0")+count;`,
+  "computed strings and proxy traps on a frozen array": `
+    const a=Object.freeze([5]);
+    let count=0;
+    const p=new Proxy(a,{get(t,k){count++; return t[k];}});
+    const table=Object.freeze({name:p});
+    return ""+first(read(table,["na","me"].join("")))+read(p,"0")+read(p,"length")+count;`,
   "a proxy must agree with fixed data": `
     const p=new Proxy(Object.freeze({x:1}), {get(){return 2;}});
     try { return ""+read(p,"x"); } catch(e) {return e.name;}`,
@@ -68,7 +90,7 @@ const names = Object.keys(cases);
 const source = textProgram(shared, Object.values(cases));
 const expected = expectedTexts(source, names.length);
 
-function probes(key: string, backend: Backend) {
+function probes(key: string, backend: Backend, feature = "js.object.dense-element") {
   // A mutable row keeps this test on the dynamic receiver path even with column projection.
   const js = `const rows=[[2],[3]];
     export function change(x){rows[0]=[x];}
@@ -77,13 +99,14 @@ function probes(key: string, backend: Backend) {
   return program.ir.functions.some((fn) =>
     functionContents(fn)
       .ofKind("call")
-      .some((c) => irOrdinaryObjectCallableDeclaration(c.target)?.feature === "js.object.dense-element"),
+      .some((c) => irOrdinaryObjectCallableDeclaration(c.target)?.feature === feature),
   );
 }
 
 describe.each<Backend>(["wasmgc", "linear"])("#10313 constant indices on dynamic receivers (%s)", (backend) => {
   it("uses a dense read for an array index and preserves the forced fallback", () => {
     expect(probes("0", backend)).toBe(true);
+    expect(probes("0", backend, "js.object.try-read-own-data")).toBe(true);
     expect(withForcedMisses({ every: 1, first: 0 }, () => probes("0", backend))).toBe(false);
     expect(probes('"01"', backend)).toBe(false);
     expect(probes("4294967295", backend)).toBe(false);
