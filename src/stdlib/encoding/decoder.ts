@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9339) `TextDecoder` of the global object, for UTF-8, UTF-16LE and windows-1252. */
+/** (#9339) `TextDecoder` of the global object, for UTF-8, UTF-16LE, UTF-16BE and windows-1252. */
 import { Utf8Decoder } from "./utf8.js";
 
 interface Coder {
@@ -27,27 +27,32 @@ const windowsDecoder: Coder = {
 
 /** Lone surrogates become replacement characters; one that waits for its other half may arrive in the next piece. */
 class Utf16Decoder implements Coder {
-  private low = -1;
+  private first = -1;
   private lead = 0;
 
-  constructor(private readonly isFatal: boolean) {}
+  constructor(
+    private readonly isFatal: boolean,
+    private readonly bigEndian: boolean,
+  ) {}
 
   write(bytes: ArrayLike<number>): string {
     let text = "";
     for (let index = 0; index < bytes.length; index++) {
       const byte = +bytes[index]!;
-      if (this.low < 0) this.low = byte;
+      const first = this.first;
+      if (first < 0) this.first = byte;
       else {
-        text += this.unit(byte * 256 + this.low);
-        this.low = -1;
+        // Consume both bytes even if unit() rejects an invalid surrogate.
+        this.first = -1;
+        text += this.unit(this.bigEndian ? first * 256 + byte : byte * 256 + first);
       }
     }
     return text;
   }
 
   end(): string {
-    const cut = this.low >= 0 || this.lead > 0;
-    this.low = -1;
+    const cut = this.first >= 0 || this.lead > 0;
+    this.first = -1;
     this.lead = 0;
     return cut ? this.malformed() : "";
   }
@@ -65,7 +70,10 @@ class Utf16Decoder implements Coder {
   }
 
   private malformed(): string {
-    if (this.isFatal) throw new TypeError("The encoded data was not valid for encoding utf-16le");
+    if (this.isFatal) {
+      const encoding = this.bigEndian ? "utf-16be" : "utf-16le";
+      throw new TypeError(`The encoded data was not valid for encoding ${encoding}`);
+    }
     return "\ufffd";
   }
 }
@@ -73,18 +81,26 @@ class Utf16Decoder implements Coder {
 const LABELS: Record<string, readonly string[]> = {
   "utf-8": ["utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "x-unicode20utf8"],
   "utf-16le": ["utf-16le", "utf-16", "ucs-2", "unicode", "csunicode", "iso-10646-ucs-2", "unicodefeff"],
+  "utf-16be": ["utf-16be", "unicodefffe"],
   "windows-1252": ["windows-1252", "latin1", "iso-8859-1", "ascii", "us-ascii", "l1", "cp1252", "iso8859-1"],
 };
 
 function encodingOf(label: string): string {
-  const sought = label.trim().toLowerCase();
+  // Encoding labels ignore only leading and trailing ASCII whitespace.
+  const spaces = " \t\n\f\r";
+  let start = 0;
+  let end = label.length;
+  while (start < end && spaces.includes(label[start]!)) start++;
+  while (end > start && spaces.includes(label[end - 1]!)) end--;
+  const sought = label.slice(start, end).toLowerCase();
   for (const encoding of Object.keys(LABELS)) if (LABELS[encoding]!.includes(sought)) return encoding;
   throw new RangeError(`The "${label}" encoding is not supported`);
 }
 
 function coderOf(encoding: string, isFatal: boolean): Coder {
   if (encoding === "utf-8") return new Utf8Decoder(isFatal);
-  return encoding === "utf-16le" ? new Utf16Decoder(isFatal) : windowsDecoder;
+  if (encoding === "utf-16le" || encoding === "utf-16be") return new Utf16Decoder(isFatal, encoding === "utf-16be");
+  return windowsDecoder;
 }
 
 function bytesOf(input: ArrayBuffer | ArrayBufferView): Uint8Array {
@@ -109,14 +125,17 @@ class TextDecoder {
   }
 
   decode(input?: ArrayBuffer | ArrayBufferView, options?: TextDecodeOptions): string {
-    let text = input === undefined ? "" : this.#coder.write(bytesOf(input));
+    const bytes = input === undefined ? undefined : bytesOf(input);
     const goesOn = options?.stream === true;
+    // A final call ends the stream even if decoding throws.
+    const atStart = this.#isAtStart;
+    if (!goesOn) this.#isAtStart = true;
+    let text = bytes === undefined ? "" : this.#coder.write(bytes);
     if (!goesOn) text += this.#coder.end();
-    if (this.#isAtStart && text !== "") {
-      this.#isAtStart = false;
+    if (atStart && text !== "") {
+      if (goesOn) this.#isAtStart = false;
       if (!this.ignoreBOM && text.charCodeAt(0) === 0xfeff) text = text.slice(1);
     }
-    if (!goesOn) this.#isAtStart = true;
     return text;
   }
 }
