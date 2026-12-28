@@ -30,10 +30,11 @@ type or layout of a value. The [compiler tour](compiler.md#how-values-reach-memo
 uses one property read to illustrate why a known field position does not
 guarantee a known field value.
 
-The IR path can compile some uses of `eval` and `new Function` ahead of time,
-including [sets of possible strings](../tests/issue-9378-texts-passed-to-eval.test.ts).
-Check the actual strings your program can receive. A successful build
-can still contain operations that throw when reached.
+js2 compiles `eval` and `new Function` ahead of time where it can work out the
+string, including [sets of possible strings](../tests/issue-9378-texts-passed-to-eval.test.ts).
+A string that only run time knows brings QuickJS into the module, which
+interprets it ([limits](run-time-code.md)). A successful build can still
+contain operations that throw when reached.
 
 ## Does js2 trust TypeScript types?
 

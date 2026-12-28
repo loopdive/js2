@@ -109,8 +109,9 @@ it("checks all four guards only when both scans share the selected element", () 
   ]);
 });
 
-it("shares the flat name check and rejects complete UTF-16 matches on nonzero slices", () => {
-  const run = defineScopeScanGuardWitness(true);
+it.each([false, true])("shares the flat UTF-16 check on slices with nullable backing %s", (nullableBacking) => {
+  const run = defineScopeScanGuardWitness(true, nullableBacking);
   // ad, ab, ac, 😀, 😁, a, empty, abc, non-string
   expect(Array.from({ length: 9 }, (_, i) => run(i + 12))).toEqual([1, 0, 0, 0, 1, 1, 1, 1, 0]);
+  if (nullableBacking) expect(run(21)).toBe(0); // Missing backing on an equal-length input.
 });

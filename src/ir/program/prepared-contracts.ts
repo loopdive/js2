@@ -45,10 +45,11 @@ export interface PreparedIrAbiSnapshot {
 }
 
 /**
- * (#10221) The keys that a program asks objects for. "spelled": each is a text of the program or a number, which names no
- * method of a built-in. "any": it builds some, and finds every method of the built-ins that it holds.
+ * (#10221) The keys that a program asks objects for. "any": it builds some, and finds every method of the built-ins that it
+ * holds. Otherwise each is a text or a number, which names no method of a built-in. Listed are the texts that don't stand
+ * where they are asked for (#10243): a variable or a parameter hands them on.
  */
-export type AskedKeys = "spelled" | "any";
+export type AskedKeys = "any" | readonly string[];
 
 /** One complete producer input while the frontend still owns preparation. */
 export interface PreparedIrProgramProducerInput {

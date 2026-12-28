@@ -13,10 +13,14 @@ import { indexPhysicalTypes, type PhysicalTypeTable } from "../../../wasm/physic
 import { importCount } from "../../../wasm/physical/validate-module.js";
 import type { StringForm } from "./text-reader.js";
 
-/** A shorter text takes about as many bytes to find as it has characters. */
-const SHORTEST_STORED = 65;
-/** Code reads a constant faster than it asks for a stored text, so one that code reads has to save more. */
-const SHORTEST_READ = 257;
+/** How code uses a text: as the source text of a function, which nothing reads there, as the message of an error, or else. */
+export type TextUse = "kept" | "message" | "read";
+/**
+ * The shortest text that moves, by its uses. A shorter one takes about as many bytes to find as it saves. Code reads a
+ * constant faster than it asks for a stored text, so one that code reads has to save more, but (#10258) for the message of
+ * an error, which takes far longer to make.
+ */
+const SHORTEST: Readonly<Record<TextUse, number>> = { kept: 65, message: 33, read: 257 };
 /** The code that reads stored texts takes about as many bytes as fewer characters save. */
 const FEWEST_UNITS = 512;
 
@@ -24,8 +28,8 @@ const GLOBAL_GET = opNumber("global.get");
 
 export type PackedProgram = Packed<PhysicalModuleStorage<LoweredInstr>>;
 
-/** Whether what a row pushes becomes the source text of a function, which nothing reads there. */
-export type KeepsText = (row: number, end: number) => boolean;
+/** What becomes of the text that a row pushes. */
+export type UseOfText = (row: number, end: number) => TextUse;
 
 export interface LiteralText {
   readonly text: string;
@@ -33,7 +37,7 @@ export interface LiteralText {
 }
 
 /** The globals whose string can move, by index. All of them make their strings alike. */
-export function literalTexts(module: PackedProgram, keepsText: KeepsText): ReadonlyMap<number, LiteralText> {
+export function literalTexts(module: PackedProgram, useOf: UseOfText): ReadonlyMap<number, LiteralText> {
   const literals = new Map<number, LiteralText>();
   const first = importCount(module, "global");
   for (const [index, global] of module.globals.entries()) {
@@ -49,8 +53,9 @@ export function literalTexts(module: PackedProgram, keepsText: KeepsText): Reado
     walkInstructionDag(uses, (instr) => void (instr.op === "global.get" && literals.delete(instr.index)));
   }
   for (const { desc } of module.exports) if (desc.kind === "global") literals.delete(desc.index);
-  for (const index of readGlobals(module, keepsText))
-    if ((literals.get(index)?.text.length ?? 0) < SHORTEST_READ) literals.delete(index);
+  const shortest = shortestStored(module, useOf);
+  for (const [index, { text }] of literals)
+    if (text.length < (shortest.get(index) ?? SHORTEST.kept)) literals.delete(index);
 
   const [shape] = [...literals.values()].map(formKey);
   let units = 0;
@@ -79,22 +84,25 @@ function keepsPendingSource({ mutable, type, init }: GlobalDef<LoweredInstr>, ty
 
 const formKey = ({ form }: LiteralText): string => JSON.stringify(form);
 
-/** The globals whose value code uses for more than the source text of a function. */
-function readGlobals({ code }: PackedProgram, keepsText: KeepsText): ReadonlySet<number> {
-  const read = new Set<number>();
+/** How long the text of a global has to be, for each global that code uses. */
+function shortestStored({ code }: PackedProgram, useOf: UseOfText): ReadonlyMap<number, number> {
+  const shortest = new Map<number, number>();
   for (let list = 0; list < code.lists; list++) {
     const end = code.end(list);
-    for (let row = code.start(list); row < end; row++)
-      if (code.op[row] === GLOBAL_GET && !keepsText(row, end)) read.add(code.first[row]!);
+    for (let row = code.start(list); row < end; row++) {
+      if (code.op[row] !== GLOBAL_GET) continue;
+      const index = code.first[row]!;
+      shortest.set(index, Math.max(shortest.get(index) ?? 0, SHORTEST[useOf(row, end)]));
+    }
   }
-  return read;
+  return shortest;
 }
 
 /** The initial value of a string's global: its length, offset, characters, the array of them, its hash, and the rest. */
 function literalOf({ init, mutable, type }: GlobalDef<LoweredInstr>): LiteralText | undefined {
   const [length, offset] = init;
   if (mutable || (type.kind !== "ref" && type.kind !== "ref_null")) return undefined;
-  if (length?.op !== "i32.const" || length.value < SHORTEST_STORED) return undefined;
+  if (length?.op !== "i32.const" || length.value < SHORTEST.message) return undefined;
   const [array, hash, ...end] = neutralToGc(init.slice(2 + length.value));
   if (offset?.op !== "i32.const" || offset.value !== 0 || hash?.op !== "i32.const") return undefined;
   if (array?.op !== "array.new_fixed" || array.length !== length.value) return undefined;

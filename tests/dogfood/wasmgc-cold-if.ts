@@ -17,6 +17,7 @@ import { pathToFileURL } from "node:url";
 import {
   hottestOutlinedCalls,
   inlineHotCalls,
+  isProfiledCall,
   MAX_HOT_BODY_BYTES,
   MAX_OUTLINED_BODY_BYTES,
   type HotCall,
@@ -243,7 +244,9 @@ function worthCopying(edge: Edge, bytes: number, outlined = false) {
 function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization, outlined = false) {
   const code = inspectWasmCode(training, false);
   for (const f of code.functions) {
-    f.offsets = f.refs.filter((r) => r.kind === "func" && f.body[r.offset - 1] === 0x10).map((r) => r.offset - 1);
+    f.offsets = f.refs
+      .filter((r) => r.kind === "func" && isProfiledCall(f.body[r.offset - 1], outlined))
+      .map((r) => r.offset - 1);
   }
   const sites: { edge: HotCall; hits: number }[] = [];
   const maxBytes = outlined ? MAX_OUTLINED_BODY_BYTES : MAX_HOT_BODY_BYTES;

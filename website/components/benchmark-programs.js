@@ -174,15 +174,24 @@ function wasmtime([rows, sizes]) {
   return [{ programs }];
 }
 
+/** `compile` stands where compiling the text costs no time while the program runs. */
 const EVAL_TEXTS = {
-  known: ["A text js2 can work out", "Compiled with the program, without QuickJS"],
-  "run-time": ["A text that only exists at run time", "Runs in QuickJS, which js2 links for it"],
+  known: { name: "Text known at compile time", note: "js2 compiles it with the program", compile: "in the build" },
+  "run-time": { name: "Text known only at run time: QuickJS", note: "js2 links the interpreter", compile: "none" },
+  "side-module": {
+    name: "Text known only at run time: side module",
+    note: "The host compiles it with js2 and links the module",
+  },
 };
 
 function evalTexts([data]) {
   const programs = programsOf(SERIES.eval.rows(data)).map(({ name: id, lanes }) => {
-    const [name, note] = EVAL_TEXTS[id];
-    return { name, note, lanes, source: async () => data.programs.find((program) => program.id === id).source.trim() };
+    const { compile, ...labels } = EVAL_TEXTS[id];
+    return {
+      ...labels,
+      lanes: lanes.map((lane) => ({ ...lane, compile: lane.compile ?? compile })),
+      source: async () => data.programs.find((program) => program.id === id).source.trim(),
+    };
   });
   return [{ programs }];
 }

@@ -96,7 +96,8 @@ export class Code extends MachineCode {
     if (value.type === type) return value as CValue<T>;
     const { type: from, id } = value;
     if (type.kind === "void") return { type, id };
-    if (from.kind === "struct" && type.kind === "struct" && from.name === type.name) return { type, id };
+    if (from.kind === "struct" && type.kind === "struct" && from.name === type.name && from.size === type.size)
+      return { type, id };
     if (!isScalar(from) || !isScalar(type)) refuse(`${describe(from)} cannot become ${describe(type)}`, at);
     if (type.kind === "integer" && type.name === "_Bool") return { type, id: this.truth(value, at) };
     const crossesPointer =

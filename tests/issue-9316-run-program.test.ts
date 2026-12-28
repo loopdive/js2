@@ -90,4 +90,54 @@ describe("#9316 a module", () => {
   it("names a linked file that is missing", async () => {
     await expect(run({ "main.js": `import "./none.js";` }, true)).rejects.toThrow(/Cannot find module '.*none\.js'/);
   });
+
+  it("(#10238) names a syntax error of its own before that, and a name that no other file exports after it", async () => {
+    const missing = /Cannot find module '.*none\.js'/;
+    const duplicate = `var x; export default x; export * as default from "./none.js";`;
+    expect(await run({ "main.js": duplicate }, true)).toMatchObject({
+      out: "",
+      err: expect.stringMatching(/^SyntaxError: Duplicate/),
+      code: 1,
+    });
+    const unlinked = { "main.js": `import { a } from "./b.js"; import "./none.js"; a;`, "b.js": `export const b = 1;` };
+    await expect(run(unlinked, true)).rejects.toThrow(missing);
+    await expect(run({ "main.js": "" }, true, { file: "none.js" })).rejects.toThrow(missing);
+  });
+
+  it("(#10238) is found by an import() in the text of an eval", async () => {
+    const main = `const show = (ns) => console.log(ns.name);
+      eval("import('./late.js')").then(show).then(() => (0, eval)("import('./later.js')")).then(show);`;
+    const module = (name: string) => `export const name = "${name}"; console.log("runs");`;
+    const files = { "main.js": main, "late.js": module("late"), "later.js": module("later") };
+    const expected = { out: "runs\nlate\nruns\nlater\n", err: "", code: 0 };
+    for (const isModule of [false, true]) expect(await run(files, isModule)).toEqual(expected);
+  });
+
+  it("(#10238) leaves the evals of the script beside it as they are, and may be deferred", async () => {
+    const main = `const at = (x) => eval("var u = x + 1; u"); console.log(at(1));
+      import.defer("./late.js").then((ns) => { console.log("deferred"); console.log(ns.name); });`;
+    const files = { "main.js": main, "late.js": `console.log("runs"); export const name = "late";` };
+    expect(await run(files)).toEqual({ out: "2\ndeferred\nruns\nlate\n", err: "", code: 0 });
+  });
+
+  it("(#10238) does not run for a text that only names it", async () => {
+    const beside = { "late.js": `console.log("late runs"); export {};`, "bad.js": `let a; let a;` };
+    const names = `console.log("import('./main.js'), import('./late.js')", "import('./bad.js')".length);`;
+    const printed = "import('./main.js'), import('./late.js') 18\n";
+    for (const main of [names, `eval("1"); ${names}`])
+      for (const module of [false, true])
+        expect(await run({ "main.js": main, ...beside }, module)).toEqual({ out: printed, err: "", code: 0 });
+    const linked = { "main.js": `import { n } from "./n.js"; console.log(n);`, "n.js": `${names} export const n = 1;` };
+    expect(await run({ ...linked, ...beside }, true)).toEqual({ out: `${printed}1\n`, err: "", code: 0 });
+  });
+
+  it("(#10238) is another one than the script in the same file, and the same one as the module there", async () => {
+    const main = `globalThis.runs = (globalThis.runs || 0) + 1; const mine = runs;
+      if (mine === 1) Promise.all([import("./main.js"), import("./other.js")]).then(() => console.log(runs));`;
+    const files = { "main.js": main, "other.js": `import "./main.js";` };
+    expect(await run(files, false)).toEqual({ out: "2\n", err: "", code: 0 });
+    expect(await run(files, true)).toEqual({ out: "1\n", err: "", code: 0 });
+    const linksItself = await run({ "main.js": `import "./main.js";` }, false);
+    expect(linksItself).toMatchObject({ err: expect.stringMatching(/^SyntaxError: 'import' declarations/), code: 1 });
+  });
 });

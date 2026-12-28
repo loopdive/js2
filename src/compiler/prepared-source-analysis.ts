@@ -23,8 +23,8 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
   let sourceFiles: readonly ts.SourceFile[] = [];
   const flows = new Map<ts.SourceFile, KnownTypes | undefined>();
   /**
-   * (#9782) The flow over the whole program, where its layouts need that one as well, or one over the file alone: also for
-   * a module that hands out variables, whose types the other does not know.
+   * (#9782, #10233) The flow over the whole program, where that one ran to its end, or one over the file alone: also
+   * for a module of which the other knows less.
    */
   const flowOver = (source: ts.SourceFile, checker: ts.TypeChecker, entry: ts.SourceFile): KnownTypes | undefined => {
     if (flows.has(source)) return flows.get(source);
@@ -33,7 +33,7 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
       const isScript = goal.isScript ?? !ts.isExternalModule(entry);
       const exports = createModuleExports(checker, sourceFiles);
       const whole = programTypes({ sourceFiles, entry, isScript, guardsKeys }, checker, exports, givenUp);
-      if (whole?.hasLayouts && !whole.handsOutVariable(source)) return whole.types;
+      if (whole && !whole.knowsLessOf(source)) return whole.types;
     }
     const isScript = source === entry ? goal.isScript : undefined;
     const hasLibrary = sourceFiles.some((each) => each !== source && isLibrarySource(each));
