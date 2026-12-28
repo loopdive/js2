@@ -87,20 +87,23 @@ const findSlot = (
   { op: "br_if", depth: uncertain },
 ];
 
-/** `found` runs before the value of an own key is read. */
+/** A literal read remembers an own slot and can probe a table on a proven miss. */
 export function readBody(
   d: WideLayout,
   at: Locals,
   calls: Pick<WideCalls, "slot">,
   access: Extract<WideAccess, { kind: "get" | "probe" }>,
-  found: readonly NeutralInstr[] = [],
+  literal?: { readonly found: readonly NeutralInstr[]; readonly parent: number; readonly probe: NeutralInstr },
 ): NeutralInstr[] {
   const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
+  const inherited = literal
+    ? [tee(literal.parent), isNull, miss, literal.probe, get(literal.parent)]
+    : [isNull, miss, ...proto];
   return [
-    ...findSlot(d, at, calls, [...found, ...loadWideValue(d, at.owner, at.slot)], 0),
+    ...findSlot(d, at, calls, [...(literal?.found ?? []), ...loadWideValue(d, at.owner, at.slot)], 0),
     ...(access.kind === "probe"
       ? [objectNull(ANY_OBJECT)]
-      : [...proto, isNull, miss, ...proto, get(KEY), get(access.receiver), call(access.get)]),
+      : [...proto, ...inherited, get(KEY), get(access.receiver), call(access.get)]),
     ret,
   ];
 }

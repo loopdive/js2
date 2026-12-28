@@ -575,6 +575,8 @@ exports.codes = {
       "..\\..\\up", "file:c|/dir/..", "file://localhost/%2e%2E/x", "D:/x", "http://0x7f.1/", "http://1.2.3.4.5/", "http://256/",
       "http://[1:0:0:4::8]/", "http://[::1.2.3.4]:8080", "http://[::1", "http://a b/", "http:///h", "foo:/.//p",
       "foo://[::1]:0/", "\t java\nscript:alert(1) ", "http://%41.com/%zz\ud800é", "ws://h:80", "http://@/", "http://a:b@h:/",
+      "http://é.com", "https://例え。テスト:8443/path?q=1#frag", "http://xn--bcher-kva.de/", "foo://é.com/",
+      "https://%C3%B1.test/", "http://ü＠b.de/", "file://BÜCHER.DE/share", "http://a\u200d.de/",
     ];
     for (const base of bases)
       for (const input of inputs) {
@@ -588,7 +590,17 @@ exports.codes = {
         expect(node.href.slice(pathStart, end)).toBe(node.pathname);
         expect(port === 0xffffffff ? "" : String(port)).toBe(node.port);
       }
-    expect(() => parse("http://é.com", undefined, false)).toThrow("internalBinding('url').idna");
+  });
+
+  it("applies Ada's 16 KiB IDNA limit to decoded UTF-8 bytes", () => {
+    const { domainToASCII, domainToUnicode } = binding("url");
+    const atLimit = "é".repeat(8192);
+    expect(domainToASCII(atLimit)).toBe(new URL(`http://${atLimit}/`).hostname);
+    expect(domainToASCII(atLimit + "a")).toBe("");
+    expect(domainToASCII("%78".repeat(16385))).toBe("");
+    const plain = "a".repeat(16385);
+    expect(domainToASCII(plain)).toBe(plain);
+    expect(domainToUnicode("xn--a.xn--bcher-kva.de")).toBe("xn--a.bücher.de");
   });
 
   it("changes a part of a URL as Node 24's setters do", () => {
@@ -604,6 +616,8 @@ exports.codes = {
       ["foo:/a", "host", "", "foo:///a"],
       ["file://h/x", "host", "localhost", "file:///x"],
       ["http://h:81/a", "hostname", "h2:99", "http://h:81/a"],
+      ["http://h:81/a", "hostname", "españa.es", "http://xn--espaa-rta.es:81/a"],
+      ["http://h:81/a", "host", "a\u200d.de:90", "http://h:81/a"],
       ["http://h:81/a", "port", "8a", "http://h:8/a"],
       ["http://h:81/a", "port", "x", "http://h:81/a"],
       ["http://h:81/a", "port", "70000", "http://h:81/a"],
