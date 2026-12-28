@@ -5,15 +5,28 @@ import { NPM_COMPAT_ALL_PACKAGE_NAMES, npmCompatCatalogEntry } from "./dogfood/n
 import { PACKAGE_ENTRY_LIMITS } from "./dogfood/package-entry-harness.mjs";
 
 describe("#10048 bounded npm performance children", () => {
-  it.each(["eslint", "jest", "jsdom", "linkedom", "lodash", "stylelint", "tailwindcss", "three", "webpack"])(
-    "uses the entry limits on %s",
-    (name) => {
-      expect(NPM_COMPAT_ALL_PACKAGE_NAMES).toContain(name);
-      expect(packagePerfLimits(name)).toEqual(PACKAGE_ENTRY_LIMITS);
-      expect(packagePerfLimits(name).nodeArgs).toContain("--stack-size=4000");
-      expect(packagePerfLimits(name).timeoutMs).toBe(900_000);
-    },
-  );
+  it.each([
+    "eslint",
+    "jest",
+    "jsdom",
+    "linkedom",
+    "lodash",
+    "readable-stream",
+    "stylelint",
+    "tailwindcss",
+    "three",
+    "webpack",
+    "zod",
+  ])("uses the entry limits on %s", (name) => {
+    expect(NPM_COMPAT_ALL_PACKAGE_NAMES).toContain(name);
+    expect(packagePerfLimits(name)).toEqual(PACKAGE_ENTRY_LIMITS);
+    expect(packagePerfLimits(name).nodeArgs).toContain("--stack-size=4000");
+    expect(packagePerfLimits(name).timeoutMs).toBe(900_000);
+  });
+  it("increases only the stack for the mime-db JSON table", () => {
+    expect(NPM_COMPAT_ALL_PACKAGE_NAMES).toContain("mime-db");
+    expect(packagePerfLimits("mime-db")).toEqual({ timeoutMs: 120_000, nodeArgs: ["--stack-size=4000"] });
+  });
   it("uses the same TypeScript override as the entry check", () => {
     const { timeoutMs } = npmCompatCatalogEntry("typescript");
     expect(timeoutMs).toBeGreaterThan(PACKAGE_ENTRY_LIMITS.timeoutMs);
