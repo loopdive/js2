@@ -14,7 +14,7 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { isTailCall, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { holding, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -40,6 +40,9 @@ const i32 = { kind: "i32" } as const;
 export interface NestedProof {
   active: number;
   predicates: Set<number>;
+  // One signed i31 payload paired with the active view. Neither a profile
+  // nor a live descriptor alone is a witness for the current number.
+  integer?: { key: number; slot: number; word: number };
   live: Set<number>;
   // Optional leaves belong to the same receiver, but their values are not
   // preconditions of the rest of the batch. One bit per false own data leaf.
@@ -69,10 +72,19 @@ export function reserveNestedProof(
   return plan.proof;
 }
 
-function reserveMask(mod: PhysicalModuleStorage<NeutralInstr>, name: string) {
+function reserveWord(mod: PhysicalModuleStorage<NeutralInstr>, name: string) {
   const index = mod.globals.length;
   mod.globals.push({ name, type: i32, mutable: true, init: [n(0)] });
   return index;
+}
+
+export function reserveNestedInteger(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  proof: NestedProof,
+  { key, slot }: { key: number; slot: number },
+) {
+  proof.integer ??= { key, slot, word: reserveWord(mod, "checkedNestedInteger") };
+  return proof.integer.key === key && proof.integer.slot === slot;
 }
 
 // A method group and a predicate both depend on the exact active view.
@@ -119,7 +131,7 @@ export function checkedMethodGroup(
 ): NeutralInstr[] {
   if (!plan || slots.fieldTest?.falseGlobal === undefined) return checks;
   const proof = reserveNestedProof(mod, slots, plan);
-  proof.methods ??= { bits: reserveMask(mod, "checkedMethods"), root, groups: 0, keys: new Map() };
+  proof.methods ??= { bits: reserveWord(mod, "checkedMethods"), root, groups: 0, keys: new Map() };
   const methods = proof.methods;
   if (methods.root !== root || methods.groups >= 32) return checks;
   const group = methods.groups++;
@@ -177,12 +189,32 @@ export function nestedPredicateHit(
   key: number,
 ): NeutralInstr[] {
   if (proof.predicates.has(key)) return proofHit(proof, view);
-  proof.optional ??= { bits: reserveMask(mod, "checkedNestedPredicates"), indices: new Map() };
+  proof.optional ??= { bits: reserveWord(mod, "checkedNestedPredicates"), indices: new Map() };
   const { bits, indices } = proof.optional;
   // The receiver plan reserves at most twelve nested leaves.
   const bit = indices.get(key) ?? indices.size;
   indices.set(key, bit);
   return checkedBit(proof, view, bits, bit);
+}
+
+// The refill cannot enter JS. Check and publish the exact signed word
+// last, just before the active view. Retiring the view retires its word.
+function publishInteger(
+  { slot, word }: NonNullable<NestedProof["integer"]>,
+  view: number,
+  entry: number,
+): NeutralInstr[] {
+  const load = [get(0), recordGet(view, slot), recordGet(entry, PROP_ENTRY_FIELD.value)];
+  return [
+    ...load,
+    { op: "object.is", type: SMALL_INTEGER },
+    zero,
+    exit,
+    ...load,
+    { op: "object.as", type: SMALL_INTEGER },
+    { op: "integer.unbox" },
+    { op: "global.set", index: word },
+  ];
 }
 
 // Activate only once projection has proved all private owner indices.
@@ -195,7 +227,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   const proof = plan.proof;
   const boxedFalse = slots.fieldTest?.falseGlobal;
   if (!proof || plan.refill === undefined || !proof.predicates.size || boxedFalse === undefined) return mod;
-  const { active, predicates, live, methods, store, optional } = proof;
+  const { active, predicates, integer, live, methods, store, optional } = proof;
   const refill = plan.refill;
   const view = receiverViewType(slots),
     entry = slots.propEntry;
@@ -212,6 +244,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   for (const key of [
     plan.root,
     ...predicates,
+    ...(integer ? [integer.key] : []),
     ...(optional?.indices.keys() ?? []),
     ...(methods?.keys.values() ?? []),
   ]) {
@@ -220,6 +253,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
     names.add(name);
   }
   const watched = [plan.rootSlot, ...Array.from(predicates, (key) => plan.fields.get(key)!)];
+  if (integer) watched.push(integer.slot);
   const cells = new Set([...watched, ...Array.from(live, (key) => plan.fields.get(key)!)]);
   const closures = methods && subtypesOf(types, canonicalTypes(mod.types, new Map(), { id: 0 }), methods.root);
   const reset = clearMask(methods);
@@ -279,6 +313,7 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
       blockType: { kind: "empty" },
       body: [...data(slot), ...matches(slot, [globalGet(boxedFalse)], true), ...bit.publish],
     });
+  if (integer) check.push(...publishInteger(integer, view, entry));
   check.push(get(0), { op: "global.set", index: active });
 
   const functions = [...mod.functions],
