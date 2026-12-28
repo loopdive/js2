@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-28T20:33:19.000Z",
-  "sourceSha": "8345fdf9f181a09b94a1db2560342487eae5b587",
+  "generatedAt": "2026-12-28T21:12:26.000Z",
+  "sourceSha": "e7ee8de08ea2310cf4c595ca538a792ee242f753",
   "toolVersions": {
     "node": "v25.7.0",
     "platform": "linux",
@@ -105,32 +105,32 @@
     {
       "path": "benchmarks/results/acorn-benchmark.json",
       "artifactSet": "size-loadtime",
-      "bytes": 4293,
-      "sha256": "6d38400b0c2a1e6a42183a6c7803291e2766e82fae940a0783adbdb3b65c9002"
+      "bytes": 4303,
+      "sha256": "ce174322010e400d38754014dd5416588f966eebd24a410ddbc9e06601eb2037"
     },
     {
       "path": "benchmarks/results/history.json",
       "artifactSet": "internal-suite",
-      "bytes": 2320043,
-      "sha256": "f953e30245a1ecc4ec93fabe543d35da50b72521ffc1af1118a851a5a77d6ea5"
+      "bytes": 2325480,
+      "sha256": "477b9494969db70f361c8738d35450f4e5a96e3c99c1b7b4b2160a4989e0e35f"
     },
     {
       "path": "benchmarks/results/latest.json",
       "artifactSet": "internal-suite",
-      "bytes": 46472,
-      "sha256": "3fa687f66bd4723f79f54b46e5e480c05be56aa3a4e1f697a01e986f46dfc5e6"
+      "bytes": 46521,
+      "sha256": "3b7535ed47a60710926f687786e2538ff681ee689325b952a00226b83deeb138"
     },
     {
       "path": "benchmarks/results/latest.md",
       "artifactSet": "internal-suite",
-      "bytes": 9202,
-      "sha256": "e2a6baf270f270d5f82f6f0bc57fcd21a1e7ab8741bb16b72e5ff457b39a5895"
+      "bytes": 9223,
+      "sha256": "c6cea37600a8f4dd6e830d876b98c79d7fd3306a99378e831bc82abd20484bf2"
     },
     {
       "path": "benchmarks/results/loadtime-benchmarks.json",
       "artifactSet": "size-loadtime",
       "bytes": 1867,
-      "sha256": "a332690dd4ecf33d471f98673542ced8644f99e5252fc0a528ec3a3696ae9523"
+      "sha256": "93c2009389e6ece6df3b72b4103ed5a89b5b7c0b670bd4173db01b922ace867d"
     },
     {
       "path": "benchmarks/results/loadtime/array.mjs",
@@ -201,26 +201,26 @@
     {
       "path": "benchmarks/results/playground-benchmark-sidebar-no-jit.json",
       "artifactSet": "playground-no-jit",
-      "bytes": 2881,
-      "sha256": "9e156c0011ce5d742d8ccbf9982e57e23bae1d5a3d73bbca0dacdae812046c41"
+      "bytes": 2885,
+      "sha256": "f1de2f6886c70c9244d3f9684d420075472993dbdc936d8c3e937c543f5aa5ad"
     },
     {
       "path": "benchmarks/results/playground-benchmark-sidebar.json",
       "artifactSet": "playground-warm",
-      "bytes": 2878,
-      "sha256": "c1a309d56e06cb36012d59db25071ecb93797cad87a5ffbe536a9bdb3e3e8398"
+      "bytes": 2881,
+      "sha256": "e8ebc7a25947dbb1a0fd24c1222c4f5f120aedc5132f4684486fc76d853c9fa3"
     },
     {
       "path": "benchmarks/results/size-benchmarks.json",
       "artifactSet": "size-loadtime",
-      "bytes": 2868,
-      "sha256": "42e88b89c2a39927c172ac0342f2362b5803b2a6b92d92f71265f2fcf86d38c6"
+      "bytes": 2870,
+      "sha256": "42a8b87204faa10df929511a7df8115698a7aae7686b427c1dbced46004dcde3"
     },
     {
       "path": "benchmarks/results/wasm-host-wasmtime-hot-runtime.json",
       "artifactSet": "wasmtime-hot-runtime",
-      "bytes": 16396,
-      "sha256": "1b1e40a9e27fc1750cce385ffa0bd0a3c0ea3a162dacbaba055993d5994e2f7c"
+      "bytes": 16446,
+      "sha256": "d3524c002eb8bcf9e23d08a8d5f066c644ee8c0f9c5a47a0ef1d362701e21215"
     },
     {
       "path": "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json",
