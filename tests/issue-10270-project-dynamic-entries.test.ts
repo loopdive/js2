@@ -78,6 +78,28 @@ it("loads the requested module and its dependencies once, and only on first impo
   }
 });
 
+it.each([false, true])("preserves CommonJS entry edges with a lazy root (eager ES dependency: %s)", (eager) => {
+  const { entry, write, cleanup } = fixture(
+    `const id = require("./id.cjs").name;
+     ${eager ? 'const total = require("./counter.mjs").total;' : ""}
+     module.exports = () => import("./rules/" + id + ".mjs");`,
+    "entry.cjs",
+  );
+  try {
+    write("id.cjs", 'exports.name = "yes";');
+    const original = resolveProject(entry, options).program;
+    const { program, failures } = resolveProject(entry, { ...options, resolve });
+    expect(failures).toEqual([]);
+    expect(program.resolutions[program.entry]).toEqual(original.resolutions[original.entry]);
+    expect(program.resolutions["./rules/yes.mjs"]).toEqual({
+      "../counter.mjs": "./counter.mjs",
+      "./n.mjs": "./rules/n.mjs",
+    });
+  } finally {
+    cleanup();
+  }
+});
+
 it("keeps a parent module distinct from an absent local sibling", { timeout: 60000 }, async () => {
   const { entry, cleanup } = fixture(
     `let result=0;

@@ -28,6 +28,7 @@
  */
 
 import type { RuntimeGroupFingerprint } from "./emit/canonical-recgroup.js";
+import type { WasiVersion } from "./shared/contracts/wasi-version.js";
 
 /** What a module asks of its embedder: the time, an alarm clock, random bits or its page. */
 export interface ImportIntent {
@@ -44,6 +45,7 @@ export interface ImportDescriptor {
   intent: ImportIntent;
 }
 
+export type { WasiVersion } from "./shared/contracts/wasi-version.js";
 export type { ExportBoundaryKind, ExportSignature } from "./ir/types.js";
 export type {
   HostImportInventoryEntry,
@@ -475,7 +477,9 @@ export interface CompileOptions extends PreparedProfileOptions {
   checkTypes?: boolean;
   /** Skip semantic diagnostics for faster compilation (checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
-  /** Build a standalone library or WASI Preview 2 command with @bytecodealliance/jco. */
+  /** WASI command format. 0.1 emits a core module. 0.2, 0.3 and latest also return a component and WIT. */
+  wasiVersion?: WasiVersion;
+  /** Build a standalone library or a WASI command component (default 0.2) with @bytecodealliance/jco. */
   component?: boolean;
   /** Generate a WIT (WebAssembly Interface Types) file from exported functions.
    *  When set, the result will include a `wit` field with the WIT interface definition.

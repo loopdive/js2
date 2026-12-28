@@ -2,6 +2,9 @@
 //
 // (#9426) A string that is split by the same separator again keeps its pieces; every result is still its own array.
 // The searches look at several places in one pass.
+import { finalIr } from "../scripts/annotate-ir.mts";
+import { functionContents } from "../src/ir/analysis/function-contents.js";
+import { calledIntrinsic } from "../src/ir/core/node-questions.js";
 import binaryen from "binaryen";
 import { describe, expect, it } from "vitest";
 import {
@@ -10,8 +13,53 @@ import {
   typedEntryProgram,
 } from "../src/benchmarks/prepared-compile.js";
 
+const repeatedSearch = (second: string) => `
+  const texts = ["ax", "bx", "xx", "miss"];
+  const needle = "x";
+  let total = 0;
+  for (let i = 0; i < 12; i++) {
+    const text = texts[i % 4];
+    if (text.includes(needle)) total++;
+    total = total * 3 + ${second};
+  }
+  return total;`;
+
+const sameSearch = repeatedSearch("text.indexOf(needle)");
+const laterSearch = repeatedSearch("text.indexOf(needle, 1)");
+const otherSearch = repeatedSearch('text.indexOf("a")');
+
+it("shares only searches under matching string tests with identical operands", () => {
+  const count = (body: string) => {
+    const source = `export function run() { ${body} }`;
+    const run = finalIr("search.js", source).ir.functions.find(({ name }) => name === "run")!;
+    return functionContents(run)
+      .ofKind("call")
+      .filter((call) => calledIntrinsic(call) === "js.object.string-index-of").length;
+  };
+  expect(count(sameSearch)).toBe(1);
+  expect(count(laterSearch)).toBe(2);
+  expect(count(otherSearch)).toBe(2);
+});
+
 /** Programs that answer with a number, which has to be the one Node computes. */
 const PROGRAMS: Readonly<Record<string, string>> = {
+  "a position after a membership test": sameSearch,
+  "another starting position": laterSearch,
+  "another needle": otherSearch,
+  "another receiver": repeatedSearch("texts[(i + 1) % 4].indexOf(needle)"),
+  "an earlier branch may be skipped": sameSearch.replace("if (text.includes", "if (i % 3 && text.includes"),
+  "a custom method still runs": `
+    let calls = 0;
+    const custom = { includes() { calls++; return true; }, indexOf() { calls++; return 8; } };
+    const texts = ["ax", custom, "miss"];
+    const needle = "x";
+    let sum = 0;
+    for (let i = 0; i < 6; i++) {
+      const text = texts[i % 3];
+      if (text.includes(needle)) sum++;
+      sum = 3 * sum + text.indexOf(needle);
+    }
+    return sum + 10000 * calls;`,
   "a result is its own array": `
     var text = "a,b,c", sum = 0;
     for (var i = 0; i < 6; i++) {

@@ -26,6 +26,9 @@ export { isResolvedBinding, type ExportResolution };
  * named and default imports into it.
  */
 
+/** The reference naming a module and the property read from it can occur at different source sites. */
+export type NamespaceAccess = Pick<ts.PropertyAccessExpression, "expression" | "name">;
+
 /** One program's export resolution, built once per program and memoized per (module, name). */
 export interface ModuleExports {
   /** The program module `specifier` names. */
@@ -37,7 +40,7 @@ export interface ModuleExports {
    */
   exportedNames(module: ts.SourceFile): readonly string[];
   /** `ns.name`'s resolution for `ns` a namespace import of a program module; undefined for any other access. */
-  namespaceMember(access: ts.PropertyAccessExpression): ExportResolution | undefined;
+  namespaceMember(access: NamespaceAccess): ExportResolution | undefined;
   /**
    * (#8162) Whether `reference`, a namespace import, is read as its object, and not only as the base of a member read
    * that names an export or a call that needs no receiver (`callsWithReceiver`). A write or a delete of a member asks
@@ -122,7 +125,7 @@ export function createModuleExports(
   let early: ReadonlySet<ts.SourceFile> | undefined;
   const mayRunBeforeItsImports = (module: ts.SourceFile): boolean =>
     (early ??= modulesRunnableBeforeTheirImports(imports())).has(module);
-  const namespaceMember = (access: ts.PropertyAccessExpression): ExportResolution | undefined => {
+  const namespaceMember: ModuleExports["namespaceMember"] = (access) => {
     if (!ts.isIdentifier(access.expression) || !ts.isIdentifier(access.name)) return undefined;
     const namespace = symbolAt(checker, access.expression)?.declarations?.find(ts.isNamespaceImport);
     const module = namespace && moduleOf(namespace.parent.parent.moduleSpecifier);

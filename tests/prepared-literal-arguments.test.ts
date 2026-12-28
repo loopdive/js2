@@ -193,15 +193,17 @@ it.each(["ref", "ref_null"] as const)("retains effects and the rope fallback for
   }
 });
 
-it("requires a non-null data array of the exact native type before excluding literals", () => {
+it("requires the exact native data array type and tracks nullable inputs when excluding literals", () => {
   expect(literalExclusions(fixture(), 0)?.([0])?.words).toEqual([[0xd800, 0x03c0]]);
   for (const type of [nullable(0), any]) {
     const mod = fixture();
     const native = mod.types[2];
     if (native?.kind !== "struct") throw new Error("expected flat input fixture");
     native.fields[2] = { ...native.fields[2]!, type };
-    expect(literalExclusions(mod, 0)).toBeUndefined();
-    if (type === any) expect(declines(specialize, mod)).toBe(true);
+    if (type === any) {
+      expect(literalExclusions(mod, 0)).toBeUndefined();
+      expect(declines(specialize, mod)).toBe(true);
+    } else expect(literalExclusions(mod, 0)?.([0])?.nullable).toBe(true);
   }
 });
 

@@ -126,9 +126,8 @@ export class StaticImage {
     return stack.pop()!;
   }
 
-  /** Null, or zero for a number. */
   #null(type: ValType): Constant {
-    return { type, value: this.#types.isValue(type) ? this.#types.encoding.nil : type.kind === "i64" ? 0n : 0 };
+    return { type, value: this.#types.zero(type) };
   }
 
   #convert({ type: from, value }: Constant, type: ValType): number | bigint {

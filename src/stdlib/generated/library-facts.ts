@@ -9,6 +9,7 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "38f19ae6441b94f4", // text-decoder
   "4a1843cf32eda212", // text-encoder
   "30feba6fd8df131c", // console-tasks
+  "38f0da2ebc2f029d", // console-assert
   "340f05766c8e3e35", // console
   "e09f5656cffd44e0", // console
   "65a72a9710d0a613", // console

@@ -1,7 +1,7 @@
 // <benchmark-table section="acorn|octane|npm|small-programs|kernels|wasmtime|eval|overview" columns="cold warm trend">
 //
 // The one form of every section on the benchmark page: a program per row, cold left of warm, the trend beside them. A
-// program with a source or a trend opens to show both. `cold`, `warm` and `size` say in a few words what their
+// program with a source or a trend opens to show both. `cold`, `warm`, `compile` and `size` say in a few words what their
 // column measures, `no-builds` leaves out the column with the js2 build.
 // <benchmark-targets> chooses which targets it shows.
 import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
@@ -32,10 +32,17 @@ const speedColumn = (title, kind, speedOf) => ({
   cell: (lane) => element("td", "", speedBar(kind, speedOf(lane))),
 });
 
+const textColumn = (title, name) => ({
+  title,
+  kind: "size",
+  cell: (lane) => element("td", "size", lane[name] ?? "–"),
+});
+
 const COLUMNS = {
   cold: speedColumn("Cold", "cold", ({ cold }) => cold),
   warm: speedColumn("Warm", "warm", ({ warm }) => warm),
-  size: { title: "Size", kind: "size", cell: ({ size }) => element("td", "size", size ?? "–") },
+  compile: textColumn("Compile", "compile"),
+  size: textColumn("Size", "size"),
   trend: { title: "Trend", kind: "trend", cell: trendCell },
 };
 

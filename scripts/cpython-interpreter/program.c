@@ -49,7 +49,6 @@ __attribute__((export_name("js2_start"))) void js2_start(void) {
   for (int i = 0; i < 3; i++) check(PyWideStringList_Append(&config.module_search_paths, folders[i]));
   check(PyConfig_SetString(&config, &config.home, L"/python"));
   check(PyConfig_SetString(&config, &config.executable, L"/python/bin/python3.14"));
-  check(PyConfig_SetString(&config, &config.pycache_prefix, L"/bytecode"));
   check(Py_InitializeFromConfig(&config));
   PyConfig_Clear(&config);
 }
