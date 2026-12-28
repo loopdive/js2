@@ -18,12 +18,13 @@ import { instructionsOf } from "../analysis/loop-constants.js";
 import { CopyBudget, sizeOf } from "../analysis/loop-copies.js";
 import { outlives, slotsWrittenIn } from "../analysis/loop-slots.js";
 import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa } from "../analysis/slot-ssa.js";
+import { stringFillOf } from "../analysis/string-fill.js";
 import { unprovenBoundsOf, type LoopContents, type UnprovenBounds } from "../analysis/unproven-bounds.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { labelOf } from "../core/labels.js";
 import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrLabelId, type IrValueId } from "../core/nodes.js";
 import { readingOf, usersIn } from "../packed/reading.js";
-import { areFinite, areWhole, type EmitCheck } from "./bound-checks.js";
+import { areFinite, areWhole, fitsString, type EmitCheck } from "./bound-checks.js";
 import { withChecks, type CheckedLoop, type UnprovenLoop } from "./checked-loop-copies.js";
 import { countInstrs } from "./inline-small.js";
 
@@ -40,10 +41,11 @@ export function checkLoopBounds(
   fn: IrFunction,
   rangesOf: RangesOf,
   allocations: AllocSiteRegistry | undefined,
+  standalone: boolean,
 ): IrFunction {
   if (countInstrs(fn, isIrLoop) === 0) return fn;
   const ssa = slotSsaOf(fn);
-  const chosen = ssa ? new LoopChoice(fn, rangesOf, ssa).chosen() : [];
+  const chosen = ssa ? new LoopChoice(fn, rangesOf, ssa).chosen(standalone) : [];
   return chosen.length > 0 ? withChecks(fn, chosen, allocations) : fn;
 }
 
@@ -76,7 +78,7 @@ class LoopChoice {
    * The outermost loops that a check serves in full are copied with all loops in them. Otherwise one in it runs more
    * often, and so goes first.
    */
-  chosen(): readonly CheckedLoop[] {
+  chosen(standalone: boolean): readonly CheckedLoop[] {
     const chosen: Trial[] = [];
     const servedInPart: Trial[] = [];
     let open = this.fn.blocks.flatMap(({ instrs }) => this.outermostIn(instrs, false));
@@ -90,7 +92,14 @@ class LoopChoice {
       if (!chosen.some(({ loop }) => inside.has(loop))) chosen.push(trial);
     }
     const budget = new CopyBudget();
-    return chosen.filter(({ loop }) => budget.take(sizeOf(loop)));
+    return chosen
+      .filter(({ loop }) => budget.take(sizeOf(loop)))
+      .map((trial) => {
+        const { bounds, computations } = trial.unproven;
+        if (!standalone || trial.check !== areFinite || bounds.length !== 1 || computations.length) return trial;
+        const fill = stringFillOf(this.fn, trial.loop, bounds[0]!, this.ranges, this.ssa);
+        return fill ? { ...trial, check: fitsString(fill.units.size), fill } : trial;
+      });
   }
 
   /**

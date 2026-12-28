@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { directDomService } from "./direct-dom.js";
+import type { DirectDom } from "../../../shared/contracts/direct-dom.js";
 /**
  * (#9195, #9168, #9314) What whoever embeds a compiled program answers for it: the clocks, the page, random
  * bits, the copies of strings, and (#9257) when to enter it again. A program that asks for one imports it; any other
@@ -272,8 +274,14 @@ function serve(module: Module, asked: readonly AskedService[], hosts: readonly H
 }
 
 /** `program` with the services it asks its embedder for; its instructions belong to the new module afterwards. */
-export function withHostServices<M extends Module>(program: M, hidesTime: boolean): M {
-  const asked = askedOf(program, [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...OTHER_SERVICES]);
+export function withHostServices<M extends Module>(program: M, hidesTime: boolean, directPage?: DirectDom): M {
+  const direct = directPage && directDomService(directPage);
+  const others = direct
+    ? OTHER_SERVICES.map((service) =>
+        service.contract === PAGE_EXCHANGE ? { contract: PAGE_EXCHANGE, ...direct } : service,
+      )
+    : OTHER_SERVICES;
+  const asked = askedOf(program, [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...others]);
   if (asked.length === 0) return program;
   const module = openModule(program);
   const hosts = [...new Set(asked.flatMap((service) => service.hosts))];
@@ -283,6 +291,7 @@ export function withHostServices<M extends Module>(program: M, hidesTime: boolea
     startBehind(module, time.begin());
     time.connectExports();
   } else if (hosts.includes(MONOTONIC_CLOCK)) startBehind(module, readClock(module, hosts.indexOf(MONOTONIC_CLOCK)));
+  direct?.finish(module);
   return module;
 }
 

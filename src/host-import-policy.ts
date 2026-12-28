@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { DIRECT_DOM, DOM_CALLS, DOM_LITERALS } from "./shared/contracts/direct-dom.js";
 /** Says of every import of a module what it is for. On WasmGC, one that has no row here ends the compile. */
 import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
@@ -62,6 +63,9 @@ const EMBEDDER_SERVICES: ReadonlyMap<string, EmbedderService> = new Map([
   embedderService(EMBEDDER_CLOCK, "date_now", 4577, "explicit embedder clock"),
   embedderService(EMBEDDER_MONOTONIC_CLOCK, "monotonic_now", 9257, "explicit embedder clock that never goes back"),
   embedderService(EMBEDDER_WAKE, "wake_after", 9257, "explicit embedder timer that enters the program again"),
+  ...Object.keys(DOM_CALLS).map((name) =>
+    embedderService({ ...DIRECT_DOM, name }, "direct_dom", 10358, "direct document access"),
+  ),
   embedderService(EMBEDDER_PAGE, "page_exchange", 9168, "explicit embedder page capability"),
   embedderService(EMBEDDER_RANDOM, "random_bits", 9387, "explicit embedder source of secure random bits"),
 ]);
@@ -86,6 +90,11 @@ function classifyImport(entry: WasmModule["imports"][number]): HostImportPolicy 
     return policy("instance-lifecycle", "shared-exception-tag", 5226, true, "exception tag that linked modules share");
   const service = embedderServiceOf(entry);
   if (service) return service.policy;
+  if (
+    (module === DOM_LITERALS && desc.kind === "global") ||
+    (desc.kind === "func" && module === JS_STRING_MODULE && (name === "length" || name === "concat"))
+  )
+    return policy("value-adapter", "dom-string", 10358, true, "host string literal, concatenation or UTF-16 length");
   if (module === JS_STRING_MODULE && Object.values<string>(JS_STRING_COPIES).includes(name))
     return policy("value-adapter", "js-value-bridge", 9314, true, "copies a string between JavaScript and the module");
   if (module === "wasi_snapshot_preview1") {

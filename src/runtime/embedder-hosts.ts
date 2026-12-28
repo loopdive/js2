@@ -48,6 +48,8 @@ export function hostService(
       });
     case "random_bits":
       return createRandomHost();
+    case "direct_dom":
+      throw new TypeError("Direct DOM imports need a named binding");
     case "page_exchange":
       return new PageHost(page ?? {}, exports).exchange;
   }

@@ -182,8 +182,8 @@ class Tagged {
   constructor(tag, content) { this.tag = tag; this.content = content; }
 }
 
-/** The numbers of the texts that the page has read. */
-const sentTexts = new Map();
+/** Only text keys. A page may see any spelling, including "__proto__". */
+const sentTexts = Object.create(null);
 /** The texts of the current request that get a number once the page has read them, each before its number. */
 let newTexts;
 let textCount = 0;
@@ -194,7 +194,7 @@ function writeHead(tag, content) {
 }
 
 function writeText(text) {
-  const known = sentTexts.get(text);
+  const known = sentTexts[text];
   if (known !== undefined) return writeHead(${TAG.knownText}, known);
   if (text.length <= ${KEPT_TEXT.longest} && textCount < ${KEPT_TEXT.most}) {
     (newTexts ??= []).push(text, textCount);
@@ -330,8 +330,6 @@ const numbers = new Map();
 
 function run(operation, object, name, args${owner}) {
 ${when("listeners", LISTENERS.options)}${members.has("forEach") ? BOUND_CALLBACK : ""}  const id = object.${B}id;
-  // Each caller supplies its private rest array. Byte views keep their identity for copy-back.
-  for (let index = 0; index < args.length; index++) args[index] = toPage(args[index]);
   const value = exchange(operation, id, name, args${owner});
 ${when("bytes", BYTES.written)}  return fromPage(value);
 }
@@ -409,7 +407,7 @@ let waiting = 0;
 let lastReply = ${REPLY.none};
 let shortRequests = false;
 
-const ask = (operation, object, name, values) => fromPage(exchange(operation, object, name, values));
+const ask = (operation, object, name, values) => fromPage(sendValues(operation, object, name, values));
 
 /** Zero asks the caller to use the ordinary stream. Preserve negative zero. */
 function shortValue(value) {
@@ -417,14 +415,14 @@ function shortValue(value) {
     return (value >>> 0) === value && value < ${SHORT.text - 1} && 1 / value > 0 ? value + 1 : 0;
   }
   if (typeof value !== "string") return 0;
-  const known = sentTexts.get(value);
+  const known = sentTexts[value];
   return known < ${SHORT.slot - SHORT.text} ? ${SHORT.text} + known : 0;
 }
 
 function shortHeader(operation, object, name) {
   if (!shortRequests || lastReply !== ${REPLY.read} || typeof object !== "number" ||
       object >= ${SHORT.objects} || (object >>> 0) !== object) return 0;
-  const member = sentTexts.get(name);
+  const member = sentTexts[name];
   if (member === undefined || member >= ${SHORT.slot}) return 0;
   return ${SHORT.start} - ${SHORT.object} * object - ${SHORT.operation} * operation - ${SHORT.member} * member;
 }
@@ -456,8 +454,18 @@ function exchange(operation, object, name, values${owner}) {
       if ((!count || a) && (count !== 2 || b)) return finishRequest(head - ${SHORT.slot} * a - b);
     }
   }
+  // Numbers and strings already have their wire values. Convert the rest
+  // in the caller's private array before any getter can interrupt a stream.
+  for (let index = 0; index < count; index++) {
+    const value = values[index];
+    if (typeof value !== "string" && typeof value !== "number") values[index] = toPage(value);
+  }
+  return sendValues(operation, object, name, values${owner});
+}
+
+function sendValues(operation, object, name, values${owner}) {
   beginRequest(operation, object, name${owner});
-  for (let index = 0; index < count; index++) write(values[index]);
+  for (let index = 0; index < values.length; index++) write(values[index]);
   return finishRequest(${SEND});
 }
 
@@ -478,7 +486,7 @@ function finishRequest(end) {
   // The page may have called the program, whose requests are over.
   lastReply = ${REPLY.lost};
   if (texts !== undefined) {
-    for (let index = 0; index < texts.length; index += 2) sentTexts.set(texts[index], texts[index + 1]);
+    for (let index = 0; index < texts.length; index += 2) sentTexts[texts[index]] = texts[index + 1];
   }
   const value = head === ${TAG.thrown} ? read() : valueFrom(head);
   lastReply = ${REPLY.read};

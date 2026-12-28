@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { joinDirectDom } from "./direct-dom.js";
 /**
  * (#8980) The package's way into the Prepared whole-program path, behind `compile`.
  *
@@ -597,7 +598,19 @@ async function prepareForIr(
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
   if (webgpu) joinWebgpu(javaScript, webgpu);
-  if (page) joinPage(javaScript, page);
+  const directPage =
+    options.directDom &&
+    page &&
+    !usesSes &&
+    !options.component &&
+    !options.wit &&
+    !options.sourceMap &&
+    !thread.library &&
+    !python.image &&
+    !options.webgpu
+      ? joinDirectDom(javaScript, page, options.domBatching ?? true, options.domCommandBuffer === true)
+      : undefined;
+  if (page && !directPage) joinPage(javaScript, page);
   const runsLater = mayRunLater(ast);
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
   // await at its top level, and the top-level bindings of a script that another file runs have no storage.
@@ -608,7 +621,14 @@ async function prepareForIr(
   const evals = isPython ? undefined : await runTimeCode(ast.sourceFiles, options.runtimeEvalProvider !== false);
   const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
   const entry = hasBridgeEntry
-    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options, component?.handles)
+    ? addBridge(
+        javaScript,
+        targets,
+        queues,
+        { callsMain, more: page && !directPage ? PAGE_ENTRY : "" },
+        options,
+        component?.handles,
+      )
     : javaScript.entry;
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
   const fitsNone = !fitsImage || isCommand || page !== undefined;
@@ -635,6 +655,7 @@ async function prepareForIr(
     entry,
     component: component?.finish,
     originalEntry: program.entry,
+    directPage,
     checkedFile: ast.entryFile.fileName,
     anchor: getApproxSourceLocation(ast.entryFile),
     lone: isLoneText(program),
@@ -731,6 +752,7 @@ async function compileOne(
         exceptionKindExport: true,
         performanceReport: options.performanceReport ?? true,
         hostServices: true,
+        directPage: plan.directPage,
         realmLibraries: [
           ...realmLibraries,
           ...[plan.library, thread.library, texts?.library].flatMap((library) => library ?? []),

@@ -123,6 +123,8 @@ export interface PreparedProfileOptions {
    * its own questions let time pass, and there is no page.
    */
   hostServices?: boolean;
+  /** Compiler-owned specialization of the page service. */
+  directPage?: import("../shared/contracts/direct-dom.js").DirectDom;
   /**
    * (#9503) On the IR path: the program cannot measure how long its own code runs (default: false). Its clocks stand
    * still while it runs, and a program that needs its page or other JavaScript code of its host is an error. This makes

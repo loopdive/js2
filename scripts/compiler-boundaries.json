@@ -220,6 +220,7 @@
         "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/unproven-bounds.ts",
         "src/ir/analysis/counter-conversions.ts",
+        "src/ir/analysis/string-fill.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/loop-copies.ts",
@@ -5745,6 +5746,14 @@
       "nextBoundary": "Move the complete constant-fold implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
     },
     {
+      "path": "src/ir/passes/fill-string.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "10358",
+      "nextBoundary": "Separate realm call construction from the program layer before activating the checked string fill in ir-passes."
+    },
+    {
       "path": "src/ir/passes/fold-into-arms.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -6835,6 +6844,14 @@
     },
     {
       "path": "src/ir-option/page-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/direct-dom.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -8411,6 +8428,11 @@
       "path": "src/shared/contracts/thread-host.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/runtime/platform/embedder/direct-dom.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
     },
     {
       "path": "src/runtime/platform/embedder/host-services.ts",

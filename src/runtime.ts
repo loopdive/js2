@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { domImports, domStrings } from "./runtime/direct-dom.js";
 /**
  * Instantiation helpers for `@loopdive/js2` (the `/runtime` entry point).
  *
@@ -76,14 +77,23 @@ export function buildImports(
     exports: () => exports,
     toHostError: moduleExceptionToHost,
   };
-  for (const { module, name, intent } of manifest) if (module === "env") env[name] = hostService(intent, embedder);
+  const direct = manifest.some(({ intent }) => intent.type === "direct_dom")
+    ? domImports(options ?? {}, embedder.exports)
+    : undefined;
+  for (const { module, name, intent } of manifest)
+    if (module === "env") {
+      if (intent.type === "direct_dom") {
+        if (!direct || !Object.hasOwn(direct, name)) throw new TypeError("Unknown direct DOM operation");
+        env[name] = direct[name as keyof typeof direct];
+      } else env[name] = hostService(intent, embedder);
+    }
   const setExports = (own: Record<string, Function>): void => {
     exports = own;
   };
   const setInstance = (instance: WebAssembly.Instance): void =>
     setExports(instance.exports as Record<string, Function>);
   const imports: WebAssembly.Imports & { env: typeof env } = { env };
-  return Object.assign(imports, { setExports, setInstance });
+  return Object.assign(imports, direct ? domStrings() : {}, { setExports, setInstance });
 }
 
 /** {@link buildImports} for a compile result, whose embedder has to give every service that the program asks of it. */
@@ -195,14 +205,14 @@ export function wrapCompiledExports(
 }
 
 /** The engine's own string functions, which a module compiled with `jsStringBuiltins` imports. */
-const STRING_BUILTINS = { builtins: ["js-string"] };
+const STRING_BUILTINS = { builtins: ["js-string"], importedStringConstants: "string_constants" };
 
 /** Starts a compiled module with the `env` of {@link buildImports}. */
 export async function instantiateWasm(
   binary: ArrayBuffer | ArrayBufferView,
   env: Record<string, Function>,
 ): Promise<{ instance: WebAssembly.Instance }> {
-  return (WebAssembly.instantiate as Function)(binary, { env }, STRING_BUILTINS);
+  return (WebAssembly.instantiate as Function)(binary, { env, ...domStrings() }, STRING_BUILTINS);
 }
 
 /** {@link instantiateWasm} for a module that is still on its way, which the engine compiles meanwhile if it can. */
@@ -213,7 +223,7 @@ export async function instantiateWasmStreaming(
   const response = await (source instanceof Response || source instanceof Promise ? source : fetch(source));
   const again = response.clone();
   try {
-    return await (WebAssembly.instantiateStreaming as Function)(response, { env }, STRING_BUILTINS);
+    return await (WebAssembly.instantiateStreaming as Function)(response, { env, ...domStrings() }, STRING_BUILTINS);
   } catch (error) {
     // The engine cannot stream, or the server does not say that it sends WebAssembly.
     if (!(error instanceof TypeError)) throw error;

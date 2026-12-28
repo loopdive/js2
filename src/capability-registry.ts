@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { DIRECT_DOM, DOM_CALLS } from "./shared/contracts/direct-dom.js";
 
 import type { HostImportInventoryEntry } from "./host-import-policy.js";
 import type { ModuleHeader, ValType } from "./ir/types.js";
@@ -155,6 +156,18 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
   "monotonic-clock": f64Service(EMBEDDER_MONOTONIC_CLOCK, ["clock:read"], [], ["f64"]),
   wake: f64Service(EMBEDDER_WAKE, ["timers:schedule"], ["f64"], []),
   // (#9168) The numbers are the units of `page-abi.ts`.
+  [DIRECT_DOM.capabilityId]: capability(
+    DIRECT_DOM.capabilityId,
+    ["dom:create-element", "dom:subtree-write", "dom:subtree-read"],
+    [
+      provider(
+        "embedder",
+        ["none", "unknown"],
+        "env",
+        Object.entries(DOM_CALLS).map(([name, sig]) => ({ name, kind: "func", ...sig })),
+      ),
+    ],
+  ),
   page: f64Service(
     EMBEDDER_PAGE,
     ["dom:subtree-read", "dom:subtree-write", "dom:create-element", "dom:event-listen", "dom:style-write"],
@@ -390,7 +403,9 @@ export function validatePlatformCapabilityRequirements(
 
 /** The capabilities that only an import made by the compiler asks for. */
 const EMBEDDER_SERVICES: ReadonlySet<string> = new Set(
-  [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE].map(({ capabilityId }) => capabilityId),
+  [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE, DIRECT_DOM].map(
+    ({ capabilityId }) => capabilityId,
+  ),
 );
 
 /** Build the explicit platform-capability requirement set for one module. */
