@@ -95,6 +95,24 @@ only (detected after merge). A failure here does not block a merge.
 | `test262 standalone shard 1..102` | `.github/workflows/test262-sharded.yml`       | Individual shard results feed into `merge shard reports`, which is the required check. Individual shard failures are visible for diagnosis but the aggregated signal is what gates.                                                                                                                                                                                                                                                                                                                                               |
 | `measure-and-gate`                                         | `.github/workflows/benchmark-refresh.yml`     | Same-run benchmark regression gate. Currently informational at the branch-protection level, but the workflow itself fails on substantial PR regressions (§6 below). Promote to required once the expanded suite has a longer stable signal window.                                                                                                                                                                                                                                                                                |
 
+### When main turns red (#10391)
+
+When a workflow turns from green to red on `main`, `.github/workflows/main-red-alarm.yml` writes a comment into the
+standing draft PR [10177](https://github.com/loopdive/js2/pull/10177): the link to the run, the failed jobs and the
+commits since the last green run. One Claude cloud session subscribes to that PR (`subscribe_pr_activity`) and gets each
+comment as a message, also while it is idle.
+
+- **The session** checks that `main` is still red and that nobody fixes it already. When one PR is clearly the cause and
+  the Claude session that opened it can be reached (its link ends the PR's description), it hands the alarm to that
+  session. Otherwise it starts one subagent.
+- **Whoever takes it** finds the cause and opens a fix PR, never weakens a test, and never merges, enqueues or reverts.
+- Only one session can subscribe to a PR. When it is archived, the next lead session subscribes.
+- A row of red runs raises one alarm, and a check that keeps flipping raises the next one only after three hours
+  without red.
+- A new workflow that runs on `main` belongs in the list of the alarm workflow. The test262 workflows have an alarm of
+  their own (§3).
+- By hand, for a workflow that has been red for long: `gh workflow run main-red-alarm.yml -f run_id=<red run>`.
+
 ### Reading a PR's check state — three facts that have each caused a wrong call
 
 **1. A SKIPPED required check SATISFIES the requirement.** A job skipped by its
@@ -813,8 +831,7 @@ growth of uncatchable traps per category, #3189). No CI job runs it.
 - **`squash` is allowed** — used for small fixup PRs where the branch
   history is noise.
 - **`rebase` is disabled** — rebase-merging rewrites the PR commit SHAs at
-  merge time, which breaks `.claude/ci-status/pr-<N>.json` (the file keys on
-  the head SHA) and makes the per-commit CI history harder to follow.
+  merge time, which makes the per-commit CI history harder to follow.
 
 Concretely: in the GitHub repo Settings → General → Pull Requests:
 
@@ -1226,23 +1243,12 @@ gh api repos/loopdive/js2wasm/rules/branches/main \
 
 ## 9. Relationship to the `dev-self-merge` skill
 
-`.claude/skills/dev-self-merge/SKILL.md` defines a hook-based gate that reads
-`.claude/ci-status/pr-<N>.json` and decides whether an agent invokes
-`gh pr merge <N> --admin --merge`.
+`.claude/skills/dev-self-merge/SKILL.md` is a self-check for the agent that opened a PR. It reads the checks API and
+says whether the agent can stand down (**MERGE**) or needs the tech lead (**ESCALATE**). It decides nothing: the
+required checks of §1 and the merge queue do, and `auto-enqueue.yml` puts the PR into the queue.
 
-Once GitHub enforces the required checks listed in §1, the dev-self-merge
-gate becomes a **UX layer**, not the merge authority:
-
-- The skill still inspects per-PR ci-status JSON for agent-friendly
-  summaries (net per-test deltas, bucket counts, regressions vs.
-  improvements).
-- The skill still escalates to the tech lead on bucket >50 / ratio >10% /
-  catastrophic regressions.
-- The skill no longer bears the responsibility of being the only hard
-  block — GitHub's branch protection does that.
-
-See #1391 (staleness escalation) for the prior state where the skill was
-the sole hard-block path.
+Agents do not wait for CI and do not poll it (#10392). A cloud session subscribes to its PR and gets failed checks,
+comments and reviews as messages. `auto-park` comments on a PR that failed in the queue.
 
 ---
 

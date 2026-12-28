@@ -57,6 +57,31 @@ it("handles an exported CommonJS entry even without a require load", () => {
   }
 });
 
+it.each(["__filename", "__dirname"])("does not turn a computed require of %s into a graph edge", (operand) => {
+  const p = project(`module.exports = require(${operand});`, "entry.cjs");
+  for (const privateFs of [false, true]) {
+    const { program, failures, fileKeys } = resolveProject(p.file, { target: "standalone", privateFs });
+    expect(failures).toEqual([]);
+    expect([...fileKeys.keys()]).toEqual([p.file]);
+    expect(program.files[program.entry]).not.toMatch(/\bimport\b/);
+  }
+});
+
+it.each(["__filename", "(__dirname)"])("keeps a delete of the binding %s unsupported", (operand) => {
+  const p = project(`module.exports = delete ${operand};`, "entry.cjs");
+  expect(p.loader()).toBe(p.loader(false));
+  const entry = (privateFs: boolean) => {
+    const { program } = resolveProject(p.file, { target: "standalone", privateFs });
+    return program.files[program.entry];
+  };
+  expect(entry(true)).toBe(entry(false));
+});
+
+it("still substitutes the receiver when deleting a property", () => {
+  const p = project("module.exports = delete __filename.length;", "entry.cjs");
+  expect(p.loader()).toContain('delete "/entry.cjs".length');
+});
+
 it("retains a replaced resolver and shadowed arguments in an exported entry", () => {
   const p = project(
     'require.resolve = () => "own"; module.exports = (__filename) => [__filename, require.resolve("./lib/xhr-sync-worker.js")];',

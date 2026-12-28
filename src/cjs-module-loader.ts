@@ -14,7 +14,7 @@
 
 import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
 import { type RequireCall, type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
-import { isJsPropertyDeclarationTarget, isStoredInto } from "./shared/binding-writes.js";
+import { isDeleteOperand, isJsPropertyDeclarationTarget, isStoredInto } from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { COMMONJS_BODY, LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
@@ -178,6 +178,8 @@ function pathRead(
 ): TextEdit | undefined {
   if (!paths) return;
   if (what === "__filename" || what === "__dirname") {
+    // Deleting a binding and deleting the value of a string literal give different results.
+    if (isDeleteOperand(node)) return;
     const value =
       what === "__filename" ? paths.filename : paths.filename.slice(0, paths.filename.lastIndexOf("/")) || "/";
     const text = JSON.stringify(value);
@@ -199,7 +201,7 @@ function pathRead(
   return path === undefined ? undefined : replacement(call, JSON.stringify(path));
 }
 
-function wrapperEdits(names: WrapperNames, paths: CommonJsLinks["paths"], aborts?: Aborts): TextEdit[] {
+export function wrapperEdits(names: WrapperNames, paths: CommonJsLinks["paths"], aborts?: Aborts): TextEdit[] {
   // A non-call use may replace or delete the wrapper's resolve property.
   const stableResolver =
     !names.passesRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);
@@ -209,13 +211,6 @@ function wrapperEdits(names: WrapperNames, paths: CommonJsLinks["paths"], aborts
     if (edit) edits.push(edit);
   }
   return edits;
-}
-
-/** The exported entry has no generated loader. Keep unknown uses for the existing CJS export rewrite. */
-export function commonJsEntryPaths(source: ts.SourceFile, paths: CommonJsLinks["paths"]): string {
-  if (!paths) return source.text;
-  const edits = wrapperEdits(wrapperNames(source), paths);
-  return edits.length ? applyEdits(source.text, edits) : source.text;
 }
 
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */

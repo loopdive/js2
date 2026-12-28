@@ -15,4 +15,4 @@ Dispatch conflict resolution in compiler source files to a `senior-developer` ag
    - Body: list each conflicted file, describe both sides, note which tests to run (equiv), push + open PR when done
    - Assign to `senior-developer` agent (Opus model)
    - Blocking dev waits for Opus to resolve before opening PR — do NOT open PR with unresolved conflicts
-3. After conflicts are resolved and PR is open: dev monitors `.claude/ci-status/pr-N.json` for CI result, then self-merges via `gh pr merge --admin --merge` when `net_per_test > 0` and SHA matches
+3. After conflicts are resolved and PR is open: dev follows `/dev-self-merge`; the server enqueues

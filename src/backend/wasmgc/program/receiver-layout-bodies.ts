@@ -103,6 +103,7 @@ export interface NativeReceiverSlots {
   };
   readonly createWithPrototype: number;
   readonly findOwn: number;
+  readonly symbolKey?: { readonly type: number; readonly hash: number };
   readonly receiver?: number;
   /** The receiver of sloppy code (`sloppy-receiver-prologue.ts`), if the module holds any. */
   readonly sloppyReceiver?: number;

@@ -6,11 +6,11 @@ import type { Node } from "../syntax.js";
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { enter, enterAll, keyName, missingKey } from "./dicts.js";
+import { enter, enterAll, keyName, memberName, missingKey } from "./dicts.js";
 import { hasKey, itemOf } from "./items.js";
 import { gathered, nextItem } from "./iteration.js";
 import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
-import { isKnownTrue, negation, truth } from "./operators.js";
+import { comparison, isKnownTrue, negation, truth } from "./operators.js";
 import { accepts, checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
 import { textMethod } from "./text-methods.js";
 import { filled, joined, percentFormatted } from "./text.js";
@@ -69,7 +69,7 @@ const TEXT: TextMethods = {
   join: takes(1, (run, separator, [values], at) => {
     if (isNumber(values!) || values!.kind === "none") raise("TypeError", "can only join an iterable", at);
     // Python joins a set in its order.
-    const all = values!.kind === "set" ? tuple(run.iterate(values!, at)) : gathered(run, values!, at);
+    const all = gathered(run, values!, at, true);
     if (all.kind === "list" && !all.known) return joinedLater(run, separator, all, at);
     const texts = itemsOf(all, at).map((item, index) =>
       typeName(item) === "str"
@@ -174,27 +174,30 @@ function copyOf(run: Evaluator, self: DictObject, at: Node): DictObject {
   return made;
 }
 
-function drop(run: Evaluator, set: DictObject, value: Value, at: Node): void {
+function drop(run: Evaluator, set: DictObject, value: Value, at: Node, required: boolean): Value {
+  const name = memberName(value, at);
+  if (!set.cells.has(name)) return required ? missingKey(run, value, at) : NONE;
   // The table of a set has eight places at least.
   if (value.kind !== "int" || value.value < 0 || value.value > 7) set.hadLarge = true;
-  run.heap.delete(set.cells, keyName(value, at));
+  run.heap.delete(set.cells, name);
+  return NONE;
 }
+
+const CONTAINS: Signature<MethodOf<DictObject>> = takes(1, (run, self, [key], at) =>
+  comparison(run, "in", key!, self, at),
+);
+
+const FROZEN: typeof TABLE = { __contains__: CONTAINS, copy: takes(0, (_, self) => self) };
 
 const SET: typeof TABLE = {
   ...TABLE,
+  __contains__: CONTAINS,
   add: takes(1, (run, self, [value], at) => {
     enter(self, value!, NONE, at, run.heap);
     return NONE;
   }),
-  discard: takes(1, (run, self, [value], at) => {
-    if (self.cells.has(keyName(value!, at))) drop(run, self, value!, at);
-    return NONE;
-  }),
-  remove: takes(1, (run, self, [value], at) => {
-    if (!self.cells.has(keyName(value!, at))) missingKey(run, value!, at);
-    drop(run, self, value!, at);
-    return NONE;
-  }),
+  discard: takes(1, (run, self, [value], at) => drop(run, self, value!, at, false)),
+  remove: takes(1, (run, self, [value], at) => drop(run, self, value!, at, true)),
 };
 
 const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
@@ -223,13 +226,13 @@ const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Si
   iterator: { __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)) },
   dict: DICT,
   set: SET,
+  frozenset: FROZEN,
 };
 
 const isPlain = (signature: Signature<unknown>, args: Arguments): boolean =>
   accepts(signature, args) && args.values.every((value) => value.kind === "str" && value.value !== "");
 
 function methodsOf(self: Value): Readonly<Record<string, Signature<MethodOf<never>>>> | undefined {
-  if (self.kind === "set" && self.frozen) return { copy: takes(0, () => self) };
   if (typeName(self) === "int") return INT;
   return self.kind === "dict" && self.attributes ? { ...DICT, ...ORDERED } : METHODS[self.kind];
 }

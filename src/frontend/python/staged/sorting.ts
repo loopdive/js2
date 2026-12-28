@@ -34,10 +34,14 @@ function sortedItems(
   return entries.map(({ value }) => value);
 }
 
+/** A key function can make distinct set elements tie, so their iteration order matters. */
+export const hasKeyFunction = (keywords: Arguments["keywords"]): boolean =>
+  (keywords.get("key") ?? NONE).kind !== "none";
+
 /** Whether only the run knows the order of `sequence`. */
 function hasLaterOrder(sequence: Sequence, keywords: Arguments["keywords"], at: Node): boolean {
   const items = knownItems(sequence);
-  const hasKey = (keywords.get("key") ?? NONE).kind !== "none";
+  const hasKey = hasKeyFunction(keywords);
   if (items) return !hasKey && commonType(items) !== undefined && items.some(({ kind }) => kind === "dynamic");
   return hasKey ? refuse("a key for items known only at run time is not supported", at) : true;
 }
