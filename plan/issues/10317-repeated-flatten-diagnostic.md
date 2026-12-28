@@ -32,7 +32,8 @@ Keep the optimizer round smaller and avoid another retry path.
 
 ## Results
 
-The regression failed before the change. The profile, optimization
+The regression in tests/issue-8977-static-branch-hints.test.ts failed
+before the change. The profile, optimization
 budget and inlining suites passed all 117 tests. They check the exact
 npm warning, the emitted direction, the O4 restriction and rejection
 of mixed diagnostics, including a long line dropped from the display.
