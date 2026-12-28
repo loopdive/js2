@@ -8,6 +8,44 @@ and the program can find out what was touched by measuring how long its own acce
 attacks harder. It does not prevent them.** If secrets such as keys or other customers' data are at stake, run the program in
 a process of its own that does not hold them.
 
+## Granting access to a JavaScript host
+
+The `page@1` import uses object capabilities by default on both Wasm backends. Pass the grants as the third
+argument of `buildCompiledImports`. Use a fresh set of imports for each instance.
+
+```ts
+const imports = buildCompiledImports(result, {}, {
+  domRoot: document.querySelector("#output")!,
+  pageGlobals: {
+    async fetch(path: unknown, ...extra: unknown[]) {
+      if (path !== "/rates" || extra.length) throw new TypeError("Only /rates is available");
+      const response = await fetch("/rates", { credentials: "omit", redirect: "error" });
+      return { ok: response.ok, text: () => response.text() };
+    },
+  },
+});
+```
+
+- `window` and `self` refer to the same frozen view. Without a DOM grant there is no `document`.
+  Even a `Document` grants only its body. To share less, pass a dedicated container or shadow root.
+- Supply functions and plain data objects. The host snapshots own enumerable data properties, skips accessors
+  and reserved prototype names, and never forwards JavaScript prototypes or constructors. Give native APIs
+  small wrappers as above. Native objects such as a browser response, storage or a DOM node returned by a
+  wrapper are hidden. Promises, errors and byte buffers have dedicated bridge representations.
+- A grant includes the authority of its implementation, its results and what it passes to callbacks. Validate
+  arguments in the host. A general evaluator, unrestricted fetch or a wrapper that returns secrets directly
+  would give the program those powers. `onRequest` can further restrict operations.
+- The DOM view supports simple tag, class and ID queries, text, basic layout, a small set of elements and
+  events, range inputs and drawing on canvases the program creates. Only program-created nodes can move.
+  The host checks membership again on use, including styles, drawing contexts and event delivery. Clearing
+  `innerHTML` works. Inserting HTML, arbitrary attributes, custom elements and accessing native events do not.
+- Use an empty, dedicated mount. Its contents are readable and replaceable. The bridge does not isolate
+  layout, resource use, or effects triggered by the surrounding page's own scripts and styles.
+  Use a separate security boundary for sensitive pages.
+
+For **trusted code only**, `pageAccess: "trusted"` restores the previous Web API bridge, including native
+prototypes and, for a document, its entire window. Its subtree checks alone cannot confine hostile programs.
+
 ## What the option does
 
 | Means to measure time | With `--hide-time` |

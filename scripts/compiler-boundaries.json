@@ -6730,6 +6730,11 @@
       "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
+      "path": "src/runtime/page-drawing.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-elements.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -6740,7 +6745,17 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/page-grants.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/page-mount.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
     },
