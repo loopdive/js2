@@ -25,8 +25,8 @@ loc-budget-allow:
 
 ## Implementation Plan
 
-- Teach object flow about calls from realm built-ins using the existing
-  `isRealmCode` and `handOutLoose` helpers. Check the object layout before
+- Use the dispatcher analysis from #10149 for calls from realm built-ins.
+  Check the object layout before
   reading brand flags in `buildHasBrandDefinition`.
 - In `prepareForIr`, exclude the Node library source replaced by the command
   image when looking for dynamic code. Keep checking user files.
@@ -40,6 +40,10 @@ loc-budget-allow:
 
 ## Verification
 
-The 36 suites passed all 683 tests with Node 26 on macOS. In the additional
+Before the main update, the 36 suites passed all 683 tests with Node 26 on macOS. In the additional
 Node 24.24.0 sample, 15 of 16 upstream path files passed. The other file
 skips itself outside Windows, which the runner records as a failure.
+
+The main update included #10149. Its position check preserves the generated
+dispatcher and leaves ordinary same-named declarations alone. The extra
+name check was removed after running the negative case.
