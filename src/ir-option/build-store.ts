@@ -2,8 +2,9 @@
 //
 // (#10100) Finished builds that are kept: the same program with the same options is answered from the store.
 
+import type { LlvmObjects } from "../native/clang.js";
 import type { CompileOptions, CompileResult } from "../index.js";
-import { OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
+import { FLATTEN_OMITTED, OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
 import type { IrPathProgram } from "./compile.js";
 
@@ -15,6 +16,7 @@ export interface BuildRequest {
 
 /** Finished builds by request. A store may forget; it may not answer with the build of another request. */
 export interface BuildStore {
+  readonly llvm?: LlvmObjects;
   read(request: BuildRequest): CompileResult | undefined;
   write(request: BuildRequest, build: CompileResult): void;
 }
@@ -26,8 +28,16 @@ export function useBuildStore(next: BuildStore | undefined): void {
   store = next;
 }
 
+/** A self-check must actually run clang again, even if its input is unchanged. */
+export const llvmObjects = (): LlvmObjects | undefined => (preparedValidationEnabled() ? undefined : store?.llvm);
+
 const isFinal = ({ success, errors, linear }: CompileResult): boolean =>
-  success && !errors.some(({ code }) => code === OPTIMIZER_WARNING) && (linear === undefined || isFinal(linear));
+  success &&
+  errors.every(
+    ({ code, message }) =>
+      code !== OPTIMIZER_WARNING || message === FLATTEN_OMITTED.brOn || message === FLATTEN_OMITTED.tryTable,
+  ) &&
+  (linear === undefined || isFinal(linear));
 
 const sameBytes = (one: Uint8Array | undefined, other: Uint8Array | undefined): boolean =>
   one?.length === other?.length && (one ?? []).every((byte: number, at: number) => byte === other![at]);

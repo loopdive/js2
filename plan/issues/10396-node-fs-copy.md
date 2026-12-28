@@ -107,6 +107,15 @@ local module resolution, the host's total memory and the copy fixture
 directory. This measures the bindings. It is separate from the results
 of the standalone Node runner.
 
+We repeated this comparison after merging `2a1a1782fecc72`, including
+Blob support. Selecting the modules used by the test sources produced
+the same 37 and 83 results. Enabling all optional modules also loads
+the crypto binding. In that configuration all 83 files stopped in
+Node's common setup at the absent Web Crypto global. A separate VM
+run adding the global definitions and installer from
+[PR #10173](https://github.com/loopdive/js2/pull/10173) passed all 83.
+Those changes remain in the separate PR.
+
 On that base the generated library table grew by 13,251 bytes. In a program using only
 `readFileSync`, selecting the copy code by its caller reduced the increase
 in library source from 16,571 to 1,390 bytes for private files and from
