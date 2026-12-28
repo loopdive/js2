@@ -25,6 +25,8 @@ import { parameters, resultType } from "./signature-text.js";
 import { StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { throwingFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
+import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
+import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { SHARED_BYTES, SHARED_BYTES_IMPORT } from "../shared/contracts/shared-bytes.js";
 import { THREAD_HOST_IMPORT } from "../shared/contracts/thread-host.js";
 import { SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
@@ -273,6 +275,10 @@ function hostFunction(
   }
   if (from === THREAD_HOST_IMPORT)
     return { symbol: "@js2_ask_threads", params: ["f64", "f64", "f64"], results: ["f64"], takesMemory: false };
+  for (const service of [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_RANDOM]) {
+    if (from === service.module && name === service.name)
+      return { symbol: `@js2_${name}`, params: [], results: ["f64"], takesMemory: false };
+  }
   const params = from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
   return params && { symbol: `@js2_${name}`, params, results: name === "proc_exit" ? [] : ["i32"], takesMemory: true };
 }

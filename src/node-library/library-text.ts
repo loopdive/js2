@@ -255,13 +255,22 @@ export const shippedFiles = (
   modules: ModuleUses,
   mentions: Mentions,
   parts: readonly string[] = [],
-): CutLibrary =>
-  cutFiles(
-    libraryFiles(library, [...modules.keys()], mentions, cutByMember(library, modules)),
+): CutLibrary => {
+  // Copying buffer's enumerable properties reads File even when the program
+  // never mentions its name. Keep the providers recorded by defineLazyProperties.
+  const roots = new Set(modules.keys());
+  if (modules.get("buffer") === "all") {
+    for (const { name } of library.file("buffer")?.lazyExports ?? []) {
+      if (loadsHere(library, name)) roots.add(name);
+    }
+  }
+  return cutFiles(
+    libraryFiles(library, [...roots], mentions, cutByMember(library, modules)),
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
     ownPart(library, parts),
   );
+};
 
 /**
  * An expression: the function `(gaps, cwd) => require` for what `taken` has of the public modules. What the program
