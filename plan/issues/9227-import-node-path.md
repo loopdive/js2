@@ -4,7 +4,7 @@ title: "import … from \"node:path\" in an ordinary compile on the IR path"
 status: done
 assignee: ttraenkler/claude-node-path
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-28
 completed: 2026-12-25
 priority: high
 horizon: m
@@ -69,12 +69,19 @@ any of the moved code.
   is a compiled library's work to make quick (#8635, #9188).
 - Printing: 136 s before and 64 s after for `console.log(path.join(…), path.sep)`.
 
+### Glob matching (2026-12-28)
+
+The pinned checkout now includes Node's bundled `deps/minimatch/index.js`.
+A program that names `matchesGlob` can load Node's `internal/fs/glob` and
+its matcher. A program that only uses `path.join` keeps neither. The
+unit test checks both the dependency choice and the shipped matcher.
+
 ## Limits
 
 - `import("node:path")` stays unresolved.
 - `require("path")` in a file of the program: the IR path has no CommonJS loader (#8573).
 - `path.ParsedPath` as a qualified type name; `import type { ParsedPath }` works.
-- `process.cwd()` is `/`. `path.matchesGlob` throws that js2 does not provide its module.
+- `process.cwd()` is `/`.
 - In a set of files without a package graph, a file `path.ts` at the top answers `import "path"`, as before; one in a
   directory no longer does, as in Node.
 - Other modules follow one by one: each is a name in `shipped-modules.ts` and a run of the generator.
