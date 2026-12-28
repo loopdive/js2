@@ -1,9 +1,9 @@
 ---
 id: 639
 title: "Full Component Model adapter (canonical ABI)"
-status: ready
+status: in-review
 created: 2026-03-19
-updated: 2026-04-28
+updated: 2026-12-28
 priority: critical
 feasibility: hard
 reasoning_effort: max
@@ -11,13 +11,52 @@ goal: platform
 sprint: Backlog
 depends_on: [600]
 files:
-  src/codegen/index.ts:
+  src/compiler/component/wrap.ts:
     new:
-      - "Component Model canonical ABI adapter layer"
+      - "Link the final core binary and checked world with jco"
+  src/compiler/component/:
+    new:
+      - "TypeScript boundary, memory32 layout, and canonical ABI adapters"
+  src/ir-option/compile.ts:
+    modified:
+      - "Plan the interface before erasure and package the optimized core"
+  src/cli.ts:
+    modified:
+      - "Add --component and support standalone --wit on the IR path"
 ---
 # #639 — Full Component Model adapter (canonical ABI)
 
-## Status: open
+## Implementation on the public IR path (2026-12-27)
+
+`--component` writes a component to the usual Wasm path. The API keeps
+`binary` usable as a core module and adds `component` and `wit`. The WIT
+renderer is shared with the existing paths. Only component builds load
+the pinned optional jco 1.17.6 peer, which supplies wasm-tools and the
+Preview 1 command adapter. Library WIT uses the optional TypeScript 5.9 checker
+on the same program that the compiler analyzed.
+
+- The checker resolves each public function in the entry module, including
+  aliases. One typed description determines both the WIT text and the
+  adapter. Unknown types, dropped exports, collisions and unmapped imports
+  fail the compile.
+- A small adapter imports the optimized core's numeric exports and value
+  bridge. It copies compound data through fresh memory in the packaged GC
+  module. Canonical UTF-16 matches the bridge's code units. The host can
+  supply UTF-8. Handles and the scratch arena are reused across calls.
+- Libraries support numbers, booleans, strings, void, lists, records,
+  options and tagged unions. The two tags `ok` and `err` describe an explicit
+  result. Uncaught exceptions trap. See [the CLI guide](../../docs/cli.md#--component)
+  for signatures and restrictions. Async library functions and resources
+  remain deferred.
+- WASI commands use the Preview 2 command world extracted from the linked
+  component. The GC runtime continues to use core linking internally.
+
+Verification includes the jco WIT round-trip and execution tests in
+`tests/issue-639-component.test.ts`. Manual Wasmtime 44 runs exercised
+optimized and unoptimized builds, including repeated calls across memory
+growth, nested records, variants, results, and a Preview 2 stdout command.
+
+## Original scope
 
 #600 added WIT generation. This issue adds the canonical ABI adapter that wraps the core Wasm module in a Component Model component. Required for deployment on Fastly Compute, Fermyon Spin, Cosmonic.
 
@@ -36,7 +75,7 @@ toolchain rather than emitting component-encoded wasm directly.)
 
 ### Entry point
 
-- New `src/component-wrap.ts` — orchestrates the wrap.
+- New `src/compiler/component/wrap.ts` — orchestrates the wrap.
 - `src/cli.ts` — `--component` flag.
 - `src/wit-generator.ts` (existing per #600) — extended for the
   canonical ABI lift/lower signatures.

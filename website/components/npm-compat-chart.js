@@ -15,6 +15,10 @@
 
 const ES_EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 + index), "ESNext"];
 
+// A missing worker report used to carry false compile flags and a synthetic measurement date.
+const noReport = (pkg) => pkg.tests?.status === "refresh-failed";
+const runtimeReports = (packages) => packages.filter((pkg) => !noReport(pkg) && pkg.shape !== "declarations");
+
 class NpmCompatChart extends HTMLElement {
   static get observedAttributes() {
     return ["src", "history-src"];
@@ -64,7 +68,8 @@ class NpmCompatChart extends HTMLElement {
 
   _npmUrl(pkg, code = false) {
     const name = encodeURIComponent(String(pkg.name ?? ""));
-    const version = encodeURIComponent(String(pkg.version ?? ""));
+    if (!pkg.version) return `https://www.npmjs.com/package/${name}`;
+    const version = encodeURIComponent(String(pkg.version));
     return `https://www.npmjs.com/package/${name}/v/${version}${code ? "?activeTab=code" : ""}`;
   }
 
@@ -113,8 +118,15 @@ class NpmCompatChart extends HTMLElement {
 
     const counted = fresh != null && total != null ? ` · ${fresh} of ${total} packages` : "";
     const oldest = range?.oldest && range.oldest !== newest ? this._fmtDate(range.oldest) : "";
-    const behind = `${stale.join(", ")} last measured ${oldest || "earlier"}`;
-    return `${head}${counted} · ${behind}`;
+    const missing = new Set(
+      (data.packages ?? []).filter((pkg) => pkg.tests?.status === "refresh-failed").map((pkg) => pkg.name),
+    );
+    if (missing.size && missing.size === total) return "No measurement reports available";
+    const previous = stale.filter((name) => !missing.has(name));
+    const details = [];
+    if (previous.length) details.push(`${previous.join(", ")} last measured ${oldest || "earlier"}`);
+    if (missing.size) details.push(`${missing.size} without a report`);
+    return [head + counted, ...details].join(" · ");
   }
 
   // ratio = nodeUs / wasmUs. >1 => wasm faster. <1 => node faster.
@@ -569,6 +581,15 @@ class NpmCompatChart extends HTMLElement {
   }
 
   _card(pkg, history) {
+    if (noReport(pkg)) {
+      return `<div class="card" data-es-edition-index="${this._editionIndex(pkg)}">
+        <div class="card-top">
+          <a class="name" href="${this._npmUrl(pkg)}" target="_blank" rel="noopener">${this._esc(pkg.name)}</a>
+          ${this._editionBadge(pkg)}
+        </div>
+        <div class="rows">${this._row("status", "No measurement report available")}</div>
+      </div>`;
+    }
     const compiles = pkg.compile?.success;
     const validates = compiles === true ? pkg.validation?.validates : undefined;
     const declarations = pkg.shape === "declarations";
@@ -835,23 +856,25 @@ class NpmCompatChart extends HTMLElement {
         (right.weeklyDownloads ?? Number.NEGATIVE_INFINITY) - (left.weeklyDownloads ?? Number.NEGATIVE_INFINITY) ||
         left.name.localeCompare(right.name),
     );
-    const types = pkgs.filter((pkg) => pkg.shape === "declarations");
-    const runtime = pkgs.filter((pkg) => pkg.shape !== "declarations");
+    const types = pkgs.filter((pkg) => !noReport(pkg) && pkg.shape === "declarations");
+    const missing = pkgs.filter(noReport);
+    const runtime = runtimeReports(pkgs);
     const failToRun = runtime.filter((pkg) => pkg.compile?.success && !pkg.validation?.validates);
     const groups = [
       {
         label: "Compiles and validates",
-        packages: pkgs.filter((pkg) => pkg.compile?.success && pkg.validation?.validates),
+        packages: runtime.filter((pkg) => pkg.compile?.success && pkg.validation?.validates),
       },
       ...(failToRun.length ? [{ label: "Fail to run", packages: failToRun }] : []),
       {
         label: "Fail to compile",
         packages: runtime.filter((pkg) => !pkg.compile?.success),
       },
+      ...(missing.length ? [{ label: "No measurement report", packages: missing }] : []),
       ...(types.length ? [{ label: "Type declarations", packages: types }] : []),
     ];
-    const compiling = pkgs.filter((p) => p.compile?.success).length;
-    const validating = pkgs.filter((p) => p.validation?.validates).length;
+    const compiling = runtime.filter((p) => p.compile?.success).length;
+    const validating = runtime.filter((p) => p.validation?.validates).length;
     const metric = (v, l) => `<div class="metric"><span class="value">${v}</span><span class="label">${l}</span></div>`;
     const packageGroup = (group) => {
       const count = group.packages.length;
@@ -936,9 +959,9 @@ class NpmCompatChart extends HTMLElement {
       });
       const values = this.shadowRoot.querySelectorAll(".metric .value");
       values[0].textContent = visible.length;
-      const runtime = visible.filter((pkg) => pkg.shape !== "declarations");
-      values[1].textContent = `${visible.filter((pkg) => pkg.compile?.success).length}/${runtime.length}`;
-      values[2].textContent = `${visible.filter((pkg) => pkg.validation?.validates).length}/${runtime.length}`;
+      const runtime = runtimeReports(visible);
+      values[1].textContent = `${runtime.filter((pkg) => pkg.compile?.success).length}/${runtime.length}`;
+      values[2].textContent = `${runtime.filter((pkg) => pkg.validation?.validates).length}/${runtime.length}`;
       this.shadowRoot.querySelector(".coverage").innerHTML = this._coverage(runtime);
       let empty = this.shadowRoot.querySelector(".edition-empty");
       if (!empty) {
