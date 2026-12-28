@@ -18,21 +18,24 @@ const CALLED: Readonly<Record<string, readonly [result: string, parameters: stri
   __stdout_char: ["u32", "u32 index"],
 };
 
-const DECLARATIONS = Object.entries(CALLED)
-  .map(([name, [result, parameters]]) => `__attribute__((weak)) ${result} js2_${name}(${parameters});`)
-  .join("\n");
-
 /** (#10046) Only these become symbols of LLVM. The name of another export need not be a valid one. */
 export const calledByMain = (name: string): boolean => Object.hasOwn(CALLED, name);
 
-export const OBSERVED_MAIN_C = `
+// Darwin cannot link a missing weak definition. Give absent hooks a typed null pointer on every platform.
+export function observedMain(names: readonly string[]): string {
+  const declarations = Object.entries(CALLED).map(([name, [result, parameters]]) =>
+    names.includes(name)
+      ? `extern ${result} js2_${name}(${parameters});`
+      : `static ${result} (*const js2_${name})(${parameters}) = 0;`,
+  );
+  return `
 #include <stdio.h>
 #define SLOTS ${SLOTS.length}
 #define TIME_LIMIT 60
 #define STACK_LIMIT ((rlim_t)256 << 20)
 extern struct { u32 tag; u64 values[]; } js2_thrown;
 extern const u32 js2_thrown_value;
-${DECLARATIONS}
+${declarations.join("\n")}
 
 /* A thrown value is lost once the module runs again, and a getter of it may throw. */
 static int threw(void) { int answer = js2_thrown.tag != 0; js2_thrown.tag = 0; return answer; }
@@ -81,3 +84,4 @@ int main(int argc, char **argv) {
   return 0;
 }
 `;
+}

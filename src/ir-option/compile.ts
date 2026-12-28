@@ -10,6 +10,7 @@ import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
 import { misplacedDecorators, olderDecoratorErrors } from "../checker/older-decorators.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { llvmObjects } from "./build-store.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
@@ -362,15 +363,6 @@ const languageWarnings = ({
     return { at, message: `${message} (docs/cli.md, "Temporal and Intl").` };
   });
 
-function isAsync(ast: MultiTypedAST, name: string): boolean {
-  return ast.entryFile.statements.some(
-    (statement) =>
-      ts.isFunctionDeclaration(statement) &&
-      statement.name?.text === name &&
-      statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword),
-  );
-}
-
 /**
  * Whether an image has what the options ask: it holds neither frozen built-ins, guarded keys nor a time that stands
  * still, has no text and one module for RegExp, and leaves a program neither the host's strings, a source map nor WebGPU.
@@ -667,7 +659,7 @@ async function prepareForIr(
     // The bridge adds a statement and exports of its own.
     hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
-    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
+    dts: generateDts({ sourceFile: ast.entryFile, checker: ast.checker }, { targets, types }),
   };
 }
 
@@ -824,7 +816,7 @@ async function compileOne(
   // The optimizer may tell equal types of functions apart where it has the whole program. The engine's calls through its
   // table make it do that, in a form that only engines with garbage collection read.
   const optimized = (result: CompileResult, own: CompileOptions): Promise<CompileResult> =>
-    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"));
+    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"), llvmObjects());
   const compiled = await withOptimizedLibrary(await optimized(result, options), options);
   if (!compiled.success) return compiled;
   if (plan.component) {

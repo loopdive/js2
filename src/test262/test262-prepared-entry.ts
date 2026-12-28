@@ -37,6 +37,7 @@ import { sloppyScriptOrError } from "../frontend/eval/script.js";
 import { realmCodeHolder, withRealmTexts } from "./realm-texts-in-files.js";
 import { REALM_CODE_FILE } from "../shared/contracts/realm-code-file.js";
 import { elideDeadCode } from "./prepared-dead-bindings.js";
+import { withRuntimeEval } from "./runtime-eval.js";
 import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inlined-evals.js";
@@ -1196,7 +1197,9 @@ export async function compile(
   if (captured.fileName !== undefined && typeof captured.fileName !== "string")
     invalidRequest("fileName must be a string");
   const file = captured.fileName ?? "input.ts";
-  return present({ [file]: source }, file, captured, true, elide, unlowerableBodies, pipeline);
+  if (typeof source !== "string") invalidRequest(`source must be a string: ${file}`);
+  const prepared = await withRuntimeEval(source, file, captured);
+  return present({ [file]: source }, file, prepared, true, elide, unlowerableBodies, pipeline);
 }
 /** `located`: the user's places in what `unsupportedCode` throws and lists. No option, because options are data only. */
 export async function compileMulti(

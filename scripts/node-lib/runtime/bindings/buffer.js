@@ -308,6 +308,9 @@ module.exports = {
     bytesOf(target).set(bytesOf(source).subarray(sourceStart, sourceStart + count), targetStart);
     return count;
   },
+  copyArrayBuffer(target, targetStart, source, sourceStart, count) {
+    new Uint8Array(target, targetStart, count).set(new Uint8Array(source, sourceStart, count));
+  },
   /** -1: nothing to fill with, -2: out of bounds; `buffer.js` makes the errors. */
   fill(view, value, start, end, encoding) {
     const bytes = bytesOf(view);
@@ -340,4 +343,3 @@ module.exports = {
   // Only a transfer of the buffer to another thread asks for the key.
   setDetachKey() {},
 };
-absent(module.exports, ["copyArrayBuffer"]);

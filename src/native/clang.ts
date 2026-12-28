@@ -8,6 +8,20 @@ import { existsSync } from "node:fs";
 /** The end of a program's name on this system. */
 export const PROGRAM_SUFFIX = process.platform === "win32" ? ".exe" : "";
 
+export interface ClangTool {
+  readonly compiler: string;
+  readonly version: string;
+  readonly flags: readonly string[];
+}
+
+/** One compiler and its object flags. The variant selects the optimization level or native source file. */
+export interface LlvmObjects {
+  readonly tool: ClangTool;
+  readonly identity: string;
+  read(text: string, variant: string): Uint8Array | undefined;
+  write(text: string, variant: string, object: Uint8Array): void;
+}
+
 export interface ClangNeeds {
   /** The first release that will do. */
   readonly oldest: number;
@@ -44,8 +58,7 @@ export function run(compiler: string, args: readonly string[]): void {
 }
 
 /** The major version of a clang; undefined for anything else, such as gcc. Apple's 14.0.3 is LLVM 15. */
-function clangVersion(compiler: string): number | undefined {
-  const { stdout } = start(compiler, ["--version"]);
+function clangVersion(stdout: string): number | undefined {
   const found = /(Apple )?clang version (\d+)\.(\d+)\.(\d+)/.exec(stdout ?? "");
   if (!found) return undefined;
   const [major, minor, patch] = found.slice(2).map(Number) as [number, number, number];
@@ -56,15 +69,29 @@ function clangVersion(compiler: string): number | undefined {
 /** The system that `compiler` makes programs for, as in `x86_64-pc-windows-msvc`. */
 export const madeFor = (compiler: string): string => start(compiler, ["-dumpmachine"]).stdout?.trim() ?? "";
 
-const makesCodeFor = (compiler: string, target: string): boolean =>
-  new RegExp(`^\\s*${target}\\s`, "m").test(start(compiler, ["--print-targets"]).stdout ?? "");
+/** With -v clang reports its version on stderr alongside the targets on stdout. */
+function versionFor(compiler: string, target?: string): string | undefined {
+  if (target) {
+    const list = start(compiler, ["-v", "--print-targets"]);
+    if (list.error) return undefined;
+    const supports = new RegExp(`^\\s*${target}\\s`, "m");
+    if (list.status === 0 && clangVersion(list.stderr) !== undefined)
+      return supports.test(list.stdout) ? list.stderr : undefined;
+    // A wrapper may only understand separate queries.
+    if (!supports.test(start(compiler, ["--print-targets"]).stdout ?? "")) return undefined;
+  }
+  const { status, stdout } = start(compiler, ["--version"]);
+  return status === 0 ? stdout : undefined;
+}
 
 /** The compiler `wanted` or, where that will not do, the first of this machine that does. */
-export function findClang(wanted: string | undefined, { oldest, target, missing }: ClangNeeds = NATIVE): string {
-  const fits = (compiler: string): boolean =>
-    (clangVersion(compiler) ?? 0) >= oldest && (target === undefined || makesCodeFor(compiler, target));
+export function selectClang(wanted: string | undefined, { oldest, target, missing }: ClangNeeds = NATIVE) {
   // CC often names gcc for other tools, which cannot read LLVM text.
-  const chosen = [...(wanted ? [wanted] : []), "clang", "cc", ...NUMBERED].find(fits);
-  if (chosen) return chosen;
+  for (const compiler of new Set([...(wanted ? [wanted] : []), "clang", "cc", ...NUMBERED])) {
+    const version = versionFor(compiler, target);
+    if (version && (clangVersion(version) ?? 0) >= oldest) return { compiler, version };
+  }
   throw new NativeBuildError(missing);
 }
+
+export const findClang = (wanted: string | undefined, needs = NATIVE): string => selectClang(wanted, needs).compiler;

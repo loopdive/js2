@@ -18,6 +18,7 @@ import { isJsPropertyDeclarationTarget, isStoredInto } from "./shared/binding-wr
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { COMMONJS_BODY, LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
+import { jsonInitializer } from "./shared/json-initializer.js";
 import { ts } from "./ts-api.js";
 
 interface TextEdit {
@@ -294,26 +295,15 @@ export function __cjs_load() {
 }
 `;
 
-/** Whether JSON text is valid and means the same as a literal, which takes a key `__proto__` for the prototype. */
-function isLiteralJson(text: string): boolean {
-  let hasProtoKey = false;
-  try {
-    JSON.parse(text, (key) => void (hasProtoKey ||= key === "__proto__"));
-  } catch {
-    return false;
-  }
-  return !hasProtoKey;
-}
-
 /**
  * The loader of a JSON file. One that is not valid throws when it is loaded, as in Node. The variable has no type, so a
  * TypeScript importer can read any member.
  */
 export function jsonLoader(json: string): string {
-  const text = json.trim();
-  return `let __cjs_value;
+  const { helpers, value } = jsonInitializer(json.replace(/^\uFEFF/, ""));
+  return `${helpers}let __cjs_value;
 export function __cjs_load() {
-  return (__cjs_value ??= ${isLiteralJson(text) ? text : `JSON.parse(${JSON.stringify(text)})`});
+  return (__cjs_value ??= ${value});
 }
 `;
 }

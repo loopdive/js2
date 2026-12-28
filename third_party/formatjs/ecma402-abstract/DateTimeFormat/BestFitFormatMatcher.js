@@ -64,13 +64,20 @@ function bestFitFormatMatcherScore(options, format) {
 	}
 	return score;
 }
-/**
-* https://tc39.es/ecma402/#sec-bestfitformatmatcher
-* @param options
-* @param formats
-* @param supplementalFormat
-*/
-export function BestFitFormatMatcher(options, formats, supplementalFormat) {
+// The format list and the resolved component options are private records. Reuse
+// the last selection across formatters, but still adjust a fresh copy for each.
+let previous;
+function sameComponents(left, right) {
+	if (left.hour12 !== right.hour12) return false;
+	for (let i = 0; i < DATE_TIME_PROPS.length; i++) {
+		const key = DATE_TIME_PROPS[i];
+		if (left[key] !== right[key]) return false;
+	}
+	return true;
+}
+function selectFormat(options, formats, supplementalFormat) {
+	if (previous && previous.formats === formats && previous.supplementalFormat === supplementalFormat && sameComponents(previous.options, options))
+		return previous.bestFormat;
 	// ECMA-402 §11.5.3: preserve the implementation-defined matching score/adjustment.
 	// https://tc39.es/ecma402/#sec-bestfitformatmatcher
 	let bestScore = -Infinity;
@@ -92,7 +99,17 @@ export function BestFitFormatMatcher(options, formats, supplementalFormat) {
 			bestFormat = format;
 		}
 	}
-	bestFormat = completeFormat(bestFormat);
+	previous = { formats, supplementalFormat, options: { __proto__: null, ...options }, bestFormat };
+	return bestFormat;
+}
+/**
+* https://tc39.es/ecma402/#sec-bestfitformatmatcher
+* @param options
+* @param formats
+* @param supplementalFormat
+*/
+export function BestFitFormatMatcher(options, formats, supplementalFormat) {
+	const bestFormat = completeFormat(selectFormat(options, formats, supplementalFormat));
 	const skeletonFormat = { ...bestFormat };
 	// ECMA-402 §11.5.3 returns an internal Record (no numbered steps).
 	// Reuse registered pattern fields so matching preserves RegExp statics.

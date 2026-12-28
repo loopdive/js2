@@ -72,7 +72,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { references } from "./check-compiler-boundaries.mjs";
@@ -100,21 +100,27 @@ function scanRefs(srcDir, rel, text) {
   return references(sf, {}).map(({ specifier, typeOnly }) => ({ specifier, typeOnly }));
 }
 
+/** Resolve against the source root before relativizing, including paths that leave and re-enter src. */
+export function localImportPath(srcDir, from, specifier) {
+  if (!specifier?.startsWith(".")) return undefined;
+  const absolute = resolve(dirname(join(srcDir, from)), specifier);
+  return relative(srcDir, absolute).split(sep).join("/");
+}
+
 /**
  * Value-import graph over `refsByFile` (Map<file relative to srcDir, refs>):
  * Map<file, sorted importees>. `typeOnlySkipped` counts the type-only
  * references that resolved to a node and were left out.
  */
 function resolveGraph(srcDir, refsByFile) {
-  const toRel = (abs) => relative(srcDir, abs).split(sep).join("/");
   const resolveSpecifier = (fromRel, specifier) => {
-    if (!specifier || !specifier.startsWith(".")) return undefined;
-    const base = resolve(dirname(join(srcDir, fromRel)), specifier);
+    const base = localImportPath(srcDir, fromRel, specifier);
+    if (base === undefined) return undefined;
     const candidates = [];
     if (base.endsWith(".js")) candidates.push(`${base.slice(0, -3)}.ts`);
     if (base.endsWith(".ts")) candidates.push(base);
-    candidates.push(`${base}.ts`, join(base, "index.ts"));
-    return candidates.map(toRel).find((rel) => refsByFile.has(rel));
+    candidates.push(`${base}.ts`, posix.join(base, "index.ts"));
+    return candidates.find((rel) => refsByFile.has(rel));
   };
   const adj = new Map();
   let typeOnlySkipped = 0;
@@ -131,14 +137,20 @@ function resolveGraph(srcDir, refsByFile) {
   return { adj, typeOnlySkipped };
 }
 
-/** Value-import graph of the working tree under `srcDir` (plus its per-file refs). */
-export function buildGraph(srcDir) {
+/** Relative source files and their direct references, including erased types. */
+export function sourceReferences(srcDir) {
   if (!existsSync(srcDir)) throw new Error(`source directory not found: ${srcDir}`);
   const refs = new Map();
   for (const abs of walk(srcDir)) {
     const rel = relative(srcDir, abs).split(sep).join("/");
     refs.set(rel, scanRefs(srcDir, rel, readFileSync(abs, "utf8")));
   }
+  return refs;
+}
+
+/** Value-import graph of the working tree under `srcDir` (plus its per-file refs). */
+export function buildGraph(srcDir) {
+  const refs = sourceReferences(srcDir);
   return { ...resolveGraph(srcDir, refs), refs };
 }
 
@@ -158,11 +170,11 @@ function workTreeRoot(dir) {
 }
 
 /**
- * The same graph at the change-set's `base`: HEAD's per-file refs with every
+ * References at the change-set's `base`: HEAD's per-file refs with every
  * changed `.ts` under srcDir replaced by its base blob (or dropped when the
  * change-set added it). Undefined when the diff against `base` fails.
  */
-function baseGraph(srcDir, repoRoot, base, headRefs) {
+export function baseReferences(srcDir, repoRoot, base, headRefs) {
   const prefix = relative(repoRoot, srcDir).split(sep).join("/");
   const changed = changedPaths(repoRoot, base, prefix);
   if (changed === undefined) return undefined;
@@ -174,7 +186,7 @@ function baseGraph(srcDir, repoRoot, base, headRefs) {
     if (text === undefined) refs.delete(rel);
     else refs.set(rel, scanRefs(srcDir, rel, text));
   }
-  return resolveGraph(srcDir, refs);
+  return refs;
 }
 
 const ALLOWANCE = /^(largestSccSize|sccCountOver1|[^\s:>]+->[^\s:]+)\s*:\s*(\d+)\s*#\s*(\S.*)$/;
@@ -379,12 +391,12 @@ function main(argv) {
   // Gate: against the change-set's own base when one resolves.
   const repoRoot = workTreeRoot(srcDir);
   const { base, how } = repoRoot ? resolveChangeBase(repoRoot) : { base: undefined, how: "no-git" };
-  const atBase = base ? baseGraph(srcDir, repoRoot, base, graph.refs) : undefined;
+  const atBase = base ? baseReferences(srcDir, repoRoot, base, graph.refs) : undefined;
   let reference;
   let against;
   let grants = new Map();
   if (atBase) {
-    reference = measure(atBase.adj).current;
+    reference = measure(resolveGraph(srcDir, atBase).adj).current;
     against = `base: ${how}`;
     const allowances = cycleAllowances(repoRoot, base);
     grants = allowances.grants;
