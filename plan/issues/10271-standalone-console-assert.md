@@ -30,6 +30,9 @@ condition holds. The hostless TypeScript declaration also rejects
   and message arguments. Let warn handle formatting and exceptions.
 - Select the existing formatting library from the message arguments,
   allowing a spread argument to supply both condition and message.
+- Regenerate `library-facts.ts` with `scripts/build-library-facts.mts`
+  and check that the audit includes `console-assert` among the libraries
+  that leave unrelated built-ins unchanged.
 
 ## Verification
 
@@ -39,5 +42,10 @@ compares output to Node 25.9.0, including missing messages, non-string
 values, format strings and object inspection. It checks detached calls,
 property descriptors, changed intrinsics and replaced methods on WasmGC
 and Linear Memory, plus demand with a shadowed console and plain logging.
+
+The library freshness test caught a missing digest for `console-assert`.
+After regeneration all 39 tests in `tests/issue-10137-library-facts.test.ts`
+passed. Both generated library checks passed.
+
 This change covers console behavior only. The package benchmark still
 needs its own full validation.
