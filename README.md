@@ -115,10 +115,11 @@ and are not bundled into this standalone artifact. If you use `-O` with the
 standalone CLI, install `binaryen` next to the runner or put `wasm-opt` on PATH;
 you can also run `wasm-opt` directly on the emitted `.wasm` afterward.
 
-Runtime requirements: the package needs Node.js ≥ 20 (`engines` in
-`package.json`). Deno ≥ 2.8.1 and Bun ≥ 1.3.14 are only needed for the optional
-`deno compile` / `bun build --compile` steps above; they are not package
-dependencies.
+The package requires Node.js ≥ 20 (`engines` in `package.json`). To compile
+and run the [getting-started examples](docs/getting-started.md#1-install),
+use a runtime with WebAssembly GC and `try_table` exception handling.
+Node.js 25.9.0 supports both. Only the optional `deno compile` and
+`bun build --compile` steps require Deno ≥ 2.8.1 and Bun ≥ 1.3.14 respectively.
 
 ### Compile modes and imports in this checkout
 

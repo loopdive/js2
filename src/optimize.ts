@@ -730,13 +730,12 @@ function wasmOptFailure(err: unknown, timeoutMs: number) {
   if (e.code === "ETIMEDOUT") {
     return { text: `wasm-opt timed out after ${timeoutMs} ms`, timedOut: true, brOnOnly: false };
   }
-  // Several Binaryen workers can report the same failure. Check every
-  // line before filtering noise, so a second diagnostic cannot disappear.
-  const lines = String(e.stderr ?? e.message ?? "unknown error").split(/\r?\n/);
-  if (lines.at(-1) === "") lines.pop();
-  const brOnOnly =
-    lines.length > 0 && lines.every((line) => line === "Fatal: Unsupported instruction for Flatten: BrOn");
-  const text = lines
+  // Workers can write both diagnostics before either newline. Require
+  // whole copies in the unfiltered output so a second error stays visible.
+  const raw = String(e.stderr ?? e.message ?? "unknown error");
+  const brOnOnly = /^(?:Fatal: Unsupported instruction for Flatten: BrOn(?:\r?\n)*)+$/.test(raw);
+  const text = raw
+    .split(/\r?\n/)
     .filter((line) => line.length <= 240 && !/^\s*(\^|at )/.test(line) && !/bin\/wasm-opt:\d+$/.test(line))
     .join("\n")
     .trim();
