@@ -49,8 +49,9 @@ kept its 27 December 18:49 UTC measurement. The Pages build reads the
 latest completed coordinator in each lane. It preserves any newer row
 from the checkout and does not invent a date when carrying it forward.
 
-The seven focused suites passed 87 tests, including 13 checks of selection,
-publication and history. Both pending Pages changes (the benchmark
+The seven focused suites passed 87 tests. The 13 checks in
+`tests/npm-compat-site-measurements.test.ts` cover selection, publication
+and history. Both pending Pages changes (the benchmark
 publisher and playground preview) applied cleanly to the edited workflow.
 No workflow or queue was triggered by the replay. Publication still needs
 the PR to land and Pages to rebuild.
