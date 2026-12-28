@@ -251,13 +251,14 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
 }
 
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
-const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonly LibraryFile[]): OwnPart => ({
+const ownPart = (library: LibraryFiles, parts: readonly string[]): OwnPart => ({
   texts: [
-    // `runtime/loader.js` calls these when the modules have loaded.
-    { name: "loader", text: 'requireBuiltin("internal/util/debuglog").initializeDebugEnv;' },
-    ...(files.some(({ id, standIn }) => id === "internal/url" && !standIn)
-      ? [{ name: "object URLs", text: 'requireBuiltin("internal/url").installObjectURLMethods;' }]
-      : []),
+    // `runtime/loader.js` calls these when their modules load. The cutter ignores absent modules.
+    {
+      name: "loader",
+      text: `requireBuiltin("internal/util/debuglog").initializeDebugEnv;
+             requireBuiltin("internal/url").installObjectURLMethods;`,
+    },
     ...parts.map((name) => ({ name, text: library.runtime(name)! })),
   ],
   process: library.runtime("process")!,
@@ -274,15 +275,13 @@ export const shippedFiles = (
   modules: ModuleUses,
   mentions: Mentions,
   parts: readonly string[] = [],
-): CutLibrary => {
-  const files = libraryFiles(library, [...modules.keys()], mentions, cutByMember(library, modules));
-  return cutFiles(
-    files,
+): CutLibrary =>
+  cutFiles(
+    libraryFiles(library, [...modules.keys()], mentions, cutByMember(library, modules)),
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
-    ownPart(library, parts, files),
+    ownPart(library, parts),
   );
-};
 
 /**
  * An expression: the function `(gaps, cwd) => require` for what `taken` has of the public modules. What the program
