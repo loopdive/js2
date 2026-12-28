@@ -15,8 +15,8 @@ import { CreatedRequire } from "../cjs-created-require.js";
 import {
   Aborts,
   applyEdits,
-  commonJsEntryPaths,
   commonJsFacade,
+  type CommonJsLinks,
   cycleLoader,
   esModuleInterop,
   esModuleLoader,
@@ -29,6 +29,7 @@ import {
   type RequireUses,
   requireFunction,
   requiredSpecifiers,
+  wrapperEdits,
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
 import { wrapperNames } from "../cjs-wrapper-names.js";
@@ -72,6 +73,8 @@ interface LoadedFile extends LoadedModule {
   readonly createdRequire: CreatedRequire | undefined;
   /** This file exports as an ES module but still has its own CommonJS require. */
   readonly commonJsEntry: boolean;
+  /** A private CommonJS entry may need its own filename even without any static require calls. */
+  readonly entryPaths: CommonJsLinks["paths"];
   /** What an ES module requires, for which it has imports that resolve as a `require` does. */
   readonly requires: ReadonlySet<string>;
   readonly loads: { target: string; leading: boolean }[];
@@ -227,7 +230,7 @@ class CjsLoaderGraph {
     const { createdRequire, source } = file;
     let text = source.text;
     if (createdRequire) text = createdRequire.link(this.linkLoaders(createdRequire, filePath, file));
-    else if (file.commonJsEntry) text = this.linkEntry(filePath, file);
+    else if (file.commonJsEntry || file.entryPaths) text = this.linkEntry(filePath, file);
     // A program's own ES modules import `process` themselves; `build` writes the CommonJS files.
     const readsProcess = !file.isCommonJs && packageOfFile(filePath) && wrapperNames(source).readsProcess;
     this.files.set(filePath, readsProcess ? `${text}\n${PROCESS_IMPORT}` : text);
@@ -284,7 +287,11 @@ class CjsLoaderGraph {
   /** Keep literal requires left by the export rewrite, including calls inside functions, at their use sites. */
   private linkEntry(filePath: string, file: LoadedFile): string {
     const { source } = file;
-    const { requires } = wrapperNames(source);
+    // A computed call such as require(__filename) must not become a static import of a guest path.
+    const names = wrapperNames(source);
+    const paths = wrapperEdits(names, file.entryPaths);
+    if (!file.commonJsEntry) return paths.length ? applyEdits(source.text, paths) : source.text;
+    const { requires } = names;
     const uses = { requires, passesRequire: false, passedSpecifiers: new Set<string>() };
     const linked = this.linkLoaders(uses, filePath, file);
     const missing = freshName(source, "__cjs_missing");
@@ -292,7 +299,7 @@ class CjsLoaderGraph {
     if (requires.some(({ specifier }) => !linked.has(specifier))) {
       imports.push(requireFunction(missing, uses, loaders, new Aborts(source)));
     }
-    return applyEdits(source.text, edits) + "\n" + imports.join("");
+    return applyEdits(source.text, [...edits, ...paths]) + "\n" + imports.join("");
   }
 
   /** Modules whose loaders an ES module imports to call as a require. */
@@ -353,15 +360,15 @@ class CjsLoaderGraph {
     const commonJsEntry = commonJs && !isCommonJs && this.linkEntryRequires;
     const createdRequire = isCommonJs ? undefined : CreatedRequire.of(source);
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
-    const entryText = commonJs && !isCommonJs ? commonJsEntryPaths(source, this.privatePaths(filePath)) : source.text;
     const text =
-      isCommonJs || createdRequire ? source.text : rewriteCjsRequire(entryText, { linkMembers: commonJsEntry });
+      isCommonJs || createdRequire ? source.text : rewriteCjsRequire(source.text, { linkMembers: commonJsEntry });
     const written = text === source.text ? source : parseModule(filePath, text);
     const requires = importedSpecifiers(written);
     for (const specifier of importedSpecifiers(source)) requires.delete(specifier);
     return {
       source: written,
       isCommonJs,
+      entryPaths: commonJs && !isCommonJs ? this.privatePaths(filePath) : undefined,
       commonJsEntry: commonJsEntry && text.includes("require") && wrapperNames(written).requires.length > 0,
       createdRequire,
       requires,
