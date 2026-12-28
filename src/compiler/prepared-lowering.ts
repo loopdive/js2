@@ -28,6 +28,7 @@ import type { LibraryModule } from "../shared/contracts/library-link.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { countStackDepth } from "../wasm/physical/count-stack-depth.js";
+import { compactReferenceFrames } from "../wasm/physical/large-reference-frames.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import {
@@ -266,8 +267,9 @@ export function lowerPreparedProgram(
       const reserved = command ? hostAreaEnd(neutral) : undefined;
       return lowerToLinear(neutral, { start, keepsPositions, reserved, nestedCalls });
     }
+    const framed = environment === "none" ? compactReferenceFrames(shared) : shared;
     return lowerToGc(
-      overflow !== undefined ? packModule(counted(unpackModule(shared)), keepsPositions, "neutral") : shared,
+      overflow !== undefined ? packModule(counted(unpackModule(framed)), keepsPositions, "neutral") : framed,
       start,
     );
   };

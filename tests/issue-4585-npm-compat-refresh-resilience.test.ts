@@ -65,6 +65,9 @@ describe("#4585 npm compatibility refresh resilience", () => {
     expect(build).toContain("target: compileOptions.target");
     expect(build).toContain("optimizeStandaloneLaneBinary(build.binary");
     expect(build).toContain("requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL");
-    expect(generator).toContain("optimizationLevels: { standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL }");
+    expect(generator).toMatch(
+      /optimizationLevels:\s*\{\s*standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,\s*native: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,?\s*\}/,
+    );
+    expect(build).toContain("NATIVE_COMPILE");
   });
 });

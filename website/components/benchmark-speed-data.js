@@ -76,7 +76,7 @@ const npmRows = (rows) =>
     .filter(({ inputMode }) => inputMode === "runtime-dynamic")
     .map(({ name, harnessPlacement, wasmUs, jsUs, coldWasmUs, coldJsUs }) => ({
       program: name.split(" · ")[0],
-      build: harnessPlacement === "linear" ? LINEAR : WASMGC,
+      build: harnessPlacement === "native" ? NATIVE : harnessPlacement === "linear" ? LINEAR : WASMGC,
       warm: relative(jsUs, wasmUs),
       cold: relative(coldJsUs, coldWasmUs),
     }));
