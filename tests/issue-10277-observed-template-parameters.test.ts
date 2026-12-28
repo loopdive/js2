@@ -38,6 +38,16 @@ describe("#10277 observed Function parameters", () => {
       expect(discover(source)).toEqual([]);
   });
 
+  it("rejects a missing parameter even when a template can match any string", () => {
+    const dep = script("make.js", "new Function(`${name}`, body);");
+    const body = "return typeof x === 'number' ? 101 : 201";
+    const sparse = new Array<string>(2);
+    sparse[1] = body;
+    const dense = ["x", body];
+    const rows = literalDynamicCodeTexts(entry.fileName, entry.text, false, [dep], [sparse, dense]);
+    expect(rows.map((row) => row.observedArguments)).toEqual([dense]);
+  });
+
   it("replays overlapping literal and template sites in profile order", () => {
     const dep = script("make.js", 'new Function("y", body); new Function(`${name}`, body);');
     const x = ["x", "return x"];

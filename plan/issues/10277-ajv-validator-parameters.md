@@ -71,3 +71,17 @@ in the three suites passed on Node 25.9.0. Replaying the saved static
 and dynamic Ajv inputs through discovery, pairing and verification
 preserved all four argument vectors per lane in order. This last check
 did not rebuild the packages.
+
+An in-process caller can supply a sparse argument array even though
+JSON profiles contain no holes. On e3265ad8 a missing first parameter
+skipped both the string check and its runtime guard. A two-name probe
+returned 201 for both calls instead of Node's 101 and 201 on both
+backends, even when valid candidates followed. Copy each argument once
+at profile ingestion and reject an absent or non-string slot. The
+declaration and guards now use the same dense snapshot.
+
+The probe now returns 101 and 201 on both targets when both names are
+supplied. With only one name the other call reaches the ordinary
+no-provider failure. With only the sparse input both calls reach it.
+The 21 focused tests passed. An independent review checked 192 replay
+combinations, 36 malformed profiles and an argument getter read once.

@@ -313,13 +313,29 @@ function acceptsSample(site: FunctionSite, parts: readonly string[]): boolean {
   );
 }
 
+/** Copy every argument once for both the generated declaration and its runtime guards.
+ * Array.every and Array.map skip holes, which would leave an argument unguarded. */
+function observedPieces(sample: readonly string[]): string[] | undefined {
+  if (!Array.isArray(sample) || !sample.length) return;
+  const pieces: string[] = [];
+  const count = sample.length;
+  for (let i = 0; i < count; i++) {
+    if (!Object.hasOwn(sample, i)) return;
+    const piece = sample[i];
+    if (typeof piece !== "string") return;
+    pieces.push(piece);
+  }
+  return pieces;
+}
+
 /** Bound a profile before matching it against every module. Excess observations should
  * leave the normal source discovery intact, including any script URLs in the file. */
 function boundedSamples(observed: readonly (readonly string[])[]): ReadonlyMap<string, FunctionObservation> {
   const samples = new Map<string, FunctionObservation>();
   let characters = 0;
-  for (const parts of observed) {
-    if (!Array.isArray(parts) || !parts.length || !parts.every((part) => typeof part === "string")) continue;
+  for (const sample of observed) {
+    const parts = observedPieces(sample);
+    if (!parts) continue;
     const key = JSON.stringify(parts);
     if (samples.has(key)) continue;
     characters += key.length;
