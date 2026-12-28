@@ -15,9 +15,15 @@ language_feature: node-builtins
 goal: node-compatibility
 sprint: current
 related: [8549, 8802, 9551, 10373, 10396]
+loc-budget-allow:
+  - src/node-library/generated/node-files.ts
 ---
 
 # ES modules on the compiled Node library
+
+The generated library on `0a252281bbf48e` already has 2,110 lines.
+Regeneration replaces the entry and OS binding strings and keeps
+the same line count. The size allowance covers this generated table.
 
 In a run of the pinned Node v24.24.0 tests on 2026-12-28, 82 ES
 modules for copying files stopped before compilation. The first
