@@ -813,8 +813,7 @@ growth of uncatchable traps per category, #3189). No CI job runs it.
 - **`squash` is allowed** — used for small fixup PRs where the branch
   history is noise.
 - **`rebase` is disabled** — rebase-merging rewrites the PR commit SHAs at
-  merge time, which breaks `.claude/ci-status/pr-<N>.json` (the file keys on
-  the head SHA) and makes the per-commit CI history harder to follow.
+  merge time, which makes the per-commit CI history harder to follow.
 
 Concretely: in the GitHub repo Settings → General → Pull Requests:
 
@@ -1226,23 +1225,12 @@ gh api repos/loopdive/js2wasm/rules/branches/main \
 
 ## 9. Relationship to the `dev-self-merge` skill
 
-`.claude/skills/dev-self-merge/SKILL.md` defines a hook-based gate that reads
-`.claude/ci-status/pr-<N>.json` and decides whether an agent invokes
-`gh pr merge <N> --admin --merge`.
+`.claude/skills/dev-self-merge/SKILL.md` is a self-check for the agent that opened a PR. It reads the checks API and
+says whether the agent can stand down (**MERGE**) or needs the tech lead (**ESCALATE**). It decides nothing: the
+required checks of §1 and the merge queue do, and `auto-enqueue.yml` puts the PR into the queue.
 
-Once GitHub enforces the required checks listed in §1, the dev-self-merge
-gate becomes a **UX layer**, not the merge authority:
-
-- The skill still inspects per-PR ci-status JSON for agent-friendly
-  summaries (net per-test deltas, bucket counts, regressions vs.
-  improvements).
-- The skill still escalates to the tech lead on bucket >50 / ratio >10% /
-  catastrophic regressions.
-- The skill no longer bears the responsibility of being the only hard
-  block — GitHub's branch protection does that.
-
-See #1391 (staleness escalation) for the prior state where the skill was
-the sole hard-block path.
+Agents do not wait for CI and do not poll it (#10392). A cloud session subscribes to its PR and gets failed checks,
+comments and reviews as messages. `auto-park` comments on a PR that failed in the queue.
 
 ---
 
