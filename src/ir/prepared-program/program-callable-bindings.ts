@@ -118,6 +118,14 @@ function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   return ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some((modifier) => modifier.kind === kind);
 }
 
+/** (#8620) An anonymous default has no identifier to query. Only its module's own default names that declaration. */
+function functionSymbol(checker: ts.TypeChecker, fn: ts.FunctionDeclaration): ts.Symbol | undefined {
+  if (fn.name) return symbolAt(checker, fn.name);
+  return moduleExports(checker, fn.getSourceFile()).find(
+    (item) => item.name === "default" && item.valueDeclaration === fn,
+  );
+}
+
 function compareAliasDraft(a: AliasDraft, b: AliasDraft): number {
   const sourceOrder =
     a.sourceFile.fileName < b.sourceFile.fileName ? -1 : a.sourceFile.fileName > b.sourceFile.fileName ? 1 : 0;
@@ -128,9 +136,12 @@ function compareAliasDraft(a: AliasDraft, b: AliasDraft): number {
   return a.tieBreak < b.tieBreak ? -1 : a.tieBreak > b.tieBreak ? 1 : 0;
 }
 
-function moduleExports(checker: ts.TypeChecker, moduleSpecifier: ts.Expression | undefined): readonly ts.Symbol[] {
-  if (!moduleSpecifier) return [];
-  const moduleSymbol = symbolAt(checker, moduleSpecifier);
+function moduleExports(
+  checker: ts.TypeChecker,
+  module: ts.Expression | ts.SourceFile | undefined,
+): readonly ts.Symbol[] {
+  if (!module) return [];
+  const moduleSymbol = symbolAt(checker, module);
   if (!moduleSymbol) return [];
   try {
     return checker.getExportsOfModule(moduleSymbol);
@@ -340,8 +351,7 @@ function collectCallableGraphPopulation(
       callableByDeclaration.set(statement, callable);
       callableByUnitId.set(unitId, callable);
 
-      const declarationSymbol = symbolAt(checker, statement.name ?? statement);
-      const deAliasedDeclarationSymbol = deAlias(declarationSymbol);
+      const deAliasedDeclarationSymbol = deAlias(functionSymbol(checker, statement));
       if (deAliasedDeclarationSymbol) sourceFunctionSymbols.set(deAliasedDeclarationSymbol, callable);
     }
   }
@@ -544,7 +554,7 @@ function collectCallableAliasDrafts(
             declarationOrdinal: statementIndex,
             syntaxStart: statement.getStart(sourceFile),
             tieBreak: "export-function:" + exportedName,
-            targetSymbol: symbolAt(checker, statement.name ?? statement),
+            targetSymbol: functionSymbol(checker, statement),
             targetModuleExportName: undefined,
             fromExportStar: false,
           });
