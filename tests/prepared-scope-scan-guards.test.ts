@@ -108,3 +108,9 @@ it("checks all four guards only when both scans share the selected element", () 
     0, // Missing layout vector.
   ]);
 });
+
+it("shares the flat name check and rejects complete UTF-16 matches on nonzero slices", () => {
+  const run = defineScopeScanGuardWitness(true);
+  // ad, ab, ac, 😀, 😁, a, empty, abc, non-string
+  expect(Array.from({ length: 9 }, (_, i) => run(i + 12))).toEqual([1, 0, 0, 0, 1, 1, 1, 1, 0]);
+});

@@ -149,6 +149,7 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
     object: slots.object,
     propMap: slots.propMap,
     propEntry: slots.propEntry,
+    arrays: slots.arrays,
     hashedString: slots.hashedString,
     fields: [...roots.values()].flatMap((root) => [...root.keys.keys()].map((key) => ({ key }))),
   });

@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { RowRetirement } from "../startup/own-data-rows.js";
+import { specializeCursorContext } from "./cursor-context-fields.js";
 import { installNestedProof } from "./nested-field-proof.js";
 import {
   nestedCursorSites,
@@ -173,6 +175,7 @@ function rewriteFunction(
             cursorReceiver,
             local,
             bodies.sentinel,
+            cursorSites?.at(-1),
           )
         : undefined;
     if (nested && nestedSites) nested.refill = nestedSites.refill;
@@ -293,8 +296,9 @@ function rewriteFunction(
       } else if (nestedSites?.sites.has(i) && cursorReceiver !== undefined) {
         previous = undefined;
         out.push(...nestedSites.sites.get(i)!(boundView(cursorReceiver)));
-        invalidateAll(ops.slice(i, i + 15));
-        i += 14;
+        const end = nestedSites.end(i);
+        invalidateAll(ops.slice(i, end));
+        i = end - 1;
       } else if (probe) {
         previous = undefined;
         // Preserve the actual base, its null check, and the evaluated key. Replace only the callee.
@@ -391,6 +395,30 @@ function rewriteFunction(
   return { ...fn, body, locals };
 }
 
+// A subclass writing structural fields would bypass the parent's retirement.
+function canRetireParents(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  types: ReturnType<typeof indexPhysicalTypes>["entries"],
+  object: number,
+) {
+  const subclasses = objectSubclasses(types, object);
+  if (!subclasses.size) return true;
+  for (const fn of mod.functions)
+    for (const row of rowsOf(fn.body, RECORD_WRITES)) {
+      const { op } = siteAt(row);
+      if (
+        op.op === "record.set" &&
+        subclasses.has(op.type) &&
+        (op.field === OBJECT_FIELD.count ||
+          op.field === OBJECT_FIELD.flags ||
+          op.field === OBJECT_FIELD.proto ||
+          op.field === OBJECT_FIELD.props)
+      )
+        return false;
+    }
+  return true;
+}
+
 /** Only the closed GC projection reaches this pass. No host code can obtain a descriptor
  * or supply a forged subtype. Bail out if structural type equivalence breaks that privacy. */
 function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
@@ -470,63 +498,6 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
     if (plan) cursorPlans.set(id, { plan, ops: block.body });
   }
 
-  return {
-    slots,
-    receiver,
-    types,
-    object,
-    methods,
-    nested,
-    writers,
-    viewMap,
-    receiverType,
-    indices,
-    tail,
-    helpers,
-    writes,
-    replacementGroups,
-    copyGroups,
-    groups,
-    copyBatches,
-    tags,
-    markers,
-    dispatchId,
-    cursorPlans,
-  };
-}
-
-export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
-  slots: NativeReceiverSlots,
-  targets: ReceiverReadTargets,
-  children: Children,
-  trackParents = false,
-) {
-  const plan = planReceiverLayout(mod, slots, targets);
-  if (!plan) return;
-  slots = plan.slots;
-  const {
-    receiver,
-    types,
-    object,
-    methods,
-    nested,
-    writers,
-    viewMap,
-    receiverType,
-    indices,
-    tail,
-    helpers,
-    writes,
-    replacementGroups,
-    copyGroups,
-    groups,
-    copyBatches,
-    tags,
-    markers,
-    dispatchId,
-    cursorPlans,
-  } = plan;
   const storeCandidate =
     groups && slots.fieldTest && slots.records?.copy !== undefined && slots.records.replace !== undefined;
   const flagOwners =
@@ -553,9 +524,6 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
   const copyMarkers = new Map<string, number>();
   if (flagOwners) for (const id of copyBatches) copyMarkers.set(id, newDescriptorMarker());
   const nestedPlan = tail.size() <= MAX_KEYS ? nested.reserve(indices, tail.size(), MAX_KEYS + 13) : undefined;
-  const cursorNested: { plan: NestedReceiverPlan; refill?: number } | undefined = nestedPlan
-    ? { plan: nestedPlan }
-    : undefined;
   // Use one spare private cell for the first fused copy/write batch. It
   // participates in the same whole-view and flag-write retirement as copies.
   const end = tail.size() + (nestedPlan ? 1 + nestedPlan.fields.size : 0);
@@ -590,6 +558,52 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
     }
   const size = existingSize + added;
   slots = { ...slots, viewSize: size };
+
+  return {
+    slots,
+    receiver,
+    types,
+    object,
+    methods,
+    writers,
+    viewMap,
+    receiverType,
+    indices,
+    tail,
+    helpers,
+    writes,
+    replacementGroups,
+    copyGroups,
+    groups,
+    tags,
+    markers,
+    dispatchId,
+    flagOwners,
+    descriptorMarkers,
+    cursorProofs,
+    nestedPlan,
+    copyMarkers,
+    storeMarker,
+    storeOwner,
+    size,
+  };
+}
+
+export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: M,
+  slots: NativeReceiverSlots,
+  targets: ReceiverReadTargets,
+  children: Children,
+  trackParents = false,
+) {
+  const plan = planReceiverLayout(mod, slots, targets);
+  if (!plan) return;
+  slots = plan.slots;
+  const { types, object, methods, viewMap, receiverType, indices, tail, helpers, writes, groups } = plan;
+  const { dispatchId, flagOwners, descriptorMarkers, nestedPlan, storeOwner, size } = plan;
+  const cursorNested: { plan: NestedReceiverPlan; refill?: number } | undefined = nestedPlan
+    ? { plan: nestedPlan }
+    : undefined;
   // The ordinary property table is a final array. Keep the private view
   // distinct even in Wasm canonical type comparisons before late lowering.
   const viewType = {
@@ -616,7 +630,13 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
   let moduleFields: ModuleFieldStorage | undefined;
   let objectIdentity: number | undefined;
   let ownSetter: ReceiverOwnSetter | undefined;
-  const contextFields: { owner: number; resolved: number; moduleBinder?: number; ownSetter?: number } = {
+  const contextFields: {
+    owner: number;
+    resolved: number;
+    moduleBinder?: number;
+    ownSetter?: number;
+    flagRetirement?: RowRetirement;
+  } = {
     owner: lookup.receiver,
     resolved: lookup.resolved,
   };
@@ -627,8 +647,11 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
   const flagRetirement = descriptorMarkers.length
     ? appendCursorDescriptorRetirement(bodies.module, slots, lookup, descriptorMarkers, bodies.sentinel)
     : undefined;
+  if (flagRetirement !== undefined && flagOwners)
+    contextFields.flagRetirement = { target: flagRetirement, owners: flagOwners };
+  let dispatchProof: ReturnType<typeof asciiDispatchParent>;
   const cursorReceivers = new Map<number, number>();
-  for (const i of new Set([...methods.keys(), ...writers, ...helpers.keys(), ...(flagOwners?.keys() ?? [])])) {
+  for (const i of new Set([...methods.keys(), ...plan.writers, ...helpers.keys(), ...(flagOwners?.keys() ?? [])])) {
     const flagOwner = flagOwners?.get(i);
     const fn = mod.functions[i]!;
     const signature = types[fn.typeIdx]?.definition;
@@ -636,6 +659,8 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
     const method = methods.get(i);
     const cursorReceiver = slots.cursor?.functions.includes(i) ? nativeCursorReceiver(fn, slots.object) : undefined;
     if (cursorReceiver !== undefined) cursorReceivers.set(i, cursorReceiver);
+    if (i === dispatchId && cursorReceiver !== undefined)
+      dispatchProof = asciiDispatchParent(mod, slots, i, cursorReceiver, ids);
     const chain =
       signature.results.length === 1
         ? trailingFieldTests(
@@ -660,46 +685,39 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
       helpers.get(i),
       chain,
       method,
-      tags,
+      plan.tags,
       i,
-      markers.get(i),
+      plan.markers.get(i),
       cursorReceiver,
-      i === slots.cursor?.wordDispatch && cursorReceiver !== undefined
-        ? asciiDispatchParent(mod, slots, i, cursorReceiver, ids)
-        : undefined,
-      cursorProofs.get(i),
+      i === dispatchId ? dispatchProof : undefined,
+      plan.cursorProofs.get(i),
       flagOwner !== undefined && flagRetirement !== undefined
         ? { owner: flagOwner, function: flagRetirement }
         : undefined,
       i === dispatchId ? cursorNested : undefined,
     );
   }
-  let retireParents: number | undefined;
-  if (trackParents || slots.sourceCallProbe) {
-    const subclasses = objectSubclasses(types, slots.object);
-    retireParents = bodies.retire;
-    if (subclasses.size)
-      for (const fn of mod.functions)
-        for (const row of rowsOf(fn.body, RECORD_WRITES)) {
-          const { op } = siteAt(row);
-          if (
-            op.op === "record.set" &&
-            subclasses.has(op.type) &&
-            (op.field === OBJECT_FIELD.count ||
-              op.field === OBJECT_FIELD.flags ||
-              op.field === OBJECT_FIELD.proto ||
-              op.field === OBJECT_FIELD.props)
-          )
-            retireParents = undefined;
-        }
+  if (dispatchId !== undefined && contextFields.flagRetirement) {
+    const keys = helpers.get(dispatchId)?.provenKeys;
+    if (keys)
+      specializeCursorContext(
+        bodies.module,
+        slots,
+        dispatchId,
+        keys,
+        contextFields.flagRetirement,
+        dispatchProof?.effects?.stableDescriptors,
+      );
   }
+  const retireParents =
+    (trackParents || slots.sourceCallProbe) && canRetireParents(mod, types, slots.object) ? bodies.retire : undefined;
   installSourceClosureCallProof(bodies.module, slots, object, retireParents);
   return {
     module: bodies.module,
     slots,
     retireParents,
-    replacementGroups,
-    copyGroups,
+    replacementGroups: plan.replacementGroups,
+    copyGroups: plan.copyGroups,
     ownSlot: lookup.ownSlot,
     scopeLayout: {
       receiverType,
@@ -719,7 +737,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
           readers,
           cursorNested?.refill,
         );
-      complete = inlineBoundFieldTests(complete, slots, bodies.binder, readers.predicate);
+      complete = inlineBoundFieldTests(complete, slots, bodies.binder, readers.predicate, readers.value);
       const storage = lowerReceiverFieldStorage(
         bodies.lowerReads(complete, objectIdentity, moduleFields),
         viewMap,
@@ -735,13 +753,13 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
       return nestedPlan ? installNestedProof(fields, slots, nestedPlan) : fields;
     },
     argumentsLayout: {
-      storeMarker,
+      storeMarker: plan.storeMarker,
       storeOwner,
       nestedPlan,
       receiverType,
       field: object.fields.length,
       misses: mod.globals.length + 1,
-      receiver,
+      receiver: plan.receiver,
       sloppyReceiver: slots.sloppyReceiver,
       propMap: viewMap,
       cursorReceivers,
@@ -749,6 +767,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
         slots.cursor?.wordDispatch !== undefined && slots.cursor.wordEntry !== undefined
           ? {
               dispatch: slots.cursor.wordDispatch,
+              dispatchWrites: dispatchProof?.effects?.globals,
               wordEntry: slots.cursor.wordEntry,
               propMap: viewMap,
               propEntry: slots.propEntry,
@@ -773,7 +792,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
           })
         : bound;
       const paired = groups ? groups(written, lookup) : written;
-      return specializeBoundFourCopies(paired, slots, lookup, copyMarkers);
+      return specializeBoundFourCopies(paired, slots, lookup, plan.copyMarkers, mod.globals.length + 1);
     },
   };
 }

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
-import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -14,7 +14,7 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
  * and keep the original nested checks if anything can change either object link. */
 export function asciiDispatchParent(
   mod: PhysicalModuleStorage<NeutralInstr>,
-  slots: Pick<NativeReceiverSlots, "state" | "initialize" | "object">,
+  slots: Pick<NativeReceiverSlots, "state" | "initialize" | "object"> & { readonly propEntry?: number },
   id: number,
   owner: number,
   canonical: readonly number[],
@@ -68,7 +68,6 @@ export function asciiDispatchParent(
     initialized.then[0]?.op !== "return"
   )
     return;
-  const objects = subtypesOf(indexPhysicalTypes(mod.types).entries, canonical, slots.object);
   // Both locals are initialized in the native entry block, never in a
   // shared child array or a loop that could assign them after the proof.
   const writes = (op: NeutralInstr, local: number) =>
@@ -88,13 +87,34 @@ export function asciiDispatchParent(
   }
   for (const op of root.body) checkNested(op);
   if (reassigned || mod.functions[id]!.body.slice(1).some((op) => writes(op, owner) || writes(op, parent))) return;
+  const effects = scannerEffects(mod, slots, mod.functions[id]!.body, canonical);
+  if (!effects) return;
+  return { owner, parent, ...(slots.propEntry !== undefined && { effects }) };
+}
+
+/** A native scanner entered in the authenticated realm. Keep object
+ * identity, descriptor kind and global bindings as separate facts. */
+export function scannerEffects(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: Pick<NativeReceiverSlots, "state" | "initialize" | "object"> & { readonly propEntry?: number },
+  prefix: NeutralInstr[],
+  canonical: readonly number[],
+) {
+  const objects = subtypesOf(indexPhysicalTypes(mod.types).entries, canonical, slots.object);
   // An immediate throw has no path back to a later probe unless a handler
   // can resume execution. Defer those callees, even if a handler might be
   // discovered later. A returning use of the same callee always queues it.
-  const pending = new Set([mod.functions[id]!.body]);
+  // Record fact-specific invalidations for the same returning paths. A
+  // payload store changes neither descriptor kind nor prototype identity.
+  const globals = new Set<number>();
+  let stableDescriptors = true;
+  const pending = new Set([prefix]);
   let exits: Set<NeutralInstr[]> | undefined = new Set();
   for (const ops of pending) {
     for (const [at, op] of ops.entries()) {
+      if (op.op === "global.set") globals.add(op.index);
+      if (op.op === "record.set" && op.type === slots.propEntry && op.field === PROP_ENTRY_FIELD.flags)
+        stableDescriptors = false;
       if (exits && op.op === "try_table") {
         for (const body of exits) pending.add(body);
         exits = undefined;
@@ -102,7 +122,8 @@ export function asciiDispatchParent(
       if (op.op === "call" || op.op === "return_call") {
         const target = physicalFunctionIndex(mod, op.funcIdx);
         if (target === slots.initialize) continue;
-        const body = mod.functions[target]!.body;
+        const body = mod.functions[target]?.body;
+        if (!body) return;
         if (exits && op.op === "call" && ops[at + 1]?.op === "throw") exits.add(body);
         else pending.add(body);
       }
@@ -118,5 +139,5 @@ export function asciiDispatchParent(
       walkChildren(op, (child) => pending.add(child));
     }
   }
-  return { owner, parent };
+  return { stableDescriptors, globals };
 }

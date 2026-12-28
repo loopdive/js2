@@ -3,7 +3,6 @@
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   i32Const as n,
-  i32If,
   localGet as get,
   localSet as set,
   localTee as tee,
@@ -30,13 +29,17 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { reserveOwnDataRow, type RowRetirement } from "../startup/own-data-rows.js";
+import type { NestedProof } from "./nested-field-proof.js";
+import { sameObject } from "./receiver-paths.js";
 import { checkedMap } from "./literal-field-tests.js";
 import { descriptorValueStore, literalName, literalPropertyKey } from "./literal-property-key.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 interface Resources {
   slots: NativeReceiverSlots;
+  proof?: NestedProof;
   readers: { predicate?: number; value?: number };
   fused: number;
   identity: number;
@@ -46,6 +49,7 @@ interface Resources {
   resolved: number;
   moduleBinder?: number;
   ownSetter?: number;
+  flagRetirement?: RowRetirement;
   ownSlot?: (key: number) => number | undefined;
 }
 const anyref = { kind: "anyref" } as const;
@@ -229,39 +233,65 @@ function matchContext(mod: PhysicalModuleStorage<NeutralInstr>, body: NeutralIns
   };
 }
 
-function contextFalsy(value: number, boolean: number, undefinedGlobal: number): NeutralInstr[] {
-  return [
-    get(value),
-    { op: "object.is_null" },
-    i32If(
-      [n(1)],
-      [
-        get(value),
-        objectIs(boolean),
-        i32If(
-          [get(value), objectAs(boolean), recordGet(boolean, 0), zero],
-          [
-            get(value),
-            objectIs(COMPARABLE_OBJECT),
-            i32If(
-              [
-                get(value),
-                objectAs(COMPARABLE_OBJECT),
-                globalGet(undefinedGlobal),
-                objectAs(COMPARABLE_OBJECT),
-                { op: "object.same" },
-              ],
-              [n(0)],
-            ),
-          ],
-        ),
-      ],
-    ),
-  ];
+// The three continuations will have different enclosing labels. Inspect a
+// shared arm at its shallowest use so that no relative exit can be missed.
+function localBranches(arms: NeutralInstr[][]) {
+  const seen = new WeakSet<NeutralInstr[]>();
+  const pending = arms.map((ops) => ({ ops, depth: 0 }));
+  for (const { ops, depth } of pending) {
+    if (seen.has(ops)) continue;
+    seen.add(ops);
+    for (const op of ops) {
+      if (op.op === "try_table" || op.op === "br_table" || op.op === "rethrow" || ("depth" in op && op.depth >= depth))
+        return false;
+      walkChildren(op, (child) => pending.push({ ops: child, depth: depth + 1 }));
+    }
+  }
+  return true;
 }
 
-/** Probe the table before the original predicate. Misses execute the old
- * region untouched. Both routes continue through the same callback arm. */
+const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: empty, body });
+
+// A published batch owner is a non-null ordinary object. When the outer
+// test is exactly that predicate, a match can enter the success continuation
+// directly. Keep both error arms and evaluate the RHS only once.
+function ordinaryAssignment(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  object: number,
+  store: NeutralInstr[],
+  write: { ops: NeutralInstr[]; start: number; receiver: number },
+) {
+  const [base, test, choice] = store;
+  if (
+    mod.imports.length ||
+    !isGet(base, write.receiver) ||
+    test?.op !== "call" ||
+    !isIf(choice, "anyref") ||
+    !choice.else ||
+    choice.then !== write.ops ||
+    write.start !== 0 ||
+    !localBranches([choice.else, choice.then.slice(8)])
+  )
+    return;
+  const fn = mod.functions[physicalFunctionIndex(mod, test.funcIdx)];
+  if (!fn || fn.body.length !== 2 || !isGet(fn.body[0], 0)) return;
+  const signature = indexPhysicalTypes(mod.types).entries[fn.typeIdx]?.definition;
+  if (
+    signature?.kind !== "func" ||
+    signature.params.length !== 1 ||
+    signature.params[0]?.kind !== "anyref" ||
+    signature.results.length !== 1 ||
+    signature.results[0]?.kind !== "i32"
+  )
+    return;
+  const guard = fn.body[1];
+  if (guard?.op !== "object.is" || guard.type !== object || guard.nullable) return;
+  return { base: base!, test, other: choice.else };
+}
+
+/** Resolve a callback or a field assignment before the original predicate.
+ * All failed probes resume at that predicate without altering source locals.
+ * The callback, store and error continuations each have a single copy. */
 export function specializeContextFields(
   mod: PhysicalModuleStorage<NeutralInstr>,
   callers: Iterable<number>,
@@ -270,8 +300,7 @@ export function specializeContextFields(
   const types = indexPhysicalTypes(mod.types).entries;
   const undef = mod.globals[r.undefinedGlobal];
   const s = r.slots;
-  const boolean = s.fieldTest?.boolean;
-  if (boolean === undefined || undef?.mutable !== false || undef.init.at(-1)?.op !== "record.new") return;
+  if (undef?.mutable !== false || undef.init.at(-1)?.op !== "record.new") return;
   for (const index of callers) {
     const fn = mod.functions[index]!;
     const sig = types[fn.typeIdx]?.definition;
@@ -279,6 +308,8 @@ export function specializeContextFields(
     for (let i = 0; i < fn.body.length; i++) {
       const plan = matchContext(mod, fn.body, i, r);
       if (!plan) continue;
+      const oldStore = plan.invoke.else!;
+      if (!localBranches([plan.outer.then, plan.invoke.then, oldStore.slice(7)])) continue;
       const locals = [...fn.locals];
       const local = (name: string, type: ValType) => sig.params.length + locals.push({ name, type }) - 1;
       const mode = local("contextFieldMode", i32);
@@ -321,27 +352,76 @@ export function specializeContextFields(
         set(destination),
       ];
       const { write } = plan;
-      const preflight: NeutralInstr = {
-        op: "block",
-        blockType: empty,
-        body: [
-          ...checkedMap(s, plan.token, table, true),
-          get(table),
-          { op: "sequence.length" },
-          tee(mask),
-          zero,
-          miss,
-          get(mask),
-          n(1),
-          { op: "i32.sub" },
-          set(mask),
-          ...read(plan.first, first),
-          ...contextFalsy(first, boolean, r.undefinedGlobal),
-          zero,
-          {
-            op: "if",
-            blockType: empty,
-            then: [
+      const row = reserveOwnDataRow(
+        mod,
+        s.object,
+        s.propEntry,
+        [plan.first, plan.second, plan.third],
+        r.flagRetirement,
+      );
+      const deliver = [get(callable), plan.scratch, plan.callback];
+      const preflight = (direct?: typeof row): NeutralInstr => {
+        // Keep only the checked row, never the payloads. Its three cells
+        // still supply their current values at the original read sites.
+        const source = direct ? local("contextRow", { kind: "ref_null", typeIdx: direct.type }) : table;
+        const load = (field: number, key: number, out: number): NeutralInstr[] =>
+          direct
+            ? [
+                get(source),
+                recordGet(direct.type, direct.offset + field),
+                ...(direct.retired === undefined
+                  ? [set(entry), ...maskOwnDataEntryFlags(s.propEntry, entry), miss, get(entry)]
+                  : []),
+                recordGet(s.propEntry, PROP_ENTRY_FIELD.value),
+                set(out),
+              ]
+            : read(key, out);
+        const guard: NeutralInstr[] = direct
+          ? [
+              get(plan.token),
+              objectIs(direct.type),
+              zero,
+              miss,
+              globalGet(s.state),
+              n(BUILTIN_REALM_INITIALIZED),
+              { op: "i32.ne" },
+              miss,
+              get(plan.token),
+              objectAs(direct.type),
+              tee(source),
+              recordGet(s.object, OBJECT_FIELD.flags),
+              ...(direct.retired === undefined
+                ? []
+                : [get(source), recordGet(direct.type, direct.retired), { op: "i32.or" } as const]),
+              miss,
+            ]
+          : [
+              ...checkedMap(s, plan.token, table, true),
+              get(table),
+              { op: "sequence.length" },
+              tee(mask),
+              zero,
+              miss,
+              get(mask),
+              n(1),
+              { op: "i32.sub" },
+              set(mask),
+            ];
+        return {
+          op: "block",
+          blockType: empty,
+          body: [
+            ...guard,
+            ...load(0, plan.first, first),
+            // Short-circuit an absent condition before probing the module.
+            // A plain data comparison can disprove the conjunction. An
+            // unknown or equal pair requires the original predicate.
+            block([
+              ...sameObject(get(first), globalGet(r.undefinedGlobal)),
+              miss,
+              get(first),
+              { op: "object.is_null" },
+              miss,
               globalGet(plan.moduleMap),
               n(plan.moduleSlot),
               { op: "sequence.get", type: s.propMap },
@@ -354,102 +434,136 @@ export function specializeContextFields(
               objectIs(s.object),
               zero,
               recheck,
-              get(plan.previous),
-              objectIs(s.object),
+              ...sameObject(get(plan.previous), get(moduleValue)),
+              recheck,
+            ]),
+            ...load(1, plan.second, callable),
+            // A null callback needs neither a closure test nor an undefined
+            // comparison. Other primitives keep the original truthiness test.
+            block([
+              get(callable),
+              { op: "object.is_null" },
+              miss,
+              get(callable),
+              objectIs(r.closure),
+              { op: "if", blockType: empty, then: [...deliver, { op: "br", depth: 4 }] },
+              ...sameObject(get(callable), globalGet(r.undefinedGlobal)),
               zero,
               recheck,
-              get(moduleValue),
-              objectAs(s.object),
-              get(plan.previous),
-              objectAs(s.object),
-              { op: "object.same" },
-              recheck,
-            ],
-          },
-          ...read(plan.second, callable),
-          get(callable),
-          objectIs(r.closure),
-          { op: "if", blockType: empty, then: [n(1), set(mode), { op: "br", depth: 1 }] },
-          ...contextFalsy(callable, boolean, r.undefinedGlobal),
-          zero,
-          miss,
-          ...read(plan.third, rhs),
-          n(2),
-          set(mode),
-        ],
+            ]),
+            ...load(2, plan.third, rhs),
+            ...deliver,
+            ...oldStore.slice(0, 2),
+            get(rhs),
+            oldStore[6]!,
+            n(1),
+            set(mode),
+            { op: "br", depth: 1 },
+          ],
+        };
       };
-
-      const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
-        if (ops !== write.ops) return ops.map((op) => rewriteChildren(op, rewrite));
+      const proof = r.proof;
+      const certified =
+        r.ownSlot?.(plan.destination) === write.slot && proof?.store?.includeWrite(write.slot, index)
+          ? proof.store
+          : undefined;
+      const assignment = oldStore.slice(7);
+      const directStore = certified && ordinaryAssignment(mod, s.object, assignment, write);
+      const checkedStore = (): NeutralInstr[] => {
+        const ops = write.ops;
         const start = write.start;
         const receiver = write.receiver;
+        // The batch ties a non-null receiver to its active view, not to
+        // the value of the field. Read that view only after the identity
+        // test. An inactive proof or a different receiver uses the original
+        // setter with the already evaluated key and right hand side.
+        const cell: NeutralInstr[] =
+          certified && proof
+            ? [
+                get(receiver),
+                objectIs(COMPARABLE_OBJECT),
+                zero,
+                miss,
+                get(receiver),
+                objectAs(COMPARABLE_OBJECT),
+                globalGet(certified.owner),
+                { op: "object.same" },
+                zero,
+                miss,
+                globalGet(proof.active),
+                n(write.slot),
+                { op: "sequence.get", type: receiverViewType(s) },
+              ]
+            : [
+                get(receiver),
+                objectIs(r.owner),
+                zero,
+                miss,
+                globalGet(s.state),
+                n(BUILTIN_REALM_INITIALIZED),
+                { op: "i32.ne" },
+                miss,
+                get(receiver),
+                objectAs(r.owner),
+                recordGet(s.object, OBJECT_FIELD.flags),
+                miss,
+                get(receiver),
+                objectAs(r.owner),
+                recordGet(r.owner, r.resolved),
+                tee(view),
+                { op: "object.is_null" },
+                miss,
+                get(view),
+                n(write.slot),
+                { op: "sequence.get", type: receiverViewType(s) },
+                tee(entry),
+                { op: "object.is_null" },
+                miss,
+                ...maskOwnDataEntryFlags(s.propEntry, entry, true),
+                n(flags.writable),
+                { op: "i32.ne" },
+                miss,
+                get(entry),
+              ];
         const hit: NeutralInstr[] = [
           get(mode),
-          n(2),
-          { op: "i32.ne" },
-          miss,
-          get(receiver),
-          objectIs(r.owner),
           zero,
           miss,
-          globalGet(s.state),
-          n(BUILTIN_REALM_INITIALIZED),
-          { op: "i32.ne" },
-          miss,
-          get(receiver),
-          objectAs(r.owner),
-          recordGet(s.object, OBJECT_FIELD.flags),
-          miss,
-          get(receiver),
-          objectAs(r.owner),
-          recordGet(r.owner, r.resolved),
-          tee(view),
-          { op: "object.is_null" },
-          miss,
-          get(view),
-          n(write.slot),
-          { op: "sequence.get", type: receiverViewType(s) },
-          tee(entry),
-          { op: "object.is_null" },
-          miss,
-          ...maskOwnDataEntryFlags(s.propEntry, entry, true),
-          n(flags.writable),
-          { op: "i32.ne" },
-          miss,
-          get(entry),
+          ...cell,
           get(plan.rhs),
           descriptorValueStore(mod, s, r.ownSlot?.(plan.destination) === write.slot ? plan.destination : undefined),
           n(1),
           { op: "br", depth: 1 },
         ];
+        const slow = ops.slice(start, start + 8);
+        if (directStore) {
+          const { base, test, other } = directStore;
+          slow.unshift(base, test, zero, { op: "if", blockType: empty, then: [...other, { op: "br", depth: 2 }] });
+        }
         return [
           ...ops.slice(0, start),
-          {
-            op: "block",
-            blockType: val(i32),
-            body: [{ op: "block", blockType: empty, body: hit }, ...ops.slice(start, start + 8)],
-          },
+          { op: "block", blockType: val(i32), body: [block(hit), ...slow] },
           ...ops.slice(start + 8),
         ];
       };
-      const oldStore = plan.invoke.else!;
-      const store: NeutralInstr[] = [
-        ...oldStore.slice(0, 2),
-        get(mode),
-        { op: "if", blockType: val(anyref), then: [get(rhs)], else: oldStore.slice(2, 6) },
-        oldStore[6]!,
-        ...oldStore.slice(7).map((op) => rewriteChildren(op, rewrite)),
-      ];
-      const deliver: NeutralInstr[] = [get(callable), plan.scratch, plan.callback, get(mode), n(1), { op: "i32.eq" }];
-      const alternative = [get(mode), i32If(deliver, plan.outer.else!.slice(0, 9)), { ...plan.invoke, else: store }];
-      const body = [
-        ...fn.body.slice(0, i),
-        preflight,
-        get(mode),
-        i32If([n(0)], fn.body.slice(i, i + 8)),
-        { ...plan.outer, else: alternative },
-        ...fn.body.slice(i + 9),
-      ];
+      const rewrite = (ops: NeutralInstr[]): NeutralInstr[] =>
+        ops === write.ops ? checkedStore() : ops.map((op) => rewriteChildren(op, rewrite));
+      const commit: NeutralInstr[] = directStore
+        ? [{ op: "block", blockType: val(anyref), body: checkedStore() }, ...assignment.slice(3)]
+        : rewrite(assignment);
+      // When the startup row was reserved, a different receiver can go
+      // straight to the original reads. Do not duplicate the three probes
+      // and the module comparison in a second speculative hash-table arm.
+      const store = block([
+        preflight(row),
+        ...fn.body.slice(i, i + 8),
+        { op: "if", blockType: empty, then: [...plan.outer.then, { op: "br", depth: 3 }] },
+        ...plan.outer.else!.slice(0, 9),
+        { op: "br_if", depth: 1 },
+        ...oldStore.slice(0, 7),
+      ]);
+      const callback = block([store, ...commit, { op: "br", depth: 1 }]);
+      const body = [...fn.body.slice(0, i), block([callback, ...plan.invoke.then]), ...fn.body.slice(i + 9)];
       mod.functions[index] = { ...fn, body, locals };
       break;
     }
