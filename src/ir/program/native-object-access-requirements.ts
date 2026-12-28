@@ -420,7 +420,7 @@ function readOwner(
       if (binding && key?.kind !== "string.const") fail("global binding key requires a literal name");
       if (key?.kind === "string.const") constantKey = key.value;
       isNumberKey =
-        demands.program.askedKeys === "spelled" && !!key && calledIntrinsic(key) === IR_ASYNC_NUMBER_TO_STRING_FN;
+        Array.isArray(demands.program.askedKeys) && !!key && calledIntrinsic(key) === IR_ASYNC_NUMBER_TO_STRING_FN;
       const keyType = key?.resultType;
       if (
         key?.kind !== "string.const" &&

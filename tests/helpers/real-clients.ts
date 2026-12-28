@@ -21,8 +21,15 @@ function run(steps: ClientStep[], index: number, port: number, stays = false): v
   const advance = (): void => {
     for (let step = steps[0]; step !== undefined; step = steps[0]) {
       if (step === "end") socket.end();
-      else if ("send" in step) socket.write(step.send, "latin1");
-      else if ("until" in step && !outputs[index]!.includes(step.until)) return;
+      else if ("send" in step) {
+        // A write after the server's last reply can turn its FIN into a reset on macOS.
+        if (step.mayReset)
+          socket.once("error", (error: NodeJS.ErrnoException) => {
+            if (error.code !== "ECONNRESET") throw error;
+            if (!socket.readableEnded) outputs[index] += "(closed)";
+          });
+        socket.write(step.send, "latin1");
+      } else if ("until" in step && !outputs[index]!.includes(step.until)) return;
       steps.shift();
     }
   };

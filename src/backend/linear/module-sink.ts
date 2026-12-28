@@ -7,6 +7,8 @@ import type { FuncTypeDef, GlobalDef } from "../../wasm/model/module-records.js"
 export interface ModuleSink {
   /** The function of that name, written when it is asked for the first time. */
   helper(name: string, params: ValType[], results: ValType[], locals: ValType[], body: () => Instr[]): number;
+  /** A `helper` that reads every global of the program, only to find the objects that must stay. */
+  rootVisitor: ModuleSink["helper"];
   /** The `i32` of that name that all code shares, made when it is asked for the first time. */
   variable(name: string, init: number): number;
   hasVariable(name: string): boolean;

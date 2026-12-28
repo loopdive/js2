@@ -10,19 +10,20 @@ const CLOCK = 0;
 const MONOTONIC = 1;
 const MILLISECOND = 1_000_000n;
 
-export function createServer(module) {
+export function createServer(module, makeParser) {
   // Check out an instance for the full exchange, even when fd_read waits
   // for an upload. A concurrent request never sees a running instance.
   let idle;
   return async (io, fresh = false) => {
-    const run = fresh || !idle ? instantiate(module) : idle;
+    const run = fresh || !idle ? instantiate(module, makeParser) : idle;
     idle = undefined;
     await run(io);
     if (!fresh) idle = run;
   };
 }
 
-function instantiate(module) {
+function instantiate(module, makeParser) {
+  const parser = makeParser?.();
   let client;
   let calls = 0;
   const wasi = socket(
@@ -39,9 +40,11 @@ function instantiate(module) {
   const first = WebAssembly.promising(instance.exports._start);
   const next = WebAssembly.promising(instance.exports.serve);
   return async (io) => {
-    client = { io, calls: ++calls, accepted: false, polls: 0, waited: 0n, closed: false };
+    parser?.reset();
+    client = { parser, io, calls: ++calls, accepted: false, polls: 0, waited: 0n, closed: false };
     try {
       await (calls === 1 ? first : next)();
+      parser?.finish();
       if (!client.closed) throw new Error("Server returned before closing the connection");
     } finally {
       client = undefined;
@@ -62,6 +65,11 @@ function socket(view, current) {
   };
 
   return {
+    random_get(ptr, size) {
+      const area = new Uint8Array(view().buffer, ptr, size);
+      for (let i = 0; i < size; i += 65536) crypto.getRandomValues(area.subarray(i, i + 65536));
+      return 0;
+    },
     args_sizes_get: empty,
     environ_sizes_get: empty,
     args_get: () => 0,
@@ -103,12 +111,19 @@ function socket(view, current) {
     },
     fd_read: new WebAssembly.Suspending(async (fd, vector, count, size) => {
       const client = current();
+      if (fd === client.parser?.fd) return report(size, client.parser.read(firstBuffer(view(), vector, count)));
       if (fd !== CLIENT || !client.accepted) return BADF;
       const bytes = await client.io.read(firstBuffer(view(), vector, count));
       if (bytes > 0) client.polls = 0;
       return report(size, bytes);
     }),
     fd_write(fd, vector, count, size) {
+      const { parser } = current();
+      if (fd === parser?.fd) {
+        const bytes = firstBuffer(view(), vector, count);
+        parser.write(bytes);
+        return report(size, bytes.length);
+      }
       if (fd !== 1 && fd !== 2 && !(fd === CLIENT && current().accepted)) return BADF;
       const bytes = firstBuffer(view(), vector, count);
       if (fd === CLIENT) current().io.write(bytes.slice(), current().calls);

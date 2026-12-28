@@ -12,7 +12,7 @@ import { ClassObject } from "./values.js";
 /** What the evaluation asks a class for. Any other name with a meaning in Python would be overlooked. */
 const SPECIAL_NAMES: ReadonlySet<string> = new Set(
   [
-    ..."copy new init call len bool getitem setitem delitem iter contains getattr setattr delattr instancecheck format hash str repr neg pos invert abs int float index round divmod eq ne lt le gt ge enter exit doc module qualname post_init init_subclass".split(
+    ..."copy new init call len bool getitem setitem delitem iter contains getattr setattr delattr instancecheck format hash str repr neg pos invert abs int float index fspath round divmod eq ne lt le gt ge enter exit doc module qualname post_init init_subclass".split(
       " ",
     ),
     // For copies in a file, which there are none of.
