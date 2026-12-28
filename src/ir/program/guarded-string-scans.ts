@@ -5,7 +5,7 @@ import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import { mapNestedBuffers, type IrInstr, type IrInstrForLoop, type IrValueId } from "../core/nodes.js";
 import { leave, readSlot, statementIf } from "../core/statements.js";
-import { unitScan, type UnitScan } from "../analysis/unit-scan.js";
+import { unitScan, type UnitScan } from "./unit-scan.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, I32, booleanOf, i32Const, numberConst } from "./dynamic-value-types.js";
