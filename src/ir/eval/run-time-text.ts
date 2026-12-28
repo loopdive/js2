@@ -7,18 +7,20 @@ import { globalEvalCallee } from "../../eval-call-shape.js";
 import { EVAL_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { RUN_IN_FUNCTION, RUN_TEXTS } from "../../shared/contracts/engine-abi.js";
 import {
+  hasDynamicScope,
   isNonReferenceName,
   outermostParenthesized,
   ownValueDeclaration,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { referencesTo } from "../../shared/callee-name-index.js";
 import { ownThisBinder } from "../../shared/body-references-own-this.js";
 import { classHeritage } from "../../shared/class-syntax.js";
 import { isModuleSourceFile, isStrictContext } from "../../shared/is-strict-function.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
 import type { TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
-import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { bindingScope, resolvesToNonGlobalBinding, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import type { InlineEvalFacts } from "./eval-rewrite.js";
 import { isBuiltInFunction } from "./eval-value-calls.js";
@@ -161,6 +163,24 @@ function isConstructorOfFunctions(node: ts.Node): boolean {
   return value !== undefined && (ts.isFunctionExpression(value) || ts.isArrowFunction(value));
 }
 
+/** Whether the program goes on with `value` there, and not only asks what it is. */
+function goesOn(value: ts.Node): boolean {
+  const { parent } = value;
+  if (ts.isTypeOfExpression(parent) || ts.isExpressionStatement(parent)) return false;
+  return !(ts.isBinaryExpression(parent) && COMPARISONS.has(parent.operatorToken.kind));
+}
+
+/** `const AsyncFunction = (async () => {}).constructor`, for `value instanceof AsyncFunction` alone (#10274). */
+function isOnlyCompared(declaration: ts.VariableDeclaration): boolean {
+  const { name } = declaration;
+  const file = declaration.getSourceFile();
+  if (!ts.isIdentifier(name) || !resolvesToNonGlobalBinding(name) || hasDynamicScope(file)) return false;
+  if (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) return false;
+  const scope = bindingScope(name);
+  const uses = referencesTo(name.text, file).filter((use) => bindingScope(use) === scope);
+  return !uses.some((use) => goesOn(outermostParenthesized(use)));
+}
+
 /** Whether `node` is such a function in a place where the program may go on to call it. */
 function isTextRunner(node: ts.Node): boolean {
   const name = globalNameOf(node);
@@ -168,9 +188,9 @@ function isTextRunner(node: ts.Node): boolean {
   const value = outermostParenthesized(node as ts.Expression);
   const { parent } = value;
   if (ts.isExpressionWithTypeArguments(parent)) return true;
-  if (ts.isTypeOfExpression(parent) || ts.isExpressionStatement(parent)) return false;
-  if (ts.isBinaryExpression(parent) && COMPARISONS.has(parent.operatorToken.kind)) return false;
-  if (ts.isVariableDeclaration(parent)) return !(ts.isIdentifier(parent.name) && isPrivateName(parent.name.text));
+  if (!goesOn(value)) return false;
+  if (ts.isVariableDeclaration(parent))
+    return !(ts.isIdentifier(parent.name) && isPrivateName(parent.name.text)) && !isOnlyCompared(parent);
   // The rewrite has seen the calls by name.
   const isCalled = (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === value;
   if (isCalled) return !ts.isIdentifier(node);

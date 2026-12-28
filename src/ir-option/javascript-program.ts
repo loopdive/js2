@@ -15,7 +15,7 @@ const TYPESCRIPT = /(?<!\.d)\.(m?)tsx?$/;
 export const isTypeScriptName = (name: string): boolean => TYPESCRIPT.test(name);
 
 /** The program's own sources: a declaration has no code, and Node's library brings what it asks for. */
-export const ownSources = ({ sourceFiles }: MultiTypedAST): ts.SourceFile[] =>
+export const ownSources = ({ sourceFiles }: Pick<MultiTypedAST, "sourceFiles">): ts.SourceFile[] =>
   sourceFiles.filter(({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName));
 
 /** The name of a file of the program in its JavaScript form. */
