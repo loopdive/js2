@@ -7,6 +7,7 @@ import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import * as emitter from "../src/emit/binary.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 
 it("reuses live nested descriptors in native dispatch and probes again after a miss", async () => {
@@ -22,10 +23,13 @@ it("reuses live nested descriptors in native dispatch and probes again after a m
         "methods.warm" + i + " = function(){ if(this.options.locations) this.trace++; return this.options.version; };",
     ).join("\n") +
     `
+ methods.probe=function(){return this.options.version >= 6;};
+ function mutate(alias, key, value) { alias[key] = value; }
  function exercise(row) {
    /** @type {any} */ var s=new Scanner();
    // Reflection keeps the receiver on the ordinary object path.
    if(Object.getOwnPropertyDescriptor(s,"options").value !== s.options) throw 77;
+   if(row===21){s.options.version=-1073741824;s.options.locations=null;}
    if(row!==9){${warm}}else s.input="az";
    var alias=s.options;
    if(row===1)alias.locations=true;
@@ -36,8 +40,44 @@ it("reuses live nested descriptors in native dispatch and probes again after a m
    if(row===6){for(var i=0;i<60;i++)alias["expand"+i]=+i;}
    if(row===7)Object.freeze(alias);
    if(row===8){delete alias.version;Object.defineProperty(alias,"version",{get:function(){s.trace+=5;return 6;}});}
+   if(row===10)alias.version=4;
+   if(row===11)mutate(alias,"version",4.5);
+   if(row===12)mutate(alias,"version",null);
+   if(row===13)Object.defineProperty(alias,"version",{get:function(){s.trace++;return 6;}});
+   if(row===14) {
+     var nested=new Scanner();
+     nested.options.version=3;
+     nested.warm0();
+     nested.next();
+   }
+   if(row===15) {
+     var calls = 0;
+     s.context.override = function() {
+       mutate(alias,"version",4);
+       calls++;
+       s.context.override = null;
+       s.next();
+     };
+   }
+   if(row===17)mutate(alias,"version",-1);
+   if(row===18) {
+     delete alias.version;
+     Object.setPrototypeOf(alias,{version:3});
+   }
+   if(row===19)mutate(alias,"version",1073741824);
+   if(row===20) {
+     s.context.override = function() {
+       Object.defineProperty(alias,"version",{get:function(){s.trace++;return 4;}});
+       s.context.override = null;
+       s.next();
+     };
+   }
    s.next();
    if(row===9||row===3||row===4){s.next();s.next();}
+   if(row>=10) {
+     var flag=s.probe() ? 1 : 0;
+     return (+s.trace)*1000+flag*10+(row===15 ? calls : 0);
+   }
    return (+s.trace)*1000+(+s.result)*10+(+s.start);
  }
  `;
@@ -55,7 +95,7 @@ it("reuses live nested descriptors in native dispatch and probes again after a m
     const hits = counter(mod, "hits"),
       misses = counter(mod, "misses");
     const refill = mod.functions.findIndex((f) => f.name === "__bind_nested_fields");
-    const published = counter(mod, "published"),
+    const refilled = counter(mod, "refilled"),
       sameOwner = counter(mod, "sameOwner"),
       newOwner = counter(mod, "newOwner");
     const bind = mod.functions[refill]!.body[0];
@@ -67,11 +107,23 @@ it("reuses live nested descriptors in native dispatch and probes again after a m
     if (ownerCast?.op !== "ref.cast") throw Error("missing typed owner");
     const clear = mod.functions.find((f) => f.name === "__receiver_fields_clear");
     if (!clear) throw Error("missing view clear");
-    const retired = clear.body.findIndex(
-      (o) => o.op === "struct.set" && o.typeIdx === marker.typeIdx && o.fieldIdx === marker.fieldIdx,
-    );
+    const retired = clear.body.findIndex((op) => {
+      if (op.op !== "call") return false;
+      const write = mod.functions[physicalFunctionIndex(mod, op.funcIdx)]!.body.at(-1);
+      return write?.op === "struct.set" && write.typeIdx === marker.typeIdx && write.fieldIdx === marker.fieldIdx;
+    });
+    const word = mod.globals.findIndex((g) => g.name === "checkedNestedInteger");
+    expect(word).toBeGreaterThan(-1);
+    const forwards = counter(mod, "forwards");
+    for (const fn of mod.functions)
+      walkInstructionDag(fn.body, (op) => {
+        if (op.op !== "if" || !op.then.some((x) => x.op === "global.get" && x.index === word)) return;
+        expect(op.then.some((x) => x.op === "ref.test" || x.op === "i31.get_s")).toBe(false);
+        op.then.unshift(...forwards);
+      });
+
     expect(clear.body[retired - 1]).toMatchObject({ op: "ref.null", typeIdx: ownerCast.typeIdx });
-    bind.body.splice(-1, 0, ...published);
+    bind.body.splice(-1, 0, ...refilled);
     let groups = 0;
     for (const fn of mod.functions) {
       if (!fn.name.includes("try-ascii-token-region")) continue;
@@ -104,26 +156,30 @@ it("reuses live nested descriptors in native dispatch and probes again after a m
     }
     expect(groups).toBeGreaterThan(0);
     const module = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
-    for (let row = 0; row < 10; row++) {
+    for (let row = 0; row < 22; row++) {
       const { exports } = new WebAssembly.Instance(module);
       (exports.__module_init as () => void)();
       expect((exports.test as (row: number) => number)(row), "row " + row).toBe(
         runInNewContext(source + "\nexercise(" + row + ");"),
       );
       const count = (name: string) => Number((exports[name] as WebAssembly.Global).value);
+      if (row === 16 || row === 21) expect(count("forwards")).toBe(1);
+      if (row === 10 || row === 14 || row === 15) expect(count("forwards")).toBe(0);
       if (row === 9) {
         expect(count("newOwner")).toBe(1);
-        expect(count("published")).toBe(1);
+        expect(count("refilled")).toBe(1);
         expect(count("misses")).toBe(1);
       }
-      if (row === 0 || row === 6) {
-        expect(count("hits")).toBe(1);
+      if (row === 0 || row === 6 || row === 16) {
+        // An active view skips both data checks and the retry loop.
+        expect(count("refilled")).toBe(1);
+        expect(count("hits")).toBe(0);
         expect(count("misses")).toBe(0);
-        expect(count("sameOwner")).toBe(1);
+        expect(count("sameOwner")).toBe(0);
       }
       if (row === 3 || row === 4 || row === 9) {
         expect(count("hits")).toBe(3);
-        expect(count("published")).toBeGreaterThan(0);
+        expect(count("refilled")).toBeGreaterThan(0);
         expect(count("sameOwner")).toBeGreaterThanOrEqual(3);
         if (row !== 4) expect(count("newOwner")).toBeGreaterThan(0);
       }
