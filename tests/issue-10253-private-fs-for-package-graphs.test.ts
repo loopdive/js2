@@ -11,6 +11,8 @@ import { packageEntryCompileOptions } from "./dogfood/package-entry-harness.mjs"
 import { moduleFile } from "../src/shared/contracts/node-library-files.js";
 import { yieldToRpc } from "./helpers/yield-to-rpc.js";
 import { shippedModule } from "../src/node-library/shipped-modules.js";
+import { withNodeModules } from "../src/node-library/with-node-modules.js";
+import { resolveProject } from "../src/project-resolution.js";
 
 it("admits only file modules from the system library when storage is private", () => {
   for (const name of ["fs", "node:fs", "fs/promises", "node:fs/promises"]) {
@@ -93,6 +95,27 @@ it("installs the Node global alias once and respects shadowing", async () => {
     const exports = instance.exports as Record<string, () => number>;
     exports.__module_init?.();
     expect(exports.run()).toBe(42);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps private storage opt-in when an ES dependency rebuilds a CommonJS entry", async () => {
+  const root = mkdtempSync(join(tmpdir(), "js2-fs-entry-"));
+  try {
+    const entry = join(root, "entry.js");
+    writeFileSync(join(root, "package.json"), '{"type":"commonjs"}');
+    writeFileSync(entry, 'const read = require("./check.cjs").read; module.exports = read + require("./extra.cjs");');
+    writeFileSync(join(root, "check.cjs"), 'exports.read = typeof require("node:fs/promises").readFile;');
+    writeFileSync(join(root, "extra.cjs"), 'module.exports = require("./value.mjs").value;');
+    writeFileSync(join(root, "value.mjs"), "export const value = 2;");
+    for (const privateFs of [false, true]) {
+      const { program, failures } = resolveProject(entry, { target: "standalone", privateFs });
+      expect(failures).toEqual([]);
+      const linked = await withNodeModules(program, { privateFs });
+      expect(Object.hasOwn(linked.files, moduleFile("fs/promises"))).toBe(privateFs);
+      expect(Object.values(program.guestFiles ?? {}).includes("/check.cjs")).toBe(privateFs);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
