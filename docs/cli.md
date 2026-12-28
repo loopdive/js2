@@ -153,7 +153,7 @@ before their objects get addresses. No library for linear memory is shipped, so 
 compiles it, which takes about half a minute; it is kept for all later ones. A program for WASI is compiled whole. A program is also compiled whole, with a
 warning that names the reason, where a module awaits at its top
 level, loads another by `import()` or imports it with a phase or an attribute, and where the program needs what a compiled library does not
-have. Parts stay together where modules import each other, or where a package assigns an exported
+have, such as QuickJS. Parts stay together where modules import each other, or where a package assigns an exported
 variable after it started. With the compiler API, pass `packageLink: "static"` to `compileProject`.
 
 ### `--wat`
@@ -386,6 +386,37 @@ Strings, arrays and objects cross the exports
 through `wrapExports`, on `--target standalone` and `--target linear`. The raw
 exports of the instance hold only functions that take and return numbers.
 
+#### Worker
+
+With `--target wasi` and `--native` (in the API with `environment: "wasi"`, also for `target: "linear"`) a program can
+start others on threads of their own, as in Node:
+
+```js
+import { Worker } from "node:worker_threads";
+
+const worker = new Worker(
+  `const { parentPort, workerData } = require("node:worker_threads");
+   parentPort.postMessage(workerData * 2);`,
+  { eval: true, workerData: 21 },
+);
+worker.on("message", (value) => console.log(value)); // 42
+```
+
+- js2 compiles the program of a `Worker` too, so it must know its text: a constant, or what the program puts together
+  from constants before it reads any input. It warns of each other `Worker`, and starting one throws. Files are not supported yet.
+- There are `Worker`, `parentPort`, `workerData`, `isMainThread`, `threadId` and `MessagePort`, with `postMessage`,
+  `terminate`, `ref`, `unref` and the events `message`, `error` and `exit`. A `SharedArrayBuffer` is shared, other data copied.
+  What a worker throws arrives as an `Error` with the same name and message, whatever it was.
+- A native program runs each `Worker` in a process of its own.
+- The `.wasm` file needs a host that starts threads. In Node `runCommand` is one:
+
+```js
+import { readFileSync } from "node:fs";
+import { runCommand } from "@loopdive/js2/threads";
+
+process.exitCode = runCommand(readFileSync("app.wasm"), { args: ["app"], env: process.env });
+```
+
 #### Temporal and Intl
 
 A program that names `Temporal` or `Intl` gets it, compiled from js2's own library, on every
@@ -429,7 +460,7 @@ What it does not do yet:
 - A function whose result you declare as `number` or `boolean`, or that is called
   without `wrapCompiledExports`, answers a number even where it returns something
   else: `NaN` for a string.
-- The compiler can resolve [some `eval` and `Function` strings](../tests/issue-9378-texts-passed-to-eval.test.ts) ahead of time. Test any string supplied at run time separately.
+- `eval` and `Function` with a text that is known only at run time put QuickJS into the module ([limits](run-time-code.md)).
 - `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
   other encodings with a `RangeError`, as the standard does for unknown ones.
 - A standalone program using `Date.now()` can import `env.__date_now`. Supply the clock through `buildCompiledImports(result, { dateNow: Date.now })`.
@@ -534,6 +565,17 @@ flag with a program that reads its functions' texts, for example to find the nam
 ```bash
 js2wasm main.js --omit-function-source
 ```
+
+### `--no-quickjs`
+
+Leaves QuickJS out: an `eval` or `Function` whose text is known only at run time then throws an `EvalError`. From
+JavaScript: `{ runtimeEvalProvider: false }`.
+
+js2 compiles code. A text that it can work out while it compiles (`eval("a + 1")`, `new Function("return this")`) is
+compiled like the rest of the program. Only for a text that nobody can know before the program runs (`eval(userInput)`)
+does js2 put [QuickJS](https://github.com/quickjs-ng/quickjs) into the module, with a warning. A program without such a
+call never contains it. This works with every target, `--native` included. [What such code can do, and what it
+costs](run-time-code.md).
 
 ### `--js-string-builtins`
 

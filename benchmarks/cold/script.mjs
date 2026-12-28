@@ -11,8 +11,14 @@ export const SCRIPT_GLOBAL = "__benchmark";
 
 const missing = (path) => `${path} is not a file of the program`;
 
+function sourceLoader(path, jsonLoaders) {
+  if (/\.[cm]?tsx?$/.test(path)) return "ts";
+  if (path.endsWith(".json") && !jsonLoaders.includes(path)) return "json";
+  return "js";
+}
+
 /** Resolve only within the program. esbuild reports a require-call only for a free require. */
-function inMemoryProgram({ files, projectResolutions = {} }, freeCalls) {
+function inMemoryProgram({ files, projectResolutions = {}, jsonLoaders = [] }, freeCalls) {
   return {
     name: "in-memory-program",
     setup(bundle) {
@@ -28,7 +34,7 @@ function inMemoryProgram({ files, projectResolutions = {} }, freeCalls) {
       });
       bundle.onLoad({ filter: /.*/, namespace: "program" }, ({ path }) => ({
         contents: files[path],
-        loader: /\.[cm]?tsx?$/.test(path) ? "ts" : path.endsWith(".json") ? "json" : "js",
+        loader: sourceLoader(path, jsonLoaders),
       }));
     },
   };
@@ -56,7 +62,7 @@ async function splitsRequire(file, text) {
 /**
  * Bundle the source graph that the compiler gets (`PreparedBenchmarkProgram`). Names and code stay as written:
  * nothing is minified, and nothing but unused modules is dropped.
- * @param {{ files: Record<string, string>, entry: string, projectResolutions?: Record<string, Record<string, string>> }} program
+ * @param {{ files: Record<string, string>, entry: string, projectResolutions?: Record<string, Record<string, string>>, jsonLoaders?: string[] }} program
  * @returns {Promise<string>}
  */
 export async function programScript(program) {

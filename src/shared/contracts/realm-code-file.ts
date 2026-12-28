@@ -4,3 +4,6 @@
  * them (`ir/realm/realm-code-text.ts`). A name that no file system path has.
  */
 export const REALM_CODE_FILE = "<realm-code>.js";
+
+/** The function of the texts, at the end of the Script. */
+export const REALM_CODE = "__js2wasm_realm_code";

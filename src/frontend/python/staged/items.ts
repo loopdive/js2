@@ -22,6 +22,7 @@ import { compared } from "./scalars.js";
 import { reprOf } from "./text.js";
 import {
   bool,
+  bytes,
   type DictObject,
   type Dynamic,
   int,
@@ -45,6 +46,10 @@ export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): V
     case "tuple":
     case "list":
       return itemOfSequence(run, object, index, at);
+    case "bytes":
+      if (index.kind === "slice") return bytes(sliced([...object.value], index, at).join(""));
+      if (index.kind === "dynamic") return refuse("a bytes index known only at run time is not supported", at);
+      return int(object.value.charCodeAt(position(index, object.value.length, "byte", at)));
     case "str": {
       const letters = [...object.value];
       if (index.kind === "slice") return str(sliced(letters, index, at).join(""));
@@ -172,7 +177,9 @@ export function position(index: Value, length: number, what: string, at: Node): 
   }
   const wanted = Number(index.value);
   const place = wanted < 0 ? wanted + length : wanted;
-  return place >= 0 && place < length ? place : raise("IndexError", `${what} index out of range`, at);
+  return place >= 0 && place < length
+    ? place
+    : raise("IndexError", what === "byte" ? "index out of range" : `${what} index out of range`, at);
 }
 
 /** Where a slice of `length` items starts, where it stops and its steps, as `slice.indices` gives them. */

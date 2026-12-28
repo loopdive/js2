@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>js2wasm — Drowned Gate, a 3D game that changes while it runs</title>
+    <meta
+      name="description"
+      content="Fly through a sunken temple and change the game while it runs. js2 compiles each piece of TypeScript to WebAssembly in your browser and swaps it in without a restart."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Marcellus&family=Figtree:wght@400;500;600&display=swap"
+    />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <canvas
+      id="view"
+      tabindex="0"
+      aria-label="The game. Arrow keys or W, A, S, D steer, space is faster, F fires."
+    ></canvas>
+    <div id="curtain">
+      <p>Compiled pieces are loading</p>
+      <progress id="load" max="100" value="4"></progress>
+    </div>
+    <header>
+      <h1>Drowned Gate</h1>
+      <p id="goal" role="status"></p>
+    </header>
+    <nav aria-label="Game">
+      <a href="../../">js2</a>
+      <button id="sound" aria-pressed="false">Sound</button>
+      <button id="pieces-open">Pieces</button>
+      <button id="hide">Hide</button>
+    </nav>
+    <section id="code" hidden aria-label="Code of a piece">
+      <div class="top">
+        <strong id="code-name"></strong>
+        <span id="code-note"></span>
+        <button id="code-close">Close</button>
+      </div>
+      <textarea id="code-text" spellcheck="false" aria-label="TypeScript of this piece"></textarea>
+      <div class="top foot">
+        <span id="code-status" role="status"></span>
+        <button id="code-repair" hidden>Copy the problems</button>
+        <button id="code-run" class="main">Compile and swap in</button>
+      </div>
+    </section>
+    <section id="pieces" hidden aria-label="Pieces of the game">
+      <div class="top">
+        <strong>The running game</strong>
+        <button id="pieces-close">Close</button>
+      </div>
+      <p>
+        js2 compiled each piece from TypeScript to a WebAssembly module of its own, without a single import. It draws by
+        filling lists of numbers; the page draws them with JavaScript and WebGL 2. The pieces at the start were compiled
+        beforehand, every change is compiled here.
+        <a href="https://github.com/loopdive/js2/tree/main/website/demos/drowned-gate">Source</a>
+      </p>
+      <ul id="list"></ul>
+      <p id="speed"></p>
+      <div class="top foot">
+        <button id="undo" disabled>Undo last change</button>
+        <button id="again">Start over</button>
+      </div>
+    </section>
+    <footer>
+      <p id="log" role="status" aria-live="polite"></p>
+      <div id="ideas" aria-label="Changes written beforehand"><span>Try a change:</span></div>
+      <form id="ask">
+        <label for="wish" class="away">What should an AI assistant change in the game?</label>
+        <input id="wish" autocomplete="off" placeholder="Your own idea" />
+        <button class="main">Copy for an AI</button>
+      </form>
+      <p id="keys">W A S D or arrows to fly, space for speed, F or click to fire. On a phone, drag on the picture.</p>
+    </footer>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

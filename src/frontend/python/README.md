@@ -459,6 +459,20 @@ A variable that starts with `None`, and a parameter that gets `None`, have the t
 ([#10190](../../../plan/issues/10190-python-none-without-a-check.md)). An operation on such a value needs no `is not None` in front: the program asks while it
 runs and raises Python's error (`operands.ts`). Without the option `objects` it has to ask, as type checkers want it.
 
+Byte literals (`b`, `br`, `rb`) are separate from text from the first token onwards.
+The lexer stores one code unit per byte. A program that needs bytes at run time
+requires WasmGC with CPython's object library. At startup the library makes each
+distinct literal once with `_PyUnicode_AsLatin1String`, preserving all 256 values
+and embedded zeros. Rebinding the name `bytes` does not affect a literal.
+
+The evaluator can work with known bytes, including iteration, indexing, slicing,
+comparison, membership, concatenation, repetition, `hex()` and dictionary keys.
+The residual program has no bytes type. Run
+`node --import tsx tests/dogfood/python-quopri.mjs /path/to/Python-3.13.18/Lib`
+to compare four unmodified functions from CPython's `quopri.py` with the host's
+Python 3.14 on every byte. This exercises the helpers in isolation. Importing the
+full module also requires support for its dependencies.
+
 What is still not proven is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
 [ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a variable that gets values of two types,
 a parameter that gets such a value or whose function has too many versions, a dictionary of mixed values, and what any operation on those gives. CPython's C code does the
