@@ -1,0 +1,76 @@
+suite,case,0.1,0.2,0.3.0,0.3.1,0.3.2,0.3.3
+assemblyscript,args_get-multiple-arguments,pass,fail,pass,pass,pass,pass
+assemblyscript,args_sizes_get-multiple-arguments,pass,pass,pass,pass,pass,pass
+assemblyscript,args_sizes_get-no-arguments,pass,pass,pass,pass,pass,pass
+assemblyscript,environ_get-multiple-variables,pass,fail,pass,pass,pass,pass
+assemblyscript,environ_sizes_get-multiple-variables,pass,pass,pass,pass,pass,pass
+assemblyscript,environ_sizes_get-no-variables,pass,pass,pass,pass,pass,pass
+assemblyscript,fd_write-to-invalid-fd,pass,fail,duplicate fd_write,duplicate fd_write,duplicate fd_write,duplicate fd_write
+assemblyscript,fd_write-to-stdout,pass,pass,duplicate fd_write,duplicate fd_write,duplicate fd_write,duplicate fd_write
+assemblyscript,proc_exit-failure,pass,fail,pass,pass,pass,pass
+assemblyscript,proc_exit-success,pass,pass,pass,pass,pass,pass
+assemblyscript,random_get-non-zero-length,pass,pass,pass,pass,pass,pass
+assemblyscript,random_get-zero-length,pass,pass,pass,pass,pass,pass
+c,clock_getres-monotonic,pass,pass,unsupported clock_res_get,unsupported clock_res_get,unsupported clock_res_get,unsupported clock_res_get
+c,clock_getres-realtime,pass,pass,unsupported clock_res_get,unsupported clock_res_get,unsupported clock_res_get,unsupported clock_res_get
+c,clock_gettime-monotonic,pass,pass,unsupported fd_seek,unsupported fd_seek,unsupported fd_seek,unsupported fd_seek
+c,clock_gettime-realtime,pass,pass,unsupported fd_seek,unsupported fd_seek,unsupported fd_seek,unsupported fd_seek
+c,fdopendir-with-access,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+c,fopen-with-access,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+c,fopen-with-no-access,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+c,lseek,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+c,pread-with-access,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+c,pwrite-with-access,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+c,pwrite-with-append,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+c,sock_shutdown-invalid_fd,pass,fail,unsupported fd_seek,unsupported fd_seek,unsupported fd_seek,unsupported fd_seek
+c,sock_shutdown-not_sock,pass,fail,unsupported fd_seek,unsupported fd_seek,unsupported fd_seek,unsupported fd_seek
+c,stat-dev-ino,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,big_random_buf,pass,pass,pass,pass,pass,pass
+rust,clock_time_get,pass,pass,pass,pass,pass,pass
+rust,close_preopen,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,dangling_fd,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,dangling_symlink,pass,pass,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink
+rust,dir_fd_op_failures,pass,pass,unsupported fd_allocate,unsupported fd_allocate,unsupported fd_allocate,unsupported fd_allocate
+rust,directory_seek,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,fd_advise,pass,pass,unsupported fd_allocate,unsupported fd_allocate,unsupported fd_allocate,unsupported fd_allocate
+rust,fd_fdstat_set_rights,pass,fail,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,fd_filestat_set,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,fd_flags_set,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,fd_readdir,pass,pass,unsupported fd_readdir,unsupported fd_readdir,unsupported fd_readdir,unsupported fd_readdir
+rust,file_allocate,pass,pass,unsupported fd_allocate,unsupported fd_allocate,unsupported fd_allocate,unsupported fd_allocate
+rust,file_pread_pwrite,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,file_seek_tell,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,file_truncation,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,file_unbuffered_write,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,fstflags_validate,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,interesting_paths,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,isatty,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,nofollow_errors,pass,pass,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink
+rust,overwrite_preopen,pass,pass,unsupported fd_renumber,unsupported fd_renumber,unsupported fd_renumber,unsupported fd_renumber
+rust,path_exists,pass,pass,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink
+rust,path_filestat,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,path_link,pass,fail,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink
+rust,path_open_create_existing,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,path_open_dirfd_not_dir,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,path_open_missing,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,path_open_nonblock,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,path_open_preopen,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,path_open_read_write,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,path_rename,pass,pass,unsupported path_rename,unsupported path_rename,unsupported path_rename,unsupported path_rename
+rust,path_rename_dir_trailing_slashes,pass,pass,unsupported path_rename,unsupported path_rename,unsupported path_rename,unsupported path_rename
+rust,path_symlink_trailing_slashes,pass,pass,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink
+rust,poll_oneoff_stdio,pass,pass,pass,pass,pass,pass
+rust,readlink,pass,pass,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink
+rust,remove_directory_trailing_slashes,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,remove_nonempty_directory,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,renumber,pass,fail,unsupported fd_renumber,unsupported fd_renumber,unsupported fd_renumber,unsupported fd_renumber
+rust,sched_yield,pass,pass,unsupported sched_yield,unsupported sched_yield,unsupported sched_yield,unsupported sched_yield
+rust,stdio,pass,pass,unsupported fd_renumber,unsupported fd_renumber,unsupported fd_renumber,unsupported fd_renumber
+rust,symlink_create,pass,pass,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink
+rust,symlink_filestat,pass,pass,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink
+rust,symlink_loop,pass,pass,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink,unsupported path_symlink
+rust,truncation_rights,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+rust,unlink_file_trailing_slashes,pass,pass,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get,unsupported fd_fdstat_get
+typescript,cli-exit,pass,pass,pass,pass,pass,pass
+typescript,cli-stdio-roundtrip,pass,pass,pass,pass,pass,pass
+typescript,cli-stdout-flush,pass,pass,pass,pass,pass,pass
