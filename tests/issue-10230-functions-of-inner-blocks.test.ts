@@ -30,6 +30,20 @@ function staysOutside() { { let other = 1; { function other() { return 5; } } } 
 function ofGenerator() { { function* other() { yield 1; } } return other(); }
 const fixed = function () { return "c"; };
 function hidesConstant() { { function fixed() { return 5; } } return fixed(); }
+function inDefault(a = other() + 1) { { function other() { return 3; } } return a + other(); }
+function inClosureOfDefault(a = () => other()) { { function other() { return 3; } } return a() + other(); }
+var stored = 5;
+function storesInDefault(a = (stored = "text")) { { function stored() { return 3; } } return typeof stored; }
+function readsStored() { return stored + 1; }
+var computed = {
+  [other()]() { { function other() { return 3; } } return other(); },
+  [(stored += 1)]() { { function stored() {} } return typeof stored; },
+};
+const arrow = () => { { function late() { return 3; } } return late(); };
+function* generator() { { function late() { return 3; } } yield late(); }
+function hidesBuiltIn() { { function parseInt() { return "own"; } } return parseInt("7"); }
+function hidesBuiltInLater() { var before = typeof parseInt; { function parseInt() { return "own"; } } return before; }
+function deletes() { { function late() { return 3; } } return delete late + "" + late(); }
 function early() { try { late(); } catch (e) { return e.name; } { function late() { return 3; } } }
 `;
 
@@ -39,6 +53,13 @@ const CALLS = {
   "called before the block": `early()`,
   "one of two": `twoOfThem(true) + twoOfThem(false)`,
   "in a switch": `inSwitch(1)`,
+  "in a default value, where the name is another": `inDefault() + inClosureOfDefault()`,
+  "with the name of a variable that a default value stores in": `readsStored() + storesInDefault() + readsStored()`,
+  "in a computed name, where the name is another": `computed.outer() + computed["6"]() + readsStored()`,
+  "in an arrow function": `arrow()`,
+  "in a generator": `generator().next().value`,
+  "with the name of a built-in": `hidesBuiltIn() + hidesBuiltInLater() + parseInt("7")`,
+  "that delete leaves alone": `deletes()`,
   "called from a closure": `fromClosure()`,
   "as a constructor": `makes()`,
   "with the name of the function around it": `itself()`,

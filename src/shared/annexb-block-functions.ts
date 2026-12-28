@@ -421,6 +421,9 @@ export interface AnnexBBlockFunction {
   readonly varExists: boolean;
 }
 
+/** Whether evaluating the declaration gives the var scope a binding that nothing else there declares. */
+export const addsVar = ({ writesVar, varExists }: AnnexBBlockFunction): boolean => writesVar && !varExists;
+
 const BLOCK_FUNCTIONS_CACHE = new WeakMap<ts.Node, readonly AnnexBBlockFunction[]>();
 
 /**
@@ -463,9 +466,7 @@ export function hidesNameByBlockFunction(
 ): boolean {
   return (
     (ts.isFunctionLike(node) &&
-      annexBBlockFunctions(node).some(
-        ({ declaration, writesVar, varExists }) => writesVar && !varExists && isBound(declaration.name.text, node),
-      )) ||
+      annexBBlockFunctions(node).some((fn) => addsVar(fn) && isBound(fn.declaration.name.text, node))) ||
     ts.forEachChild(node, (child) => hidesNameByBlockFunction(child, isBound)) === true
   );
 }
@@ -478,14 +479,13 @@ export function blockFunctionNamed(
   name: ts.Identifier,
   declared: ts.Node | undefined,
 ): AnnexBBlockFunction["declaration"] | undefined {
-  // The name of a function belongs to the code around it.
-  const isOwnName = ts.isFunctionLike(name.parent) && name.parent.name === name;
-  let scope = enclosingVarScope(isOwnName ? name.parent : name);
-  for (; scope; scope = enclosingVarScope(scope)) {
+  for (let child: ts.Node = name, scope = child.parent; scope; child = scope, scope = child.parent) {
+    if (!isVarScopeBoundary(scope)) continue;
     if (declared && ts.findAncestor(declared.parent, (node) => node === scope)) return undefined;
-    const found = annexBBlockFunctions(scope).find(
-      ({ declaration, writesVar, varExists }) => writesVar && !varExists && declaration.name.text === name.text,
-    );
+    // The name of a function, its parameters and their default values do not see the names of its body.
+    const isInBody = !opensVarScope(scope) || scope.body === child;
+    const found =
+      isInBody && annexBBlockFunctions(scope).find((fn) => fn.declaration.name.text === name.text && addsVar(fn));
     if (found) return found.declaration;
   }
   return undefined;
