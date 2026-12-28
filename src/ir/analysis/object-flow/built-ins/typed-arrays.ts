@@ -5,7 +5,7 @@ import { join, type Known, objectsOf, only, openPart, UNDEFINED } from "../known
 import { SYMBOL } from "../objects.js";
 import { elementsForFrom, forEach, sort } from "./arrays.js";
 import { BUFFERS_AND_VIEWS } from "./buffers-and-views.js";
-import { type Call, insert, itself, type Row } from "./calls.js";
+import { type Call, first, insert, itself, type Row } from "./calls.js";
 
 /** A new typed array or buffer for each constructor of one, or its prototype, that the `makers` are or inherit from. */
 function madeBy(makers: Known, { at, in: builtIns }: Call): Known {
@@ -46,12 +46,21 @@ const madeOf = (call: Call, values: Known): Known => {
   return made;
 };
 
+/** (#10028) Puts the elements of an array, or of an object like one, into the typed array. */
+function copyInto(call: Call): Known {
+  const { machine } = call.in;
+  machine.read(first(call), "length", call.at);
+  insert(call, machine.elements(first(call), call.at));
+  return UNDEFINED;
+}
+
 export const TYPED_ARRAYS: Record<string, Row> = {
   "%TypedArray%.from": (call) => madeOf(call, elementsForFrom(call)),
   "%TypedArray%.of": another,
   "%TypedArray%.prototype.fill": itself,
   "%TypedArray%.prototype.filter": forEach(another),
   "%TypedArray%.prototype.map": forEach(madeOf),
+  "%TypedArray%.prototype.set": copyInto,
   "%TypedArray%.prototype.slice": another,
   "%TypedArray%.prototype.subarray": another,
   "%TypedArray%.prototype.toReversed": ofSameKind,

@@ -39,7 +39,7 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
   _contains: (body, [container, value]) => comparison(body, "in", value!, container!),
   _length: (body, [value]) => size(body, value!),
   _item: (body, [of, index]) => item(body, of!, index!),
-  _part: (body, [of, start, stop]) => item(body, of!, slice(body, [start!, stop!, body.objects!.none(body)])),
+  _part: (body, [of, start, stop]) => item(body, of!, slice(body, [start!, stop!, body.runtime!.none(body)])),
   _set_item: (body, [of, index, value]) => {
     setItem(body, of!, index!, value!);
     return undefined;

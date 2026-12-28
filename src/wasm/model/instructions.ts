@@ -215,12 +215,14 @@ type InstrBase =
   | { op: "return"; properTail?: true }
   | { op: "end" }
   // (#9133) `keptByArgument`: the argument keeps the result, and a second call with it allocates nothing.
+  // (#10179) `readsBuiltin`: the program's own code reads a built-in object with this call of its getter.
   | {
       op: "call";
       funcIdx: FuncHandle;
       prototypeMethod?: string;
       sharedMethodArity?: number;
       keptByArgument?: true;
+      readsBuiltin?: true;
       truthProfile?: { unitId: string; value: number };
       callTargetProfile?: { unitId: string; value: number };
     }
@@ -448,6 +450,13 @@ export type AtomicOp =
   | "memory.atomic.wait32";
 
 export type Instr = InstrBase & Positioned;
+
+/** The instruction with the operation `Op`. `Extract` would miss one that is declared for several operations at once. */
+export type InstrOf<Op, I = Instr> = I extends { op: infer Ops } ? (Op extends Ops ? I : never) : never;
+/** The fields that an instruction always has. One that can be missing is a mark of the optimizer. */
+export type FieldOf<Op, I = InstrOf<Op>> = {
+  [Name in keyof I & string]-?: Name extends "op" ? never : undefined extends I[Name] ? never : Name;
+}[keyof I & string];
 
 export type BlockType = { kind: "empty" } | { kind: "val"; type: ValType } | { kind: "type"; typeIdx: TypeHandle };
 

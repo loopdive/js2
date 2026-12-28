@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9968) The entries of a plain object, read off its table: what the quick answers of for-in (`plain-for-in-keys.ts`),
- * `Object.values` and `Object.entries` (`plain-own-values.ts`), a copy (`plain-own-copy.ts`) and `Object.assign`
- * (`plain-own-assign.ts`) share. An entry holds the number it was
- * created by. Names have the order of these numbers, which have gaps where a property was deleted.
+ * `Object.keys`, `Object.values` and `Object.entries` (`plain-own-lists.ts`), a copy (`plain-own-copy.ts`) and
+ * `Object.assign` (`plain-own-assign.ts`) share. An entry holds the number it was created by. Names have the order of
+ * these numbers, which have gaps where a property was deleted.
  */
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArgumentVectorTypes } from "./argument-vector-bodies.js";
@@ -143,13 +143,25 @@ export const refuseArrayIndex = (d: PlainObjectOperands, at: EntryScanLocals, de
   { op: "br_if", depth },
 ];
 
-/** In a scan: leaves the block around it for a property that is no enumerable data property. */
-export const refuseUnlessData = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [
-  ...entryFlag(d, at, flags.enumerable | flags.accessor | flags.moduleBinding),
+/**
+ * In a scan: leaves the block around it for a property that is not enumerable, has a flag of `refused` or is a module's
+ * binding. That one may have no value yet, and then even a question for its attributes throws.
+ */
+export const refuseUnlessEnumerable = (
+  d: PlainObjectOperands,
+  at: EntryScanLocals,
+  depth: number,
+  refused = 0,
+): NeutralInstr[] => [
+  ...entryFlag(d, at, flags.enumerable | flags.moduleBinding | refused),
   n(flags.enumerable),
   { op: "i32.ne" },
   { op: "br_if", depth },
 ];
+
+/** In a scan: leaves the block around it for a property that is no enumerable data property. */
+export const refuseUnlessData = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] =>
+  refuseUnlessEnumerable(d, at, depth, flags.accessor);
 
 /** In a scan: leaves the block around it for a key that is no name. Names alone have the order they were created in. */
 export const refuseUnlessName = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [

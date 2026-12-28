@@ -99,7 +99,7 @@ describe("#6794 — usage errors and diagnostics", () => {
       `export function f(x: 1): number {\n  switch (x) { case 2: return 2; }\n  return 0;\n}\n`,
     );
     const outDir = mkdtempSync(path.join(workDir, "tolerated-out-"));
-    const r = await runCli([input, "-q", "--no-optimize", `--out=${outDir}`]);
+    const r = await runCli([input, "-q", "--check-types", "--no-optimize", `--out=${outDir}`]);
     expect(r.status).toBe(0);
     expect(r.stderr).toMatch(/tolerated\.ts:2:\d+ - error: Type '2' is not comparable to type '1'/);
     expect(r.stderr).toMatch(/note: 1 error-severity diagnostic\(s\) above did not block compilation/);

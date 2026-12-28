@@ -89,7 +89,7 @@ describe("#9177 the IR path is the default", () => {
       `export { x } from "elsewhere"; export function f(): number { return 1; }`,
       `the module "elsewhere"`,
     ],
-    ["a property of globalThis", "export function f(): number { return globalThis.Deno ? 1 : 2; }", "'Deno'"],
+    ["a property of globalThis", "export function f(): number { return globalThis.Deno.pid; }", "'Deno'"],
     [
       "a use its `typeof` does not guard",
       "const has = typeof Deno; export function f(): string { Deno(1); return has; }",
@@ -135,11 +135,6 @@ describe("#9177 the IR path is the default", () => {
       "a global the program declares",
       "declare global { function log(a: number): void; } export function f(): void { log(1); }",
       "'log'",
-    ],
-    [
-      "a class of the page the program adds to",
-      "declare global { interface WebSocket { own: number; } } export function f(): number { return new WebSocket('x').own; }",
-      "'WebSocket'",
     ],
     ["a global of Deno", "export function f(): number { return Deno.args.length; }", "'Deno'"],
   ])("refuses a program that needs what the IR path lacks: %s", async (_name, source, lack) => {

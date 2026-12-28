@@ -27,12 +27,11 @@ const PACKAGE_ENTRIES = [
   "src/part-worker.ts",
 ];
 /**
- * - `interp`, `stdlib`: compiled from their text, by path.
- * - `experimental`: nothing outside may import it.
+ * - `stdlib`: compiled from its text, by path.
  * - `link`: a reader of the whole object format, not only of what the linker needs today.
  * - `test262`: what the tests of the Prepared path are allowed to use.
  */
-const ROOT_FOLDERS = /^src\/(?:interp|stdlib|experimental|link|test262)\//;
+const ROOT_FOLDERS = /^src\/(?:stdlib|link|test262)\//;
 /**
  * What runs below `tests/` alone and stays: where a test watches a Prepared compile from inside, which the compile itself
  * publishes to, and the ranking that the training run of a profile (tests/dogfood/) hands to the optimizer.

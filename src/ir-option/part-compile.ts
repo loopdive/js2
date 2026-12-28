@@ -9,7 +9,7 @@ import { librarySupply } from "../compiler/realm-library-supply.js";
 import type { CompileResult } from "../index.js";
 import type { LocatePlace } from "../ir/control-flow/unsupported-throws.js";
 import { compileMulti, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
-import { compiledLibrary } from "./compiled-library-store.js";
+import { compiledLibrary, type LibrarySource } from "./compiled-library-store.js";
 import { PARTS_GLOBAL } from "./cut-program.js";
 import type { ProgramFiles } from "./module-graph.js";
 
@@ -21,8 +21,8 @@ export interface PartJob {
   /** Without what makes them a part's. */
   readonly options: Test262CompileOptions;
   /** The library that all parts are compiled on. */
-  readonly source: LibraryImageSource;
-  readonly library: Pick<CompiledLibrary, "neededSlots" | "part">;
+  readonly source: LibraryImageSource & LibrarySource;
+  readonly library: Pick<CompiledLibrary, "neededSlots" | "onlyReached" | "part">;
 }
 
 /** Compiles the part of `job`, on `compiled`, the library that the job names. */

@@ -19,7 +19,7 @@ import {
   type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./ir-program-presentation.js";
-import { isLibrarySource } from "../ir/realm-library/program-parts.js";
+import { standsApart } from "../ir/realm-library/program-parts.js";
 import type { ts } from "../ts-api.js";
 import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedPresentationPolicy } from "./prepared-provider-census.js";
@@ -42,11 +42,11 @@ export function preparedPresentationRequest(
   const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
   return {
     preparation: {
-      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
-      // import and the sources of its literal dynamic-code sites.
+      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, (#10175) the code it
+      // has for other realms, the modules it may import and the sources of its literal dynamic-code sites.
       sourceFiles: multiAst?.sourceFiles ?? [
         entryAst.sourceFile,
-        ...input.userSourceFiles.filter(isLibrarySource),
+        ...input.userSourceFiles.filter(standsApart),
         ...(input.importableModules ?? []),
         ...(literalDynamicCodeSources ?? []).map((row) => row.source),
       ],
@@ -102,7 +102,6 @@ export function preparedPipelineArtifacts(
     hasTopLevelStatements: result.hasTopLevelStatements,
     startedWhileCompiling: result.startedWhileCompiling,
     exportSignatures: result.exportSignatures,
-    exportBoundaryPolicies: result.exportBoundaryPolicies,
     adapterManifest: result.adapterManifest,
     explanation: result.explanation,
   };

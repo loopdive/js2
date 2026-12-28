@@ -33,13 +33,13 @@ describe("#9859 growth", () => {
   it("is a new package only where that reaches something", () => {
     expect(added([], entry())).toEqual([]);
     expect(added([], entry({ reaches: ["files: node:fs"] }))).toEqual(["files: node:fs"]);
-    expect(added([], entry({ unknown: UNKNOWN }))).toEqual(["unknown: runs a text as code (index.js:3)"]);
+    expect(added([], entry({ unknown: UNKNOWN }))).toEqual(["unknown: runs a text as code (index.js:3 and 1 more)"]);
   });
 
   it("is the first unknown, and after that every change of the code", () => {
     const before = entry({ unknown: UNKNOWN });
     const now = entry({ digest: "b", unknown: UNKNOWN });
-    expect(added([entry()], now)).toEqual(["unknown: runs a text as code (index.js:3)"]);
+    expect(added([entry()], now)).toEqual(["unknown: runs a text as code (index.js:3 and 1 more)"]);
     expect(added([before], before)).toEqual([]);
     expect(added([before], now)).toEqual([expect.stringContaining("its code has changed")]);
     expect(added([before], entry({ digest: "b" }))).toEqual([]);

@@ -9,7 +9,7 @@ import { isDict } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { callOf } from "./loops.js";
-import { isOptional, isOptionalValue, mapped, NONE, nothingOf } from "./optionals.js";
+import { isOptional, isOptionalValue, mapped, NONE, nothingOf, withoutNothing } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { isTuple } from "./tuples.js";
@@ -60,7 +60,7 @@ function typeFacts(body: PythonBody, condition: ExpressionOf<"call">, outcome: b
   const type = test && typeOfName(body, test.value);
   if (!type) return [];
   const { name } = test.value as ExpressionOf<"name">;
-  const inside = isOptional(type) ? type.element : type;
+  const inside = withoutNothing(type);
   const arms = isUnion(inside) ? inside.arms.filter((arm) => test.matches(arm) !== outcome) : [];
   return [...(isOptional(type) && outcome ? [NONE] : []), ...arms.map(keyOf)].map((isNot) => ({ name, isNot }));
 }

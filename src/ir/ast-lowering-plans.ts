@@ -682,8 +682,8 @@ export interface IrFromAstResolver
    * and silently undo the optimisation).
    *
    * Mode-free by construction on the from-ast side (the #2955 discipline): all
-   * the helper names come from here, so a backend with neither answer (linear,
-   * Porffor) simply omits the callback.
+   * the helper names come from here, so a backend with neither answer (linear)
+   * simply omits the callback.
    */
   charReadPlan?(): {
     hoist: { flattenFuncName: string; readFuncName: string } | null;

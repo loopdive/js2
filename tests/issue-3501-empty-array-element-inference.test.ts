@@ -8,12 +8,7 @@ import {
   inferEmptyArrayElementTypes,
   type EmptyArrayInferenceResult,
 } from "../src/ir/arrays/array-element-inference.js";
-import { irIntrinsicFuncRef, irUnitFuncRef } from "../src/ir/callable-bindings.js";
-import { PorfforModuleAssembler } from "../src/experimental/porffor/assembler.js";
-import { asBlockId, type IrFunction } from "../src/ir/nodes.js";
 import { ts } from "../src/ts-api.js";
-import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-const porfforIdentities = createTestIrFunctionIdentityFactory("issue-3501-porffor-bindings");
 
 describe("#3501 empty-array element inference", () => {
   it("closes aliases and control-flow joins before selecting the numeric vector type", () => {
@@ -74,41 +69,6 @@ describe("#3501 empty-array element inference", () => {
     expect(emptyArrayInferenceDiagnostic(unresolved, "probe")).toBe(
       "ir/from-ast: empty array 'values' has unresolved supported element evidence (probe)",
     );
-  });
-});
-
-describe("#3501 shared planned-vector backend operations", () => {
-  it("rejects non-f64 vector helper suffixes instead of mapping them to the f64 runtime", () => {
-    const assembler = new PorfforModuleAssembler();
-    expect(() => assembler.resolveFunc(irIntrinsicFuncRef("__vec_elem_set_1"))).toThrow(
-      "porffor assembler: unsupported non-f64 vector helper '__vec_elem_set_1' (expected type index 0)",
-    );
-  });
-
-  it("does not treat a builtin-looking source unit as an intrinsic", () => {
-    const assembler = new PorfforModuleAssembler();
-    const identity = porfforIdentities.next("__vec_elem_set_1");
-    const func: IrFunction = {
-      ...identity,
-      params: [],
-      resultTypes: [],
-      blocks: [
-        {
-          id: asBlockId(0),
-          blockArgs: [],
-          blockArgTypes: [],
-          instrs: [],
-          terminator: { kind: "return", values: [] },
-        },
-      ],
-      exported: false,
-      valueCount: 0,
-    };
-
-    const handle = assembler.declareIrFunction(func);
-
-    expect(assembler.resolveFunc(irUnitFuncRef(identity))).toBe(handle);
-    expect(() => assembler.resolveFunc(irIntrinsicFuncRef(identity.name))).toThrow(/unsupported non-f64 vector/);
   });
 });
 

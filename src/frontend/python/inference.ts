@@ -3,6 +3,8 @@
 import { refuse } from "./diagnostics.js";
 import { isInstance } from "./classes.js";
 import { isOptional, type OptionalTypes } from "./optionals.js";
+import type { PythonModule } from "./module.js";
+import { match, widest } from "./open-types.js";
 import type { Node } from "./syntax.js";
 import { INTEGER, isList, OBJECT, type ResultType, type ValueType } from "./types.js";
 import { UNFINISHED } from "./versions.js";
@@ -21,6 +23,7 @@ export class Inference {
   /** `takesObjects`: the function can return an object if its values have no type in common. */
   constructor(
     private readonly optionals: OptionalTypes,
+    private readonly module: PythonModule,
     private readonly takesObjects = false,
   ) {}
 
@@ -28,8 +31,9 @@ export class Inference {
   add(type: ValueType, at: Node): void {
     this.found ??= type;
     if (this.found === type) return;
-    const isWhole = [this.found, type].every((each) => each === "int" || each === INTEGER);
-    if (isWhole) this.found = INTEGER;
+    match(this.module.objects?.knowledge, this.found, type);
+    const whole = widest(this.module, this.found, type);
+    if (whole) this.found = whole;
     else if (this.takesObjects) this.isMixed = true;
     else refuse(`it returns ${this.found} or ${type}`, at);
   }
@@ -48,7 +52,7 @@ export class Inference {
   get type(): ResultType {
     const { found, nothing, empty } = this;
     const isUnknown = empty && !(found && isList(found));
-    const isObject = found === OBJECT || (found === INTEGER && nothing !== undefined);
+    const isObject = found === OBJECT || (this.takesObjects && found === INTEGER && nothing !== undefined);
     if (this.isMixed || isObject || (isUnknown && this.takesObjects)) return OBJECT;
     if (isUnknown) refuse("nothing says of what the returned empty list is", empty);
     if (!found) {

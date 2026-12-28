@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#10129) The build of a program whose packages are linked: its parts (`cut-program.ts`) are compiled one by one on the
-// same compiled library, and a part that the store has is not compiled again.
+// (#10129) The build of a program whose packages are linked: its parts (`cut-program.ts`) are compiled on the same
+// compiled library, (#10212) several at the same time where there are threads. A part that the store has is not compiled again.
 
 import type { MultiTypedAST } from "../checker/index.js";
 import { type LibraryImageSource, neededSlots } from "../compiler/library-image.js";
 import { linkParts } from "../compiler/linked-parts.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
+import { namesBuiltinsAtRunTime } from "../compiler/run-time-names.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { LocatePlace } from "../ir/control-flow/unsupported-throws.js";
@@ -16,11 +17,13 @@ import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js
 import { compiledLibrary, type LibraryStore, libraryStore } from "./compiled-library-store.js";
 import { cutProgram } from "./cut-program.js";
 import { NotLinkable, type ProgramFiles } from "./module-graph.js";
-import { imageFor, librariesOf, type QuickCompile, slowerBuild } from "./on-stored-image.js";
+import { imageWith, librariesOf, type QuickCompile, slowerBuild } from "./on-stored-image.js";
 import { compilePart, type PartJob, type PartThreads, partThreads, type ThreadAnswer } from "./part-compile.js";
 
 export interface LinkedCompile {
   readonly program: ProgramFiles;
+  /** (#10172) Its parts are lowered together with the last one, not joined when they are finished. */
+  readonly inLinearMemory: boolean;
   /** All beside the texts of a part that its compile depends on, as text. */
   readonly settings: (part: ProgramFiles) => string;
   readonly options: (part: ProgramFiles) => Test262CompileOptions;
@@ -57,12 +60,19 @@ function restored(bytes: Uint8Array | undefined): FinishedPart | undefined {
   }
 }
 
+type PartPlace = Omit<NonNullable<CompiledLibrary["part"]>, "replacedGlobals">;
+
+function linkable<Result extends ThreadAnswer>(result: Result): Result {
+  if (!result.success) throw new NotLinkable(result.errors[0]!.message);
+  return result;
+}
+
 class PartCompiler {
   readonly #base: string;
 
   constructor(
     readonly library: CompiledLibrary,
-    readonly source: LibraryImageSource,
+    readonly source: PartJob["source"],
     readonly store: LibraryStore,
     readonly replacedGlobals: readonly string[],
     readonly request: LinkedCompile,
@@ -70,17 +80,13 @@ class PartCompiler {
     this.#base = `${bytesDigest(library.module)} ${library.neededSlots} ${replacedGlobals}`;
   }
 
-  #job(part: ProgramFiles, place: { isFirst: boolean; isLast: boolean }): PartJob {
-    // The report on slow code is that of the last part.
-    const options = { ...this.request.options(part), ...(!place.isLast && { performanceReport: false }) };
+  #job(part: ProgramFiles, place: PartPlace): PartJob {
+    const { neededSlots, onlyReached } = this.library;
     return {
       part,
-      options,
+      options: this.request.options(part),
       source: this.source,
-      library: {
-        neededSlots: this.library.neededSlots,
-        part: { ...place, replacedGlobals: this.replacedGlobals },
-      },
+      library: { neededSlots, onlyReached, part: { ...place, replacedGlobals: this.replacedGlobals } },
     };
   }
 
@@ -88,8 +94,8 @@ class PartCompiler {
     return linkable(await compilePart(job, this.library, this.request.located));
   }
 
-  last(part: ProgramFiles): Promise<CompileResult> {
-    return this.#compile(this.#job(part, { isFirst: false, isLast: true }));
+  last(part: ProgramFiles, earlier: readonly Uint8Array[] | undefined): Promise<CompileResult> {
+    return this.#compile(this.#job(part, { isFirst: false, isLast: true, earlier }));
   }
 
   /**
@@ -112,34 +118,66 @@ class PartCompiler {
   }
 }
 
-function linkable<Result extends ThreadAnswer>(result: Result): Result {
-  if (!result.success) throw new NotLinkable(result.errors[0]!.message);
-  return result;
+/** What the parts of a program are compiled on. It outlives the checker that chose it. */
+export interface PartsBase {
+  readonly source: LibraryImageSource;
+  readonly slots: number | undefined;
+  /** Whether the program names no built-in at run time, so that a library function it does not reach can go. */
+  readonly onlyReached: boolean;
+  readonly replacedGlobals: readonly string[];
 }
 
-async function link(
-  source: LibraryImageSource,
-  slots: number | undefined,
-  ast: MultiTypedAST,
-  request: LinkedCompile,
-): Promise<QuickCompile> {
-  const cut = cutProgram(request.program);
+/** The base for the program of `ast`, if a compiled library has all it needs. */
+export function partsBaseFor(ast: MultiTypedAST): PartsBase | undefined {
+  const { sourceFiles, checker } = ast;
+  const libraries = librariesOf(ast);
+  const source = imageWith(ast, libraries);
+  return (
+    source && {
+      source,
+      slots: neededSlots(ast, libraries),
+      onlyReached: !namesBuiltinsAtRunTime(sourceFiles, checker),
+      replacedGlobals: globalsReplacedBy(
+        checker,
+        sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile),
+      ),
+    }
+  );
+}
+
+async function link(base: PartsBase, request: LinkedCompile): Promise<QuickCompile> {
+  const { source, slots, onlyReached, replacedGlobals } = base;
+  const { program, inLinearMemory } = request;
+  const cut = cutProgram(program);
   const store = libraryStore();
-  const compiled = await compiledLibrary(source).catch((error: unknown) => {
+  const partSource = { ...source, besideLinear: inLinearMemory };
+  const compiled = await compiledLibrary(partSource).catch((error: unknown) => {
     throw new NotLinkable(`a compiled library cannot be made: ${error instanceof Error ? error.message : error}`);
   });
-  const library = { ...compiled, neededSlots: slots };
-  const own = ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
-  const compiler = new PartCompiler(library, source, store, globalsReplacedBy(ast.checker, own), request);
+  // A finished part says itself what it reaches. Of neutral ones only the last build asks, for all of them.
+  const library = { ...compiled, neededSlots: slots, ...(inLinearMemory && { onlyReached }) };
+  const compiler = new PartCompiler(library, partSource, store, replacedGlobals, request);
   const threads = partThreads();
   try {
     const answers = cut.slice(0, -1).map((part, index) => compiler.early(part, index === 0, threads));
-    await threads?.begun();
+    const finish = async (): Promise<FinishedPart[]> => {
+      const finished: FinishedPart[] = [];
+      for (const answer of answers) finished.push(await answer());
+      return finished;
+    };
     // Its result says what the program exports and asks of its host, so it is not kept: it is what an edit changes most.
-    const result = await compiler.last(cut.at(-1)!);
-    const finished: FinishedPart[] = [];
-    for (const answer of answers) finished.push(await answer());
-    result.binary = linkParts(library, [...finished.map(({ part }) => part), result.programPart!]);
+    const compileLast = (earlier?: readonly Uint8Array[]) => compiler.last(cut.at(-1)!, earlier);
+    let finished: FinishedPart[];
+    let result: CompileResult;
+    if (inLinearMemory) {
+      finished = await finish();
+      result = await compileLast(finished.map(({ part }) => part));
+    } else {
+      await threads?.begun();
+      result = await compileLast();
+      finished = await finish();
+      result.binary = linkParts(library, [...finished.map(({ part }) => part), result.programPart!]);
+    }
     result.programPart = undefined;
     return { result, warnings: [], partWarnings: finished.flatMap(({ warnings }) => warnings) };
   } finally {
@@ -148,23 +186,21 @@ async function link(
 }
 
 /**
- * The program of `ast` with its packages linked, or compiled whole where it `fitsNone` of the compiled libraries or
- * cannot be cut.
+ * The program with its packages linked, or compiled whole where it has no `base` or cannot be cut. A warning about that
+ * is at the start of `file`.
  */
 export async function compileLinked(
-  ast: MultiTypedAST,
-  fitsNone: boolean,
+  file: string,
+  base: PartsBase | undefined,
   request: LinkedCompile,
 ): Promise<QuickCompile> {
   try {
-    const libraries = fitsNone ? [] : librariesOf(ast);
-    const source = fitsNone ? undefined : imageFor(ast, libraries);
-    if (!source) throw new NotLinkable("it needs what no compiled library has");
-    return await link(source, neededSlots(ast, libraries), ast, request);
+    if (!base) throw new NotLinkable("it needs what no compiled library has");
+    return await link(base, request);
   } catch (error) {
     if (!(error instanceof NotLinkable)) throw error;
     const { result, warnings } = await request.compileWhole();
     const reason = `The packages are compiled with the program (${error.message}).`;
-    return { result, warnings: result.success ? [...warnings, ...slowerBuild(ast, reason)] : warnings };
+    return { result, warnings: result.success ? [...warnings, ...slowerBuild(file, reason)] : warnings };
   }
 }

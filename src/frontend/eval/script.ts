@@ -8,7 +8,7 @@ import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { isResourceStatement } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
-import { checkerAccepts } from "../../shared/typescript-syntax.js";
+import { usesTypeScriptSyntax } from "../../shared/typescript-syntax.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import { privateNameDeclaration, refersToPrivateName } from "../../shared/private-names.js";
 import { engineParses } from "./engine-parse.js";
@@ -290,7 +290,7 @@ const hasUnfinishedVarList = (node: ts.Node): boolean =>
 
 /**
  * (#9378) No check here finds a SyntaxError in the text of a sloppy global Script. Not the negation of
- * {@link sloppyScriptCertainlyThrows}: some texts prove neither.
+ * {@link sloppyScriptCertainlyThrows}: some texts prove neither. (#10033) Who runs the text asks `isValidScript` too.
  */
 export const sloppyScriptCertainlyParses = (sourceFile: ts.SourceFile): boolean =>
   isReadAsScript(sourceFile) &&
@@ -298,7 +298,7 @@ export const sloppyScriptCertainlyParses = (sourceFile: ts.SourceFile): boolean 
   !hasEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) &&
   // No check here compares a `var` with the names that the pattern of a `catch` around it binds.
   !/\bcatch\s*\(\s*[[{]/.test(sourceFile.text) &&
-  checkerAccepts(sourceFile);
+  !usesTypeScriptSyntax(sourceFile);
 
 /**
  * Where TypeScript's parse of a Script text is known to differ from the spec's, it is not trusted: a text with an

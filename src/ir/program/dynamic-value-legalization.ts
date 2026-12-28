@@ -141,6 +141,7 @@ import {
   IR_DYN_ITERATOR_CLOSE_THROW,
   IR_DYN_ITERATOR_DELEGATE,
   IR_DYN_ITERATOR_OPEN,
+  IR_DYN_ITERATOR_OPEN_SINGLE,
   IR_DYN_ITERATOR_STEP,
   IR_DYN_ITERATOR_VALUE,
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
@@ -170,6 +171,7 @@ import {
   dynamicIteratorCloseThrow,
   dynamicIteratorDelegate,
   dynamicIteratorOpen,
+  dynamicIteratorOpenSingle,
   dynamicIteratorStep,
   dynamicIteratorValue,
 } from "./dynamic-iterator-record.js";
@@ -394,6 +396,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
   [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],
+  [IR_DYN_ITERATOR_OPEN_SINGLE, dynamicIteratorOpenSingle],
   [IR_DYN_ITERATOR_STEP, dynamicIteratorStep],
   [IR_DYN_ITERATOR_VALUE, dynamicIteratorValue],
   [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],

@@ -5,7 +5,7 @@ import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isGlobalObject } from "./built-ins.js";
 import type { Evaluation } from "./evaluation.js";
-import { join, type Known, objectsOf, STRING, UNDEFINED } from "./known.js";
+import { join, type Known, objectsOf, open, STRING, UNDEFINED } from "./known.js";
 import { enumerated, listedNames } from "./listed-names.js";
 import type { Key } from "./objects.js";
 import { storeWhereMissing } from "./store-where-missing.js";
@@ -33,6 +33,10 @@ export class Statements {
     } else if (api.isClassDeclaration(node)) {
       const made = this.evaluation.definitions.class(node);
       if (!node.name) this.evaluation.flow.outside.handOut(made);
+    } else if (api.isModuleDeclaration(node)) {
+      // (#9910) A class or function of the same name gets what the namespace exports.
+      this.evaluation.names.bind(this.checker.getSymbolAtLocation(node.name), open("namespace", node));
+      api.forEachChild(node, this.statement);
     } else if (api.isVariableDeclaration(node)) {
       if (node.initializer) this.evaluation.stores.assign(node.name, this.evaluation.expression(node.initializer));
     } else if (api.isReturnStatement(node))

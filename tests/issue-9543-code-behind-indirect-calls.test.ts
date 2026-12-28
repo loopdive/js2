@@ -3,6 +3,7 @@
 import { expect, it } from "vitest";
 import * as bundled from "../scripts/compiler-bundle-entry.js";
 import type { PhysicalModuleStorage } from "../src/wasm/physical/module-reservations.js";
+import { packModule, unpackModule } from "../src/wasm/physical/packed-code.js";
 import { isDropped, LiveCode } from "../src/wasm/physical/started-module.js";
 import { playgroundImports } from "../website/playground/vite-plugin-compiler-bundle.js";
 
@@ -28,13 +29,13 @@ it("keeps the functions of a table that an indirect call can reach", () => {
     elements: [{ tableIdx: 0, offset: [], funcIndices: [1, 2, 3] }],
     funcOrdinalToPosition: [],
   } as unknown as PhysicalModuleStorage;
-  const live = new LiveCode(module);
+  const packed = packModule(module, false);
+  const live = new LiveCode(packed);
   live.reach(0);
   while (live.next());
   expect(
-    live
-      .withoutOthers()
-      .filter(isDropped)
+    unpackModule({ ...packed, functions: live.withoutOthers() })
+      .functions.filter(isDropped)
       .map(({ name }) => name),
   ).toEqual(["other type"]);
 });

@@ -103,6 +103,7 @@ export function defineParser(E: RxEnv): void {
   defineAtom(E);
   defineGroup(E);
   defineEscape(E);
+  defineFinalTerminator(E);
   defineFoldedBoundary(E);
   defineEscapeUnit(E);
   defineClass(E);
@@ -443,6 +444,12 @@ function defineEscape(E: RxEnv): void {
         ]),
         ...ret(get(S)),
       ]),
+      ...if_(allOf(sg(E, F_UMODE), is(get(EC), "A", "z", "Z")), [
+        ...advance(E),
+        ...if_(eq(get(EC), c(ch("A"))), ret(call(fn.node, ST, c(K_BOL), c(1), c(0), c(0)))),
+        ...if_(eq(get(EC), c(ch("Z"))), ret(call(fn.finalTerminator, ST))),
+        ...ret(call(fn.node, ST, c(K_EOL), c(1), c(0), c(0))),
+      ]),
       ...if_(between(get(EC), 0x31, 0x39), [
         ...set(SAVE, sg(E, F_POS)),
         ...whileLoop("dec", isDigit(set_t(S, peek(E))), [
@@ -476,6 +483,49 @@ function defineEscape(E: RxEnv): void {
       ]),
       ...set(V, call(fn.escapeUnit, ST, c(0))),
       ...call(fn.literal, ST, get(V)),
+    ];
+  });
+}
+
+/** finalTerminator(st) -> the look ahead of `\Z`, as parse.ts's `END_OR_FINAL_TERMINATOR`. */
+function defineFinalTerminator(E: RxEnv): void {
+  const { fn } = E;
+  const node = (kind: number, a: X = c(0)): X => call(fn.node, ST, c(kind), a, c(0), c(0));
+  defineRxFn(E, "finalTerminator", [], [I32], (L) => {
+    const [CR, LF, SEPARATOR, END, NEWLINE, ALT, AHEAD] = [
+      "cr",
+      "lf",
+      "separator",
+      "end",
+      "newline",
+      "alt",
+      "ahead",
+    ].map((name) => L.add(name));
+    /** `target` is a node of `kind` over `child`; the child first, for making a node may replace the array of nodes. */
+    const over = (target: number, kind: number, child: number, a?: X): X => [
+      ...set(target, node(kind, a)),
+      ...nset(E, get(target), N_CHILD, get(child)),
+    ];
+    const optional = (target: number, unit: number): X => [
+      ...set(END, call(fn.literal, ST, c(unit))),
+      ...over(target, K_OPT, END, c(1)),
+    ];
+    const thenEnd = (last: number): X => [...set(END, node(K_EOL, c(1))), ...nset(E, get(last), N_NEXT, get(END))];
+    return [
+      ...optional(CR, 0x0d),
+      ...optional(LF, 0x0a),
+      ...nset(E, get(CR), N_NEXT, get(LF)),
+      ...thenEnd(LF),
+      ...over(NEWLINE, K_CAT, CR),
+      ...set(CR, sg(E, F_RLEN)),
+      ...call(fn.range, ST, c(0x2028), c(0x2029)),
+      ...set(CR, call(fn.classNode, ST, c(K_CPCLASS), get(CR), c(0))),
+      ...thenEnd(CR),
+      ...over(SEPARATOR, K_CAT, CR),
+      ...nset(E, get(NEWLINE), N_NEXT, get(SEPARATOR)),
+      ...over(ALT, K_ALT, NEWLINE),
+      ...over(AHEAD, K_LOOK, ALT),
+      ...get(AHEAD),
     ];
   });
 }

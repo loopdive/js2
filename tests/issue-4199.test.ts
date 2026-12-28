@@ -126,7 +126,7 @@ describe("#4199 top-level expando writes on builtin namespace singletons (standa
   it("Math.PI = … stays dropped (non-writable own property)", async () => {
     expect(
       await runStandalone(`
-        (Math as any).PI = 3;
+        try { (Math as any).PI = 3; } catch (e) {}
         export function main(): number {
           return Math.PI > 3.14 && Math.PI < 3.15 ? 1 : 0;
         }

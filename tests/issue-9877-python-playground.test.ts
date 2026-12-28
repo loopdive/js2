@@ -30,6 +30,22 @@ line 4: Expecting ',' delimiter: line 1 column 31 (char 30)
 0 alarm
 1 mail
 5 backup`,
+  "programs/python/dice.py": `careful: 6.22 points in a turn
+bold: 7.74 points in a turn
+ 2 ########
+ 3 ###############
+ 4 ########################
+ 5 ############################
+ 6 #############################
+ 7 ########################################
+ 8 ##################################
+ 9 ###########################
+10 #######################
+11 ############
+12 #######
+Ada > Grace > Guido > Linus
+Lottery: [7, 14, 17, 29, 34, 48]
+Pi is about 3.14728`,
   "programs/python/readings/main.ts": `8 readings from 18.9 to 25.3
 Spread 6.4, mean 22.19
 Standard deviation 1.98

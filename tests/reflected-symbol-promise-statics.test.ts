@@ -36,21 +36,15 @@ describe("reflected Symbol and Promise constructor statics", () => {
 
   it("invokes Promise.resolve and Promise.reject after computed carrier reads", async () => {
     const exports = await instantiate(`
-      declare function __drain_microtasks(): void;
       const realm: any = globalThis;
       const ctor: any = realm["Promise"];
       const resolve: any = ctor["resolve"];
       const reject: any = ctor["reject"];
-      let score = 0;
-      export function test(): number {
-        const fulfilled: any = resolve(40);
-        const rejected: any = reject(2);
-        fulfilled.then((value: number) => { score += value; });
-        rejected.catch((reason: number) => { score += reason; });
-        __drain_microtasks();
-        return score;
+      export async function test(): Promise<number> {
+        const rejected: any = reject.call(ctor, 2);
+        return (await resolve.call(ctor, 40)) + (await rejected.catch((reason: number) => reason));
       }
     `);
-    expect((exports.test as () => number)()).toBe(42);
+    expect(await (exports.test as () => Promise<number>)()).toBe(42);
   });
 });

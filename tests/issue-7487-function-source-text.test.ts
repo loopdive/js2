@@ -1,19 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7487 — one §20.2.1.1.1 assembler (`functionSourceText`) for the interpreter and the compile-time fold of a literal
-// `Function(...)`. The fold's own template put no newline before `)`, so a trailing line comment in the parameter text
-// swallowed the `)` and the fold declined; it now folds, and answers as node does.
+// #7487 — one §20.2.1.1.1 assembler (`functionSourceText`) for every literal `Function(...)`. A template without a newline before
+// `)` let a trailing line comment in the parameter text swallow the `)`; it is there, and the answer is node's.
 import { describe, expect, it } from "vitest";
 import { compile, wrapCompiledExports } from "../src/index.js";
 import ts from "typescript";
-import { compileDynamicFunctionMeta, dynamicFunctionSource } from "../src/interp/dynamic-function.js";
 import { fitsFunctionSourceText, functionSourceText } from "../src/shared/contracts/function-source-text.js";
 import { evaluateAsJs, instantiateWithRuntime } from "./equivalence/helpers.js";
 
 describe("#7487 functionSourceText", () => {
-  it("is CreateDynamicFunction's text, and the interpreter's", () => {
+  it("is CreateDynamicFunction's text", () => {
     expect(functionSourceText("anonymous", "a //", "return 1")).toBe("function anonymous(a //\n) {\nreturn 1\n}");
-    expect(dynamicFunctionSource("a,b", "return a")).toBe(functionSourceText("anonymous", "a,b", "return a"));
   });
 
   it.each([
@@ -71,15 +68,5 @@ describe("#7487 functionSourceText", () => {
     const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, result.importObject);
     const exports = wrapCompiledExports(result, instance) as { test(): number };
     expect(() => exports.test()).toThrow("Not supported by js2: Function(…) (dynamic code)");
-  });
-
-  it("the interpreter throws SyntaxError when the parsed body is not the one the assembler wrote", () => {
-    const params = "a) { if (1 //";
-    const body = "return 7 }";
-    const text = dynamicFunctionSource(params, body);
-    const parse = () => ({
-      body: [{ type: "FunctionDeclaration", body: { start: text.indexOf("{"), end: text.length } }],
-    });
-    expect(() => compileDynamicFunctionMeta(parse, params, body)).toThrow(SyntaxError);
   });
 });

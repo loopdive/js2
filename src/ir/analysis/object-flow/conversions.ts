@@ -5,7 +5,7 @@
 import { ERROR_CAPTURE_STACK_TRACE } from "../../../runtime/contracts/realm-error-family.js";
 import type { ts } from "../../../ts-api.js";
 import { asOfArray } from "./engine-properties.js";
-import { join, type Known, NONE, objectsOf } from "./known.js";
+import { join, keep, type Known, NONE, objectsOf, type Type } from "./known.js";
 import {
   type AbstractObject,
   ANY,
@@ -31,8 +31,14 @@ export const NUMBERS: ReadonlySet<Key> = new Set(["length", "lastIndex"]);
 const KEEPS =
   /^Function\.prototype\.(apply|bind|call)$|^Array\.(isArray|of)$|^Array\.prototype\.(at|concat|every|fill|filter|find|findIndex|forEach|includes|indexOf|lastIndexOf|map|pop|push|reduce|reduceRight|reverse|shift|slice|some|splice|unshift)$|^(Weak)?(Map|Set)(\.prototype\.(add|delete|get|has|set|forEach))?$|^Promise$|^Object\.is$|^Object\.prototype\.(isPrototypeOf|toString|valueOf)$|^Boolean$/;
 
-/** (#9765) These store what they get in a typed array, which converts it. */
+/** (#9765) These store what they get in a typed array, which converts it and nothing else. */
 const CONVERTS = /^%TypedArray%\.(of|prototype\.fill)$/;
+
+/** These read `then` and the constructor of their object, and only hand on or call what they get. */
+const ON_PROMISES = /^Promise\.prototype\.(then|catch|finally)$/;
+
+/** These call what they get after the pattern, where it is a function. */
+const REPLACES = /^String\.prototype\.replace(All)?$/;
 
 /**
  * (#9902) These turn what they get into text at most itself, as a key or as `this`, but nothing that it holds. For any
@@ -40,6 +46,7 @@ const CONVERTS = /^%TypedArray%\.(of|prototype\.fill)$/;
  */
 const LEAVES_HELD: readonly RegExp[] = [
   /^(Reflect|Math|WeakMap|WeakSet|Map|Set|Number)(\.|$)/,
+  ON_PROMISES,
   // These two make a key of what a list holds.
   /^Object(\.(?!fromEntries$|groupBy$).*)?$/,
   /^(Function\.prototype\.toString|JSON\.stringify|Array\.isArray|parseFloat|parseInt)$/,
@@ -64,17 +71,26 @@ const likeArrays = (value: Known): Known => ({
   types: new Set(objectsOf(value).filter(({ isIterable }) => !isIterable)),
 });
 
+const withoutTypedArrays = (value: Known): Known =>
+  keep(value, (type) => typeof type === "string" || !type.isTypedArray);
+
 const isOnlyArray = ({ types, open }: Known): boolean =>
   !open && [...types].every((type) => typeof type !== "string" && type.isBuiltIn && type.origin.at === "Array");
+
+const isNoFunction = (type: Type): boolean => typeof type === "string" || type.code === undefined;
 
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
   if (path === "Object.create") return argumentsFrom(args, 1);
+  // It reads no text of a function that gets the properties. Any other object keeps the general layout.
+  if (path === "Object.defineProperties") return join(keep(argument(args, 0), isNoFunction), argumentsFrom(args, 1));
   // The function that it gets only names the calls to leave out.
   if (path === `Error.${ERROR_CAPTURE_STACK_TRACE}`) return argument(args, 0);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
+  if (ON_PROMISES.test(path)) return self;
+  if (REPLACES.test(path)) return join(self, argument(args, 0), keep(argumentsFrom(args, 1), isNoFunction));
   // (#9979) It makes a text of each element, also of one that a prototype has where the array has a hole.
   if (path === "Array.prototype.join")
     return join(
@@ -82,8 +98,11 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
       argument(args, 0),
       ...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed())),
     );
+  if (CONVERTS.test(path)) return argumentsFrom(args, 0);
+  // (#10028) It takes the numbers of a typed array as they are.
+  if (path === "%TypedArray%.prototype.set") return join(withoutTypedArrays(argument(args, 0)), argumentsFrom(args, 1));
   const like = asOfArray(path);
-  if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
+  if (!KEEPS.test(like)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];
   if (!method) return NONE;
   const indexes =
@@ -162,8 +181,9 @@ export class Conversions {
   textsOfFunctions(): (code: ts.Node) => boolean {
     const converted = new Set([...this.#becomeText(), ...this.#withHeld(new Set(objectsOf(this.#unpacked)))]);
     const kept = new Set<ts.Node | string>();
+    // The text of an instance is not that of its class. Code outside the file finds the class through one that it gets.
     for (const object of this.flow.objects())
-      if (object.isHandedOut || converted.has(object)) kept.add(object.origin.at);
+      if (object.isHandedOut || (object.code && converted.has(object))) kept.add(object.origin.at);
     return (code) => kept.has(code);
   }
 

@@ -124,13 +124,13 @@ describe("#10042: a link with a program", () => {
   const opened = (link: string) => linkedProgram(new URL(link).hash);
   const playground = "https://js2.test/playground/";
 
-  it("keeps the text as it is", () => {
-    const program = { fileName: "a.ts", text: "const s = `# & + % ü 😀`;\n\tconsole.log(s);\n" };
-    expect(opened(programLink(playground, program))).toEqual(program);
+  it("keeps the files as they are", () => {
+    const program = { "a.ts": 'import { s } from "./b.py";\n\tconsole.log(s);\n', "b.py": 's = "# & + % ü 😀"\n' };
+    expect(Object.entries(opened(programLink(playground, program))!)).toEqual(Object.entries(program));
   });
 
   it("takes only a plain file name", () => {
-    expect(opened(`${playground}#code=1&file=../../<b>.js`)).toEqual({ fileName: "program.ts", text: "1" });
+    expect(opened(`${playground}#code=1&file=../../<b>.js`)).toEqual({ "program.ts": "1" });
   });
 
   it("is no other link", () => {

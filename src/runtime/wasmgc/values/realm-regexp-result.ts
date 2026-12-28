@@ -37,7 +37,6 @@ export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "s
   readonly arrays: DenseArrayOperations;
   readonly createNull: FuncHandle;
   readonly defineData: FuncHandle;
-  readonly units: number;
   /** (#8847) Whether a RegExp of the program can have the `d` flag, so the result may need `indices`. */
   readonly indices: boolean;
 }

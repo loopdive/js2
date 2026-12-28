@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9067) Conditions that the types of their operands decide, such as `typeof module === "undefined"`. What only
-// another environment runs counts for nothing in an audit.
+// another environment runs counts for nothing in an audit, (#9999) and in a compiled program where a name or a property
+// decides it that nothing declares or stores.
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { ts as api } from "../../../ts-api.js";
-import { isNullish, isPrimitive, type Known, type Type } from "./known.js";
+import { leavesEarly } from "../../control-flow/jumps.js";
+import { isNullish, isPrimitive, keep, type Known, type Type } from "./known.js";
 
 const { SyntaxKind } = api;
 
@@ -58,4 +60,57 @@ export function decided(condition: ts.Expression, valueAt: (node: ts.Expression)
     return left === undefined || right === undefined ? undefined : !ends;
   }
   return common(valueAt(node), truthOf);
+}
+
+/** The primitive types that `typeof` tells from all others. */
+const PRIMITIVE_TAGS: ReadonlySet<string> = new Set(["number", "string", "boolean", "bigint", "symbol", "undefined"]);
+
+/** What `value` is where its `typeof` is one of `tags`, or, with `isOther`, where it is none of them. */
+function withTypeof(value: Known, tags: readonly string[], isOther: boolean): Known {
+  const arePrimitive = tags.every((tag) => PRIMITIVE_TAGS.has(tag));
+  const kept = keep(value, (type) => {
+    const own = typeofOf(type);
+    return own === undefined ? isOther || !arePrimitive : tags.includes(own) !== isOther;
+  });
+  return isOther || !arePrimitive || !kept.open ? kept : { types: new Set([...kept.types, ...tags]) };
+}
+
+const isName = (node: ts.Expression, name: string): boolean => api.isIdentifier(node) && node.text === name;
+
+/** What the variable `name`, which is `value`, is once `condition` has come out as `holds`. */
+export function afterTest(name: string, value: Known, condition: ts.Expression, holds: boolean): Known {
+  const node = skipOuterExpressions(condition);
+  if (api.isPrefixUnaryExpression(node) && node.operator === SyntaxKind.ExclamationToken)
+    return afterTest(name, value, node.operand, !holds);
+  const test = typeofComparison(node);
+  if (test) return isName(test.operand, name) ? withTypeof(value, [test.tag], test.isNegated === holds) : value;
+  // `a && b` tells something of both where it holds, `a || b` where it does not.
+  const both = holds ? SyntaxKind.AmpersandAmpersandToken : SyntaxKind.BarBarToken;
+  return api.isBinaryExpression(node) && node.operatorToken.kind === both
+    ? afterTest(name, afterTest(name, value, node.left, holds), node.right, holds)
+    : value;
+}
+
+/** The text that a clause of `switch (typeof x)` compares with. */
+const tagOf = (clause: ts.CaseOrDefaultClause): string | undefined =>
+  api.isCaseClause(clause) && api.isStringLiteralLike(clause.expression) ? clause.expression.text : undefined;
+
+/** The clauses up to `clause` from which control runs into it. */
+function clausesInto(clause: ts.CaseOrDefaultClause): readonly ts.CaseOrDefaultClause[] {
+  const { clauses } = clause.parent;
+  const last = clauses.indexOf(clause);
+  let first = last;
+  while (first > 0 && !clauses[first - 1]!.statements.some(leavesEarly)) first--;
+  return clauses.slice(first, last + 1);
+}
+
+/** What the variable `name`, which is `value`, is in `clause`, where the `switch` is over its `typeof`. */
+export function inClause(name: string, value: Known, clause: ts.CaseOrDefaultClause): Known {
+  const operand = skipOuterExpressions(clause.parent.parent.expression);
+  if (!api.isTypeOfExpression(operand) || !isName(skipOuterExpressions(operand.expression), name)) return value;
+  const tags = clausesInto(clause).map(tagOf);
+  if (tags.every((tag) => tag !== undefined)) return withTypeof(value, tags, false);
+  if (!api.isDefaultClause(clause) || tags.length > 1) return value;
+  const others = clause.parent.clauses.map(tagOf).filter((tag) => tag !== undefined);
+  return withTypeof(value, others, true);
 }

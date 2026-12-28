@@ -136,7 +136,9 @@ function fixtureRoot(): string {
     {
       name: "bench",
       scenario: "cold",
+      compilerPath: "prepared-ir",
       wasmUs: 100,
+      linearUs: 90,
       jsUs: 200,
       javyUs: 1_100,
       starlingMonkeyUs: 950,
@@ -147,7 +149,9 @@ function fixtureRoot(): string {
     {
       name: "bench",
       scenario: "warm",
+      compilerPath: "prepared-ir",
       wasmUs: 100,
+      linearUs: 90,
       jsUs: 200,
       javyUs: 1_000,
       starlingMonkeyUs: 900,
@@ -162,6 +166,7 @@ function fixtureRoot(): string {
   ]);
   writeJson(resolve(results, "wasm-host-wasmtime-module-size-per-test.json"), [
     { name: "AOT compiled", path: "bench", value: 1_000, label: "1.0 kB", jsUs: 500 },
+    { name: "Linear memory", path: "bench", value: 2_000, label: "2.0 kB", jsUs: 500 },
     { name: "Interpreter", path: "bench", value: 3_000, label: "3.0 kB", jsUs: 500 },
     { name: "Engine", path: "bench", value: 15_000_000, label: "15.0 MB", jsUs: 500 },
   ]);
@@ -392,7 +397,7 @@ describe("benchmark artifact lifecycle", () => {
     mutateJson(resolve(incomplete, "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json"), (document) =>
       document.splice(2, 1),
     );
-    expect(() => packageFixture(incomplete)).toThrow(/all three displayed lanes/);
+    expect(() => packageFixture(incomplete)).toThrow(/all displayed lanes/);
   });
 
   it.each([

@@ -28,7 +28,7 @@ import {
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
 import type { SharedFunction } from "./shared-function-family.js";
 import type { ToPrimitiveHint } from "./to-primitive-variants.js";
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
   irClosureVectorReference,
@@ -377,11 +377,11 @@ export function realmConstructorOf(
  * present element's index (an f64) and value, in source order. The legalization writes it as the realm's array.
  */
 export const ARRAY_LITERAL_HELPER = "__ir_array_literal";
+/** Whether `instr` calls the front end's helper `symbol`. */
+export const isRuntimeCall = (instr: IrInstr | undefined, symbol: string): instr is IrInstrCall =>
+  instr?.kind === "call" && instr.target.binding.kind === "runtime" && instr.target.binding.symbol === symbol;
 /** Whether `instr` is the front end's array literal call. */
-export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
-  instr?.kind === "call" &&
-  instr.target.binding.kind === "runtime" &&
-  instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
+export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean => isRuntimeCall(instr, ARRAY_LITERAL_HELPER);
 
 /** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
 export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";

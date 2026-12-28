@@ -96,8 +96,8 @@ export const K_CHAR = 0; // a = code point
 export const K_ANY = 1; // non-u `.`
 export const K_CLASS = 2; // a = pool start, b = pair count, c = negated, child = cached ctab offset
 export const K_CPCLASS = 3; // same layout; code-point class (u mode)
-export const K_BOL = 4;
-export const K_EOL = 5;
+export const K_BOL = 4; // a = the start of the whole input, also under the m flag
+export const K_EOL = 5; // a = the end of the whole input, also under the m flag
 export const K_WB = 6; // a = negated, child = the assertion under u and i (else -1)
 export const K_BACKREF = 7; // a = group index
 export const K_LOOK = 8; // child = body, a = negated, b = behind
@@ -179,6 +179,7 @@ export const RX_FN_NAMES = [
   "namedCapture",
   "isIdentifier",
   "foldedBoundary",
+  "finalTerminator",
   "classSet",
   "setOperand",
   "intersectFrom",

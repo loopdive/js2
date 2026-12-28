@@ -139,6 +139,12 @@ def _best(iterable, is_better, message, key, default):
             best_key = each_key
     return best
 
+def _is_before(left, right, or_same) -> bool:
+    for place in range(min(len(left), len(right))):
+        if left[place] != right[place]:
+            return left[place] < right[place]
+    return len(left) < len(right) or or_same and len(left) == len(right)
+
 def _have_same(left, right) -> bool:
     if len(left) != len(right):
         return False

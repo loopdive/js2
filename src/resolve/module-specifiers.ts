@@ -106,3 +106,7 @@ export function jsdocImportSpecifiers(content: string): Set<string> {
   }
   return specifiers;
 }
+
+/** The installed package that the file belongs to; undefined for a file of the program itself. */
+export const packageOfFile = (fileName: string): string | undefined =>
+  /^(?:.*[\\/])?node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)/.exec(fileName)?.[1];

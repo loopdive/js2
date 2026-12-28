@@ -2,6 +2,7 @@
 /** Tuples: structs that never change, one type for each list of element types. */
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import type { PythonModule } from "./module.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
 import { canBeKey, keyOf, ownStorage, ReferenceType, unique, type ValueType } from "./types.js";
 
@@ -29,6 +30,14 @@ export class TupleType extends ReferenceType {
 
   override get canBeKey(): boolean {
     return this.elements.every(canBeKey);
+  }
+
+  override get inside(): readonly ValueType[] {
+    return this.elements;
+  }
+
+  override containing(module: PythonModule, inside: readonly ValueType[]): TupleType {
+    return module.tupleOf(inside);
   }
 
   override get key(): string {

@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Runs a compiled Python program as its host. A page can load it without the compiler. */
+import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { printedText, reportedText } from "../shared/contracts/native-output.js";
 import type { WebgpuKernelHost } from "../shared/contracts/webgpu-kernels-abi.js";
+import { createRandomHost } from "./random-host.js";
 import { kernelImports, waitingCall, webgpuKernelHost } from "./webgpu-kernels.js";
 import type { GPUDevice } from "./webgpu-types.js";
 
@@ -11,14 +13,22 @@ export interface PythonRun {
   readonly output: string;
   /** What ended the program, as the last line of Python's own report: `ValueError: the text`. */
   readonly error: string | undefined;
+  /** What a program in CPython's interpreter wrote to `sys.stderr`, with Python's whole report of `error`. */
+  readonly errorOutput?: string;
 }
 
 /** What a call from the host printed, and the error that ended it. */
-export type PythonOutcome = Omit<PythonRun, "exports">;
+export type PythonOutcome = Omit<PythonRun, "exports" | "errorOutput">;
 
-const CLOCKS = {
+/** What Python and libraries in Rust write before they end the program. */
+const FATAL = /^(Fatal Python error: .*|thread .* panicked at .*\n.*)/m;
+
+let randomBits: (() => number) | undefined;
+
+const SERVICES = {
   [EMBEDDER_CLOCK.name]: Date.now,
   [EMBEDDER_MONOTONIC_CLOCK.name]: () => performance.now(),
+  [EMBEDDER_RANDOM.name]: () => (randomBits ??= createRandomHost())(),
 };
 
 /** With a `device` the program can use kernels for the graphics processor, for whose results it waits. */
@@ -27,16 +37,24 @@ export async function runPython(module: Uint8Array, device?: GPUDevice): Promise
     device && webgpuKernelHost(device, (): WebAssembly.Memory => instance.exports.memory as WebAssembly.Memory);
   const { instance }: WebAssembly.WebAssemblyInstantiatedSource = await WebAssembly.instantiate(
     module as BufferSource,
-    { env: CLOCKS, ...(host && kernelImports(host)) },
+    { [EMBEDDER_RANDOM.module]: SERVICES, ...(host && kernelImports(host)) },
   );
   const exports = instance.exports as PythonRun["exports"];
   const start = exports.__module_init!;
   try {
     await (host ? waitingCall(start) : start)();
   } catch (thrown) {
-    return { exports, ...raisedOutcome(thrown, printedText(exports)) };
+    const written = errorOutput(exports);
+    const [fatal] = written.errorOutput?.match(FATAL) ?? [];
+    if (fatal) return { exports, output: printedText(exports), error: fatal, ...written };
+    return { exports, ...raisedOutcome(thrown, printedText(exports)), ...written };
   }
-  return { exports, output: printedText(exports), error: undefined };
+  return { exports, output: printedText(exports), error: undefined, ...errorOutput(exports) };
+}
+
+function errorOutput(exports: PythonRun["exports"]): Pick<PythonRun, "errorOutput"> {
+  const { __stderr_prepare: prepare } = exports;
+  return prepare ? { errorOutput: printedText({ ...exports, __stdout_prepare: prepare }) } : {};
 }
 
 export function outcomeOf(exports: PythonRun["exports"], call: () => unknown): PythonOutcome {

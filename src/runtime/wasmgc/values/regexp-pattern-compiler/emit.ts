@@ -178,8 +178,8 @@ function defineEmitNode(E: RxEnv): void {
         ),
         ...ret(),
       ]),
-      ...on(K_BOL, emitV(E, ReOp.BOL, sg(E, F_MULTI))),
-      ...on(K_EOL, emitV(E, ReOp.EOL, sg(E, F_MULTI))),
+      ...on(K_BOL, emitV(E, ReOp.BOL, allOf(sg(E, F_MULTI), eqz(get(A))))),
+      ...on(K_EOL, emitV(E, ReOp.EOL, allOf(sg(E, F_MULTI), eqz(get(A))))),
       ...on(K_WB, if_(lt(CHILD, c(0)), emitV(E, ReOp.WBOUND, get(A)), call(fn.emitNode, ST, CHILD))),
       // The matcher compares a backreference by ASCII letters alone.
       ...on(K_BACKREF, [

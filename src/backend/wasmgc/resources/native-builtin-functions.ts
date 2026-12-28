@@ -103,6 +103,7 @@ import {
   initialObjectStringKeys,
   listsEveryOwnKey,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import { buildHeldInPartMiss, keyHashes } from "../../../runtime/wasmgc/values/held-in-part-miss.js";
 import { lacksOwnKey, unstoredOwnKeys } from "../../../runtime/contracts/realm-own-misses.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/program-accessors.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -224,6 +225,8 @@ export interface NativeBuiltinFunctionReservations {
    * the identity-only refusal.
    */
   readonly storedOwnKeys?: FunctionReservation;
+  /** (#10206) `buildHeldInPartMiss`. */
+  readonly heldInPartMiss?: FunctionReservation;
   /** (#8718) Where the realm holds the global object (`GlobalObjectOperands`): the table of its keys and the function that walks it. */
   readonly globalKeys?: { readonly state: FunctionReservation; readonly table: GlobalReservation };
   readonly indexKey?: FunctionReservation;
@@ -444,7 +447,7 @@ function ownMissKeys<Key>(
 ): OwnMissKeys<Key> {
   const seeded = row.properties ?? [];
   const leftOut = unstoredOwnKeys(row.id, (name) => seeded.some(({ key }) => key === name));
-  if (leftOut) return { leftOut: leftOut.map(literal) };
+  if (leftOut) return { leftOut: leftOut.map(literal), hashes: keyHashes(leftOut) };
   const deletable = seeded.flatMap(({ key, configurable }) => (configurable && typeof key === "string" ? [key] : []));
   const inherited = held.flatMap(({ id, behavior, initialName }) =>
     (behavior === "object-prototype-method" || id === realmMethodId("Function.prototype", initialName)) &&
@@ -492,6 +495,10 @@ const enumeratesStoredKeys = (requests: NativeBuiltinFunctionRequests): boolean 
       (requests.requirements.forInKeys === true && partialShape(row)?.whole === false) ||
       ((requests.requirements.listsStringKeys || requests.requirements.setsIntegrity) && row.id === GLOBAL_OBJECT_ID),
   ) === true;
+/** Whether the realm holds an object or a constructor in part whose left-out keys are listed (`buildHeldInPartMiss`). */
+const listsLeftOutKeys = ({ requirements: { intrinsics, objects = [] } }: NativeBuiltinFunctionRequests): boolean =>
+  objects.some((row) => row.id !== GLOBAL_OBJECT_ID && partialShape(row) !== undefined) ||
+  intrinsics.some((row) => row.identityOnly && unstoredOwnKeys(row.id) !== undefined);
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
   return [
@@ -500,6 +507,7 @@ function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: bool
     ...functionRoles.map((role) => key + ":function:" + role),
     ...(holdsString ? [key + ":function:stringVirtualOwn"] : []),
     ...(enumeratesStoredKeys(requests) ? [key + ":function:storedOwnKeys"] : []),
+    ...(listsLeftOutKeys(requests) ? [key + ":function:heldInPartMiss"] : []),
     ...(requests.requirements.globalKeys ? [key + ":function:globalKeyState", key + ":global:global-keys"] : []),
     ...requests.requirements.intrinsics.flatMap((row) =>
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
@@ -629,6 +637,12 @@ export function reserveNativeBuiltinFunctionResources(
   const storedOwnKeys = enumeratesStoredKeys(d.requests)
     ? tx.reserveFunction(key + ":function:storedOwnKeys", key + ":storedOwnKeys", signature("ownKeys"))
     : undefined;
+  const heldInPartMiss = listsLeftOutKeys(d.requests)
+    ? tx.reserveFunction(key + ":function:heldInPartMiss", key + ":heldInPartMiss", {
+        params: [ext, ext],
+        results: [i32],
+      })
+    : undefined;
   const globalKeys =
     d.requests.requirements.globalKeys &&
     Object.freeze({
@@ -663,6 +677,7 @@ export function reserveNativeBuiltinFunctionResources(
     functions,
     ...(stringVirtualOwn && { stringVirtualOwn }),
     ...(storedOwnKeys && { storedOwnKeys }),
+    ...(heldInPartMiss && { heldInPartMiss }),
     ...(globalKeys && { globalKeys }),
     ...(d.indexKey && { indexKey: d.indexKey }),
     globals,
@@ -682,6 +697,7 @@ export function reserveNativeBuiltinFunctionResources(
       ...Object.values(functions),
       ...(stringVirtualOwn ? [stringVirtualOwn] : []),
       ...(storedOwnKeys ? [storedOwnKeys] : []),
+      ...(heldInPartMiss ? [heldInPartMiss] : []),
       ...(globalKeys ? [globalKeys.state] : []),
       ...entries.flatMap((row) => [row.algorithm, row.lifted, row.getter]),
       ...(unmodelled ? [unmodelled.dispatch, ...unmodelled.rows.map((row) => row.abort)] : []),
@@ -817,6 +833,7 @@ function operands(
       },
     }),
     ...(pack.storedOwnKeys && { storedOwnKeys: pack.storedOwnKeys.handle }),
+    ...(pack.heldInPartMiss && { heldInPartMiss: pack.heldInPartMiss.handle }),
     state: tx.physicalIndex(pack.globals.state),
     undefinedGlobal: tx.physicalIndex(values.globals.undefined),
     initializer: pack.functions.initialize.handle,
@@ -866,6 +883,7 @@ function operands(
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
+          hiddenHashes: keyHashes(shape.hidden),
           // (#9537) A Symbol key the realm stored and does not find is one the program deleted.
           absentSymbolIds: [
             ...absentSymbolIds(row.id),
@@ -1105,6 +1123,7 @@ export function fillNativeBuiltinFunctionResources(
   if (pack.unmodelled) tx.fillFunction(pack.unmodelled.dispatch, buildUnmodelledDispatch(d));
   const { ownElements, buffer } = owner.dependencies;
   fill("findOwn", buildBuiltinFunctionFindOwn(d));
+  if (pack.heldInPartMiss) tx.fillFunction(pack.heldInPartMiss, buildHeldInPartMiss(d));
   fill("hasOwn", buildBuiltinFunctionHasOwn(d));
   fill("getOwn", buildBuiltinFunctionGetOwn(d));
   fill(

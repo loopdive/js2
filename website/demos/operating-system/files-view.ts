@@ -8,8 +8,6 @@ import { isGranted, PERMISSIONS } from "./permissions.js";
 /** How long the visitor has to stop typing before the text goes to the disk, in milliseconds. */
 const PAUSE = 700;
 
-const LANGUAGES: Readonly<Record<string, string>> = { js: "javascript", ts: "typescript", py: "python" };
-
 export class FilesView {
   private readonly list = element("select", { ariaLabel: "File" });
   private readonly permissions = element("div", { className: "permissions" });
@@ -34,8 +32,7 @@ export class FilesView {
     if (turn !== this.opened) return;
     this.open?.editor.dispose();
     const text = this.disk().text(path);
-    const language = LANGUAGES[path.split(".").pop()!] ?? "plaintext";
-    const editor = createSnippetEditor(this.host, { text, code: this.host, language, label: path }, () => {
+    const editor = createSnippetEditor(this.host, { fileName: path, text, code: this.host }, () => {
       this.save();
       this.onRun(path);
     });

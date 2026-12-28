@@ -6,7 +6,7 @@
 [0, 1]
 [1, None, 2] 1 1
 [1, None, None, 2]
-4 is not in list
+list.index(x): x not in list
 list.remove(x): x not in list
 pop index out of range
 list assignment index out of range

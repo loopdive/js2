@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
 import { dictOf, enter, enterAll } from "./dicts.js";
-import { collected } from "./loops.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
+import { libraryCode } from "../library.js";
+import { elementOf, readExpression } from "./lists.js";
 import { calculated } from "./scalars.js";
 import {
   type Arguments,
@@ -12,20 +13,25 @@ import {
   bool,
   ClassObject,
   DictObject,
+  type Dynamic,
   type Instance,
   int,
+  isConstant,
   isNumber,
   isScalar,
   ListObject,
   ModuleObject,
   NONE,
   type Scalar,
+  type ScalarType,
   str,
   type Tuple,
   typeName,
   type Value,
 } from "./values.js";
 
+/** The module that the kernels are in for the residual program. */
+export const KERNELS = "_kernels";
 const KERNEL = /^(int |float |double |void \*)(\w+)\(/gm;
 
 /**
@@ -65,18 +71,47 @@ const called = (
   values: readonly Value[],
   at: Node,
 ): Value => {
-  const { residual } = run;
-  const args = values.map((value) =>
-    residual.of(
-      isScalar(value) && isNumber(value) ? value : refuse(`a kernel takes numbers, not ${typeName(value)}`, at),
-    ),
-  );
-  residual.kernels.add(name);
-  const call = residual.call(name, args);
-  if (type) return residual.hold(type, call);
+  const { residual, live } = run;
+  if (live) return live.kernel(name, at);
+  const args = values.map((value) => {
+    if (!isScalar(value) || !isNumber(value)) return refuse(`a kernel takes numbers, not ${typeName(value)}`, at);
+    if (isConstant(value)) return residual.of(value.kind === "bool" ? int(Number(value.value)) : value);
+    const given = residual.of(value);
+    return typeName(value) === "bool"
+      ? residual.make({ kind: "arithmetic", operator: "+", left: residual.of(int(0)), right: given })
+      : given;
+  });
+  const call = residual.callIn(KERNELS, name, args);
+  if (type) {
+    const held = residual.hold(type, call);
+    if (name === "kernel_allocate") residual.allocated.add(held.name);
+    return held;
+  }
   residual.emit({ kind: "expression", value: call });
   return NONE;
 };
+
+/** The functions of a module that the typed frontend translates (`library.ts`), which the residual program calls. */
+export function typedModule(name: string, run: () => Evaluator): ModuleObject {
+  const functions = libraryCode(name)!.filter((statement) => statement.kind === "function");
+  const cells = functions.map(({ name: own, returns }): [string, Value] => {
+    const call = ({ values }: Arguments, at: Node): Value => {
+      const { residual } = run();
+      const args = values.map((value) => {
+        if (value.kind === "list") return readExpression(run(), value, at);
+        return isScalar(value) ? residual.of(value) : refuse(`this takes no ${typeName(value)}`, at);
+      });
+      const result = residual.callIn(name, own, args);
+      if (returns?.kind === "list" && returns.element.kind === "name")
+        return new ListObject(residual.holdList(returns.element.name as ScalarType, result));
+      if (returns?.kind === "name") return residual.hold(returns.name as ScalarType, result);
+      residual.emit({ kind: "expression", value: result });
+      return NONE;
+    };
+    return [own, { kind: "builtin", name: own, call }];
+  });
+  return new ModuleObject(name, new Cells(cells), "library");
+}
 
 /** How many elements of a tensor get code of their own; more become a loop. */
 const MAX_COPIES = 256;
@@ -141,6 +176,18 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
         int(constants),
       );
     },
+    /** Whether memory at the one address surely is no part of that at the other: the newer one was just allocated. */
+    apart: ({ values }) => {
+      const { residual } = run();
+      const [left, right] = values as readonly [Dynamic, Dynamic];
+      return bool(
+        left.name !== right.name && residual.allocated.has((residual.isNewer(left, right) ? left : right).name),
+      );
+    },
+    is_constant: ({ values: [value] }) => bool(isConstant(value!)),
+    /** The type of the items of a list whose length is known only at run time; None for other values. */
+    element: ({ values: [value] }) =>
+      value!.kind === "list" && !value!.known ? run().builtins.get(elementOf(value!)!)! : NONE,
     /** Of two whole numbers where the first is a multiple of the second. */
     quotient: ({ values: [all, part] }, at) => calculated(run().residual, "//", all as Scalar, part as Scalar, at)!,
     /** 0, 1, 2 and so on: a list of the program that is left where the number is known only there, or is great. */
@@ -150,8 +197,9 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
       if (number.kind === "int" && number.value <= MAX_COPIES)
         return { kind: "range", start: int(0), stop: number, step: int(1) };
       const key = number.kind === "dynamic" ? number.name : number.value;
-      return residual.once(`indices ${key}`, () =>
-        collected(run(), residual.call("range", [residual.of(number)]), residual.fresh("int"), at, (index) => index),
+      const values = residual.call("range", [residual.of(number)]);
+      return new ListObject(
+        residual.once(`indices ${key}`, () => residual.holdList("int", residual.call("list", [values]))),
       );
     },
   };

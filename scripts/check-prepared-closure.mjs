@@ -31,8 +31,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  */
 const ROOTS = ["compiler/ir-program-driver.ts", "compiler/ir-program-presentation.ts"];
 
-const FORBIDDEN =
-  /^((experimental|interp|ir-option|isolate|link|native|run|test262)\/|(index|compiler|runtime|cli)\.ts$|cli-)/;
+const FORBIDDEN = /^((ir-option|isolate|link|native|run|test262)\/|(index|compiler|runtime|cli)\.ts$|cli-)/;
 
 function values(argv, name) {
   const out = [];

@@ -12,12 +12,14 @@ import {
 } from "../src/backend/wasmgc/program/property-read-profile.js";
 import * as emitter from "../src/emit/binary.js";
 import type { WasmModule } from "../src/ir/types.js";
+import { unpackModule } from "../src/wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import {
   compile,
   requiredPreparedAbortBodies,
   requiredPreparedEmission,
 } from "../src/test262/test262-prepared-entry.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -98,7 +100,7 @@ async function build(propertyReadProfiling?: PropertyReadProfiling) {
     expect(result.errors.map((e) => e.message)).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const captured = spy.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(spy);
     if (!captured) throw new Error("Missing module");
     const mod = new WebAssembly.Module(result.binary);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
@@ -167,7 +169,7 @@ it("leaves a JS import boundary byte-identical", () => {
   mod.imports.push({ name: "read", module: "env", desc: { kind: "func", typeIdx: 0 } });
   mod.exports.push({ name: "read", desc: { kind: "func", index: 0 } });
   const control = emitGc(mod);
-  const projected = finalizeInternalGcProgram(mod);
-  expect(projected).toBe(mod);
+  const projected = unpackModule<typeof mod>(finalizeInternalGcProgram(mod, false));
+  expect(projected).toEqual(mod);
   expect(emitGc(projected)).toEqual(control);
 });

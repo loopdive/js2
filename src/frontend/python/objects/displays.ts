@@ -46,7 +46,7 @@ export const lowerDict: LowerObject<"dict"> = (body, { entries }) =>
 export const lowerSlice: LowerObject<"slice"> = (body, { start, stop, step }) =>
   slice(
     body,
-    [start, stop, step].map((bound) => (bound ? body.value(bound, OBJECT) : body.objects!.none(body))),
+    [start, stop, step].map((bound) => (bound ? body.value(bound, OBJECT) : body.runtime!.none(body))),
   );
 
 const lowerFormatted: LowerObject<"formatted"> = (body, at) => {

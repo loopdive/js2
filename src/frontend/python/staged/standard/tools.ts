@@ -48,9 +48,22 @@ def islice(iterable, *bounds):
         following += step or 1
 
 
+def accumulate(iterable):
+    result = []
+    for value in iterable:
+        result.append(result[-1] + value if result else value)
+    return iter(result)
+
+
 def repeat(value, times):
-    for _ in range(times):
-        yield value
+    return iter([value] * times)
+
+
+def product(*iterables, repeat=1):
+    found = [()]
+    for values in [tuple(values) for values in iterables] * repeat:
+        found = [(*one, value) for one in found for value in values]
+    return iter(found)
 
 
 class _End:
@@ -81,7 +94,9 @@ const OPERATOR = `
 def index(value):
     if isinstance(value, int):
         return value + 0
-    raise TypeError("only an integer is supported as an index")
+    if hasattr(type(value), "__index__"):
+        return value.__index__()
+    raise TypeError(f"'{type(value).__name__}' object cannot be interpreted as an integer")
 `;
 
 /** A warning is a line on the error output, which the programs do not have: it is left out. */

@@ -39,7 +39,7 @@ import {
   emittedSupportFunctionReceipts,
 } from "../ir/prepared-program/program-consumer.js";
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
-import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
+import type { IrUnitId, IrBindingId, IrSyntheticUnitRole } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes.js";
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
@@ -229,7 +229,6 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "hasTopLevelStatements"
   | "startedWhileCompiling"
   | "exportSignatures"
-  | "exportBoundaryPolicies"
   | "adapterManifest"
 >;
 export type PreparedIrPipelinePresentationResult =
@@ -1017,9 +1016,16 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       ? { ...capture.input, inlineProfile: { profile: callTargets, hashesByFile } }
       : capture.input;
   const run = () => runIrProgramDriver(input, capture.backend, request.library);
-  const isReported = capture.context.options.performanceReport === true;
+  const { performanceReport } = capture.context.options;
+  const isReported = performanceReport === true || performanceReport === "unknowns";
+  let stringRoutes: readonly ts.Node[] | undefined = performanceReport === "unknowns" ? [] : undefined;
   const isTraced = capture.backend.sourceMap || isReported;
-  const result = isTraced ? loweringTrace.record(run, { placesCode: capture.backend.sourceMap }) : run();
+  const result = isTraced
+    ? loweringTrace.record(run, {
+        placesCode: capture.backend.sourceMap,
+        observeStringMethods: stringRoutes && ((places) => void (stringRoutes = places as readonly ts.Node[])),
+      })
+    : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -1104,8 +1110,12 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   if (Object.keys(signatures).length) mod.exportSignatures = Object.freeze(signatures);
   const support = emittedSupportFunctionReceipts(emission);
   if (capture.backend.target === "standalone") {
-    const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
-    const normalize = normalizer && emittedProgramBindingIndex(emission, irUnitCallableBindingId(normalizer.id));
+    const indexOf = (role: IrSyntheticUnitRole) => {
+      const unit = program.derivedUnits.find((derived) => derived.role === role);
+      return unit && emittedProgramBindingIndex(emission, irUnitCallableBindingId(unit.id));
+    };
+    const normalize = indexOf("runtime-support:property-read-base");
+    mod.stackOverflow = indexOf("runtime-support:stack-overflow")?.index;
     const runtime = emittedNativeRealmSlots(emission);
     if (runtime?.numericCarriers) registerNumberSlots(mod.types, runtime.numericCarriers);
     if (runtime?.builtinSingletons) {
@@ -1155,7 +1165,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       units,
       derivedUnits,
       abi,
-      ...(isReported && { reported: reportedProgram(program, capture.input.sourceFiles) }),
+      ...(isReported && { reported: reportedProgram(program, capture.input, stringRoutes) }),
     }),
     emission,
     output: Object.freeze({

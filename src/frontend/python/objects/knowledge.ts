@@ -5,7 +5,8 @@
  */
 import { parsePython } from "../parser.js";
 import { PRELUDE } from "../prelude.js";
-import type { PythonCompileError } from "../diagnostics.js";
+import { type PythonCompileError, refuse } from "../diagnostics.js";
+import { OpenType } from "../open-types.js";
 import type { Node } from "../syntax.js";
 import { OBJECT, type ValueType } from "../types.js";
 import { OBJECT_PRELUDE } from "./prelude.js";
@@ -15,6 +16,12 @@ export const TRANSLATE_AGAIN: unique symbol = Symbol("translate again");
 
 /** What the variables of a module are known under, beside those of its functions. */
 export const MODULE = "module";
+
+/** A place that changes its type more often than that can hold something that contains it: `self.x = [self.x]`. */
+const MAX_CHANGES = 8;
+
+/** More copies of one empty literal or place than any program needs whose types do not grow without end. */
+const MAX_COPIES = 50;
 
 export class ObjectKnowledge {
   /** The support code, whose expressions are the same in each translation. */
@@ -35,19 +42,31 @@ export class ObjectKnowledge {
   /** The versions that did not work out, whose calls go to the one for objects. */
   private readonly refused = new Set<string>();
   private isDropped = false;
+  /** The types inside of the empty literals (`../open-types.ts`). */
+  private readonly inside = new Map<Node, readonly OpenType[]>();
+  /** How many versions of functions have a copy of the empty literal at a place of the program. */
+  private readonly copies = new Map<string, number>();
+  private readonly found = new Map<OpenType, ValueType>();
+  /** The parts of types of containers that hold integers of any length. */
+  private readonly long = new Map<string, Set<number>>();
+  /** Those that this translation asked for and that nothing has told yet. */
+  private readonly missing = new Set<OpenType>();
 
   /** Run `translate` until it learns nothing new. */
   settle<T>(translate: () => T): T {
     for (;;) {
       this.isComplete = true;
       this.reachesOthers = false;
+      this.missing.clear();
       try {
         const result = translate();
-        if (this.isComplete) return result;
+        if (this.isComplete && !this.missesTypes) return result;
       } catch (thrown) {
         // After something new, any other error can come from what the rest of the program does not know yet.
-        if (this.isComplete) throw thrown;
+        if (this.isComplete && !this.missesTypes) throw thrown;
       }
+      // Nothing gets there in this program, so any type will do.
+      if (this.isComplete) for (const open of this.missing) this.found.set(open, "int");
     }
   }
 
@@ -74,6 +93,60 @@ export class ObjectKnowledge {
     this.isUsed = false;
     this.isComplete = false;
     return true;
+  }
+
+  /** The types of the `count` parts of the empty literal or the place `at`; undefined if they grow with every translation. */
+  openTypes(at: Node, count: number): readonly OpenType[] | undefined {
+    let types = this.inside.get(at);
+    if (!types) {
+      const place = `${at.position.line}:${at.position.column}`;
+      const copies = this.copies.get(place) ?? 0;
+      if (copies === MAX_COPIES) return undefined;
+      this.copies.set(place, copies + 1);
+      const first = this.inside.size;
+      types = Array.from({ length: count }, (_, index): OpenType => {
+        let changes = 0;
+        const open = new OpenType(first + index / 2, (type) => {
+          this.found.set(open, changes++ < MAX_CHANGES ? type : OBJECT);
+          return this.restart();
+        });
+        return open;
+      });
+      this.inside.set(at, types);
+    }
+    return types;
+  }
+
+  /** The type of the place `at` (`../places.ts`). */
+  openTypeOf(at: Node): OpenType {
+    const [open] = this.openTypes(at, 1) ?? refuse("a type that contains itself is not supported", at);
+    return open!;
+  }
+
+  /** The translation needs the type that `open` stands for, which nothing has told yet. */
+  miss(open: OpenType): void {
+    this.missing.add(open);
+  }
+
+  typeFor(open: OpenType): ValueType | undefined {
+    return this.found.get(open);
+  }
+
+  /** Let the part `index` of the containers of the type `key` that the program makes hold integers of any length. */
+  lengthen(key: string, index: number): void {
+    const long = this.long.get(key) ?? new Set();
+    if (long.has(index)) return;
+    this.long.set(key, long.add(index));
+    this.restart();
+  }
+
+  longParts(key: string): ReadonlySet<number> | undefined {
+    return this.long.get(key);
+  }
+
+  /** Types are missing, so an error can come from that. */
+  get missesTypes(): boolean {
+    return this.missing.size > 0;
   }
 
   /** What `version` returns, if that is more than its first translation says. */

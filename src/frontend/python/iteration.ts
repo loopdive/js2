@@ -14,6 +14,7 @@ import { callOf, iterableOf, iterated, rangeArguments } from "./loops.js";
 import { isEmpty } from "./literals.js";
 import type { PythonModule } from "./module.js";
 import { intConstant } from "./numbers.js";
+import { lengthened } from "./open-types.js";
 import { calculatedExactly } from "./objects/integers.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { elementsOf, isTupleValue } from "./tuples.js";
@@ -122,7 +123,7 @@ const INTERNAL: Readonly<Record<string, Call>> = {
   _current: (body, at) => current(body, body.value(at.args[0]!) as IteratorValue),
   _empty: (body, at) => {
     const element = elementOf(body.value(at.args[0]!).type) ?? refuse("this is no iterable", at);
-    return newList(body, listOf(element), []);
+    return newList(body, lengthened(body.module, listOf(element), at), []);
   },
 };
 

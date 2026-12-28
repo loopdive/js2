@@ -7,7 +7,6 @@ import { PositionMap, type CompilerSourceOriginSpan } from "../src/position-map.
 import { ts } from "../src/ts-api.js";
 import {
   buildIrUnitInventory,
-  compareIrIdentity,
   createDerivedIrClassId,
   createDerivedIrUnitId,
   createIrBindingId,
@@ -190,8 +189,7 @@ describe("#3520 structural IR identity", () => {
     const bindings = Array.from({ length: 12 }, (_, ordinal) =>
       createIrBindingId({ ownerId: owner, domain: "support", role: "test", ordinal }),
     );
-    const expectCanonicalOrder = (ids: readonly Parameters<typeof compareIrIdentity>[0][]) =>
-      expect([...ids].reverse().sort((a, b) => compareIrIdentity(a, b))).toEqual(ids);
+    const expectCanonicalOrder = (ids: readonly string[]) => expect([...ids].reverse().sort()).toEqual(ids);
 
     expectCanonicalOrder(sourceIds);
     expectCanonicalOrder(regularUnits);

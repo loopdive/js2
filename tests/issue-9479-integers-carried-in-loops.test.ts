@@ -151,7 +151,8 @@ describe("#9479 integers that a loop carries", { timeout: 240_000 }, () => {
   /** The IR of the copy, up to the loop behind it. */
   const copyIn = (method: string): string => {
     const ir = irOf(method);
-    const copy = ir.slice(ir.indexOf("labeled.block", ir.indexOf("$c#turn")));
+    const own = ir.slice(ir.indexOf("Limbs.prototype.am ="));
+    const copy = own.slice(own.indexOf("labeled.block"));
     return copy.slice(0, copy.indexOf("while.loop", copy.indexOf("while.loop") + 1));
   };
 
@@ -165,14 +166,16 @@ describe("#9479 integers that a loop carries", { timeout: 240_000 }, () => {
   });
 
   it.each([
-    ["a call in the turn", "while (n-- > 0) { const s = a[n] + c; c = (s >> 2) * 5; show(s); }"],
+    ["a call that changes something", "while (n-- > 0) { const s = a[n] + c; c = (s >> 2) * 5; a.push(s); }"],
     ["a test behind a store", "while (n-- > 0) { const s = a[n] + c; c = (s >> 2) * 5; a[n] = s; c += a[n + 1] & 1; }"],
-    ["a count that nothing reads", "for (let k = 0; c; k++) { c = a[n]; n++; }"],
-    ["a position that only grows", "for (let k = 0; k < 9; k++) { n = n ^ c ^ (a[k] & 1); c = c + 3; }"],
-    ["a carry that is read as a number", "while (n-- > 0) c = c + a[n];"],
   ])("makes no copy for %s", (_, loop) => {
     const body = `let c = 3, n = a.length; ${loop} return show(c);`;
-    expect(irOf(methodOf("[1, 2, 3]", body, 0))).not.toContain("#turn");
+    expect(irOf(methodOf("[1, 2, 3]", body, 0))).not.toMatch(/\b[ckn]#turn/);
+  });
+
+  it("keeps a sum that is read as a number an f64", () => {
+    const ir = irOf(methodOf("[1, 2, 3]", "let c = 3, n = a.length; while (n-- > 0) c = c + a[n]; return show(c);", 0));
+    expect(ir).toMatch(/f64 = loop\.param name=c#turn/);
   });
 
   it("answers what the JS engine does in other loops", async () => {

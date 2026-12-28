@@ -1,5 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { forgettingCode, seek } from "../../../wasm/physical/code-columns.js";
+import {
+  type Packed,
+  type PackedCode,
+  packInto,
+  packModule,
+  stepsInColumns,
+  unpackModule,
+} from "../../../wasm/physical/packed-code.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -15,22 +23,24 @@ import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
-import { outlineFailureArms, outlineRelationalMissArms, outlineTypeErrorThrows } from "./cold-branches.js";
+import { outlineFailureArms, outlineRelationalMissArms } from "./cold-branches.js";
 import { literalEqualities } from "./literal-string-equality.js";
 import { retypeCode, retypeDefinition, TYPED_BLOCKS } from "./retype-module.js";
-import { keepsTypeIdentities } from "./type-identities.js";
+import { functionValues, keepsTypeIdentities } from "./type-identities.js";
 import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
+import { outlineTypeErrorThrows } from "./type-error-throws.js";
 import { registeredI31Difference } from "./number-projection.js";
+import { readStringMethodsFromCells } from "./string-method-cells.js";
 import { keepSmallIntegers } from "./small-integers.js";
-import { applyTruthinessProfile } from "./truthiness-profile.js";
+import { applyTruthinessProfile, hasTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
 import { carryRealmState } from "./realm-state.js";
 import { carryLocalReferenceFacts } from "./local-reference-facts.js";
 import { populateLiteralTables } from "./literal-tables.js";
 import { postponeFunctionObjects } from "./pending-function-objects.js";
-import { planBuiltinSingletonReads, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
+import { markBuiltinReads, readBuiltinsInPlace, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
 
 type ClosedProjection = JavaScriptReadModule & {
   invocationContext?: InvocationContextSlots;
@@ -38,66 +48,75 @@ type ClosedProjection = JavaScriptReadModule & {
   realmCopies?: RealmCopySlots;
 };
 
-/** The passes over a whole program, before its backend decides how objects are stored; proper tail calls (#8731) come last. */
+/**
+ * The passes over a whole program, before its backend decides how objects are stored; proper tail calls (#8731) come last.
+ * They answer the code in columns, with the positions of its instructions if `keepsPositions`.
+ */
 export function finalizeInternalGcProgram<M extends ClosedProjection>(
   program: M,
-  profiling?: PropertyReadTrainingRequest<M>,
+  keepsPositions: boolean,
+  profiling?: PropertyReadTrainingRequest<Packed<M>>,
   compactRecordParentCache = false,
-): M {
-  return forgettingCode(() => runPasses(program, profiling, compactRecordParentCache));
+): Packed<M> {
+  return forgettingCode(() => runPasses(program, keepsPositions, profiling, compactRecordParentCache));
 }
 
-/** (#10013) For a program that gets no other pass, what its results depend on: its realms, and proper tail calls. */
-export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M): M =>
-  forgettingCode(() => replaceTailFrames(copyRealms(program)));
+/**
+ * (#10013) For a program that gets no other pass, what its results depend on: its realms, and proper tail calls. `code`
+ * gets its bodies; one that has those of its library already spares packing them again.
+ */
+export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M, code: PackedCode): Packed<M> =>
+  forgettingCode(() => replaceTailFrames(packInto(code, copyRealms(program))));
 
 function runPasses<M extends ClosedProjection>(
   program: M,
-  profiling: PropertyReadTrainingRequest<M> | undefined,
+  keepsPositions: boolean,
+  request: PropertyReadTrainingRequest<Packed<M>> | undefined,
   compactRecordParentCache: boolean,
-): M {
+): Packed<M> {
+  const pack = (module: M) => packModule(module, keepsPositions, "neutral");
   const mod = copyRealms(program);
   const closed = internalGcCarriers(mod);
   if (closed === mod) {
-    const complete = replaceTailFrames(mod);
-    return profiling ? profileOwnDataReads(complete, profiling) : complete;
+    const complete = replaceTailFrames(pack(mod));
+    if (!request) return complete;
+    const profiling = { ...request, fingerprint: (baseline: M) => request.fingerprint(pack(baseline)) };
+    return pack(profileOwnDataReads(unpackModule<M>(complete), profiling));
   }
   const targetProfile = preparedCallTargets(mod.types);
-  const singletonReads = planBuiltinSingletonReads(mod);
   const realm = registeredBuiltinRealm(mod.types);
-  const populate = (module: M) => {
-    const reads = singletonReads?.(module) ?? module;
+  const populate = (module: Packed<M>) => {
+    const reads = realm ? readBuiltinsInPlace(module, realm) : module;
     return realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
   };
-  const finish = (literals: M) => {
+  const finish = (literals: Packed<M>) => {
     const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
     const facts = carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
-    const module = applyTruthinessProfile(mod, facts);
+    const module = hasTruthinessProfile(mod.types) ? pack(applyTruthinessProfile(mod, unpackModule<M>(facts))) : facts;
     return replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
   };
-  const training = profiling && {
-    ...profiling,
-    fingerprint: (baseline: M) => profiling.fingerprint(finish(baseline)),
+  const training = request && {
+    ...request,
+    fingerprint: (baseline: Packed<M>) => request.fingerprint(finish(baseline)),
   };
   const projected = fusePropertyReads(
     mod,
-    liftInvocationContext(closed, targetProfile),
+    liftInvocationContext(realm ? markBuiltinReads(closed, realm) : closed, targetProfile),
+    pack,
+    populate,
     training,
     (fused, onProject) =>
-      outlineRelationalMissArms(
-        specializeNumberRegions(
-          mod,
-          keepSmallIntegers(mod, outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError)),
-          onProject,
-        ),
-        registeredI31Difference(mod.types),
-      ),
+      stepsInColumns(fused, (packed) => {
+        const cold = outlineTypeErrorThrows(outlineFailureArms(packed), mod.invocationContext?.typeError);
+        const numbers = specializeNumberRegions(mod, keepSmallIntegers(mod, cold), onProject);
+        return outlineRelationalMissArms(numbers, registeredI31Difference(mod.types));
+      }),
     compactRecordParentCache,
     targetProfile?.size ? targetProfile : undefined,
     preparedGuardedCallHeat(mod.types),
-    populate,
   );
-  return finish(projected);
+  // Last, because the passes above find the reads of methods by their calls.
+  return finish(readStringMethodsFromCells(projected, realm?.stringMethods));
 }
 
 const ANY: ValType = { kind: "anyref" };
@@ -144,7 +163,7 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
   const tests = booleanTests(mod);
   const literals = literalEqualities(mod, flat);
   const replaced = seek([...TYPED_BLOCKS, "value.from_object", "value.to_object", "value.null"], mod, {
-    calls: [tests?.check, literals?.strict],
+    calls: [tests?.check, ...(literals?.equalities ?? [])],
   });
   const code = retypeCode(mod, value, replaced, (op, out) => {
     if (op.op === "value.from_object" || op.op === "value.to_object") conversions++;
@@ -152,7 +171,7 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
     else if (op.op === "value.null") out.push({ op: "object.null", type: COMPARABLE_OBJECT });
     else if (!tests?.fuse(op, out) && !literals?.fuse(op, out)) out.push(op);
   });
-  if (!eligible || !conversions || !keepsTypeIdentities(mod, types, publicTypes)) return mod;
+  if (!eligible || !conversions || !keepsTypeIdentities(mod, functionValues(mod), types, publicTypes)) return mod;
   if (literals) {
     types.push(...literals.types);
     code.functions.push(...literals.functions);

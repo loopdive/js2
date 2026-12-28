@@ -2,18 +2,18 @@ import math
 
 
 class Summary:
-    def __init__(self, count: int, low: float, high: float, mean: float, deviation: float) -> None:
+    def __init__(self, count, low, high, mean, deviation):
         self.count = count
         self.low = low
         self.high = high
         self.mean = mean
         self.deviation = deviation
 
-    def spread(self) -> float:
+    def spread(self):
         return self.high - self.low
 
 
-def summarize(readings: list[float]) -> Summary:
+def summarize(readings):
     if len(readings) == 0:
         raise ValueError("no readings")
     low = readings[0]
@@ -33,9 +33,9 @@ def summarize(readings: list[float]) -> Summary:
     return Summary(len(readings), low, high, mean, math.sqrt(squares / len(readings)))
 
 
-def smooth(readings: list[float], width: int = 3) -> list[float]:
+def smooth(readings, width=3):
     # The mean of each reading and those before it, `width` in all.
-    result: list[float] = []
+    result = []
     total = 0.0
     for i in range(len(readings)):
         total += readings[i]

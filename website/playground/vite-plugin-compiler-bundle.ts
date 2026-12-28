@@ -22,7 +22,6 @@ const SHIM_ID = "\0compiler-bundle-shim";
 
 /** What a browser has in place of the modules that the bundle leaves out. */
 const STUBS: Readonly<Record<string, string>> = {
-  typescript: "typescript-reexport",
   path: "path-shim",
   fs: "node-fs-stub",
   module: "node-module-stub",
@@ -35,6 +34,7 @@ const REDIRECTED_SOURCES = new Set([
   "../../src/runtime.js",
   "../../src/runtime/console-output.js",
   "../../src/compiler/python-modules.js",
+  "../../src/compiler/python-session.js",
 ]);
 
 /** The values that the playground's files import from the compiler. */

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#10129) A program whose packages are compiled apart and linked does what it does when it is compiled whole. */
+/** (#10129, #10172) A program whose packages are compiled apart and linked does what it does when it is compiled whole. */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -7,7 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CONSOLE_IMAGE } from "../src/compiler/library-image.js";
 import { type CompileOptions, type CompileResult, compileProject } from "../src/index.js";
-import { useLibraryStore } from "../src/ir-option/compiled-library-store.js";
+import { libraryQuestion, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { instantiateProject } from "./helpers/instantiate-project.js";
@@ -20,9 +20,10 @@ const parts = new Map<string, Uint8Array>();
 let made = 0;
 beforeAll(async () => {
   setPreparedValidation(false);
-  const library = await storedLibrary(CONSOLE_IMAGE.text, "mjs", { asksHost: true });
+  const library = await storedLibrary(CONSOLE_IMAGE.text, "mjs", { asksHost: true, besideLinear: true });
+  const questions = [false, true].map((besideLinear) => libraryQuestion({ text: CONSOLE_IMAGE.text, besideLinear }));
   useLibraryStore({
-    read: (question) => (question === CONSOLE_IMAGE.text ? library : parts.get(question)),
+    read: (question) => (questions.includes(question) ? library : parts.get(question)),
     write: (question, part) => {
       made++;
       parts.set(question, part);
@@ -46,9 +47,15 @@ function write(files: Record<string, string>): void {
   }
 }
 
+let target: CompileOptions["target"];
 async function build(options: CompileOptions = {}): Promise<CompileResult> {
   await setImmediate(); // A build holds the thread for seconds, and the test runner has to hear from it in between.
-  const result = await compileProject(join(directory, "main.js"), { ir: true, packageLink: "static", ...options });
+  const result = await compileProject(join(directory, "main.js"), {
+    ir: true,
+    target,
+    packageLink: "static",
+    ...options,
+  });
   expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
   return result;
 }
@@ -108,7 +115,12 @@ true true false
 job of shapes true
 `;
 
-describe("packageLink", { timeout: 240_000 }, () => {
+describe.each(["standalone", "linear"] as const)("packageLink for %s", { timeout: 240_000 }, (name) => {
+  beforeAll(() => {
+    target = name;
+    parts.clear();
+  });
+
   it("gives the same program, and compiles only the part that changed", async () => {
     write(PROGRAM);
     const linked = await build();

@@ -43,6 +43,7 @@ section > .actions + pre {
   margin-top: 0;
 }
 .panes pre {
+  max-height: none;
   white-space: pre;
   overflow-wrap: normal;
   font-size: 12px;

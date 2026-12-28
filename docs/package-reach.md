@@ -57,7 +57,9 @@ with `--guard-keys` counts only for builds with it. A newer js2 can find more in
 - What only computes is not listed: `Math`, timers, `URL`, `node:path`, `crypto`.
 - Only files that are part of the program count. A second version of a package in another package's folder is listed as
   `a/node_modules/b`. Several versions under one name share an entry.
-
+- Of a Python file, the list has the modules that it imports and the built-in functions that lead outside, such as `open`
+  and `eval`. js2 does not compile most of these yet. `unknown` stands where the code reads what Python keeps in names
+  like `__globals__`.
 - A TypeScript file is judged by the JavaScript it becomes: `declare const fetch` hides nothing. For such a file, `unknown` names
   the file without a line.
 

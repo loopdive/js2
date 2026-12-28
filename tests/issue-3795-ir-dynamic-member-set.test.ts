@@ -90,7 +90,7 @@ describe("#3795 dyn.member_set node and lowering contract", () => {
         },
       ],
     };
-    expect(verifyIrFunction(bad).some((error) => /dyn\.member_set value must be a dynamic/.test(error.message))).toBe(
+    expect(verifyIrFunction(bad).some((error) => /dyn\.member_set value must be dynamic/.test(error.message))).toBe(
       true,
     );
   });

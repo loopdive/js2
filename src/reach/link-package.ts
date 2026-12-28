@@ -5,10 +5,14 @@
  * What comes from another package is a global name that nothing defines, so the analysis takes it for unknown.
  */
 import { type WrapperNames, wrapperNames } from "../cjs-wrapper-names.js";
+import { ownChecker } from "../checker/own-checker.js";
+import { type NamedFiles, syntaxErrors } from "../checker/source-program.js";
+import { editText, type TextEdit } from "../ir-option/edited-text.js";
+import { typeErasure } from "../ir-option/typescript-text/erase-types.js";
+import { isCommonJsSyntax } from "../ir-option/typescript-text/module-syntax.js";
 import { resolvesToSourceBinding } from "../ir/analysis/ast-scope.js";
 import { importSpecifier } from "../resolve/module-specifiers.js";
 import { ts } from "../ts-api.js";
-import { createProgram, transpileModule } from "../type-checker.js";
 import type { PackageFile, PackageFiles } from "./package-files.js";
 
 /** What another package or a module of Node gives. */
@@ -39,7 +43,8 @@ interface LateRequest {
 
 export interface LinkedPackage {
   readonly files: ReadonlyMap<string, LinkedFile>;
-  readonly program: ts.Program;
+  /** What the names in `sources` mean. */
+  readonly checker: ts.TypeChecker;
   readonly sources: readonly ts.SourceFile[];
   readonly entry: ts.SourceFile;
   /** Those that hold a CommonJS file. */
@@ -53,14 +58,33 @@ export const isTypeScript = (path: string): boolean => /\.[cm]?tsx?$/.test(path)
 const parse = (path: string, text: string): ts.SourceFile =>
   ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
 
-/** The JavaScript of a TypeScript file, in which `import x = require("x")`, an `enum` and a `namespace` are plain code. */
+/** `file` as one of a program that has no other. */
+const alone = (file: ts.SourceFile): ts.TypeChecker => namesOf([file], file, () => undefined);
+
+/** `import a = require("b")` and `export = a` as a module of the language has them. */
+function moduleSyntax(source: ts.SourceFile): string {
+  const edits = source.statements.filter(isCommonJsSyntax).flatMap((statement): readonly TextEdit[] => {
+    const start = statement.getStart();
+    if (ts.isExportAssignment(statement)) return [[start, statement.expression.getStart(), "export default "]];
+    const { name, isTypeOnly, modifiers, moduleReference } = statement as ts.ImportEqualsDeclaration;
+    if (isTypeOnly) return [];
+    const { expression } = moduleReference as ts.ExternalModuleReference;
+    const imported = ts.isStringLiteral(expression)
+      ? `import * as ${name.text} from ${expression.getText()};`
+      : `const ${name.text} = require(${expression.getText()});`;
+    return [[start, statement.end, imported + (modifiers ? ` export { ${name.text} };` : "")]];
+  });
+  return editText(source.text, edits).text;
+}
+
+/** The JavaScript of a TypeScript file, or its text as it stands where that has an error. */
 function withoutTypes(fileName: string, text: string): string {
-  const isCommonJs = /\bimport\s+\w+\s*=\s*require\b|^\s*export\s*=/m.test(text);
-  const module = isCommonJs ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext;
-  const compilerOptions: ts.CompilerOptions = { module, target: ts.ScriptTarget.ESNext, jsx: ts.JsxEmit.React };
-  const { outputText, diagnostics } = transpileModule(text, { fileName, compilerOptions, reportDiagnostics: true });
-  // Of a file with an error, the text as it stands has one too.
-  return diagnostics?.length ? text : outputText;
+  const parsed = (code: string): ts.SourceFile => ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true);
+  const written = parsed(text);
+  if (syntaxErrors(written).length > 0) return text;
+  const source = parsed(moduleSyntax(written));
+  const erasure = { javaScriptName: undefined, hasEnum: true, hasJavaScript: true, olderDecorators: false };
+  return editText(source.text, typeErasure(source, { checker: alone(source), ...erasure })).text;
 }
 
 function readFile(path: string, file: PackageFile): LinkedFile {
@@ -151,7 +175,7 @@ export const requestsOf = ({ source, names }: LinkedFile): readonly string[] =>
     ? names.requires.map(({ specifier }) => specifier)
     : source.statements.flatMap((statement) => importSpecifier(statement) ?? []);
 
-export function linkPackage({ files: texts, entries }: PackageFiles): LinkedPackage {
+export function linkPackage({ files: texts, entries }: Pick<PackageFiles, "files" | "entries">): LinkedPackage {
   const files = new Map([...texts].map(([path, file]) => [path, readFile(path, file)]));
   const isCommonJs = (path: string): boolean => files.get(path)?.names !== undefined;
   const linked = new Map(
@@ -161,38 +185,27 @@ export function linkPackage({ files: texts, entries }: PackageFiles): LinkedPack
   const entry = parse(ENTRY, entryText(files, published.size > 0 ? published : files.keys()));
   const sloppy = new Set([...linked.keys()].filter(isCommonJs).map((path) => linked.get(path)!));
   linked.set(ENTRY, entry);
-  const targetOf = (specifier: string, from: string): string | undefined => {
-    if (linked.has(specifier)) return specifier;
-    const target = files.get(from)?.file.target(specifier);
-    return target && "file" in target ? target.file : undefined;
+  const moduleOf = (specifier: string, from: string): ts.SourceFile | undefined => {
+    const target = linked.has(specifier) ? { file: specifier } : files.get(from)?.file.target(specifier);
+    // A Python file is none of `files`: what it gives is unknown, like what another package does.
+    return target && "file" in target ? linked.get(target.file) : undefined;
   };
-  return { files, program: programOf(linked, targetOf), sources: [...linked.values()], entry, sloppy };
+  const sources = [...linked.values()];
+  return { files, checker: namesOf(sources, entry, moduleOf), sources, entry, sloppy };
 }
 
-function programOf(
-  sources: ReadonlyMap<string, ts.SourceFile>,
-  targetOf: (specifier: string, from: string) => string | undefined,
-): ts.Program {
-  const options: ts.CompilerOptions = {
-    allowJs: true,
-    noLib: true,
-    target: ts.ScriptTarget.Latest,
-    module: ts.ModuleKind.ESNext,
+/** What the names in `sources` mean. */
+function namesOf(
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+  moduleOf: (specifier: string, from: string) => ts.SourceFile | undefined,
+): ts.TypeChecker {
+  const options: ts.CompilerOptions = { allowJs: true, target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext };
+  const program: NamedFiles = {
+    getSourceFiles: () => sources,
+    getCompilerOptions: () => options,
+    moduleOf: (specifier) =>
+      ts.isStringLiteralLike(specifier) ? moduleOf(specifier.text, specifier.getSourceFile().fileName) : undefined,
   };
-  const resolved = (name: string, from: string): ts.ResolvedModuleWithFailedLookupLocations => {
-    const resolvedFileName = targetOf(name, from);
-    return { resolvedModule: resolvedFileName ? { resolvedFileName, extension: ts.Extension.Js } : undefined };
-  };
-  return createProgram([...sources.keys()], options, {
-    getSourceFile: (name) => sources.get(name),
-    fileExists: (name) => sources.has(name),
-    readFile: (name) => sources.get(name)?.text,
-    resolveModuleNameLiterals: (literals, from) => literals.map(({ text }) => resolved(text, from)),
-    getDefaultLibFileName: () => "lib.d.ts",
-    writeFile: () => {},
-    getCurrentDirectory: () => "/",
-    getCanonicalFileName: (name) => name,
-    useCaseSensitiveFileNames: () => true,
-    getNewLine: () => "\n",
-  });
+  return ownChecker(program, entry);
 }

@@ -1,17 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8381) Hand-written neutral programs that run on both backends.
+import { isDeepStrictEqual } from "node:util";
 import { lowerToLinearMemory } from "../../src/backend/linear/module-lowering.js";
 import { widenNonDefaultableTypes } from "../../src/compiler/output.js";
 import { emitBinary } from "../../src/emit/binary.js";
 import { createEmptyModule } from "../../src/ir/types.js";
+import { walkInstructionDag } from "../../src/wasm/model/instruction-walk.js";
 import type { ValType } from "../../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../../src/wasm/model/neutral-instructions.js";
 import type { RecordRole } from "../../src/wasm/model/record-roles.js";
 import { forgetCode } from "../../src/wasm/physical/code-columns.js";
 import { neutralProgram } from "../../src/wasm/physical/neutral-program.js";
-import { gcProgram } from "../../src/wasm/physical/neutral-to-gc.js";
+import { type Packed, unpackModule } from "../../src/wasm/physical/packed-code.js";
+import { toGcModule } from "../../src/wasm/physical/packed-gc-form.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
+import { inColumns, inGcForm } from "./gc-module.js";
 
 export const BACKENDS = ["wasmgc", "linear"] as const;
 export type Backend = (typeof BACKENDS)[number];
@@ -34,7 +38,16 @@ export function withNewBodies(mod: NeutralModule): NeutralModule {
   forgetCode();
   return { ...mod, functions: mod.functions.map((fn) => ({ ...fn, body: [...fn.body] })) };
 }
-export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(gcProgram(program));
+type ColumnStep = (mod: Packed<NeutralModule>) => Packed<NeutralModule>;
+/** `mod` after a pass over code in columns. */
+export const onColumns = (pass: ColumnStep, mod: NeutralModule): NeutralModule => unpackModule(pass(inColumns(mod)));
+/** Whether the pass answers the module that it gets, with the same code. */
+export function declines(pass: ColumnStep, mod: NeutralModule): boolean {
+  const packed = inColumns(mod);
+  const before = unpackModule<NeutralModule>(packed);
+  return pass(packed) === packed && isDeepStrictEqual(unpackModule(packed), before);
+}
+export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(toGcModule(inColumns(program)));
 
 /** The module a backend makes of the program `build` writes into a ledger. */
 export function lower(backend: Backend, build: (tx: PhysicalModuleReservations) => void) {
@@ -44,7 +57,7 @@ export function lower(backend: Backend, build: (tx: PhysicalModuleReservations) 
   tx.seal();
   widenNonDefaultableTypes(module);
   const program = neutralProgram(module);
-  return backend === "linear" ? lowerToLinearMemory(program) : gcProgram(program);
+  return backend === "linear" ? lowerToLinearMemory(program) : inGcForm(program);
 }
 /** The exports of the same module. */
 export function run(backend: Backend, build: (tx: PhysicalModuleReservations) => void): Exports {
@@ -95,4 +108,15 @@ export function outcome(call: () => number | bigint): number | bigint | "trap" {
     if (error instanceof WebAssembly.RuntimeError) return "trap";
     throw error;
   }
+}
+
+/** The rows of the instructions of `mod` in `packed`, which holds the same code. */
+export function rowsOf(mod: NeutralModule, packed: Packed<NeutralModule>): Map<NeutralInstr, number> {
+  const rows = new Map<NeutralInstr, number>();
+  for (const [index, { body }] of mod.functions.entries()) {
+    const ops: NeutralInstr[] = [];
+    walkInstructionDag(body, (op) => void ops.push(op));
+    packed.code.walk(packed.functions[index]!.list, (row) => void rows.set(ops.shift()!, row));
+  }
+  return rows;
 }

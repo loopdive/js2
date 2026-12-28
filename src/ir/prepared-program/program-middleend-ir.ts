@@ -8,6 +8,7 @@ import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { callsOfProgram, reentryAmong, reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
+import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
 import { describeCalls } from "../passes/describe-calls.js";
@@ -167,12 +168,13 @@ export function optimizePreparedIrProgramIr(
   if (standalone && truthTells)
     replaceFunctions(functions, specializePreparedKindTests(functions, pipeline.unboxesBooleans));
   let calls = callsOfProgram(functions);
+  const dividesLoops = controls.threads === true && backend === "linear" && standalone;
   // The tests of a copy bound its variables too, so it is made before the tested values are split.
   replaceEach(functions, (fn) =>
-    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
+    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))), dividesLoops)),
   );
-  const ranges = narrowNumbers(functions, pipeline);
-  if (controls.threads && backend === "linear" && standalone) {
+  const ranges = narrowNumbers(functions, checkBounds(functions, pipeline), pipeline);
+  if (dividesLoops) {
     replaceFunctions(
       functions,
       divideLoops(functions, (unit) => derived.add(unit)),
@@ -259,21 +261,35 @@ function replaceEach(functions: IrFunction[], next: (fn: IrFunction) => IrFuncti
   functions.forEach((fn, index) => (functions[index] = next(fn)));
 }
 
+/** Copies the loops that gain integers by a check of their bounds. Answers the ranges, if any that still hold. */
+function checkBounds(functions: IrFunction[], { allocations, exported, limits }: Pipeline): ProgramRanges | undefined {
+  if (!limits.checksLoopBounds) return undefined;
+  const ranges = new ProgramRanges(functions, exported);
+  let holds = true;
+  replaceEach(functions, (fn) => {
+    const next = checkLoopBounds(fn, (copied) => ranges.rangesOf(copied), allocations);
+    holds &&= next === fn;
+    return next;
+  });
+  return holds ? ranges : undefined;
+}
+
 /**
  * Computes numbers that are proven to be integers as such, or checks the proofs in a program that is to keep f64. Answers
- * what is known of the places of the program.
+ * what is known of the places of the program. `known` are the ranges of `functions`, if there are any yet.
  */
-function narrowNumbers(functions: IrFunction[], pipeline: Pipeline): ProgramRanges {
+function narrowNumbers(functions: IrFunction[], known: ProgramRanges | undefined, pipeline: Pipeline): ProgramRanges {
   const { controls, exported } = pipeline;
   const isChecked = controls.checkProofs;
-  const ranges = (isChecked ? undefined : divideNumbers(functions, pipeline)) ?? new ProgramRanges(functions, exported);
+  const integers = known ?? new ProgramRanges(functions, exported);
+  const ranges =
+    isChecked || divideNumbers(functions, integers, pipeline) ? integers : new ProgramRanges(functions, exported);
   replaceFunctions(functions, (isChecked ? checkProofs : narrowIntegers)(functions, ranges));
   return ranges;
 }
 
-/** Uses integer division and integer math where a quotient is proven. Answers the ranges if they still hold. */
-function divideNumbers(functions: IrFunction[], { passes, exported }: Pipeline): ProgramRanges | undefined {
-  const ranges = new ProgramRanges(functions, exported);
+/** Uses integer division and integer math where a quotient is proven. Answers whether `ranges` still hold. */
+function divideNumbers(functions: IrFunction[], ranges: ProgramRanges, { passes }: Pipeline): boolean {
   let holds = true;
   replaceEach(functions, (fn) => {
     if (fn.asyncPlan) return fn;
@@ -285,7 +301,7 @@ function divideNumbers(functions: IrFunction[], { passes, exported }: Pipeline):
     holds &&= next === fn;
     return next;
   });
-  return holds ? ranges : undefined;
+  return holds;
 }
 
 /** The passes that need no other function of the program, but for what `ranges` and `reentryOf` know of it. */

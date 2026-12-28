@@ -3,7 +3,7 @@
 import { boundArguments, refuseKeywords } from "./arguments.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { eachOf, isGenerator } from "./comprehensions.js";
-import { append, elementAt } from "./containers.js";
+import { append, elementAt, sliceBound } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { callInstance } from "./generic.js";
 import { lowerIterable, sort } from "./iteration.js";
@@ -78,13 +78,13 @@ export function extend(body: PythonBody, list: ListValue, more: Expression): voi
 
 /** `del list[index]` */
 export function deleteFrom(body: PythonBody, list: ListValue, index: Expression): void {
-  const int = (value: Expression): PythonValue => body.valueAs(value, "int", "an index");
   if (index.kind !== "slice") {
-    runLists(body, "_delete", [list, int(index)], index);
+    runLists(body, "_delete", [list, body.valueAs(index, "int", "an index")], index);
     return;
   }
   if (index.step) refuse("a slice with a step is not supported", index);
-  const start = index.start ? int(index.start) : intConstant(body, 0);
-  const stop = index.stop ? int(index.stop) : intConstant(body, MAX_INT);
+  const bound = (value: Expression): PythonValue => sliceBound(body, body.value(value, "int"), value);
+  const start = index.start ? bound(index.start) : intConstant(body, 0);
+  const stop = index.stop ? bound(index.stop) : intConstant(body, MAX_INT);
   runLists(body, "_delete_part", [list, start, stop], index);
 }

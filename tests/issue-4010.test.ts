@@ -360,7 +360,7 @@ describe("#4010 S2 — delete is real on a non-$Object receiver's own-property s
   const f: any = Array.prototype.push;
   if (typeof f.name !== "string") return 0;
   delete f.name;
-  return f.name === undefined ? 1 : 2;
+  return f.name === "" ? 1 : 2;             // Function.prototype.name
 }`),
     ).toBe(1);
   });
@@ -439,10 +439,10 @@ describe("#4010 S3 — the -684 mechanism, isolated and closed at the source", (
       await run(`export function test(): number {
   const f: any = Array.prototype.push;
   if (typeof f.name !== "string") return 0;
-  f.name = "unlikelyValue";
-  if (f.name !== "push") return 3;          // precondition: the write is shadowed
+  try { f.name = "unlikelyValue"; } catch (e) {}
+  if (f.name !== "push") return 3;          // precondition: the write is refused
   delete f.name;
-  return f.name === undefined ? 1 : (f.name === "unlikelyValue" ? 2 : 4);
+  return f.name === "" ? 1 : (f.name === "unlikelyValue" ? 2 : 4);
 }`),
     ).toBe(1);
   });
@@ -455,22 +455,21 @@ describe("#4010 S3 — the -684 mechanism, isolated and closed at the source", (
       await run(`export function test(): number {
   const f: any = Array.prototype.push;
   if (typeof f.name !== "string") return 0;
-  f.name = "unlikelyValue";
+  try { f.name = "unlikelyValue"; } catch (e) {}
   delete f.name;
   return Object.prototype.hasOwnProperty.call(f, "name") ? 2 : 1;
 }`),
     ).toBe(1);
   });
 
-  it("the refusal is scoped to LIVE metadata — after delete, assignment lands", async () => {
-    // §10.1.9 refuses only because `name` exists and is non-writable. Once it is
-    // deleted the property is gone, so an assignment must create a fresh own
-    // property. A refusal that outlived the metadata would be a new defect.
+  it("the refusal is scoped to LIVE metadata — after delete, a define lands", async () => {
+    // Once `name` is deleted, a define creates a fresh own property. (An assignment
+    // is still refused: Function.prototype.name is inherited and non-writable.)
     expect(
       await run(`export function test(): number {
   const f: any = Array.prototype.push;
   delete f.name;
-  f.name = "fresh";
+  Object.defineProperty(f, "name", { value: "fresh" });
   return f.name === "fresh" ? 1 : 2;
 }`),
     ).toBe(1);
@@ -481,7 +480,7 @@ describe("#4010 S3 — the -684 mechanism, isolated and closed at the source", (
       await run(`export function test(): number {
   const f: any = Array.prototype.push;
   if (typeof f.length !== "number") return 0;
-  f.length = 999;
+  try { f.length = 999; } catch (e) {}
   if (f.length === 999) return 3;           // precondition: the write is refused
   delete f.length;
   return Object.prototype.hasOwnProperty.call(f, "length") ? 2 : 1;
@@ -508,7 +507,7 @@ describe("#4010 S3 — the capability matrix's array + function rows", () => {
       await run(`export function test(): number {
   const a: any = [1]; a.q = 12;
   const h1 = Object.prototype.hasOwnProperty.call(a, "q");
-  const h2 = (Object as any).hasOwn(a, "q");
+  const h2 = Object.hasOwn(a, "q");
   const h3 = ("q" in a);
   return (h1 && h2 && h3) ? 1 : 2;
 }`),

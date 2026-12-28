@@ -22,6 +22,7 @@ import { forgetCode } from "../src/wasm/physical/code-columns.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
 import { neutralModule } from "./helpers/neutral-programs.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -30,6 +31,9 @@ const script = `
   function read(o) { return o.foo; }
   note(read(new Number(1))); note(read(new Boolean(false))); note(read(new String("s")));
   function C(o) { this.options = o; }
+  // The tests of fields are for programs with compact records; those with wide records read fields another way (#9685).
+  function Small() { this.a = 1; this.b = 2; this.c = 3; this.d = 4; }
+  new Small();
   ${Array.from({ length: 132 }, (_, i) => `C.prototype.f${i} = ${i};`).join("\n")}
   C.prototype.touch = function() {
     note(this.f0); note(this.f1); note(this.f2); note(this.f3); note(this.f4); note(this.f5);
@@ -103,7 +107,7 @@ it("uses the evaluated root and only reads an exact live own data slot", async (
     expect(result.errors.filter((e) => e.severity !== "warning")).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    observe(structuredClone(emission.mock.calls.at(-1)![0]));
+    observe(structuredClone(lastEmitted(emission)!));
   } finally {
     emission.mockRestore();
   }

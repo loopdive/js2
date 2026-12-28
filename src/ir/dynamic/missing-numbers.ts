@@ -3,32 +3,37 @@
  * (#8993) What the NaN in a number out of memory of numbers may be: the `undefined` of a missing element, or NaN itself.
  * As a key the two differ. `X[NaN]` is no element and no property of a typed array, and `X[undefined]` is the property
  * "undefined", which a store creates and a read finds. So a key that may be missing is a number only if it is NaN for no
- * other reason; if it may be both it stays the dynamic value (#9148).
+ * other reason; if it may be both it stays the dynamic value (#9148). (#10104) So does the operand of an equality:
+ * {@link areComparable}.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions, storedValue } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { someYieldedValue, yieldsEitherOperand } from "../analysis/carrier-expression.js";
+import { someYieldedValue, yieldsEitherOperand, yieldsUndefinedLeft } from "../analysis/carrier-expression.js";
 import { numericLiteralValue } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
-import { appliedOperator, compoundStepOperator, isBitwiseOperator } from "../analysis/operand-admissibility.js";
+import {
+  appliedOperator,
+  compoundStepOperator,
+  isBitwiseOperator,
+  isUpdate,
+} from "../analysis/operand-admissibility.js";
 import { reachingWrites } from "../analysis/reaching-writes.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { type CallsInSight, calledFunction, type NamedFunction, passedArguments } from "../functions/calls-in-sight.js";
 import { returnedExpressions } from "../functions/function-body-shape.js";
-import { isUpdate } from "./number-consumers.js";
 import type { InitializedLocal } from "./proven-numbers.js";
 
 export interface MissingNumberProgram {
-  readonly oracle: TypeOracle;
+  readonly oracle: Pick<TypeOracle, "aliasedValueDeclarationOf" | "valueDeclarationOf" | "variableDeclarationOf">;
   readonly solved: FixpointQuestions;
   readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   readonly calls: () => CallsInSight;
   readonly findsElement: (read: ts.ElementAccessExpression) => boolean;
-  /** An element there is may be NaN or infinite, or a property a store under a missing key made may be NaN. */
-  readonly mayHoldNonFinite: (array: ts.Expression) => boolean;
+  /** It may read an element that is NaN or infinite, or a property NaN that a store under a missing key made. */
+  readonly mayReadNonFinite: (read: ts.ElementAccessExpression) => boolean;
 }
 
 export interface MissingNumbers {
@@ -38,8 +43,15 @@ export interface MissingNumbers {
   readonly mayBeNaN: (value: ts.Expression) => boolean;
 }
 
+/** Two missing elements are equal, and two NaN are not. Whether the numbers show which of the two they are. */
+export const areComparable = (
+  { mayBeMissing, mayBeNaN }: MissingNumbers,
+  value: ts.Expression,
+  other: ts.Expression,
+): boolean => !mayBeMissing(value) || !mayBeMissing(other) || (!mayBeNaN(value) && !mayBeNaN(other));
+
 export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
-  const { oracle, solved, isInitializedLocal, otherWrites, findsElement, mayHoldNonFinite, calls } = program;
+  const { oracle, solved, isInitializedLocal, otherWrites, findsElement, mayReadNonFinite, calls } = program;
   const writesSeenBy = new Map<InitializedLocal, ReturnType<typeof reachingWrites>>();
   /** The writes of `local` that `read` may see. */
   const seenWrites = (local: InitializedLocal, writes: readonly IdentifierWrite[], read: ts.Identifier) => {
@@ -70,20 +82,27 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
     someYieldedValue(skipOuterExpressions(value), (yielded) => {
       const node = skipOuterExpressions(yielded);
       if (ts.isElementAccessExpression(node)) return !findsElement(node);
-      if (yieldsEitherOperand(node)) return mayBeMissing(node.left) || mayBeMissing(node.right);
+      if (yieldsEitherOperand(node))
+        return (yieldsUndefinedLeft(node) && mayBeMissing(node.left)) || mayBeMissing(node.right);
       if (localOf(node)) return readsMissing(node as ts.Identifier);
       if (vectorMethodCall(node)?.method.result === "element") return true;
-      // Any other variable with a number in it, or call that answers one, gives no value that may be missing.
+      const variable = ts.isIdentifier(node) ? oracle.valueDeclarationOf(node) : undefined;
+      if (variable) return holdsMissing(variable);
+      // Any other call that answers a number gives no value that may be missing.
       const fn = calleeOf(node);
       return fn !== undefined && answersMissing(fn);
     });
   const readsMissing = reads(mayBeMissing);
+  const holdsMissing = solved(
+    (variable: ts.Declaration): boolean =>
+      valuesOf(variable)?.some((value) => value !== undefined && mayBeMissing(value)) === true,
+  );
   const mayBeNaN = (value: ts.Expression): boolean =>
     someYieldedValue(skipOuterExpressions(value), (yielded) => {
       const node = skipOuterExpressions(yielded);
       if (staticIntegerRange({ oracle }, node) || numericLiteralValue(node) !== undefined) return false;
       if (isNegation(node)) return makesNaN(node.operand);
-      if (ts.isElementAccessExpression(node)) return mayHoldNonFinite(node.expression);
+      if (ts.isElementAccessExpression(node)) return mayReadNonFinite(node);
       const operation = numberOperation(node);
       if (operation) return operationMayBeNaN(operation);
       if (localOf(node)) return readsNaN(node as ts.Identifier);
@@ -112,7 +131,7 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
   /** The operand, which makes no NaN itself, is finite. */
   const isBounded = (operand: ts.Expression): boolean => {
     const node = skipOuterExpressions(operand);
-    if (ts.isElementAccessExpression(node)) return !mayHoldNonFinite(node.expression);
+    if (ts.isElementAccessExpression(node)) return !mayReadNonFinite(node);
     return Number.isFinite(numericLiteralValue(node)) || staticIntegerRange({ oracle }, node) !== undefined;
   };
   const readsNaN = reads(mayBeNaN);
@@ -124,13 +143,17 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
     solved((fn: NamedFunction): boolean => returnedExpressions(fn)?.some(asked) !== false);
   const answersMissing = answers(mayBeMissing);
   const answersNaN = answers(mayBeNaN);
-  /** (#9121) The parameter or variable is given NaN, or a missing element, which it holds as NaN. */
-  const holdsNaN = solved((variable: ts.Declaration): boolean => {
+  /** (#9121) What the parameter or variable is given, `undefined` for a store that no one expression says. */
+  const valuesOf = (variable: ts.Declaration): readonly (ts.Expression | undefined)[] | undefined => {
     const given = ts.isParameter(variable) ? passedArguments(variable, calls()) : initialValue(variable);
     const { name } = variable as ts.NamedDeclaration;
-    const written = name && ts.isIdentifier(name) ? otherWrites(name)?.map(writtenValue) : undefined;
-    return !given || !written || [...given, ...written].some((value) => value === undefined || makesNaN(value));
-  });
+    const written = name && ts.isIdentifier(name) ? otherWrites(name) : undefined;
+    return given && written && [...given, ...written.map(writtenValue)];
+  };
+  const holdsNaN = solved(
+    (variable: ts.Declaration): boolean =>
+      valuesOf(variable)?.every((value) => value !== undefined && !mayBeNaN(value)) !== true,
+  );
   return { mayBeMissing, mayBeNaN };
 }
 

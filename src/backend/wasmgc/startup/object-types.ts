@@ -9,6 +9,7 @@ import { ANY_OBJECT } from "../../../wasm/model/neutral-instructions.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
 export interface Slot {
+  readonly weakCollectionList?: number;
   readonly type: ValType;
   readonly mutable: boolean;
 }

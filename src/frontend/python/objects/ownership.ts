@@ -84,7 +84,7 @@ export class Ownership {
    * asks. The references `given`, which `take` answered, are for `lower`.
    */
   within<T>(lower: () => T, given: readonly IrValueId[] = []): T {
-    if (!this.body.objects) return lower();
+    if (!this.body.runtime) return lower();
     const outer = this.temporaries;
     this.temporaries = new Set(given);
     const result = lower();
@@ -137,7 +137,7 @@ export class Ownership {
 
   /** Emit the code in front of a `finally`, which still needs the variables after a `return` there. */
   beforeFinally(lower: () => void): void {
-    if (!this.body.objects?.knowledge.isUsed) {
+    if (!this.body.runtime?.knowledge.isUsed) {
       lower();
       return;
     }
@@ -180,8 +180,8 @@ export class Ownership {
   private count(id: IrValueId, ofObject: string, ofInteger: string): void {
     const { body } = this;
     const { builder } = body;
-    if (isAddress(builder.typeOf(id))) body.objects!.callWithoutResult(body, ofObject, id);
-    else body.rarely(isNaNumber(body, id), () => body.objects!.callWithoutResult(body, ofInteger, id));
+    if (isAddress(builder.typeOf(id))) body.runtime!.callWithoutResult(body, ofObject, id);
+    else body.rarely(isNaNumber(body, id), () => body.runtime!.callWithoutResult(body, ofInteger, id));
   }
 
   private note(slot: number, value: number): void {

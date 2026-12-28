@@ -14,6 +14,7 @@ import { type FreeIndices, ModuleAdditions } from "../module-additions.js";
 import { OBJECT, repeat, setGlobal } from "./code.js";
 import { call, get, I32, i32, op, set, tee, when } from "../../../wasm/model/instruction-builders.js";
 import { StreamReader } from "./stream-reader.js";
+import { markWeakRoots } from "./weak-roots.js";
 import { ObjectStream } from "./object-stream.js";
 import { nullOf, type ObjectTypes, slotAt } from "./object-types.js";
 import type { StartedHeap, StartedValue } from "./started-heap.js";
@@ -77,6 +78,7 @@ export class ObjectLoader {
       ...filled,
       ...set,
       ...[...constants.unfilled].flatMap((array) => this.#fillArray(array)),
+      ...markWeakRoots(this.#loaded),
     ];
   }
 

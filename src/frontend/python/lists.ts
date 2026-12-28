@@ -2,7 +2,7 @@
 /** How a list is made, and its elements at places that exist. */
 import { IN_BOUNDS, type IrValueId } from "../../ir/core/nodes.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
-import { elementStorage, isList, type ListType } from "./types.js";
+import { elementStorage, INTEGER, isList, type ListType } from "./types.js";
 
 export const isListValue = (value: PythonValue): value is ListValue => isList(value.type);
 
@@ -12,11 +12,19 @@ export function newList(body: PythonBody, type: ListType, values: readonly Pytho
   return { type, id: body.builder.emitVecNewFixed(ids, storage, type.irType) };
 }
 
-export function itemAt(body: PythonBody, { type, id }: ListValue, place: IrValueId): PythonValue {
-  const { element } = type;
-  return body.fromStorage(element, body.builder.emitVecGet(id, place, elementStorage(element), IN_BOUNDS));
+/** A long integer has a reference of its own, since the program can put another value in its place before its use. */
+export function itemAt(body: PythonBody, list: ListValue, place: IrValueId): PythonValue {
+  const { element } = list.type;
+  return body.shared(element, itemOf(body, list, place));
 }
 
-export function setItemAt(body: PythonBody, { type, id }: ListValue, place: IrValueId, value: PythonValue): void {
-  body.builder.emitVecSet(id, place, body.intoStorage(value, elementStorage(type.element)), IN_BOUNDS);
+export function setItemAt(body: PythonBody, list: ListValue, place: IrValueId, value: PythonValue): void {
+  const { element } = list.type;
+  const id = body.intoStorage(value, elementStorage(element));
+  const before = element === INTEGER && itemOf(body, list, place);
+  body.builder.emitVecSet(list.id, place, id, IN_BOUNDS);
+  if (before) body.ownership.release(before);
 }
+
+const itemOf = ({ builder }: PythonBody, { type, id }: ListValue, place: IrValueId): IrValueId =>
+  builder.emitVecGet(id, place, elementStorage(type.element), IN_BOUNDS);

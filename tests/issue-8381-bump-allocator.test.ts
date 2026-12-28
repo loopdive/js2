@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { BumpAllocator } from "../src/backend/linear/bump-allocator.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule } from "../src/ir/types.js";
+import type { Instr } from "../src/wasm/model/instructions.js";
 
 interface Heap {
   readonly memory: WebAssembly.Memory;
@@ -19,6 +20,12 @@ function instantiate(firstFree: number, maxPages?: number): Heap {
         return module.functions.push({ name, typeIdx, locals: declared, body: body(), exported: false }) - 1;
       },
       addGlobal: (global) => module.globals.push(global) - 1,
+      variable(name, value) {
+        const known = module.globals.findIndex((global) => global.name === name);
+        const init: Instr[] = [{ op: "i32.const", value }];
+        return known < 0 ? this.addGlobal({ name, type: { kind: "i32" }, mutable: true, init }) : known;
+      },
+      hasVariable: (name) => module.globals.some((global) => global.name === name),
     },
     firstFree,
   );

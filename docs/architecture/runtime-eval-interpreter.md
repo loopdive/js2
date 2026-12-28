@@ -4,6 +4,7 @@
 > [known sets of source strings](../../tests/issue-9378-texts-passed-to-eval.test.ts).
 > The engine choices below do not configure that path. Consult the
 > [option rules](../../src/ir-option/options.ts) before using a provider option.
+> The interpreter of Part II was removed unused on 2026-12-27 (#10186).
 
 **Status:** architecture (this document) — decomposes the standing strategy
 proposal #1584 into a staged, landable roadmap and records the strategy

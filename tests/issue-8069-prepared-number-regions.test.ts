@@ -15,7 +15,8 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
+import { emitGc, neutralModule, onColumns } from "./helpers/neutral-programs.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 // (#9025) Every read off an unknown value shares its base selector. Only this version runs its primitive arms.
 const receivers = `
@@ -121,7 +122,7 @@ it("preserves numeric results, coercion order and throws with and without reads 
       expect(requiredPreparedAbortBodies(result)).toEqual([]);
       const binary = new WebAssembly.Module(Uint8Array.from(result.binary));
       expect(WebAssembly.Module.imports(binary)).toEqual([]);
-      const captured = spy.mock.calls.at(-1)?.[0];
+      const captured = lastEmitted(spy);
       if (!captured) throw new Error("Missing Prepared emission");
       expect(captured.functions.some((fn) => fn.name === "__property_read_base")).toBe(true);
       const counted = instrument(captured);
@@ -221,7 +222,7 @@ it("shares signed i32 boxing without changing unsigned conversion or Number valu
     });
   }
   const closed = internalGcCarriers(base);
-  const mod = projectClosedEqref(specializeNumberRegions(base, closed));
+  const mod = onColumns((packed) => projectClosedEqref(specializeNumberRegions(base, packed)), closed);
   const helpers = mod.functions.filter(({ name }) => name === "__box_signed_i32");
   expect(helpers).toHaveLength(1);
   const helper = helpers[0]!;
@@ -306,7 +307,7 @@ it("uses the current local's dominating i32 range only where every possible valu
     base.functions.push({ name, typeIdx: 4, exported: true, locals: [], body });
   }
   const closed = internalGcCarriers(base);
-  const optimized = projectClosedEqref(specializeNumberRegions(base, closed));
+  const optimized = onColumns((packed) => projectClosedEqref(specializeNumberRegions(base, packed)), closed);
   const baseline = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(base)))).exports;
   const chosen = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(optimized)))).exports;
   for (const [index, [name, { direct }]] of Object.entries(subjects).entries()) {
