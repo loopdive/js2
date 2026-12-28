@@ -94,13 +94,13 @@ function runTest(tools: Toolchain, result: CompileResult, lines: string[]): stri
   }
 }
 
-/** Why a script that printed `lines` did not pass, if they tell: its last word is `END` and null. */
-export function endingOf(lines: readonly string[]): string | undefined {
+/** Only a clean end can confirm a skip. A missing end or a reported error takes precedence. */
+export function endingOf(lines: readonly string[]): Pick<Observation, "ending" | "skipped"> {
   const end = lines.findLast((line) => line.startsWith(END));
-  if (end === undefined) return "the program did not come to its end";
-  // `common.skip`, in the test's own words.
-  const skipped = lines.find((line) => line.startsWith("1..0 # Skipped"));
-  return (JSON.parse(end.slice(END.length)) as string | null) ?? skipped;
+  if (end === undefined) return { ending: "the program did not come to its end" };
+  const ending = JSON.parse(end.slice(END.length)) as string | null;
+  if (ending !== null) return { ending };
+  return { skipped: lines.find((line) => line.startsWith("1..0 # Skipped")) };
 }
 
 /**
@@ -118,9 +118,10 @@ export async function measureFile(
   const flags = flagsOf(readFileSync(path, "utf8"));
   const source = new NodeLibrary(checkout);
   const test = loadTestGraph(path, checkout, source);
-  const { missingModules, sources, script, unverified } = test;
-  // A script tells of these where it asks for one.
-  const conditionalModules = script || test.modules ? [] : test.conditionalModules;
+  const { missingModules, sources, unverified } = test;
+  // Both entry kinds report conditional requests at the end of the program.
+  const launched = test.script ?? test.modules;
+  const conditionalModules = launched ? [] : test.conditionalModules;
   const row = (observed: Omit<Observation, "missingModules" | "conditionalModules">): object => ({
     file,
     ...verdictOf({ missingModules, conditionalModules, ...observed }),
@@ -140,6 +141,6 @@ export async function measureFile(
   const lines: string[] = [];
   const thrown = runTest(tools, compiled, lines);
   if (thrown !== undefined) return { ...row({ thrown, unverified }), compileMs };
-  const ending = (script || test.modules) && endingOf(lines);
-  return { ...row({ ending, unverified: [...unverified, ...rejectedSources(sources)] }), compileMs };
+  const ending = launched ? endingOf(lines) : {};
+  return { ...row({ ...ending, unverified: [...unverified, ...rejectedSources(sources)] }), compileMs };
 }

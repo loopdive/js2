@@ -162,8 +162,16 @@ describe("ES entry on the same compiled Node library", () => {
     expect(row).toMatchObject({ status: "fail", reason: "not provided: the module 'internal/process/task_queues'" });
   }, 300_000);
 
-  it("counts an explicit skip as a failure", async () => {
-    const observation = await compare('import "node:path"; console.log("1..0 # Skipped: fixture");');
-    expect(observation.row).toMatchObject({ status: "fail", reason: "1..0 # Skipped: fixture" });
-  }, 300_000);
+  it.each([
+    ["fixture", "fail"],
+    ["Windows only", "platform-skip"],
+  ])(
+    "classifies an explicit skip for %s just like a script",
+    async (why, status) => {
+      const reason = `1..0 # Skipped: ${why}`;
+      const observation = await compare(`import "node:path"; console.log(${JSON.stringify(reason)});`);
+      expect(observation.row).toMatchObject({ status, reason });
+    },
+    300_000,
+  );
 });
