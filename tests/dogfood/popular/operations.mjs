@@ -122,10 +122,8 @@ export const popularSpecs = {
     Number(Boolean(p.sync(s, { nothrow: true }))),
   ),
   "react-is": probe("isValidElementType(type)", ["div", "", "main"], (p, s) => Number(p.isValidElementType(s || null))),
-  postcss: probe(
-    "postcss.parse(css).nodes.length",
-    ["a{}", "b{}c{}", "/* x */ a{} b{}"],
-    (p, s) => p.parse(s).nodes.length,
+  postcss: privateNodeSpec(
+    probe("postcss.parse(css).nodes.length", ["a{}", "b{}c{}", "/* x */ a{} b{}"], (p, s) => p.parse(s).nodes.length),
   ),
   zod: probe(
     "z.string().min(2).safeParse",
@@ -206,3 +204,8 @@ export const popularSpecs = {
     true,
   ),
 };
+
+/** Package entries and performance drivers share the same instance-local Node modules. */
+export function privateNodeSpec(spec) {
+  return Object.freeze({ ...spec, privateFs: true, platform: "node" });
+}
