@@ -63,3 +63,20 @@ Serving HTTP and sockets directly through WASI 0.3 remains outside this adapter.
 
 Checked the emitted command formats with Wasmtime 52.0.1 and the WIT extracted by jco. The timer test now
 waits for the first timer before sending input, so it is independent of Wasmtime startup time.
+
+## Website compatibility report
+
+Compare the same official Preview 1 commands before and after component adaptation.
+Keep the host baseline separate from JS² compiler results. Exercise TypeScript commands
+with upstream CLI test inputs and expectations, and publish per-case results with the
+exact suite revision.
+
+Measured with the pinned WebAssembly/wasi-testsuite runner and Wasmtime 52.0.1.
+All three TypeScript commands pass on each of six targets. Of 72 upstream programs,
+72 pass directly, 63 through 0.2 and 13 through each 0.3 patch. The remaining 59
+on 0.3 fail to link (57 missing imports and two repeated imports).
+
+The official Rust poll_oneoff_stdio test exposed a missing dependency. Polling stdin
+needs the stdin interface even when a command never imports fd_read. A small WAT
+regression test exercises this independently of the external suite. See
+[the measurement instructions](../../docs/wasi-compatibility.md).

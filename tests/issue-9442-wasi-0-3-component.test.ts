@@ -172,8 +172,15 @@ describe("the component", () => {
   it("asks its host only for the WASI 0.3 interfaces its calls need", async () => {
     const wit: string = await componentWit(await toPreview3Component(await compiled(`console.log("hello");`)));
     const imports = [...wit.matchAll(/^ {2}import (.*);$/gm)].map(([, name]) => name);
-    // Beside the output: the clocks and the exit of the loop that waits for timers.
-    const interfaces = ["cli/types", "cli/stdout", "cli/stderr", "clocks/monotonic-clock", "clocks/system-clock"];
+    // The event loop imports poll_oneoff, which can wait for either stdin or a clock.
+    const interfaces = [
+      "cli/types",
+      "cli/stdin",
+      "cli/stdout",
+      "cli/stderr",
+      "clocks/monotonic-clock",
+      "clocks/system-clock",
+    ];
     expect(imports).toEqual([...interfaces, "cli/exit"].map((name) => `wasi:${name}@0.3.0`));
     expect(wit).toContain("export wasi:cli/run@0.3.0;");
   });
@@ -189,6 +196,20 @@ describe("the component", () => {
 });
 
 describe.skipIf(wasmtime < 46)("a program answers the same on WASI 0.1 and 0.3", () => {
+  it("can poll stdin without importing fd_read (wasi-testsuite poll_oneoff_stdio)", async () => {
+    const core = await parse(`(module
+      (import "wasi_snapshot_preview1" "poll_oneoff" (func $poll (param i32 i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "_start")
+        ;; One FD_READ subscription for descriptor zero.
+        (i32.store8 (i32.const 8) (i32.const 1))
+        (if (call $poll (i32.const 0) (i32.const 48) (i32.const 1) (i32.const 80)) (then unreachable))
+        (if (i32.ne (i32.load (i32.const 80)) (i32.const 1)) (then unreachable))
+        (if (i32.load16_u (i32.const 56)) (then unreachable))
+        (if (i32.ne (i32.load8_u (i32.const 58)) (i32.const 1)) (then unreachable))))`);
+    expect((await sameAsModule(core, { input: ["x"] })).status).toBe(0);
+  });
+
   it("in every call: arguments, environment, directories, files, time, random numbers, waiting", async () => {
     const said = await sameAsModule(await parse(WASI_CALLS_PROBE), {
       options: ["--dir=.", "--env", "NAME=välue", "--env", "EMPTY="],

@@ -104,10 +104,13 @@ const FILES = `
     (export "descriptor" (type $descriptor (eq $outer)))
     (export "get-directories" (func (result (list (tuple (own $descriptor) string)))))))`;
 
+// A command can subscribe to stdin without ever importing fd_read.
+const INPUT_CALLS = ["fd_read", "poll_oneoff"];
+
 /** In the order in which the component imports them. */
 export const INTERFACES: Interface[] = [
   {
-    neededBy: ["fd_read", "fd_write"],
+    neededBy: [...INPUT_CALLS, "fd_write"],
     imports: CLI_ERRORS,
     functions: {
       "stdio-result.read": builtin("future.read $stdio-result async (memory $own)", "(param i32 i32) (result i32)"),
@@ -115,7 +118,7 @@ export const INTERFACES: Interface[] = [
     },
   },
   {
-    neededBy: ["fd_read"],
+    neededBy: INPUT_CALLS,
     imports: usingCliErrors(
       "stdin",
       "stdin",

@@ -30,13 +30,7 @@ export function planComponent(
     options.regExpLink === "separate"
   )
     throw new Error("requires one self-initializing module without separate imports");
-  if (isWasiCommand(options)) {
-    if (!options.component) throw new Error("use --component --wit to describe a WASI Preview 2 command");
-    if (typeof options.wit === "object") throw new Error("the WASI command defines its own WIT package and world");
-    const format = wasiFormat(options.wasiVersion ?? "0.2");
-    if (format === "0.1") throw new Error("WASI 0.1 is a core module");
-    return { finish: (binary) => wrapComponent(binary, format) };
-  }
+  if (isWasiCommand(options)) return planWasiCommand(options);
   if (requestedCompileTarget(options) !== "standalone")
     throw new Error("use --target standalone for libraries or --target wasi for commands");
   const world = componentWorld(ast, targets, lost, options.wit);
@@ -52,6 +46,15 @@ export function planComponent(
       return options.component ? wrapComponent(binary, world) : { wit: world.wit };
     },
   };
+}
+
+/** Link existing Preview 1 commands, including the upstream WASI test programs, just like compiler output. */
+export function planWasiCommand(options: CompileOptions): ComponentPlan {
+  if (!options.component) throw new Error("use --component --wit to describe a WASI Preview 2 command");
+  if (typeof options.wit === "object") throw new Error("the WASI command defines its own WIT package and world");
+  const format = wasiFormat(options.wasiVersion ?? "0.2");
+  if (format === "0.1") throw new Error("WASI 0.1 is a core module");
+  return { finish: (binary) => wrapComponent(binary, format) };
 }
 
 function checkImports(binary: Uint8Array, command: boolean) {
