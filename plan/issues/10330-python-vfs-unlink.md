@@ -54,6 +54,9 @@ image. CPython sees its default cache layout at run time. Previously,
 deleting and recreating a directory could leave stale bytecode behind.
 The regression tests check a late import with an audit hook and compare
 the bytes of two builds. All 25 tests in five interpreter suites pass.
+The permanent reproductions are in
+`tests/issue-10153-python-temporary-files.test.ts` and
+`tests/issue-10156-python-bytecode.test.ts`.
 
 The WASI SDK 29 build used relative CPython source paths, the same source
 date and the Linux SDK's compiler runtime. Rebuilding the unchanged sources
