@@ -31,6 +31,7 @@ import {
   BUILT_IN_KEYS,
   BUILT_IN_LINK,
   BUILT_INS,
+  DEFINE_RECORD_FIELD,
   FREEZE_BUILT_INS,
   MARK_HARDENED,
   RESUME_REALM,
@@ -38,6 +39,8 @@ import {
   TEXT_CALLS,
   UNMARK_HARDENED,
 } from "../../shared/contracts/value-bridge-abi.js";
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { type LaneResolver, onPreparedDynamicLane } from "../functions/prepared-lane.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -143,6 +146,17 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
       emit: ({ builder }, [text, index]) => {
         const native = builder.emitIntrinsic("js.value.as_string", [builder.emitCoerceToExternref(text!)]);
         return builder.emitCall(irIntrinsicFuncRef("js.object.string-char-code-at"), [native, index!], F64);
+      },
+    },
+  ],
+  [
+    DEFINE_RECORD_FIELD,
+    {
+      params: [irDynamic(), TEXT, irDynamic()],
+      emit: ({ builder }, args) => {
+        const [record, key, value] = args.map((arg) => builder.emitCoerceToExternref(arg));
+        emitDefineDataProperty(builder, record!, key!, value!, FULL_DATA_DESCRIPTOR);
+        return null;
       },
     },
   ],
