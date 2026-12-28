@@ -180,7 +180,8 @@ was added after 0.72.0.
 | `-O1` .. `-O4` | Optimizer level. The default is `-O3`. See step 1 for optimizer setup. |
 | `--no-optimize` | Skip the optimizer. |
 | `--wat` | Print the module as text and write no files. |
-| `--component` | Build a [WebAssembly component](cli.md#--component) as a standalone library or a WASI Preview 2 command. |
+| `--component` | Build a [WebAssembly component](cli.md#--component) as a standalone library or a WASI command (default 0.2). |
+| [`--wasi-version`](cli.md#--wasi-version) | Select `0.1`, `0.2`, `0.3` or `latest` with `--target wasi`. |
 | `--wit` | Write the WIT interface alongside the standalone module or component. |
 | `--emit-wat` | Also write the module as text, `add.wat`. |
 | `--mode production` | Set `process.env.NODE_ENV` to `"production"` at compile time. |

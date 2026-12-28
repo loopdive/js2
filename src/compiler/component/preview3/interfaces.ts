@@ -1,18 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// What `calls.wat` asks its host, by WASI 0.3 interface: the import of the component, and how each of its functions
+// What `calls.ts` asks its host, by WASI 0.3 interface: the import of the component, and how each of its functions
 // becomes one of core Wasm. An interface is only imported by a program whose calls need it (`neededBy`).
 
-/** The oldest release with these interfaces: a host with any later 0.3.x takes it too. */
-const VERSION = "0.3.0";
+export interface Interface {
+  neededBy: string[];
+  imports: string;
+  functions: Record<string, { canon: string; type: string }>;
+}
 
 const OWN = "(memory $own) (realloc $realloc)";
-const named = (name) => `"wasi:${name}@${VERSION}"`;
+const named = (name: string) => `"wasi:${name}@VERSION"`;
 
-/** An operation on a stream or a result: it never blocks by itself, `calls.wat` waits. */
-const builtin = (canon, type) => ({ canon, type });
+/** An operation on a stream or a result: it never blocks by itself, `calls.ts` waits. */
+const builtin = (canon: string, type: string) => ({ canon, type });
 /** A function of the interface `$from`. */
-const call = (from, name, type, options = "") => ({
+const call = (from: string, name: string, type: string, options = "") => ({
   canon: `lower (func $${from} "${name}") ${options}`,
   type,
 });
@@ -24,13 +27,13 @@ const CLI_ERRORS = `
   (alias export $cli-types "error-code" (type $cli-error))
   (type $stdio-result (future (result (error $cli-error))))`;
 
-const usingCliErrors = (id, name, signature) => `
+const usingCliErrors = (id: string, name: string, signature: string) => `
   (import ${named(`cli/${name}`)} (instance $${id}
     (alias outer 1 $cli-error (type $errors))
     (export "error-code" (type $error (eq $errors)))
     (export ${signature})))`;
 
-const output = (name) =>
+const output = (name: string) =>
   usingCliErrors(
     name,
     name,
@@ -102,7 +105,7 @@ const FILES = `
     (export "get-directories" (func (result (list (tuple (own $descriptor) string)))))))`;
 
 /** In the order in which the component imports them. */
-export const INTERFACES = [
+export const INTERFACES: Interface[] = [
   {
     neededBy: ["fd_read", "fd_write"],
     imports: CLI_ERRORS,
@@ -118,12 +121,16 @@ export const INTERFACES = [
       "stdin",
       `"read-via-stream" (func (result (tuple (stream u8) (future (result (error $error))))))`,
     ),
-    functions: { stdin: call("stdin", "read-via-stream", "(param i32)", "(memory $own)") },
+    functions: {
+      stdin: call("stdin", "read-via-stream", "(param i32)", "(memory $own)"),
+    },
   },
   ...["stdout", "stderr"].map((name) => ({
     neededBy: ["fd_write"],
     imports: output(name),
-    functions: { [name]: call(name, "write-via-stream", "(param i32) (result i32)") },
+    functions: {
+      [name]: call(name, "write-via-stream", "(param i32) (result i32)"),
+    },
   })),
   {
     neededBy: ["clock_time_get", "poll_oneoff"],
@@ -139,14 +146,18 @@ export const INTERFACES = [
   {
     neededBy: ["clock_time_get", "poll_oneoff", ...FILE_CALLS],
     imports: SYSTEM_CLOCK,
-    functions: { "system-now": call("system", "now", "(param i32)", "(memory $own)") },
+    functions: {
+      "system-now": call("system", "now", "(param i32)", "(memory $own)"),
+    },
   },
   {
     neededBy: ["random_get"],
     imports: `
   (import ${named("random/random")} (instance $random
     (export "get-random-bytes" (func (param "max-len" u64) (result (list u8))))))`,
-    functions: { "random-bytes": call("random", "get-random-bytes", "(param i64 i32)", OWN) },
+    functions: {
+      "random-bytes": call("random", "get-random-bytes", "(param i64 i32)", OWN),
+    },
   },
   {
     neededBy: ["args_get", "args_sizes_get", "environ_get", "environ_sizes_get"],

@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #639. Plan the boundary before erasing TypeScript, link it after core optimization. */
 import type { MultiTypedAST } from "../../checker/index.js";
-import { adapterFor } from "./adapter.js";
-import { withBoundaryMemory } from "./memory.js";
-import { componentWorld, type ComponentWorld } from "./world.js";
 import type { CompileOptions, CompileResult } from "../../index.js";
+import { type Preview3Version, wasiFormat } from "../../shared/contracts/wasi-version.js";
 import { isWasiCommand, requestedCompileTarget } from "../../target-profile.js";
 import type { ts } from "../../ts-api.js";
 import type { BridgedExport } from "../../value-bridge-exports.js";
+import { adapterFor } from "./adapter.js";
+import { withBoundaryMemory } from "./memory.js";
+import { type ComponentWorld, componentWorld } from "./world.js";
 
 export interface ComponentPlan {
   handles?: ReadonlySet<string>;
@@ -32,7 +33,9 @@ export function planComponent(
   if (isWasiCommand(options)) {
     if (!options.component) throw new Error("use --component --wit to describe a WASI Preview 2 command");
     if (typeof options.wit === "object") throw new Error("the WASI command defines its own WIT package and world");
-    return { finish: (binary) => wrapComponent(binary, "wasi") };
+    const format = wasiFormat(options.wasiVersion ?? "0.2");
+    if (format === "0.1") throw new Error("WASI 0.1 is a core module");
+    return { finish: (binary) => wrapComponent(binary, format) };
   }
   if (requestedCompileTarget(options) !== "standalone")
     throw new Error("use --target standalone for libraries or --target wasi for commands");
@@ -64,19 +67,18 @@ function checkImports(binary: Uint8Array, command: boolean) {
 
 async function wrapComponent(
   binary: Uint8Array,
-  world: ComponentWorld | "wasi",
+  world: ComponentWorld | "0.2" | Preview3Version,
 ): Promise<{ component: Uint8Array; wit: string }> {
   // Like Binaryen, jco is an optional tool. Keep its Wasm files out of the compiler bundles.
   const specifier = "@bytecodealliance/jco";
   const jco: typeof import("@bytecodealliance/jco") = await import(/* @vite-ignore */ specifier).catch((cause) => {
     throw new Error(`--component requires @bytecodealliance/jco@1.17.6 (${cause.message})`);
   });
-  if (world === "wasi") {
-    checkImports(binary, true);
-    // The existing Preview 1 command owns _start. Use the same adapter as scripts/wasi-p2-component.mjs.
-    const { readFile } = await import("node:fs/promises");
-    const command = await readFile(jco.preview1AdapterCommandPath());
-    const component = await jco.componentNew(binary, [["wasi_snapshot_preview1", command]]);
+  if (typeof world === "string") {
+    const component =
+      world === "0.2"
+        ? await preview2Command(binary, jco)
+        : await (await import("./preview3/command.js")).preview3Command(binary, jco.parse, world);
     return { component, wit: await jco.componentWit(component) };
   }
   const { memory, wat } = adapterFor(world);
@@ -87,4 +89,12 @@ async function wrapComponent(
   });
   const component = await jco.componentNew(memory ? withBoundaryMemory(binary) : binary, [["bindings", adapter]]);
   return { component, wit: world.wit };
+}
+
+async function preview2Command(binary: Uint8Array, jco: typeof import("@bytecodealliance/jco")) {
+  checkImports(binary, true);
+  // The existing Preview 1 command owns _start. Use the same adapter as scripts/wasi-p2-component.mjs.
+  const { readFile } = await import("node:fs/promises");
+  const command = await readFile(jco.preview1AdapterCommandPath());
+  return jco.componentNew(binary, [["wasi_snapshot_preview1", command]]);
 }

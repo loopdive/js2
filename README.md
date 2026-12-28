@@ -130,7 +130,7 @@ The imports a module needs depend on the compile target:
 
 - **`--target standalone`** (default) uses WasmGC. For this example,
   `WebAssembly.Module.imports(module)` returns an empty list.
-- **`--target wasi`** uses WasmGC and [WASI Preview 1](docs/standalone-io.md) for system calls.
+- **`--target wasi`** uses WasmGC and [WASI Preview 1](docs/standalone-io.md) by default. Select a 0.2 or 0.3 component with [`--wasi-version`](docs/cli.md#--wasi-version).
 - **`--target linear`** stores objects in linear memory. Use `--beside-linear`
   to build both representations of a standalone program.
 - **[`--native`](docs/cli.md#--native)** builds an executable via LLVM and clang.
