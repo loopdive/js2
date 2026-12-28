@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The section "Code from eval" of the benchmark page: a text that js2 can work out, and one that only exists at run
- * time, for which js2 links QuickJS. By hand, on an idle machine: `npx tsx scripts/generate-eval-benchmark.mts`.
+ * time, for which js2 links QuickJS. By hand, on an idle machine: `pnpm run refresh:benchmarks:eval`.
  *
  * The other benchmarks compile with `compilePreparedBenchmark`, which links no engine. This one takes the public
  * `compile()`.
