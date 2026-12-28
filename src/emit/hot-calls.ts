@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { OP } from "./opcodes.js";
 import { WasmEncoder } from "./encoder.js";
 import type { Direction, inspectWasmCode } from "./branch-hints.js";
 import { type ArmOp, liveAtEntry } from "./cold-arm-flow.js";
 import { armTypes, canRewriteCode, rewriteBodies, type FunctionFrame } from "./cold-arm-types.js";
-import { codeImmediates, Reader } from "../wasm/code-immediates.js";
+import { closesBlock, codeImmediates, opensBlock, Reader } from "../wasm/code-immediates.js";
 
 type Code = ReturnType<typeof inspectWasmCode>;
 export type HotCall = readonly [caller: number, offset: number, callee: number];
@@ -16,7 +17,12 @@ type CopyPlan = {
   hotPaths?: readonly HotPath[];
   collect?: Map<number, InlineProbe[]>;
 };
-type Edit = { off: number; end: number; op: number; index: number };
+type Edit = { off: number; end: number; op: number; index: number; exitDepth?: number };
+const maxTailWrapperBytes = 96;
+// Only the late profile sees the final set of residual tail sites.
+export function isProfiledCall(op: number | undefined, outlined: boolean) {
+  return op === OP.call || (outlined && op === OP.return_call);
+}
 // Keep the training filter and hard limit on copied target bytes in sync.
 export const MAX_HOT_BODY_BYTES = 768;
 export const MAX_OUTLINED_BODY_BYTES = 4096;
@@ -31,7 +37,46 @@ type Outlined = {
   directions: readonly (readonly Direction[] | undefined)[];
   copied: Map<number, Direction[]>;
 };
-type Body = { bytes: Uint8Array; frame: FunctionFrame; edits: Edit[]; live: bigint; copyable: boolean };
+type Body = {
+  bytes: Uint8Array;
+  frame: FunctionFrame;
+  edits: Edit[];
+  calls: Map<number, number>;
+  live: bigint;
+  copyable: boolean;
+  hasTail?: boolean;
+  hasHandler?: boolean;
+};
+
+// A tail transfer discards this frame before the target can raise an
+// exception. Keep that boundary intact if a handler might intercept it.
+function canCopy(root: Body, op: number, callee: Body | undefined, extra = 0): callee is Body {
+  return (
+    !!callee?.copyable &&
+    root.frame.locals.length + extra + callee.frame.locals.length <= maxLocals &&
+    (op !== OP.return_call || (!root.hasHandler && !callee.hasTail))
+  );
+}
+
+function readIndex(f: Body, off: number) {
+  const r = new Reader(f.bytes);
+  r.pos = off + 1;
+  const index = r.u32();
+  return { index, end: r.pos };
+}
+
+// Only decoded instructions can confirm the requested edge. Keep unselected
+// tail exits too, as callers may copy this body into an ordinary call site.
+function recordCall(f: Body, j: number, off: number, op: number, depth: number, requested?: ReadonlySet<string>) {
+  const { index, end } = readIndex(f, off);
+  const selected = requested?.has(`${off},${index}`);
+  if (selected) f.calls.set(off, index);
+  if (op === OP.return_call) {
+    if (f.bytes.length > maxTailWrapperBytes || f.hasTail || index === j) f.copyable = false;
+    f.hasTail = true;
+    f.edits.push({ off, end, op, index, exitDepth: depth });
+  } else if (selected) f.edits.push({ off, end, op, index });
+}
 
 // Profile entries only control profitability. All instruction boundaries,
 // indices, signatures and exit depths come from the current validated binary.
@@ -40,13 +85,13 @@ function inspect(code: Code, sites: readonly HotCall[], outlined: boolean) {
   if (!code.functions.length) return;
   const types = armTypes(section(1), section(3));
   if (!types) return;
-  const edges = new Map<number, Map<number, number>>();
+  const edges = new Map<number, Set<string>>();
   const needed = new Set<number>();
   for (const [j, off, target] of sites) {
-    if (code.functions[j]?.body[off] !== 0x10 || !code.functions[target] || j === target) continue;
+    if (!isProfiledCall(code.functions[j]?.body[off], outlined) || !code.functions[target] || j === target) continue;
     let row = edges.get(j);
-    if (!row) edges.set(j, (row = new Map()));
-    row.set(off, target);
+    if (!row) edges.set(j, (row = new Set()));
+    row.add(`${off},${target}`);
     needed.add(target);
   }
   const bodies = new Map<number, Body>();
@@ -58,6 +103,7 @@ function inspect(code: Code, sites: readonly HotCall[], outlined: boolean) {
         bytes,
         frame,
         edits: [],
+        calls: new Map(),
         live: -1n,
         copyable:
           bytes.length <= (outlined ? MAX_OUTLINED_BODY_BYTES : MAX_HOT_BODY_BYTES) &&
@@ -78,27 +124,28 @@ function inspect(code: Code, sites: readonly HotCall[], outlined: boolean) {
         previous = j;
       }
       const off = at - code.functions[j]!.start;
-      if (op === 16 || (needed.has(j) && op === 15) || ((outlined || needed.has(j)) && op >= 32 && op <= 34)) {
-        const r = new Reader(f.bytes);
-        r.pos = off + 1;
-        const index = op === 15 ? depth : r.u32();
-        if (op !== 16 || edges.get(j)?.get(off) === index) f.edits.push({ off, end: r.pos, op, index });
+      if (op === OP.call || op === OP.return_call) {
+        recordCall(f, j, off, op, depth, edges.get(j));
+      } else if (op === OP.return && needed.has(j)) {
+        f.edits.push({ off, end: off + 1, op, index: depth });
+      } else if ((outlined || needed.has(j)) && op >= OP.local_get && op <= OP.local_tee) {
+        f.edits.push({ off, op, ...readIndex(f, off) });
       }
       // A late copy must carry the hints of each nested body in emission order.
-      if (outlined && (op === 4 || op === 13)) {
+      if (outlined && (op === OP.if || op === OP.br_if)) {
         f.edits.push({ off, end: off, op, index: 0 });
       }
       // Collect only bounded callees with scratch slots. The outer end
       // completes the graph once, even when many callers copy this body.
       if (f.copyable && needed.has(j) && f.frame.params < f.frame.locals.length) {
         ops.push({ off, op, sub });
-        if (op === 11 && depth === 0) f.live = liveAtEntry(f.bytes, ops);
+        if (op === OP.end && depth === 0) f.live = liveAtEntry(f.bytes, ops);
       }
-      if (op === 2 || op === 3 || op === 4) depth++;
-      if (op === 11) depth--;
-      // Tail transfers and exceptional handler depths cannot be translated
-      // into an ordinary block exit. Such a function can still be a caller.
-      if ([6, 7, 9, 10, 18, 19, 21, 24, 25, 31].includes(op)) f.copyable = false;
+      if (opensBlock(op)) depth++;
+      if (closesBlock(op)) depth--;
+      if (op === OP.try || op === OP.try_table) f.hasHandler = true;
+      if (f.hasHandler || op === OP.throw_ref || op === OP.return_call_indirect || op === OP.return_call_ref)
+        f.copyable = false;
     },
     false,
   );
@@ -116,10 +163,15 @@ export function hottestOutlinedCalls(code: Code, sites: { edge: HotCall; hits: n
   );
   if (!bodies) return [];
   const eligible = sites
-    .filter(({ edge: [caller, , target] }) => {
+    .filter(({ edge: [caller, off, target] }) => {
       const root = bodies.get(caller);
       const callee = bodies.get(target);
-      return root && callee?.copyable && callee.bytes.length <= remainingCopyBudget(root.bytes.length);
+      return (
+        root &&
+        canCopy(root, root.bytes[off]!, callee) &&
+        callee.bytes.length <= remainingCopyBudget(root.bytes.length) &&
+        root.calls.get(off) === target
+      );
     })
     .sort((a, b) => b.hits - a.hits);
   const peak = eligible[0]?.hits ?? 0;
@@ -140,7 +192,7 @@ function reset(out: WasmEncoder, type: Uint8Array, index: number) {
     out.byte(0xd0);
     out.bytes(tag === 0x63 ? type.subarray(1) : type);
   }
-  out.byte(0x21);
+  out.byte(OP.local_set);
   out.u32(index);
 }
 
@@ -182,20 +234,45 @@ function expand(
   const directions: Direction[] = [];
   const callerBudget = outlined ? remainingCopyBudget(root.bytes.length) : 3072;
   let budget = callerBudget;
+  function enter(target: Body, first: number) {
+    const { frame } = target;
+    out.byte(OP.block);
+    out.i32(frame.signature);
+    extra.push(...frame.locals);
+    for (let i = frame.params; i > 0; i--) {
+      out.byte(OP.local_set);
+      out.u32(slot(first + i - 1));
+    }
+    for (let i = frame.params; i < frame.locals.length; i++) {
+      if (target.live & (1n << BigInt(i))) reset(out, frame.locals[i]!, slot(first + i));
+    }
+  }
   function copy(id: number, f: Body, base: number) {
     let branch = 0;
     let pos = f.frame.start;
-    for (const { off, end, op, index } of f.edits) {
-      if (op === 4 || op === 13) {
+    for (const { off, end, op, index, exitDepth } of f.edits) {
+      if (op === OP.if || op === OP.br_if) {
         directions.push(outlined?.directions[id]?.[branch++] ?? null);
         continue;
       }
-      if (op === 16) {
+      if (exitDepth !== undefined && base >= 0) {
+        // This wrapper was entered by an ordinary call. Resume that caller
+        // with the target's results, even from inside nested control flow.
+        out.bytes(f.bytes.subarray(pos, off));
+        out.byte(OP.call);
+        out.u32(index);
+        out.byte(OP.br);
+        out.u32(exitDepth);
+      } else if (f.calls.has(off)) {
         const target = bodies.get(index);
-        if (!target?.copyable || path.has(index) || path.size > 3 || target.bytes.length > budget) continue;
-        const frame = target.frame;
+        if (
+          !canCopy(root, op, target, extra.length) ||
+          path.has(index) ||
+          path.size > 3 ||
+          target.bytes.length > budget
+        )
+          continue;
         const first = root.frame.locals.length + extra.length;
-        if (first + frame.locals.length > maxLocals) continue;
         // Demand at a helper's own entry says nothing about a specific
         // inlined copy. Keep the existing call for an unobserved route.
         if (allow && base >= 0 && !allow.has([...route, off, index].join(","))) continue;
@@ -206,24 +283,17 @@ function expand(
         // target this block, including branches carrying multiple results.
         route.push(off, index);
         if (measure && base >= 0) probes.push({ offset: out.length, path: route.slice() });
-        out.byte(2);
-        out.i32(frame.signature);
-        extra.push(...frame.locals);
-        for (let i = frame.params; i > 0; i--) {
-          out.byte(0x21);
-          out.u32(slot(first + i - 1));
-        }
-        for (let i = frame.params; i < frame.locals.length; i++) {
-          if (target.live & (1n << BigInt(i))) reset(out, frame.locals[i]!, slot(first + i));
-        }
+        enter(target, first);
         path.add(index);
         copy(index, target, first);
         path.delete(index);
         route.length -= 2;
-      } else if (base >= 0 || (remap && op >= 32 && op <= 34)) {
+        // The block now holds the results of a tail call in the root.
+        if (op === OP.return_call) out.byte(OP.return);
+      } else if (base >= 0 || (remap && op >= OP.local_get && op <= OP.local_tee)) {
         out.bytes(f.bytes.subarray(pos, off));
-        out.byte(op === 15 ? 12 : op);
-        out.u32(op === 15 ? index : slot(index + Math.max(base, 0)));
+        out.byte(op === OP.return ? OP.br : op);
+        out.u32(op === OP.return ? index : slot(index + Math.max(base, 0)));
       } else continue;
       pos = end;
     }
@@ -275,7 +345,7 @@ export function inlineHotCalls(
   const canRegroup = !!outlined && canRewriteCode(code.parts, true);
   let growth = Math.floor(binary.length / (outlined ? 64 : 4)) + 4096;
   for (const [j, body] of bodies) {
-    if (!body.edits.some((e) => e.op === 16)) continue;
+    if (!body.calls.size) continue;
     const next = expand(j, body, bodies, outlined, allow, !!collect, canRegroup);
     if (!next || next.bytes.length - body.bytes.length > growth) continue;
     // Remapped locals and their declarations can make the final body

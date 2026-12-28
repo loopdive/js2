@@ -22,7 +22,7 @@ import {
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
-import { isNodeLibraryFile, LIBRARY_FILE } from "../shared/contracts/node-library-files.js";
+import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { virtualFilename } from "../shared/contracts/virtual-filename.js";
 import { privateFileError } from "../node-library/private-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
@@ -610,17 +610,7 @@ async function prepareForIr(
   // Behind a bridge the program is a module, so a Script keeps its goal only without one.
   const opened = openWholeFileFunction(javaScript.files[javaScript.entry]!, hasBridgeEntry);
   if (opened) javaScript.files[javaScript.entry] = opened.text;
-  const evals = isPython
-    ? undefined
-    : await runTimeCode(
-        // On the command image this file is replaced by the loader. Its copy of Function
-        // in Node's primordials must not request a text engine for the program.
-        ast.sourceFiles.filter(
-          ({ isDeclarationFile, fileName }) =>
-            !isDeclarationFile && !(program.onCompiledLibrary && fileName === LIBRARY_FILE),
-        ),
-        options.runtimeEvalProvider !== false,
-      );
+  const evals = isPython ? undefined : await runTimeCode(ast.sourceFiles, options.runtimeEvalProvider !== false);
   const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
   const entry = hasBridgeEntry
     ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options, component?.handles)

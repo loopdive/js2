@@ -59,6 +59,12 @@ export function reserveNativeRegExpPatternCompiler(
     { kind: "ref_null", typeIdx: table.typeIndex },
     true,
   );
+  const lastMatcher = tx.reserveGlobal(
+    key + ":last-matcher",
+    "__regexp_last_matcher",
+    { kind: "ref_null", typeIdx: carrier.typeIndex },
+    true,
+  );
   const helpers: { token: FunctionReservation; body: () => RxFnBody }[] = [];
   const fn = {} as Record<RxFnName, number>;
   // The exception tag's index exists once the layout is frozen: a body reads it when the fill builds it.
@@ -103,12 +109,13 @@ export function reserveNativeRegExpPatternCompiler(
   function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: () => NeutralInstr[] }): void {
     tag = dependencies.exceptionTag;
     const properties = spelledUnicodeProperties(inputs.texts, partitionAnswers);
+    tx.fillProgramGlobal(lastMatcher, [{ op: "object.null", type: carrier.typeIndex }]);
     tx.fillProgramGlobal(namedProperties, namedPropertyTable(properties, table.typeIndex, words.typeIndex));
     for (const { token, body } of helpers) tx.fillFunction(token, body());
     tx.fillFunction(
       driver,
       buildRegExpPatternCompilerDriverBody(E, {
-        preparedFields: true,
+        lastMatcher: tx.physicalIndex(lastMatcher),
         indexedWordAlternatives: true,
         flatStringTypeIdx: layout.nativeStrTypeIdx,
         regexpTypeIdx: carrier.typeIndex,
@@ -143,7 +150,7 @@ export function reserveNativeRegExpPatternCompiler(
     flagBits,
     fill,
     types: Object.freeze([state, table]),
-    globals: Object.freeze([namedProperties]),
+    globals: Object.freeze([namedProperties, lastMatcher]),
     functions,
   });
 }

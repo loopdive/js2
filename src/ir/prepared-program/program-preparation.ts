@@ -48,7 +48,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
         runtimePolicies: policies,
         controls,
         wholeRuntime: input.libraryRole && true,
-        askedKeys: askedKeys(input.sourceFiles, checkerOracleOf(input.checker)),
+        askedKeys: askedKeys(input.sourceFiles, checkerOracleOf(input.checker), input.checker),
         ownsFunctions: true,
       },
       counters,
