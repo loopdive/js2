@@ -39,9 +39,38 @@ function project(text: string, entry = "lib/api.cjs") {
   return { root, file, add, graph, loader };
 }
 
+it("handles an exported CommonJS entry even without a require load", () => {
+  const p = project(
+    'module.exports = {__filename, __dirname, worker: require.resolve("./lib/xhr-sync-worker.js")};',
+    "entry.cjs",
+  );
+  for (const privateFs of [true, false]) {
+    const { program, failures } = resolveProject(p.file, { target: "standalone", privateFs });
+    expect(failures).toEqual([]);
+    const body = program.files[program.entry]!;
+    expect(body).toContain("export default");
+    for (const value of ["/entry.cjs", "/", "/lib/xhr-sync-worker.js"])
+      expect(body.includes(JSON.stringify(value))).toBe(privateFs);
+    expect(body.includes("require.resolve")).toBe(!privateFs);
+    expect(JSON.stringify(program.files)).not.toContain("never-evaluate-the-target");
+    expect(body).not.toContain(p.root);
+  }
+});
+
+it("retains a replaced resolver and shadowed arguments in an exported entry", () => {
+  const p = project(
+    'require.resolve = () => "own"; module.exports = (__filename) => [__filename, require.resolve("./lib/xhr-sync-worker.js")];',
+    "entry.cjs",
+  );
+  const { program } = resolveProject(p.file, { target: "standalone", privateFs: true });
+  const body = program.files[program.entry]!;
+  expect(body).toContain('require.resolve("./lib/xhr-sync-worker.js")');
+  expect(body).not.toContain('"/entry.cjs"');
+});
+
 it("keeps virtual paths when an ES dependency rebuilds a CommonJS entry", () => {
   const p = project(
-    'const read = require("./lib/check.cjs").read; module.exports = read + require("./extra.cjs");',
+    'const read = require("./lib/check.cjs").read; module.exports = __filename + read + require("./extra.cjs");',
     "entry.js",
   );
   p.add("package.json", '{"type":"commonjs"}');
@@ -51,6 +80,7 @@ it("keeps virtual paths when an ES dependency rebuilds a CommonJS entry", () => 
   for (const privateFs of [true, false]) {
     const { program, failures } = resolveProject(p.file, { target: "standalone", privateFs });
     expect(failures).toEqual([]);
+    expect(program.files[program.entry]!.includes('"/entry.js"')).toBe(privateFs);
     const body = program.files["./lib/check.cjs"]!;
     expect(body.includes('"/lib/check.cjs"')).toBe(privateFs);
     expect(body.includes('"/lib/xhr-sync-worker.js"')).toBe(privateFs);

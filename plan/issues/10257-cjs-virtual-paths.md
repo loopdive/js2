@@ -42,6 +42,11 @@ lib/jsdom/living/css/helpers/computed-style.js also needs __dirname.
   No host path or worker code may be embedded. The worker must not be
   evaluated, even when resolving it succeeds.
 
+- Cover the public CommonJS entry rewritten as an ES export as well as
+  generated loaders. Apply the same permitted path edits before the export
+  rewrite, keeping the entry rewrite's treatment of unhandled uses. Exercise
+  both forms of the entry when the graph must be rebuilt.
+
 ## Verification
 
 CommonJS and ES metadata share the mapping from canonical project files
@@ -73,3 +78,12 @@ Running that same test body directly under Node 25.9.0 with strict
 assertions passed all 11 checks in 159.36 s (58.20 s CPU). This separate
 diagnostic covered the import list, guest paths, instance isolation and
 the absence of a host file. The repository timeout is unchanged.
+
+## Exported entry follow-up
+
+The independent review reproduced unresolved names in an exported
+CommonJS entry. The new test failed on the private root filename before
+the change. The path pass now uses the same binding and resolver checks
+for that entry before its ES export rewrite. Replaced resolvers and
+shadowed names stay intact. All 57 tests across virtual paths, aliases
+and JSON initialization passed after merging main at 1f69e085.

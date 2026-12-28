@@ -15,6 +15,7 @@ import { CreatedRequire } from "../cjs-created-require.js";
 import {
   Aborts,
   applyEdits,
+  commonJsEntryPaths,
   commonJsFacade,
   cycleLoader,
   esModuleInterop,
@@ -352,8 +353,9 @@ class CjsLoaderGraph {
     const commonJsEntry = commonJs && !isCommonJs && this.linkEntryRequires;
     const createdRequire = isCommonJs ? undefined : CreatedRequire.of(source);
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
+    const entryText = commonJs && !isCommonJs ? commonJsEntryPaths(source, this.privatePaths(filePath)) : source.text;
     const text =
-      isCommonJs || createdRequire ? source.text : rewriteCjsRequire(source.text, { linkMembers: commonJsEntry });
+      isCommonJs || createdRequire ? source.text : rewriteCjsRequire(entryText, { linkMembers: commonJsEntry });
     const written = text === source.text ? source : parseModule(filePath, text);
     const requires = importedSpecifiers(written);
     for (const specifier of importedSpecifiers(source)) requires.delete(specifier);

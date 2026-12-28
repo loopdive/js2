@@ -199,6 +199,25 @@ function pathRead(
   return path === undefined ? undefined : replacement(call, JSON.stringify(path));
 }
 
+function wrapperEdits(names: WrapperNames, paths: CommonJsLinks["paths"], aborts?: Aborts): TextEdit[] {
+  // A non-call use may replace or delete the wrapper's resolve property.
+  const stableResolver =
+    !names.passesRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);
+  const edits: TextEdit[] = [];
+  for (const use of names.unsupported) {
+    const edit = pathRead(use, paths, stableResolver) ?? aborts?.edit(use);
+    if (edit) edits.push(edit);
+  }
+  return edits;
+}
+
+/** The exported entry has no generated loader. Keep unknown uses for the existing CJS export rewrite. */
+export function commonJsEntryPaths(source: ts.SourceFile, paths: CommonJsLinks["paths"]): string {
+  if (!paths) return source.text;
+  const edits = wrapperEdits(wrapperNames(source), paths);
+  return edits.length ? applyEdits(source.text, edits) : source.text;
+}
+
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
 function linkSource(source: ts.SourceFile, { linked, entryIsEsModule, freshModule, paths }: CommonJsLinks) {
   const names = wrapperNames(source);
@@ -207,13 +226,10 @@ function linkSource(source: ts.SourceFile, { linked, entryIsEsModule, freshModul
   const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
-  // A non-call use may replace or delete the wrapper's resolve property.
-  const stableResolver =
-    !names.passesRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);
   const edits = [
     ...thisEdits,
     ...calls.edits,
-    ...names.unsupported.map((use) => pathRead(use, paths, stableResolver) ?? aborts.edit(use)),
+    ...wrapperEdits(names, paths, aborts),
     ...names.mainReads.map((read) =>
       replacement(read, entryIsEsModule ? "(void 0)" : aborts.call("require.main of a CommonJS entry")),
     ),
