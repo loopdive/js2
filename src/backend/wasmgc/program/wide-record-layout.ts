@@ -28,10 +28,9 @@ export interface WideLayout extends NativeReceiverSlots {
   readonly shape: number;
   /** An array of shapes: the keys of one shape by their hashes. */
   readonly shapes: number;
+  /** Separate arrays of values and row keys share this anyref array type. */
   readonly values: number;
   readonly record: number;
-  /** The keys of one shape by their rows. */
-  readonly keys: number;
   /** Where a key was found last (`wide-record-places.ts`). */
   readonly place: number;
   /** What a run of assignments does to a new record (`wide-record-fills.ts`). */
@@ -86,6 +85,11 @@ export const SHAPE = {
   /** The slot of the key, and how many keys have a row. */
   slot: 13,
   rows: 14,
+  /** Canonical hash of key, usable for both strings and symbols. */
+  hash: 15,
+  /** The optional terminal prototype above top and its insertion sequence. */
+  tail: 16,
+  tailSeq: 17,
 } as const;
 
 const FIRST_ROOM = 4;
@@ -102,7 +106,7 @@ export const shapeOf = (d: WideLayout, owner: number): NeutralInstr[] => [
 ];
 
 /**
- * The shape, its array, the values, the record, the keys, the place of a key and a fill, whose indices the pass gives in
+ * The shape, its array, the values, the record, the place of a key and a fill, whose indices the pass gives in
  * this order.
  */
 export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
@@ -120,7 +124,7 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
       superTypeIdx: -1,
       fields: [
         field("parent", shape),
-        field("key", nullableRef(d.hashedString)),
+        field("key", anyref),
         field("count", i32),
         field("table", nullableRef(d.shapes), true),
         field("last", shape, true),
@@ -131,9 +135,12 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
         field("top", nullableRef(d.object), true),
         field("protoSeq", i32, true),
         field("topSeq", i32, true),
-        field("keys", nullableRef(d.keys)),
+        field("keys", nullableRef(d.values)),
         field("slot", i32),
         field("rows", i32),
+        field("hash", i32),
+        field("tail", nullableRef(d.object), true),
+        field("tailSeq", i32, true),
       ],
     },
     { kind: "array", name: "$WideShapes", element: shape, mutable: true },
@@ -150,7 +157,6 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
         ...Array.from({ length: FIXED }, (_, i) => field("fixed" + i, anyref, true)),
       ],
     },
-    { kind: "array", name: "$WideKeys", element: nullableRef(d.hashedString), mutable: true },
     {
       kind: "struct",
       name: "$WidePlace",
@@ -188,31 +194,39 @@ export const rootShape = (d: WideLayout, sibling: NeutralInstr, proto: NeutralIn
   newShape(d, {
     parent: objectNull(d.shape),
     key: objectNull(d.hashedString),
+    hash: n(0),
     count: [n(0)],
     sibling: [sibling],
     proto: [proto],
-    keys: [n(0), { op: "sequence.new_default", type: d.keys }],
+    keys: [n(0), { op: "sequence.new_default", type: d.values }],
     slot: [n(0)],
     rows: [n(0)],
   });
 
 /** The shape of `parent` with one key more, which gets `slot`. The local `keys` is free to use. */
-export function childShape(d: WideLayout, parent: number, key: number, slot: number, keys: number): NeutralInstr[] {
+export function childShape(
+  d: WideLayout,
+  parent: number,
+  key: number,
+  hash: number,
+  slot: number,
+  keys: number,
+): NeutralInstr[] {
   const ofParent = (field: keyof typeof SHAPE): NeutralInstr[] => [get(parent), recordGet(d.shape, SHAPE[field])];
   const rows: NeutralInstr[] = [...ofParent("rows"), ...hasRow(slot), { op: "i32.add" }];
   const withKey: NeutralInstr[] = [
     ...rows,
-    { op: "sequence.new_default", type: d.keys },
+    { op: "sequence.new_default", type: d.values },
     tee(keys),
     n(0),
     ...ofParent("keys"),
     n(0),
     ...ofParent("rows"),
-    { op: "sequence.copy", to: d.keys, from: d.keys },
+    { op: "sequence.copy", to: d.values, from: d.values },
     get(keys),
     ...rowOf(slot),
     get(key),
-    { op: "sequence.set", type: d.keys },
+    { op: "sequence.set", type: d.values },
   ];
   return [
     ...hasRow(slot),
@@ -220,6 +234,7 @@ export function childShape(d: WideLayout, parent: number, key: number, slot: num
     ...newShape(d, {
       parent: get(parent),
       key: get(key),
+      hash: get(hash),
       count: [...ofParent("count"), n(1), { op: "i32.add" }],
       sibling: ofParent("first"),
       proto: ofParent("proto"),
@@ -232,7 +247,7 @@ export function childShape(d: WideLayout, parent: number, key: number, slot: num
 
 function newShape(
   d: WideLayout,
-  own: { parent: NeutralInstr; key: NeutralInstr } & Record<
+  own: { parent: NeutralInstr; key: NeutralInstr; hash: NeutralInstr } & Record<
     "count" | "sibling" | "proto" | "keys" | "slot" | "rows",
     readonly NeutralInstr[]
   >,
@@ -253,6 +268,9 @@ function newShape(
     ...own.keys,
     ...own.slot,
     ...own.rows,
+    own.hash,
+    objectNull(d.object),
+    n(NOT_ASKED),
     { op: "record.new", type: d.shape },
   ];
 }
@@ -302,8 +320,7 @@ export function hashKeys(
       { op: "i32.eqz" },
       { op: "br_if", depth: 1 },
       get(at.cursor),
-      recordGet(d.shape, SHAPE.key),
-      hashOf(d),
+      recordGet(d.shape, SHAPE.hash),
       get(at.mask),
       { op: "i32.and" },
       set(at.probe),

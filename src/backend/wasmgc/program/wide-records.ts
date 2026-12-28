@@ -83,9 +83,8 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     shapes: first + 1,
     values: first + 2,
     record: first + 3,
-    keys: first + 4,
-    place: first + 5,
-    fill: first + 6,
+    place: first + 4,
+    fill: first + 5,
     shapeField: object.fields.length,
     valuesField: object.fields.length + 1,
     fixedField: object.fields.length + 2,
@@ -109,12 +108,12 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   add((type) => wideStore(d, type), [record, i32, any]);
   const expand = add((type) => wideMaterializer(d, type), [record], nullableRef(d.propMap));
   const table = add((type) => wideTable(d, type), [shape], nullableRef(d.shapes));
-  const absent = add((type) => absentOnParents(d, type, undefined), [owner, key, i32], i32);
-  const shadows = add((type) => shadowsData(d, type), [owner, key, i32], i32);
+  const absent = add((type) => absentOnParents(d, type, undefined), [owner, any, i32], i32);
+  const shadows = add((type) => shadowsData(d, type), [owner, any, i32], i32);
   const calls = {
-    slot: add((type) => wideSlot(d, type, table), [shape, key, i32], i32),
-    step: add((type) => wideStep(d, type, shapeGlobals), [shape, key], shape),
-    appends: add((type) => wideAppends(d, type, absent, shadows), [record, shape, key, i32], i32),
+    slot: add((type) => wideSlot(d, type, table), [shape, any, i32], i32),
+    step: add((type) => wideStep(d, type, shapeGlobals), [shape, any, i32], shape),
+    appends: add((type) => wideAppends(d, type, absent, shadows), [record, shape, any, i32], i32),
     append: add((type) => wideAppend(d, type), [record, shape, { kind: "anyref" }]),
   };
   const root = add((type) => wideRoot(d, type, shapeGlobals), [owner], shape);
