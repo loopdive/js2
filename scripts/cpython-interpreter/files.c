@@ -15,6 +15,9 @@
 /** The second is for the compiler, which keeps the bytecode of packages (`instance.ts`). */
 static const char temporary[] = "tmp/", bytecode[] = "bytecode/", discarding[] = "dev/null";
 
+/** Packaged files have no host metadata. Use a reproducible date representable in ZIP (2000-01-01 UTC). */
+static const uint64_t packaged_time = UINT64_C(946684800) * 1000000000;
+
 static bool lies_in(const char *folder, const char *name, uint32_t length) {
   return length > strlen(folder) && !memcmp(name, folder, strlen(folder));
 }
@@ -35,6 +38,7 @@ void js2_add_file(const char *name, uint32_t length, uint8_t *data, uint32_t siz
   if (!file) file = js2_new_file(name, length);
   file->data = data;
   file->size = size;
+  file->changed = packaged_time;
 }
 
 /** Each file by its number, for the compiler, and NULL after the last. */
@@ -66,14 +70,22 @@ static struct file *entry_of(struct path *path) {
   return path->is_folder ? js2_find_file(path->name, as_folder(path)) : path->file;
 }
 
-/** Whether the program can add, change or remove what the path means. */
-static __wasi_errno_t find_to_change(__wasi_fd_t fd, const char *path, struct path *found) {
-  __wasi_errno_t error = find(fd, path, found);
-  if (error) return error;
+/** Whether the program can change this directory entry, including creating a new one. */
+static __wasi_errno_t may_change(const struct path *found) {
   if (!can_change(found->name, found->length)) return __WASI_ERRNO_ROFS;
   uint32_t parent = found->length;
   while (found->name[parent - 1] != '/') parent--;
-  return js2_find_file(found->name, parent) ? 0 : __WASI_ERRNO_NOENT;
+  if (js2_find_file(found->name, parent)) return 0;
+  return js2_find_file(found->name, parent - 1) ? __WASI_ERRNO_NOTDIR : __WASI_ERRNO_NOENT;
+}
+
+/** Unlink, rmdir, utime and the source of a rename require an existing entry.
+ * Python's import cleanup relies on ENOENT even in a read-only package. */
+static __wasi_errno_t find_to_change(__wasi_fd_t fd, const char *path, struct path *found) {
+  __wasi_errno_t error = find(fd, path, found);
+  if (error) return error;
+  if (!found->file && !found->is_folder) return __WASI_ERRNO_NOENT;
+  return may_change(found);
 }
 
 // Open files
@@ -143,9 +155,8 @@ static void describe(__wasi_filestat_t *stat, bool is_folder, const struct file 
       .filetype = is_folder ? __WASI_FILETYPE_DIRECTORY : __WASI_FILETYPE_REGULAR_FILE,
       .nlink = 1,
   };
-  if (!file) return;
-  stat->size = file->size;
-  stat->atim = stat->mtim = stat->ctim = file->changed;
+  if (file) stat->size = file->size;
+  stat->atim = stat->mtim = stat->ctim = file ? file->changed : packaged_time;
 }
 
 __wasi_errno_t __wasi_path_filestat_get(__wasi_fd_t fd, __wasi_lookupflags_t flags, const char *path,
@@ -158,9 +169,10 @@ __wasi_errno_t __wasi_path_filestat_get(__wasi_fd_t fd, __wasi_lookupflags_t fla
   return 0;
 }
 
-/** Bytecode has no time: to ask for it would make what the compiler loads depend on when it does. */
+/** The compiler installs cached bytecode directly with js2_add_file, without a clock.
+ * Files the program writes, including py_compile's output, have its current time. */
 static void touch(struct file *file) {
-  if (lies_in(temporary, file->name, file->length)) file->changed = js2_now();
+  file->changed = js2_now();
 }
 
 /** A file of `size` bytes, with zeros where there were none. */
@@ -175,13 +187,12 @@ static void resize(struct file *file, uint64_t size) {
 }
 
 /** The file that a path means, made or emptied if it is opened so. */
-static __wasi_errno_t file_to_open(__wasi_fd_t fd, const char *path, struct path *found, __wasi_oflags_t how,
-                                   bool writes) {
+static __wasi_errno_t file_to_open(struct path *found, __wasi_oflags_t how, bool writes) {
   if (found->file && !strcmp(found->name, discarding)) return 0;
   if (found->file && (how & __WASI_OFLAGS_EXCL)) return __WASI_ERRNO_EXIST;
   if (!found->file && !(how & __WASI_OFLAGS_CREAT)) return __WASI_ERRNO_NOENT;
   if (found->file && !writes) return 0;
-  __wasi_errno_t error = find_to_change(fd, path, found);
+  __wasi_errno_t error = may_change(found);
   if (error) return error;
   if (!found->file) {
     found->file = js2_new_file(found->name, found->length);
@@ -206,7 +217,7 @@ __wasi_errno_t __wasi_path_open(__wasi_fd_t fd, __wasi_lookupflags_t lookup, con
   bool writes = (how & __WASI_OFLAGS_TRUNC) || (rights & __WASI_RIGHTS_FD_WRITE);
   if (!found.is_folder) {
     if (found.length) found.name[found.length] = 0;
-    error = file_to_open(fd, path, &found, how, writes);
+    error = file_to_open(&found, how, writes);
     if (error) return error;
     if (how & __WASI_OFLAGS_DIRECTORY) return __WASI_ERRNO_NOTDIR;
   } else if (how & (__WASI_OFLAGS_CREAT | __WASI_OFLAGS_TRUNC)) {
@@ -473,7 +484,7 @@ __wasi_errno_t __wasi_path_create_directory(__wasi_fd_t fd, const char *path) {
   __wasi_errno_t error = find(fd, path, &found);
   if (error) return error;
   if (found.file || found.is_folder) return __WASI_ERRNO_EXIST;
-  error = find_to_change(fd, path, &found);
+  error = may_change(&found);
   if (error) return error;
   touch(js2_new_file(found.name, as_folder(&found)));
   return 0;
@@ -488,7 +499,7 @@ __wasi_errno_t __wasi_path_remove_directory(__wasi_fd_t fd, const char *path) {
   struct path found;
   __wasi_errno_t error = find_to_change(fd, path, &found);
   if (error) return error;
-  if (!found.is_folder) return found.file ? __WASI_ERRNO_NOTDIR : __WASI_ERRNO_NOENT;
+  if (!found.is_folder) return __WASI_ERRNO_NOTDIR;
   if (!is_empty(&found)) return __WASI_ERRNO_NOTEMPTY;
   js2_remove_file(entry_of(&found));
   return 0;
@@ -498,7 +509,7 @@ __wasi_errno_t __wasi_path_unlink_file(__wasi_fd_t fd, const char *path) {
   struct path found;
   __wasi_errno_t error = find_to_change(fd, path, &found);
   if (error) return error;
-  if (!found.file) return found.is_folder ? __WASI_ERRNO_ISDIR : __WASI_ERRNO_NOENT;
+  if (!found.file) return __WASI_ERRNO_ISDIR;
   js2_remove_file(found.file);
   return 0;
 }
@@ -506,9 +517,9 @@ __wasi_errno_t __wasi_path_unlink_file(__wasi_fd_t fd, const char *path) {
 __wasi_errno_t __wasi_path_rename(__wasi_fd_t fd, const char *path, __wasi_fd_t new_fd, const char *new_path) {
   struct path from, to;
   __wasi_errno_t error = find_to_change(fd, path, &from);
-  if (!error) error = find_to_change(new_fd, new_path, &to);
+  if (!error) error = find(new_fd, new_path, &to);
+  if (!error) error = may_change(&to);
   if (error) return error;
-  if (!from.file && !from.is_folder) return __WASI_ERRNO_NOENT;
   if (from.length == to.length && !memcmp(from.name, to.name, to.length)) return 0;
   if (from.file) {
     if (to.is_folder) return __WASI_ERRNO_ISDIR;

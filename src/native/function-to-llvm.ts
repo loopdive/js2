@@ -7,7 +7,7 @@
 // innermost handler, or returns to a caller that tests in turn. Entering a `try` costs nothing.
 
 import type { BranchHint } from "../emit/branch-hint-section.js";
-import { OP, SIMD } from "../emit/opcodes.js";
+import { GC, OP, SIMD } from "../emit/opcodes.js";
 import { CodeReader } from "./code-reader.js";
 import {
   type DecodedFunction,
@@ -691,6 +691,9 @@ class FunctionTranslation {
       case OP.ref_as_non_null:
         this.#trapIf(this.#define(`icmp eq ${this.#identity(this.#stack.at(-1)!)}, 0`), "null reference");
         return;
+      case GC.prefix:
+        this.#referenceTest(this.#code.u32());
+        return;
       case OP.misc_prefix:
         this.#bulk(this.#code.u32());
         return;
@@ -702,6 +705,21 @@ class FunctionTranslation {
         return;
     }
     throw new NativeUnsupportedError(`the instruction 0x${op.toString(16)}`);
+  }
+  /** CPython tests a C function pointer before choosing which indirect call to make. */
+  #referenceTest(op: number): void {
+    if (op !== GC.ref_test && op !== GC.ref_test_null)
+      throw new NativeUnsupportedError(`the GC instruction 0x${op.toString(16)}`);
+    const type = Number(this.#code.signed());
+    if (type < 0) throw new NativeUnsupportedError("ref.test of an abstract heap type");
+    // All indexed types the decoder admits are final function types. Zero is reserved for null.
+    const signature = this.#identity(this.#operand());
+    let value = this.#define(`icmp eq ${signature}, ${this.#names.signatureId(type)}`);
+    if (op === GC.ref_test_null) {
+      const empty = this.#define(`icmp eq ${signature}, 0`);
+      value = this.#define(`or i1 ${value}, ${empty}`);
+    }
+    this.#stack.push({ type: "i32", value, test: true });
   }
   #numeric(op: number): Operation | undefined {
     return this.#machine.numbers.get(op) ?? NUMERIC_OPERATIONS.get(op);
