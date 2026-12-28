@@ -214,10 +214,15 @@ type Signature = (index: number) => FuncTypeDef | undefined;
 type Target = (o: NeutralInstr | undefined) => number | undefined;
 type Block = Extract<NeutralInstr, { op: "block" }>;
 const local = (o: NeutralInstr | undefined, i: number) => o?.op === "local.get" && o.index === i;
-const layoutType = (type: ValType | undefined, d: ReceiverArgumentLayout) =>
+export const layoutType = (type: ValType | undefined, d: Pick<ReceiverArgumentLayout, "propMap">) =>
   type?.kind === "ref_null" && type.typeIdx === d.propMap;
 
-function layoutLoad(ops: readonly NeutralInstr[], i: number, owner: number, d: ReceiverArgumentLayout): boolean {
+export function layoutLoad(
+  ops: readonly NeutralInstr[],
+  i: number,
+  owner: number,
+  d: Pick<ReceiverArgumentLayout, "receiverType" | "field" | "misses" | "propMap">,
+): boolean {
   const [base, test, branch] = ops.slice(i - 2, i + 1);
   if (
     !local(base, owner) ||
@@ -254,6 +259,7 @@ function receiverView(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, d: Recei
   if (
     arg?.op !== "local.get" ||
     sig.params[arg.index]?.kind !== "anyref" ||
+    normalizer === undefined ||
     (normalizer !== d.receiver && normalizer !== d.sloppyReceiver) ||
     owner?.op !== "local.set" ||
     fn.locals[owner.index - n]?.type.kind !== "anyref" ||
@@ -361,8 +367,9 @@ export function operand(
   fromEnd: number,
   signature: Signature,
   target: (o: NeutralInstr) => number | undefined,
+  mode?: "preserveStores",
 ) {
-  const place = operandPlace(ops, at, fromEnd, signature, target);
+  const place = operandPlace(ops, at, fromEnd, signature, target, mode);
   const read = place === undefined ? undefined : ops[place];
   return place !== undefined && read?.op === "local.get" ? { local: read.index, at: place } : undefined;
 }
@@ -706,7 +713,10 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
         id === undefined ||
         !bridge ||
         !mayEnter(v, views.get(bridge.entry)!) ||
-        !sameReceiver(ops, operand(ops, k, bridge.sig.params.length, signature, target))
+        // A projected argument can save a boxed value for later JS uses.
+        // Keep that store in place. The alias proof applies at the original
+        // receiver load, and the immutable view still contains live cells.
+        !sameReceiver(ops, operand(ops, k, bridge.sig.params.length, signature, target, "preserveStores"))
       )
         return false;
       let wrapper = wrappers.get(id);
@@ -881,11 +891,15 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
     };
   }
   const direct = new Map<number, { entry: number; receiver: number; call: number }>();
+  const adapted = new Map<number, { adapter: number; entry: number; call: number }>();
   for (const [id, wrapper] of wrappers) {
     const bridge = bridges.get(id)!;
-    // The following peepholes require the method body directly at the hit.
-    if (bridge.adapter) continue;
     const entry = entries.get(bridge.entry)!;
+    // The following peepholes require the method body directly at the hit.
+    if (bridge.adapter) {
+      adapted.set(wrapper, { adapter: adapters.get(bridge.adapter.index)!, entry, call: bridge.call + 1 });
+      continue;
+    }
     const view = views.get(bridge.entry)!;
     direct.set(wrapper, { entry, receiver: view.argument, call: bridge.call + 1 });
   }
@@ -921,6 +935,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
   return {
     entries,
     direct,
+    adapted,
     cursors,
     profiledCalls,
     wordValues,

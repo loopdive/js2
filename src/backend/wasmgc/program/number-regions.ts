@@ -21,6 +21,10 @@ interface Fact {
   proven: boolean;
 }
 type Facts = Map<number, Fact>;
+// A boolean flag can prove several Number tests. The demand belongs to one
+// definition of the input, not to the storage slot holding the flag.
+type Witness = { local: number; demand: Demand };
+type Flags = Map<number, readonly Witness[]>;
 
 type I32Range = readonly [min: number, max: number];
 type Ranges = Map<number, I32Range>;
@@ -158,14 +162,53 @@ function forgetWritten(
   localsWritten: (list: number) => readonly number[],
   facts: Facts,
   ranges: Ranges,
+  flags: Flags,
 ) {
   function forget(index: number) {
     facts.delete(index);
     ranges.delete(index);
+    flags.delete(index);
   }
   const written = writtenLocal(code, row);
   if (written !== undefined) forget(written);
   for (const inner of code.nestedIn(row)) for (const index of localsWritten(inner)) forget(index);
+}
+
+/** A true conjunction proves both operands. Read only the closed postfix expression in this list. */
+function numberCondition(
+  code: PackedCode,
+  start: number,
+  end: number,
+  native: NumericProjection,
+  facts: Facts,
+  flags: Flags,
+): readonly Witness[] | undefined {
+  let cursor = end;
+  function operand(): readonly Witness[] | undefined {
+    const last = --cursor;
+    if (last < start) return;
+    if (code.is(last, "local.get") || code.is(last, "local.tee")) return flags.get(code.word(last, 0));
+    if (!native.isNumber(last, end) || --cursor < start || !code.is(cursor, "local.get")) return;
+    const local = code.word(cursor, 0);
+    const fact = facts.get(local);
+    return fact && [{ local, demand: fact.demand }];
+  }
+  if (end === start || !code.is(end - 1, "i32.and")) return operand();
+  cursor--;
+  // A tee consumes its input. The preceding row need not be the left operand.
+  if (cursor > start && code.is(cursor - 1, "local.tee")) return operand();
+  const right = operand();
+  const left = right && operand();
+  // Bound the proof even if the same flag is combined with itself many times.
+  if (left && right && left.length + right.length <= 2) return [...left, ...right];
+}
+
+function onTrue(facts: Facts, witnesses: readonly Witness[]) {
+  const yes = new Map(facts);
+  for (const { local, demand } of witnesses) {
+    if (facts.get(local)?.demand === demand) yes.set(local, { demand, proven: true });
+  }
+  return yes;
 }
 
 /** A shorter box for the Number that `row` makes of an integer. */
@@ -225,10 +268,11 @@ function specialize(
     return index;
   }
   const cache = new Map<number, number>();
-  function rewrite(list: number, incoming: Facts, incomingRanges: Ranges): number {
+  function rewrite(list: number, incoming: Facts, incomingRanges: Ranges, incomingFlags: Flags): number {
     const old = cache.get(list);
     if (old !== undefined) return old;
     const facts: Facts = shared.has(list) ? new Map() : new Map(incoming);
+    const flags: Flags = shared.has(list) ? new Map() : new Map(incomingFlags);
     const ranges: Ranges = !boxesNumber || shared.has(list) ? new Map() : new Map(incomingRanges);
     const out: CodeEntry[] = [];
     // Resolve each producer only after all dominated consumers have been
@@ -247,7 +291,7 @@ function specialize(
       out.push(native.test());
       return fact;
     }
-    const invalidate = (row: number) => forgetWritten(code, row, localsWritten, facts, ranges);
+    const invalidate = (row: number) => forgetWritten(code, row, localsWritten, facts, ranges, flags);
     /** Rewrites the use of the tested local that `row` loads, and answers its last row. */
     function useAt(row: number, end: number): number | undefined {
       const index = code.word(row, 0);
@@ -270,13 +314,8 @@ function specialize(
         return convert.row;
       }
       if (!native.isNumber(row + 1, end)) return;
-      const fact = test(index);
-      const branch = row + 2;
-      if (branch >= end || !code.is(branch, "if")) return row + 1;
-      const yes = new Map(facts).set(index, { demand: fact.demand, proven: true });
-      out.push(code.withNested(branch, (inner, arm) => rewrite(inner, arm === 0 ? yes : facts, ranges)));
-      invalidate(branch);
-      return branch;
+      test(index);
+      return row + 1;
     }
     const [start, end] = [code.start(list), code.end(list)];
     for (let row = start; row < end; row++) {
@@ -299,20 +338,27 @@ function specialize(
         ranges.clear();
       }
       const isBranch = code.is(row, "if");
+      const assigns = writtenLocal(code, row);
+      const guard =
+        facts.size && (isBranch || assigns !== undefined)
+          ? numberCondition(code, start, row, native, facts, flags)
+          : undefined;
       const condition = boxesNumber && isBranch ? i32Condition(code, start, row) : undefined;
       out.push(
-        code.withNested(row, (inner, arm) =>
-          rewrite(inner, facts, refineI32(ranges, condition, isBranch && arm === 0)),
-        ),
+        code.withNested(row, (inner, arm) => {
+          const yes = isBranch && arm === 0;
+          return rewrite(inner, yes && guard ? onTrue(facts, guard) : facts, refineI32(ranges, condition, yes), flags);
+        }),
       );
       invalidate(row);
+      if (assigns !== undefined && guard) flags.set(assigns, guard);
       if (LEAVES.has(code.name(row))) ranges.clear();
     }
     const rewritten = listOf(code, list, withDemands(out, producers, native));
     cache.set(list, rewritten);
     return rewritten;
   }
-  return { ...fn, list: rewrite(fn.list, new Map(), new Map()), locals };
+  return { ...fn, list: rewrite(fn.list, new Map(), new Map(), new Map()), locals };
 }
 
 /** Share only proven Number projections, never the result of JS coercion. */

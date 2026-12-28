@@ -45,9 +45,9 @@ export interface RecordLayout extends NativeReceiverSlots {
   readonly record: number;
   /** How many fields the ordinary object has; the record's own come after them. */
   readonly offset: number;
-  readonly appendWitness?: true;
+  /** A change to object flags materializes every live record before it takes effect. */
+  readonly retireBeforeFlags?: boolean;
 }
-export const appendWitnessField = 3 + RECORD_WIDTH;
 export const shapeKey = (d: RecordLayout, index: number) => recordGet(d.shape, 3 + index);
 export const readKey = (d: RecordLayout, index: number) => [recordGet(d.record, d.offset), shapeKey(d, index)];
 const valueSlot = (d: RecordLayout, index: number) => d.offset + 1 + index;
@@ -128,7 +128,6 @@ export function shapeType(d: RecordLayout): StructTypeDef {
       { name: "added", type: nullableRef(d.hashedString), mutable: false },
       { name: "hash", type: { kind: "i32" }, mutable: false },
       ...recordSlots.map((i) => ({ name: "key" + i, type: nullableRef(d.hashedString), mutable: false })),
-      ...(d.appendWitness ? [{ name: "appendGeneration", type: { kind: "i32" } as const, mutable: true }] : []),
     ],
   };
 }

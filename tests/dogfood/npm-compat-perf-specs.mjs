@@ -7,6 +7,8 @@
  * result marshalling as part of the package workload.
  */
 
+import { popularSpecs } from "./popular/operations.mjs";
+
 const valueOf = (namespace) => namespace?.default ?? namespace;
 
 const dynamicComment = (staticInput, seed, index) =>
@@ -37,6 +39,7 @@ function reactElement(input, createElement, cloneElement, isValidElement) {
 const SPEC = (spec) => Object.freeze(spec);
 
 export const NPM_COMPAT_PERF_SPECS = Object.freeze({
+  ...popularSpecs,
   acorn: SPEC({
     sampleOp: "parse(source).body.length",
     importPath: "package/dist/acorn.mjs",
@@ -326,6 +329,17 @@ function __npmCompatPackageOperation(input) {
     operation: "Object.keys(__pkgNs).length + input.length",
     nativeOperation: (namespace, input) => Object.keys(namespace).length + input.length,
   }),
+  linkedom: SPEC({
+    sampleOp: "parseHTML(html) → nested paragraph text",
+    importPath: "package/worker.js",
+    staticInput: "<main><p>7</p></main>",
+    dynamicInput: (_input, seed) => "<main><p>" + (seed % 7) + "</p></main>",
+    dynamicSource: '"<main><p>" + (seed % 7) + "</p></main>"',
+    importClause: "{ parseHTML }",
+    operation: "parseHTML(input).document.documentElement.firstElementChild.textContent.charCodeAt(0)",
+    nativeOperation: ({ parseHTML }, input) =>
+      parseHTML(input).document.documentElement.firstElementChild.textContent.charCodeAt(0),
+  }),
 });
 
 export const NPM_COMPAT_PERF_PACKAGE_NAMES = Object.freeze(Object.keys(NPM_COMPAT_PERF_SPECS));
@@ -359,6 +373,36 @@ export function labelDriverShapeRefusal(spec, diagnostic) {
     : diagnostic;
 }
 
+// A module can retain process.env at import. Change just the fixture keys, in place,
+// for the single-package lane and restore absent as well as present variables.
+export async function withProbeEnvironment(spec, run) {
+  if (!spec.environment) return run();
+  const set = (name, value) => {
+    if (value === null || value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  const saved = new Map();
+  try {
+    for (const [name, value] of Object.entries(spec.environment)) {
+      saved.set(name, process.env[name]);
+      set(name, value);
+    }
+    return await run();
+  } finally {
+    for (const [name, value] of saved) set(name, value);
+  }
+}
+
+function driverEnvironment(spec) {
+  if (!spec.environment) return "";
+  return Object.entries(spec.environment)
+    .map(([name, value]) => {
+      const key = "process.env[" + JSON.stringify(name) + "]";
+      return "\n  " + (value === null ? "delete " + key + ";" : key + " = " + JSON.stringify(value) + ";");
+    })
+    .join("");
+}
+
 /**
  * The JS driver one standalone lane compiles on the Prepared path. Everything it keeps lives inside the exported
  * function: the Prepared path refuses top-level driver state ("module binding … has no exact typed storage"), and the
@@ -376,9 +420,10 @@ export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane) {
   const imports = spec.defaultImports
     ? spec.defaultImports.map((name) => `import ${name} from ${JSON.stringify(directory + name + ".js")};`).join("\n")
     : `import ${spec.importClause} from ${JSON.stringify(packageSpecifier)};`;
-  return `${imports}
+  const processImport = spec.environment ? '\nimport process from "node:process";' : "";
+  return `${imports}${processImport}
 
-export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {${driverEnvironment(spec)}
   const __npmCompatStaticInput = ${JSON.stringify(spec.staticInput)};
   ${spec.helperSource?.trim() ?? ""}
   let checksum = 0;

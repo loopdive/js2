@@ -325,10 +325,10 @@ function childObservations(files: Files, result: Artifact, calls: Call[]): unkno
       ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } })
         .outputText,
     );
-  const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
+  const runtime = pathToFileURL(join(import.meta.dirname, "../src/runtime.ts")).href;
   writeFileSync(
     join(dir, "run.mjs"),
-    `import {registerHooks} from 'node:module'; import {readFileSync,existsSync} from 'node:fs'; registerHooks({resolve(specifier,context,nextResolve){if(specifier==='js2wasm')return nextResolve(${JSON.stringify(runtime)},context);if(specifier.startsWith('./')&&!/\\.[a-z]+$/.test(specifier)){const url=new URL(specifier+'.mjs',context.parentURL);if(existsSync(url))return nextResolve(url.href,context);}return nextResolve(specifier,context);}});const e=process.argv[2]==='native'?await import('./entry.mjs'):(await (await import('./module.imports.mjs')).instantiateBytes(readFileSync(new URL('./module.wasm',import.meta.url)))).exports;const encode=${encode.toString()};const calls=${inspect(calls, { depth: null, maxArrayLength: null })};const rows=[];for(const call of calls){const value=e[call.name](...call.args);if(call.promise&&!(value instanceof Promise))throw Error('not a real Promise');rows.push(encode(call.promise?await value:value));}console.log(JSON.stringify(rows));`,
+    `import {registerHooks} from 'node:module'; import {readFileSync,existsSync} from 'node:fs'; registerHooks({resolve(specifier,context,nextResolve){if(specifier==='@loopdive/js2/runtime')return nextResolve(${JSON.stringify(runtime)},context);if(specifier.startsWith('./')&&!/\\.[a-z]+$/.test(specifier)){const url=new URL(specifier+'.mjs',context.parentURL);if(existsSync(url))return nextResolve(url.href,context);}return nextResolve(specifier,context);}});const e=process.argv[2]==='native'?await import('./entry.mjs'):(await (await import('./module.imports.mjs')).instantiateBytes(readFileSync(new URL('./module.wasm',import.meta.url)))).exports;const encode=${encode.toString()};const calls=${inspect(calls, { depth: null, maxArrayLength: null })};const rows=[];for(const call of calls){const value=e[call.name](...call.args);if(call.promise&&!(value instanceof Promise))throw Error('not a real Promise');rows.push(encode(call.promise?await value:value));}console.log(JSON.stringify(rows));`,
   );
   const rows = [];
   for (const mode of ["native", "helper"]) {
@@ -650,28 +650,32 @@ describe("prepared WIT original mixed and earlier source refusals", () => {
   });
 });
 
-describe("earlier preparation failures remain distinct from WIT preflight", () => {
+describe("default parameters at the prepared WIT boundary", () => {
+  const files = { "./entry.ts": "export function add(value=2):number{return value+1;}" };
   for (const backend of BACKENDS)
-    for (const [name, source, code, detail] of [
-      [
-        "default-inferred",
-        "export function add(value=2):number{return value+1;}",
-        "type-resolution-unsupported",
-        "function add has an unresolved parameter contract",
-      ],
-    ] as const)
-      it(`${backend}: ${name} preserves the exact earlier failure with and without WIT`, () => {
-        for (const wit of [false, true]) {
-          const result = runPreparedIrPipelinePresentation(
-            realPipelineInput({ "./entry.ts": source }, backend, { wit }),
-          );
-          expect(result.kind).toBe("unsupported");
-          if (result.kind !== "unsupported") throw Error("earlier refusal erased");
-          expect(result.phase).toBe("preparation");
-          expect(result.failure).toMatchObject({ code, detail, sourceFile: "entry.ts" });
-          expect(result).not.toHaveProperty("artifacts");
-        }
+    it(`${backend}: distinguishes a dynamic return from an unsupported WIT declaration`, () => {
+      const plain = runPreparedIrPipelinePresentation(realPipelineInput(files, backend, { wit: false }));
+      expect(plain).toMatchObject({
+        kind: "unsupported",
+        phase: "preparation",
+        failure: {
+          code: "type-resolution-unsupported",
+          detail: "a dynamic value flows into number without a conversion (ReturnStatement)",
+          sourceFile: "entry.ts",
+        },
       });
+      expect(plain).not.toHaveProperty("artifacts");
+      const wit = runPreparedIrPipelinePresentation(realPipelineInput(files, backend));
+      typedGap(wit, "declaration", "non-numeric-boundary");
+      expect(wit).toMatchObject({
+        gaps: [
+          {
+            sourceFile: "entry.ts",
+            detail: "complete synchronous numeric or Boolean function declarations are required",
+          },
+        ],
+      });
+    });
 });
 
 describe("genuine empty public census", () => {

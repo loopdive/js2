@@ -1636,11 +1636,12 @@
             <h3>No Embedded Runtime</h3>
             <p>
               Modules run in standalone WebAssembly runtimes such as Wasmtime, with no JavaScript host and no engine
-              inside.
+              inside. The one exception is
               <code>eval</code>
-              and
+              or
               <code>new Function</code>
-              work where the compiler can work out the text. Code that only exists at runtime is not supported yet.
+              with code that only exists at runtime. For that, js2 links QuickJS, a small interpreter, and only into
+              programs that need it.
             </p>
           </article>
           <article class="feature-card">
@@ -1922,7 +1923,9 @@ console.log(legacy(1, 2, 3)); // 3
                 <div class="feat-row" data-t262-paths="language/eval-code,built-ins/eval">
                   <span class="feat-badge partial">⚠</span>
                   <span class="feat-name">eval()</span>
-                  <span class="feat-desc">Dynamic code evaluation — only for texts the compiler can work out</span>
+                  <span class="feat-desc">
+                    Dynamic code evaluation — compiled where the text is known, else run by QuickJS
+                  </span>
                   <details>
                     <summary></summary>
                     <pre data-snippet="example.js">
@@ -1932,7 +1935,9 @@ console.log(eval(source)); // 6</pre
                     >
                     <div class="feat-explain">
                       The compiler works out both texts above and compiles them like the rest of the program, so they
-                      cost nothing extra at runtime. A text that only exists at runtime is not supported yet.
+                      cost nothing extra at runtime. For a text that only exists at runtime, js2 links QuickJS into the
+                      module. It sees the program's variables and objects, but its code runs slower, and the module
+                      grows by 1.5 to 2 MB.
                     </div>
                   </details>
                 </div>
@@ -3633,7 +3638,7 @@ match (value) {
           </p>
           <p>
             js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear
-            memory, or to a native executable.
+            memory, or to a native executable. LLVM optimizes the last two.
           </p>
         </div>
         <benchmark-targets></benchmark-targets>
@@ -3885,10 +3890,10 @@ export function main() {
                   <code>eval</code>
                   and dynamic
                   <code>Function</code>
-                  construction, work today only where the compiler can work out the text. Code that only exists at
-                  runtime is not supported yet. How much real code can do without it is precisely what the prototype is
-                  testing. If it turns out the only way to be compatible is to ship an engine, that would be a negative
-                  result worth knowing.
+                  construction, are compiled too where the compiler can work out the text. For code that only exists at
+                  runtime js2 links an engine, QuickJS, but only into the programs that contain such a call. How much
+                  real code can do without it is precisely what the prototype is testing. If it turns out the only way
+                  to be compatible is to ship an engine every time, that would be a negative result worth knowing.
                 </p>
               </div>
             </details>
@@ -3967,6 +3972,7 @@ export function main() {
               <li><a href="./demos/python-scene/">Python Scene</a></li>
               <li><a href="./demos/node/">Node Programs</a></li>
               <li><a href="./demos/operating-system/">Operating System</a></li>
+              <li><a href="./demos/drowned-gate/">3D Game Changed Live</a></li>
               <li><a href="./docs/whitepaper.html">Whitepaper</a></li>
               <li><a href="#goals">Compatibility</a></li>
             </ul>

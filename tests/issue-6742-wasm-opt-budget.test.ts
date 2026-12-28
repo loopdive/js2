@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { withFakeWasmOpt } from "./helpers/fake-wasm-opt.js";
 import { compile, wrapCompiledExports } from "../src/index.ts";
+import { readBranchHints } from "../src/emit/branch-hint-section.js";
 import { optimizeBinaryAsync } from "../src/optimize.ts";
 import {
   laneBudgetOverrun,
@@ -236,18 +237,25 @@ describe("#6742 — budget-aware standalone optimization level", () => {
   const raw = new Uint8Array(1000);
   const out = new Uint8Array(10);
 
-  it("steps down 4 → 2 on a timeout and records every attempt", async () => {
-    const calls: { level: number; timeoutMs: number }[] = [];
+  it.each(["standalone", "linear"] as const)("keeps %s settings on a timeout and retry at O2", async (target) => {
+    const calls: { target: string; level: number; timeoutMs: number; preserveNames: boolean }[] = [];
     const { binary, metadata } = await optimizeStandaloneLaneBinary(raw, {
+      target,
       requestedLevel: 4,
-      optimize: async (_binary: Uint8Array, options: { level: number; timeoutMs: number }) => {
-        calls.push({ level: options.level, timeoutMs: options.timeoutMs });
+      preserveNames: true,
+      optimize: async (_binary: Uint8Array, options: (typeof calls)[number]) => {
+        calls.push(options);
         return options.level === 4
           ? { binary: raw, optimized: false, timedOut: true, warning: "wasm-opt -O4 failed: wasm-opt timed out" }
           : { binary: out, optimized: true };
       },
     });
     expect(calls.map((call) => call.level)).toEqual([4, 2]);
+    for (const call of calls) {
+      expect(call.target).toBe(target);
+      expect(call.preserveNames).toBe(true);
+      expect(call.timeoutMs).toBeGreaterThan(0);
+    }
     expect(binary).toBe(out);
     expect(metadata).toMatchObject({
       optimizationRequested: true,
@@ -411,15 +419,13 @@ describe("#6742 — budget-aware standalone optimization level", () => {
     });
     expect(compiled.success).toBe(true);
     const run = async (binary: Uint8Array) => {
-      const { instance } = await WebAssembly.instantiate(binary, {});
+      const { instance, module } = await WebAssembly.instantiate(binary, {});
+      expect(readBranchHints(module).size).toBeGreaterThan(0);
       const { guarded } = wrapCompiledExports(compiled, instance) as { guarded(value: unknown): number };
       return [guarded(null), guarded(42)];
     };
 
-    const o4 = await optimizeStandaloneLaneBinary(compiled.binary, {
-      requestedLevel: 4,
-      optimize: optimizeBinaryAsync,
-    });
+    const o4 = await optimizeStandaloneLaneBinary(compiled.binary, { requestedLevel: 4 });
     expect(o4.metadata.optimizationLevel).toBe(4);
     expect(o4.metadata.optimizationOmittedPasses).toEqual(["flatten"]);
     expect(o4.binary.length).toBeLessThan(compiled.binary.length);
@@ -427,7 +433,6 @@ describe("#6742 — budget-aware standalone optimization level", () => {
 
     const o2 = await optimizeStandaloneLaneBinary(compiled.binary, {
       requestedLevel: 4,
-      optimize: optimizeBinaryAsync,
       ceilings: [
         { level: 4, maxRawBytes: 1_000 },
         { level: 2, maxRawBytes: Number.POSITIVE_INFINITY },

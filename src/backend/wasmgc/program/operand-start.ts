@@ -24,7 +24,7 @@ export function operandStart(
   return undefined;
 }
 
-const sameLocal = (a: NeutralInstr | undefined, b: NeutralInstr | undefined): boolean =>
+export const sameLocal = (a: NeutralInstr | undefined, b: NeutralInstr | undefined): boolean =>
   a?.op === "local.get" && b?.op === "local.get" && a.index === b.index;
 
 /** The key of the assignment at `call` whose receiver is the object itself. */

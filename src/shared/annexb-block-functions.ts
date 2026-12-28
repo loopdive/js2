@@ -421,6 +421,9 @@ export interface AnnexBBlockFunction {
   readonly varExists: boolean;
 }
 
+/** Whether evaluating the declaration gives the var scope a binding that nothing else there declares. */
+export const addsVar = ({ writesVar, varExists }: AnnexBBlockFunction): boolean => writesVar && !varExists;
+
 const BLOCK_FUNCTIONS_CACHE = new WeakMap<ts.Node, readonly AnnexBBlockFunction[]>();
 
 /**
@@ -463,11 +466,29 @@ export function hidesNameByBlockFunction(
 ): boolean {
   return (
     (ts.isFunctionLike(node) &&
-      annexBBlockFunctions(node).some(
-        ({ declaration, writesVar, varExists }) => writesVar && !varExists && isBound(declaration.name.text, node),
-      )) ||
+      annexBBlockFunctions(node).some((fn) => addsVar(fn) && isBound(fn.declaration.name.text, node))) ||
     ts.forEachChild(node, (child) => hidesNameByBlockFunction(child, isBound)) === true
   );
+}
+
+/**
+ * The function that `name` means from outside the block that declares it, by the `var` that it gives the function or file
+ * around the block. `declared` is the declaration that strict code finds, which counts where it is nearer.
+ */
+export function blockFunctionNamed(
+  name: ts.Identifier,
+  declared: ts.Node | undefined,
+): AnnexBBlockFunction["declaration"] | undefined {
+  for (let child: ts.Node = name, scope = child.parent; scope; child = scope, scope = child.parent) {
+    if (!isVarScopeBoundary(scope)) continue;
+    if (declared && ts.findAncestor(declared.parent, (node) => node === scope)) return undefined;
+    // The name of a function, its parameters and their default values do not see the names of its body.
+    const isInBody = !opensVarScope(scope) || scope.body === child;
+    const found =
+      isInBody && annexBBlockFunctions(scope).find((fn) => fn.declaration.name.text === name.text && addsVar(fn));
+    if (found) return found.declaration;
+  }
+  return undefined;
 }
 
 /** Whether a script-level declaration contributes a name to its var scope. */

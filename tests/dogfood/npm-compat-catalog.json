@@ -197,5 +197,16 @@
     "integrity": "sha512-gOhV3P7ufE62QDGg1zVaTgCR+EtPv92k2nIhVcVKcLmxT1sUBsQGhnZj175j+MqRt4zLF7ic+sCYjfhxMxj7YQ==",
     "entryModule": "package/dist/lib.mjs",
     "shape": "esm-project"
+  },
+  {
+    "name": "linkedom",
+    "version": "0.18.15",
+    "tarball": "fixtures/linkedom-0.18.15.tgz",
+    "registryTarball": "https://registry.npmjs.org/linkedom/-/linkedom-0.18.15.tgz",
+    "shasum": "f2aaae4fd2c5beab3f72e1ed53dbf47f6297ac0a",
+    "integrity": "sha512-o0w7eD/SvoCao+pUi6dzocCLuMR11g4Tv/et0W2OUzwWmUcewntSzyl+Ua/K+0yKym0Y/Mav3nFAaI5Av5jvZg==",
+    "entryModule": "package/worker.js",
+    "shape": "esm-direct",
+    "issue": 10246
   }
 ]

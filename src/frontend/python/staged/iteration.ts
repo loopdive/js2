@@ -24,6 +24,11 @@ import {
   type View,
 } from "./values.js";
 
+/** Both next(it) and a saved it.__next__ advance the very same iterator. */
+export function nextItem(run: Evaluator, iterator: IteratorObject, at: Node, otherwise?: Value): Value {
+  return iterator.next(at) ?? otherwise ?? run.raiseText("StopIteration", str(""), at, { args: [] });
+}
+
 const ENDED = -1;
 
 /** An iterator whose state is how many values it has given. `at` answers the one with that number, if there is one. */
@@ -70,6 +75,10 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
         `${value.kind}_iterator`,
         (index, node) => itemsOf(value, node)[index],
         placesOf(run, value),
+      );
+    case "bytes":
+      return counting(run, "bytes_iterator", (index) =>
+        index < value.value.length ? int(value.value.charCodeAt(index)) : undefined,
       );
     case "str": {
       const letters = [...value.value];

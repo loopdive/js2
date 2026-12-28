@@ -13,6 +13,14 @@ const METHODS = ["test", "exec"] as const;
 export type RegExpMethod = (typeof METHODS)[number];
 export const isRegExpMethod = (name: string): name is RegExpMethod => METHODS.some((method) => method === name);
 
+/** Capture the method before evaluating any slice operands. A miss still needs the observable [[Get]]. */
+export function probeRegExpMethod(b: IrFunctionBuilder, method: RegExpMethod, regexp: IrValueId) {
+  const index = b.emitConst({ kind: "i32", value: METHODS.indexOf(method) }, I32);
+  const own = b.emitCall(irIntrinsicFuncRef("js.object.own-regexp-method"), [regexp, index], irDynamic())!;
+  const isOther = b.emitRefIsNull(b.emitCoerceToExternref(own));
+  return { own, isOther };
+}
+
 /** What a call `receiver.method(argument)` does in the ordinary way. */
 export interface OrdinaryCall {
   /** Evaluates the receiver: once, or where {@link shared} stands for it, on each way that needs it. */
@@ -46,9 +54,7 @@ export function lowerRegExpMethodCall(b: IrFunctionBuilder, method: RegExpMethod
   }
   // The receiver is asked before the argument runs and behind it. Any other call takes the ordinary way, with the callee
   // that was the method's value before.
-  const index = b.emitConst({ kind: "i32", value: METHODS.indexOf(method) }, I32);
-  const own = b.emitCall(irIntrinsicFuncRef("js.object.own-regexp-method"), [regexp, index], irDynamic())!;
-  const isOther = b.emitRefIsNull(b.emitCoerceToExternref(own));
+  const { own, isOther } = probeRegExpMethod(b, method, regexp);
   // A literal's object is made as late as a [[Get]] or a call may show it.
   const ifOther = (then: () => IrValueId, otherwise: () => IrValueId) =>
     b.emitIfElseValue(isOther, then, otherwise, irDynamic());

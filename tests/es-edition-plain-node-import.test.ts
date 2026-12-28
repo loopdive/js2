@@ -11,9 +11,14 @@ function plainNode(...args: string[]) {
 }
 
 describe("npm report promotion under plain Node", () => {
-  it("loads the edition classifier without a TypeScript loader", () => {
-    const result = plainNode("--input-type=module", "-e", 'await import("./scripts/lib/es-edition.mjs")');
+  it("classifies source without a TypeScript loader", () => {
+    const result = plainNode(
+      "--input-type=module",
+      "-e",
+      'import { classifySource } from "./scripts/lib/es-edition.mjs"; console.log(classifySource("a?.b").required)',
+    );
     expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe("2020");
   });
 
   it("reaches the merger's argument check before writing reports", () => {

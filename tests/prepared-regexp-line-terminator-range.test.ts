@@ -72,6 +72,30 @@ function witness(row) {
   });
   if (row === 21) { reader.input = "\nx\n".slice(1); reader.to = 1; }
   if (row === 22) { reader.input = "\nx\n".slice(1); reader.from = 1; reader.to = 2; }
+  if (row === 23) {
+    var original = RegExp.prototype.test;
+    Object.defineProperty(RegExp.prototype, "test", {
+      configurable: true,
+      get: function() {
+        reader.trace = reader.trace * 10 + 3;
+        reader.to = 1;
+        Object.defineProperty(RegExp.prototype, "test", { value: original, writable: true });
+        return original;
+      },
+    });
+  }
+  if (row === 24) Object.defineProperty(reader, "input", {
+    get: function() {
+      this.trace = this.trace * 10 + 2;
+      lineBreak.test = function() { reader.trace += 100; return false; };
+      return "a\nb";
+    },
+  });
+  if (row === 25) {
+    Object.defineProperty(lineBreak, "test", { get: function() { throw 7; } });
+    Object.defineProperty(reader, "from", { get: function() { reader.trace++; return 0; } });
+    try { reader.contains(); } catch (error) { return error + reader.trace * 10; }
+  }
   var answer = reader.contains();
   var state = row === 17 || row === 19 ? +lineBreak.lastIndex : 0;
   return (answer ? 1 : 0) + reader.trace * 100 + state * 10;
@@ -97,7 +121,7 @@ it("only selects a source range feeding a line-terminator literal test", () => {
 });
 
 it("preserves UTF-16 ranges, captured test methods, exec and slice effects and lastIndex", async () => {
-  const rows = Array.from({ length: 23 }, (_, i) => "row" + i);
+  const rows = Array.from({ length: 26 }, (_, i) => "row" + i);
   const subject =
     source + rows.map((name, i) => "export function " + name + "() { return +witness(" + i + "); }").join("\n");
   const driver =
@@ -119,6 +143,7 @@ it("preserves UTF-16 ranges, captured test methods, exec and slice effects and l
   expect(requiredPreparedEmission(result)?.target).toBe("standalone");
   expect(requiredPreparedAbortBodies(result)).toEqual([]);
   expect(Buffer.from(result.binary).includes("js.object.try-regexp-line-terminator-range")).toBe(true);
+  expect(Buffer.from(result.binary).includes("js.object.own-regexp-method")).toBe(true);
   const module = new WebAssembly.Module(result.binary as BufferSource);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
   for (const [i] of rows.entries()) {

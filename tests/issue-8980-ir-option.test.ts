@@ -234,11 +234,11 @@ export function caught(): string {
     expect(held()).toBe(before);
   });
 
-  it("places a warning at the function in the TypeScript source", async () => {
+  it("places the warning about QuickJS at the call in the TypeScript source", async () => {
     const source =
       "interface A { a: number }\n\nexport function run(code: string): A {\n  return new Function(code)();\n}";
     const { errors } = await compile(source, { ir: true });
-    expect(errors).toEqual([expect.objectContaining({ severity: "warning", line: 3, file: "input.ts" })]);
+    expect(errors).toEqual([expect.objectContaining({ severity: "warning", line: 4, file: "input.ts" })]);
   });
 
   it("does not blame the IR path for the program's own stack overflow", async () => {
@@ -248,7 +248,6 @@ export function caught(): string {
   });
 
   it.each<[string, Record<string, string>, CompileOptions]>([
-    ["option 'wit'", { "a.ts": "export function f() {}" }, { wit: true }],
     [".cts files", { "a.ts": "export function f() {}", "b.cts": "export const q = 1;" }, {}],
     ["names with '__js2b_'", { "a.ts": "export function f(__js2b_values: number) {}" }, {}],
     ["names with '__js2b_'", { "a.ts": "export function f() {}", "__js2b_values.js": "export const q = 1;" }, {}],

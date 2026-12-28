@@ -3,11 +3,12 @@
 // (#8869) Where the values of a file can go: into properties, and through calls into parameters and results.
 // `evaluation.ts` walks the code and reports each value here.
 import type ts from "typescript";
+import { ts as api } from "../../../ts-api.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
-import type { PrototypeKeySource } from "./keys.js";
+import type { CallLimit } from "./call-limit.js";
 import type { Machine } from "./machine.js";
 import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
@@ -16,6 +17,7 @@ import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
 import { Fact, Growth } from "./facts.js";
 import { Functions, HEIR } from "./functions.js";
+import type { KeySource, LeadingKey } from "./keys.js";
 import {
   From,
   isNullish,
@@ -100,8 +102,6 @@ export class ProgramFlow implements Machine {
   readonly thrown = new Cell(this.growth);
   /** (#9383) What the language itself reads properties of, or gives some: no expression of the program shows that. */
   readonly takenApart = new Cell(this.growth);
-  /** How many calls it still follows; at none it gives up, and what it knows is not all there is. */
-  callsLeft = Number.POSITIVE_INFINITY;
   /** (#9974) Counts for a report. */
   work?: AnalysisWork;
   readonly conversions = new Conversions(this);
@@ -109,9 +109,11 @@ export class ProgramFlow implements Machine {
   readonly iterators = new Cell(this.growth);
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
-  /** (#9943, #10163) Where a key that the file does not spell can be `__proto__` from. */
-  readonly #prototypeKeySources = new Set<PrototypeKeySource>();
-  readonly #prototypeKey = new Fact(this.growth);
+  /** (#9943) Those that the file has as a text or an own name, which a key it does not spell can then be. */
+  readonly #givenKeys: Record<KeySource, Set<LeadingKey>> = { text: new Set(), "JSON text": new Set() };
+  readonly #keyGiven = new Fact(this.growth);
+  /** (#10163) Only then does a key count that a JSON text has. */
+  #parsesJson = false;
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
@@ -123,6 +125,7 @@ export class ProgramFlow implements Machine {
     keysAt: BuiltIns["keysAt"],
     refine: (node: ts.Node, value: Known) => Known,
     private readonly isScript: boolean,
+    readonly limit: CallLimit,
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
@@ -190,25 +193,32 @@ export class ProgramFlow implements Machine {
   #canBePrototype(key: Key): boolean {
     if (key !== ANY) return false;
     if (this.audit) return this.audit.canLeadAway(key);
-    this.#prototypeKey.read();
-    return this.#hasPrototypeKey;
+    return this.isGiven("__proto__");
   }
 
-  get #hasPrototypeKey(): boolean {
-    const sources = this.#prototypeKeySources;
-    return sources.has("text") || (sources.has("JSON text") && sources.has("JSON.parse"));
+  /** Whether a key that the file does not spell in the access can be this one. */
+  isGiven(key: LeadingKey): boolean {
+    this.#keyGiven.read();
+    return this.#givenKeys.text.has(key) || (this.#parsesJson && this.#givenKeys["JSON text"].has(key));
   }
 
-  usePrototypeKey(source: PrototypeKeySource): void {
-    if (this.#hasPrototypeKey) return;
-    this.#prototypeKeySources.add(source);
-    if (this.#hasPrototypeKey) this.#prototypeKey.changed();
+  giveKey(key: LeadingKey, source: KeySource): void {
+    const given = this.#givenKeys[source];
+    if (given.has(key)) return;
+    given.add(key);
+    this.#keyGiven.changed();
+  }
+
+  parseJson(): void {
+    if (this.#parsesJson) return;
+    this.#parsesJson = true;
+    if (this.#givenKeys["JSON text"].size > 0) this.#keyGiven.changed();
   }
 
   /** The key of a property that an object gets itself: there `__proto__` is a name like any other. */
   ownKey(key: Key): Key {
     if (key !== "__proto__") return key;
-    this.usePrototypeKey("text");
+    this.giveKey(key, "text");
     return ANY;
   }
 
@@ -260,7 +270,8 @@ export class ProgramFlow implements Machine {
         if (typeof type !== "string" && this.#canBePrototype(ANY)) type.read(ANY, runOn(only(type)), found, absent);
         continue;
       }
-      if (typeof type !== "string" && typeof key !== "string") type.list(UNSPELLED.read, at);
+      if (typeof type !== "string" && typeof key !== "string")
+        type.list(UNSPELLED.read, at, api.isElementAccessExpression(at) ? key : undefined);
       if (this.#canBePrototype(key)) found.add(this.#aboveUnspelled(type, at));
       if (typeof type !== "string" && this.audit?.listsReach)
         for (const holder of type.chain()) if (holder.isBuiltIn) this.audit.readBuiltIn(holder, key, at);
@@ -271,7 +282,7 @@ export class ProgramFlow implements Machine {
       else if (type === "string" && (key === INDEX || (typeof key === "string" && isIndexName(key))))
         found.add(join(STRING, absent));
       else {
-        if (type === "string" && key === ANY) found.add(STRING);
+        if (type === "string" && typeof key !== "string") found.add(STRING);
         for (const prototype of objectsOf(this.builtIns.prototype(PROTOTYPE_OWNERS[type]!)))
           prototype.read(key, run, found, absent);
       }
@@ -316,13 +327,10 @@ export class ProgramFlow implements Machine {
     );
   }
 
-  store(into: Known, key: Key, value: Known): void {
-    this.#put(
-      into,
-      key,
-      value,
-      (self) => (setter) => this.#runAccessor(setter, self, { listed: [value] }, this.source),
-    );
+  /** `access`: the target, where the file's own code assigns to one. */
+  store(into: Known, key: Key, value: Known, access?: ts.Node): void {
+    const runOn = (self: Known) => (setter: Known) => this.#runAccessor(setter, self, { listed: [value] }, this.source);
+    this.#put(into, key, value, runOn, access);
   }
 
   /** The same for a property that code or the language creates, which runs no setter. */
@@ -330,15 +338,16 @@ export class ProgramFlow implements Machine {
     this.#put(into, key, value, () => () => NONE);
   }
 
-  #put(into: Known, key: Key, value: Known, runOn: (self: Known) => Run): void {
+  #put(into: Known, key: Key, value: Known, runOn: (self: Known) => Run, access?: ts.Node): void {
     if (into.open && !isPrivate(key)) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
     if (into.open) for (const each of this.#behindOpen(into, key)) each.runSetters(key, runOn(openPart(into)));
     if (isPrivate(key)) this.outside.privateNames.store(key, value, () => NONE);
     for (const object of this.outside.changed(into, key)) {
-      if (typeof key !== "string" || key === "__proto__") object.list(UNSPELLED.store, this.source);
-      const self = into.types.has(object) ? only(object) : openPart(into);
+      if (typeof key !== "string" || key === "__proto__")
+        object.list(UNSPELLED.store, access ?? this.source, access && key);
+      const self = into.types.has(object) ? only(object) : into.open ? openPart(into) : into;
       // An object without a prototype takes `__proto__` for any other key.
       const isPrototype =
         key === "__proto__" || (this.#canBePrototype(key) && !object.isBuiltIn && object.hasSetPrototype);
@@ -349,7 +358,7 @@ export class ProgramFlow implements Machine {
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
       this.keptIn(object, value);
       if (isGlobalObject(object)) this.outside.handOut(value);
-      else if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOutLoose(value);
+      else if (object.isBuiltIn && this.outside.mayRead(object, key)) this.outside.handOutLoose(value);
     }
   }
 
@@ -448,14 +457,14 @@ export class ProgramFlow implements Machine {
 
   /** `selfOutside`: what a function gets for `this` that the file does not create. */
   call(callee: Known, self: Known, args: Arguments, at: ts.Node, selfOutside = self): Known {
-    if (this.callsLeft <= 0) return NONE;
-    this.callsLeft -= callee.types.size;
+    if (this.limit.left <= 0) return NONE;
+    this.limit.left -= callee.types.size;
     this.work?.callsFrom(at, callee);
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open(Reason.answer, at);
       // As in `globalThis.JSON.parse(text)`.
-      this.usePrototypeKey("JSON.parse");
+      this.parseJson();
       this.outside.call(selfOutside, args);
       this.outside.passTo(callee, join(selfOutside, argumentsFrom(args, 0)));
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, selfOutside, args, at) : unknown));
@@ -464,7 +473,7 @@ export class ProgramFlow implements Machine {
   }
 
   #runAccessor(accessor: Known, self: Known, args: Arguments, at: ts.Node): Known {
-    if (this.callsLeft > 0) this.work?.runs(accessor, at);
+    if (this.limit.left > 0) this.work?.runs(accessor, at);
     return this.call(accessor, self, args, at);
   }
 

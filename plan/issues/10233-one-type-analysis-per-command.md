@@ -48,6 +48,8 @@ like Acorn (a test counts the runs); no new module and no second way to ask for 
 ## Result
 
 - `js2 acorn.js`, base and change in turns, two runs each: 32.1 and 33.3 s before, 29.2 and 29.2 s after.
+- Again after the merge with main 4be05683a, which has PR 9998: 35.8 and 34.6 s before, 28.8 and 29.1 s after, and the
+  same bytes for Acorn and the 805 programs.
 - The bytes are the same: the command's module for Acorn, and the 805 programs. Those 805 are too small to reach the
   changed branch of `flowOver`; it needs more than 4,000 characters of functions. Programs of three modules with marked
   and with Acorn, one of them with the word `caller`, are the same as well. With ufo the module is 201 bytes smaller.
