@@ -16,6 +16,7 @@ import { IrUnsupportedError } from "../outcomes.js";
 import { cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { resolvesToNonGlobalBinding, resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { isTypeofOperand } from "../bindings/identifier-read.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -381,11 +382,10 @@ function builtinGlobalFacts(
     const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
     // (#10105) TypeScript invents a declarationless symbol for an unbound JS require call.
-    // In an ES module function the name is looked up at execution. Top-level imports still need linking.
+    // (#10307) Inside a function and under typeof, in modules and scripts alike, the name is looked up at execution.
+    // Other top-level uses still need linking.
     if (!symbol.declarations?.length)
-      return (
-        symbol.name !== "require" || !isModuleSourceFile(id.getSourceFile()) || !ts.findAncestor(id, ts.isFunctionLike)
-      );
+      return symbol.name !== "require" || !(isTypeofOperand(id) || ts.findAncestor(id, ts.isFunctionLike));
     return symbol.declarations.some((d) => {
       const file = d.getSourceFile();
       if (file.isDeclarationFile || isGlobalPropertyWrite(d, id.text)) return false;
