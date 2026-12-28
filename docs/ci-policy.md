@@ -97,14 +97,19 @@ only (detected after merge). A failure here does not block a merge.
 
 ### When main turns red (#10391)
 
-`.github/workflows/main-red-alarm.yml` starts one Claude task when a workflow that it lists turns from green to red on
-`main`. The task gets the link to the run, the failed jobs and the commits since the last green run.
+When a workflow turns from green to red on `main`, `.github/workflows/main-red-alarm.yml` writes a comment into the
+standing draft PR [10177](https://github.com/loopdive/js2/pull/10177): the link to the run, the failed jobs and the
+commits since the last green run. One Claude cloud session subscribes to that PR (`subscribe_pr_activity`) and gets each
+comment as a message, also while it is idle.
 
+- **The session** starts one subagent for each alarm. It checks that `main` is still red and that nobody fixes it
+  already, finds the cause and opens a fix PR. It never weakens a test, and never merges, enqueues or reverts.
+- Only one session can subscribe to a PR. When it is archived, the next lead session subscribes.
 - A row of red runs raises one alarm, and a check that keeps flipping raises the next one only after three hours
   without red.
-- A new workflow that runs on `main` belongs in its list. The test262 workflows have an alarm of their own (§3).
+- A new workflow that runs on `main` belongs in the list of the alarm workflow. The test262 workflows have an alarm of
+  their own (§3).
 - By hand, for a workflow that has been red for long: `gh workflow run main-red-alarm.yml -f run_id=<red run>`.
-- It needs the repository secret `MAIN_ALARM_TOKEN`, the token of the task's API trigger. Without it the job fails.
 
 ### Reading a PR's check state — three facts that have each caused a wrong call
 

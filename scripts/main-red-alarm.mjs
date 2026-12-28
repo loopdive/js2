@@ -1,19 +1,20 @@
 #!/usr/bin/env node
 /**
- * Start a Claude task when a workflow turns from green to red on main (#10391).
+ * Tell the subscribed Claude session when a workflow turns from green to red on main (#10391).
  *
- *   RUN_ID=<red run> TASK_ID=<trig_…> TASK_TOKEN=<token> node scripts/main-red-alarm.mjs
+ *   RUN_ID=<red run> node scripts/main-red-alarm.mjs
  *
  * FORCE=true raises the alarm whatever came before the run. Run by .github/workflows/main-red-alarm.yml.
  */
 
 import { pathToFileURL } from "node:url";
-import { ghWithRetry, sleepSeconds } from "./lib/gh-api-retry.mjs";
+import { ghWithRetry } from "./lib/gh-api-retry.mjs";
 
+/** The standing draft PR that the session subscribes to. A comment there reaches it as a message. */
+export const ALARM_PR = 10177;
 /** A check that flips with every other merge raises one alarm, not one per flip. */
 const QUIET_HOURS = 3;
 const RED = new Set(["failure", "timed_out", "startup_failure"]);
-const RETRY_DELAYS_SECONDS = [5, 20];
 
 const isGreen = (run) => run.conclusion === "success";
 const isRed = (run) => RED.has(run.conclusion);
@@ -40,39 +41,22 @@ export function greenBefore(run, runs) {
   return lastGreen && finished(lastGreen) >= lastRed ? lastGreen : null;
 }
 
-/** What the task is told. No commit or PR text: anybody can write those. */
+/** The comment. No commit or PR text: anybody can write those, and the session reads this as its assignment. */
 export function message(run, failedJobs, green, repo) {
   return [
-    `Workflow: ${run.name}`,
-    `Roter Lauf: ${run.html_url}`,
-    `Fehlgeschlagene Jobs: ${failedJobs.join(", ") || "keine, der Lauf ist als Ganzes gescheitert"}`,
-    `Commit: ${run.head_sha}`,
+    `**${run.name} turned red on main:** ${run.html_url}`,
+    "",
+    `- Failed jobs: ${failedJobs.join(", ") || "none, the run failed as a whole"}`,
+    `- Commit: ${run.head_sha}`,
     green
-      ? `Seit dem letzten grünen Lauf (${green.html_url}): https://github.com/${repo}/compare/${green.head_sha}...${run.head_sha}`
-      : "Der letzte grüne Lauf ist nicht bekannt.",
+      ? `- Since the last green run (${green.html_url}): https://github.com/${repo}/compare/${green.head_sha}...${run.head_sha}`
+      : "- The last green run is not known.",
+    "",
+    'For the subscribed session: start a subagent that finds the cause and opens a fix PR. The rules are in `docs/ci-policy.md`, "When main turns red".',
   ].join("\n");
 }
 
-/** Returns the link to the started task. A second task after an unclear answer costs less than a lost alarm. */
-export async function startTask({ id, token, text }, { request = fetch, sleep = sleepSeconds } = {}) {
-  for (let attempt = 0; ; attempt++) {
-    const response = await request(`https://api.anthropic.com/v1/claude_code/routines/${id}/fire`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ text }),
-    });
-    if (response.ok) return (await response.json()).claude_code_session_url;
-    if (response.status < 500 || attempt === RETRY_DELAYS_SECONDS.length)
-      throw new Error(`the task did not start: HTTP ${response.status} ${await response.text()}`);
-    sleep(RETRY_DELAYS_SECONDS[attempt]);
-  }
-}
-
-async function main({ GITHUB_REPOSITORY: repo, RUN_ID, FORCE, TASK_ID, TASK_TOKEN }) {
+function main({ GITHUB_REPOSITORY: repo, RUN_ID, FORCE }) {
   const api = (path) => JSON.parse(ghWithRetry(["api", `repos/${repo}/actions/${path}`]));
   const run = api(`runs/${RUN_ID}`);
   if (!isRed(run) || run.head_branch !== "main") throw new Error(`run ${RUN_ID} is not a red run on main`);
@@ -83,7 +67,6 @@ async function main({ GITHUB_REPOSITORY: repo, RUN_ID, FORCE, TASK_ID, TASK_TOKE
     console.log(`No alarm for ${run.html_url}: main did not just turn red.`);
     return;
   }
-  if (!TASK_TOKEN) throw new Error("the repository secret MAIN_ALARM_TOKEN is missing, so nobody hears this alarm");
   const failedJobs = api(`runs/${RUN_ID}/jobs?per_page=100`).jobs.filter(isRed);
   const text = message(
     run,
@@ -91,7 +74,8 @@ async function main({ GITHUB_REPOSITORY: repo, RUN_ID, FORCE, TASK_ID, TASK_TOKE
     green,
     repo,
   );
-  console.log(`${text}\nTask: ${await startTask({ id: TASK_ID, token: TASK_TOKEN, text })}`);
+  ghWithRetry(["api", `repos/${repo}/issues/${ALARM_PR}/comments`, "-f", `body=${text}`]);
+  console.log(text);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.env);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.env);

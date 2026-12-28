@@ -1,7 +1,8 @@
 name: Alarm when main turns red
 
 # (#10391) Most workflows that run on main only colour a list on GitHub red: native-messaging failed 85 times in a row
-# before anybody looked. When one of them turns from green to red, this starts one Claude task with the link to the run.
+# before anybody looked. When one of them turns from green to red, this writes the link to the run into
+# a standing PR. A Claude session subscribes to that PR, gets the comment as a message and hands it to a subagent.
 # scripts/main-red-alarm.mjs decides what counts as turning red.
 #
 # Not listed: the test262 workflows, which have an alarm and a retry of their own, and what only serves the queue.
@@ -32,6 +33,7 @@ on:
 permissions:
   actions: read
   contents: read
+  pull-requests: write
 
 jobs:
   alarm:
@@ -55,12 +57,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
-      - name: Start a Claude task if this run turned main red
+      - name: Tell the subscribed session if this run turned main red
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
           FORCE: ${{ github.event_name == 'workflow_dispatch' }}
-          # The task "JS2: main ist rot geworden". Its id is no secret; only its token can start it.
-          TASK_ID: trig_01PJGeL4uJ3ZqQsZBCWqyoMm
-          TASK_TOKEN: ${{ secrets.MAIN_ALARM_TOKEN }}
         run: node scripts/main-red-alarm.mjs

@@ -1,9 +1,9 @@
-// #10391 — a workflow that turns from green to red on main starts one Claude task.
+// #10391 — a workflow that turns from green to red on main tells the subscribed session once.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { greenBefore, message, startTask } from "../scripts/main-red-alarm.mjs";
+import { greenBefore, message } from "../scripts/main-red-alarm.mjs";
 
 const WORKFLOWS = resolve(import.meta.dirname, "../.github/workflows");
 const REPO = "loopdive/js2";
@@ -59,35 +59,13 @@ describe("#10391 when main turned red", () => {
   });
 });
 
-describe("#10391 the task", () => {
+describe("#10391 the comment", () => {
   const text = message(run(3, "failure", 10), ["build", "test"], run(1, "success", 0), REPO);
 
-  it("is told the run, the jobs and the commits since the last green run", () => {
+  it("names the run, the jobs and the commits since the last green run", () => {
     expect(text).toContain(`https://github.com/${REPO}/actions/runs/3`);
     expect(text).toContain("build, test");
     expect(text).toContain(`https://github.com/${REPO}/compare/sha1...sha3`);
-  });
-
-  const answer = (status: number, body: object) => new Response(JSON.stringify(body), { status });
-  const start = async (...answers: Response[]) => {
-    const bodies: string[] = [];
-    const request = async (_url: string, init: { body: string }) => {
-      bodies.push(init.body);
-      return answers.shift()!;
-    };
-    const link = await startTask({ id: "trig_1", token: "t", text }, { request, sleep: () => {} } as any);
-    return { link, bodies };
-  };
-
-  it("starts once, and again after a server error", async () => {
-    const started = answer(200, { claude_code_session_url: "https://claude.ai/code/session_1" });
-    const { link, bodies } = await start(answer(503, {}), started);
-    expect(link).toBe("https://claude.ai/code/session_1");
-    expect(bodies).toEqual([JSON.stringify({ text }), JSON.stringify({ text })]);
-  });
-
-  it("fails loudly on a wrong token", async () => {
-    await expect(start(answer(401, { error: "no" }))).rejects.toThrow("HTTP 401");
   });
 });
 

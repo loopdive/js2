@@ -1,6 +1,6 @@
 ---
 id: 10391
-title: "Start a Claude task when a workflow turns red on main"
+title: "Tell a Claude session when a workflow turns red on main"
 status: done
 sprint: current
 created: 2026-12-28
@@ -17,7 +17,7 @@ related: [2547, 7537, 8864]
 assignee: "ttraenkler/claude-hooks"
 ---
 
-# Start a Claude task when a workflow turns red on main
+# Tell a Claude session when a workflow turns red on main
 
 ## Problem
 
@@ -33,11 +33,11 @@ workflow that fails on `main` after the merge, except for test262 (#7537, #8864)
 - `.github/workflows/main-red-alarm.yml` listens to the end of the workflows that run on `main` and calls
   `scripts/main-red-alarm.mjs` for a red one.
 - The script (`greenBefore`) raises the alarm only for the first red run after a green one, and not again until the
-  workflow has been without a red run for three hours. It starts a Claude task through its API trigger and passes the
-  link to the run, the failed jobs and the commits since the last green run.
+  workflow has been without a red run for three hours. It comments on the standing draft PR 10177 with the link to the
+  run, the failed jobs and the commits since the last green run. A Claude session subscribes to that PR, so it needs no
+  token and no secret.
 - It reuses `ghWithRetry` from `scripts/lib/gh-api-retry.mjs`.
-- Acceptance: one alarm for a row of red runs, also when they overlap; a missing token or a refused start fails the
-  job; every workflow named in the trigger exists.
+- Acceptance: one alarm for a row of red runs, also when they overlap; every workflow named in the trigger exists.
 
 ## Result
 
@@ -56,5 +56,3 @@ workflow):
 
 `issue-tests` raises none because it has not been green in that time. Such a run can be handed over by hand: start the
 workflow with its `run_id`.
-
-The alarm needs the repository secret `MAIN_ALARM_TOKEN`. Without it, the alarm job fails.
