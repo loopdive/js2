@@ -64,6 +64,8 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
   switch (value.kind) {
     case "str":
       return str(quoted(value.value));
+    case "bytes":
+      return str("b" + quoted(value.value, true));
     case "int":
       return str(String(value.value));
     case "float":
@@ -126,11 +128,11 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
 
 const SHORT_ESCAPES: Readonly<Record<string, string>> = { "\n": "\\n", "\r": "\\r", "\t": "\\t" };
 
-function quoted(text: string): string {
+function quoted(text: string, asciiOnly = false): string {
   const quote = text.includes("'") && !text.includes('"') ? '"' : "'";
   const escaped = [...text].map((char) => {
     if (char === "\\" || char === quote) return `\\${char}`;
-    if (char === " " || !/[\p{C}\p{Z}]/u.test(char)) return char;
+    if (asciiOnly ? char >= " " && char <= "~" : char === " " || !/[\p{C}\p{Z}]/u.test(char)) return char;
     const code = char.codePointAt(0)!;
     const [mark, size] = code < 0x100 ? ["x", 2] : code < 0x10000 ? ["u", 4] : ["U", 8];
     return SHORT_ESCAPES[char] ?? `\\${mark}${code.toString(16).padStart(size as number, "0")}`;

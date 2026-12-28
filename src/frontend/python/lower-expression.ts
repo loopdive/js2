@@ -129,6 +129,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   }),
   bool: (body, { value }) => truthConstant(body, value),
   none: (body, at) => body.objects?.none(body) ?? refuse("None needs a type here: name: int | None = None", at),
+  bytes: (body, at) => body.objects?.bytes(body, at.value) ?? refuse("bytes literals need CPython's objects", at),
   str: (body, at) => {
     // The runtime's strings are UTF-16: only without surrogates does one element stand for one character.
     if (/[\ud800-\udfff]/.test(at.value)) refuse("characters beyond U+FFFF are not supported", at);
