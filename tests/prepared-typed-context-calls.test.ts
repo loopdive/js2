@@ -429,7 +429,7 @@ it.each(profiles)("checks profiled call carriers and readers (%s)", (mode) => {
     mode === "receiver only" || wrong || training || forced || mixed,
   );
   if (wrong) slow[15] = get(2);
-  if (mixed) mod.functions[7]!.body = [get(1)];
+  if (mixed) mod.functions[7]!.body = box(73);
   const foreign = mode === "foreign";
   const parent = mod.types[plain]!;
   if (parent.kind !== "struct") throw new Error("Missing carrier");
@@ -498,7 +498,7 @@ it.each(profiles)("checks profiled call carriers and readers (%s)", (mode) => {
   });
   if (mixed) {
     expect(direct).toEqual(new Set([1, 6, 7, 3, 0]));
-    expectDispatch(guarded, [42, 42, -2, -35], 0);
+    expectDispatch(guarded, [42, 73, -2, -35], 0);
     return;
   }
   if (forced) {
