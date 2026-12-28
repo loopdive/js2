@@ -7,11 +7,14 @@ import { dictOf, enter } from "./dicts.js";
 import { raise } from "./errors.js";
 import { methodOfBuiltin } from "./methods.js";
 import { hasClass } from "./objects.js";
+import { descriptorAttribute, descriptorOf } from "./descriptors.js";
+import { isKnownTrue } from "./operators.js";
 import {
   type Builtin,
   type ClassObject,
   type FunctionObject,
   isType,
+  ListObject,
   type ModuleObject,
   NONE,
   type Super,
@@ -35,12 +38,23 @@ const dictOfKeys = (run: Evaluator): Builtin => ({
 /** What `self.name` means for `found` in the class of `self`. */
 function bound(run: Evaluator, found: Value, self: Value, type: ClassObject, at: Node): Value {
   if (found.kind === "function") return { kind: "method", self, callee: found };
-  if (found.kind !== "descriptor") return found;
-  if (found.role === "property") return run.call(found.callee, { values: [self], keywords: new Map() }, at);
-  return found.role === "staticmethod" ? found.callee : { kind: "method", self: type, callee: found.callee };
+  const wrapped = descriptorOf(found);
+  if (!wrapped) return found;
+  const { role, callee } = wrapped;
+  if (role === "property") {
+    if (callee.kind === "none") return raise("AttributeError", "property has no getter", at);
+    return run.call(callee, { values: [self], keywords: new Map() }, at);
+  }
+  return role === "staticmethod" ? callee : { kind: "method", self: type, callee };
 }
 
 export function findAttribute(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
+  if (name === "__class__" && object.kind !== "instance") {
+    if (object.kind === "class") return object.metaclass ?? run.builtins.get("type");
+    if (object.kind === "builtin" && isType(object)) return run.builtins.get("type");
+    const type = run.builtins.get(typeName(object));
+    if (type && isType(type)) return type;
+  }
   switch (object.kind) {
     case "module":
       if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
@@ -48,19 +62,37 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     case "class": {
       if (name === "__name__") return str(object.name);
       if (name === "__qualname__") return str(object.qualifiedName);
-      if (name === "__mro__") return tuple(object.order.map((base) => base.builtin ?? base));
+      if (name === "__mro__") {
+        const order = object.order.map((base) => base.builtin ?? base);
+        if (!order.includes(run.object)) order.push(run.object);
+        return tuple(order);
+      }
       if (name === "__dict__") return dictOf(object.cells);
-      if (name === "__class__" && object.metaclass) return object.metaclass;
+      if (name === "__bases__")
+        return tuple(
+          object.bases.length
+            ? object.bases.map((base) => base.builtin ?? base)
+            : object === run.object
+              ? []
+              : [run.object],
+        );
+      if (name === "__abstractmethods__") return object.cells.get(name);
       const found = object.find(name);
       const { metaclass } = object;
       const ofMetaclass = found ? undefined : metaclass?.find(name);
       if (ofMetaclass) return bound(run, ofMetaclass, object, metaclass!, at);
-      return found?.kind === "descriptor" && found.role !== "property" ? bound(run, found, object, object, at) : found;
+      if (!found && name === "__subclasshook__")
+        return { kind: "builtin", name, call: () => run.builtins.get("NotImplemented")! };
+      if (!found && name === "__subclasses__" && object.definition)
+        return { kind: "builtin", name, call: () => new ListObject([...object.subclasses.values()]) };
+      const wrapped = descriptorOf(found);
+      return found && wrapped && wrapped.role !== "property" ? bound(run, found, object, object, at) : found;
     }
     case "builtin":
       if (name === "__self__") return object.self;
-      if (object === run.builtins.get("tuple"))
-        return run.tupleBase.find(name) ?? (name === "__name__" ? str("tuple") : undefined);
+      if (name === "__mro__" && isType(object))
+        return tuple(object.name === "bool" ? [object, run.builtins.get("int")!, run.object] : [object, run.object]);
+      if (name !== "__name__" && run.builtinBases.has(object)) return run.builtinBases.get(object)!.find(name);
       if (object.name === "dict" && name === "fromkeys") return dictOfKeys(run);
       return name === "__name__" ? str(object.name) : undefined;
     case "function":
@@ -70,17 +102,17 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       if (name === "__self__") return object.self;
       return findAttribute(run, object.callee, name, at);
     case "descriptor":
-      return name === "setter" && object.role === "property"
-        ? { kind: "builtin", name, call: ({ values: [setter] }) => ({ ...object, setter }) }
-        : undefined;
+      return descriptorAttribute(run, object, name, at);
     case "dict":
       return object.attributes?.get(name) ?? methodOfBuiltin(run, object, name);
     case "instance": {
       if (name === "__class__") return object.type;
-      if (name === "__dict__") return object.dict;
+      if (name === "__dict__") return object.type.hasDict ? object.dict : undefined;
+      const found = object.type.find(name);
+      if (found && descriptorOf(found)?.role === "property") return bound(run, found, object, object.type, at);
       const own = object.cells.get(name);
       if (own) return own;
-      const found = object.type.find(name);
+      if (object.descriptorSlots && !found) return descriptorAttribute(run, object, name, at);
       if (object.tupleValue && found?.kind === "builtin" && name !== "__new__" && found === run.tupleBase.find(name))
         return { kind: "method", self: object, callee: found };
       if (found) return bound(run, found, object, object.type, at);
@@ -135,7 +167,10 @@ function surelyLacks(object: Value, name: string): boolean {
     case "instance":
       return !object.type.isFromLibrary;
     case "class":
-      return !object.isFromLibrary;
+      return (
+        !object.isFromLibrary &&
+        !object.order.some((base) => base.builtin && (base.name === "int" || base.name === "str"))
+      );
     case "super":
       return !object.owner.isFromLibrary;
     default:
@@ -163,6 +198,10 @@ export function requirePresent(run: Evaluator, found: Value, at: Node): void {
 export function attributeIfAny(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
   const found = findAttribute(run, object, name, at);
   if (found) requirePresent(run, found, at);
+  if (name === "__isabstractmethod__" || name === "__abstractmethods__") return found;
+  if (object.kind === "instance" && name === "__dict__" && !object.type.hasDict) return undefined;
+  if (object.kind === "set" && object.frozen && ["add", "remove", "clear", "discard", "pop", "update"].includes(name))
+    return undefined;
   if (!found && ((!surelyLacks(object, name) && isInPython(object, name)) || isInherited(name)))
     refuse(`'${nameOf(object)}.${name}' is not supported`, at);
   return found;
@@ -212,9 +251,9 @@ export const isInstanceOf = (run: Evaluator, value: Value, type: Value, at: Node
     : type.kind === "class"
       ? isKnownInstance(run, value, type, at)
       : type.kind === "builtin" &&
-        (typeName(value) === type.name ||
+        ((value.kind !== "instance" && typeName(value) === type.name) ||
           (type.name === "dict" && value.kind === "dict") ||
-          (type.name === "int" && typeName(value) === "bool") ||
+          (type.name === "int" && value.kind !== "instance" && typeName(value) === "bool") ||
           (type.name === "type" && (value.kind === "class" || (value.kind === "builtin" && isType(value)))) ||
           (value.kind === "instance" && isSubclass(value.type, type)));
 
@@ -225,8 +264,13 @@ export const isSubclass = (type: ClassObject, wanted: Value): boolean =>
     : wanted.kind === "builtin" &&
       type.order.some(({ builtin, cells }) => builtin === wanted || cells.get("_extends") === wanted);
 
-export function isSubclassOf(type: Value, wanted: Value, at: Node): boolean {
-  if (wanted.kind === "tuple") return wanted.items.some((each) => isSubclassOf(type, each, at));
+export function isSubclassOf(run: Evaluator, type: Value, wanted: Value, at: Node): boolean {
+  if (wanted.kind === "tuple") return wanted.items.some((each) => isSubclassOf(run, type, each, at));
+  const check = wanted.kind === "class" && wanted.metaclass?.find("__subclasscheck__");
+  if (check) return isKnownTrue(run, run.call(check, { values: [wanted, type], keywords: new Map() }, at), at);
+  if (!isType(wanted))
+    return raise("TypeError", "issubclass() arg 2 must be a class, a tuple of classes, or a union", at);
+  if (wanted === run.object && isType(type)) return true;
   if (type.kind === "class") return isSubclass(type, wanted);
   if (type.kind !== "builtin" || !isType(type)) return raise("TypeError", "issubclass() arg 1 must be a class", at);
   return type === wanted || (type.name === "bool" && wanted.kind === "builtin" && wanted.name === "int");

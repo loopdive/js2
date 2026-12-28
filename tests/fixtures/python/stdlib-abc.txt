@@ -1,0 +1,23 @@
+Reader True True ['label', 'value']
+True True
+Can't instantiate abstract class Reader without an implementation for abstract methods 'label', 'value'
+Partial True True ['value']
+True True
+Can't instantiate abstract class Partial without an implementation for abstract method 'value'
+Complete True False []
+True False
+Complete Complete 3 19
+False True True
+11
+['length', 'number', 'owner'] New 7 5
+True True
+False True
+False False
+True True
+True True
+True True False
+Refusing to create an inheritance cycle
+True True True True
+True False
+Configured {'name': 'test', 'count': 2} True
+True True 23 True
