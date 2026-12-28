@@ -24,8 +24,8 @@ interface InterpreterExports {
   js2_set_main(name: number): void;
 }
 
-/** Where `program.c` lets Python keep it. */
-const BYTECODE = "bytecode/";
+/** A writable cache for the compiler's disposable instance only. */
+const BYTECODE = "bytecode";
 
 /** The start of `struct file` in `tree.h`: the address and length of the name, and of the data. */
 type FileInMemory = readonly [name: number, length: number, data: number, size: number];
@@ -76,9 +76,13 @@ export class RunningInterpreter {
     this.exports.js2_start();
   }
 
-  addFile(name: string, contents: Uint8Array): void {
+  /** The address of the file's contents, also in a snapshot taken before the program runs. */
+  addFile(name: string, contents: Uint8Array): number {
     const path = utf8.encode(name);
-    this.exports.js2_add_file(this.bytes(path), path.length, this.bytes(contents), contents.length);
+    const at = this.bytes(path);
+    const address = this.bytes(contents);
+    this.exports.js2_add_file(at, path.length, address, contents.length);
+    return address;
   }
 
   /** The file that the module runs when its host starts it. */
@@ -102,19 +106,21 @@ export class RunningInterpreter {
 
   /** What runs of these statements, as bytecode in files, from which a program loads it faster. No good for more after it. */
   bytecodeOf(statements: readonly string[]): Map<string, Uint8Array> {
-    this.prepare("import sys; sys.dont_write_bytecode = False");
+    this.prepare(`import sys; sys.pycache_prefix = "/${BYTECODE}"; sys.dont_write_bytecode = False`);
     for (const statement of statements) this.run(statement);
-    return new Map([...this.files()].filter(([name]) => name.startsWith(BYTECODE) && !name.endsWith("/")));
+    return new Map(this.cachedFiles());
   }
 
-  private *files(): Generator<readonly [string, Uint8Array]> {
+  /** Install the cache beside each source in the program, where CPython looks by default. */
+  private *cachedFiles(): Generator<readonly [string, Uint8Array]> {
     const { memory, js2_file_at: fileAt } = this.exports;
     for (let place = 0, file = fileAt(0); file; file = fileAt(++place)) {
       const [name, length, data, size] = new Uint32Array(memory.buffer, file, 4) as unknown as FileInMemory;
-      yield [
-        decoder.decode(new Uint8Array(memory.buffer, name, length)),
-        new Uint8Array(memory.buffer).slice(data, data + size),
-      ];
+      const path = decoder.decode(new Uint8Array(memory.buffer, name, length));
+      if (!path.startsWith(BYTECODE + "/") || !path.endsWith(".pyc")) continue;
+      const base = path.lastIndexOf("/") + 1;
+      const target = path.slice(BYTECODE.length + 1, base) + "__pycache__/" + path.slice(base);
+      yield [target, new Uint8Array(memory.buffer).slice(data, data + size)];
     }
   }
 

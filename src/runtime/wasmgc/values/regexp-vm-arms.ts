@@ -275,6 +275,12 @@ function foldCh(): NeutralInstr[] {
 // after a split. The class helper must never see the end sentinel.
 const charMatches = (a: NeutralInstr[]) => and(get(INB), eq(get(CH), a));
 const anyMatches = (a: NeutralInstr[]) => and(get(INB), or(ne(a, c(0)), eqz(isLineTerm(CH))));
+/** The single-range arm and the last comparison of the interval search use the same bounds and polarity. */
+export function firstIntervalMatches(unit: number, word: (i: number) => NeutralInstr[], negated: NeutralInstr[]) {
+  const inside = and(ge(get(unit), word(1)), le(get(unit), word(2)));
+  return eq(inside, eqz(negated));
+}
+
 function classMatches(operands: Operands, offset: NeutralInstr[], negated: NeutralInstr[]) {
   const search = call(operands.classMatchFuncIdx, get(CTAB), offset, get(CH), negated);
   if (operands.deferBacktrackFrames === false) return andThen(get(INB), search);
@@ -285,8 +291,7 @@ function classMatches(operands: Operands, offset: NeutralInstr[], negated: Neutr
     ...add(offset, c(i)),
     { op: "sequence.get", type: operands.i32ArrayTypeIdx },
   ];
-  const inside = and(ge(get(CH), word(1)), le(get(CH), word(2)));
-  return andThen(get(INB), sel(I32, eq(word(0), c(1)), eq(inside, eqz(negated)), search));
+  return andThen(get(INB), sel(I32, eq(word(0), c(1)), firstIntervalMatches(CH, word, negated), search));
 }
 const consumeUnit = (matches: NeutralInstr[]) => if_(matches, advance1(), set(FAILED, c(1)));
 
