@@ -33,6 +33,7 @@ import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { RUN_TEXTS } from "../shared/contracts/engine-abi.js";
 import { globalEvalCallee } from "../eval-call-shape.js";
 import { ts } from "../ts-api.js";
+import { forModule } from "./prepared-module-linking.js";
 import type { Test262CompileOptions } from "./test262-prepared-entry.js";
 
 export interface Graph {
@@ -163,6 +164,7 @@ export function withWrittenForms(
   ast: MultiTypedAST,
   analyze: Analyze,
   options: Test262CompileOptions,
+  importable: ReadonlySet<string>,
 ): Graph {
   // Rewrites replace text but keep the same keys. Keep the first spelling of a normalized path, as in the original scan.
   const sourceKeys = new Map<string, string>();
@@ -170,9 +172,13 @@ export function withWrittenForms(
     const path = normalizeMultiFileName(key);
     if (!sourceKeys.has(path)) sourceKeys.set(path, key);
   }
+  const goalOf = ({ fileName }: ts.SourceFile): Test262CompileOptions =>
+    importable.has(normalizeMultiFileName(fileName)) ? forModule(options) : options;
   const rewrite: Rewrite = (graph, editsOf) => {
     const made = written(graph, sourceKeys, editsOf, analyze);
-    return made?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, made.ast, options)) ? undefined : made;
+    return made?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, made.ast, goalOf(source)))
+      ? undefined
+      : made;
   };
   const facts = factsOf(ast, options);
   const inlined = withInlinedEvals({ files, ast, writtenOver: new Map() }, facts, rewrite);

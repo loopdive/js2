@@ -263,6 +263,8 @@ function emitAsciiTokenRegion(
     preserve: literal(plan.skip?.preserve ?? ""),
     skip: literal(plan.skip?.method ?? ""),
     skipSource: literal(plan.skip?.source ?? ""),
+    preview: literal(punctuation?.preview?.method ?? ""),
+    previewSource: literal(punctuation?.preview?.source ?? ""),
   };
   const result = b.emitCall(
     irIntrinsicFuncRef("js.object.try-ascii-token-region"),
@@ -273,6 +275,8 @@ function emitAsciiTokenRegion(
       ...ints(b, plan.skip?.consume ?? [0, 0, 0, 0]),
       ...ints(b, plan.skip?.exit ?? [0, 0, 0, 0]),
       b.emitConst({ kind: "i32", value: plan.skip ? 1 : 0 }, IR_I32),
+      b.emitConst({ kind: "i32", value: punctuation?.preview?.code ?? -1 }, IR_I32),
+      ...ints(b, punctuation?.preview?.accept ?? [0, 0, 0, 0]),
     ],
     IR_I32,
   )!;

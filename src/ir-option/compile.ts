@@ -5,6 +5,7 @@
  * That path compiles JavaScript and exports number functions. So TypeScript loses its types here, after the checker has
  * read what the exports take and return, and the value bridge (`value-bridge-handles.ts`) carries everything else.
  */
+import { SHARED_BYTES_CAPABILITY } from "../shared/contracts/shared-bytes.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
 import { misplacedDecorators, olderDecoratorErrors } from "../checker/older-decorators.js";
@@ -21,19 +22,25 @@ import {
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
-import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { isNodeLibraryFile, LIBRARY_FILE } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { asksForEngine, withEngine } from "../compiler/joined-engine.js";
 import { runTimeCode } from "../compiler/run-time-code-library.js";
 import { loadTypescriptPackage } from "../frontend/typescript-package.js";
 import { ts } from "../ts-api.js";
 import { OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
-import { type BridgedExport, callableExports, isIdentifierName, type ExportTypes } from "../value-bridge-exports.js";
+import {
+  type BridgedExport,
+  callableExports,
+  isIdentifierName,
+  takesOnlyNumbers,
+  type ExportTypes,
+} from "../value-bridge-exports.js";
 import type { KernelImage } from "../frontend/python/staged/kernels.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
-import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
+import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
 import { withPythonModules } from "../compiler/python-modules.js";
@@ -70,6 +77,7 @@ import { compileLinked, partsBaseFor } from "./linked-packages.js";
 import type { ProgramFiles } from "./module-graph.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
+import { compileWithThreads, type ThreadPart } from "./threaded-program.js";
 import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
@@ -268,18 +276,19 @@ function programLacks(
 /** The host's functions that tell no time: only `runtime/platform/still-time.ts` asks the first two. */
 const TELL_NO_TIME: ReadonlySet<ImportIntent["type"]> = new Set(["date_now", "wake_after", "random_bits"]);
 
-/** (#9503) An error for every other function of the host that the program calls: `performance` of a page tells the time. */
-const tellsTime = ({ imports }: CompileResult, entry: string): CompileError[] =>
-  imports
+/**
+ * (#9503) An error for every other function of the host that the program calls: `performance` of a page tells the time.
+ * (#10122) So does a number that another thread counts up.
+ */
+function tellsTime({ imports, capabilityRequirements = [] }: CompileResult, entry: string): CompileError[] {
+  const used = imports
     .filter(({ intent }) => !TELL_NO_TIME.has(intent.type))
-    .map(({ intent, name }) => {
-      const what = intent.type === "page_exchange" ? "a page" : `'${name}' of its host`;
-      return entryRow(
-        entry,
-        `'hideTime' forbids this program, which uses ${what}: that could tell it the time.`,
-        "error",
-      );
-    });
+    .map(({ intent, name }) => (intent.type === "page_exchange" ? "a page" : `'${name}' of its host`));
+  if (capabilityRequirements.some(({ id }) => id === SHARED_BYTES_CAPABILITY)) used.push("memory of other threads");
+  return used.map((what) =>
+    entryRow(entry, `'hideTime' forbids this program, which uses ${what}: that could tell it the time.`, "error"),
+  );
+}
 
 /** Whether the program's own code has the word. */
 const names = ({ sourceFiles }: MultiTypedAST, word: RegExp): boolean =>
@@ -305,6 +314,7 @@ function addBridge(
   queues: (word: RegExp) => boolean,
   { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
+  handles?: ReadonlySet<string>,
 ): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
@@ -313,6 +323,7 @@ function addBridge(
     queues,
     requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
     callsMain,
+    handles,
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
@@ -451,8 +462,18 @@ async function withOptimizedLibrary(result: CompileResult, options: CompileOptio
   return { ...result, libraryModule: library };
 }
 
+function componentFailure(entry: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return failResult([entryRow(entry, "Component Model: " + message, "error")]);
+}
+
 /** Finish checking before Prepared builds its own syntax trees. Only source texts, mappings and results cross over. */
-async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBeOnLibrary: boolean) {
+async function prepareForIr(
+  given: IrPathProgram,
+  options: CompileOptions,
+  thread: ThreadPart,
+  mayBeOnLibrary: boolean,
+) {
   rejectRemovedOptions(options);
   const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
   const { files, locate: undefine } = definedProgram(provided.files, options.define);
@@ -475,6 +496,8 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
     const message = `The arrays and clocks of Python's libraries compile for WasmGC only, not for target "${target}"`;
     return failResult([entryRow(given.entry, message, "error")]);
   }
+  if (python.withKernels && (options.component || options.wit))
+    return failResult([entryRow(given.entry, "Python kernels cannot be packaged as components", "error")]);
   if (python.withKernels) {
     const { compileWithKernels } = await import("../compiler/python-program.js");
     return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
@@ -495,7 +518,7 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
   if (nodeLacks.length) return failResult(lackRows(nodeLacks));
   const duplicate = duplicateSource(program.files);
   if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
-  if (options.checkTypes && !options.skipSemanticDiagnostics) {
+  if ((options.checkTypes && !options.skipSemanticDiagnostics) || (!isCommand && (options.wit || options.component))) {
     const lacks = await loadTypescriptPackage().catch(({ message }: Error) => message);
     if (lacks) return failResult([entryRow(program.entry, lacks, "error")]);
   }
@@ -536,6 +559,15 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
   // The host gets the functions of a Python program. Its other names, and what a `main` is, mean nothing to it.
   const isPython = isPythonFile(given.entry);
   const lost = isPython ? [] : lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
+  let component: import("../compiler/component/wrap.js").ComponentPlan | undefined;
+  if (options.component || options.wit) {
+    try {
+      const { planComponent } = await import("../compiler/component/wrap.js");
+      component = planComponent(ast, targets, lost, options);
+    } catch (error) {
+      return componentFailure(given.entry, error);
+    }
+  }
   // A module without a function for the outside starts by itself.
   const hasFunctions = targets.length > 0 || callsMain || lost.some(isFunction);
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
@@ -549,7 +581,7 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
   const own = lacks.filter((lack) => packageOf(lack) === undefined);
   // It reads a global of Node and has no answer for the case that there is none. A page would lose what it has.
   if (!isCommand && !page && options.platform === undefined && lacks.some(isMetInNode) && own.every(isMetInNode))
-    return compileOnIrPath(given, { ...options, platform: "node" });
+    return compileOne(given, { ...options, platform: "node" }, thread);
   if (own.length > 0) return failResult(lackRows(own));
   const packageWarnings = lacks.map((lack) => ({
     at: lack.at!,
@@ -573,12 +605,17 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
   const evals = isPython
     ? undefined
     : await runTimeCode(
-        ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile),
+        // On the command image this file is replaced by the loader. Its copy of Function
+        // in Node's primordials must not request a text engine for the program.
+        ast.sourceFiles.filter(
+          ({ isDeclarationFile, fileName }) =>
+            !isDeclarationFile && !(program.onCompiledLibrary && fileName === LIBRARY_FILE),
+        ),
         options.runtimeEvalProvider !== false,
       );
   const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
   const entry = hasBridgeEntry
-    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
+    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options, component?.handles)
     : javaScript.entry;
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
   const fitsNone = !fitsImage || isCommand || page !== undefined;
@@ -603,6 +640,7 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
   return {
     javaScript,
     entry,
+    component: component?.finish,
     originalEntry: program.entry,
     checkedFile: ast.entryFile.fileName,
     anchor: getApproxSourceLocation(ast.entryFile),
@@ -634,15 +672,22 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
 
 /**
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
- * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached. `mayBeOnLibrary`:
- * whether a command can take Node's modules from the compiled library.
+ * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
  */
-export async function compileOnIrPath(
+export const compileOnIrPath = (given: IrPathProgram, options: CompileOptions): Promise<CompileResult> =>
+  compileWithThreads(given, options, compileOne);
+
+/**
+ * `mayBeOnLibrary`: whether a command can take Node's modules from the compiled library, whose programs share no bytes
+ * with others.
+ */
+async function compileOne(
   given: IrPathProgram,
   options: CompileOptions,
-  mayBeOnLibrary = true,
+  thread: ThreadPart,
+  mayBeOnLibrary = !thread.library && !thread.isThread,
 ): Promise<CompileResult> {
-  const plan = await prepareForIr(given, options, mayBeOnLibrary);
+  const plan = await prepareForIr(given, options, thread, mayBeOnLibrary);
   if ("success" in plan) return plan;
   const { javaScript, entry, undefine, texts } = plan;
   const engine = texts?.engine;
@@ -682,7 +727,11 @@ export async function compileOnIrPath(
         exceptionKindExport: true,
         performanceReport: options.performanceReport ?? true,
         hostServices: true,
-        realmLibraries: [...realmLibraries, ...[plan.library, texts?.library].flatMap((library) => library ?? [])],
+        realmLibraries: [
+          ...realmLibraries,
+          ...[plan.library, thread.library, texts?.library].flatMap((library) => library ?? []),
+        ],
+        isThread: thread.isThread,
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
         besideLinear: (options.besideLinear || options.besideNative) && !(plan.hasBridgeEntry && hasBridge(options)),
         ...onImage,
@@ -692,7 +741,7 @@ export async function compileOnIrPath(
   const command = plan.onCompiledLibrary && (await compileWith(onCommandLibrary(plan.onCompiledLibrary)));
   if (command?.success === false) {
     // The modules it has now are the whole ones. Without the library it gets only what it uses of them.
-    const compiled = await compileOnIrPath(given, options, false);
+    const compiled = await compileOne(given, options, thread, false);
     if (!compiled.success) return compiled;
     const warning = undefine(entryRow(plan.originalEntry, command.errors[0]!.message, "warning"));
     return { ...compiled, errors: [...compiled.errors, warning] };
@@ -757,11 +806,18 @@ export async function compileOnIrPath(
     applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"));
   const compiled = await withOptimizedLibrary(await optimized(result, options), options);
   if (!compiled.success) return compiled;
+  if (plan.component) {
+    try {
+      return { ...compiled, ...(await plan.component(compiled.binary)) };
+    } catch (error) {
+      return componentFailure(given.entry, error);
+    }
+  }
   let optimizedLinear: Promise<CompileResult> | undefined;
   const linearProgram = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
     const own = { ...options, ...linearMemoryOf(options), laneWidth, besideLinear: false, besideNative: false };
     const shared = linearResult(result, laneWidth);
-    if (!shared) return compileOnIrPath(given, own);
+    if (!shared) return compileOne(given, own, thread);
     // Both programs start from this one module, and wide lanes are no matter of the optimizer.
     return (optimizedLinear ??= optimized(shared, own));
   };

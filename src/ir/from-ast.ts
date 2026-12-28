@@ -6113,12 +6113,11 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // (#7557, #8266) A string-literal key on a raw externref or primitive receiver is the named read `recv.key`.
   if (dynamicElementReceiver(recvType, arg, cx)) {
     const carrier = memberCarrier(recv, expr.expression, cx);
-    if (!isStringLitKey) {
-      const site = cx.resolver?.sealedSites?.member(expr);
-      if (site) return site.read(cx.builder, carrier, lowerSiteKey(arg, cx));
-      return cx.builder.emitDynMemberGet(carrier, elementKey(arg, cx));
-    }
-    return dynamicNamedRead(expr, carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
+    const site = cx.resolver?.sealedSites?.member(expr);
+    if (site) return site.read(cx.builder, carrier, lowerSiteKey(arg, cx));
+    return ts.isStringLiteralLike(arg)
+      ? dynamicNamedPropertyRead(carrier, arg.text, cx)
+      : cx.builder.emitDynMemberGet(carrier, elementKey(arg, cx));
   }
 
   // (#3565) DESIGNED slice-12 residual demote — an element READ on a
@@ -9600,7 +9599,7 @@ function coerceReturnValue(value: IrValueId, cx: LowerCtx, sourceExpression?: ts
   // host lane has string ≡ externref; on a native-string lane the string
   // result is `(ref null $AnyString)` and the unconverted externref would fail
   // Wasm validation. Demote to legacy (which coerces) — same clean
-  // "not in slice" fallback as the dynamic arm above.
+  // "not in slice" fallback as the dynamic arm above. A number or boolean stands only in code that nothing gets to.
   if (declared?.kind === "string") {
     const text = asNativeString(value, cx);
     if (text !== value) return text;
@@ -9611,7 +9610,7 @@ function coerceReturnValue(value: IrValueId, cx: LowerCtx, sourceExpression?: ts
         `ir/from-ast: externref returned into a native 'string' result needs a checked conversion in ${cx.funcName}`,
       );
     }
-    return value;
+    return lowerPrimitiveToString(cx.builder, value, carrierStringFamily(cx.builder.typeOf(value))) ?? value;
   }
   // (#7258) A dynamic carrier into a BOOL result: the selector admits only a
   // boolean-holding `var x;` local (`concreteResultRecoversDynamic`).

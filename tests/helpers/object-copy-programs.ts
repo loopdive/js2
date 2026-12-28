@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the tests of copied objects (#10000, #10006) share: many small bodies in one program, and records. */
 import { describe, expect, it } from "vitest";
-import { type Backend, buildNumberProgram, expectedNumber } from "./number-programs.js";
+import type { Backend } from "./neutral-programs.js";
+import { buildNumberProgram, expectedNumber } from "./number-programs.js";
 import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./prepared-node-agreement.js";
 import { watFunctionNames } from "./wat-functions.js";

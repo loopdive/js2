@@ -42,6 +42,7 @@ export { setPreparedValidation } from "../src/shared/contracts/prepared-validati
 // (#8054) The one benchmark compile step: the node-only benchmark generators reach the Prepared path through it.
 export {
   compilePreparedBenchmark,
+  LINEAR_COMPILE,
   PREPARED_COMPILER_PATH,
   stripTypes,
   typedEntryProgram,

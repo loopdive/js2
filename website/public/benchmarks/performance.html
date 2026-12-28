@@ -140,7 +140,8 @@
       </p>
       <p class="lead">
         js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear
-        memory, or to a native executable.
+        memory, or to a native executable. LLVM optimizes the last two. Only the programs that change a web page have a
+        linear memory build without LLVM.
       </p>
       <benchmark-table section="overview"></benchmark-table>
     </section>
@@ -210,6 +211,42 @@
         cold="fresh instance per request"
         warm="after many calls"
         size=".wasm file"
+      ></benchmark-table>
+    </section>
+
+    <section id="eval">
+      <h2>Code from eval</h2>
+      <p>
+        <code>eval</code>
+        gets a loop of 10,000 turns as a text, again on every call. What js2 does depends on when the text is known.
+      </p>
+      <p>
+        <strong>Known at compile time:</strong>
+        js2 compiles the text like the rest of the program. Nothing is left to do at run time.
+      </p>
+      <p>
+        <strong>Known only at run time:</strong>
+        by itself, js2 links QuickJS, a small JavaScript interpreter, into the program. That starts at once, but runs
+        slower than V8. The other way is just-in-time compilation: a host that has js2 beside the program compiles the
+        text to a side module and links it. That takes over a second for each new text, shown in a column of its own,
+        and then runs about as fast as V8: here it is ahead of QuickJS after about 2,000 calls. The program asks its
+        host for that,
+        <code>eval</code>
+        does not do it by itself. A native program cannot load side modules.
+      </p>
+      <p>
+        The
+        <a href="./results/runtime-eval.json">raw figures</a>
+        were measured on 28 December 2026 on a cloud machine with 4 cores, in Node.js and as native programs. The side
+        modules are built without optimizers, linear memory with QuickJS without LLVM. js2 itself is not in the size.
+      </p>
+      <benchmark-table
+        section="eval"
+        columns="cold warm compile size"
+        compile="at run time, per text"
+        cold="first eval, without compiling"
+        warm="eval again on every call"
+        size="modules or program"
       ></benchmark-table>
     </section>
 

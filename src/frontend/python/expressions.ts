@@ -331,6 +331,7 @@ export class ExpressionParser {
         return { kind: "int", value: token.value, text: token.text.replaceAll("_", ""), position };
       case "float":
         return { kind: "float", value: token.value, position };
+      case "bytes":
       case "str":
       case "format":
         return this.text(token);
@@ -418,13 +419,24 @@ export class ExpressionParser {
   }
 
   /** A string literal with those that follow it directly. */
-  private text(first: Extract<Token, { kind: "str" | "format" }>): Expression {
+  private text(first: Extract<Token, { kind: "bytes" | "str" | "format" }>): Expression {
     const { position } = first;
+    const mixed = "cannot mix bytes and nonbytes literals";
+    if (first.kind === "bytes") {
+      let { value } = first;
+      while (this.token.kind === "bytes") {
+        value += this.token.value;
+        this.take();
+      }
+      if (this.atA("str") || this.atA("format")) refuse(mixed, this.token);
+      return { kind: "bytes", value, position };
+    }
     const parts: Expression[] = partsOf(first);
     for (let { token } = this; token.kind === "str" || token.kind === "format"; { token } = this) {
       parts.push(...partsOf(token));
       this.take();
     }
+    if (this.atA("bytes")) refuse(mixed, this.token);
     return parts.every((part) => part.kind === "str")
       ? {
           kind: "str",

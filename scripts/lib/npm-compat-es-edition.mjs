@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 
 import { BASELINE_EDITION, classifyPackage, ESNEXT, formatEdition } from "./es-edition.mjs";
 
+import { hasPopularEntry, cacheRoot, declarationsOnly } from "../../tests/dogfood/popular/setup.mjs";
 const DOGFOOD = "tests/dogfood";
 
 /** Where `<name>`'s pinned tarball may have been extracted, most specific first. */
@@ -31,7 +32,11 @@ export function classifyPackageRow(pkg, repoRoot, options = {}) {
   const entryFile = pkg?.entryFile;
   if (!entryFile) return { unavailable: "package row carries no entry file" };
 
-  for (const root of packageRootCandidates(pkg.name, repoRoot)) {
+  if (declarationsOnly(pkg.name)) return { unavailable: "No runtime code" };
+  const roots = hasPopularEntry(pkg.name)
+    ? [join(cacheRoot(repoRoot), "node_modules", pkg.name)]
+    : packageRootCandidates(pkg.name, repoRoot);
+  for (const root of roots) {
     const entryPath = join(root, entryFile);
     if (!existsSync(entryPath)) continue;
     try {

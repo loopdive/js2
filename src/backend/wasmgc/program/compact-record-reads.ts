@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { localGet as get, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localGet as get, localTee, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
   FRESH_RECORD_OPERANDS,
@@ -13,51 +13,32 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { contains, mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { compactReadUpdates } from "./compact-read-updates.js";
+import { predicateUndefinedSource } from "./predicate-entries.js";
+import { readGroup } from "./compact-read-plan.js";
+import type { NativeNumberSlots } from "./number-projection.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { literalOperands } from "./receiver-helper-sites.js";
+import { setKeys } from "./operand-start.js";
 import { guardExistingRecord } from "./compact-record-access.js";
 import { loadValue, recordSlots, RECORD_WIDTH, type RecordLayout } from "./compact-record-storage.js";
 
 type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 const empty = { kind: "empty" } as const;
-const width = 5;
-
-// The fused getter takes a receiver local, an immutable string global and a diagnostic index.
-// Constructor order predicts the positions. Only exact live key identities authorize direct loads.
-function readGroup(ops: NeutralInstr[], start: number, receiver: number, fused: number, layouts: readonly number[][]) {
-  const reads: { key: Extract<NeutralInstr, { op: "global.get" }>; save: NeutralInstr }[] = [];
-  for (let i = start; i < ops.length && reads.length < RECORD_WIDTH; i += width) {
-    const base = ops[i],
-      key = ops[i + 1],
-      call = ops[i + 3],
-      save = ops[i + 4];
-    if (
-      base?.op !== "local.get" ||
-      base.index !== receiver ||
-      key?.op !== "global.get" ||
-      ops[i + 2]?.op !== "i32.const" ||
-      call?.op !== "call" ||
-      call.funcIdx !== fused ||
-      save?.op !== "local.set"
-    )
-      break;
-    reads.push({ key, save });
-    if (save.index === receiver) break;
-  }
-  if (reads.length < 2) return;
-  const layout = layouts.find((keys) => reads.every(({ key }) => keys.includes(key.index)));
-  if (layout) return reads.map(({ key, save }) => ({ key, save, slot: layout.indexOf(key.index) }));
-}
 
 export function groupRecordReads(
   fn: WasmFunction<NeutralInstr>,
   arity: number,
-  mod: Pick<PhysicalModuleStorage<NeutralInstr>, "globals">,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   d: RecordLayout,
   fused: number,
   layouts: readonly number[][],
   children: Children,
+  numbers?: NativeNumberSlots,
 ): WasmFunction<NeutralInstr> {
+  const match = directCallMatcher(mod);
+  let isUndefined: ReturnType<typeof predicateUndefinedSource> | undefined;
+  let scratch = 0;
   const owner = arity + fn.locals.length;
   const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   let used = false;
@@ -68,19 +49,45 @@ export function groupRecordReads(
     memo.set(ops, out);
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
-      if (op.op === "local.get" && ops[i + width + 3]?.op === "call") {
-        const group = readGroup(ops, i, op.index, fused, layouts);
-        if (group?.every(({ key }) => literalPropertyKey(mod.globals[key.index], d.hashedString)) && !forcesMiss()) {
-          const end = i + width * group.length;
-          // Even a miss on the last key must run the first getter exactly once, in source order.
-          const checks = guardExistingRecord(
-            d,
+      if (op.op === "local.get" && (ops[i + 3]?.op === "call" || ops[i + 5]?.op === "call")) {
+        const group = readGroup(ops, i, op.index, fused, layouts, match, numbers);
+        if (
+          group?.fields.every(({ key }) => literalPropertyKey(mod.globals[key.index], d.hashedString)) &&
+          !forcesMiss()
+        ) {
+          const { fields } = group;
+          // All miss edges precede writes to source locals, even on a late
+          // type miss. The original code can replay exactly once in order.
+          const checks = guardExistingRecord(d, op.index, owner, fields);
+          const hit: NeutralInstr[] = [];
+          let temps = 0;
+          for (const { before, save, position, project } of fields) {
+            hit.push(...before);
+            const value = loadValue(d, owner, position);
+            if (project) {
+              const tmp = owner + ++temps;
+              checks.push(
+                ...value,
+                localTee(tmp),
+                { op: "object.is", type: SMALL_INTEGER },
+                { op: "i32.eqz" },
+                { op: "br_if", depth: 0 },
+              );
+              hit.push(get(tmp), save, ...project);
+            } else hit.push(...value, save);
+          }
+          scratch = Math.max(scratch, temps);
+          const updates = compactReadUpdates(
+            ops,
+            group,
             op.index,
             owner,
-            group.map(({ key, slot }) => ({ key, position: slot })),
+            d,
+            match,
+            (isUndefined ??= predicateUndefinedSource(mod, d.records?.undefinedGlobal)),
           );
-          for (const { save, slot } of group) checks.push(...loadValue(d, owner, slot), save);
-          checks.push({ op: "br", depth: 1 });
+          const end = updates?.end ?? group.end;
+          checks.push(...hit, ...(updates?.hit ?? []), { op: "br", depth: 1 });
           out.push({
             op: "block",
             blockType: empty,
@@ -96,7 +103,10 @@ export function groupRecordReads(
     return out;
   }
   const body = rewrite(fn.body);
-  return used ? { ...fn, locals: [...fn.locals, { name: "readGroupOwner", type: nullableRef(d.record) }], body } : fn;
+  if (!used) return fn;
+  const locals = [...fn.locals, { name: "readGroupOwner", type: nullableRef(d.record) }];
+  for (let i = 0; i < scratch; i++) locals.push({ name: "readGroupNumber" + i, type: { kind: "anyref" } });
+  return { ...fn, locals, body };
 }
 
 /** Constructor and initializer order only predict the slot. Neither the
@@ -157,6 +167,9 @@ export function compactReadPositions(
     if (best * 2 > row.reduce((sum, votes) => sum + votes, 0)) return row.indexOf(best);
   };
   return {
+    // Parameter appends have no local factory to establish the prefix.
+    // Keep them as local hints, separate from module-wide layout votes.
+    incoming: new Map<number, { helper: number; key: number }>(),
     initialPosition(key: number) {
       const rows = [confirmed.get(key), constructors.get(key), initializers.get(key)];
       const positions = recordSlots.filter((position) => rows.some((row) => row?.[position]));
@@ -164,13 +177,22 @@ export function compactReadPositions(
     },
     observeAppend: (key: number, position: number, grouped: boolean) =>
       observe(grouped ? appends : singleAppends, key, position),
-    position(key: number) {
+    // A validated initializer, or a store in the reader itself, can justify
+    // trying a literal even if it has only one syntactic read (e.g. in a loop).
+    independent(key: number) {
+      return confirmed.has(key) || singleAppends.has(key);
+    },
+    position(key: number, firstWrite: boolean) {
       // A matching full prefix corroborates constructor order. A lone
       // initializer may target a different object, and an append guess may
       // come from an initializing write. Keep their evidence separate.
       return (
         majority(confirmed.get(key)) ??
-        majority(constructors.get(key) ?? initializers.get(key) ?? appends.get(key) ?? singleAppends.get(key))
+        majority(constructors.get(key) ?? initializers.get(key)) ??
+        (firstWrite && d.records?.fresh !== undefined
+          ? FRESH_RECORD_VALUES[DISTINCT_RECORD_INITIALIZER].length
+          : undefined) ??
+        majority(appends.get(key) ?? singleAppends.get(key))
       );
     },
   };
@@ -222,24 +244,52 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
     // calls must remain a useful escape instead of repeating record guards.
     return test && test.op === "object.is" && test.type === d.record;
   };
+  // A parameter's first named Set can already be a guarded append.
+  // Cache slots identify the edge even after copying the caller. The
+  // receiver and key must still match the live shape on every read.
+  const setter = d.records?.set;
   const reads = seek([], mod, { calls: [fused] });
-  const scan = (ops: NeutralInstr[]) => {
+  const writes = seek([], mod, { calls: [setter, ...Array.from(prediction.incoming.values(), (edge) => edge.helper)] });
+  const keyOf = setKeys(mod);
+  const firstWrite = (fn: WasmFunction<NeutralInstr>) => {
+    if (setter === undefined) return;
+    const rows = rowsOf(fn.body, writes);
+    if (!rows.length) return;
+    const literal = literalOperands(fn);
+    for (const row of rows) {
+      const { ops, i, op } = siteAt(row);
+      if (match(op, setter)) {
+        const key = literal(keyOf(ops, i));
+        if (key !== undefined) return key;
+        continue;
+      }
+      const slot = ops[i - 1];
+      if (slot?.op !== "i32.const") continue;
+      const edge = prediction.incoming.get(slot.value);
+      if (edge && match(op, edge.helper)) return edge.key;
+    }
+  };
+  const scan = (ops: NeutralInstr[], first: number | undefined) => {
     if (scanned.has(ops) || !mayContain(ops, reads)) return;
     scanned.add(ops);
     for (const [i, op] of ops.entries()) {
-      if (!grouped(op)) walkChildren(op, scan);
+      if (!grouped(op)) walkChildren(op, (child) => scan(child, first));
       if (!match(op, fused) || ops[i - 3]?.op !== "local.get" || ops[i - 1]?.op !== "i32.const") continue;
       const key = ops[i - 2];
       if (key?.op !== "global.get") continue;
       if (!literalPropertyKey(mod.globals[key.index], d.hashedString)) continue;
-      const position = prediction.position(key.index);
+      const position = prediction.position(key.index, key.index === first);
       if (position === undefined || forcesMiss()) continue;
       const row = sites.get(ops) ?? new Map();
       sites.set(ops, row.set(i, { key: key.index, position }));
-      counts.set(key.index, (counts.get(key.index) ?? 0) + 1);
+      counts.set(
+        key.index,
+        (counts.get(key.index) ?? (key.index === first || prediction.independent(key.index) ? 1 : 0)) + 1,
+      );
     }
   };
-  for (const [i, fn] of mod.functions.entries()) if (i !== fused && contains(fn.body, reads)) scan(fn.body);
+  for (const [i, fn] of mod.functions.entries())
+    if (i !== fused && contains(fn.body, reads)) scan(fn.body, firstWrite(fn));
   if (![...counts.values()].some((count) => count >= 2)) return mod;
 
   const helpers = new Map<number, number>();

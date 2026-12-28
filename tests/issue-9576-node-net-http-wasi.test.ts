@@ -133,7 +133,7 @@ const HTTP_CLIENTS: ClientStep[][] = [
 const NET_CLIENTS: ClientStep[][] = [
   [{ send: "one" }, { until: "bye" }, "end"],
   // It sends more after the last that the program reads.
-  [{ after: 50 }, { send: "two" }, { until: "x\n" }, { send: "late" }],
+  [{ after: 50 }, { send: "two" }, { until: "x\n" }, { send: "late", mayReset: true }],
   [{ after: 100, stays: true }, { send: "three" }],
   [{ after: 200 }, { send: "four" }],
 ];

@@ -58,6 +58,7 @@ import { functionToString } from "./dynamic-function-methods.js";
 import { functionSourceText } from "./dynamic-function-operations.js";
 import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { methodHolder } from "./sealed-method-holder.js";
 import { BIGINT_TO_NUMBER, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
 import {
@@ -586,6 +587,34 @@ const inheritsDatePrototype = (b: ChainBuilders, object: IrValueId, result: IrVa
 };
 
 /**
+ * The absent `toString` of an object where the realm's root holds none (`ToPrimitiveBuilders.rootToString`), in a
+ * program whose objects may have another tag than "Object" or a chain that does not end at the root. (#7933, #7932,
+ * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's;
+ * (#8848) an object of a program that holds Symbol may carry its own @@toStringTag.
+ * (#8211) Where `Object.create` or `setPrototypeOf` may run, the object's links say at run time whether it has the
+ * root's `toString`.
+ */
+function rootToString(
+  builders: ChainBuilders,
+  program: LegalizationProgram,
+  errors: Parameters<typeof objectRoot>[0],
+  instr: IrInstr,
+): ToPrimitiveBuilders["rootToString"] {
+  const { createsFromPrototype, setsPrototypeOf, deletes, argumentsObjects } = program.objects;
+  const tag = (object: IrValueId) => tagAnswer(builders, program, instr, object, ["object"]);
+  if (createsFromPrototype || setsPrototypeOf)
+    return (object, absent) =>
+      whereInherits(builders, object, (root) => objectRoot(errors, root), tag(object), absent, CARRIER);
+  const tagged =
+    deletes ||
+    argumentsObjects ||
+    builders.admitted.includes("symbol") ||
+    holdsRealmObject(program) ||
+    TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
+  return tagged ? tag : undefined;
+}
+
+/**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
  * hold, `TO_STRING_ARM`), ToNumber (`TO_NUMBER_ARM`) and `+`'s ToPrimitive (`primitiveOf`). The arm of an object and
  * of a function value is its OrdinaryToPrimitive (`ordinary-to-primitive.ts`), whose primitive each conversion
@@ -609,30 +638,14 @@ export function conversionBuilders(
   const primitives = admitted.filter((kind) => !IS_OBJECT[kind]);
   /** The kinds an OrdinaryToPrimitive answers: without a callable kind no method runs, so only a built-in's text. */
   const answers: readonly CarrierKind[] = admitted.includes("function") ? primitives : ["string"];
-  /**
-   * The absent `toString` of an object where the realm's root holds none (`ToPrimitiveBuilders.rootToString`), in a
-   * program whose objects may have another tag than "Object" or a chain that does not end at the root. (#7933, #7932,
-   * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's;
-   * (#8848) an object of a program that holds Symbol may carry its own @@toStringTag.
-   * (#8211) Where `Object.create` or `setPrototypeOf` may run, the object's links say at run time whether it has the
-   * root's `toString`.
-   */
-  const rootToString = (instr: IrInstr): ToPrimitiveBuilders["rootToString"] => {
-    const { createsFromPrototype, setsPrototypeOf, deletes, argumentsObjects } = program.objects;
-    const tag = (object: IrValueId) => tagAnswer(builders, program, instr, object, ["object"]);
-    if (createsFromPrototype || setsPrototypeOf)
-      return (object, absent) =>
-        whereInherits(builders, object, (root) => objectRoot(errors, root), tag(object), absent, CARRIER);
-    const tagged =
-      deletes ||
-      argumentsObjects ||
-      admitted.includes("symbol") ||
-      holdsRealmObject(program) ||
-      TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
-    return tagged ? tag : undefined;
-  };
   /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
-  const ordinaryPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
+  const ordinaryPrimitive = (
+    instr: IrInstr,
+    value: IrValueId,
+    variant: ToPrimitiveVariant,
+    result: IrValueId,
+    holder = value,
+  ) => {
     const { hint } = variant;
     const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
     // A function's own text is NaN to ToNumber; ToString and `+` need the text itself. A proxy's `this` may be no function.
@@ -648,10 +661,11 @@ export function conversionBuilders(
       branch,
       isCallable: admitted.includes("function") ? (method: IrValueId) => builders.callable(instr, method) : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
+      holder,
       get: (key: IrValueId, method: IrValueId) =>
         variant.receiver === "proxy"
           ? sharedObjectOperation("get", [value, key, value], method)
-          : realmCall("js.object.get", [value, key, value], method),
+          : realmCall("js.object.get", [holder, key, value], method),
       // ToNumber reads the root's "[object Function]" as NaN too.
       functionWithoutToString: (r: IrValueId) =>
         hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, FUNCTION_WITHOUT_TO_STRING, r),
@@ -669,7 +683,7 @@ export function conversionBuilders(
       ],
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       rootHoldsMethods,
-      ...(rootHoldsMethods ? {} : { rootToString: rootToString(instr) }),
+      ...(rootHoldsMethods ? {} : { rootToString: rootToString(builders, program, errors, instr) }),
       // (#8903) Where a value may be a Symbol, the lookup of the method before this has answered (`toPrimitiveBody`).
       ...(holdsFamily(program, "date") && !admitted.includes("symbol")
         ? { inheritsDateHint: (object: IrValueId, r: IrValueId) => inheritsDatePrototype(builders, object, r) }
@@ -679,11 +693,14 @@ export function conversionBuilders(
   };
   /** ToPrimitive of `value` under `variant`, written out like {@link ordinaryPrimitive}. */
   const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
-    const ordinary: Arm = (r) => ordinaryPrimitive(instr, value, variant, r);
+    const { instrs, holder } =
+      variant.receiver === "object" ? methodHolder(builders, program, value) : { instrs: [], holder: value };
+    const ordinary: Arm = (r) => ordinaryPrimitive(instr, value, variant, r, holder);
     // (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key.
-    return admitted.includes("symbol")
-      ? exoticToPrimitive(builders, program, instr, value, askedHint(variant.hint), primitives, ordinary, result)
+    const converted = admitted.includes("symbol")
+      ? exoticToPrimitive(builders, program, instr, holder, askedHint(variant.hint), primitives, ordinary, result)
       : ordinary(result);
+    return [...instrs, ...converted];
   };
   /** The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {

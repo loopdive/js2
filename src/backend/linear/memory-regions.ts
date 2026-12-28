@@ -214,7 +214,7 @@ export class MemoryRegions {
       when(this.#globals.flatMap((root) => [...isNew(root), when([i32(1), op("return")])])),
       i32(0),
     ];
-    return [...start, call(this.#sink.helper("__is_in_global", [I32], [I32], [], body))];
+    return [...start, call(this.#sink.rootVisitor("__is_in_global", [I32], [I32], [], body))];
   }
 
   /** The variables of one more loop. */

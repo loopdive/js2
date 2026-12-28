@@ -2,6 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
+import { spelledKey } from "../classes/general-uses.js";
 import {
   allocateSealedInstance,
   constructedBy,
@@ -17,7 +18,8 @@ import { borrowedMethodCandidate } from "../analysis/borrowed-methods.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
 import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
-import { isRegExpMethod, lowerRegExpMethodCall } from "../regexp/regexp-method-call-lowering.js";
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
+import { isRegExpMethod, lowerRegExpMethodCall, probeRegExpMethod } from "../regexp/regexp-method-call-lowering.js";
 import { lowerRegExpLiteralReplaceNoMatch } from "../regexp/regexp-literal-replace-lowering.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
@@ -791,7 +793,7 @@ export function lowerDynamicMemberCall(
     });
   }
   const receiver = evaluateReceiver();
-  const callee = dynamicMemberRead(access, receiver, cx);
+  const read = () => dynamicMemberRead(access, receiver, cx);
   const ordinary = (method: IrValueId) =>
     nativeClosureCall(
       method,
@@ -800,6 +802,16 @@ export function lowerDynamicMemberCall(
       cx,
       prototypeMethodCandidate(access) ?? borrowedMethodCandidate(access),
     );
+  // (#10199) A built-in method is told by the read of its name, which is another one for a struct.
+  const isStruct = cx.sealedSites?.isStructInCall(expr, cx.builder, receiver);
+  if (isStruct !== undefined)
+    return cx.builder.emitIfElseValue(
+      isStruct,
+      () => ordinary(read()),
+      () => ordinary(namedMemberRead(cx.builder, receiver, spelledKey(access)!)),
+      irDynamic(),
+    );
+  const callee = range ? readRangeMethod(cx.builder, receiver, read) : read();
   if (ts.isPropertyAccessExpression(access) && access.name.text === "replace") {
     const fast = lowerRegExpLiteralReplaceNoMatch(cx.builder, expr.arguments, receiver, callee, () => ordinary(callee));
     if (fast !== undefined) return fast;
@@ -809,6 +821,12 @@ export function lowerDynamicMemberCall(
         ordinary(callee),
       )
     : ordinary(callee);
+}
+
+function readRangeMethod(b: IrFunctionBuilder, receiver: IrValueId, read: () => IrValueId): IrValueId {
+  if (forcesMiss()) return read();
+  const { own, isOther } = probeRegExpMethod(b, "test", b.emitCoerceToExternref(receiver));
+  return b.emitIfElseValue(isOther, read, () => own, irDynamic());
 }
 
 /**
