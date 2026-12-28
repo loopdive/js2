@@ -75,7 +75,7 @@ Start doing Phase 1 work.
 
 ## Phase 2 — Merge queue management
 
-**Trigger**: a dev pushes a PR, a CI status feed update lands, or `gh pr list`
+**Trigger**: a dev pushes a PR, a PR event arrives, or `gh pr list`
 shows ≥3 open PRs.
 
 **Goal**: the merge queue never stalls. A self-merge-eligible PR should land
@@ -84,26 +84,18 @@ within a few minutes of CI reporting.
 **Checklist**:
 
 1. Pull latest main: `git pull --ff-only origin main`
-2. List open PRs with CI data:
+2. List open PRs with their state:
    ```bash
-   for p in $(gh pr list --state open --json number --jq '.[].number'); do
-     cat .claude/ci-status/pr-$p.json 2>/dev/null | \
-       jq -r '"PR #\(.pr) Δ\(.delta) impr=\(.improvements) regr=\(.regressions) ratio=\(.regressions * 100 / (.improvements // 1))%"'
-   done
+   gh pr list --state open --json number,title,isDraft,labels,mergeStateStatus
    ```
-3. For each PR, classify:
-   - **Self-merge eligible** (Δ>0, ratio<10%, scope≤5 files, no bucket>50):
-     the dev should run `/dev-self-merge`. If they haven't, ping them.
-   - **Needs investigation** (ratio≥10% or bucket>50): ping the owner with the
-     specific `gh run view <id> --log-failed` command and a hypothesis about
-     the regression cluster.
-   - **No owner / orphan** (dev from an earlier session, dev non-responsive):
-     you enqueue via `gh pr merge <N> --auto` (NO `--merge`/strategy flag — the queue owns the strategy and rejects `--merge --auto`; queue re-runs the required checks on the merged state). Reserve `--admin --merge` for true hotfix bypass.
-   - **Stale CI** (new commits pushed after feed wrote): wait for fresh feed,
-     don't merge until CI catches up.
-4. If the queue has >5 self-merge-eligible PRs, send a broadcast reminding devs
-   to merge their own PRs before starting new work (protocol point 6).
-5. After merges land, baseline advances — remind devs to `git merge main` into
+3. For each PR that is not a draft, classify by `mergeStateStatus`:
+   - **`CLEAN`, no `hold`**: nothing to do. The server enqueues it.
+   - **`UNSTABLE` or a failed check**: ping the owner with the failed job and a
+     hypothesis. Without an owner, fix it or hand it to a dev.
+   - **`hold` with an auto-park comment**: a real regression on the merged state.
+     The owner fixes it on the branch, then removes the label.
+   - **`DIRTY`**: `/pr-conflict-refresh`.
+4. After merges land, baseline advances — remind devs to `git merge main` into
    their branches before pushing new commits.
 
 **Sub-skills / commands**:
