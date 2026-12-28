@@ -29,8 +29,10 @@ function cellsOf(object: Value, name: string, at: Node): Cells {
 }
 
 const OF_OBJECT: Methods = {
-  __new__: takes(1, (_, [type], at) =>
-    type?.kind === "class" ? new Instance(type) : refuse("object.__new__() takes a class", at),
+  __new__: takes(1, (run, [type], at) =>
+    type?.kind === "class" && !type.order.includes(run.tupleBase)
+      ? new Instance(type)
+      : refuse("object.__new__() needs a plain class", at),
   ),
   __init__: takes([1, Infinity], () => NONE, "**"),
   __setattr__: takes(3, (run, [self, attribute, value], at) => {
@@ -64,8 +66,13 @@ export const hasClass = (value: Value, type: ClassObject): boolean =>
 /** Python's `object`, which every class extends without saying so. */
 export const isObject = (type: Value): boolean => type.kind === "class" && type.name === "object" && !type.definition;
 
-function classWith(run: Evaluator, name: string, methods: Methods): ClassObject {
-  const type = new ClassObject(name, []);
+export function classWith(
+  run: Evaluator,
+  name: string,
+  methods: Methods,
+  bases: readonly ClassObject[] = [],
+): ClassObject {
+  const type = new ClassObject(name, bases);
   for (const [name, signature] of Object.entries(methods))
     type.cells.set(name, {
       kind: "builtin",

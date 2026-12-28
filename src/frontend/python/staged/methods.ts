@@ -8,7 +8,7 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { enter, enterAll, keyName, missingKey } from "./dicts.js";
 import { hasKey, itemOf } from "./items.js";
-import { gathered } from "./iteration.js";
+import { gathered, nextItem } from "./iteration.js";
 import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
 import { isKnownTrue, negation, truth } from "./operators.js";
 import { accepts, checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
@@ -20,6 +20,7 @@ import {
   bool,
   DictObject,
   int,
+  type IteratorObject,
   isNumber,
   ListObject,
   NONE,
@@ -42,7 +43,23 @@ const EDGES = new RegExp(`^${SPACE}|${SPACE}$`, "g");
 
 type TextMethods = Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "str" }>>>>>;
 
+function textCodec(method: "encode" | "decode"): Signature<MethodOf<Value>> {
+  return takes(
+    [0, 2],
+    (run, self, args, at, keywords) => {
+      const codecs = run.importModule("_codecs", at);
+      const result = run.callMethod(codecs, "_text_" + method, [self, ...args], at, keywords);
+      if (result.kind !== (method === "encode" ? "bytes" : "str"))
+        return refuse("a text codec must convert between str and bytes", at);
+      return result;
+    },
+    "encoding",
+    "errors",
+  );
+}
+
 const TEXT: TextMethods = {
+  encode: textCodec("encode"),
   "%": takes(1, (run, self, [values], at) => percentFormatted(run, self.value, values!, at)),
   format: takes(
     [0, Infinity],
@@ -184,6 +201,12 @@ const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
 };
 
 const BYTES: Readonly<Record<string, Signature<MethodOf<Extract<Value, { kind: "bytes" }>>>>> = {
+  decode: textCodec("decode"),
+  startswith: takes(1, (_, self, [prefix], at) =>
+    prefix?.kind === "bytes"
+      ? bool(self.value.startsWith(prefix.value))
+      : refuse("bytes.startswith needs a bytes prefix here", at),
+  ),
   hex: takes(0, (_, { value }) => str([...value].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join(""))),
 };
 
@@ -192,6 +215,7 @@ const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Si
   str: { ...TEXT, ...PLAIN_TEXT },
   list: LIST_METHODS,
   tuple: { count: COUNT, index: INDEX },
+  iterator: { __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)) },
   dict: DICT,
   set: SET,
 };
@@ -214,5 +238,5 @@ export function methodOfBuiltin(run: Evaluator, self: Value, name: string): Valu
     checkArguments(name, signature, args, at);
     return signature.call(run, self, args.values, at, args.keywords);
   };
-  return { kind: "builtin", name, call };
+  return { kind: "builtin", name, call, self };
 }

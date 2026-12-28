@@ -7,8 +7,10 @@ import { WEBGPU_KERNEL_HOST } from "../../shared/contracts/webgpu-kernels-abi.js
 import { AddressedModule, type DataSegment, type ModuleHome } from "../addressed-module.js";
 import type { ProgramInput } from "../program-input.js";
 import { refuse } from "./diagnostics.js";
-import { lowerFunction } from "./lower-function.js";
+import { addParameters, lowerFunction } from "./lower-function.js";
 import type { PlacedVariable } from "./static-addresses.js";
+import { I32, irTypeOf } from "../machine-code.js";
+import { Code } from "./code.js";
 import { StaticData } from "./static-data.js";
 import type { FunctionDefinition, Node, TranslationUnit, Variable } from "./syntax.js";
 import { type FunctionType, isScalar, kindOf } from "./types.js";
@@ -36,6 +38,10 @@ interface FoundFunction {
 export class CModule extends AddressedModule {
   readonly data = new StaticData();
   private readonly callables = new Map<FunctionDefinition, CallableFunction>();
+  private readonly addresses = new Map<IrFuncRef, number>();
+  private readonly targets: CallableFunction[] = [];
+  private readonly dispatchers = new Map<string, IrFuncRef>();
+  private readonly exported = new Set<FunctionDefinition>();
   private readonly variables = new Map<Variable, PlacedVariable>();
 
   /** The first unit is the program, whose functions replace those of the same names in the library behind it. */
@@ -47,9 +53,18 @@ export class CModule extends AddressedModule {
   }
 
   /** The program of the file that `at` is in, with everything that it can reach. */
-  translate(fileName: string, at: Node): ProgramInput {
+  translate(fileName: string, at: Node, exports?: readonly string[]): ProgramInput {
     return this.startingWith(fileName, at.position, (builder) => {
-      builder.emitCall(this.function(START, this.units[0]!, at).ref, [], null);
+      if (!exports) builder.emitCall(this.function(START, this.units[0]!, at).ref, [], null);
+      else
+        for (const name of exports) {
+          if (name === "memory" || name === "_start") refuse(`reserved export ${name}`, at);
+          const found = this.definition(name, this.units[0]!);
+          if (!found?.definition.body) refuse(`cannot export undefined function ${name}`, at);
+          if (this.exported.has(found.definition)) refuse(`duplicate export ${name}`, at);
+          this.exported.add(found.definition);
+          this.function(name, found.unit, at);
+        }
     });
   }
 
@@ -76,10 +91,58 @@ export class CModule extends AddressedModule {
     return callable;
   }
 
+  /** Function pointers are nonzero indices, shared by every translation unit. */
+  functionAddress(name: string, unit: TranslationUnit, at: Node): PlacedVariable | undefined {
+    if (!this.functionType(name, unit)) return undefined;
+    const target = this.function(name, unit, at);
+    let address = this.addresses.get(target.ref);
+    if (address === undefined) {
+      address = this.targets.push(target);
+      this.addresses.set(target.ref, address);
+    }
+    return { type: target.type, address };
+  }
+
+  /** Delay building the typed dispatch until all reachable functions and
+   * global initializers have registered their address-taken functions. */
+  dispatcher(type: FunctionType, at: Node): IrFuncRef {
+    const key = signature(type);
+    const known = this.dispatchers.get(key);
+    if (known) return known;
+    const result = resultOf(type);
+    const ref = this.placeFunction(
+      { name: "<indirect " + key + ">", position: at.position, result, deferred: true },
+      (builder) => {
+        const code = new Code(builder);
+        const pointer = builder.addParam("target", I32);
+        const { destination, given: args, rest } = addParameters(builder, type);
+        if (destination !== undefined) args.unshift(destination);
+        if (rest !== undefined) args.push(rest);
+        builder.openBlock();
+        this.targets.forEach((target, i) => {
+          if (signature(target.type) !== key) return;
+          const cond = code.words("i32.eq", pointer, code.word(i + 1));
+          const then = code.inside(() => {
+            if (result) builder.emitEarlyReturn(builder.emitCall(target.ref, args, irTypeOf(result)));
+            else {
+              builder.emitCall(target.ref, args, null);
+              builder.emitEarlyReturn(null);
+            }
+          });
+          builder.emitIfStmt({ cond, then, else: [] });
+        });
+        builder.terminate({ kind: "unreachable" });
+      },
+    );
+    this.dispatchers.set(key, ref);
+    return ref;
+  }
+
   variable(name: string, unit: TranslationUnit): PlacedVariable | undefined {
-    for (const { variables } of [unit, ...this.units]) {
-      const variable = variables.get(name);
-      if (variable && variable.storage !== "extern") return this.place(variable, unit);
+    for (const from of [unit, ...this.units]) {
+      if (from !== unit && from.internal.has(name)) continue;
+      const variable = from.variables.get(name);
+      if (variable && variable.storage !== "extern") return this.place(variable, from);
     }
     return undefined;
   }
@@ -90,7 +153,7 @@ export class CModule extends AddressedModule {
     if (!known) {
       this.data.variable(
         variable,
-        (name) => this.variable(name, unit),
+        (name) => this.variable(name, unit) ?? this.functionAddress(name, unit, variable),
         (placed) => {
           known = placed;
           this.variables.set(variable, placed);
@@ -103,6 +166,7 @@ export class CModule extends AddressedModule {
   /** The function with that name that `unit` sees, with its body where one has it. */
   private definition(name: string, unit: TranslationUnit): FoundFunction | undefined {
     const seen = [unit, ...this.units].flatMap((from) => {
+      if (from !== unit && (unit.internal.has(name) || from.internal.has(name))) return [];
       const definition = from.functions.get(name);
       return definition ? [{ definition, unit: from }] : [];
     });
@@ -112,8 +176,9 @@ export class CModule extends AddressedModule {
   private placed({ definition, unit }: FoundFunction, at: Node): IrFuncRef {
     const { name, type, position, body } = definition;
     if (!body) refuse(`the function ${name} is declared, but the library does not have it`, at);
-    return this.placeFunction({ name, position, result: resultOf(type) }, (builder) =>
-      lowerFunction(this, unit, definition, builder),
+    return this.placeFunction(
+      { name, position, result: resultOf(type), exported: this.exported.has(definition) },
+      (builder) => lowerFunction(this, unit, definition, builder),
     );
   }
 
@@ -131,8 +196,13 @@ export class CModule extends AddressedModule {
   }
 }
 
-/** One that is no number is written to an address, which is the result. */
+/** Struct results are written to the hidden first argument. */
 function resultOf({ returns }: FunctionType): NumberKind | undefined {
-  if (returns.kind === "void") return undefined;
-  return isScalar(returns) ? kindOf(returns) : "i32";
+  return isScalar(returns) ? kindOf(returns) : undefined;
+}
+
+function signature({ parameters, returns, variadic }: FunctionType): string {
+  const part = (type: FunctionType["returns"]) =>
+    isScalar(type) ? kindOf(type) : type.kind === "struct" ? "record" + type.size : type.kind;
+  return part(returns) + "(" + parameters.map(part).join(",") + (variadic ? "..." : "") + ")";
 }

@@ -7,13 +7,14 @@ import { attributeOf } from "./attributes.js";
 import { branched, Joiner } from "./branches.js";
 import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
-import { isException } from "./exceptions.js";
+import { exceptionOf, isException } from "./exceptions.js";
 import { bindArguments } from "./functions.js";
 import { generatorOf } from "./generators.js";
 import { Heap } from "./heap.js";
 import { elementsOfView, iteratorOf, valuesOf } from "./iteration.js";
 import { itemsOf } from "./lists.js";
 import { hasClass, objectClass, typeClass } from "./objects.js";
+import { tupleClass } from "./tuple-class.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
 import { Scope } from "./scope.js";
@@ -96,6 +97,7 @@ export class Evaluator {
   readonly residual = new Residual();
   readonly object = objectClass(this);
   readonly type = typeClass(this);
+  readonly tupleBase: ClassObject;
   /** Of each library with memory that the program has loaded. */
   readonly memories: LoopMemory[] = [];
   /** The methods of `str` that are written in Python. */
@@ -119,6 +121,7 @@ export class Evaluator {
     readonly live?: Live,
   ) {
     this.heap = live?.heap ?? new Heap();
+    this.tupleBase = tupleClass(this);
   }
 
   /** The module `name` and, before it, the packages that it is in. */
@@ -253,7 +256,10 @@ export class Evaluator {
     );
   }
 
-  raiseLater({ exception, text, at, value }: Raised): void {
+  raiseLater(error: Raised): void {
+    const { exception, text, at, args } = error;
+    // Exceptions with structured arguments, such as a UnicodeDecodeError, already have a complete report.
+    const value = args && !RAISED.includes(exception) ? exceptionOf(this, error) : error.value;
     this.emitRaise(exception, str(text), at, value);
   }
 
