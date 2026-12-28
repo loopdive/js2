@@ -172,6 +172,19 @@ function wasmtime([rows, sizes]) {
   return [{ programs }];
 }
 
+const EVAL_TEXTS = {
+  known: ["A text js2 can work out", "Compiled with the program, without QuickJS"],
+  "run-time": ["A text that only exists at run time", "Runs in QuickJS, which js2 links for it"],
+};
+
+function evalTexts([data]) {
+  const programs = programsOf(SERIES.eval.rows(data)).map(({ name: id, lanes }) => {
+    const [name, note] = EVAL_TEXTS[id];
+    return { name, note, lanes, source: async () => data.programs.find((program) => program.id === id).source.trim() };
+  });
+  return [{ programs }];
+}
+
 const RESULTS = "./results/";
 
 /** Every section: the files CI publishes, and how they become groups of programs. */
@@ -188,6 +201,7 @@ const SECTIONS = {
     files: ["wasm-host-wasmtime-hot-runtime.json", "wasm-host-wasmtime-module-size-per-test.json"],
     groups: wasmtime,
   },
+  eval: { files: [SERIES.eval.file], groups: evalTexts },
 };
 
 const loaded = new Map();

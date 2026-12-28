@@ -103,12 +103,26 @@ const acornRows = ({ benchmarks }) =>
     (build) => ({ program: "Acorn", build }),
   );
 
-/** Every series: the file CI publishes, and how it becomes rows. */
+const inBytes = (bytes) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
+
+const evalRows = ({ programs }) =>
+  programs.flatMap(({ id, coldJsUs, jsUs, lanes }) =>
+    lanes.map(({ target, coldUs, warmUs, bytes }) => ({
+      program: id,
+      build: labelOf(target),
+      warm: relative(jsUs, warmUs),
+      cold: relative(coldJsUs, coldUs),
+      size: inBytes(bytes),
+    })),
+  );
+
+/** Every series: its published file, and how it becomes rows. */
 export const SERIES = {
   acorn: { file: "acorn-benchmark.json", rows: acornRows },
   octane: { file: "octane.json", rows: octaneRows },
   npm: { file: "npm-compat-perf.json", rows: npmRows },
   small: { file: "latest.json", rows: smallProgramRows },
+  eval: { file: "runtime-eval.json", rows: evalRows },
   wasmtime: { file: "wasm-host-wasmtime-hot-runtime.json", rows: wasmtimeRows },
 };
 
