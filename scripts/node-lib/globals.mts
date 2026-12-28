@@ -40,7 +40,7 @@ const ORIGINS: ReadonlyMap<string, GlobalOrigin> = new Map([
   ),
   ...membersOf("internal/process/task_queues", ["queueMicrotask"], true),
   ...membersOf("internal/worker/js_transferable", ["structuredClone"], true),
-  ...membersOf("internal/url", ["URL", "URLSearchParams"]),
+  ...membersOf("internal/url", ["URL", "URLSearchParams", "URLPattern"]),
   ...membersOf("internal/abort_controller", ["AbortController", "AbortSignal"]),
   ...membersOf("internal/event_target", ["CustomEvent", "Event", "EventTarget"]),
   ...membersOf("internal/per_context/domexception", ["DOMException"]),
