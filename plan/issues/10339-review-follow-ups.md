@@ -34,6 +34,8 @@ Each implementation records its own baseline, controls and observed results. Kee
 - [10344 · Make npm comparison failures and unexecuted tests observable](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10344-npm-evidence)
 - [10345 · Bound direct IR imports of WasmGC and reduce cycles in the program layer](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10345-ir-backend-boundaries)
 - [10346 · Measure and reduce the JavaScript needed to start the playground](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10346-playground-startup)
+- [10348 · Fail closed when the local quality runner cannot start its checks](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10348-quality-runner-errors)
+- [10349 · Preserve Boolean results in JavaScript wrappers of scalar Wasm exports](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10349-boolean-export-signatures)
 
 ## Checks on the updated base
 
