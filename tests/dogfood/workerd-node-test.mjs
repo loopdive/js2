@@ -112,6 +112,13 @@ async function compare(mode, port, local) {
 
 checkModule("command.wasm");
 if (modes.includes("original")) checkModule("original.wasm");
+if (modes.includes("llhttp")) {
+  checkModule("llhttp/original.wasm");
+  const parser = new WebAssembly.Module(readFileSync(new URL("llhttp/llhttp.wasm", example)));
+  assert.ok(WebAssembly.Module.imports(parser).every((entry) => entry.module === "wasi_snapshot_preview1"));
+  const names = WebAssembly.Module.exports(parser).map((entry) => entry.name);
+  for (const name of ["reset", "parse", "finish", "buffer", "events"]) assert.ok(names.includes(name), name);
+}
 await withNode(async (local) => {
   for (const mode of modes) await withWorker(mode, (port) => compare(mode, port, local));
 });

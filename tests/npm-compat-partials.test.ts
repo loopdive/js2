@@ -427,3 +427,31 @@ describe("npm-compat refresh matrix wiring", () => {
     expect(slow).toEqual(["react-dom"]);
   });
 });
+
+it("never dates a missing report, including a placeholder carried over from an older refresh", () => {
+  const fresh = partial(["checked"]);
+  const generatedAt = "2026-12-27T10:00:00.000Z";
+  const old = "2026-12-20T10:00:00.000Z";
+  const { summary } = mergeNpmCompatPartials([fresh], {
+    expectedNames: ["checked", "absent", "old-placeholder"],
+    sourceRevision: "source",
+    allowStaleFallback: true,
+    generatedAt,
+    existingPackages: [
+      {
+        name: "old-placeholder",
+        tests: { status: "refresh-failed" },
+        measuredAt: old,
+        refresh: { status: "stale", lastMeasuredAt: old },
+      },
+    ],
+    existingGeneratedAt: old,
+  });
+  expect(summary.measuredRange).toEqual({ oldest: generatedAt, newest: generatedAt });
+  expect(summary.refresh.stalePackages).toEqual(["absent", "old-placeholder"]);
+  for (const row of summary.packages.filter((pkg) => pkg.name !== "checked")) {
+    expect(row.measuredAt).toBeUndefined();
+    expect(row.refresh.lastMeasuredAt).toBeUndefined();
+    expect(row.tests.status).toBe("refresh-failed");
+  }
+});

@@ -11,11 +11,13 @@ const configs = {
   persistent: ["config.capnp"],
   native: ["compare.capnp", "native"],
   original: ["original.capnp"],
+  llhttp: ["llhttp.capnp"],
 };
 
 const executable = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
 export const modes = ["native", "fresh", "persistent"];
 if (process.argv.includes("--original")) modes.push("original");
+if (process.argv.includes("--llhttp")) modes.push("llhttp");
 
 export async function withNode(use) {
   process.env.PORT = "0";

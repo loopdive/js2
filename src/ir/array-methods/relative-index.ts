@@ -32,7 +32,9 @@ export function emitRelativePlace(
 ): IrValueId {
   const zero = b.emitConst({ kind: "f64", value: 0 }, F64);
   const notANumber = b.emitBinary("f64.ne", index, index, I32);
-  const n = b.emitSelect(notANumber, zero, b.emitUnary("f64.trunc", index, F64), F64);
+  // Adding 0 makes -0 a 0: a search answers with the place that it started at.
+  const integer = b.emitBinary("f64.add", b.emitUnary("f64.trunc", index, F64), zero, F64);
+  const n = b.emitSelect(notANumber, zero, integer, F64);
   const end = length();
   const fromEnd = b.emitBinary("f64.add", end, n, F64);
   const nonNegative = b.emitBinary("f64.ge", n, zero, I32);
