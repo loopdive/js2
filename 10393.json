@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "",
-  "reserved_at": "2026-12-28T13:26:17Z",
-  "claimed_at": "2026-12-28T13:26:17Z",
-  "updated_at": "2026-12-28T13:26:17Z",
-  "write_id": "89422-mxmzxx83",
-  "pr_scan": "ok"
+  "branch": "codex/10393-python-wasi-threads",
+  "claimed_at": "2026-12-28T13:27:51Z",
+  "updated_at": "2026-12-28T13:27:51Z",
+  "write_id": "97308-25fp5dw2"
 }
