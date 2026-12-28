@@ -72,6 +72,41 @@ describe("#9797 value definitions", () => {
     expect(alike([writer, reader])).toBe(false);
   });
 
+  it("keeps a late sign observation through two global writes after propagation ends", () => {
+    const target = (name: string) => ({
+      kind: "global",
+      name,
+      binding: { kind: "source", bindingId: `ir-binding:v1:global:${name}` },
+    });
+    const read = (name: string) =>
+      ({ kind: "global.get", target: target(name), result: 0, resultType: null }) as unknown as IrInstr;
+    const write = (name: string) =>
+      ({ kind: "global.set", target: target(name), value: 0, result: null, resultType: null }) as unknown as IrInstr;
+    const writer = body([number(0), write("first")]);
+    const relay = { ...body([read("first"), write("second")]), unitId: "relay" } as IrFunction;
+    const reader = {
+      ...body([
+        read("second"),
+        number(1),
+        {
+          kind: "binary",
+          op: "f64.div",
+          lhs: 1,
+          rhs: 0,
+          result: 2,
+          resultType: null,
+        } as unknown as IrInstr,
+      ]),
+      unitId: "reader",
+    } as IrFunction;
+    const zero = asValueId(0);
+    expect(new ProgramZeros([writer, relay], new Map(), new Set()).of(writer)(zero)).toBe(true);
+    const zeros = new ProgramZeros([writer, relay, reader], new Map(), new Set());
+    expect(zeros.of(writer)(zero)).toBe(false);
+    expect(zeros.of(relay)(zero)).toBe(false);
+    expect(zeros.of({ ...writer })(zero)).toBe(false);
+  });
+
   it("traces a divisor back through a slot after a rewrite", () => {
     const store = { kind: "slot.write", slotIndex: 0, value: 0, result: null, resultType: null } as unknown as IrInstr;
     const load = { kind: "slot.read", slotIndex: 0, result: 1, resultType: null } as unknown as IrInstr;
