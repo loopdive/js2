@@ -8,6 +8,7 @@ import { opNumber } from "../../../wasm/physical/operation-numbers.js";
 import { type PackedCode, packFunction, type PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { startedOwnDataRows } from "./own-data-rows.js";
 import { ConstantObjects } from "./constant-objects.js";
 import { creationOrder } from "./creation-order.js";
 import { ObjectLoader } from "./object-loader.js";
@@ -35,6 +36,11 @@ export function evaluateStartup<M extends PackedStorage>(module: M, start: Start
   const reader = stateReader(started.exports, types);
   const goesOn = withoutFinishedSetups(module, reader.global);
   const heap = readStartedHeap(reader, types, goesOn, room);
+  const rows = heap && startedOwnDataRows(goesOn, heap, room, types);
+  if (rows) {
+    const built = withObjects(goesOn, rows, types);
+    if (built) return built;
+  }
   return (heap && withObjects(goesOn, heap, types)) ?? module;
 }
 

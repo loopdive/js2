@@ -10,7 +10,6 @@ import {
   recordGet,
   objectNull,
   nullableRef,
-  recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -21,7 +20,10 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import { appendWitnessField, RECORD_WIDTH, shapeKey, type RecordLayout } from "./compact-record-storage.js";
+import { RECORD_WIDTH, shapeKey, type RecordLayout } from "./compact-record-storage.js";
+
+type ParentStorage = Pick<PhysicalModuleStorage<NeutralInstr>, "types" | "globals" | "functions">;
+type ChildRewriter = (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 
 const cacheWidth = 256;
 const eq = { op: "object.same" } as const;
@@ -36,7 +38,7 @@ export function addPrototypeRetirement(
   retire: number,
   condition: NeutralInstr[],
   clear: NeutralInstr[],
-  children: (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr,
+  children: ChildRewriter,
   extraBindings: readonly number[] = [],
 ): void {
   const fn = functions[retire]!;
@@ -52,30 +54,41 @@ export function addPrototypeRetirement(
   functions[owner.initialize] = { ...realm, body: reset(realm.body) };
 }
 
-/** Each initializer keeps its own exact chain and row. The three-value state
- * also serves single-key absence. Ordinary stores retire either witness
- * before structural publication; compact parents cannot enter either cache. */
-export function installParentAbsence(
+function reserveWitness(globals: ParentStorage["globals"], name: string, type: number) {
+  return globals.push({ name, type: nullableRef(type), mutable: true, init: [objectNull(type)] }) - 1;
+}
+
+/** Reserve both caches and bind their invalidation before any client can publish a row. */
+function reserveParentRows(
   d: RecordLayout,
-  { types, globals, functions }: Pick<PhysicalModuleStorage<NeutralInstr>, "types" | "globals" | "functions">,
+  { types, globals, functions }: ParentStorage,
   retire: number,
-  children: (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr,
+  children: ChildRewriter,
 ) {
   function reserveRow(name: string) {
-    const first = globals.length;
-    const last = first + 1;
-    const shape = first + 2;
-    globals.push(
-      { name: name + "First", type: nullableRef(d.object), mutable: true, init: [objectNull(d.object)] },
-      { name: name + "Last", type: nullableRef(d.object), mutable: true, init: [objectNull(d.object)] },
-      { name: name + "Row", type: nullableRef(d.shape), mutable: true, init: [objectNull(d.shape)] },
-    );
-    return { first, last, shape };
+    const first = reserveWitness(globals, name + "First", d.object);
+    const last = reserveWitness(globals, name + "Last", d.object);
+    const shape = reserveWitness(globals, name + "Row", d.shape);
+    const bag =
+      d.retireBeforeFlags && d.sourceCallProbe ? reserveWitness(globals, name + "ConstructorBag", d.object) : undefined;
+    const forget = bag === undefined ? [] : [objectNull(d.object), globalSet(bag)];
+    return { first, last, shape, bag, forget };
   }
   type Row = ReturnType<typeof reserveRow>;
   const distinct = reserveRow("recordParent");
-  const generation = globals.length;
-  globals.push({ name: "recordParentGeneration", type: { kind: "i32" }, mutable: true, init: [n(1)] });
+  // Every non-null entry proves absence on this exact prototype chain.
+  // Reserve the table before installing the retirement barriers. The later
+  // append pass sizes it to the selected edges, including zero for no sites.
+  const append = d.recordsOnly ? undefined : { cache: globals.length, type: indexPhysicalTypes(types).entries.length };
+  if (append) {
+    types.push({ kind: "array", name: "$CompactAppendEdges", element: nullableRef(d.shape), mutable: true });
+    globals.push({
+      name: "compactAppendEdges",
+      type: { kind: "ref", typeIdx: append.type },
+      mutable: false,
+      init: [n(0), { op: "sequence.new_default", type: append.type }],
+    });
+  }
   const keys = indexPhysicalTypes(types).entries.length;
   types.push({ kind: "array", name: "$AbsentRecordKeys", element: nullableRef(d.hashedString), mutable: true });
   const table = globals.length;
@@ -86,7 +99,8 @@ export function installParentAbsence(
     init: [n(cacheWidth), { op: "sequence.new_default", type: keys }],
   });
   const shared = d.initializers.some((id) => id !== d.records?.fresh) ? reserveRow("recordSharedParent") : undefined;
-  const clearRow = ({ first, last, shape }: Row): NeutralInstr[] => [
+  const clearRow = ({ first, last, shape, forget }: Row): NeutralInstr[] => [
+    ...forget,
     objectNull(d.object),
     globalSet(first),
     objectNull(d.object),
@@ -96,35 +110,59 @@ export function installParentAbsence(
   ];
   const clearDistinct: NeutralInstr[] = [
     ...clearRow(distinct),
-    // Zero disables append witnesses permanently. A retired generation
-    // must never become current again, even after i32 overflow.
-    globalGet(generation),
-    ifEmpty([globalGet(generation), n(1), { op: "i32.add" }, globalSet(generation)]),
+    ...(append
+      ? [
+          globalGet(append.cache),
+          n(0),
+          objectNull(d.shape),
+          globalGet(append.cache),
+          { op: "sequence.length" } as const,
+          { op: "sequence.fill", type: append.type } as const,
+        ]
+      : []),
     globalGet(table),
     n(0),
     objectNull(d.hashedString),
     n(cacheWidth),
     { op: "sequence.fill", type: keys },
   ];
-  const retireRow = ({ first, last }: Row, clear: NeutralInstr[]) =>
+  const retireRow = ({ first, last, bag }: Row, clear: NeutralInstr[]) =>
     addPrototypeRetirement(
       functions,
       d,
       retire,
-      [get(0), globalGet(first), eq, get(0), globalGet(last), eq, { op: "i32.or" }],
+      [
+        get(0),
+        globalGet(first),
+        eq,
+        get(0),
+        globalGet(last),
+        eq,
+        { op: "i32.or" },
+        ...(bag === undefined ? [] : [get(0), globalGet(bag), eq, { op: "i32.or" } as const]),
+      ],
       clear,
       children,
     );
   retireRow(distinct, clearDistinct);
   if (shared) retireRow(shared, clearRow(shared));
 
+  return { distinct, shared, append, keys, table, clearDistinct };
+}
+
+/** Each initializer keeps its own exact chain and row. The three-value state
+ * also serves single-key absence. Ordinary stores retire either witness
+ * before structural publication; compact parents cannot enter either cache. */
+export function installParentAbsence(d: RecordLayout, storage: ParentStorage, retire: number, children: ChildRewriter) {
+  const { distinct, shared, append, keys, table, clearDistinct } = reserveParentRows(d, storage, retire, children);
+  const { types, globals } = storage;
   // The identity proves only the immutable keys and end marker, never
   // parent absence. At most eight shapes (no record values) stay reachable.
   const layout = indexPhysicalTypes(types).entries[d.shape]?.definition;
   const fixedKeys =
     layout?.kind === "struct" &&
-    layout.fields.length >= appendWitnessField &&
-    layout.fields.slice(0, appendWitnessField).every((field) => !field.mutable);
+    layout.fields.length === 3 + RECORD_WIDTH &&
+    layout.fields.every((field) => !field.mutable);
   const proven = new Map<string, number>();
   function constructorProof(literals: readonly number[]) {
     if (
@@ -136,13 +174,7 @@ export function installParentAbsence(
     const key = literals.join(",");
     const existing = proven.get(key);
     if (existing !== undefined || proven.size >= 8) return existing;
-    const index = globals.length;
-    globals.push({
-      name: "recordConstructorShape" + proven.size,
-      type: nullableRef(d.shape),
-      mutable: true,
-      init: [objectNull(d.shape)],
-    });
+    const index = reserveWitness(globals, "recordConstructorShape" + proven.size, d.shape);
     proven.set(key, index);
     return index;
   }
@@ -165,29 +197,23 @@ export function installParentAbsence(
     { op: "sequence.set", type: keys },
   ];
   return {
-    appendProven(owner: number, shape: number, scratch: number): NeutralInstr[] {
-      return [
-        get(shape),
-        recordGet(d.shape, appendWitnessField),
-        globalGet(generation),
-        tee(scratch),
-        { op: "i32.eq" },
-        get(scratch),
-        eqz,
-        eqz,
-        and,
-        get(owner),
-        recordGet(d.object, O.proto),
-        globalGet(distinct.first),
-        eq,
-        and,
-      ];
+    append,
+    // Loading an edge proves that the row is bound and live. Only the
+    // receiver's immediate prototype still needs to match.
+    appendProven(owner: number): NeutralInstr[] {
+      return [get(owner), recordGet(d.object, O.proto), globalGet(distinct.first), eq];
     },
-    rememberAppend(owner: number, shape: number): NeutralInstr[] {
-      return [
-        ...current(owner, distinct.first),
-        ifEmpty([get(shape), globalGet(generation), recordSet(d.shape, appendWitnessField)]),
-      ];
+    rememberAppend(owner: number, publish: NeutralInstr[]): NeutralInstr[] {
+      return [...current(owner, distinct.first), ifEmpty(publish)];
+    },
+    // Only a successful constructor for the current row publishes a bag.
+    // Replacing either parent or even just the row retires it. Different
+    // constructor prefixes still have to match their own immutable keys.
+    constructorWitness(initializer: FreshRecordInitializer, literals: readonly number[]) {
+      const row = initializer === DISTINCT_RECORD_INITIALIZER ? distinct : shared;
+      if (row?.bag === undefined) return;
+      const proof = constructorProof(literals);
+      if (proof !== undefined) return { bag: row.bag, first: row.first, shape: row.shape, proof };
     },
     constructorRow(
       initializer: FreshRecordInitializer,
@@ -314,6 +340,7 @@ export function installParentAbsence(
                       ifEmpty(clearDistinct),
                     ]
                   : []),
+                ...row.forget,
                 get(parent.next),
                 globalSet(first),
                 get(parent.cursor),

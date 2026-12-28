@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
+import { type DynamicImports, programDynamicImports, type ProgramSources } from "../modules/dynamic-imports.js";
 import type { SourceJoin } from "./source-join.js";
 import { prepareSealedProgram, programObjectFacts } from "../classes/sealed-program.js";
 import { ownSources, sourcesOfLibraries, tries } from "../realm-library/program-parts.js";
@@ -816,9 +816,8 @@ function createSourceMapProjector(
   });
 }
 
-export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices {
+export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices, ProgramSources {
   readonly sourceMap?: IrSourceMapCaptureRequest;
-  readonly sourceFiles: readonly ts.SourceFile[];
   readonly entrySource: ts.SourceFile;
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;

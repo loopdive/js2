@@ -6,6 +6,12 @@ import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.
 import { resolveCjsLoaderGraph } from "./resolve/cjs-loader-graph.js";
 import { isWasiCommand } from "./target-profile.js";
 
+/** Keep an installed entry and its dependencies under their outermost node_modules for computed imports. */
+export function projectGraphRoot(entry: string): string {
+  const boundary = entry.indexOf(`${path.sep}node_modules${path.sep}`);
+  return boundary < 0 ? path.dirname(entry) : entry.slice(0, boundary + 1);
+}
+
 /**
  * The files of a project, read from disk by following its imports; `failures` names those that are wrong. (#9350) CommonJS
  * files load as Node loads them.
@@ -20,7 +26,7 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
   const externals = [...(options?.externals ?? []), SES_PACKAGE];
   const resolver = new ModuleResolver(path.dirname(logicalEntry), { ...options, externals });
   const resolvedEntry = resolver.canonicalize(logicalEntry);
-  const rootDir = path.dirname(resolvedEntry);
+  const rootDir = projectGraphRoot(resolvedEntry);
   // Only `resolveAllImports` narrows a barrel to what its consumer reads.
   const loadsLikeNode = !resolver.consumerDrivenBarrels;
   const { files, fileKeys, projectResolutions } = loadsLikeNode

@@ -443,6 +443,7 @@
         "src/backend/wasmgc/program/cold-branches.ts",
         "src/backend/wasmgc/program/fused-property-numbers.ts",
         "src/backend/wasmgc/program/fused-property-read.ts",
+        "src/backend/wasmgc/program/empty-array-creation.ts",
         "src/backend/wasmgc/program/global-variable-cells.ts",
         "src/backend/wasmgc/program/global-variable-slots.ts",
         "src/backend/wasmgc/program/string-method-slots.ts",
@@ -482,6 +483,7 @@
         "src/backend/wasmgc/program/record-shadowing.ts",
         "src/backend/wasmgc/program/sloppy-receiver-prologue.ts",
         "src/backend/wasmgc/program/global-locals.ts",
+        "src/backend/wasmgc/program/cursor-context-fields.ts",
         "src/backend/wasmgc/program/cursor-guard-proofs.ts",
         "src/backend/wasmgc/program/cursor-descriptor-proof.ts",
         "src/backend/wasmgc/program/source-closure-call-proof.ts",
@@ -7024,6 +7026,22 @@
       "destination": "frontend-ts",
       "owner": "9227",
       "nextBoundary": "JSDoc types of Node's modules (#9227); moves with module-files.ts."
+    },
+    {
+      "path": "src/node-library/vm-context.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10245",
+      "nextBoundary": "Move the standalone context emitter with vm-module.ts and separate its realm implementation from frontend script parsing."
+    },
+    {
+      "path": "src/node-library/vm-methods.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10245",
+      "nextBoundary": "Move the vm import eligibility check with outline.ts and shipped-modules.ts."
     },
     {
       "path": "src/node-library/vm-module.ts",

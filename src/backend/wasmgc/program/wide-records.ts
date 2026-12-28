@@ -2,6 +2,7 @@
 //
 // (#9448) Objects of constructors as wide records, in programs whose constructors the compact records do not know
 // (`compact-records.ts`). TypeScript's own compiler is one: its nodes come from functions that are chosen at run time.
+import { distinctTypes } from "../../../wasm/physical/canonical-types.js";
 import { arrayKeyWriter } from "./wide-record-array-keys.js";
 import { localGet as get, localTee as tee, nullableRef, objectAs } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
@@ -14,7 +15,7 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation.js";
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
-import { type Block, distinctTypes, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
+import { type Block, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
 import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { assignmentRuns, fillRecords } from "./wide-record-runs.js";

@@ -126,7 +126,7 @@ function noteFindings(
 ): void {
   const audit = new Audit(isKeyGuarded, isHostName);
   const modules = auditedModules(sources, checker, createModuleExports(checker, sources), sloppy);
-  if (!knownTypesWhile(() => true, entry, checker, { audit, modules, mostCalls: MOST_CALLS }))
+  if (!knownTypesWhile(() => () => true, entry, checker, { audit, modules, mostCalls: MOST_CALLS }))
     notes.unknown("the package is too large to follow its values");
   for (const finding of audit.findings) noteFinding(finding, notes);
 }

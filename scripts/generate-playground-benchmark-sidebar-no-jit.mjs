@@ -15,42 +15,7 @@
  * benchmark page (benchmark-programs.js) reads both alike.
  */
 
-import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { PREPARED_COMPILER_PATH } from "./compiler-bundle.mjs";
-import { PLAYGROUND_WASM_OPTIMIZE_LEVEL, preparePlaygroundArtifacts } from "./lib/playground-benchmark-wasm.mjs";
-
-const ROOT = resolve(import.meta.dirname, "..");
-const RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "playground-benchmark-sidebar-no-jit.json");
-const PLAYGROUND_PUBLIC_PATH = resolve(
-  ROOT,
-  "website",
-  "playground",
-  "public",
-  "benchmarks",
-  "results",
-  "playground-benchmark-sidebar-no-jit.json",
-);
-const PUBLIC_PATH = resolve(
-  ROOT,
-  "website",
-  "public",
-  "benchmarks",
-  "results",
-  "playground-benchmark-sidebar-no-jit.json",
-);
-const ARTIFACT_DIR = resolve(ROOT, ".tmp", "no-jit-bench");
-const CHILD_SCRIPT = resolve(import.meta.dirname, "no-jit-bench-child.mjs");
-const WASM_EXPERIMENTAL_FLAGS = ["--experimental-wasm-stringref", "--experimental-wasm-custom-descriptors"];
-
-const BENCHMARKS = [
-  { path: "examples/benchmarks/fib.ts", exportName: "bench_fib" },
-  { path: "examples/benchmarks/loop.ts", exportName: "bench_loop" },
-  { path: "examples/benchmarks/string.ts", exportName: "bench_string" },
-  { path: "examples/benchmarks/array.ts", exportName: "bench_array" },
-];
+import { publishKernelChart } from "./lib/playground-kernel-chart.mjs";
 
 // V8 startup flags that disable every optimizing tier above the interpreter for
 // regular JS execution. Sparkplug, Maglev, and Turbofan are all off; only
@@ -64,108 +29,10 @@ const JS_NO_JIT_FLAGS = ["--jitless", "--no-opt", "--no-turbofan", "--no-sparkpl
 // "no-JIT" framing means "no optimizing tier").
 const WASM_NO_JIT_FLAGS = ["--no-wasm-tier-up", "--liftoff"];
 
-function median(values) {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
-function stddev(values) {
-  if (values.length <= 1) return 0;
-  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
-  const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length;
-  return Math.sqrt(variance);
-}
-
-function runChild(v8Flags, args) {
-  const result = spawnSync(process.execPath, [...WASM_EXPERIMENTAL_FLAGS, ...v8Flags, CHILD_SCRIPT, ...args], {
-    cwd: ROOT,
-    stdio: ["ignore", "pipe", "pipe"],
-    maxBuffer: 8 * 1024 * 1024,
-  });
-  if (result.status !== 0) {
-    const stderr = result.stderr?.toString() ?? "";
-    throw new Error(`no-jit-bench child failed (exit ${result.status}): ${stderr.slice(0, 800)}`);
-  }
-  const stdout = result.stdout.toString().trim();
-  const lastLine = stdout.split(/\r?\n/).filter(Boolean).pop();
-  return JSON.parse(lastLine);
-}
-
-async function measureBenchmark(entry) {
-  const { wasmPath, jsSourcePath } = await preparePlaygroundArtifacts(ROOT, entry, ARTIFACT_DIR, {
-    forceOptimizedJs: false,
-  });
-
-  const wasmResult = runChild(WASM_NO_JIT_FLAGS, [`--lane=wasm`, `--wasm=${wasmPath}`, `--export=${entry.exportName}`]);
-  const jsResult = runChild(JS_NO_JIT_FLAGS, [
-    `--lane=js`,
-    `--js-source=${jsSourcePath}`,
-    `--export=${entry.exportName}`,
-  ]);
-
-  const wasmSamplesUs = wasmResult.samplesUs;
-  const jsSamplesUs = jsResult.samplesUs;
-  const ratioSamples = wasmSamplesUs.map(
-    (wasmUs, i) => (jsSamplesUs[i] ?? jsSamplesUs[jsSamplesUs.length - 1]) / Math.max(wasmUs, 0.000001),
-  );
-
-  return {
-    path: entry.path,
-    compilerPath: PREPARED_COMPILER_PATH,
-    wasmOptimized: true,
-    wasmOptimizeLevel: PLAYGROUND_WASM_OPTIMIZE_LEVEL,
-    mode: "no-jit",
-    jsFlags: JS_NO_JIT_FLAGS,
-    wasmFlags: WASM_NO_JIT_FLAGS,
-    wasmUs: median(wasmSamplesUs),
-    jsUs: median(jsSamplesUs),
-    wasmStdUs: stddev(wasmSamplesUs),
-    jsStdUs: stddev(jsSamplesUs),
-    ratioStd: stddev(ratioSamples),
-    warmupRounds: 2,
-    measuredRounds: wasmSamplesUs.length,
-  };
-}
-
-async function main() {
-  mkdirSync(ARTIFACT_DIR, { recursive: true });
-
-  const snapshot = [];
-  for (const bench of BENCHMARKS) {
-    process.stdout.write(`Measuring no-JIT: ${bench.path} ... `);
-    try {
-      const row = await measureBenchmark(bench);
-      snapshot.push(row);
-      process.stdout.write(`wasm=${row.wasmUs.toFixed(1)}us js=${row.jsUs.toFixed(1)}us\n`);
-    } catch (error) {
-      process.stdout.write(`FAILED\n`);
-      console.error(`Failed no-JIT benchmark for ${bench.path}:`, error);
-      throw error;
-    }
-  }
-
-  mkdirSync(dirname(RESULTS_PATH), { recursive: true });
-  writeFileSync(RESULTS_PATH, JSON.stringify(snapshot, null, 2) + "\n");
-  mkdirSync(dirname(PLAYGROUND_PUBLIC_PATH), { recursive: true });
-  copyFileSync(RESULTS_PATH, PLAYGROUND_PUBLIC_PATH);
-  mkdirSync(dirname(PUBLIC_PATH), { recursive: true });
-  copyFileSync(RESULTS_PATH, PUBLIC_PATH);
-
-  console.log(`Updated ${RESULTS_PATH}`);
-  console.log(`Updated ${PLAYGROUND_PUBLIC_PATH}`);
-  console.log(`Updated ${PUBLIC_PATH}`);
-
-  try {
-    rmSync(ARTIFACT_DIR, { recursive: true, force: true });
-  } catch {
-    // Best-effort cleanup; the artifacts live in `.tmp/` which is gitignored
-    // anyway.
-  }
-}
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
+await publishKernelChart({
+  file: "playground-benchmark-sidebar-no-jit.json",
+  mode: "no-jit",
+  jsFlags: JS_NO_JIT_FLAGS,
+  wasmFlags: WASM_NO_JIT_FLAGS,
+  forceOptimizedJs: false,
 });

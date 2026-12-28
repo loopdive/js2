@@ -62,7 +62,7 @@ const branch = (then: IrInstr[]): IrInstr => ({
 });
 
 /** `f(p, condition)` that returns `p`. */
-const functionOf = (instrs: IrInstr[], type = F64): IrFunction => ({
+const functionOf = (instrs: IrInstr[], type: IrType = F64): IrFunction => ({
   ...identities.next("f"),
   params: [
     { value: v(0), type, name: "p" },
@@ -128,9 +128,11 @@ describe("a class that refers to itself", () => {
 describe("numbers of lists", () => {
   it("are found again among more lists than there were buckets for", () => {
     const numbers = new ValueNumbers();
-    const setKey = (entry: number) => {
+    const setKey = (entry: number, middle = entry % 7, last = -1) => {
       numbers.key.length = 0;
-      numbers.key.push(entry, entry % 7, -1);
+      numbers.key.push(entry);
+      numbers.key.push(middle);
+      numbers.key.push(last);
     };
     for (let entry = 0; entry < 10_000; entry++) {
       setKey(entry);
@@ -141,6 +143,10 @@ describe("numbers of lists", () => {
       setKey(entry);
       expect(numbers.find()).toBe(entry + 5);
     }
+    setKey(10, 4);
+    expect(numbers.find()).toBeUndefined();
+    setKey(10, 3, 0);
+    expect(numbers.find()).toBeUndefined();
   });
 });
 
