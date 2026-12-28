@@ -42,6 +42,10 @@ worker produced the static and dynamic WasmGC rows and the native row in
 one partial report. These local runs check correctness. CI owns the
 published timings.
 
+The permanent regression tests in `tests/issue-3781-npm-perf-lanes.test.ts`
+cover native execution and result validation. The target filter is covered
+in `tests/issue-10056-benchmark-targets.test.ts`.
+
 All 98 tests across 12 focused suites passed. In Chrome, the three
 combined partials showed three native rows and one dynamic WasmGC row.
 The cold and warm ratios matched the underlying timings. A failed
