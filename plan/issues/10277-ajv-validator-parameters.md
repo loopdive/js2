@@ -37,6 +37,13 @@ argument vectors. The previous matcher admitted none even with observations.
   constructor and every evaluated argument. Keep ordinary fallback.
 - Exercise mismatches, effects and a replaced constructor on both backends
   in `tests/issue-10277-observed-template-parameters.test.ts`.
+- Preserve the original order of the bounded samples in
+  `src/ir/eval/function-site-texts.ts`. Share their provenance with
+  `src/ir/eval/literal-dynamic-code.ts` so pairing and verification
+  replay the same candidates. With observations x then y, a site
+  accepting only y followed by a template accepting both must keep
+  the two groups [y] and [x, y]. Reuse the existing profile limits
+  and keep inferred texts out of the replay.
 
 ## Verification
 
@@ -55,3 +62,12 @@ The static and dynamic artifacts measured 2,584,041 and 2,584,323 bytes.
 Both are 319,967 bytes larger than their failing O1 counterparts in CI.
 This check covers the stated schema and inputs only. No package-entry
 options or published scores changed.
+
+Review on 6bfd5d51 reproduced a second failure. Discovery returned
+`[y, x, y]` for the two overlapping sites above. Pairing returned
+`[y, y, x]` and verification rejected `<function:1>.js`. With sample
+indices, both stages preserve the original groups. All 20 focused tests
+in the three suites passed on Node 25.9.0. Replaying the saved static
+and dynamic Ajv inputs through discovery, pairing and verification
+preserved all four argument vectors per lane in order. This last check
+did not rebuild the packages.

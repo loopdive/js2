@@ -1,16 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
+import {
+  literalDynamicCodeTexts,
+  pairLiteralDynamicCodeSources,
+  verifyLiteralDynamicCodeSources,
+} from "../src/ir/eval/literal-dynamic-code.js";
 import { ts } from "../src/ts-api.js";
 import { popularSpecs } from "./dogfood/popular/operations.mjs";
 
 const parts = ["left", "right", "return left - right"];
-const entry = 'import "./make.js";';
-const discover = (source: string) => {
-  const file = ts.createSourceFile("make.js", source, ts.ScriptTarget.Latest, true);
-  return literalDynamicCodeTexts("entry.js", entry, false, [file], [parts]);
-};
+const script = (name: string, text: string) => ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+const entry = script("entry.js", 'import "./make.js";');
+const discover = (source: string) =>
+  literalDynamicCodeTexts(entry.fileName, entry.text, false, [script("make.js", source)], [parts]);
 
 describe("#10277 observed Function parameters", () => {
   it("uses the existing guarded profile for the three original Ajv inputs", () => {
@@ -33,6 +36,22 @@ describe("#10277 observed Function parameters", () => {
       'new Function(names.left, "right", body)',
     ])
       expect(discover(source)).toEqual([]);
+  });
+
+  it("replays overlapping literal and template sites in profile order", () => {
+    const dep = script("make.js", 'new Function("y", body); new Function(`${name}`, body);');
+    const x = ["x", "return x"];
+    const y = ["y", "return y"];
+    const added = literalDynamicCodeTexts(entry.fileName, entry.text, false, [dep], [x, y]);
+    expect(added.map((row) => row.pieces)).toEqual([y, x, y]);
+    const files = [entry, dep, ...added.map(({ name, text }) => script(name, text))];
+    const rows = pairLiteralDynamicCodeSources(entry, files, added);
+    expect(rows.map((row) => row.observedArguments)).toEqual([y, x, y]);
+    const receipt = verifyLiteralDynamicCodeSources(rows, files, entry);
+    expect([...receipt.knownFunctionSites!.values()].map((group) => group.map((row) => row.pieces))).toEqual([
+      [y],
+      [x, y],
+    ]);
   });
 
   it.each(["standalone", "linear"] as const)(

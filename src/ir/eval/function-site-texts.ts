@@ -27,14 +27,18 @@ import { suspendsCaller } from "./text-at-call.js";
 
 export type FunctionSite = ts.CallExpression | ts.NewExpression;
 
+/** Only external samples are replayed. A source-derived body is local to its file. */
+export interface FunctionObservation {
+  readonly observedArguments: readonly string[];
+  readonly observedIndex: number;
+}
+
 /** The text of a `Function` site as a declaration. */
-export interface FunctionSiteText {
+export interface FunctionSiteText extends Partial<FunctionObservation> {
   readonly site: FunctionSite;
   readonly text: string;
   /** (#8907) The arguments the text was made of where it is only a candidate of its site (`reachedTexts`). */
   readonly pieces?: readonly string[];
-  /** Only external samples are replayed. A source-derived body is local to its file. */
-  readonly observedArguments?: readonly string[];
 }
 
 /** The prefix of a dynamic function's synthesized name; no other identifier of a program may use it. */
@@ -311,8 +315,8 @@ function acceptsSample(site: FunctionSite, parts: readonly string[]): boolean {
 
 /** Bound a profile before matching it against every module. Excess observations should
  * leave the normal source discovery intact, including any script URLs in the file. */
-function boundedSamples(observed: readonly (readonly string[])[]): ReadonlyMap<string, readonly string[]> {
-  const samples = new Map<string, readonly string[]>();
+function boundedSamples(observed: readonly (readonly string[])[]): ReadonlyMap<string, FunctionObservation> {
+  const samples = new Map<string, FunctionObservation>();
   let characters = 0;
   for (const parts of observed) {
     if (!Array.isArray(parts) || !parts.length || !parts.every((part) => typeof part === "string")) continue;
@@ -320,7 +324,7 @@ function boundedSamples(observed: readonly (readonly string[])[]): ReadonlyMap<s
     if (samples.has(key)) continue;
     characters += key.length;
     if (samples.size >= MAX_TEXTS || fitsNoFile(samples.size + 1, characters)) return new Map();
-    samples.set(key, parts);
+    samples.set(key, { observedArguments: parts, observedIndex: samples.size });
   }
   return samples;
 }
@@ -353,13 +357,14 @@ export function functionTextsOf(
   if (!dynamic.length) return texts;
   const samples = boundedSamples(observed);
   for (const site of dynamic) {
-    const add = (pieces: readonly string[], supplied: boolean) => {
+    const add = (pieces: readonly string[], observation?: FunctionObservation) => {
       const made = functionPieces(pieces);
       const text = made && validFunctionText(made, `${DYNAMIC_FUNCTION_PREFIX}${index + texts.length}`, storesNone);
-      if (text !== undefined) texts.push({ site, text, pieces, ...(supplied && { observedArguments: pieces }) });
+      if (text !== undefined) texts.push({ site, text, pieces, ...observation });
     };
-    for (const pieces of samples.values()) if (acceptsSample(site, pieces)) add(pieces, true);
-    for (const pieces of slicedScriptBodies(site)) if (!samples.has(JSON.stringify(pieces))) add(pieces, false);
+    for (const sample of samples.values())
+      if (acceptsSample(site, sample.observedArguments)) add(sample.observedArguments, sample);
+    for (const pieces of slicedScriptBodies(site)) if (!samples.has(JSON.stringify(pieces))) add(pieces);
   }
   return texts;
 }
