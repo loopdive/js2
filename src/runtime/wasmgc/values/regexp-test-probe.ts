@@ -7,7 +7,12 @@ import { RE_FIELD_FLAGS, RE_FIELD_PROG } from "./regexp-carrier-layouts.js";
 import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
 import type { RegExpMatchLocals } from "./regexp-legacy-bodies.js";
 import { ownProtocol, type OwnProtocolOperands, protocolLocals } from "./regexp-own-protocol.js";
-import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_OFF, NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
+import {
+  HASHED_STRING_HASH_FIELD,
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_OFF,
+  NATIVE_STR_FIELD_LEN,
+} from "./string-layouts.js";
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
@@ -24,6 +29,7 @@ interface RegExpTestProbeOperands extends RegExpStartOperands {
     readonly carrier: number;
     readonly words: number;
     readonly flatString: number;
+    readonly hashedString: number;
     readonly test: FuncHandle;
     /** (#9545) Records a match. */
     readonly record?: (match: RegExpMatchLocals) => readonly NeutralInstr[];
@@ -124,15 +130,25 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): Body {
       matcher: { name: "matcher", type: ref(i.carrier) },
       program: { name: "program", type: ref(i.words) },
       subject: { name: "subject", type: ref(i.flatString) },
+      hash: i32Local("matchedHash"),
     });
     locals.push(...extra.locals);
-    const { matcher, program, subject } = extra.at;
-    const recorded = (record: NonNullable<typeof i.record>): NeutralInstr[] => {
-      const own = localSlotTable(2 + locals.length, { matched: i32Local("matched") });
-      locals.push(...own.locals);
-      const { matched } = own.at;
-      return [tee(matched), ifEmpty([...record({ matcher, subject, start: [n(0)] })]), get(matched)];
-    };
+    const { matcher, program, subject, hash } = extra.at;
+    // The private matcher returns the stored name hash only after an exact match.
+    // Its high bit would signal a probe miss, so expose only zero or one.
+    const cache: NeutralInstr[] =
+      i.hashedString < 0
+        ? []
+        : [
+            get(subject),
+            { op: "object.is", type: i.hashedString },
+            ifEmpty([
+              get(subject),
+              { op: "object.as", type: i.hashedString },
+              get(hash),
+              { op: "record.set", type: i.hashedString, field: HASHED_STRING_HASH_FIELD },
+            ]),
+          ];
     // The outer probe already established an inert lastIndex. A flagless
     // anchored test always starts at zero and never writes it. Rope strings
     // and other programs continue through the ordinary flatten/search path.
@@ -164,7 +180,9 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): Body {
       get(subject),
       field(i.flatString, NATIVE_STR_FIELD_LEN),
       { op: "call", funcIdx: i.test },
-      ...(i.record ? recorded(i.record) : []),
+      tee(hash),
+      ifEmpty([...cache, ...(i.record?.({ matcher, subject, start: [n(0)] }) ?? []), n(1), { op: "return" }]),
+      n(0),
     ]);
   }
   return {

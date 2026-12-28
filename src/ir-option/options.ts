@@ -46,7 +46,9 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // What the module offers its host.
   hostBridge: refused("Leave it out: wrapCompiledExports() carries strings, arrays and objects.", "auto", "off"),
-  wit: refused(undefined, false),
+  wit: "read",
+  component: "read",
+  wasiVersion: "read",
   link: refused(),
   deferTopLevelInit: "forwarded",
   exceptionKindExport: refused(undefined, false),

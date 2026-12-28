@@ -39,6 +39,25 @@ function project(text: string, entry = "lib/api.cjs") {
   return { root, file, add, graph, loader };
 }
 
+it("keeps virtual paths when an ES dependency rebuilds a CommonJS entry", () => {
+  const p = project(
+    'const read = require("./lib/check.cjs").read; module.exports = read + require("./extra.cjs");',
+    "entry.js",
+  );
+  p.add("package.json", '{"type":"commonjs"}');
+  p.add("lib/check.cjs", 'exports.read = __filename + require.resolve("./xhr-sync-worker.js");');
+  p.add("extra.cjs", 'module.exports = require("./value.mjs").value;');
+  p.add("value.mjs", "export const value = 2;");
+  for (const privateFs of [true, false]) {
+    const { program, failures } = resolveProject(p.file, { target: "standalone", privateFs });
+    expect(failures).toEqual([]);
+    const body = program.files["./lib/check.cjs"]!;
+    expect(body.includes('"/lib/check.cjs"')).toBe(privateFs);
+    expect(body.includes('"/lib/xhr-sync-worker.js"')).toBe(privateFs);
+    expect(JSON.stringify(program.files)).not.toContain("never-evaluate-the-target");
+  }
+});
+
 it("resolves an actual worker filename, without loading or including the module", async () => {
   const p = project(`const worker=require.resolve("./xhr-sync-worker.js");
  const fields={__filename,__dirname};

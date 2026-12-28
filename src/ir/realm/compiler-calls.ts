@@ -32,7 +32,6 @@ import {
   BUILT_IN_LINK,
   BUILT_INS,
   FREEZE_BUILT_INS,
-  isValueBridgeFile,
   MARK_HARDENED,
   RESUME_REALM,
   RUN_REALM_JOBS,
@@ -168,7 +167,7 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
 ]);
 
 const isCompilerSource = (source: ts.SourceFile): boolean =>
-  holdsBuiltins(source) || isValueBridgeFile(source.fileName) || isNodeLibraryFile(source.fileName);
+  holdsBuiltins(source) || isNodeLibraryFile(source.fileName);
 
 /** The call's result, null when it has none, or `undefined` for a call that is no {@link CompilerCall}. */
 export function lowerCompilerCall<Host extends CompilerCallHost>(

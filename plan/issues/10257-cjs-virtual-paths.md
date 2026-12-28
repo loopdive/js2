@@ -55,3 +55,21 @@ and three focused private filesystem controls passed on Node 25.9.0. The
 original jsdom 30.0.1 XHR and computed-style files resolved their private
 worker and CSS paths in isolation. No worker module entered that graph.
 This is a resolver check only. No full jsdom benchmark was run here.
+
+## Integration with the private filesystem
+
+At parent `8259ff55`, a CommonJS entry may need a second graph when an
+ES dependency appears. The rebuilt graph must retain the original virtual
+root. Both passes that determine the environment now use the graph
+returned by `build()`. The new control checks `__filename` and
+`require.resolve` in a child module with storage enabled and disabled.
+It also verifies that the resolved worker stays outside the graph.
+
+The loader, entry-member and virtual-path suites passed 114 of 114 checks.
+In the first run, 17 of 18 private storage checks passed. The instance
+isolation case exceeded its 180 s limit, and Vitest reported a worker
+communication timeout. An isolated Vitest retry also exceeded 180 s.
+Running that same test body directly under Node 25.9.0 with strict
+assertions passed all 11 checks in 159.36 s (58.20 s CPU). This separate
+diagnostic covered the import list, guest paths, instance isolation and
+the absence of a host file. The repository timeout is unchanged.

@@ -4,7 +4,8 @@ import { expect, it } from "vitest";
 import { specializeCompactRecordAppends } from "../src/backend/wasmgc/program/compact-record-appends.js";
 import { installParentAbsence } from "../src/backend/wasmgc/program/compact-record-parents.js";
 import { compactReadPositions } from "../src/backend/wasmgc/program/compact-record-reads.js";
-import { LOOKUP_ONLY_ORDINAL } from "../src/backend/wasmgc/program/compact-record-shapes.js";
+import { installRecordShapes, LOOKUP_ONLY_ORDINAL } from "../src/backend/wasmgc/program/compact-record-shapes.js";
+import { fuseFieldTests } from "../src/backend/wasmgc/program/literal-field-tests.js";
 import type { RecordLayout } from "../src/backend/wasmgc/program/compact-record-storage.js";
 import { localGet as get, localSet as set, i32Const as n } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
@@ -75,6 +76,40 @@ function fixture() {
   mod.functions[4]!.body = [call(0), set(0), ...put(0), ...put(1), ...put(1), get(0)];
   return mod;
 }
+
+it("keeps duplicate literal identities on the original predicate path even across a hash collision", () => {
+  const mod = fixture();
+  for (const text of ["x", "y", "x", "x"]) {
+    mod.globals.push({
+      name: "key" + mod.globals.length,
+      type: { kind: "ref", typeIdx: d.hashedString },
+      mutable: false,
+      init: [
+        n(1),
+        n(0),
+        n(text.charCodeAt(0)),
+        { op: "sequence.new_fixed", type: 0, length: 1 },
+        n(29),
+        n(0),
+        ...Array.from({ length: 3 }, (): NeutralInstr => ({ op: "object.null", type: 0 })),
+        { op: "record.new", type: d.hashedString },
+      ],
+    });
+  }
+  const layout = { ...d, emptyShape: mod.globals.length, leftShape: mod.globals.length };
+  const { unique } = installRecordShapes(layout, mod, 8, 8);
+  expect([...unique]).toEqual([3]);
+  const test = (key: number) => [get(0), global(key), n(54), call(0), call(1)];
+  mod.functions[4]!.body = [...test(2), { op: "drop" }, ...test(3)];
+  const result = fuseFieldTests(mod, layout, { truth: 1, boolean: 0 }, 0, rewriteChildren, {
+    layout,
+    unique,
+    absent: 2,
+  });
+  const body = result.functions[4]!.body;
+  expect(body.slice(0, 5)).toEqual(test(2));
+  expect(body.at(-1)).toEqual(call(result.functions.findIndex((fn) => fn.name === "__test_literal_field")));
+});
 
 it("shares an ordinal helper and uses a lookup-only shape cache", () => {
   const mod = fixture();

@@ -48,7 +48,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     case "class": {
       if (name === "__name__") return str(object.name);
       if (name === "__qualname__") return str(object.qualifiedName);
-      if (name === "__mro__") return tuple(object.order);
+      if (name === "__mro__") return tuple(object.order.map((base) => base.builtin ?? base));
       if (name === "__dict__") return dictOf(object.cells);
       if (name === "__class__" && object.metaclass) return object.metaclass;
       const found = object.find(name);
@@ -58,6 +58,9 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       return found?.kind === "descriptor" && found.role !== "property" ? bound(run, found, object, object, at) : found;
     }
     case "builtin":
+      if (name === "__self__") return object.self;
+      if (object === run.builtins.get("tuple"))
+        return run.tupleBase.find(name) ?? (name === "__name__" ? str("tuple") : undefined);
       if (object.name === "dict" && name === "fromkeys") return dictOfKeys(run);
       return name === "__name__" ? str(object.name) : undefined;
     case "function":
@@ -78,6 +81,8 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       const own = object.cells.get(name);
       if (own) return own;
       const found = object.type.find(name);
+      if (object.tupleValue && found?.kind === "builtin" && name !== "__new__" && found === run.tupleBase.find(name))
+        return { kind: "method", self: object, callee: found };
       if (found) return bound(run, found, object, object.type, at);
       const fallback = object.type.find("__getattr__");
       return fallback && run.call(fallback, { values: [object, str(name)], keywords: new Map() }, at);
@@ -135,13 +140,19 @@ function surelyLacks(object: Value, name: string): boolean {
       return !object.owner.isFromLibrary;
     default:
       // None of Python's own types has a name with one underscore.
-      return object.kind === "none" || object.kind === "function" || /^_(?!_)/.test(name);
+      return (
+        object.kind === "none" ||
+        object.kind === "function" ||
+        (object.kind === "builtin" && name === "__fspath__") ||
+        /^_(?!_)/.test(name)
+      );
   }
 }
 
 /** Python's `object` has most names with underscores around; these are only there where a class defines them. */
 const isInherited = (name: string): boolean =>
-  /^__\w+__$/.test(name) && !/^__(post_init|call|len|iter|contains|getitem|setitem|enter|exit)__$/.test(name);
+  /^__\w+__$/.test(name) &&
+  !/^__(post_init|call|len|iter|next|fspath|contains|getitem|setitem|enter|exit)__$/.test(name);
 
 /** Only the library itself can hold what it has not. */
 export function requirePresent(run: Evaluator, found: Value, at: Node): void {
@@ -211,7 +222,8 @@ export const isInstanceOf = (run: Evaluator, value: Value, type: Value, at: Node
 export const isSubclass = (type: ClassObject, wanted: Value): boolean =>
   wanted.kind === "class"
     ? type.order.includes(wanted)
-    : wanted.kind === "builtin" && type.order.some(({ cells }) => cells.get("_extends") === wanted);
+    : wanted.kind === "builtin" &&
+      type.order.some(({ builtin, cells }) => builtin === wanted || cells.get("_extends") === wanted);
 
 export function isSubclassOf(type: Value, wanted: Value, at: Node): boolean {
   if (wanted.kind === "tuple") return wanted.items.some((each) => isSubclassOf(type, each, at));

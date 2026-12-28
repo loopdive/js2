@@ -12,11 +12,11 @@ import { ClassObject } from "./values.js";
 /** What the evaluation asks a class for. Any other name with a meaning in Python would be overlooked. */
 const SPECIAL_NAMES: ReadonlySet<string> = new Set(
   [
-    ..."copy new init call len bool getitem setitem delitem iter contains getattr setattr delattr instancecheck format hash str repr neg pos invert abs int float index round divmod eq ne lt le gt ge enter exit doc module qualname post_init init_subclass".split(
+    ..."copy new init call len bool getitem setitem delitem iter next contains getattr setattr delattr instancecheck format hash str repr neg pos invert abs int float index fspath round divmod eq ne lt le gt ge enter exit doc module qualname post_init init_subclass".split(
       " ",
     ),
     // For copies in a file, which there are none of.
-    ..."getstate setstate reduce".split(" "),
+    ..."getstate setstate reduce reduce_ex getnewargs".split(" "),
     ...Object.values(SPECIAL).flatMap((name) => [name, `r${name}`, `i${name}`]),
   ].map((name) => `__${name}__`),
 );
@@ -25,21 +25,24 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Clas
   const bases = (at.bases ?? []).map((base) => {
     const found = evaluate(run, scope, base);
     if (found.kind === "builtin" && found.name === "type") return run.type;
+    if (found === run.builtins.get("tuple")) return run.tupleBase;
     // `Generic[T]`
     return found.kind === "class" || found.kind === "annotation"
       ? found
       : refuse("only a class of the program can be extended", base);
   });
   const { isLibrary } = scope.module;
+  const name = at.declaredName ?? at.name;
+  const qualified = scope.qualified(name);
   const type = new ClassObject(
-    at.name,
+    name,
     bases.filter((base): base is ClassObject => base.kind === "class" && base !== run.object),
     at,
     isLibrary,
-    scope.qualified(at.name),
+    qualified,
     at.metaclass && metaclassOf(run, scope, at.metaclass),
   );
-  const inside = new Scope(type.cells, scope, scope.module, "class", scope.qualified(at.name));
+  const inside = new Scope(type.cells, scope, scope.module, "class", qualified);
   const { body = [] } = at;
   runStatements(run, inside, body);
   for (const name of type.cells.keys())

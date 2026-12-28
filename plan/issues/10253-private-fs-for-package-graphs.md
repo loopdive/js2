@@ -64,3 +64,13 @@ On 54cb14dc plus these changes the dynamic Stylelint driver compiled in
 unicorn-magic's promisify(execFile) from node:child_process. Process creation
 is outside this filesystem policy. This is not a successful Stylelint API
 run or a speed measurement. jsdom still needs separate loader and graph work.
+
+## Integration with CommonJS entry resolution
+
+The static entry rebuild for transitive ES dependencies from
+[issue 10280](10280-commonjs-entry-members.md) needs the same filesystem
+policy as the first pass. Both graph constructors now take the complete
+program kind. On main f1b0a7d3 plus this change, the 16 entry tests passed.
+The mixed graph test checks both settings with a CommonJS entry and an
+indirect ES dependency. A control that dropped private storage only on
+the second pass failed to link `fs/promises` as expected.

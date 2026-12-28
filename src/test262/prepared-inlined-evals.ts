@@ -33,6 +33,7 @@ import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { RUN_TEXTS } from "../shared/contracts/engine-abi.js";
 import { globalEvalCallee } from "../eval-call-shape.js";
 import { ts } from "../ts-api.js";
+import { forModule } from "./prepared-module-linking.js";
 import type { Test262CompileOptions } from "./test262-prepared-entry.js";
 
 export interface Graph {
@@ -163,6 +164,7 @@ export function withWrittenForms(
   ast: MultiTypedAST,
   analyze: Analyze,
   options: Test262CompileOptions,
+  importable: ReadonlySet<string>,
 ): Graph {
   // Rewrites replace text but keep the same keys. Keep the first spelling of a normalized path, as in the original scan.
   const sourceKeys = new Map<string, string>();
@@ -170,9 +172,13 @@ export function withWrittenForms(
     const path = normalizeMultiFileName(key);
     if (!sourceKeys.has(path)) sourceKeys.set(path, key);
   }
+  const goalOf = ({ fileName }: ts.SourceFile): Test262CompileOptions =>
+    importable.has(normalizeMultiFileName(fileName)) ? forModule(options) : options;
   const rewrite: Rewrite = (graph, editsOf) => {
     const made = written(graph, sourceKeys, editsOf, analyze);
-    return made?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, made.ast, options)) ? undefined : made;
+    return made?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, made.ast, goalOf(source)))
+      ? undefined
+      : made;
   };
   const facts = factsOf(ast, options);
   const inlined = withInlinedEvals({ files, ast, writtenOver: new Map() }, facts, rewrite);
@@ -190,13 +196,12 @@ export function withWrittenForms(
 
 /**
  * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`). The texts join the program
- * there, so the result says whether code may replace the global `eval`; then each call asks for it where it runs, if the
- * program is one script or QuickJS runs its other texts: a module compares with the `eval` that it finds at its start.
+ * there, so the result says whether code may replace the global `eval`; then each call asks for it where it runs. A module
+ * compares with the `eval` that it finds at its start.
  */
 function withInlinedEvals(asBefore: Graph, facts: Omit<InlineEvalFacts, "mayReplaceEval">, rewrite: Rewrite): Graph {
   const inlined = (mayReplaceEval: boolean) =>
     rewrite(asBefore, (source) => inlinedEvalEdits(source, { ...facts, mayReplaceEval })) ?? asBefore;
   const plain = inlined(false);
-  if (!mayReplaceEval(plain.ast)) return plain;
-  return facts.isOnlyScript || facts.runTimeText ? inlined(true) : asBefore;
+  return mayReplaceEval(plain.ast) ? inlined(true) : plain;
 }

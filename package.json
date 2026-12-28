@@ -1,6 +1,6 @@
 {
   "name": "@loopdive/js2",
-  "version": "0.72.0",
+  "version": "0.73.0",
   "description": "Direct AOT compilation from JavaScript and TypeScript to WebAssembly GC",
   "keywords": [
     "webassembly",
@@ -67,10 +67,14 @@
     "node": ">=20"
   },
   "peerDependencies": {
+    "@bytecodealliance/jco": "1.17.6",
     "binaryen": "^132.0.0",
     "typescript": "*"
   },
   "peerDependenciesMeta": {
+    "@bytecodealliance/jco": {
+      "optional": true
+    },
     "binaryen": {
       "optional": true
     },
@@ -83,9 +87,9 @@
     "new:issue-id": "node scripts/claim-issue.mjs --allocate",
     "preview:issue-id": "node scripts/next-issue-id.mjs",
     "worktree:provision": "bash scripts/provision-worktree-deps.sh",
-    "build": "vite build --config vite.config.lib.ts && node scripts/prune-dist-declarations.mjs && node scripts/build-test262-cli.mjs",
+    "build": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build --config vite.config.lib.ts && node scripts/prune-dist-declarations.mjs && node scripts/build-test262-cli.mjs",
     "build:compiled-libraries": "node --max-old-space-size=14000 --max-semi-space-size=128 --stack-size=4000 --import tsx scripts/build-compiled-libraries.mts",
-    "build:jsr": "vite build --config vite.config.lib.ts --mode jsr && node scripts/prepare-jsr-dist.mjs",
+    "build:jsr": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build --config vite.config.lib.ts --mode jsr && node scripts/prepare-jsr-dist.mjs",
     "build:test262-cli": "node scripts/build-test262-cli.mjs",
     "build:pytorch-files": "node --import tsx scripts/build-pytorch-files.mts",
     "build:pytorch-kernels": "node --import tsx scripts/build-pytorch-kernels.mts",
@@ -95,6 +99,7 @@
     "dev": "pnpm run build:compiler-bundle && (pnpm run dashboard:watch &) && vite serve --config website/playground/vite.config.ts",
     "test": "node node_modules/vitest/dist/cli.js run",
     "test:guard": "node scripts/run-guard-suite.mjs",
+    "test:cpython": "node --max-old-space-size=6144 --import tsx scripts/check-cpython.mjs",
     "test:changed-root": "sh scripts/hooks/changed-root-tests.sh",
     "test:watch": "node node_modules/vitest/dist/cli.js",
     "test:ir:alloc": "IR_VERIFY_ALLOC=1 node node_modules/vitest/dist/cli.js run tests/ir/alloc-registry.test.ts tests/ir/alloc-provenance.test.ts",
@@ -341,6 +346,7 @@
   "devDependencies": {
     "@biomejs/biome": "^1",
     "@bytecodealliance/componentize-js": "^0.20.0",
+    "@bytecodealliance/jco": "1.17.6",
     "@types/lodash": "^4.17.24",
     "@types/lodash-es": "^4.17.12",
     "@types/node": "^22",
