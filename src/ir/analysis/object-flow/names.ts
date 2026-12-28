@@ -43,7 +43,6 @@ export class Names {
   /** For each place that reads a name, the tests that say something of it. */
   readonly #tests = new Map<ts.Identifier, readonly Tested[]>();
   readonly #atTop = new Map<string, ts.Symbol>();
-  readonly #declared = new Set<string>();
   /** Those of them that are properties of the global object. */
   readonly #properties = new Map<string, ts.Symbol>();
   /** That `#hidden` has changed, `#globalWrites`, or which names have a cell. */
@@ -66,7 +65,6 @@ export class Names {
       const { name } = declaration;
       const symbol = name && api.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
       if (!symbol) continue;
-      this.#declared.add(symbol.name);
       if (index.isAtTop(declaration) && !api.isExternalModule(declaration.getSourceFile()))
         this.#atTop.set(symbol.name, symbol);
       if (index.isGlobalProperty(declaration)) {
@@ -97,11 +95,6 @@ export class Names {
   /** The declaration of a file without imports and exports, where the checker takes a class or a function for the one of the browser. */
   atTop(name: string): ts.Symbol | undefined {
     return this.#atTop.get(name);
-  }
-
-  /** In sloppy code the checker finds no declaration where a name means the function of a block from outside it. */
-  isDeclaredSomewhere(name: string): boolean {
-    return this.#declared.has(name);
   }
 
   bind(symbol: ts.Symbol | undefined, value: Known): void {

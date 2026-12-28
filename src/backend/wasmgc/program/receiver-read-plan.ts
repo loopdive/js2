@@ -9,7 +9,7 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { contains, rowsOf, seek, siteAt, type Sought } from "../../../wasm/physical/code-columns.js";
-import { literalPropertyKey } from "./literal-property-key.js";
+import { literalKeyAt, literalPropertyKey } from "./literal-property-key.js";
 import type { nestedReceiverCandidates } from "./nested-receiver-fields.js";
 import type { receiverPrologue } from "./receiver-helper-sites.js";
 import { boundFieldValue, type NativeReceiverSlots, type ReceiverReadTargets } from "./receiver-layout-bodies.js";
@@ -91,6 +91,7 @@ export function planReceiverReads(
   }[] = [];
   const counts = new Map<number, Map<number, number>>();
   const assigned = new Set<number>();
+  const literalAt = literalKeyAt(fn);
   let writes = 0;
   for (const row of rowsOf(fn.body, targets.sites)) {
     const { ops, i, op } = siteAt(row);
@@ -115,19 +116,12 @@ export function planReceiverReads(
       continue;
     }
     const base = ops[i - 3];
-    const operand = ops[i - 2];
     const third = ops[i - 1];
     if (base?.op !== "local.get") continue;
-    const save = ops[i - 4];
-    const literal =
-      operand?.op === "global.get"
-        ? operand
-        : operand?.op === "local.get" && save?.op === "local.set" && save.index === operand.index
-          ? ops[i - 5]
-          : undefined;
-    // The assignment dominates this exact key load. Keep both in the
-    // original buffer so the existing slow path receives the same operand.
-    if (literal?.op !== "global.get" || !literalPropertyKey(mod.globals[literal.index], slots.hashedString)) continue;
+    const literal = literalAt(ops, i - 2);
+    // Keep the evaluated key on the fallback path, including any preceding
+    // string or function prototype probe that produced this slow arm.
+    if (!literal || !literalPropertyKey(mod.globals[literal.index], slots.hashedString)) continue;
     const key = literal.index;
     if (base.index !== receiverLocal && params[base.index]?.kind !== "anyref") continue;
     // The fused call carries diagnostics. Ordinary Get carries the receiver

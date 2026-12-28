@@ -16,13 +16,14 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { buildObjectHintedIndex, buildExactObjectKeyMatch } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkChildren, walkInstructionMultiplicity } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import { callersOf } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { extendOwnDataRow } from "../startup/own-data-rows.js";
 import { boundRead } from "./receiver-written-values.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { guardCompactFieldAbsence, scanOwnRecordKeys } from "./compact-record-access.js";
@@ -324,24 +325,14 @@ function savedConsumer(
 }
 
 // The immediately preceding set dominates its get on every iteration.
-// Count encoded reads, saturating at two visits per shared instruction array.
 function repeatedReads(body: NeutralInstr[]) {
-  const visits = new WeakMap<NeutralInstr[], number>();
-  const pending = [body];
   const seen = new Set<number>();
   const repeated = new Set<number>();
-  while (pending.length) {
-    const ops = pending.pop()!;
-    const count = visits.get(ops) ?? 0;
-    if (count === 2) continue;
-    visits.set(ops, count + 1);
-    for (const op of ops) {
-      walkChildren(op, (child) => pending.push(child));
-      if (op.op !== "local.get") continue;
-      if (seen.has(op.index)) repeated.add(op.index);
-      seen.add(op.index);
-    }
-  }
+  walkInstructionMultiplicity([body], (op) => {
+    if (op.op !== "local.get") return;
+    if (seen.has(op.index)) repeated.add(op.index);
+    seen.add(op.index);
+  });
   return repeated;
 }
 
@@ -473,11 +464,13 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
   slots: NativeReceiverSlots,
   binder: number,
   predicate: number | undefined,
+  reader?: number,
 ): M {
   const test = slots.fieldTest;
   if (!test || predicate === undefined) return mod;
   const match = directCallMatcher(mod);
-  const testsFields = callersOf(mod, [predicate]);
+  const testsFields = callersOf(mod, [predicate, reader]);
+  const values = new Map<number, Set<number>>();
   const roots = new Map<number, Set<number>>();
   const candidates = new Map<number, Map<NeutralInstr[], Map<number, number>>>();
   for (const [id, fn] of mod.functions.entries()) {
@@ -490,7 +483,8 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
       seen.add(ops);
       for (const [i, op] of ops.entries()) {
         walkChildren(op, (children) => pending.push(children));
-        if (!match(op, predicate) || i < 8) continue;
+        const value = reader !== undefined && match(op, reader);
+        if ((!value && !match(op, predicate)) || i < 8) continue;
         const read = rootedFieldRead(ops, i - 5, slots, (op) => match(op, binder));
         const [save, base, key, cast, site] = ops.slice(i - 5, i);
         if (
@@ -506,8 +500,9 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
           site?.op !== "i32.const"
         )
           continue;
-        let keys = roots.get(read.key);
-        if (!keys) roots.set(read.key, (keys = new Set()));
+        const index = value ? values : roots;
+        let keys = index.get(read.key);
+        if (!keys) index.set(read.key, (keys = new Set()));
         keys.add(key.index);
         let sites = candidates.get(id);
         if (!sites) candidates.set(id, (sites = new Map()));
@@ -524,6 +519,8 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
   const undef = immutableUndefined(mod, slots);
   // One scratch set per caller and a bounded number of expanded sites.
   let budget = 12;
+  const extra = [...roots.get(root)!, ...(values.get(root) ?? [])].slice(0, budget);
+  const row = extendOwnDataRow(mod, slots.object, slots.propEntry, extra);
   for (const [id, sites] of candidates) {
     if (!budget) break;
     const fn = mod.functions[id]!,
@@ -550,25 +547,64 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
         }
         const base = ops[i - 4]!;
         if (base.op !== "local.get") throw new Error("Missing bound field base");
+        const leaf = ops[i - 3]!;
+        if (leaf.op !== "global.get") throw new Error("Missing bound field key");
+        const field = row?.columns.get(leaf.index);
+        const truth = match(op, predicate!);
+        if (!truth && field === undefined) {
+          out.push(op);
+          continue;
+        }
         budget--;
         const original = out.splice(-4);
-        // Keep the rooted Get outside this block. Only the original leaf
-        // reader may execute JS on miss. A collision, accessor, tombstone or
-        // lazy compact record all fall back with the original diagnostic.
-        out.push({
-          op: "block",
-          blockType: { kind: "val", type: i32 },
-          body: [
-            {
-              op: "block",
-              blockType: { kind: "empty" },
-              body: [
+        const read: NeutralInstr[] =
+          row && field !== undefined
+            ? [
+                get(base.index),
+                { op: "object.is", type: row.type },
+                eqz,
+                miss,
+                { op: "global.get", index: slots.state },
+                n(BUILTIN_REALM_INITIALIZED),
+                { op: "i32.ne" },
+                miss,
+                get(base.index),
+                { op: "object.as", type: row.type },
+                recordGet(slots.object, OBJECT_FIELD.flags),
+                miss,
+                get(base.index),
+                { op: "object.as", type: row.type },
+                recordGet(row.type, field),
+                tee(at.cell),
+                { op: "object.is_null" },
+                miss,
+                ...maskOwnDataEntryFlags(slots.propEntry, at.cell),
+                miss,
+                get(at.cell),
+                recordGet(slots.propEntry, PROP_ENTRY_FIELD.value),
+              ]
+            : [
                 ...checkedMap(slots, base.index, at.map),
                 original[1]!,
                 original[2]!,
                 set(at.key),
                 ...liveField(slots, at, at.key),
-                ...fieldTruth(test!, at.value, undef, (depth) => ({ op: "br", depth: depth + 1 })),
+              ];
+        // Keep the rooted Get outside this block. Only the original leaf
+        // reader may execute JS on miss. A collision, accessor, tombstone or
+        // lazy compact record all fall back with the original diagnostic.
+        out.push({
+          op: "block",
+          blockType: { kind: "val", type: truth ? i32 : anyref },
+          body: [
+            {
+              op: "block",
+              blockType: { kind: "empty" },
+              body: [
+                ...read,
+                ...(truth
+                  ? fieldTruth(test!, at.value, undef, (depth) => ({ op: "br", depth: depth + 1 }))
+                  : [{ op: "br", depth: 1 } as const]),
               ],
             },
             ...original,
@@ -581,5 +617,5 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
     const body = rewrite(fn.body);
     if (before !== budget) functions[id] = { ...fn, body, locals: [...fn.locals, ...locals] };
   }
-  return { ...mod, functions };
+  return { ...(row?.module ?? mod), functions };
 }

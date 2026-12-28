@@ -116,17 +116,19 @@ const EXTERNREF = { kind: "externref" } as const;
 export interface ArrayReadSlots {
   readonly type: number;
   readonly lengthEntry: number;
+  readonly create?: number;
   readonly prototype?: number;
 }
 export function arrayReadSlots(
   tx: PhysicalModuleReservations,
-  { dense }: NativeRealmArrays,
+  { dense, create }: NativeRealmArrays,
   objects: readonly { readonly id: string; readonly global: GlobalReservation }[],
 ): ArrayReadSlots {
   const prototype = objects.find(({ id }) => id === "%Array.prototype%");
   return {
     type: dense.type.typeIndex,
     lengthEntry: denseArrayFieldIndex(dense.types, "lengthEntry"),
+    create: tx.physicalIndex(create),
     ...(prototype && { prototype: tx.physicalIndex(prototype.global) }),
   };
 }

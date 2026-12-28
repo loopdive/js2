@@ -12,6 +12,7 @@ import { MAX_BYTE_LENGTH } from "../../contracts/realm-buffer-family.js";
 import { i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import {
   REALM_BUFFER_LITERALS,
+  byteLengthOf,
   byteBufferOf,
   byteBufferOn,
   carrierLocal,
@@ -51,8 +52,7 @@ export function buildViewByteLengthDefinition(d: CarrierOperands): Definition {
       ...detached(d, viewedBuffer(d, [get(view)])),
       { op: "if", blockType: empty, then: [i32(-1), { op: "return" }] },
       // The buffer's bytes past the view's offset: negative where the offset is out of bounds.
-      ...viewedBuffer(d, [get(view)]),
-      slotOf(d, "byteLength"),
+      ...byteLengthOf(d, viewedBuffer(d, [get(view)])),
       get(view),
       slotOf(d, "byteOffset"),
       { op: "i32.sub" },
