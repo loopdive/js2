@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "",
-  "reserved_at": "2026-12-28T11:18:02Z",
-  "claimed_at": "2026-12-28T11:18:02Z",
-  "updated_at": "2026-12-28T11:18:02Z",
-  "write_id": "20403-7tr6lnl0",
-  "pr_scan": "ok"
+  "branch": "codex/10368-python-symlinks",
+  "claimed_at": "2026-12-28T11:19:41Z",
+  "updated_at": "2026-12-28T11:19:41Z",
+  "write_id": "22451-3kc3kngo"
 }
