@@ -41,7 +41,6 @@ import {
   packagePerfEntry,
   resolvedDriverProgram,
 } from "./lib/npm-compat-driver-program.mjs";
-import { optimizeBinaryAsync } from "../src/optimize.ts";
 
 import { loadRuntimeInput } from "../tests/dogfood/acorn-runtime-input.mjs";
 import { runHarness as runAcorn } from "../tests/dogfood/acorn-harness.mjs";
@@ -96,6 +95,7 @@ import { setupNpmCompatCatalogPackage } from "../tests/dogfood/npm-compat-catalo
 import {
   buildNpmCompatPerfDriver,
   getNpmCompatPerfSpec,
+  withProbeEnvironment,
   labelDriverShapeRefusal,
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
 } from "../tests/dogfood/npm-compat-perf-specs.mjs";
@@ -128,6 +128,16 @@ import {
   withTestAccounting,
 } from "./lib/npm-compat-playground.mjs";
 import { abortSiteOf, renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
+
+import {
+  downloads as NPM_DOWNLOADS_SNAPSHOT,
+  popularNames,
+  setupPopular,
+  hasPopularEntry,
+  declarationsOnly,
+} from "../tests/dogfood/popular/setup.mjs";
+import { checkDeclarations, compareModuleSamples, sampleEvidence } from "../tests/dogfood/popular/evidence.mjs";
+import { createPackageEntryHarness } from "../tests/dogfood/package-entry-harness.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PACKAGE_NAMES = [...NPM_COMPAT_ALL_PACKAGE_NAMES];
@@ -174,40 +184,6 @@ function runConfiguredUpstreamSuite(name, options) {
   if (!runner) throw new Error(`npm-compat has no upstream suite runner for ${name}`);
   return runner(options);
 }
-// Committed npm API snapshot keeps report generation deterministic and offline.
-// Refresh these together from:
-// https://api.npmjs.org/downloads/point/last-week/{package}
-const NPM_DOWNLOADS_SNAPSHOT = {
-  start: "2026-07-23",
-  end: "2026-07-29",
-  packages: {
-    acorn: 240_886_853,
-    cookie: 173_435_452,
-    react: 162_687_688,
-    eslint: 152_308_132,
-    prettier: 117_242_232,
-    tailwindcss: 117_155_768,
-    axios: 112_353_408,
-    clsx: 104_930_549,
-    jsdom: 89_317_829,
-    marked: 60_496_071,
-    webpack: 55_617_769,
-    hono: 53_123_258,
-    jest: 46_631_732,
-    redux: 40_344_956,
-    moment: 34_294_671,
-    three: 12_487_515,
-    "styled-components": 11_029_759,
-    stylelint: 10_427_988,
-    lit: 6_829_692,
-    uuid: 275_892_096,
-    typescript: 250_686_863,
-    lodash: 164_859_858,
-    "lodash-es": 42_294_984,
-    "react-dom": 139_740_993,
-    linkedom: 3_848_957,
-  },
-};
 const cliArgs = process.argv.slice(2);
 
 function optionValue(name) {
@@ -474,8 +450,9 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
+  const compileOptions = lane.target === "linear" ? LINEAR_COMPILE : { target: "standalone" };
   const build = await compilePreparedBenchmark(lane.program, {
-    ...(lane.target === "linear" ? LINEAR_COMPILE : { target: "standalone" }),
+    ...compileOptions,
     // The lane's checksum against Node says whether the operation reached such code.
     unsupportedCode: "throw",
   });
@@ -489,7 +466,7 @@ async function buildPreparedLaneBinary(lane, fail) {
   }
   writeUnoptimizedInspectBinary(build.binary);
   const optimized = await optimizeStandaloneLaneBinary(build.binary, {
-    optimize: optimizeBinaryAsync,
+    target: compileOptions.target,
     requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
     deadline: standaloneOptimizationDeadline(),
     preserveNames: preserveDebugNames,
@@ -509,7 +486,7 @@ async function buildPreparedLaneBinary(lane, fail) {
  * Compile, instantiate host-free, check the checksum against native Node, and time one lane.
  *
  * @param {{ inputMode: string, sampleOp: string, program: object,
- *   prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
+ *   sampleCount?: number, prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
  *   runtimeArgument?: number, nodeOperation: (runtimeArgument: number | undefined, index: number) => number,
  *   target?: "standalone" | "linear", oracleFailure?: string, inputText?: string }} lane `inputText` is what
  *   `prepareRuntimeInput` leaves in the program
@@ -610,9 +587,22 @@ async function measurePreparedLane(lane) {
       phase: "checksum",
       ...timings,
       firstBatchDurationMs,
+      ...(lane.sampleCount && Number.isFinite(expectedChecksum)
+        ? { apiTests: compareModuleSamples(lane, module) }
+        : {}),
     });
   }
   const checked = { ...timings, firstBatchDurationMs, expectedChecksum, actualChecksum };
+  if (lane.sampleCount) {
+    checked.apiTests = compareModuleSamples(lane, module, wasmBatch);
+    const tests = checked.apiTests;
+    if (tests.status === "blocked") {
+      const status = tests.cases.some((test) => test.error !== undefined) ? "runtime-error" : "oracle-unavailable";
+      return fail(status, tests.reason, { phase: "api", ...checked });
+    }
+    if (tests.passed !== tests.total)
+      return fail("result-mismatch", "One or more API inputs differed from Node", { phase: "api", ...checked });
+  }
   const mismatch = checksumMismatch(actualChecksum, expectedChecksum);
   if (mismatch) return fail("result-mismatch", mismatch, { phase: "checksum", ...checked });
 
@@ -843,7 +833,7 @@ const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-repo
 function perfLaneInChild(name, lane) {
   const { timeoutMs: budgetMs, nodeArgs } = packagePerfLimits(name);
   const { key, inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
-  const partial = join(ROOT, ".tmp", "npm-compat-lane", `${name}-${lane}-${process.pid}.json`);
+  const partial = join(ROOT, ".tmp", "npm-compat-lane", `${encodeURIComponent(name)}-${lane}-${process.pid}.json`);
   const args = [...nodeArgs, "--import", "tsx", NPM_COMPAT_REPORT_SCRIPT, "--only", name, "--no-write", "--perf-only"];
   args.push("--lane", lane, "--partial-output", partial, "--lane-budget-ms", String(budgetMs));
   if (preserveDebugNames) args.push("--preserve-debug-names");
@@ -884,7 +874,8 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
 
   let entry;
   try {
-    entry = packagePerfEntry(setupFactory(), spec);
+    const setup = setupFactory();
+    entry = packagePerfEntry(setup, hasPopularEntry(name) ? { importPath: setup.pin.entryModule } : spec);
   } catch (error) {
     return packagePerfFailure(spec, errorText(error));
   }
@@ -916,7 +907,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
       inputMode,
       sampleOp: spec.sampleOp,
       program,
-      ...(dynamic ? { runtimeArgument: GENERIC_PERF_RUNTIME_SEED } : {}),
+      ...(dynamic ? { runtimeArgument: GENERIC_PERF_RUNTIME_SEED, sampleCount: spec.samples?.length } : {}),
       ...(oracleFailure ? { oracleFailure } : {}),
       nodeOperation: dynamic
         ? (seed, index) => spec.nativeOperation(nativeModule, spec.dynamicInput(spec.staticInput, seed, index))
@@ -933,7 +924,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const lanes = await resolveStandalonePerfLanes({
     bounded: !perfOnly,
     selected: SELECTED_PERF_LANES,
-    inProcess: measureLane,
+    inProcess: (lane) => withProbeEnvironment(spec, () => measureLane(lane)),
     inChild: (lane) => perfLaneInChild(name, lane),
   });
   return packagePerfRecord(spec.sampleOp, lanes, spec.workloadId);
@@ -1064,6 +1055,7 @@ const packages = new MeasuredPackageList();
 
 if (perfOnly) {
   const name = [...selectedPackages][0];
+  if (declarationsOnly(name)) throw new Error(name + " contains only declarations and has no runtime benchmark");
   const catalogEntry = NPM_COMPAT_CATALOG.find((entry) => entry.name === name);
   let setupFactory;
   let perf;
@@ -1103,6 +1095,7 @@ if (perfOnly) {
     else if (name === "eslint") setupFactory = setupEslint;
     else if (name === "prettier") setupFactory = setupPrettier;
     else if (name === "react") setupFactory = setupReact;
+    else if (hasPopularEntry(name)) setupFactory = () => setupPopular(name);
     else setupFactory = () => setupNpmCompatCatalogPackage(name);
     perf = await perfNpmCompatPackage(name, {
       setupFactory,
@@ -1110,7 +1103,8 @@ if (perfOnly) {
     setup = setupFactory();
     version = setup.version;
     entryFile = relative(setup.root, setup.entryModulePath).replace(/\\/g, "/");
-    shape = catalogEntry?.shape ?? "esm-project";
+    shape = catalogEntry?.shape ?? setup.pin.shape ?? "esm-project";
+    if (hasPopularEntry(name)) issue = 10244;
   }
 
   if (setup) {
@@ -1506,6 +1500,26 @@ if (!perfOnly && selectedPackages.has("react-dom")) {
   );
 }
 
+// These inputs are compared directly with Node, separately from original upstream suites.
+for (const name of popularNames) {
+  if (perfOnly || !selectedPackages.has(name)) continue;
+  const setup = setupPopular(name);
+  const {
+    version,
+    pin: { entryModule: entryFile, shape },
+  } = setup;
+  const identity = { name, version, issue: 10244, entryFile, shape };
+  if (declarationsOnly(name)) {
+    const tests = await checkDeclarations(name, setup.driverRoot);
+    packages.push({ ...identity, compile: { status: "declarations-only" }, validation: {}, tests, knownBugs: [] });
+    continue;
+  }
+  const setupFactory = () => setup;
+  const report = await createPackageEntryHarness({ name, issue: 10244, setup: setupFactory })({ quiet: true });
+  const perf = await perfNpmCompatPackage(name, { setupFactory });
+  packages.push(await buildPackageEntry({ ...identity, report, perf, tests: sampleEvidence(perf) }));
+}
+
 for (const entry of NPM_COMPAT_CATALOG) {
   if (perfOnly) continue;
   if (!selectedPackages.has(entry.name)) continue;
@@ -1631,12 +1645,12 @@ const summary = {
   // ordered as a timeline, so "what must the compiler support to run real npm
   // code" is answerable from the artifact rather than by reading bundles.
   esEditions: esEditionRollup(packages),
-  note: "Only packages with a committed, reproducible tests/dogfood harness are listed. Original upstream tests are preferred; when npm omits them, the card says so instead of substituting harness-authored tests.",
+  note: "Only packages with a committed, reproducible tests/dogfood harness are listed. Upstream unit tests, API comparisons against Node and declaration checks are labeled separately.",
   popularity: {
     metric: "weekly npm downloads",
     start: NPM_DOWNLOADS_SNAPSHOT.start,
     end: NPM_DOWNLOADS_SNAPSHOT.end,
-    source: "https://api.npmjs.org/downloads/point/last-week/{package}",
+    source: NPM_DOWNLOADS_SNAPSHOT.source,
   },
   performanceMethodology: {
     baseline: "same pinned package, inputs, and result observation in native Node",
@@ -1644,9 +1658,9 @@ const summary = {
     compilerPath: PREPARED_COMPILER_PATH,
     optimizationLevels: { standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL },
     optimizationPassPolicy:
-      "Binaryen O4 is requested. Standardized-EH modules may omit only the unsupported Flatten pass; the omission is recorded on each affected lane. " +
-      "Standalone lanes lower the level when the raw module is too large or the lane budget too small for it, or when a level fails; " +
-      "the level that produced the measured artifact is recorded as optimizationLevel, with optimizationLevelRequested, optimizationLevelReason and optimizationAttempts beside it (#6742).",
+      "The report requests Binaryen O4 and the compiler's static branch hints for WasmGC. No branch profile is used. " +
+      "Each lane records any omission of the unsupported Flatten pass. Size, time or optimizer failures can lower the level. " +
+      "See optimizationLevel for the measured build and optimizationLevelRequested, optimizationLevelReason and optimizationAttempts for the budget decisions (#6742).",
     inputModes: {
       "compile-time-static": "package, test driver, and fixed inputs are visible to the Wasm compiler",
       "runtime-dynamic":

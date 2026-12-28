@@ -50,14 +50,20 @@ export function keysOfType(type: Type): readonly Key[] {
   }
 }
 
-/** What can make `__proto__` a key that the file does not spell in the access; a JSON text does only where one is parsed. */
-export type PrototypeKeySource = "text" | "JSON text" | "JSON.parse";
+/** The keys that lead from an ordinary object to one of the language. */
+const LEADING_KEYS = ["__proto__", "constructor"] as const;
+export type LeadingKey = (typeof LEADING_KEYS)[number];
+/** (#10163) What can make one of them a key that the file does not spell in the access. */
+export type KeySource = "text" | "JSON text";
 
-/** (#9943) How the text can give the key `__proto__` later, where it is not only compared or spells one here. */
-export function prototypeKeyIn(node: ts.StringLiteralLike): PrototypeKeySource | undefined {
-  const source = node.text === "__proto__" ? "text" : node.text.includes('"__proto__"') ? "JSON text" : undefined;
-  if (!source) return undefined;
-  const { parent } = outermostParenthesized(node);
+/** (#9943) Those that the text can be later, itself or as a JSON text, where it is not only compared or spells one here. */
+export function leadingKeysIn(
+  text: ts.StringLiteralLike,
+): { readonly keys: readonly LeadingKey[]; readonly source: KeySource } | undefined {
+  const isKey = (LEADING_KEYS as readonly string[]).includes(text.text);
+  const keys = isKey ? [text.text as LeadingKey] : LEADING_KEYS.filter((key) => text.text.includes(`"${key}"`));
+  if (keys.length === 0) return undefined;
+  const { parent } = outermostParenthesized(text);
   const isUsedHere = isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent);
-  return isUsedHere ? undefined : source;
+  return isUsedHere ? undefined : { keys, source: isKey ? "text" : "JSON text" };
 }

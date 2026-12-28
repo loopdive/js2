@@ -9,6 +9,7 @@
 // So an open value can be any object that was handed out. One object stands for all of them: what the file does to an
 // open value happens to it, and each object that was handed out has its properties too.
 import type ts from "typescript";
+import { ts as api } from "../../../ts-api.js";
 import {
   From,
   isNothing,
@@ -31,10 +32,10 @@ import {
   ANY,
   type Arguments,
   argumentsFrom,
+  canMeet,
   type Cell,
   INDEX,
   isIndex,
-  isIndexName,
   type Key,
   SYMBOL,
 } from "./objects.js";
@@ -61,7 +62,6 @@ const PASSED: ReadonlyMap<Key, readonly Known[]> = new Map<Key, readonly Known[]
  */
 const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
   ANY,
-  INDEX,
   SYMBOL,
   // Conversions, errors and constructors.
   ..."constructor prototype toString toLocaleString toISOString toJSON valueOf join name message cause stack".split(
@@ -79,6 +79,16 @@ const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
   ..."getPrototypeOf isExtensible ownKeys preventExtensions setPrototypeOf".split(" "),
 ]);
 
+/** Whether the compiled function gets a number for every parameter, whatever the caller passes. */
+const takesOnlyNumbers = ({ code, origin: { at } }: AbstractObject): boolean =>
+  code !== undefined &&
+  typeof at !== "string" &&
+  api.isFunctionDeclaration(at) &&
+  at.parameters.every(
+    ({ type, dotDotDotToken, questionToken, initializer }) =>
+      type?.kind === api.SyntaxKind.NumberKeyword && !dotDotDotToken && !questionToken && !initializer,
+  );
+
 const isBuiltIn = (type: Type): boolean => typeof type !== "string" && type.isBuiltIn;
 const isReached = ({ open }: Known): boolean => ((open?.from ?? 0) & From.reached) !== 0;
 const onlyBuiltIns = (value: Known): Known => keep(value, isBuiltIn);
@@ -89,6 +99,9 @@ export class Outside {
   /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
   readonly #anyHandedOut: AbstractObject;
+  /** (#10161) What is stored in functions of the language: in one that a key which is not spelled gave, and in others. */
+  readonly #inSomeFunction: AbstractObject;
+  readonly #inNamedFunctions: AbstractObject;
   /** (#10194) Has all that the file stores under private names: what an unknown object can have there. */
   readonly privateNames: AbstractObject;
   /** (#9067) What `gatherShared` found, by the key that it is stored under. */
@@ -120,10 +133,12 @@ export class Outside {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
     this.#firstCall = new Fact(flow.growth);
-    const anyObject = (site: string): AbstractObject =>
-      new AbstractObject({ at: "outside", site, isOnlyOne: () => false }, { name: OBJECT, isIterable: true }, flow);
-    this.#anyHandedOut = anyObject("outside");
-    this.privateNames = anyObject("private names");
+    const standIn = (site: string, isIterable: boolean): AbstractObject =>
+      new AbstractObject({ at: "outside", site, isOnlyOne: () => false }, { name: OBJECT, isIterable }, flow);
+    this.#anyHandedOut = standIn("outside", true);
+    this.#inSomeFunction = standIn("outside", false);
+    this.#inNamedFunctions = standIn("outside", false);
+    this.privateNames = standIn("private names", true);
   }
 
   /** From now on, code that the file does not show can use the object in this way. */
@@ -147,10 +162,12 @@ export class Outside {
       if (!object.isBuiltIn) this.#give(object, this.#touched.has(object), () => this.#touched.add(object));
   }
 
-  /** Whether anything but the file reads what the file stores as `key` of a built-in object. */
-  mayRead(key: Key): boolean {
+  /** Whether anything but the file reads what the file stores as `key` of the object, which is a built-in one. */
+  mayRead({ code }: AbstractObject, key: Key): boolean {
     this.#firstCall.read();
-    return this.#isCalled || READ_BY_BUILT_INS.has(key) || (typeof key === "string" && isIndexName(key));
+    // The language finds an element of `Array.prototype` in the hole of an array. For one of a function, it has to get
+    // the function first, and `Conversions` knows which it gets.
+    return this.#isCalled || READ_BY_BUILT_INS.has(key) || (isIndex(key) && !code);
   }
 
   /** Code outside the file runs with these values, and with what the file adds to built-in objects. */
@@ -175,6 +192,14 @@ export class Outside {
     return isSloppy ? builtIns.globalByMistake : UNDEFINED;
   }
 
+  /**
+   * (#10199) Whether code outside the file can hand an object to it, as one that it caught. A program that only exports
+   * functions of numbers gets none.
+   */
+  get canHandIn(): boolean {
+    return this.#isCalled || this.#handedOut.size > 0 || ![...this.#exported].every(takesOnlyNumbers);
+  }
+
   /** What the file does to an object that it does not know shows in this one. */
   get anyObject(): Known {
     return only(this.#anyHandedOut);
@@ -185,7 +210,19 @@ export class Outside {
     const { audit, at } = this.flow;
     audit?.change(values, key, at);
     const objects = objectsOf(values).filter((object) => audit?.isMeant(object, key) !== false);
-    return values.open ? [...objects, this.#anyHandedOut] : objects;
+    if (values.open) objects.push(this.#anyHandedOut);
+    if (audit) return objects;
+    const functions = objects.filter(({ isBuiltIn, code }) => isBuiltIn && code);
+    if (functions.some(({ isOneOfMany }) => isOneOfMany)) objects.push(this.#inSomeFunction);
+    if (functions.some(({ isOneOfMany }) => !isOneOfMany)) objects.push(this.#inNamedFunctions);
+    return objects;
+  }
+
+  /** What is stored in these can be in `object`, one of the language, too. An audit reports what happens to those itself. */
+  alsoIn({ code, isOneOfMany }: AbstractObject): readonly AbstractObject[] {
+    if (this.flow.audit) return [];
+    if (!code) return [this.#anyHandedOut];
+    return [this.#anyHandedOut, this.#inSomeFunction, ...(isOneOfMany ? [this.#inNamedFunctions] : [])];
   }
 
   /** (#9417) An open value can be an object of the language, too. An audit reports what happens to those itself. */
@@ -213,21 +250,14 @@ export class Outside {
 
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */
   sharedUnder(key: Key): Known {
-    const keys = [...this.#shared.keys()].filter(
-      (each) =>
-        each === key ||
-        each === ANY ||
-        key === ANY ||
-        (each === INDEX && isIndex(key)) ||
-        (key === INDEX && isIndex(each)),
-    );
+    const keys = [...this.#shared.keys()].filter((each) => canMeet(each, key));
     return join(...keys.map((each) => this.#shared.get(each)!));
   }
 
   /** Finds the objects of the language and of the host in what was handed out. */
   gatherShared(): void {
     for (const object of [this.#anyHandedOut, ...this.#handedOut.keys()])
-      for (const [key, value] of [...object.entries(), [INDEX, object.elements] as const]) this.#share(key, value);
+      for (const [key, value] of object.entries()) this.#share(key, value);
   }
 
   #share(key: Key, value: Known): void {

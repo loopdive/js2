@@ -34,6 +34,7 @@ import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
+import { unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
@@ -165,13 +166,7 @@ export function prepareSealedProgram(
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   const isOperator = (call: ts.CallExpression): boolean =>
     realmMathPlan(call, (name) => resolver.foldsBuiltinMember?.(name) === true) !== undefined;
-  /** The unit of the constructor, or the one around the literal. */
-  const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
-    const unit = isLiteral
-      ? api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
-      : codeOf(declaration);
-    return unit ? unitOfCode(unit, identity) : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
-  };
+  const unitOf = unitOfMaker(identity);
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
@@ -191,7 +186,7 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
-  const shapes = sealedShapes(facts, unitOf, identity.inventory.allUnits[0]!.id);
+  const shapes = sealedShapes(facts, unitOf, unitOfShared(identity));
   const arrayType = arrayTypes(numberVectors);
   const numbersAt = (place: ts.Node | undefined): IrType | undefined =>
     place && isFunctionPlace(place) ? arrayType(place) : undefined;
@@ -238,13 +233,6 @@ export function prepareSealedProgram(
 
 const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: IrLiftedFunctionArtifactIdentity } =>
   body.identity.parentId !== undefined;
-
-/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
-const unitOfCode = (
-  code: ts.Node,
-  { unitIdByDeclaration, classInitializersByDeclaration }: IrPlanningIdentityContext,
-): IrUnitId =>
-  api.isClassLike(code) ? classInitializersByDeclaration.get(code)!.instance! : unitIdByDeclaration.get(code)!;
 
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.

@@ -29,8 +29,8 @@ export function auditWhile(
   };
   const program = ts.createProgram([FILE], options, host);
   const audit = new Audit(isKeyGuarded);
-  const isUseful = (): boolean => goesOn(audit.findings);
-  const known = knownTypesWhile(isUseful, source, program.getTypeChecker(), { audit, mostCalls });
+  const start = () => (): boolean => goesOn(audit.findings);
+  const known = knownTypesWhile(start, source, program.getTypeChecker(), { audit, mostCalls });
   return known && { findings: audit.findings, gaveAway: sharedIn(known.flow.outside.gaveAway) };
 }
 

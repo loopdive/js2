@@ -46,7 +46,6 @@ const KNOWN: readonly (readonly [code: string, ...types: string[]])[] = [
 
 /** Programs in which the value after the test, or the variable, is another one. */
 const UNKNOWN: readonly (readonly [why: string, code: string])[] = [
-  ["a store follows the test", `if (typeof x === "string") { x = other; see(x); }`],
   ["a store is in the test", `if (typeof x === "string" && ((x = other), true)) see(x);`],
   ["a loop stores behind the read", `if (typeof x === "string") for (let i = 0; i < 2; i++) { see(x); x = other; }`],
   ["a function stores", `const set = () => { x = other; }; if (typeof x === "string") { set(); see(x); }`],
@@ -78,8 +77,9 @@ const UNKNOWN: readonly (readonly [why: string, code: string])[] = [
   ["a do loop tests after its code", `do { see(x); } while (typeof x === "string" && other === 2);`],
 ];
 
-/** Programs that read another variable of the same name, which holds `other`. */
+/** Programs that read `other`, from another variable of the same name or from a store behind the test. */
 const HIDDEN: [name: string, code: string][] = [
+  ["a store follows the test", `if (typeof x === "string") { x = other; see(x); }`],
   ["a constant hides the variable", `if (typeof x === "string") { const x = other; see(x); }`],
   ["a pattern hides it", `if (typeof x === "string") { const { x } = { x: other }; see(x); }`],
   ["a parameter hides it", `if (typeof x !== "string") return; [other].map((x) => see(x));`],

@@ -25,9 +25,10 @@ import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedPresentationPolicy } from "./prepared-provider-census.js";
 
 export type PreparedPipelineInput = PipelineInput &
-  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "joinSources" | "tellLinearOnlyStep"> & {
-    /** (#8894) The modules an `import()` of a single-source program may load. */
-    readonly importableModules?: readonly ts.SourceFile[];
+  Pick<
+    IrWholeProgramPreparationInput,
+    "importableModules" | "literalDynamicCodeSources" | "joinSources" | "tellLinearOnlyStep"
+  > & {
     /** (#9668) Lower the program for linear memory too, or (#9840) make a library that such programs can be on. */
     readonly besideLinear?: boolean;
   };
@@ -58,6 +59,7 @@ export function preparedPresentationRequest(
       unlowerableBodies,
       isCommand: targetProfile.environment === "wasi",
       yieldsToHost: options.hostServices === true && targetProfile.environment !== "wasi",
+      importableModules: input.importableModules,
       literalDynamicCodeSources,
       joinSources: input.joinSources,
       tellLinearOnlyStep: input.tellLinearOnlyStep,

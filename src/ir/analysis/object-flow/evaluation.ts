@@ -32,16 +32,28 @@ import {
   UNDEFINED,
   Reason,
 } from "./known.js";
-import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, ordinaryKey, SYMBOL } from "./objects.js";
+import {
+  type AbstractObject,
+  ANY,
+  argument,
+  type Arguments,
+  Cell,
+  type Key,
+  NUMBERED,
+  ordinaryKey,
+  SYMBOL,
+} from "./objects.js";
+import { spelledBuiltIn } from "./only-built-in.js";
 import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { keysOfType, prototypeKeyIn, spelledKeys } from "./keys.js";
+import { keysOfType, leadingKeysIn, spelledKeys } from "./keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import { type Audit, isGlobalObjectName } from "./audit.js";
+import type { CallLimit } from "./call-limit.js";
 import { symbolNamed } from "./name-symbols.js";
 import type { Names } from "./names.js";
 import { placedArgument } from "./passed-names.js";
@@ -50,6 +62,7 @@ import { type ProgramModules } from "./program-modules.js";
 import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
 import { isBinding, isFunction } from "./source-index.js";
+import { TestedValues } from "./tested-values.js";
 
 /** The code being walked. */
 export interface Place {
@@ -83,6 +96,7 @@ export class Evaluation {
   readonly #walks = new Map<ts.Statement, Walk>();
   /** What the checker answers for a name does not change from round to round. */
   readonly #symbols = new Map<ts.Identifier, ts.Symbol | undefined>();
+  readonly tested = new TestedValues((name) => this.names.onlyDeclarationOf(this.symbolOf(name), name));
   place: Place = {};
 
   constructor(
@@ -96,11 +110,12 @@ export class Evaluation {
     private readonly isScript: boolean,
     /** A key counts as known only where the source spells it. */
     readonly guardsKeys: boolean,
+    limit: CallLimit,
     audit?: Audit,
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys(at && placedArgument(at, index), value);
-    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, audit);
+    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, limit, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
@@ -188,9 +203,12 @@ export class Evaluation {
   /** The keys an expression can spell: none while no value reaches it. */
   keysOf(node: ts.Expression): readonly Key[] {
     const value = this.expression(node);
-    this.flow.conversions.add(value);
+    this.flow.conversions.addOperands(value);
     return this.#keys(node, value);
   }
+
+  /** The same once the analysis has ended. */
+  keysHere = (node: ts.Expression): readonly Key[] => this.#keys(node, this.valueHere(node));
 
   #keys(spelled: ts.Expression | undefined, value: Known): readonly Key[] {
     return this.#anyKeys(spelled, value).map(ordinaryKey);
@@ -202,12 +220,19 @@ export class Evaluation {
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
     const constant = symbol && this.flow.contexts.keyOf(symbol, node!);
     if (constant !== undefined) return [constant];
-    const texts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
-    if (texts.length > 0) return texts;
+    const spelledTexts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
+    if (spelledTexts.length > 0) return spelledTexts;
     // (#9943) `modules[names(modules)[0]]`, as esbuild calls a CommonJS module.
     const names = !unknown && node ? nameInList(node, this) : undefined;
-    const ofType = (type: Type): readonly Key[] => (names && type === "string" ? [...names] : keysOfType(type));
+    const texts: readonly Key[] = names ? [...names] : node && this.#endsInDigit(node) ? [NUMBERED] : [ANY];
+    const ofType = (type: Type): readonly Key[] => (type === "string" ? texts : keysOfType(type));
     return unknown ? [ANY] : [...new Set([...types].flatMap(ofType))];
+  }
+
+  /** (#10154) `x + i`, where `i` is an int32: a number, or a text to which the digits of `i` are added. */
+  #endsInDigit(node: ts.Expression): boolean {
+    if (!api.isBinaryExpression(node) || node.operatorToken.kind !== api.SyntaxKind.PlusToken) return false;
+    return isOnlyInt32(this.valueHere(node.right));
   }
 
   nameKeys(name: ts.PropertyName): readonly Key[] {
@@ -262,7 +287,7 @@ export class Evaluation {
       return this.flow.builtIns.array(node, ...listed, more ?? NONE);
     }
     if (api.isTemplateExpression(node)) {
-      for (const { expression } of node.templateSpans) this.flow.conversions.add(this.expression(expression));
+      for (const { expression } of node.templateSpans) this.flow.conversions.addOperands(this.expression(expression));
       return STRING;
     }
     if (api.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
@@ -280,8 +305,8 @@ export class Evaluation {
     if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
     if (api.isStringLiteralLike(node)) {
-      const source = prototypeKeyIn(node);
-      if (source) this.flow.usePrototypeKey(source);
+      const given = leadingKeysIn(node);
+      for (const key of given?.keys ?? []) this.flow.giveKey(key, given!.source);
       return STRING;
     }
     if (api.isRegularExpressionLiteral(node))
@@ -317,14 +342,26 @@ export class Evaluation {
 
   /**
    * (#9999) What decides in a compiled program. Without an audit, a value can also be undefined where the analysis does
-   * not say so, as all symbols are one key. So only what is nothing but undefined decides.
+   * not say so, as all symbols are one key. So only what is nothing but undefined decides, and (#10051) an object or a
+   * function of the language, as in `if (!Object.assign)`.
    */
-  readonly #absent = (node: ts.Expression): Known =>
-    this.#isAbsent(node) ? UNDEFINED : open("value of a condition", node);
+  readonly #certain = (node: ts.Expression): Known =>
+    this.#isAbsent(node)
+      ? UNDEFINED
+      : this.#isOfLanguage(node)
+        ? this.valueOf(node)
+        : open("value of a condition", node);
+
+  /** Nothing can have replaced it, not even through an object that a key gave which the program does not spell. */
+  #isOfLanguage(node: ts.Expression): boolean {
+    const isDeclaredSomewhere = (name: string): boolean => this.names.isDeclaredSomewhere(name);
+    const path = spelledBuiltIn(node, { expression: this.valueOf, isDeclaredSomewhere });
+    return path !== undefined && !this.flow.builtIns.isFoundUnspelled(path);
+  }
 
   /** Whether a condition that was walked always holds, or never does. */
   decided(condition: ts.Expression): boolean | undefined {
-    return decided(condition, this.flow.audit ? this.valueOf : this.#absent);
+    return decided(condition, this.flow.audit ? this.valueOf : this.#certain);
   }
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
@@ -362,13 +399,13 @@ export class Evaluation {
     const isAccess = api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent);
     const key = isAccess ? literalFieldName(parent) : undefined;
     if (key !== undefined && !isGlobalObjectName(key)) this.names.reachAsProperty(key, node);
-    else if (!isOperandUse(parent)) this.names.reachAsProperty(undefined, node);
+    else if (!isOperandUse(parent) && !this.names.isNeverRead(parent)) this.names.reachAsProperty(undefined, node);
   }
 
   #identifier(node: ts.Identifier): Known {
     const symbol = this.symbolOf(node);
     if (symbol && this.isOwn(symbol)) {
-      const value = this.names.tested(symbol, node);
+      const value = this.tested.at(node, this.names.read(symbol, node), this.names.testsOn(symbol, node));
       // A default value of a parameter means the object, also where the body declares the name.
       return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
     }
@@ -379,8 +416,11 @@ export class Evaluation {
     const builtIn = this.flow.builtIns.global(node.text);
     if (isGlobalObjectName(node.text)) this.#reachGlobals(node);
     const declaration = symbol?.valueDeclaration;
-    // `Object.extend = f` declares `Object` too where the checker has no library.
-    const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
+    // For the checker, `Object.extend = f` declares `Object` too where it has no library, and `{ g }` a property `g`.
+    const isOther = declaration && (api.isIdentifier(declaration) || api.isShorthandPropertyAssignment(declaration));
+    const isDeclared = declaration !== undefined && this.#isHere(declaration) && !isOther;
+    const created = builtIn || isDeclared ? undefined : this.names.created(node);
+    if (created) return created;
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
     if (isWritten) return join(builtIn ?? NONE, open(Reason.writtenGlobal, node), this.names.inherited(node));
     return builtIn ?? this.names.undeclared(symbol, node);
@@ -414,8 +454,7 @@ export class Evaluation {
     const b = this.expression(right);
     if (holds !== undefined) return b;
     if (kind === api.SyntaxKind.CommaToken) return b;
-    if (kind === api.SyntaxKind.PlusToken) this.flow.conversions.addAddends(join(a, b));
-    else if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
+    if (convertsOperands(node, a, b)) this.flow.conversions.addOperands(join(a, b));
     if (kind === api.SyntaxKind.InKeyword) this.flow.list(b, "`in`", node);
     if (kind === api.SyntaxKind.InstanceOfKeyword) {
       this.read(b, ["prototype"], node);
@@ -440,7 +479,7 @@ export class Evaluation {
   #unary(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Known {
     const value = this.expression(node.operand);
     if (node.operator === api.SyntaxKind.ExclamationToken) return BOOLEAN;
-    this.flow.conversions.add(value);
+    this.flow.conversions.addOperands(value);
     if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : NUMBER;
     if (node.operator === api.SyntaxKind.TildeToken) return toInt32(value);
     if (isNegativeInt32(node)) return INT32;

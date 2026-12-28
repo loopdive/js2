@@ -17,7 +17,8 @@ import {
 import { isDiscardedValue } from "../i32-slots.js";
 import { isNumberCompoundAssignOperator } from "../operand-admissibility.js";
 import { keepsTypedArrayMembers } from "./array-prototypes.js";
-import { type Access, isCallee, isNumberOrHole, isPlainStore, isSpelled, onlyBuiltIn } from "./array-uses.js";
+import { type Access, isCallee, isNumberOrHole, isPlainStore } from "./array-uses.js";
+import { onlyBuiltIn, spelledBuiltIn } from "./only-built-in.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, type Known, objectsOf } from "./known.js";
 import type { AbstractObject } from "./objects.js";
@@ -40,7 +41,7 @@ export class NumberMemoryUses {
     const { allocator, source } = allocationIn(allocation) ?? {};
     const elements = allocator && TYPED_ARRAYS.get(allocator.text)?.[0];
     if (!elements || !source || isView(source) || this.isVector(allocation)) return undefined;
-    if (!isSpelled(allocator, allocator.text, this.known)) return undefined;
+    if (spelledBuiltIn(allocator, this.known) !== allocator.text) return undefined;
     if (!keepsTypedArrayMembers(this.known.flow, allocator.text)) return undefined;
     const isMade = isTable(source)
       ? iteratesByIndex && source.elements.length <= MAX_TABLE_LENGTH && source.elements.every(this.#isNumeric)

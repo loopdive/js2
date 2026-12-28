@@ -17,7 +17,7 @@ it("rewrites the original project keys and records edits by the checker's file n
   };
   const options = { allowJs: true, skipSemanticDiagnostics: true, target: "standalone", ir: true } as const;
   const analyze = (text: Record<string, string>) => analyzeMultiSource(text, "c.ts", undefined, options);
-  const graph = withWrittenForms(files, analyze(files), analyze, options);
+  const graph = withWrittenForms(files, analyze(files), analyze, options, new Set());
   expect(Object.keys(graph.files)).toEqual(Object.keys(files));
   expect(graph.files["other.ts"]).toBe(files["other.ts"]);
   for (const [path, original] of [

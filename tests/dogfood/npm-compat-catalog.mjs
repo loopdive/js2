@@ -1,3 +1,4 @@
+import { popularNames } from "./popular/setup.mjs";
 import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,7 +32,7 @@ export const NPM_COMPAT_LEGACY_PACKAGE_NAMES = Object.freeze([
 ]);
 
 export const NPM_COMPAT_ALL_PACKAGE_NAMES = Object.freeze([
-  ...new Set([...NPM_COMPAT_LEGACY_PACKAGE_NAMES, ...NPM_COMPAT_CATALOG_NAMES]),
+  ...new Set([...NPM_COMPAT_LEGACY_PACKAGE_NAMES, ...NPM_COMPAT_CATALOG_NAMES, ...popularNames]),
 ]);
 
 // Long-pole packages (they run their own upstream suites for hours) — the
