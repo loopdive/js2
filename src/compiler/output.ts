@@ -4,8 +4,16 @@ import type { TypedAST } from "../checker/index.js";
 import type { JavaScriptAdapterManifestV1 } from "../adapter-manifest.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Instr, ValType, WasmModule } from "../ir/types.js";
-import { hasExportModifier } from "./validation.js";
-import { isValueBridgeName } from "../shared/contracts/value-bridge-abi.js";
+import { isAsyncFunction } from "../ir/async/generator-selection.js";
+import { isValueBridgeName, TYPED_ARRAY_NAMES } from "../shared/contracts/value-bridge-abi.js";
+import {
+  checkedExportTypes,
+  isIdentifierName,
+  scalarOf,
+  type BridgedExport,
+  type ExportedFunction,
+  type ExportTypes,
+} from "../value-bridge-exports.js";
 
 /** Existing public failure contract; never used to disguise a prepared-driver refusal. */
 export function failResult(errors: CompileError[]): CompileResult {
@@ -25,48 +33,107 @@ export function failResult(errors: CompileError[]): CompileResult {
 
 // ── .d.ts generation ─────────────────────────────────────────────────
 
+/** Only names available in the consumer's declaration file can be copied from an annotation. */
+const publicTypes = new Set(["Array", "ReadonlyArray", "Promise", ...TYPED_ARRAY_NAMES]);
+
+function needsLocalType(node: ts.Node): boolean {
+  if (ts.isTypeReferenceNode(node) && !(ts.isIdentifier(node.typeName) && publicTypes.has(node.typeName.text)))
+    return true;
+  return (
+    ts.isTypeQueryNode(node) ||
+    ts.isThisTypeNode(node) ||
+    ts.isImportTypeNode(node) ||
+    ts.forEachChild(node, needsLocalType) === true
+  );
+}
+
+function inferredType(type: ts.Type, checker: ts.TypeChecker): string {
+  const scalar = scalarOf(type);
+  if (scalar && scalar !== "void") return scalar;
+  if (type.isUnion()) return [...new Set(type.types.map((member) => inferredType(member, checker)))].join(" | ");
+  const awaited = checker.getAwaitedType(type);
+  if (awaited && awaited !== type) return `Promise<${inferredType(awaited, checker)}>`;
+  const name = checker.typeToString(type);
+  return /^(bigint|symbol|void|never|null|undefined)$/.test(name) ? name : "unknown";
+}
+
+function parametersForDts(signature: ts.Signature, fn: ExportedFunction, checker: ts.TypeChecker): string {
+  const params = (signature.declaration?.parameters ?? []).filter(
+    (p): p is ts.ParameterDeclaration => ts.isParameter(p) && !(ts.isIdentifier(p.name) && p.name.text === "this"),
+  );
+  const lastRequired = params.reduce(
+    (last, p, i) => (p.initializer || p.questionToken || p.dotDotDotToken ? last : i),
+    -1,
+  );
+  function parameterType(p: ts.ParameterDeclaration, index: number): string {
+    if (p.type && !needsLocalType(p.type)) return p.type.getText();
+    if (p.dotDotDotToken) return "unknown[]";
+    // Keep the existing input contract for a private type that the declaration file cannot name.
+    if (p.type) return "any";
+    const symbol = signature.parameters[index];
+    return symbol ? inferredType(fn.typeOf(symbol), checker) : "unknown";
+  }
+  return params
+    .map((p, index) => {
+      const name = ts.isIdentifier(p.name) ? p.name.text : `_arg${index}`;
+      const type = parameterType(p, index);
+      if (p.dotDotDotToken) return `...${name}: ${type}`;
+      // A caller can pass undefined for an earlier default but still owes the later argument.
+      if (p.initializer && index < lastRequired) return `${name}: ${type} | undefined`;
+      return `${name}${p.questionToken || p.initializer ? "?" : ""}: ${type}`;
+    })
+    .join(", ");
+}
+
+function resultForDts(signature: ts.Signature, fn: ExportedFunction, checker: ts.TypeChecker): string {
+  const decl = signature.declaration;
+  const annotation = decl && !ts.isJSDocSignature(decl) ? decl.type : undefined;
+  const written = annotation && !needsLocalType(annotation) ? annotation.getText() : undefined;
+  const doubts = written ? undefined : fn.doubtsOf?.(signature);
+  let result = written ?? inferredType(fn.resultOf(signature), checker);
+  // A scalar slot may only describe the fast path. A promise carries its own awaited type.
+  if (doubts?.mayAnswerOther && !result.startsWith("Promise<")) result = "unknown";
+  if (decl && isAsyncFunction(decl) && !result.startsWith("Promise<")) return `Promise<${result}>`;
+  return doubts?.mayBeAbsent ? `${result} | undefined` : result;
+}
+
+/** An export specifier can name a keyword or even a string that cannot be a function name. */
+function declarationName(symbol: ts.Symbol, names: ReadonlySet<string>, index: number) {
+  if (symbol.name === "default") return { prefix: "export default function " };
+  if (!symbol.declarations?.some(ts.isExportSpecifier)) return { prefix: `export declare function ${symbol.name}` };
+  let local = `_call${index}`;
+  while (names.has(local)) local += "_";
+  const identifier =
+    isIdentifierName(symbol.name) && ts.isIdentifierStart(symbol.name.codePointAt(0)!, ts.ScriptTarget.Latest);
+  const name = identifier ? symbol.name : JSON.stringify(symbol.name);
+  return { prefix: `declare function ${local}`, alias: `export { ${local} as ${name} };` };
+}
+
+/** (#10342) The module's public symbols include arrows and aliases. Only print the ones the wrapper can call. */
 function generateDts(
-  ast: Pick<TypedAST, "sourceFile">,
-  mod: { readonly asyncFunctions: { has(name: string): boolean } },
+  { sourceFile, checker }: Pick<TypedAST, "sourceFile" | "checker">,
+  plan: Pick<WasmModule, "exports"> | { readonly targets: readonly BridgedExport[]; readonly types: ExportTypes },
 ): string {
-  const lines: string[] = ["// Generated by js2wasm", ""];
-
-  // Exports interface
-  const exportLines: string[] = [];
-  for (const stmt of ast.sourceFile.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && hasExportModifier(stmt)) {
-      const name = stmt.name.text;
-      if (isValueBridgeName(name)) continue;
-      const isAsync = mod.asyncFunctions.has(name);
-      const params = stmt.parameters
-        .map((p) => {
-          const paramName = ts.isIdentifier(p.name) ? p.name.text : "_";
-          const typeText = mapTypeForDts(p.type, ast.sourceFile);
-          const optional = p.questionToken ? "?" : "";
-          return `${paramName}${optional}: ${typeText}`;
-        })
-        .join(", ");
-      let returnType = mapTypeForDts(stmt.type, ast.sourceFile);
-      // For async functions, preserve the Promise<T> wrapper in the .d.ts output
-      if (isAsync && !returnType.startsWith("Promise<")) {
-        returnType = `Promise<${returnType}>`;
-      }
-      exportLines.push(`  ${name}(${params}): ${returnType};`);
+  const lines = ["// Generated by js2wasm", ""];
+  const module = checker.getSymbolAtLocation(sourceFile);
+  if (!module) return lines.join("\n");
+  const names = new Set(
+    "targets" in plan ? plan.targets.map(({ exportName }) => exportName) : plan.exports.map(({ name }) => name),
+  );
+  const types = "targets" in plan ? plan.types : checkedExportTypes(checker, sourceFile);
+  for (const exported of checker.getExportsOfModule(module)) {
+    const name = exported.name;
+    if (!names.has(name) || isValueBridgeName(name)) continue;
+    const fn = types(exported);
+    const { prefix, alias } = declarationName(exported, names, lines.length);
+    for (const signature of fn.signatures) {
+      const params = parametersForDts(signature, fn, checker);
+      const result = resultForDts(signature, fn, checker);
+      lines.push(`${prefix}(${params}): ${result};`);
     }
+    if (alias && fn.signatures.length) lines.push(alias);
   }
-
-  if (exportLines.length > 0) {
-    lines.push(
-      ...exportLines.map((l) => {
-        // Convert "  name(params): ret;" to "export declare function name(params): ret;"
-        const m = l.match(/^\s+(\w+)\(([^)]*)\):\s*(.+);$/);
-        if (m) return `export declare function ${m[1]}(${m[2]}): ${m[3]};`;
-        return l;
-      }),
-    );
-    lines.push("");
-  }
-
+  if (lines.length > 2) lines.push("");
   return lines.join("\n");
 }
 
@@ -139,23 +206,6 @@ export async function instantiateFromUrl(url, deps, options) {
   return instantiateFromResponse(fetch(url), deps, options);
 }
 `;
-}
-
-function mapTypeForDts(typeNode: ts.TypeNode | undefined, sf: ts.SourceFile): string {
-  if (!typeNode) return "void";
-  const text = typeNode.getText(sf);
-  if (text === "number" || text === "boolean" || text === "string" || text === "void") {
-    return text;
-  }
-  // Handle Promise<T> type references
-  if (ts.isTypeReferenceNode(typeNode)) {
-    const typeName = typeNode.typeName.getText(sf);
-    if (typeName === "Promise" && typeNode.typeArguments?.length === 1) {
-      const innerType = mapTypeForDts(typeNode.typeArguments[0], sf);
-      return `Promise<${innerType}>`;
-    }
-  }
-  return "any";
 }
 
 /**
