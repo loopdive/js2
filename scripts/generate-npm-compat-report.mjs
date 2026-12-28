@@ -30,7 +30,11 @@ import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 import { Session } from "node:inspector";
 
-import { compilePreparedBenchmark, PREPARED_COMPILER_PATH } from "../src/benchmarks/prepared-compile.ts";
+import {
+  compilePreparedBenchmark,
+  LINEAR_COMPILE,
+  PREPARED_COMPILER_PATH,
+} from "../src/benchmarks/prepared-compile.ts";
 import {
   acornDriverProgram,
   packageDriverProgram,
@@ -471,7 +475,7 @@ async function buildPreparedLaneBinary(lane, fail) {
   const started = performance.now();
   const elapsed = () => performance.now() - started;
   const build = await compilePreparedBenchmark(lane.program, {
-    target: lane.target ?? "standalone",
+    ...(lane.target === "linear" ? LINEAR_COMPILE : { target: "standalone" }),
     // The lane's checksum against Node says whether the operation reached such code.
     unsupportedCode: "throw",
   });

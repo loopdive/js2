@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.js";
 import {
   compilePreparedBenchmark,
+  LINEAR_COMPILE,
   PREPARED_COMPILER_PATH,
   type PreparedBenchmarkBinary,
   type PreparedBenchmarkBuild,
@@ -236,7 +237,7 @@ type CompiledStrategy = Exclude<Strategy, "js">;
 
 const COMPILE_OPTIONS: Record<CompiledStrategy, PreparedBenchmarkOptions> = {
   "gc-native": { target: "standalone" },
-  "linear-memory": { target: "linear" },
+  "linear-memory": LINEAR_COMPILE,
   native: NATIVE_COMPILE,
 };
 

@@ -1,0 +1,64 @@
+{
+  "generatedAt": "2026-12-28T01:14:17.894Z",
+  "environment": {
+    "node": "v22.24.0",
+    "v8": "12.4.254.21-node.57",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpus": 4
+  },
+  "turns": 10000,
+  "programs": [
+    {
+      "id": "known",
+      "source": "export function run(n: number): number {\n  return eval(\"let h = 0; for (let i = 0; i < n; i++) h = (h * 31 + i) | 0; h\");\n}\n",
+      "coldJsUs": 1287.274999999994,
+      "jsUs": 55.26208000002953,
+      "lanes": [
+        {
+          "target": "standalone",
+          "coldUs": 2473.4630000000025,
+          "warmUs": 66.23272000004363,
+          "bytes": 122671
+        },
+        {
+          "target": "linear",
+          "coldUs": 1193.0879999999959,
+          "warmUs": 24.13220000002184,
+          "bytes": 255843
+        },
+        {
+          "target": "native",
+          "coldUs": 30.446,
+          "warmUs": 9.945902,
+          "bytes": 113304
+        }
+      ]
+    },
+    {
+      "id": "run-time",
+      "source": "export function run(n: number): number {\n  return eval(\"let h = 0; for (let i = 0; i < \" + n + \"; i++) h = (h * 31 + i) | 0; h\");\n}\n",
+      "coldJsUs": 1236.4370000000094,
+      "jsUs": 48.64264000032563,
+      "lanes": [
+        {
+          "target": "standalone",
+          "coldUs": 59828.645,
+          "warmUs": 714.7005800000625,
+          "bytes": 1540994
+        },
+        {
+          "target": "linear",
+          "coldUs": 46355.355,
+          "warmUs": 744.885999999824,
+          "bytes": 2139231
+        },
+        {
+          "target": "native",
+          "coldUs": 3196.636,
+          "warmUs": 711.037844,
+          "bytes": 3120768
+        }
+      ]
+    }
+  ]
+}

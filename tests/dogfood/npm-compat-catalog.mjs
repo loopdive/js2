@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, symlinkSync 
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { setupPinnedPackage } from "./setup-pinned-package.mjs";
+import { isolatedPackage, setupPinnedPackage } from "./setup-pinned-package.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const catalog = JSON.parse(readFileSync(new URL("./npm-compat-catalog.json", import.meta.url), "utf-8"));
@@ -111,5 +111,8 @@ export function setupNpmCompatCatalogPackage(name, options = {}) {
     force: options.force,
     allowMissingEntry: pin.expectedEntryMissing === true,
   });
-  return { ...setup, hoistedNodeModulesPath: wirePnpmHoistFallback(setup.dependencyNodeModulesPath) };
+  const hoistedNodeModulesPath = wirePnpmHoistFallback(setup.dependencyNodeModulesPath);
+  // Our compiler's TypeScript installation would otherwise supply cosmiconfig's optional peer.
+  const entry = name === "stylelint" ? isolatedPackage(setup) : setup;
+  return { ...entry, hoistedNodeModulesPath };
 }
