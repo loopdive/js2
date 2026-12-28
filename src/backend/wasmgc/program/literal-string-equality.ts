@@ -132,16 +132,27 @@ const whereIs = (type: number, into: number, then: NeutralInstr[], otherwise: Ne
   },
 ];
 
+// A widened flat string may have no backing array. Resume the original
+// comparison before reading any units. Only the enclosing block depth varies.
+function requireBacking(local: number, type: number, depth: number): NeutralInstr[] {
+  return [
+    get(local),
+    { op: "record.get", type, field: NATIVE_STR_FIELD_DATA },
+    { op: "object.is_null" },
+    { op: "br_if", depth },
+  ];
+}
+
 /** Short literal exclusions can share a single flat-string guard. On an
  * unknown representation or a complete match, leave the enclosing fast
  * path. A mismatch advances to the next literal without a dynamic call. */
 export function literalExclusions(mod: LiteralEqualityModule, strict: number) {
   if (!mod.literalStringEquality) return;
   const plan = prepareLiteralEquality(mod, indexPhysicalTypes(mod.types).entries);
-  if (!plan?.flatRead || plan.strict !== strict || plan.flatRead.nullable) return;
+  if (!plan?.flatRead || plan.strict !== strict) return;
   const {
     dataType,
-    flatRead: { native },
+    flatRead: { native, nullable },
   } = plan;
   return (indices: readonly number[]) => {
     const words: (readonly number[])[] = [];
@@ -152,13 +163,14 @@ export function literalExclusions(mod: LiteralEqualityModule, strict: number) {
       words.push(units);
       remaining -= units.length;
     }
-    return { native, dataType, words };
+    return { native, dataType, nullable, words };
   };
 }
 
 export interface LiteralExclusions {
   readonly native: number;
   readonly dataType: number;
+  readonly nullable: boolean;
   readonly words: readonly (readonly number[])[];
 }
 
@@ -185,6 +197,7 @@ export function excludeLiterals(
     { op: "local.tee", index: flat },
     read(NATIVE_STR_FIELD_LEN),
     { op: "local.set", index: length },
+    ...(plan.nullable ? requireBacking(flat, native, 0) : []),
     ...words.map(
       (word): NeutralInstr => ({
         op: "block",
@@ -265,9 +278,7 @@ function literalEqualityBody(plan: Plan, shape: LiteralShape): NeutralInstr[] {
         get(0),
         { op: "object.as", type: flatString },
         { op: "local.set", index: flatText },
-        ...field(flatText, flatString, NATIVE_STR_FIELD_DATA),
-        { op: "object.is_null" },
-        { op: "br_if", depth: 0 },
+        ...requireBacking(flatText, flatString, 0),
         ...oneUnit,
         { op: "return" },
       ],
@@ -408,16 +419,7 @@ export function specializeLiteralArguments<M extends LiteralEqualityModule>(
         if (row !== site) return false;
         const original = [row - 2, row - 1, row].map((r) => code.instruction(r) as NeutralInstr);
         const left = original[0]!;
-        // Widened modules admit a nullable backing field. Use the original
-        // comparison on a missing backing just as for non-flat strings.
-        const checkBacking: NeutralInstr[] = nullable
-          ? [
-              { op: "local.get", index: flat },
-              { op: "record.get", type: native, field: NATIVE_STR_FIELD_DATA },
-              { op: "object.is_null" },
-              { op: "br_if", depth: 1 },
-            ]
-          : [];
+        const checkBacking = nullable ? requireBacking(flat, native, 1) : [];
         out.splice(-2, 2, {
           op: "block",
           blockType: RESULT,

@@ -26,7 +26,7 @@ import { asciiTokenRegionOperand } from "../../../shared/contracts/ascii-token-r
 import { descriptorUse, ordinaryOwnerBefore } from "./own-layout-read.js";
 import { checkedMap } from "./literal-field-tests.js";
 import { oneBlockDeeper } from "../../../wasm/model/branch-targets.js";
-import { proofHit, reserveNestedProof, type NestedProof } from "./nested-field-proof.js";
+import { nestedPredicateHit, proofHit, reserveNestedProof, type NestedProof } from "./nested-field-proof.js";
 import type { ReceiverFieldOwner } from "./receiver-field-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { boundRead } from "./receiver-written-values.js";
@@ -428,10 +428,10 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
                   },
                 ];
                 const original = ops.slice(i, read.end + 1);
-                // Only the predicates already covered by the active view's
-                // write barriers are known false. An ordinary live slot
-                // certifies a data descriptor, not the truth of its payload.
-                const covered = predicate ? plan.proof?.predicates.has(key.index) : inline;
+                // The inline budget bounds cold probe expansion. The shared
+                // proof can still serve a live cell with an outlined fallback.
+                const live = plan.proof?.live.has(key.index);
+                const covered = predicate ? plan.proof?.predicates.size : inline || live;
                 // The exact bound root read writes only its cache and the saved
                 // result. A prefix cannot reference the result by construction.
                 const movable = !prefix.some((op) => op.op === "local.get" && op.index === read.cached);
@@ -487,8 +487,10 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
                   fallback = [slow];
                 }
                 if (proof) {
-                  const guard = proofHit(proof, read.view);
-                  if (!predicate && slot !== hotSlot) {
+                  const guard = predicate
+                    ? nestedPredicateHit(mod, proof, read.view, key.index)
+                    : proofHit(proof, read.view);
+                  if (!predicate && slot !== hotSlot && !live) {
                     // A missing optional argument must not disable the shared
                     // proof for all methods. The proof covers the root and the
                     // nested owner. Check just this leaf's live flags locally.
