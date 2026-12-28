@@ -25,6 +25,35 @@ check("(?<=([x-za-c]+))!", "g", "...axy!", 0);
 check("^(?:[x-za-c]|axD)+?([x-za-c])!$", "y", "axDc!", 0);
 check("[^]", "y", "?", 0);
 check("[]", "g", "?", 0);
+
+// Exercise every bit, including both ends of each 32-unit word. A later
+// class must not see the earlier class's index or mistake a range for one.
+function membership(pattern) {
+  var re = new RegExp(pattern, "y");
+  for (var i = 0; i <= 130; ++i) {
+    re.lastIndex = 0;
+    out += re.test(String.fromCharCode(i)) ? "+" : "-";
+  }
+}
+membership("[\\x00\\x1e-\\x22\\x3f-\\x60\\x7f-\\xff]");
+membership("[^\\x01-\\x1f\\x21-\\x3e\\x40-\\x5f\\x61-\\x7f]");
+membership("[\\x00-\\x7f\\u1234]");
+membership("[\\u0100\\uffff]");
+check("[a-z0-9][!][^0-9A-Za-z]+", "y", "A1!_?雪", 1);
+check("(?<=[a-f0-9])(?=[~a-z])([~a-z]+)", "y", "3~x", 1);
+// Distinct middle ranges collide even with the same first and last endpoints.
+check("[a-fk-ot-z][^a-fk-ot-z][a-fp-rt-z]", "gy", "arr", 0);
+check("[a-fk-ot-z][a-fp-rt-z]", "y", "al", 0);
+// Identical ASCII bits and bucket, different Unicode members.
+check("[a\u0100\u0300][a\u0200\u0300]", "uy", "a\u0200", 0);
+check("[a\u0100\u0300][a\u0200\u0300]", "uy", "a\u0100", 0);
+check("\\b[0-9a-z]+\\b", "iuy", "!Ka3!", 1);
+// The same VM also runs literals, whose original table has no index.
+var pair = /(?=.)[0-9A-C][zà-öa-f]/y;
+pair.lastIndex = 0;
+out += pair.test("Ba");
+pair.lastIndex = 0;
+out += pair.test("BB");
 `;
 
 describe("#10315 sorted RegExp class intervals", () => {

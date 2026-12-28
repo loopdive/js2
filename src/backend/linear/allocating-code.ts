@@ -25,18 +25,31 @@ export class AllocatingCode {
   readonly #types: DeclaredTypes;
   readonly #calls: CallGraph;
   readonly #functions: FunctionSet;
+  readonly #allCalls: CallGraph;
+  /** The functions that need memory, tidy ones too. */
+  readonly #making: FunctionSet;
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, tidy: ReadonlySet<number>) {
+  constructor(
+    program: PhysicalModuleStorage<NeutralInstr>,
+    types: DeclaredTypes,
+    calls: CallGraph,
+    tidy: ReadonlySet<number>,
+  ) {
     this.#types = types;
     this.#calls = new CallGraph(program, ({ keptByArgument }) => !keptByArgument);
-    this.#functions = this.#calls.reaching(
-      program.functions.flatMap(({ body }, index) => (this.#allocates(body) ? [index] : [])),
-      tidy,
-    );
+    this.#allCalls = calls;
+    const allocating = program.functions.flatMap(({ body }, index) => (this.#allocates(body) ? [index] : []));
+    this.#functions = this.#calls.reaching(allocating, tidy);
+    this.#making = calls.reaching(allocating);
   }
 
   has(code: readonly NeutralInstr[]): boolean {
     return this.#allocates(code) || mayReach(this.#calls.calls(code), this.#functions);
+  }
+
+  /** Whether `code` needs no memory at all, not even some that it gives back itself. */
+  makesNothing(code: readonly NeutralInstr[]): boolean {
+    return !this.#allocates(code) && !mayReach(this.#allCalls.calls(code), this.#making);
   }
 
   /** Whether anything allocates, and by their places, which of the functions at `indices` do. */
