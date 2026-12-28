@@ -42,7 +42,42 @@ system and a cache of loaded modules.
   build. Keep the end of the program observable, including failures from
   asynchronous work and exit listeners. Preserve refusal or uncertainty
   for unsupported requests, even when user code catches an error.
+- The first linked program reached the `enoughTestMem` getter. Supply the
+  runner's measured physical memory to the OS binding, include it in the
+  run identity and leave it unavailable when no launcher supplied it.
 - Compare real compiled runs with Node and include negative controls for
   missing exports and modules, invalid paths, skipped assertions and
   late failures. Run the runner and loader suites. Record measured results
   and remaining gaps separately from any JavaScript VM experiments.
+
+## Linking and limits
+
+Of the 605 `test-*.mjs` files in the pinned `parallel` and `es-module`
+directories, 599 mention `common/index.mjs`. Its import of `createRequire`
+and the CommonJS call that loads `index.js` now share a single Node instance
+with the rest of the test. The ES linker sees the real import edges.
+The host resolves file URLs and the original arguments separately so a
+symlink in `process.argv[1]` survives canonicalization of `import.meta.url`.
+The runner supplies physical memory once per program. It grants no new
+host imports to Wasm.
+
+All 82 ES modules in the file-copy selection now resolve every unconditional
+request. They still have one conditional request for `internal/test/binding`.
+The runtime records an attempted load even if the program catches the
+exception or another test brought that module into the shared library.
+These are resolution counts, independent of execution results.
+
+This is the standalone runner for Node's own tests. The general CLI and
+workerd adapter retain their existing entry paths. The only ES import
+from `module` here is a named `createRequire`. Dynamic imports, unverified
+metadata, import attributes, queries and fragments are outside this
+change. A CommonJS dependency without a strict directive cannot earn a
+pass because its wrapper in the ES start module would become strict.
+
+## Verification
+
+The new tests exercise the compiler's Prepared path with a fresh library
+and a stored one, including top-level await, live bindings, URL aliases,
+CommonJS cache identity, missing exports, conditional loads,
+late exceptions and skips. The loader, environment and startup suites
+also run against the shared entry functions.

@@ -5,6 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import type { LibraryFile, Mentions } from "../../src/node-library/library-file.ts";
 import type { NodeLibrary } from "./lib-source.mts";
@@ -29,13 +30,18 @@ export type RequireGraph = ReadonlyMap<string, ReadonlyMap<string, RequireTarget
 
 const FILE_PARAMETERS = "exports, require, module, __filename, __dirname";
 
-function fileRecord(file: string, targets: ReadonlyMap<string, RequireTarget>): string {
+function contentsOf(file: string, esModule: boolean): [string, string] {
+  if (esModule) return ["url", JSON.stringify(pathToFileURL(file).href)];
   const text = readFileSync(file, "utf8");
+  return file.endsWith(".json")
+    ? ["json", JSON.stringify(text)]
+    : ["compiled", wrap(FILE_PARAMETERS, text.replace(/^#!.*/, ""))];
+}
+
+function fileRecord(file: string, targets: ReadonlyMap<string, RequireTarget>, esModule: boolean): string {
   return table([
     ["directory", JSON.stringify(dirname(file))],
-    file.endsWith(".json")
-      ? ["json", JSON.stringify(text)]
-      : ["compiled", wrap(FILE_PARAMETERS, text.replace(/^#!.*/, ""))],
+    contentsOf(file, esModule),
     ["resolved", JSON.stringify(Object.fromEntries(targets))],
   ]);
 }
@@ -46,6 +52,10 @@ export const END = "js2: the program ended with ";
 /** What the files of a CommonJS program take of Node. */
 export interface NodeParts {
   readonly startup: StartupOptions;
+  /** Physical memory in bytes where the launcher knows the execution machine. */
+  readonly totalMemory?: number;
+  /** The command line retains a symlink through which Node was invoked. */
+  readonly argv1?: string;
   readonly globals: readonly NodeGlobal[];
   /** The modules that the files or the globals ask for. */
   readonly builtins: readonly string[];
@@ -58,8 +68,8 @@ export interface NodeParts {
 /** What is in the file system of a program when it starts: by name, the bytes as the characters of a string. */
 export type GivenFiles = Readonly<Record<string, string>>;
 
-const filesTable = (graph: RequireGraph): string =>
-  table([...graph].map(([file, resolved]) => [file, fileRecord(file, resolved)]));
+const filesTable = (graph: RequireGraph, modules?: ReadonlySet<string>): string =>
+  table([...graph].map(([file, resolved]) => [file, fileRecord(file, resolved, !!modules?.has(file))]));
 
 const originsOf = (globals: readonly NodeGlobal[]): string =>
   JSON.stringify(Object.fromEntries(globals.map(({ name, origin }) => [name, origin])));
@@ -110,10 +120,13 @@ const onEnd = (exitCode, ...errors) => {
   log(${JSON.stringify(END)} + JSON.stringify(reason));
 };
 let log;
-return (print, files, main, globals, givenFiles, startup) => {
+return (print, files, main, globals, givenFiles, startup, totalMemory, argv1) => {
   log = print;
-  if (parts !== undefined) requireBuiltin.library.givenFiles = givenFiles;
-  runMain({ files, main, globals, requireBuiltin, parts, onEnd, startup });
+  if (parts !== undefined) {
+    requireBuiltin.library.givenFiles = givenFiles;
+    requireBuiltin.library.totalMemory = totalMemory;
+  }
+  return runMain({ files, main, globals, requireBuiltin, parts, onEnd, startup, argv1 });
 };
 })()`;
 }
@@ -126,22 +139,34 @@ return (print, files, main, globals, givenFiles, startup) => {
 const programArguments = (
   graph: RequireGraph,
   main: string,
-  { globals, startup }: NodeParts,
+  { globals, startup, totalMemory, argv1 }: NodeParts,
   given: GivenFiles,
+  modules?: ReadonlySet<string>,
 ): string =>
-  `(line) => console.log(\`\${line}\`), ${filesTable(graph)}, ${JSON.stringify(main)}, ${originsOf(globals)}, ${JSON.stringify(given)}, ${JSON.stringify(startup)}`;
+  [
+    "(line) => console.log(`${line}`)",
+    filesTable(graph, modules),
+    JSON.stringify(main),
+    originsOf(globals),
+    JSON.stringify(given),
+    JSON.stringify(startup),
+    String(totalMemory),
+    JSON.stringify(argv1 ?? main),
+  ].join(", ");
 
 /** What the files of `graph` take of `library`; throws where one of Node's files asks js2 for what it does not know. */
 export function nodePartsOf(
   library: NodeLibrary,
   graph: RequireGraph,
   startup: StartupOptions = { execArgv: [], values: {} },
+  imports: Iterable<string> = [],
 ): NodeParts {
   const targets = [...graph.values()].flatMap((file) => [...file.values()]);
   const sources = [...graph.keys()].filter((file) => !file.endsWith(".json")).map((file) => readFileSync(file, "utf8"));
   const globals = globalsOf(library, sources);
   const builtins = [
     ...new Set([
+      ...imports,
       ...targets.flatMap((target) => ("builtin" in target ? [target.builtin] : [])),
       ...globals.flatMap(({ modules }) => modules),
     ]),
@@ -181,9 +206,10 @@ export const programOnNodeLibrary = (
   main: string,
   parts: NodeParts,
   given: GivenFiles = {},
+  modules?: ReadonlySet<string>,
 ): string =>
   `(() => {
 const run = globalThis.${RUNNER};
 delete globalThis.${RUNNER};
-run(${programArguments(graph, main, parts, given)});
+return run(${programArguments(graph, main, parts, given, modules)});
 })();\n`;
