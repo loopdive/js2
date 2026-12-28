@@ -77,6 +77,7 @@ export const CALLS_WAT = String.raw`
   (global $EINVAL i32 (i32.const 28))
   (global $EMFILE i32 (i32.const 33))
   (global $EPIPE i32 (i32.const 64))
+  (global $ESPIPE i32 (i32.const 70))
 
   ;; P1 number of each error-code, in the order of the WIT files.
   (data (memory $own) (i32.const 256) "\1d\19\40")
@@ -282,7 +283,8 @@ export const CALLS_WAT = String.raw`
     (call $stdio-errno (i32.load $own offset=8 (local.get $record))))
 
   ;; A stream of its own for each write, so that its bytes and its error are there when the call returns.
-  (func $write-file (param $fd i32) (param $from i32) (param $length i32) (param $written i32) (result i32)
+  (func $write-file
+    (param $fd i32) (param $from i32) (param $length i32) (param $position i64) (param $written i32) (result i32)
     (local $record i32) (local $taken i32) (local $ends i64) (local $readable i32) (local $writable i32)
     (local $result i32) (local $errno i32)
     (local.set $record (call $record (local.get $fd)))
@@ -294,18 +296,35 @@ export const CALLS_WAT = String.raw`
         (then (call $file-append (i32.load $own offset=4 (local.get $record)) (local.get $readable)))
         (else
           (call $file-write (i32.load $own offset=4 (local.get $record)) (local.get $readable)
-            (i64.load $own offset=16 (local.get $record))))))
+            (local.get $position)))))
     (local.set $taken (call $write-all (local.get $writable) (local.get $from) (local.get $length)))
     (call $bytes.drop-writable (local.get $writable))
     (local.set $errno (call $file-errno (local.get $result)))
     (if (local.get $errno) (then (return (local.get $errno))))
-    (call $advance (local.get $record) (local.get $taken))
     (i32.store $program (local.get $written) (local.get $taken))
     (i32.const 0))
 
-  (func $advance (param $record i32) (param $by i32)
-    (i64.store $own offset=16 (local.get $record)
-      (i64.add (i64.load $own offset=16 (local.get $record)) (i64.extend_i32_u (local.get $by)))))
+  (func $offset (param $fd i32) (result i64)
+    (i64.load $own offset=16 (call $record (local.get $fd))))
+
+  ;; The descriptor goes on behind the bytes that a call without an error says it moved. Answers the errno.
+  (func $advance (param $fd i32) (param $moved i32) (param $errno i32) (result i32)
+    (if (i32.eqz (local.get $errno))
+      (then
+        (i64.store $own offset=16 (call $record (local.get $fd))
+          (i64.add (call $offset (local.get $fd)) (i64.extend_i32_u (i32.load $program (local.get $moved)))))))
+    (local.get $errno))
+
+  ;; Whether a call at a position can go on: only a file has positions.
+  (func $positioned-errno (param $fd i32) (result i32)
+    (local $kind i32)
+    (local.set $kind (call $kind (local.get $fd)))
+    (if (i32.eq (local.get $kind) (global.get $kind-file)) (then (return (i32.const 0))))
+    (if (i32.or
+          (i32.eq (local.get $kind) (global.get $kind-input))
+          (i32.eq (local.get $kind) (global.get $kind-output)))
+      (then (return (global.get $ESPIPE))))
+    (global.get $EBADF))
 
   ;; Takes the first buffer that is not empty: a program has to call again for the rest anyway.
   (func $fd_write (param $fd i32) (param $vectors i32) (param $count i32) (param $written i32) (result i32)
@@ -322,9 +341,22 @@ export const CALLS_WAT = String.raw`
     (if (i32.eq (local.get $kind) (global.get $kind-file))
       (then
         (return
-          (call $write-file (local.get $fd) (i32.load $program (local.get $vector))
-            (i32.load $program offset=4 (local.get $vector)) (local.get $written)))))
+          (call $advance (local.get $fd) (local.get $written)
+            (call $write-file (local.get $fd) (i32.load $program (local.get $vector))
+              (i32.load $program offset=4 (local.get $vector)) (call $offset (local.get $fd))
+              (local.get $written))))))
     (global.get $EBADF))
+
+  (func $fd_pwrite
+    (param $fd i32) (param $vectors i32) (param $count i32) (param $position i64) (param $written i32) (result i32)
+    (local $vector i32) (local $errno i32)
+    (local.set $errno (call $positioned-errno (local.get $fd)))
+    (if (local.get $errno) (then (return (local.get $errno))))
+    (local.set $vector (call $filled (local.get $vectors) (local.get $count)))
+    (if (i32.eq (local.get $vector) (i32.const -1))
+      (then (i32.store $program (local.get $written) (i32.const 0)) (return (i32.const 0))))
+    (call $write-file (local.get $fd) (i32.load $program (local.get $vector))
+      (i32.load $program offset=4 (local.get $vector)) (local.get $position) (local.get $written)))
 
   ;; ---- input ----
   (func $open-input
@@ -390,11 +422,11 @@ export const CALLS_WAT = String.raw`
         (global.set $input-result (i32.const 0))))
     (local.get $errno))
 
-  (func $read-file (param $fd i32) (param $into i32) (param $length i32) (param $read i32) (result i32)
+  (func $read-file
+    (param $fd i32) (param $into i32) (param $length i32) (param $position i64) (param $read i32) (result i32)
     (local $record i32) (local $stream i32) (local $result i32) (local $status i32) (local $got i32) (local $errno i32)
     (local.set $record (call $record (local.get $fd)))
-    (call $file-read (i32.load $own offset=4 (local.get $record)) (i64.load $own offset=16 (local.get $record))
-      (i32.const 0))
+    (call $file-read (i32.load $own offset=4 (local.get $record)) (local.get $position) (i32.const 0))
     (local.set $stream (i32.load $own (i32.const 0)))
     (local.set $result (i32.load $own (i32.const 4)))
     (local.set $status
@@ -405,9 +437,11 @@ export const CALLS_WAT = String.raw`
     (if (i32.eqz (local.get $got))
       (then (local.set $errno (call $file-errno (local.get $result))))
       (else (call $file-result.drop (local.get $result))))
-    (call $advance (local.get $record) (local.get $got))
     (i32.store $program (local.get $read) (local.get $got))
     (local.get $errno))
+
+  (func $readable-length (param $vector i32) (result i32)
+    (call $at-most (i32.load $program offset=4 (local.get $vector)) (i32.const 0x0fffffff)))
 
   (func $fd_read (param $fd i32) (param $vectors i32) (param $count i32) (param $read i32) (result i32)
     (local $vector i32) (local $kind i32) (local $into i32) (local $length i32)
@@ -416,12 +450,27 @@ export const CALLS_WAT = String.raw`
     (if (i32.eq (local.get $vector) (i32.const -1))
       (then (i32.store $program (local.get $read) (i32.const 0)) (return (i32.const 0))))
     (local.set $into (i32.load $program (local.get $vector)))
-    (local.set $length (call $at-most (i32.load $program offset=4 (local.get $vector)) (i32.const 0x0fffffff)))
+    (local.set $length (call $readable-length (local.get $vector)))
     (if (i32.eq (local.get $kind) (global.get $kind-input))
       (then (return (call $read-input (local.get $into) (local.get $length) (local.get $read)))))
     (if (i32.eq (local.get $kind) (global.get $kind-file))
-      (then (return (call $read-file (local.get $fd) (local.get $into) (local.get $length) (local.get $read)))))
+      (then
+        (return
+          (call $advance (local.get $fd) (local.get $read)
+            (call $read-file (local.get $fd) (local.get $into) (local.get $length) (call $offset (local.get $fd))
+              (local.get $read))))))
     (global.get $EBADF))
+
+  (func $fd_pread
+    (param $fd i32) (param $vectors i32) (param $count i32) (param $position i64) (param $read i32) (result i32)
+    (local $vector i32) (local $errno i32)
+    (local.set $errno (call $positioned-errno (local.get $fd)))
+    (if (local.get $errno) (then (return (local.get $errno))))
+    (local.set $vector (call $filled (local.get $vectors) (local.get $count)))
+    (if (i32.eq (local.get $vector) (i32.const -1))
+      (then (i32.store $program (local.get $read) (i32.const 0)) (return (i32.const 0))))
+    (call $read-file (local.get $fd) (i32.load $program (local.get $vector))
+      (call $readable-length (local.get $vector)) (local.get $position) (local.get $read)))
 
   ;; ---- files ----
   (func $own-copy (param $from i32) (param $length i32) (result i32)
