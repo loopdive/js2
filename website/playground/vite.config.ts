@@ -1,3 +1,4 @@
+import { componentDemoPlugin } from "./vite-plugin-component-demo.js";
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
 import { existsSync } from "node:fs";
@@ -17,7 +18,7 @@ const hasDashboardData =
   existsSync(resolve(websiteRoot, "dashboard", "index.html")) && existsSync(resolve(projectRoot, "plan", "issues"));
 
 export default defineConfig(async () => {
-  const plugins = [compilerBundlePlugin(), test262Plugin(), adrPlugin()];
+  const plugins = [componentDemoPlugin(projectRoot), compilerBundlePlugin(), test262Plugin(), adrPlugin()];
   if (hasDashboardData && existsSync(dashboardPluginPath)) {
     plugins.push(dashboardPlugin());
   }
@@ -64,6 +65,7 @@ export default defineConfig(async () => {
           "**/test262/**",
           "**/node_modules/**",
           "**/.test262-cache/**",
+          "**/dist/component-demo/**",
           "**/dist/pages/**",
           "**/dist/playground/**",
           "**/benchmarks/results/test262-results-*.jsonl",
@@ -82,6 +84,7 @@ export default defineConfig(async () => {
           index: resolve(import.meta.dirname, "../index.html"),
           gettingStarted: resolve(websiteRoot, "getting-started/index.html"),
           playground: resolve(import.meta.dirname, "index.html"),
+          componentModel: resolve(websiteRoot, "demos/component-model/index.html"),
           packageSandbox: resolve(websiteRoot, "demos/package-sandbox/index.html"),
           notebook: resolve(websiteRoot, "demos/notebook/index.html"),
           operatingSystem: resolve(websiteRoot, "demos/operating-system/index.html"),
