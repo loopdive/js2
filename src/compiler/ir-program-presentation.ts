@@ -127,6 +127,8 @@ export interface PreparedProfileOptions {
    * Requires a JS engine with wasm:js-string (instantiateWasm enables the builtins).
    * Leave off for portable modules and native hosts. Internal strings keep their native layout. */
   jsStringBuiltins?: boolean;
+  /** One slot per private Intl constructor in declaration order. */
+  intlReceivers?: readonly import("../shared/contracts/direct-intl.js").IntlKind[];
   /** Compiler-owned specialization of the page service. */
   directPage?: import("../shared/contracts/direct-dom.js").DirectDom;
   /**

@@ -8,6 +8,7 @@ import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import type { SourceEdits } from "../checker/source-edits.js";
 import { type TypeErasure, typeErasure } from "./typescript-text/erase-types.js";
+import { withSourceEdits } from "./source-edit-texts.js";
 import { type EditedText, editText, type Place, type TextEdit } from "./edited-text.js";
 
 const TYPESCRIPT = /(?<!\.d)\.(m?)tsx?$/;
@@ -79,7 +80,11 @@ export function runsAtStart(source: ts.SourceFile): boolean {
 
 /** The source as JavaScript, with a statement for a module that has none; every line that is left stays as it is. */
 function javaScriptText(source: ts.SourceFile, program: TypeErasure, stores?: SourceEdits): EditedText {
-  const edits: TextEdit[] = isTypeScriptName(source.fileName) ? [...typeErasure(source, program, stores)] : [];
+  const edits: TextEdit[] = isTypeScriptName(source.fileName)
+    ? [...typeErasure(source, program, stores)]
+    : stores
+      ? withSourceEdits(source, stores, [])
+      : [];
   const startsNothing =
     !source.isDeclarationFile && ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
   if (startsNothing) edits.push([source.text.length, source.text.length, `\n${STARTUP_STATEMENT}`]);

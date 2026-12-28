@@ -9,6 +9,7 @@ import { SHARED_BYTES_CAPABILITY, SHARED_BYTES_IMPORT } from "./shared/contracts
 import { THREAD_HOST_IMPORT } from "./shared/contracts/thread-host.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
+import { INTL_HOST, INTL_IMPORTS } from "./shared/contracts/direct-intl.js";
 import { EMBEDDER_PAGE, EMBEDDER_PAGE_TEXT } from "./shared/contracts/page-abi.js";
 import { physicalTypeDefinition } from "./wasm/physical/type-layout.js";
 
@@ -156,7 +157,18 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
   ),
   "monotonic-clock": f64Service(EMBEDDER_MONOTONIC_CLOCK, ["clock:read"], [], ["f64"]),
   wake: f64Service(EMBEDDER_WAKE, ["timers:schedule"], ["f64"], []),
-  // (#9168) The numbers are the units of `page-abi.ts`.
+  [INTL_HOST.capabilityId]: capability(
+    INTL_HOST.capabilityId,
+    ["intl:format", "intl:compare"],
+    [
+      provider(
+        "embedder",
+        ["none", "unknown"],
+        "env",
+        Object.entries(INTL_IMPORTS).map(([name, sig]) => ({ name, kind: "func", ...sig })),
+      ),
+    ],
+  ),
   [DIRECT_DOM.capabilityId]: capability(
     DIRECT_DOM.capabilityId,
     ["dom:create-element", "dom:subtree-write", "dom:subtree-read"],
@@ -169,6 +181,7 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
       ),
     ],
   ),
+  // (#9168) The numbers are the units of `page-abi.ts`.
   page: capability(
     EMBEDDER_PAGE.capabilityId,
     ["dom:subtree-read", "dom:subtree-write", "dom:create-element", "dom:event-listen", "dom:style-write"],

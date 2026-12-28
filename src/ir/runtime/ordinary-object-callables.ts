@@ -754,6 +754,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.agent-wait": declaration("js.object.agent-wait", [FLAGS, FLAGS], [FLAGS]),
   "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
   // (#9168) What a program exchanges with its page (`page-abi.ts`).
+  "js.object.intl": declaration("js.object.intl", [FLAGS, FLAGS], [FLAGS]),
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
   // (#10218) What it exchanges with the QuickJS in it (`engine-abi.ts`).
   "js.object.engine": declaration("js.object.engine", [FLAGS, FLAGS], [FLAGS]),

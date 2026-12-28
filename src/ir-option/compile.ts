@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { planIntl } from "./direct-intl.js";
 import { joinDirectDom } from "./direct-dom.js";
 /**
  * (#8980) The package's way into the Prepared whole-program path, behind `compile`.
@@ -595,12 +596,31 @@ async function prepareForIr(
     at: lack.at!,
     message: unsupportedInPackage(lack.what, packageOf(lack)!),
   }));
-  const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, {
+  const intl =
+    options.directIntl &&
+    !isCommand &&
+    !usesSes &&
+    !options.component &&
+    !options.wit &&
+    !thread.library &&
+    !thread.isThread &&
+    !isPython &&
+    !options.hideTime &&
+    !options.sourceMap &&
+    !options.freezeBuiltIns &&
+    !options.guardKeys &&
+    !stores.edits.size &&
+    isLoneText(program)
+      ? planIntl(ast)
+      : undefined;
+  const edits = intl ? new Map([[ast.entryFile, intl.edits]]) : stores.edits;
+  const plain = javaScriptProgram(program.files, program.entry, ast, edits, {
     resolutions: program.resolutions,
     olderDecorators,
   });
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
+  intl?.join(javaScript);
   if (webgpu) joinWebgpu(javaScript, webgpu);
   const directPage =
     options.directDom &&
@@ -614,7 +634,7 @@ async function prepareForIr(
     !options.webgpu
       ? joinDirectDom(javaScript, page, options.domBatching ?? true, options.domCommandBuffer === true)
       : undefined;
-  if (page && !directPage) joinPage(javaScript, page, options.jsStringBuiltins);
+  if (page && !directPage) joinPage(javaScript, page, !!intl || options.jsStringBuiltins);
   const runsLater = mayRunLater(ast);
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
   // await at its top level, and the top-level bindings of a script that another file runs have no storage.
@@ -630,12 +650,12 @@ async function prepareForIr(
         targets,
         queues,
         { callsMain, more: page && !directPage ? PAGE_ENTRY : "" },
-        options,
+        intl ? { ...options, jsStringBuiltins: true } : options,
         component?.handles,
       )
     : javaScript.entry;
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
-  const fitsNone = !fitsImage || isCommand || page !== undefined;
+  const fitsNone = !!intl || !fitsImage || isCommand || page !== undefined;
   const image = fitsNone || inLinearMemory ? undefined : imageFor(ast, options.libraryLink);
   // QuickJS and its library stand beside a whole program, not beside its parts.
   const isLinked = options.packageLink === "static" && !fitsNone && !evals;
@@ -650,16 +670,19 @@ async function prepareForIr(
       ...placeOf(declarationOf(symbol, ast)),
     })),
   ];
-  const laterWarnings = [...packageWarnings, ...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
-    ...entryRow(program.entry, message, "warning"),
-    ...placeOf(at),
-  }));
+  const laterWarnings = [...packageWarnings, ...warnings, ...(intl ? [] : languageWarnings(ast))].map(
+    ({ at, message }) => ({
+      ...entryRow(program.entry, message, "warning"),
+      ...placeOf(at),
+    }),
+  );
   return {
     javaScript,
     entry,
     component: component?.finish,
     originalEntry: program.entry,
     directPage,
+    intlReceivers: intl?.kinds,
     checkedFile: ast.entryFile.fileName,
     anchor: getApproxSourceLocation(ast.entryFile),
     lone: isLoneText(program),
@@ -766,7 +789,8 @@ async function compileOne(
         performanceReport: options.performanceReport ?? true,
         hostServices: true,
         directPage: plan.directPage,
-        jsStringBuiltins: options.jsStringBuiltins && !isWasiCommand(options),
+        intlReceivers: plan.intlReceivers,
+        jsStringBuiltins: !!plan.intlReceivers || (options.jsStringBuiltins && !isWasiCommand(options)),
         realmLibraries: [
           ...realmLibraries,
           ...[plan.library, thread.library, texts?.library].flatMap((library) => library ?? []),

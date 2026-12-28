@@ -137,6 +137,8 @@ Options:
   --no-quickjs      Leave QuickJS out: an eval or Function whose text is known
                     only at run time then throws an EvalError. By default js2
                     puts QuickJS into a program with such a call (#10218).
+  --direct-intl     Use host Intl for eligible private formatters on JS hosts.
+                    Requires wasm:js-string. Ignored for native and WASI.
   --js-string-builtins
                     Pass JS strings at the boundary on standalone and linear.
                     Requires wasm:js-string and GC arrays in the JS engine.
@@ -302,6 +304,7 @@ let freezeBuiltIns = false;
 let reach: ReachRequest | undefined;
 let omitFunctionSource = false;
 let hasQuickJs = true;
+let directIntl = false;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
@@ -421,6 +424,8 @@ for (let i = 0; i < args.length; i++) {
     omitFunctionSource = true;
   } else if (arg === "--no-quickjs") {
     hasQuickJs = false;
+  } else if (arg === "--direct-intl") {
+    directIntl = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
@@ -663,6 +668,7 @@ const compileOptions: CompileOptions = {
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(omitFunctionSource ? { omitFunctionSource } : {}),
   ...(hasQuickJs ? {} : { runtimeEvalProvider: false }),
+  ...(directIntl ? { directIntl: true } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   ...(besideLinear ? { besideLinear } : {}),
