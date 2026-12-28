@@ -195,13 +195,19 @@ export function withWrittenForms(
 }
 
 /**
- * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`). The texts join the program
- * there, so the result says whether code may replace the global `eval`; then each call asks for it where it runs. A module
- * compares with the `eval` that it finds at its start.
+ * The inlined texts themselves may replace the global `eval`, so check the first result before adding guards.
+ * Track reads across all files, including calls left untouched. If no decision depended on this fact (e.g. only
+ * `Function(body)` was rewritten), changing it cannot change the edits.
  */
-function withInlinedEvals(asBefore: Graph, facts: Omit<InlineEvalFacts, "mayReplaceEval">, rewrite: Rewrite): Graph {
-  const inlined = (mayReplaceEval: boolean) =>
-    rewrite(asBefore, (source) => inlinedEvalEdits(source, { ...facts, mayReplaceEval })) ?? asBefore;
-  const plain = inlined(false);
-  return mayReplaceEval(plain.ast) ? inlined(true) : plain;
+function withInlinedEvals(asBefore: Graph, facts: ReturnType<typeof factsOf>, rewrite: Rewrite): Graph {
+  const inlined = (pass: InlineEvalFacts) => rewrite(asBefore, (source) => inlinedEvalEdits(source, pass)) ?? asBefore;
+  let consulted = false;
+  const plain = inlined({
+    ...facts,
+    get mayReplaceEval() {
+      consulted = true;
+      return false;
+    },
+  });
+  return consulted && mayReplaceEval(plain.ast) ? inlined({ ...facts, mayReplaceEval: true }) : plain;
 }
