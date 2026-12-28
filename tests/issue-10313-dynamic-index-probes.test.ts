@@ -69,7 +69,10 @@ const source = textProgram(shared, Object.values(cases));
 const expected = expectedTexts(source, names.length);
 
 function probes(key: string, backend: Backend) {
-  const js = "const rows=[[2],[3]]; export function run(i){return rows[i & 1][" + key + "];}";
+  // A mutable row keeps this test on the dynamic receiver path even with column projection.
+  const js = `const rows=[[2],[3]];
+    export function change(x){rows[0]=[x];}
+    export function run(i){return rows[i & 1][${key}];}`;
   const program = finalIr("rows.js", js, backend);
   return program.ir.functions.some((fn) =>
     functionContents(fn)
