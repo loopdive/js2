@@ -218,22 +218,35 @@
       <h2>Code from eval</h2>
       <p>
         <code>eval</code>
-        runs a loop of 10,000 turns, and gets its text again on every call. js2 compiles a text that it can work out
-        like the rest of the program. For a text that only exists at run time it links QuickJS, a small JavaScript
-        interpreter, into the program. That makes the program larger and such code slower than in V8. A program without
-        such a text contains nothing of QuickJS. Linear memory with QuickJS is built without LLVM.
+        gets a loop of 10,000 turns as a text, again on every call. What js2 does depends on when the text is known.
+      </p>
+      <p>
+        <strong>Known at compile time:</strong>
+        js2 compiles the text like the rest of the program. Nothing is left to do at run time.
+      </p>
+      <p>
+        <strong>Known only at run time:</strong>
+        by itself, js2 links QuickJS, a small JavaScript interpreter, into the program. That starts at once, but runs
+        slower than V8. The other way is just-in-time compilation: a host that has js2 beside the program compiles the
+        text to a side module and links it. That takes over a second for each new text, shown in a column of its own,
+        and then runs about as fast as V8: here it is ahead of QuickJS after about 2,000 calls. The program asks its
+        host for that,
+        <code>eval</code>
+        does not do it by itself. A native program cannot load side modules.
       </p>
       <p>
         The
         <a href="./results/runtime-eval.json">raw figures</a>
-        were measured on 28 December 2026 on a cloud machine with 4 cores, in Node.js and as native programs.
+        were measured on 28 December 2026 on a cloud machine with 4 cores, in Node.js and as native programs. The side
+        modules are built without optimizers, linear memory with QuickJS without LLVM. js2 itself is not in the size.
       </p>
       <benchmark-table
         section="eval"
-        columns="cold warm size"
-        cold="new process, first eval"
+        columns="cold warm compile size"
+        compile="at run time, per text"
+        cold="first eval, without compiling"
         warm="eval again on every call"
-        size="module or program"
+        size="modules or program"
       ></benchmark-table>
     </section>
 
