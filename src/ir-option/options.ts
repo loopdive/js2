@@ -53,6 +53,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   hostServices: refused(INTERNAL),
   jsStringBuiltins: "read",
   hideTime: "forwarded",
+  isThread: refused("Leave it out: it is for the programs that a `Worker` starts.", false),
   strictNoHostImports: "no effect", // What a module imports follows from its program alone.
   runtimeEvalProvider: "read",
 

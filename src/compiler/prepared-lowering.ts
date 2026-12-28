@@ -8,6 +8,7 @@ import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices, withLibraryHosts } from "../runtime/platform/embedder/host-services.js";
 import { askedPosition, contractPosition } from "../runtime/platform/host-functions.js";
+import { connectSharedBytes, usesSharedBytes } from "../runtime/platform/shared-bytes/connect-program.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { ENGINE } from "../shared/contracts/engine-abi.js";
@@ -277,16 +278,19 @@ export function lowerPreparedProgram(
     : finalizeWithoutPasses(program, emptyCode());
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
-  if (command) return { module: toWasiCommand(gcProgram(unpacked(finish(passed))), hidesTime), started: false };
+  if (command) {
+    const own = toWasiCommand(gcProgram(unpacked(finish(passed))), { hidesTime, isThread: options.isThread === true });
+    return { module: connectSharedBytes(own), started: false };
+  }
   const services = options.hostServices;
   const start: StartModule = services ? (program) => startModule(trappingOnServices(program)) : startModule;
   const module = finish(passed, optimizes ? start : undefined);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
   const started = passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
-  if (!services && !separate) return { module, started };
-  // Both renumber functions, and read the numbers from GC instructions.
+  if (!services && !separate && !usesSharedBytes(module)) return { module, started };
+  // All three renumber functions, and read the numbers from GC instructions.
   const lowered = gcProgram(unpacked(module));
-  const finished = services ? withHostServices(lowered, hidesTime) : lowered;
+  const finished = connectSharedBytes(services ? withHostServices(lowered, hidesTime) : lowered);
   if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
   return { module: finished, started };
 }

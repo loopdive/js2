@@ -3,6 +3,7 @@
 // (#8839) The names of a file: what is stored in them, and what code can reach them without spelling them. The files
 // that are indexed together count as the whole program.
 import type ts from "typescript";
+import { realmCodeDeclaration } from "../../realm/realm-code.js";
 import { isHoistedVar } from "../../functions/function-hoisting.js";
 import { GLOBAL_CONSTANTS } from "../../../shared/ambient-intrinsics.js";
 import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-block-functions.js";
@@ -211,7 +212,11 @@ export function indexSources(
   isAudit = false,
 ) {
   const { sources, isEntryLast } = modules;
-  const bySource = new Map([...sources].map((source) => [source, indexSource(source, checker, isScript, isAudit)]));
+  const files = [...sources];
+  // The runtime can invoke the evaluator during module initialization, before
+  // exports become available. Follow its body and callees in the same fixed point.
+  const dispatcher = realmCodeDeclaration(entry, files);
+  const bySource = new Map(files.map((source) => [source, indexSource(source, checker, isScript, isAudit)]));
   const all = [...bySource.values()];
   const indexOf = (node: ts.Node) => bySource.get(node.getSourceFile())!;
   const isOfEntry = (node: ts.Node): boolean => node.getSourceFile() === entry;
@@ -228,8 +233,10 @@ export function indexSources(
     startsUndefined: (variable: ts.VariableDeclaration): boolean => indexOf(variable).startsUndefined(variable),
     /** Code gets it that does not import it by its name. */
     isExported: (declaration: ts.Declaration): boolean =>
-      isOfEntry(declaration) ? isExported(declaration) : modules.isHandedOut(declaration),
+      declaration === dispatcher ||
+      (isOfEntry(declaration) ? isExported(declaration) : modules.isHandedOut(declaration)),
     /** Other code gets an export of the entry once the program has run; one of another module before that. */
-    exportedSince: (at: ts.Node): number => (isOfEntry(at) && isEntryLast ? AFTER_THE_FILE : BEFORE_THE_FILE),
+    exportedSince: (at: ts.Node): number =>
+      at !== dispatcher && isOfEntry(at) && isEntryLast ? AFTER_THE_FILE : BEFORE_THE_FILE,
   };
 }

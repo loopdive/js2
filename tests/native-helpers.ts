@@ -1,13 +1,27 @@
 // Programs for the native mode in WebAssembly's text form, run by this machine and by V8.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import wabtFactory from "wabt";
-import { buildExecutable, type NativeOptions, type ProgramMain } from "../src/native/build-executable.js";
-import { PROGRAM_SUFFIX } from "../src/native/clang.js";
+import {
+  buildExecutable,
+  linkFlags,
+  type NativeOptions,
+  nativeSources,
+  type ProgramMain,
+  runClang,
+} from "../src/native/build-executable.js";
+import { findClang, madeFor, PROGRAM_SUFFIX } from "../src/native/clang.js";
 
-const FEATURES = { simd: true, exceptions: true, multi_memory: true, tail_call: true, sat_float_to_int: true };
+const FEATURES = {
+  simd: true,
+  threads: true,
+  exceptions: true,
+  multi_memory: true,
+  tail_call: true,
+  sat_float_to_int: true,
+};
 
 /** `path` as system calls name it from the root, which on Windows is a drive. */
 export const fromRoot = (path: string): string =>
@@ -35,9 +49,27 @@ export interface NativeProgram {
   remove(): void;
 }
 export function nativeProgram(binary: Uint8Array, options?: NativeOptions, main?: ProgramMain): NativeProgram {
+  return builtProgram((file) => buildExecutable(binary, file, options, main));
+}
+
+/** The same without clang's optimizer, which takes minutes for a program that starts several others. */
+export function unoptimizedNativeProgram(binary: Uint8Array): NativeProgram {
+  return builtProgram((file) => {
+    const compiler = findClang(process.env.CC?.trim());
+    const system = madeFor(compiler);
+    const parts = Object.entries(nativeSources(binary, system)).map(([name, text]) => {
+      const part = join(dirname(file), name);
+      writeFileSync(part, text);
+      return part;
+    });
+    runClang(compiler, ["-O0", ...parts, "-o", file, ...linkFlags(system)]);
+  });
+}
+
+function builtProgram(build: (file: string) => void): NativeProgram {
   const folder = mkdtempSync(join(tmpdir(), "js2-native-test-"));
   const file = join(folder, `program${PROGRAM_SUFFIX}`);
-  buildExecutable(binary, file, options, main);
+  build(file);
   return {
     file,
     run: (args = [], input = "") => {

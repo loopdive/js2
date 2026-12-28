@@ -21,6 +21,7 @@ const REFUSED = {
   link: ["node:fs"],
   exceptionKindExport: true,
   hostServices: true,
+  isThread: true,
   testRuntime: true,
   allocator: "arena-reset",
   linearHeapAllocator: "malloc-v1",
