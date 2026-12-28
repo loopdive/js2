@@ -24,7 +24,7 @@ import {
 } from "./shared/contracts/value-bridge-abi.js";
 import { ADDRESS_CALL, MAILBOX_CALLS } from "./shared/contracts/text-copy-abi.js";
 import { RUNS_LATER } from "./compiler/global-libraries.js";
-import type { BridgedExport } from "./value-bridge-exports.js";
+import { type BridgedExport, takesOnlyNumbers } from "./value-bridge-exports.js";
 import {
   type HelperWriter,
   type ParamType,
@@ -208,6 +208,7 @@ export function handleBridge(
   names: PreludeTarget["names"],
   texts: TextWay = "packs",
   callsMain = false,
+  requiredHandles?: ReadonlySet<string>,
 ): HandleBridge {
   const sources = new BridgeSources();
   const program = JSON.stringify(specifiers.program);
@@ -224,7 +225,9 @@ export function handleBridge(
     names(QUEUES_JOBS) || names(RUNS_LATER) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
-  const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
+  const bridged = targets.filter(
+    (target) => target.mayAnswerOther || !takesOnlyNumbers(target) || requiredHandles?.has(target.exportName),
+  );
   if (bridged.length > 0) addValueFunctions(sources, bridged, names, texts);
   return sources.finish(specifiers.bridge);
 }
@@ -284,14 +287,4 @@ function addNumberFunction(
     sources.number(absent, [], "number", `return ${absent};`);
   } else if (result === "void") sources.number(exportName, names, "void", asTask(call));
   else sources.number(exportName, names, "number", asTask(`return ${call}`));
-}
-
-/** Only numbers and booleans cross, and none is optional: JavaScript can call the export without the bridge. */
-export function takesOnlyNumbers({ scalars, slots, required }: BridgedExport): boolean {
-  return (
-    scalars !== undefined &&
-    required === slots.length &&
-    scalars.result !== "string" &&
-    !scalars.params.includes("string")
-  );
 }

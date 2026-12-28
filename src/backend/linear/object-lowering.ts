@@ -297,7 +297,7 @@ export class ObjectLowering {
     stack.push(to, { of, known });
   }
   #null(type: ValType, stack: OperandStack): void {
-    this.#produce(stack, [this.#types.isValue(type) ? i64(this.#types.encoding.nil) : i32(0)], type);
+    this.#produce(stack, [this.#types.null(type)], type);
   }
   /** The type an element of the sequence has outside of it. */
   #element(type: number): ValType {

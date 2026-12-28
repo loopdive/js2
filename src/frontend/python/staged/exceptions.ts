@@ -33,7 +33,7 @@ function nameOf(type: ClassObject): string {
 export function runTry(run: Evaluator, scope: Scope, at: StatementOf<"try">): Completion {
   let end: Completion;
   try {
-    end = handling(run, scope, at);
+    end = handling(run, scope, at, () => runStatements(run, scope, at.body));
   } catch (error) {
     if (error instanceof Ended && at.last.length) refuse(LATER, at);
     // What `finally` returns takes the place of the exception.
@@ -45,9 +45,10 @@ export function runTry(run: Evaluator, scope: Scope, at: StatementOf<"try">): Co
   return resumed(run, runStatements(run, scope, at.last), "end", () => end, at);
 }
 
-function handling(run: Evaluator, scope: Scope, at: StatementOf<"try">): Completion {
+/** Also used for a single step of a generator's try body without else or finally. */
+export function handling(run: Evaluator, scope: Scope, at: StatementOf<"try">, bodyStep: () => Completion): Completion {
   const reaches = (name: string): boolean => at.last.length > 0 || isCaught(run, scope, at, name);
-  const { end, raised } = contained(run, () => runStatements(run, scope, at.body), LATER, at, reaches);
+  const { end, raised } = contained(run, bodyStep, LATER, at, reaches);
   if (!raised) return resumed(run, end, "end", () => runStatements(run, scope, at.otherwise), at);
   const value = exceptionOf(run, raised);
   const handler = at.handlers.find(({ type }) => !type || isInstanceOf(run, value, evaluate(run, scope, type), type));

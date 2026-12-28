@@ -35,6 +35,8 @@ export class NodeLibrary extends LibraryFiles {
   }
 
   protected text(id: string, standIn: boolean): string | undefined {
+    // Node bundles minimatch under deps/ and exposes it to its loader as an internal module.
+    if (!standIn && id === "internal/deps/minimatch/index") return read(join(this.checkout, "deps/minimatch/index.js"));
     return read(join(standIn ? join(RUNTIME, "lib") : join(this.checkout, "lib"), `${id}.js`));
   }
 

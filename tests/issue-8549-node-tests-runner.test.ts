@@ -409,6 +409,7 @@ describe("#8549 pinned checkout", () => {
   function pinned() {
     const repo = checkout({
       "lib/a.js": "",
+      "deps/minimatch/index.js": "exports.Minimatch = class {};",
       "test/common/index.js": "",
       "test/parallel/test-a.js": "",
       "test/parallel/test-b.js": "",
@@ -423,8 +424,9 @@ describe("#8549 pinned checkout", () => {
     const { pin, dir } = pinned();
     fetchPinned(dir, pin);
     expect(checkoutProblem(dir, pin.commit)).toBeUndefined();
+    expect(new NodeLibrary(dir).file("internal/deps/minimatch/index")?.text).toBe("exports.Minimatch = class {};");
     git(dir, "sparse-checkout", "set", "--no-cone", "/test/common/", "/test/parallel/test-a.js");
-    expect(checkoutProblem(dir, pin.commit)).toContain("lacks, or does not track changes of, 4 files");
+    expect(checkoutProblem(dir, pin.commit)).toContain("lacks, or does not track changes of, 5 files");
     fetchPinned(dir, pin);
     expect(checkoutProblem(dir, pin.commit)).toBeUndefined();
   });
