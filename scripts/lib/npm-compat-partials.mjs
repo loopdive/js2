@@ -61,7 +61,8 @@ export function mergeNpmCompatPartials(
   const expected = new Set(expectedNames);
   const existingByName = new Map(
     (Array.isArray(existingPackages) ? existingPackages : [])
-      .filter((packageRow) => packageRow?.name)
+      // A previous placeholder may carry an assembly timestamp from older versions.
+      .filter((packageRow) => packageRow?.name && packageRow.tests?.status !== "refresh-failed")
       .map((packageRow) => [packageRow.name, packageRow]),
   );
   const stalePackages = [];
@@ -133,7 +134,9 @@ export function mergeNpmCompatPartials(
   // A fresh row written by a generator that predates per-package stamping gets
   // this assembly's time: it really was measured in this run.
   const sortedPackages = sortPackages(packages).map((packageRow) =>
-    packageRow.measuredAt ? packageRow : { ...packageRow, measuredAt: generatedAt },
+    packageRow.measuredAt || packageRow.tests?.status === "refresh-failed"
+      ? packageRow
+      : { ...packageRow, measuredAt: generatedAt },
   );
   const freshPackages = sortedPackages.filter((packageRow) => packageRow.refresh?.status !== "stale");
   const measuredAtStamps = sortedPackages.map((packageRow) => packageRow.measuredAt).filter(Boolean);
