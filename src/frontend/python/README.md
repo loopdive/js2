@@ -470,8 +470,19 @@ comparison, membership, concatenation, repetition, `hex()` and dictionary keys.
 The residual program has no bytes type. Run
 `node --import tsx tests/dogfood/python-quopri.mjs /path/to/Python-3.13.18/Lib`
 to compare four unmodified functions from CPython's `quopri.py` with the host's
-Python 3.14 on every byte. This exercises the helpers in isolation. Importing the
-full module also requires support for its dependencies.
+Python 3.14 on every byte. It imports the entire file on WasmGC and linear
+memory and exercises the four helpers. Other functions may need more imports.
+
+The staged compiler also loads CPython's original `heapq.py` when the caller
+supplies no module. Its Python implementation handles a missing C accelerator,
+including at the interactive prompt. To measure other original sources, run
+`node --import tsx tests/dogfood/python-stdlib-parse.mjs /path/to/Lib wasmgc`
+or use `linear` for the other backend. Omitting the backend measures syntax alone.
+The optional execution report distinguishes compiler refusals, shadowed files,
+errors at initialization, missing lookups and results of selected API calls.
+An identical bundled copy counts as original. The `missing` list includes
+optional imports that Python can handle. The API reference is the local
+`python3 -I` and uses its own standard library.
 
 What is still not proven is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
 [ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a variable that gets values of two types,
