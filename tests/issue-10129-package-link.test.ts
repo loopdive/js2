@@ -238,8 +238,8 @@ console.log(seen, last, place(early), place(late), place(own));
 `,
     });
     const linked = await build();
-    // The start of the parts and a piece. The other one is in the last part.
-    expect(made).toBe(2);
+    // The start of the parts and two pieces. The third one is in the last part.
+    expect(made).toBe(3);
     const places = linked.errors.map(({ file, line, column }) => [file!.split("/").at(-1), line, column]);
     expect(places).toEqual([
       ["big.js", 7, 22],
