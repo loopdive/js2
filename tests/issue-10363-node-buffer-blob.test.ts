@@ -38,6 +38,23 @@ describe("#10363 choosing Node's Blob implementation", () => {
     expect(files.find((file) => file.id === "internal/blob")?.standIn).toBe(false);
   });
 
+  it("can construct both classes from a copy of the whole buffer namespace", () => {
+    const source = libraryText(SHIPPED_LIBRARY, new Map([["buffer", "all"]]));
+    const context = createContext();
+    const gaps: string[] = [];
+    context.require = runInContext(`(${source})`, context)(gaps, "/");
+    const result = runInContext(
+      `
+      const copy = Object.assign({}, require("buffer"));
+      const file = new copy.File([new copy.Blob(["a€"]).slice(1), "!"], "test.txt");
+      [file instanceof copy.Blob, file.size, file.name];
+    `,
+      context,
+    );
+    expect(result).toEqual([true, 4, "test.txt"]);
+    expect(gaps).toEqual([]);
+  });
+
   it("keeps the URL methods when a program inspects the class", () => {
     const { files } = held("url", "URL");
     expect(files.find((file) => file.id === "internal/url")?.text).toContain("installObjectURLMethods");

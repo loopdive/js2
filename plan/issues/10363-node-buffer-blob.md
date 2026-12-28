@@ -78,6 +78,17 @@ All 60 selected tests passed across the new file and the binding,
 path, module and WASI filesystem suites. The suite filter left 21 other
 tests unselected. The library generator's `--check` also passed.
 
+After the CommonJS namespace change, the new regression and the upstream
+selection test both passed. A program that copies every property of
+`buffer` can construct a File from a Blob without naming either in the
+import. All nine measured library selections kept their size when the
+loader hints moved together.
+
+Node's unmodified `parallel/test-blob-createobjecturl.js` compiled to Wasm.
+Its common harness tries to restart with `--no-warnings` and stops at
+`process.execPath` before testing the URL. The runner also flags the
+constructor read as unverified. This file does not count as a pass.
+
 A separate local comparison of the generated JavaScript library against
 Node v24.24.0 matched 1,484 results. It checked 19 start and end values on
 four composite inputs, four BYOB buffer sizes and 36 UTF-8 split points.
