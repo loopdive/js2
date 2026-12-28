@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { computedFixtureSpecifiers } from "../scripts/test262-fixture-graph.mjs";
 import { compileAfterRpc as compile } from "./helpers/prepared-compile-after-rpc.js";
-import { modulesPrintAsNode, scriptPrintsAsNode } from "./helpers/prepared-module-agreement.js";
+import { modulesPrintAsNode, scriptPrints, scriptPrintsAsNode } from "./helpers/prepared-module-agreement.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 // What the programs print of a value without a type is made a text: `console.log` of any other needs the console library.
@@ -157,6 +157,20 @@ describe("#8894 import() in a Script", () => {
       `,
       { "a.mjs": `console.log("never");` },
     );
+  });
+});
+
+describe("#10238 a Script that loads its own file as a module", () => {
+  // Node answers `import()` of a CommonJS file with what the file exports, so the expected lines are written out.
+  it("keeps what it declares global, which the module reads", async () => {
+    const global = `Function("return this;")()`;
+    const module = `console.log(twice(3), count, LIMIT, ${global}.count); ${global}.count++;`;
+    const script = `
+      var count = 1; const LIMIT = 9;
+      function twice(n) { return 2 * n; }
+      import("./entry.js").then(() => console.log("script", count));
+    `;
+    await scriptPrints(script, { "./entry.js?goal=module.js": module }, "6 1 9 1\nscript 2\n");
   });
 });
 

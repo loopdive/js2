@@ -190,6 +190,13 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   moduleGoal?: ReadonlySet<string>;
+  /**
+   * (#10238) The entry is a Script (§16.1), also where a file imports it: an `import()` of a Script's own file loads the
+   * same text once more, as a Module beside it.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  entryIsScript?: boolean;
 }
 
 /**
@@ -865,6 +872,7 @@ export function analyzeMultiSource(
   // Asked only for a file without an import or export.
   let imported: ReadonlySet<string> | undefined;
   const isImported = (name: string): boolean =>
+    !(analyzeOptions?.entryIsScript && name === normalizedEntry) &&
     (imported ??= importedFileNames(normalizedFiles, bareSpecifierLookup, projectResolutionLookup)).has(name);
 
   const jsDocParsingMode = analyzeOptions?.jsDocIsComment ? ts.JSDocParsingMode.ParseNone : undefined;
