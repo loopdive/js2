@@ -111,7 +111,17 @@ function joinedLater(run: Evaluator, separator: Scalar, list: ListObject, at: No
 const view = (name: string, pick: View["pick"]): Signature<MethodOf<DictObject>> =>
   takes(0, (_, self) => ({ kind: "view", name, of: self, pick }));
 
-const DICT: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
+/** Dicts and sets use the same table. Mutations go through the heap so evaluation can undo them. */
+const TABLE: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
+  copy: takes(0, (run, self, _, at) => copyOf(run, self, at)),
+  clear: takes(0, (run, { cells }) => {
+    for (const name of [...cells.keys()]) run.heap.delete(cells, name);
+    return NONE;
+  }),
+};
+
+const DICT: typeof TABLE = {
+  ...TABLE,
   items: view("dict_items", (key, value) => tuple([key, value])),
   keys: view("dict_keys", (key) => key),
   values: view("dict_values", (_, value) => value),
@@ -140,11 +150,6 @@ const DICT: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
     },
     "**",
   ),
-  copy: takes(0, (run, self, _, at) => copyOf(run, self, at)),
-  clear: takes(0, (run, { cells }) => {
-    for (const name of [...cells.keys()]) run.heap.delete(cells, name);
-    return NONE;
-  }),
 };
 
 const ORDERED: typeof DICT = {
@@ -175,7 +180,8 @@ function drop(run: Evaluator, set: DictObject, value: Value, at: Node): void {
   run.heap.delete(set.cells, keyName(value, at));
 }
 
-const SET: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
+const SET: typeof TABLE = {
+  ...TABLE,
   add: takes(1, (run, self, [value], at) => {
     enter(self, value!, NONE, at, run.heap);
     return NONE;
@@ -189,7 +195,6 @@ const SET: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
     drop(run, self, value!, at);
     return NONE;
   }),
-  copy: takes(0, (run, self, _, at) => copyOf(run, self, at)),
 };
 
 const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
@@ -224,6 +229,7 @@ const isPlain = (signature: Signature<unknown>, args: Arguments): boolean =>
   accepts(signature, args) && args.values.every((value) => value.kind === "str" && value.value !== "");
 
 function methodsOf(self: Value): Readonly<Record<string, Signature<MethodOf<never>>>> | undefined {
+  if (self.kind === "set" && self.frozen) return { copy: takes(0, () => self) };
   if (typeName(self) === "int") return INT;
   return self.kind === "dict" && self.attributes ? { ...DICT, ...ORDERED } : METHODS[self.kind];
 }

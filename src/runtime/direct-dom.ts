@@ -3,11 +3,19 @@ import { bindDom } from "./direct-dom.generated.js";
 import { DOM_LITERALS, DOM_BUFFER as B } from "../shared/contracts/direct-dom.js";
 import type { PageOptions } from "./page-host.js";
 
+function isDocument(root: PageOptions["domRoot"]): root is Document {
+  return !!root && "nodeType" in root && root.nodeType === 9;
+}
+
 /** Only compiler-generated programs whose embedder entrusted them with the whole document. */
-export function domImports({ domRoot, onRequest }: PageOptions, getExports: () => unknown = () => undefined) {
-  if (!domRoot || !("nodeType" in domRoot) || domRoot.nodeType !== 9 || onRequest)
+export function domImports(options: PageOptions, getExports: () => unknown = () => undefined) {
+  if (!Object.hasOwn(options, "pageAccess") || options.pageAccess !== "trusted")
+    throw new TypeError("Direct DOM imports require trusted page access");
+  const domRoot = Object.hasOwn(options, "domRoot") ? options.domRoot : undefined;
+  const onRequest = Object.hasOwn(options, "onRequest") && options.onRequest;
+  if (!isDocument(domRoot) || onRequest)
     throw new TypeError("Direct DOM imports require a whole document without a page request observer");
-  const document = domRoot as Document;
+  const document = domRoot;
   return {
     ...bindDom(document),
     DOM_indexText: (prefix: string, n: number) => prefix + n,
@@ -19,16 +27,19 @@ export function domImports({ domRoot, onRequest }: PageOptions, getExports: () =
 export function domStrings(): WebAssembly.Imports {
   return {
     [DOM_LITERALS]: new Proxy(Object.create(null), { get: (_, key) => key }),
-    "wasm:js-string": {
-      concat: (a: string, b: string) => {
-        if (typeof a !== "string" || typeof b !== "string") throw new WebAssembly.RuntimeError("Expected strings");
-        return a + b;
+    "wasm:js-string": Object.setPrototypeOf(
+      {
+        concat: (a: string, b: string) => {
+          if (typeof a !== "string" || typeof b !== "string") throw new WebAssembly.RuntimeError("Expected strings");
+          return a + b;
+        },
+        length: (s: string) => {
+          if (typeof s !== "string") throw new WebAssembly.RuntimeError("Expected a string");
+          return s.length;
+        },
       },
-      length: (s: string) => {
-        if (typeof s !== "string") throw new WebAssembly.RuntimeError("Expected a string");
-        return s.length;
-      },
-    },
+      null,
+    ),
   };
 }
 

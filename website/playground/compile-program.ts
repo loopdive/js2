@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { isPythonFile } from "../../src/compiler/python-files.js";
-import { compile, compileMulti, type CompileOptions, type CompileResult } from "../../src/index.js";
+import { createIncrementalCompiler, type CompileOptions, type CompileResult } from "../../src/index.js";
+
+const compiler = createIncrementalCompiler();
 
 /** Whether `entry` is all of the program and stands for itself, as a script does. */
 export const isLoneScript = (sources: Readonly<Record<string, string>>, entry: string): boolean =>
@@ -12,4 +14,6 @@ export const compileProgram = (
   entry: string,
   options: CompileOptions,
 ): Promise<CompileResult> =>
-  isLoneScript(sources, entry) ? compile(sources[entry]!, options) : compileMulti({ ...sources }, entry, options);
+  isLoneScript(sources, entry)
+    ? compiler.compile(sources[entry]!, options)
+    : compiler.compileMulti({ ...sources }, entry, options);

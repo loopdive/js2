@@ -14,7 +14,7 @@ A new commit can have a different result.
 
 <!-- AUTO:conformance-standalone-start -->
 
-**standalone (host-free) test262 conformance**: 48,168 / 48,168 (100.0 %)
+**standalone (host-free) test262 conformance**: 48,620 / 48,621 (100.0 %)
 
 <!-- AUTO:conformance-standalone-end -->
 
@@ -35,7 +35,7 @@ for historical comparisons only.
 
 <!-- AUTO:conformance-scope-start -->
 
-The JS-host figure is scored against **48,232** official tests (47,146 ECMAScript standard + 1,086 Annex B); the standalone figure against **48,168**. The 503 TC39 proposal-stage tests are excluded.
+The JS-host figure is scored against **48,232** official tests (47,146 ECMAScript standard + 1,086 Annex B); the standalone figure against **48,621**. The 503 TC39 proposal-stage tests are excluded.
 
 <!-- AUTO:conformance-scope-end -->
 

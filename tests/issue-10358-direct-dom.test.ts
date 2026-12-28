@@ -62,7 +62,7 @@ for (const target of ["standalone", "linear"] as const) {
           };
         },
       } as unknown as Document;
-      const host = buildCompiledImports(r, undefined, { domRoot: doc });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: doc });
       expect(Object.keys(host.env).sort()).toEqual(["Document_flush", "Element_getAttribute"]);
       const { instance } = await instantiateWasm(r.binary, host.env);
       host.setInstance(instance);
@@ -124,7 +124,7 @@ for (const target of ["standalone", "linear"] as const) {
           };
         },
       } as unknown as Document;
-      const host = buildCompiledImports(r, undefined, { domRoot: doc });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: doc });
       expect(Object.keys(host.env)).toEqual(["Document_flush"]);
       const { instance } = await instantiateWasm(r.binary, host.env);
       host.setInstance(instance);
@@ -157,7 +157,7 @@ for (const target of ["standalone", "linear"] as const) {
         nodes.push(el);
         return el;
       }) as Document["createElement"];
-      const host = buildCompiledImports(r, undefined, { domRoot: document });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: document });
       let flushes = 0;
       const flush = host.env.Document_flush;
       expect(!!flush).toBe(buffered);
@@ -205,7 +205,7 @@ for (const target of ["standalone", "linear"] as const) {
           };
         },
       } as unknown as Document;
-      const host = buildCompiledImports(r, undefined, { domRoot: doc });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: doc });
       const { instance } = await instantiateWasm(r.binary, host.env);
       host.setInstance(instance);
       expect((instance.exports.run as Function)()).toBe(1);
@@ -239,7 +239,7 @@ for (const target of ["standalone", "linear"] as const) {
         made.push(el);
         return el;
       }) as Document["createElement"];
-      const host = buildCompiledImports(r, undefined, { domRoot: document });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: document });
       expect(made).toHaveLength(0);
       expect(Object.keys(host.env).sort()).toEqual([
         "Document_createElement",
@@ -294,7 +294,7 @@ for (const target of ["standalone", "linear"] as const) {
         }
       }
       win.customElements.define("x-watch", Watch);
-      const host = buildCompiledImports(r, undefined, { domRoot: win.document });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: win.document });
       expect(Object.keys(host.env).sort()).toEqual(
         domBatching ? ["Document_createAttributes2"] : ["Document_createElement", "Element_setAttribute"],
       );
@@ -331,7 +331,7 @@ for (const target of ["standalone", "linear"] as const) {
         };
         return el;
       }) as Document["createElement"];
-      const host = buildCompiledImports(r, undefined, { domRoot: document });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: document });
       const { instance } = await instantiateWasm(r.binary, host.env);
       host.setInstance(instance);
       expect((instance.exports.run as Function)()).toBe(1);
@@ -371,8 +371,14 @@ for (const target of ["standalone", "linear"] as const) {
           .sort(),
       ).toEqual(["concat", "length"]);
       const { document } = new JSDOM().window;
-      expect(() => buildCompiledImports(r, undefined, { domRoot: document.body })).toThrow(/whole document/);
-      expect(() => buildCompiledImports(r, undefined, { domRoot: document, onRequest() {} })).toThrow(/observer/);
+      expect(() => buildCompiledImports(r, undefined, { domRoot: document })).toThrow(/trusted/);
+      expect(() => buildCompiledImports(r, undefined, { pageAccess: "ocap", domRoot: document })).toThrow(/trusted/);
+      expect(() => buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: document.body })).toThrow(
+        /whole document/,
+      );
+      expect(() =>
+        buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: document, onRequest() {} }),
+      ).toThrow(/observer/);
       const original = document.createElement.bind(document);
       const made: Element[] = [];
       document.createElement = ((tag: string) => {
@@ -380,7 +386,9 @@ for (const target of ["standalone", "linear"] as const) {
         made.push(el);
         return el;
       }) as Document["createElement"];
-      const bindings = buildCompiledImports(r, undefined, { domRoot: document });
+      const bindings = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: document });
+      expect(Object.getPrototypeOf(bindings)).toBeNull();
+      expect(Object.getPrototypeOf(bindings["wasm:js-string"]!)).toBeNull();
       for (const instance of [
         new WebAssembly.Instance(module, bindings),
         (await instantiateWasm(r.binary, bindings.env)).instance,
@@ -396,7 +404,7 @@ for (const target of ["standalone", "linear"] as const) {
       const missing = await build(
         'const node=document.createElement("p");const attr=node.getAttribute("id");if(attr!==null&&attr.length===0)return 1;return 0;',
       );
-      const host = buildCompiledImports(missing, undefined, { domRoot: document });
+      const host = buildCompiledImports(missing, undefined, { pageAccess: "trusted", domRoot: document });
       const { instance } = await instantiateWasm(missing.binary, host.env);
       expect((instance.exports.run as Function)()).toBe(0);
     },
@@ -428,7 +436,7 @@ for (const target of ["standalone", "linear"] as const) {
           };
         },
       } as unknown as Document;
-      const host = buildCompiledImports(r, undefined, { domRoot });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot });
       expect(Object.keys(host.env)).toEqual(["Document_createAttributes2"]);
       const create = host.env.Document_createAttributes2!;
       const sizes: number[] = [];
@@ -479,7 +487,7 @@ for (const target of ["standalone", "linear"] as const) {
           };
         },
       } as unknown as Document;
-      const host = buildCompiledImports(r, undefined, { domRoot });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot });
       expect(Object.keys(host.env)).toEqual(["Document_createAttributes1_getAttribute"]);
       const { instance } = await instantiateWasm(r.binary, host.env);
       expect((instance.exports.run as Function)()).toBe(4);
@@ -508,7 +516,7 @@ for (const target of ["standalone", "linear"] as const) {
           };
         },
       } as unknown as Document;
-      const host = buildCompiledImports(r, undefined, { domRoot });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot });
       const { instance } = await instantiateWasm(r.binary, host.env);
       expect((instance.exports.run as Function)()).toBe(2);
       expect(writes).toEqual(["done", "done", "done"]);
@@ -521,7 +529,7 @@ for (const target of ["standalone", "linear"] as const) {
       const r = await build('const el=document.createElement("div"); document.body.appendChild(el); return 42;');
       expect(r.imports.map((i) => i.name)).toContain("__page_exchange");
       const { document } = new JSDOM().window;
-      const host = buildCompiledImports(r, undefined, { domRoot: document.body });
+      const host = buildCompiledImports(r, undefined, { pageAccess: "trusted", domRoot: document.body });
       const { instance } = await instantiateWasm(r.binary, host.env);
       host.setInstance(instance);
       expect((instance.exports.run as Function)()).toBe(42);

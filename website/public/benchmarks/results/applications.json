@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "sourceSha": "e4f6c3330406d8015fbabc423ecd1fec8d56d4b0",
+  "at": "2026-12-28T10:01:07.657Z",
+  "node": "v24.24.0",
+  "cpu": "Apple M5 Max",
+  "os": "darwin 27.3.0 arm64",
+  "compiler": "prepared-ir",
+  "flags": {
+    "optimize": false,
+    "unsupportedCode": "throw",
+    "NODE_ENV": "production"
+  },
+  "seed": 42,
+  "verify": true,
+  "versions": {
+    "react": "19.2.6",
+    "acorn": "8.16.0",
+    "hono": "4.12.16",
+    "react-dom": "19.2.6",
+    "zod": "4.6.7",
+    "fast-json-stable-stringify": "2.1.0"
+  },
+  "names": ["acorn", "hono-routing", "json", "stable-json", "react-ssr", "zod", "api-in-memory"],
+  "inputs": {
+    "acorn": {
+      "count": 1,
+      "orderSha": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97"
+    },
+    "hono-routing": {
+      "count": 1000,
+      "orderSha": "b8e12bff56f8972a5b657ac813fa0cbbc13d6401d8d63923e5e8e2a59fea2e4c"
+    },
+    "json": {
+      "count": 1000,
+      "orderSha": "b8e12bff56f8972a5b657ac813fa0cbbc13d6401d8d63923e5e8e2a59fea2e4c"
+    },
+    "stable-json": {
+      "count": 1000,
+      "orderSha": "b8e12bff56f8972a5b657ac813fa0cbbc13d6401d8d63923e5e8e2a59fea2e4c"
+    },
+    "react-ssr": {
+      "count": 128,
+      "orderSha": "c7d0ebd939f69f20249423222703cc66f4a22fc1c79debb180657ee0bace02f5"
+    },
+    "zod": {
+      "count": 1000,
+      "orderSha": "b8e12bff56f8972a5b657ac813fa0cbbc13d6401d8d63923e5e8e2a59fea2e4c"
+    },
+    "api-in-memory": {
+      "count": 10000,
+      "orderSha": "201852a7b21f8f3f4e3a16a26a951212129b9df63a57996fbeb80bf0d40def3d"
+    }
+  },
+  "rows": [
+    {
+      "name": "acorn",
+      "target": "node",
+      "status": "verified",
+      "passed": 1,
+      "digest": "16eeea205e0055bd6ae4bc5a536bcd5ed764690da1b554ddd0930789be30332f"
+    },
+    {
+      "name": "acorn",
+      "target": "standalone",
+      "compileMs": 29521.012042000002,
+      "bytes": 1797627,
+      "status": "verified",
+      "passed": 1,
+      "digest": "16eeea205e0055bd6ae4bc5a536bcd5ed764690da1b554ddd0930789be30332f"
+    },
+    {
+      "name": "acorn",
+      "target": "linear",
+      "compileMs": 32173.751583,
+      "bytes": 2283224,
+      "status": "verified",
+      "passed": 1,
+      "digest": "16eeea205e0055bd6ae4bc5a536bcd5ed764690da1b554ddd0930789be30332f"
+    },
+    {
+      "name": "hono-routing",
+      "target": "node",
+      "status": "verified",
+      "passed": 1000,
+      "digest": "7420e1619f0bc826c471d072c78cb7a57f1add56d67cb48726a1019d200773af"
+    },
+    {
+      "name": "hono-routing",
+      "target": "standalone",
+      "compileMs": 56418.468917,
+      "bytes": 2274016,
+      "status": "verified",
+      "passed": 1000,
+      "digest": "7420e1619f0bc826c471d072c78cb7a57f1add56d67cb48726a1019d200773af"
+    },
+    {
+      "name": "hono-routing",
+      "target": "linear",
+      "compileMs": 62640.267292000004,
+      "bytes": 3264339,
+      "status": "verified",
+      "passed": 1000,
+      "digest": "7420e1619f0bc826c471d072c78cb7a57f1add56d67cb48726a1019d200773af"
+    },
+    {
+      "name": "json",
+      "target": "node",
+      "status": "verified",
+      "passed": 1000,
+      "digest": "1bf0dd8b39aaea20f95ce4e9033f3bb8b90885a54d1dae8f943ef7791043a935"
+    },
+    {
+      "name": "json",
+      "target": "standalone",
+      "compileMs": 4197.058542000001,
+      "bytes": 102058,
+      "status": "verified",
+      "passed": 1000,
+      "digest": "1bf0dd8b39aaea20f95ce4e9033f3bb8b90885a54d1dae8f943ef7791043a935"
+    },
+    {
+      "name": "json",
+      "target": "linear",
+      "compileMs": 3066.986583,
+      "bytes": 151429,
+      "status": "verified",
+      "passed": 1000,
+      "digest": "1bf0dd8b39aaea20f95ce4e9033f3bb8b90885a54d1dae8f943ef7791043a935"
+    },
+    {
+      "name": "stable-json",
+      "target": "node",
+      "status": "verified",
+      "passed": 1000,
+      "digest": "3ed611f0de79e5a835149c994c4781502726e2c1d572435eeb6b3f25fb5248a9"
+    },
+    {
+      "name": "stable-json",
+      "target": "standalone",
+      "compileMs": 3792.174499999999,
+      "bytes": 130196,
+      "status": "verified",
+      "passed": 1000,
+      "digest": "3ed611f0de79e5a835149c994c4781502726e2c1d572435eeb6b3f25fb5248a9"
+    },
+    {
+      "name": "stable-json",
+      "target": "linear",
+      "compileMs": 4329.647833999999,
+      "bytes": 197087,
+      "status": "verified",
+      "passed": 1000,
+      "digest": "3ed611f0de79e5a835149c994c4781502726e2c1d572435eeb6b3f25fb5248a9"
+    },
+    {
+      "name": "react-ssr",
+      "target": "node",
+      "status": "verified",
+      "passed": 128,
+      "digest": "36c68bd1f35c6cbba6963ecd07a2b81c78b1c13ce6af9cb6abb42a2e7e1d2d9a"
+    },
+    {
+      "name": "react-ssr",
+      "target": "standalone",
+      "compileMs": 355929.316083,
+      "bytes": 15126999,
+      "status": "verified",
+      "passed": 128,
+      "digest": "36c68bd1f35c6cbba6963ecd07a2b81c78b1c13ce6af9cb6abb42a2e7e1d2d9a"
+    },
+    {
+      "name": "react-ssr",
+      "target": "linear",
+      "compileMs": 356768.02554199996,
+      "bytes": 24603444,
+      "status": "verified",
+      "passed": 128,
+      "digest": "36c68bd1f35c6cbba6963ecd07a2b81c78b1c13ce6af9cb6abb42a2e7e1d2d9a"
+    },
+    {
+      "name": "zod",
+      "target": "node",
+      "status": "verified",
+      "passed": 1000,
+      "digest": "b1a9deb874d903281708bb6cba184d76438b6916d54c09fe6e801343cbafdc8a"
+    },
+    {
+      "name": "zod",
+      "target": "standalone",
+      "compileMs": 168134.593584,
+      "bytes": 8186553,
+      "status": "failed",
+      "phase": "initialization",
+      "error": "WebAssembly exception"
+    },
+    {
+      "name": "zod",
+      "target": "linear",
+      "compileMs": 178889.90275,
+      "bytes": 13918287,
+      "status": "failed",
+      "phase": "initialization",
+      "error": "WebAssembly exception"
+    },
+    {
+      "name": "api-in-memory",
+      "target": "node",
+      "status": "verified",
+      "passed": 10000,
+      "digest": "05f69a94d50c568b6f3c41b0434b8ed300597e82cd15ec5bff8dadb806f8a242"
+    },
+    {
+      "name": "api-in-memory",
+      "target": "standalone",
+      "compileMs": 217600.021125,
+      "bytes": 9404741,
+      "status": "failed",
+      "phase": "initialization",
+      "error": "WebAssembly exception"
+    },
+    {
+      "name": "api-in-memory",
+      "target": "linear",
+      "compileMs": 232667.323709,
+      "bytes": 15803942,
+      "status": "failed",
+      "phase": "initialization",
+      "error": "WebAssembly exception"
+    }
+  ],
+  "note": "Verification only. Acorn, Hono and both JSON cases reproduced in a second checkout. React, Zod and the combined API reused the same compiler and equivalent drivers built before source formatting. Build times include concurrent activity."
+}

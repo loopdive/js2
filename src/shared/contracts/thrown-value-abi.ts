@@ -9,6 +9,20 @@ export const THROWN_VALUE_EXPORTS = {
   unit: "__exn_render_char",
 } as const;
 
+/** TypeScript 5's DOM library lacks the host exception API. Only the native replay constructs a tag. */
+interface WasmExceptions {
+  Tag: new (descriptor: { parameters: ["i64"] }) => object;
+  Exception: new (
+    tag: object,
+    values: [bigint],
+  ) => {
+    is(tag: object): boolean;
+    getArg(tag: object, index: number): unknown;
+  };
+}
+
+export const wasmExceptions = (): WasmExceptions => WebAssembly as typeof WebAssembly & WasmExceptions;
+
 /** (#9181) Whether the export `name` only serves to read what the module threw, so that one without a `throw` lacks it. */
 export const readsThrownValue = (name: string): boolean => Object.values<string>(THROWN_VALUE_EXPORTS).includes(name);
 

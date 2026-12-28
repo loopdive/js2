@@ -6,7 +6,7 @@
 import { RAISED_MARK } from "../shared/contracts/native-output.js";
 import type { ProgramMain } from "./build-executable.js";
 
-const MAIN_C = String.raw`
+export const PYTHON_OUTPUT_C = String.raw`
 void js2___module_init(void);
 int32_t js2___stdout_prepare(void);
 int32_t js2___stdout_char(int32_t);
@@ -21,6 +21,11 @@ static void write_units(FILE *to, int32_t at, int32_t end) {
   }
 }
 
+`;
+
+const MAIN_C =
+  PYTHON_OUTPUT_C +
+  String.raw`
 /* The last thing in the text of a program that an exception ended: what was raised, the mark and the length of that. */
 static void report_raised(void) {
   int32_t end = js2___stdout_prepare(), mark = end, length = 0;

@@ -24,7 +24,7 @@ import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { labelOf } from "../core/labels.js";
 import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrLabelId, type IrValueId } from "../core/nodes.js";
 import { readingOf, usersIn } from "../packed/reading.js";
-import { areFinite, areWhole, fitsString, type EmitCheck } from "./bound-checks.js";
+import { areFinite, areWhole, areWords, fitsString, type EmitCheck } from "./bound-checks.js";
 import { withChecks, type CheckedLoop, type UnprovenLoop } from "./checked-loop-copies.js";
 import { countInstrs } from "./inline-small.js";
 
@@ -103,14 +103,36 @@ class LoopChoice {
   }
 
   /**
-   * Each of `loops` with the check that saves more. Where both save the same, any finite bound will do. Only a product of
-   * bounds or counters needs more than that, and the bounds of such an index are seldom large.
+   * Each of `loops` with the check that saves more. Prefer the less restrictive test on a tie. Try
+   * integer offsets only for conversions left over after both checks of the bounds alone.
    */
   private best(loops: readonly Candidate[]): readonly Trial[] {
     const finite = this.tried(loops, areFinite);
     if (finite.every(isServed)) return finite;
     const whole = this.tried(loops, areWhole);
-    return finite.map((trial, index) => (whole[index]!.saved > trial.saved ? whole[index]! : trial));
+    const best = finite.map((trial, index) => (whole[index]!.saved > trial.saved ? whole[index]! : trial));
+    const extra = best.flatMap((trial) => (isServed(trial) ? [] : this.withOffsets(trial)));
+    if (extra.length === 0) return best;
+    const words = new Map(this.tried(extra, areWords).map((trial) => [trial.loop, trial]));
+    return best.map((trial) => {
+      const checked = words.get(trial.loop);
+      return checked && checked.saved > trial.saved ? checked : trial;
+    });
+  }
+
+  /** For (offset + i) & mask, checking i alone leaves a ToInt32 in every pass.
+   * Only consider parameters, which need no code moved out of the loop. */
+  private withOffsets(trial: Trial): Candidate[] {
+    const { bounds } = trial.unproven;
+    const checked = new Set(bounds);
+    for (const { value } of trial.conversions) {
+      const sum = this.ranges.defs.get(value);
+      if (sum?.kind !== "binary" || (sum.op !== "f64.add" && sum.op !== "f64.sub")) continue;
+      for (const operand of [sum.lhs, sum.rhs])
+        if (!this.ranges.rangeOf(operand) && this.fn.params.some((p) => p.value === operand)) checked.add(operand);
+    }
+    if (checked.size === bounds.length || checked.size > bounds.length + 2) return [];
+    return [{ ...trial, unproven: { ...trial.unproven, bounds: [...checked] } }];
   }
 
   private tried(loops: readonly Candidate[], check: EmitCheck): readonly Trial[] {

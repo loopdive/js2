@@ -142,7 +142,7 @@ at `upstream/js-host-mode` (8705b0ba374aad). Run
 `node scripts/generate-direct-dom.mjs --check` to check the bindings
 against the installed TypeScript DOM declarations.
 
-Use `directDom: true` only for an embedder that provides a full document
+Use `directDom: true` only with explicit `pageAccess: "trusted"` and a full document
 without a page request observer. The benchmark harness opts in. Other
 programs keep the default page protocol. A direct module refuses a scoped
 root or an observer at instantiation. For a scoped or monitored page,

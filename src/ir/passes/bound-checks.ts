@@ -43,17 +43,32 @@ export function fitsString(width: number): EmitCheck {
   };
 }
 
-/**
- * Each bound is an integer from 0 to `GREATEST_SIZE`, which the copy reads as `n & GREATEST_SIZE`. So `y * n + x` is one
- * too. Their bits also tell -0 from 0.
- */
-export const areWhole: EmitCheck = (bounds, loop, values, out) => {
-  const rhs = values.constantWord(GREATEST_SIZE, loop, out);
-  const replaced = new Map<IrValueId, IrValueId>();
-  const tests = bounds.map((bound) => {
-    const whole = values.number({ kind: "binary", op: "js.bitand", lhs: bound, rhs }, loop, out);
-    replaced.set(bound, whole);
-    return values.haveSameBits(whole, bound, loop, out);
-  });
-  return { cond: values.all(tests, loop, out), replaced };
-};
+/** Require bit equality so that uses in the copy can still distinguish -0 from 0. */
+function checkedIntegers(small: boolean): EmitCheck {
+  return (bounds, loop, values, out) => {
+    const mask = small ? values.constantWord(GREATEST_SIZE, loop, out) : undefined;
+    const replaced = new Map<IrValueId, IrValueId>();
+    const tests = bounds.map((bound) => {
+      const whole =
+        mask === undefined
+          ? values.number(
+              {
+                kind: "unary",
+                op: "f64.convert_i32_s",
+                rand: values.word({ kind: "unary", op: "i32.trunc_sat_f64_s", rand: bound }, loop, out),
+              },
+              loop,
+              out,
+            )
+          : values.number({ kind: "binary", op: "js.bitand", lhs: bound, rhs: mask }, loop, out);
+      replaced.set(bound, whole);
+      return values.haveSameBits(whole, bound, loop, out);
+    });
+    return { cond: values.all(tests, loop, out), replaced };
+  };
+}
+
+/** A size from 0 to GREATEST_SIZE keeps y * n + x within int32 too. */
+export const areWhole = checkedIntegers(true);
+/** Signed offsets and linear loop limits can be much larger than the sides of a square. */
+export const areWords = checkedIntegers(false);

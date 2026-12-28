@@ -50,12 +50,12 @@ export function startOnPage(
 ): WebAssembly.Instance {
   if (WebAssembly.Module.imports(module).some((i) => i.module === "env" && Object.hasOwn(DOM_CALLS, i.name))) {
     const direct: WebAssembly.Instance = new WebAssembly.Instance(module, {
-      env: domImports({ domRoot }, () => direct.exports),
+      env: domImports({ pageAccess: "trusted", domRoot }, () => direct.exports),
       ...domStrings(),
     });
     return direct;
   }
-  const page = new PageHost({ domRoot }, () => instance.exports as Record<string, Function>);
+  const page = new PageHost({ pageAccess: "trusted", domRoot }, () => instance.exports as Record<string, Function>);
   const instance: WebAssembly.Instance = new WebAssembly.Instance(module, {
     [EMBEDDER_PAGE.module]: { [EMBEDDER_PAGE.name]: page.exchange },
   });
