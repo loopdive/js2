@@ -57,6 +57,7 @@ const processParts = (mentions: Mentions): readonly string[] =>
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["util", ["internal/util/comparisons", ...WARNINGS]],
   ["assert", ["internal/util/comparisons"]],
+  ["internal/fs/glob", ["internal/deps/minimatch/index"]],
   // The files of the algorithms whose keys js2 can make.
   ["internal/crypto/webcrypto", ["webidl", "mac", "aes", "hkdf", "pbkdf2"].map((name) => `internal/crypto/${name}`)],
   // UTF-16, in a Node without ICU.
@@ -96,6 +97,22 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
 
 /** By a file of `lib/`: the modules behind getters and functions of its exports, in a program that names one of these. */
 const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
+  [
+    "internal/blob",
+    [
+      { name: "internal/webstreams/readablestream", members: ["stream", "textStream"] },
+      { name: "internal/webstreams/encoding", members: ["textStream"] },
+      { name: "internal/per_context/domexception", members: ["openAsBlob"] },
+    ],
+  ],
+  [
+    "internal/url",
+    [
+      { name: "internal/blob", members: ["createObjectURL"] },
+      { name: "internal/crypto/random", members: ["createObjectURL"] },
+    ],
+  ],
+  ["path", [{ name: "internal/fs/glob", members: ["matchesGlob"] }]],
   ["crypto", [{ name: "internal/crypto/webcrypto", members: ["webcrypto", "subtle", "getRandomValues"] }]],
   ["async_hooks", [{ name: "internal/async_local_storage/async_context_frame", members: ["AsyncLocalStorage"] }]],
   ["internal/util/inspect", [{ name: "buffer", members: ["ArrayBuffer", "SharedArrayBuffer"] }]],
@@ -184,9 +201,10 @@ const loadsHere = (library: LibraryFiles, id: string): boolean => missingParts(l
 /** What an ordinary use of `file` loads later. */
 function firstUses(library: LibraryFiles, file: LibraryFile, mentions: Mentions, isCut: boolean): string[] {
   const { id, process, requires, lazyExports } = file;
+  const lazy = file.standIn ? [] : (FIRST_USE_OF.get(id) ?? []);
   const later = isCut
     ? requires.filter(({ lazy }) => lazy)
-    : [...lazyExports, ...(FIRST_USE_OF.get(id) ?? [])].filter(({ members }) => members.some(mentions));
+    : [...lazyExports, ...lazy].filter(({ members }) => members.some(mentions));
   return [
     ...(FIRST_USE.get(id) ?? []),
     ...(!id.startsWith("internal/") && process.includes("emitWarning") ? WARNINGS : []),
@@ -235,8 +253,12 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
 const ownPart = (library: LibraryFiles, parts: readonly string[]): OwnPart => ({
   texts: [
-    // `runtime/loader.js` calls it when the module has loaded.
-    { name: "loader", text: 'requireBuiltin("internal/util/debuglog").initializeDebugEnv;' },
+    // `runtime/loader.js` calls these when their modules load. The cutter ignores absent modules.
+    {
+      name: "loader",
+      text: `requireBuiltin("internal/util/debuglog").initializeDebugEnv;
+             requireBuiltin("internal/url").installObjectURLMethods;`,
+    },
     ...parts.map((name) => ({ name, text: library.runtime(name)! })),
   ],
   process: library.runtime("process")!,
@@ -253,13 +275,22 @@ export const shippedFiles = (
   modules: ModuleUses,
   mentions: Mentions,
   parts: readonly string[] = [],
-): CutLibrary =>
-  cutFiles(
-    libraryFiles(library, [...modules.keys()], mentions, cutByMember(library, modules)),
+): CutLibrary => {
+  // Copying buffer's enumerable properties reads File even when the program
+  // never mentions its name. Keep the providers recorded by defineLazyProperties.
+  const roots = new Set(modules.keys());
+  if (modules.get("buffer") === "all") {
+    for (const { name } of library.file("buffer")?.lazyExports ?? []) {
+      if (loadsHere(library, name)) roots.add(name);
+    }
+  }
+  return cutFiles(
+    libraryFiles(library, [...roots], mentions, cutByMember(library, modules)),
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
     ownPart(library, parts),
   );
+};
 
 /**
  * An expression: the function `(gaps, cwd) => require` for what `taken` has of the public modules. What the program

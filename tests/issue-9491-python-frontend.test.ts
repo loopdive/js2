@@ -145,7 +145,7 @@ it("refuses what it would not run as Python does", () => {
       /line 4, column 1: A.__repr__\(\) may run before 'name' has a value/,
     "class A:\n    def __init__(self):\n        self.x = 1\ndef __init__(a: A) -> None:\n    a.y = 3":
       /A has no field 'y'/,
-    "class A:\n    def f(self) -> int:\n        return __g()": /names with two underscores in front/,
+    "class A:\n    def f(self) -> int:\n        return __g()": /the function '_A__g' is not defined or not supported/,
     "print(len('a'))\nlen = 5": /'len' is a variable, no function/,
     "class A:\n    def list(self) -> int:\n        return 1\n    def all(self) -> list[int]:\n        return [1]":
       /'list' can be the method of the class here/,

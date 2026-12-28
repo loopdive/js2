@@ -134,10 +134,6 @@ const MORE: Record<string, string> = {
   "declare field assigned in the constructor, values summed": `class C { declare a: number; b = 2; constructor() { this.a = 40; } }\nfunction run(): string { const c = new C(); let n = 0; for (const k in c) n += (c as any)[k]; return String(n); }`,
 };
 
-// #8896 gap: the text of an `eval` that stores a number under a method's name is refused.
-const REFUSED = "eval of a string (sorted)";
-
 rowsAgreeWithNode(runRows({ ...CASES, ...NOT_SIMPLE, ...WRITER_ALIASES, ...MORE }), {
-  isGap: (title) => title === REFUSED,
   compile: { skipSemanticDiagnostics: true },
 });

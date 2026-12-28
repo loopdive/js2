@@ -28,6 +28,7 @@
  */
 
 import type { RuntimeGroupFingerprint } from "./emit/canonical-recgroup.js";
+import type { WasiVersion } from "./shared/contracts/wasi-version.js";
 
 /** What a module asks of its embedder: the time, an alarm clock, random bits or its page. */
 export interface ImportIntent {
@@ -44,6 +45,7 @@ export interface ImportDescriptor {
   intent: ImportIntent;
 }
 
+export type { WasiVersion } from "./shared/contracts/wasi-version.js";
 export type { ExportBoundaryKind, ExportSignature } from "./ir/types.js";
 export type {
   HostImportInventoryEntry,
@@ -143,7 +145,9 @@ export interface CompileResult {
   explanation?: import("./compile-explain.js").CompileExplanationV1;
   /** (#9476) What the compiler could not prove and what that costs, by function. Only from the IR path. */
   performanceReport?: import("./ir/text/performance-report.js").PerformanceReport;
-  /** WIT interface definition (only from the whole-program entry, with its `wit` option) */
+  /** Encoded component when requested. `binary` remains the core module. */
+  component?: Uint8Array;
+  /** Interface definition with `wit` or `component`. */
   wit?: string;
   /** Whether the source declares an exported main() function */
   hasMain: boolean;
@@ -212,7 +216,7 @@ export type { WasmBranchProfile } from "./emit/branch-hints.js";
  * Options controlling a compile: target backend, string representation, optimization, diagnostics, host/platform
  * surface, and output artifacts. Every field is optional; the default is a standalone WasmGC module.
  *
- * `compile()` refuses `wit`, `link`, `hostBridge: "always"`, `exceptionKindExport`, `hostServices`, `utf8Storage`, `safe`,
+ * `compile()` refuses `link`, `hostBridge: "always"`, `exceptionKindExport`, `hostServices`, `utf8Storage`, `safe`,
  * `hardened`, `strictJsSyntax`, `scriptGoal`, `inferModuleStrictArguments: false`, `sharedExceptionTag` and the
  * `standalone…` options with an error that names them: only the whole-program entry of this repository's own tools
  * takes them. `OPTION_RULES` in `src/ir-option/options.ts` says what happens to each option.
@@ -467,6 +471,10 @@ export interface CompileOptions extends PreparedProfileOptions {
   checkTypes?: boolean;
   /** Skip semantic diagnostics for faster compilation (checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
+  /** WASI command format. 0.1 emits a core module. 0.2, 0.3 and latest also return a component and WIT. */
+  wasiVersion?: WasiVersion;
+  /** Build a standalone library or a WASI command component (default 0.2) with @bytecodealliance/jco. */
+  component?: boolean;
   /** Generate a WIT (WebAssembly Interface Types) file from exported functions.
    *  When set, the result will include a `wit` field with the WIT interface definition.
    *  Value can be true (derive package name from fileName/moduleName) or an object with

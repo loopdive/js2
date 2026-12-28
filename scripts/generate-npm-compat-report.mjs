@@ -41,7 +41,6 @@ import {
   packagePerfEntry,
   resolvedDriverProgram,
 } from "./lib/npm-compat-driver-program.mjs";
-import { optimizeBinaryAsync } from "../src/optimize.ts";
 
 import { loadRuntimeInput } from "../tests/dogfood/acorn-runtime-input.mjs";
 import { runHarness as runAcorn } from "../tests/dogfood/acorn-harness.mjs";
@@ -96,6 +95,7 @@ import { setupNpmCompatCatalogPackage } from "../tests/dogfood/npm-compat-catalo
 import {
   buildNpmCompatPerfDriver,
   getNpmCompatPerfSpec,
+  withProbeEnvironment,
   labelDriverShapeRefusal,
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
 } from "../tests/dogfood/npm-compat-perf-specs.mjs";
@@ -127,7 +127,7 @@ import {
   upstreamSuiteEvidence,
   withTestAccounting,
 } from "./lib/npm-compat-playground.mjs";
-import { abortSiteOf, renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
+import { renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
 
 import {
   downloads as NPM_DOWNLOADS_SNAPSHOT,
@@ -136,7 +136,13 @@ import {
   hasPopularEntry,
   declarationsOnly,
 } from "../tests/dogfood/popular/setup.mjs";
-import { checkDeclarations, compareModuleSamples, sampleEvidence } from "../tests/dogfood/popular/evidence.mjs";
+import {
+  checkDeclarations,
+  compareModuleSamples,
+  laneRuntimeError,
+  replaySampleErrors,
+  sampleEvidence,
+} from "../tests/dogfood/popular/evidence.mjs";
 import { createPackageEntryHarness } from "../tests/dogfood/package-entry-harness.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -424,12 +430,6 @@ function renderModuleInitThrow(error, instance) {
   return `${text}: the module publishes no __exn_render_* exports (see #6666)`;
 }
 
-/** A trap at a run-time abort site names the dynamic operation the Prepared path could not perform (#7486). */
-function laneRuntimeError(error, instance, abortSites) {
-  const site = abortSiteOf(instance, abortSites);
-  return renderHarnessThrownText(error, instance) + (site ? ` (abort site in ${site.name}: ${site.detail})` : "");
-}
-
 function refusalRecord(build) {
   return {
     status: build.stage === "host-import" ? "host-import-error" : "compile-error",
@@ -450,8 +450,9 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
+  const compileOptions = lane.target === "linear" ? LINEAR_COMPILE : { target: "standalone" };
   const build = await compilePreparedBenchmark(lane.program, {
-    ...(lane.target === "linear" ? LINEAR_COMPILE : { target: "standalone" }),
+    ...compileOptions,
     // The lane's checksum against Node says whether the operation reached such code.
     unsupportedCode: "throw",
   });
@@ -465,7 +466,7 @@ async function buildPreparedLaneBinary(lane, fail) {
   }
   writeUnoptimizedInspectBinary(build.binary);
   const optimized = await optimizeStandaloneLaneBinary(build.binary, {
-    optimize: optimizeBinaryAsync,
+    target: compileOptions.target,
     requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
     deadline: standaloneOptimizationDeadline(),
     preserveNames: preserveDebugNames,
@@ -587,18 +588,21 @@ async function measurePreparedLane(lane) {
       ...timings,
       firstBatchDurationMs,
       ...(lane.sampleCount && Number.isFinite(expectedChecksum)
-        ? { apiTests: compareModuleSamples(lane, module) }
+        ? { apiTests: compareModuleSamples(lane, module, undefined, abortSites) }
         : {}),
     });
   }
   const checked = { ...timings, firstBatchDurationMs, expectedChecksum, actualChecksum };
   if (lane.sampleCount) {
-    checked.apiTests = compareModuleSamples(lane, module, wasmBatch);
+    checked.apiTests = compareModuleSamples(lane, module, instance, abortSites);
     const tests = checked.apiTests;
     if (tests.status === "blocked") {
-      const status = tests.cases.some((test) => test.error !== undefined) ? "runtime-error" : "oracle-unavailable";
+      const status = tests.phase === "setup" ? "runtime-error" : "oracle-unavailable";
       return fail(status, tests.reason, { phase: "api", ...checked });
     }
+    const thrown = tests.cases.find((test) => test.error !== undefined);
+    if (thrown)
+      return fail("runtime-error", `Input ${thrown.seed} threw ${thrown.error}`, { phase: "api", ...checked });
     if (tests.passed !== tests.total)
       return fail("result-mismatch", "One or more API inputs differed from Node", { phase: "api", ...checked });
   }
@@ -907,7 +911,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     } catch (error) {
       return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
     }
-    const record = await measurePreparedLane({
+    const probe = {
       inputMode,
       sampleOp: spec.sampleOp,
       program,
@@ -916,7 +920,17 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
       nodeOperation: dynamic
         ? (seed, index) => spec.nativeOperation(nativeModule, spec.dynamicInput(spec.staticInput, seed, index))
         : () => spec.nativeOperation(nativeModule, spec.staticInput),
-    });
+    };
+    const record = await measurePreparedLane(probe);
+    if (perfOnly && inspectRuntimeErrors) {
+      try {
+        for (const { seed, reason } of await replaySampleErrors(probe, record.apiTests, compilePreparedBenchmark)) {
+          console.error(`[npm-compat] diagnostic replay only, input ${seed} — ${reason}`);
+        }
+      } catch (error) {
+        console.error("[npm-compat] diagnostic replay failed", errorText(error));
+      }
+    }
     return record.status === "compile-error"
       ? { ...record, diagnostic: labelDriverShapeRefusal(spec, record.diagnostic) }
       : record;
@@ -928,7 +942,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const lanes = await resolveStandalonePerfLanes({
     bounded: !perfOnly,
     selected: SELECTED_PERF_LANES,
-    inProcess: measureLane,
+    inProcess: (lane) => withProbeEnvironment(spec, () => measureLane(lane)),
     inChild: (lane) => perfLaneInChild(name, lane),
   });
   return packagePerfRecord(spec.sampleOp, lanes, spec.workloadId);
@@ -1662,9 +1676,9 @@ const summary = {
     compilerPath: PREPARED_COMPILER_PATH,
     optimizationLevels: { standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL },
     optimizationPassPolicy:
-      "Binaryen O4 is requested. Standardized-EH modules may omit only the unsupported Flatten pass; the omission is recorded on each affected lane. " +
-      "Standalone lanes lower the level when the raw module is too large or the lane budget too small for it, or when a level fails; " +
-      "the level that produced the measured artifact is recorded as optimizationLevel, with optimizationLevelRequested, optimizationLevelReason and optimizationAttempts beside it (#6742).",
+      "The report requests Binaryen O4 and the compiler's static branch hints for WasmGC. No branch profile is used. " +
+      "Each lane records any omission of the unsupported Flatten pass. Size, time or optimizer failures can lower the level. " +
+      "See optimizationLevel for the measured build and optimizationLevelRequested, optimizationLevelReason and optimizationAttempts for the budget decisions (#6742).",
     inputModes: {
       "compile-time-static": "package, test driver, and fixed inputs are visible to the Wasm compiler",
       "runtime-dynamic":

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8513, #9352) The regions of the calls that come from the host. Each exported function has one of its own. A host that
-// needs several calls for one call of the program, to carry values in and out, puts one region around them: between the
-// calls the values refer to each other, so only all of them together can go.
+// (#8513, #9352) The regions of the calls that come from the host. Each exported function has one of its own, unless
+// it makes nothing. A host that needs several calls for one call of the program, to carry values in and out, puts one
+// region around them: between the calls the values refer to each other, so only all of them together can go.
 
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Instr } from "../../wasm/model/instructions.js";
@@ -69,10 +69,11 @@ export class HostRegions {
   }
 
   /** The function a host calls as `name`. The program itself calls `callee`. */
-  entry(name: string, callee: Callee): number {
+  entry(name: string, callee: Callee, makesNothing: boolean): number {
     const around = this.#around;
     if (around !== undefined && name === VALUES_BEGIN) return this.#begin(callee, around);
     if (around !== undefined && name === VALUES_END) return this.#end(callee, around);
+    if (makesNothing) return callee.index;
     if (this.#keepsNothing) return this.#callKeepingNothing(callee);
     // The collector does not know the value that JavaScript hands to a reader.
     return this.#call(callee, readsThrownValue(name) ? [] : this.#collect());

@@ -48,12 +48,22 @@ export const popularSpecs = {
   "strip-ansi": probe("stripAnsi(text).length", ["\x1b[31mred\x1b[0m", "hello", "\x1b[1mX"], (p, s) => p(s).length),
   "ansi-regex": probe("ansiRegex().test(text)", ["\x1b[1m", "plain", "\x1b[32mgreen"], (p, s) => Number(p().test(s))),
   tslib: probe("__assign({}, object).n", ["x", "xx", "xxx"], (p, s) => p.__assign({}, { n: s.length }).n, true),
-  "supports-color": probe(
-    "createSupportsColor(stream)",
-    ["1", "0", "true"],
-    (p, s) => p.createSupportsColor({ isTTY: s === "1" }, { sniffFlags: false }).level || 0,
-    true,
-  ),
+  "supports-color": Object.freeze({
+    ...probe(
+      "createSupportsColor(stream)",
+      ["1", "0", "true"],
+      (p, s) => p.createSupportsColor({ isTTY: s === "1" }, { sniffFlags: false }).level || 0,
+      true,
+    ),
+    // GitHub Actions on a Unix terminal. Clear earlier overrides (including Azure Pipelines).
+    environment: Object.freeze({
+      CI: "true",
+      GITHUB_ACTIONS: "true",
+      TERM: "xterm",
+      FORCE_COLOR: null,
+      TF_BUILD: null,
+    }),
+  }),
   chalk: probe(
     "Chalk.red(text).length",
     ["fail", "log", "error"],

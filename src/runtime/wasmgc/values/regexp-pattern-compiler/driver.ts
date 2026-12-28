@@ -18,9 +18,11 @@ import {
   RE_FLAG_U,
   RE_FLAG_V,
 } from "../../../contracts/regexp-bytecode.js";
-import type { FuncHandle, TypeHandle, ValType } from "../../../../wasm/model/instructions.js";
+import { finishRegExpMatcher, RE_FIELD_FLAGS, REGEXP_ORIGINAL_SOURCE_FIELD } from "../regexp-carrier-layouts.js";
+import type { FuncHandle, GlobalHandle, TypeHandle, ValType } from "../../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
+import { CLASS_BUCKETS } from "../regexp-class-table.js";
 import { indexPlainWordAlternatives } from "./indexed-alternatives.js";
 import { defineCaseImages } from "./case-images.js";
 import { defineCoreHelpers } from "./core.js";
@@ -76,6 +78,7 @@ import {
   F_PROG,
   F_PROPS,
   F_RP,
+  F_RLEN,
   F_SBASE,
   F_SLEN,
   F_SOFF,
@@ -96,8 +99,8 @@ import {
 export interface RegExpPatternCompilerDriverOperands {
   /** Flat native string struct `{ len, off, data }`, the result of `flattenFuncIdx`. */
   flatStringTypeIdx: TypeHandle;
-  /** Append the prepared matcher tail: the capture-name table and `[[OriginalSource]]`. */
-  preparedFields?: boolean;
+  /** Most recent successful compilation, initially null in each program. */
+  lastMatcher: GlobalHandle;
   indexedWordAlternatives?: boolean;
   /** `$NativeRegExp` carrier struct. */
   regexpTypeIdx: TypeHandle;
@@ -105,7 +108,7 @@ export interface RegExpPatternCompilerDriverOperands {
   flattenFuncIdx: FuncHandle;
   /** Constructs and throws `SyntaxError("Invalid regular expression")`. */
   throwSyntax: NeutralInstr[];
-  /** Applied to the new carrier on the stack, leaving it there (the JS host's #6978 registration, or nothing). */
+  /** Escape the public source before publishing the matcher, leaving it on the stack. */
   afterCreate: NeutralInstr[];
 }
 
@@ -119,6 +122,24 @@ export function defineRegExpPatternCompilerHelpers(E: RxEnv, prepared = false): 
 }
 
 const THROWN: ValType = { kind: "externref" };
+
+function reuseMatcher(operands: RegExpPatternCompilerDriverOperands, pattern: X, bits: X): X {
+  // Only the private matcher is shared. Each construction still validates its flags and
+  // allocates a fresh wrapper with its own lastIndex. compile() replaces the wrapper's slot.
+  const last = (): X => [{ op: "global.get", index: operands.lastMatcher }];
+  const saved = (field: number): X => [...last(), { op: "record.get", type: operands.regexpTypeIdx, field }];
+  return [
+    ...if_(eqz([...last(), { op: "object.is_null" }]), [
+      ...if_(
+        and(
+          [...saved(REGEXP_ORIGINAL_SOURCE_FIELD), ...pattern, { op: "object.same" }],
+          eq(saved(RE_FIELD_FLAGS), bits),
+        ),
+        ret(last()),
+      ),
+    ]),
+  ];
+}
 
 export function buildRegExpPatternCompilerDriverBody(
   E: RxEnv,
@@ -154,6 +175,7 @@ export function buildRegExpPatternCompilerDriverBody(
   init[F_UMODE] = flag(RE_FLAG_U | RE_FLAG_V);
   init[F_NODES] = newArr(96);
   init[F_RP] = newArr(32);
+  init[F_RLEN] = c(CLASS_BUCKETS); // Zeroed prefix reserved for sharing class tables at emission.
   init[F_NAMES] = newArr(2);
   init[F_NPOOL] = newArr(2);
   init[F_PAIRS] = newArr(0);
@@ -194,6 +216,7 @@ export function buildRegExpPatternCompilerDriverBody(
     ...helper("drain"),
   ];
   const body: X = [
+    ...reuseMatcher(operands, get(PATTERN), get(FBITS)),
     ...set(FLAT, call(operands.flattenFuncIdx, get(PATTERN))),
     ...init.flat(),
     { op: "record.new", type: E.st },
@@ -223,21 +246,16 @@ export function buildRegExpPatternCompilerDriverBody(
     ...trimmed(PROG, F_PROG, mul(field(F_PC), c(3))),
     ...trimmed(CTAB, F_CTAB, field(F_CLEN)),
     ...(operands.indexedWordAlternatives ? indexPlainWordAlternatives(E, L, PROG, FBITS, flat) : []),
-    // $NativeRegExp { flags, nGroups, prog, classTable, source, nScratch,
-    //                 lastIndex, lastIndexRaw, lastIndexRawPresent, nonWritable }
     ...get(FBITS),
     ...add(field(F_NCAP), c(1)),
     ...get(PROG),
     ...get(CTAB),
     ...get(PATTERN),
     ...field(F_NSCR),
-    { op: "f64.const", value: 0 },
-    { op: "value.null" },
-    ...c(0),
-    ...c(0),
-    ...(operands.preparedFields ? [...replacementNameTable(E, L, field, get(STATE)), ...get(PATTERN)] : []),
-    { op: "record.new", type: operands.regexpTypeIdx },
+    ...finishRegExpMatcher(operands.regexpTypeIdx, [...replacementNameTable(E, L, field, get(STATE)), ...get(PATTERN)]),
     ...operands.afterCreate,
+    { op: "global.set", index: operands.lastMatcher },
+    { op: "global.get", index: operands.lastMatcher },
   ];
   return { locals: L.defs, body: resolveLabels(body) };
 }

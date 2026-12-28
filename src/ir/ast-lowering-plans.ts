@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { NamespaceAccess } from "./modules/module-export-resolution.js";
 import type { IrSourceId, IrUnitId } from "./identity.js";
 import type { IrHostDateSnapshotGetter } from "./core/date-callables.js";
 import { type IrConst, type IrClosureSignature, type IrFuncRef, type IrGlobalRef, type IrType } from "./nodes.js";
@@ -738,7 +739,7 @@ export interface IrFromAstResolver
    */
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
   /** (#8093) `ns.x` of a namespace import `ns`: the home of the export `x` names (§10.4.6.8 [[Get]]). */
-  resolveNamespaceExport?(access: ts.PropertyAccessExpression): ModuleBindingGlobal | undefined;
+  resolveNamespaceExport?(access: NamespaceAccess): ModuleBindingGlobal | undefined;
   ownsScriptVarProperty?(node: ts.VariableDeclaration | ts.FunctionDeclaration): boolean;
   ownsEvalVar?(node: ts.Node): boolean;
   readsEvalGlobalProperty?(node: ts.Identifier): boolean;

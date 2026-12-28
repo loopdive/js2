@@ -992,6 +992,11 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ordinaryObject: k.layouts.object,
     bigints: k.bigints,
     sourceObjects: k.sourceObjects.served,
+    errorMakers: Object.freeze([
+      ...(pack.errorCreate ? [pack.errorCreate] : []),
+      pack.substrate.errors.newTypeError,
+      ...Object.values(pack.substrate.errors.raised),
+    ]),
     completionScope: pack.completionScope,
     unavailable: pack.requirements.description.unavailable,
   });
@@ -1071,7 +1076,7 @@ export function fillNativeRealmResources(
         defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)
           .functions[1]!,
       });
-    if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
+    if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel, pack.requirements.program.wholeRuntime === true);
     if (k.buffers)
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
         arrays: k.arrays,

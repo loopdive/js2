@@ -21,9 +21,12 @@ function textOf(unitAt: NumberFunction, length: number, from = 0): string {
   return text;
 }
 
+/** Answers the length of the text so far. The host calls it before it asks for the text. */
+export const PREPARE_OUTPUT = "__stdout_prepare";
+
 /** Everything the module printed, or what follows the first `from` code units of it. A module without a text sink of its own printed nothing here. */
 export function printedText(exports: Exports | undefined, from = 0): string {
-  const prepare = numberFunction(exports, "__stdout_prepare");
+  const prepare = numberFunction(exports, PREPARE_OUTPUT);
   const unitAt = numberFunction(exports, "__stdout_char");
   if (!prepare || !unitAt) return "";
   let length = 0;

@@ -738,6 +738,7 @@ export function fillNativeStringValueResources(
         readonly ordinaryObject: TypeReservation;
         readonly bigints: NativeBigIntReservations;
         readonly sourceObjects: readonly { readonly feature: string; readonly token: FunctionReservation }[];
+        readonly errorMakers: readonly FunctionReservation[];
       }
     | undefined,
   module?: {
@@ -776,6 +777,7 @@ export function fillNativeStringValueResources(
     module.programTexts = {
       oversized: oversizedNativeTexts(tx, pack.strings),
       keepSourceText: keeper?.token.handle,
+      makeError: realm?.errorMakers.map(({ handle }) => handle) ?? [],
     };
     if (pack.output) module.copyingConcat = copyingConcatSlots(tx, pack.output);
     const strictEq = pack.number?.dynamicValues?.strictEq;

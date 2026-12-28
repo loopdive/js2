@@ -47,7 +47,8 @@ Everything else:
 
 - Of the globals that js2 adds to the language (`setTimeout`, `URL`, `TextDecoder` and the like) a text finds those that
   the program itself names. `console` is always there, `Atomics` never.
-- `Function` brings QuickJS where the program calls it, extends it or stores it in a variable. As a member of a list or a
+- `Function` brings QuickJS where the program calls it, extends it or stores it in a variable that it does more with than
+  compare (`value instanceof AsyncFunction`) or ask for its type. As a member of a list or a
   record (`{ type: Function }`), as an argument, and as the `constructor` of some function in a variable it does not: a
   call of that with a text throws an error.
 - `import()` and `import` in a text do not work.

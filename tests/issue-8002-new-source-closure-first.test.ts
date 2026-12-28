@@ -11,7 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
-import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
+import { importCount, physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import { requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -75,6 +75,10 @@ it(
   "a source constructor takes the layout test and never the held built-in's identity test",
   async () => {
     const mod = await emitted(counted);
+    // The layout test only needs to exclude metadata carriers. It never needs a builtin ordinal.
+    const matchCallers = callersOf(mod, "builtins:match");
+    expect(matchCallers.length).toBeGreaterThan(0);
+    expect(matchCallers.filter((name) => name.endsWith("has-source-closure-layout"))).toEqual([]);
     const entries = (suffix: string) => {
       const fns = mod.functions.filter((fn) => fn.name?.endsWith(suffix));
       expect(fns.map((fn) => fn.name)).toHaveLength(1);
@@ -82,6 +86,7 @@ it(
     };
     entries("has-source-closure-layout");
     entries("%BigInt%:getter");
+    entries("builtins:match");
     expect(mod.functions.some((fn) => fn.name?.includes("%Symbol%"))).toBe(false);
     const exports = instantiate(mod);
     (exports.__module_init as () => void)();
@@ -89,6 +94,34 @@ it(
     // Every `new` tests the layout once; only the callee that is not a source closure (`H`) reads BigInt to compare.
     expect(count("has-source-closure-layout")).toBe(NEWS + 1);
     expect(count("%BigInt%:getter")).toBeLessThanOrEqual(2);
+    expect(count("builtins:match")).toBeLessThan(NEWS);
+  },
+  SLOW,
+);
+
+it(
+  "rejects a matching builtin from another instance when reading function slots",
+  async () => {
+    const mod = await emitted(counted);
+    for (const [name, suffix] of Object.entries({
+      builtin: "%BigInt%:getter",
+      source: "has-source-closure-layout",
+      bag: "builtins:bag",
+    })) {
+      const position = mod.functions.findIndex((fn) => fn.name.endsWith(suffix));
+      expect(position, suffix).toBeGreaterThanOrEqual(0);
+      mod.exports.push({ name, desc: { kind: "func", index: importCount(mod, "func") + position } });
+    }
+    const local = instantiate(mod);
+    const foreign = instantiate(mod);
+    const own = (local.builtin as () => unknown)();
+    const other = (foreign.builtin as () => unknown)();
+    const source = local.source as (v: unknown) => number;
+    const bag = local.bag as (v: unknown) => unknown;
+    expect(source(own)).toBe(0);
+    expect(source(other)).toBe(0);
+    expect(bag(own)).not.toBeNull();
+    expect(() => bag(other)).toThrow(WebAssembly.Exception);
   },
   SLOW,
 );
