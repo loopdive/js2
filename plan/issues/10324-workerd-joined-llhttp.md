@@ -35,9 +35,10 @@ related: [10241, 10310]
 The [workerd example](../../examples/workerd-node/README.md) now offers a
 single command containing Node's HTTP library and js2-compiled llhttp.
 The linker reuses the existing numeric code copier, matches imports to
-the command and gives QuickJS private memory. The parser reads the WASI
-buffer in memory zero. Only trusted, table-free C libraries with compatible
-memory layout and a single reactor entry point are supported.
+the command and gives optional QuickJS code private memory. The example
+needs no QuickJS after the upstream merge. It has a single memory, where
+the parser reads the WASI buffer. Only trusted, table-free C libraries with
+compatible memory layout and a single reactor entry point are supported.
 
 Both parser interfaces matched Clang on 741 inputs each. The two combined
 builds produced callback records in the server's own memory. All seven
@@ -48,5 +49,5 @@ The [latency and throughput measurements](../../examples/workerd-node/README.md#
 cover 9,600 sequential requests, 12,544 concurrent requests and a separate
 6,400-request control for reuse. Direct calls and SIMD gave no repeatable
 latency gain. Increasing idle capacity helped the single-threaded server.
-With eight idle slots, workerd threads improved median throughput by 45%.
+With eight idle slots, workerd threads improved median throughput by 89%.
 Native Node remained faster.

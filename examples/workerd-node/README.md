@@ -98,12 +98,11 @@ WASI buffer. The binding reads the records in place and calls `llhttp_finish`
 on completion. The worker uses the ordinary [socket adapter](socket.js)
 without descriptor 5 or a second parser instance.
 
-The command and the C library share memory zero. Node buffers still live
-in GC arrays and require copies. The optional QuickJS runtime for dynamic
-code has a private memory inside the same module to keep its heap separate
-from the C stack and data. This requires a runtime with Wasm multi-memory.
-Use workerd for this command. The Node reference runs the JS application
-directly.
+The command and the C library share a single linear memory. Node buffers
+still live in GC arrays and require copies. The example runs no dynamic
+code, so the build omits QuickJS. If a program also needs the optional
+QuickJS engine, the linker gives its heap a private memory inside that
+same module. This case requires Wasm multi-memory.
 
 `scalar` uses the existing 64-bit transfers. `joined` uses Wasm SIMD
 `v128.load` and `v128.store` for full 16-byte blocks and byte operations
@@ -180,37 +179,39 @@ the timer. The `fresh` mode includes instantiation on every request.
 
 Measured on 2026-12-28 on a shared Apple M4 with Node 25.9.0
 (llhttp 9.3.1) and workerd 1.20261223.1. The compiled C parser comes
-from Node 24.24.0 (llhttp 9.5.0). Values show **p50 / p95 in milliseconds**
-with the header adapter and no workerd thread pool. Both POST requests
+from Node 24.24.0 (llhttp 9.5.0). The binaries were built at
+`b1dc741b33aced`. Values show **p50 / p95 in milliseconds** with
+the header adapter and no workerd thread pool. Both POST requests
 use `/echo`.
 
 | Mode | GET / | POST 4 KiB | POST 64 KiB |
 | --- | ---: | ---: | ---: |
-| `node` | 0.372 / 1.050 | 0.534 / 1.650 | 0.649 / 1.688 |
-| `native` | 0.913 / 2.363 | 1.186 / 2.617 | 1.877 / 4.632 |
-| `fresh` | 4.640 / 8.157 | 6.973 / 12.946 | 32.683 / 65.809 |
-| `persistent` | 1.662 / 5.474 | 3.961 / 9.004 | 26.121 / 61.323 |
-| `original` | 3.484 / 7.434 | 4.231 / 8.117 | 9.006 / 15.424 |
-| `llhttp` | 3.255 / 6.273 | 4.020 / 6.833 | 9.009 / 17.009 |
-| `scalar` | 3.355 / 7.495 | 4.047 / 7.244 | 9.281 / 16.097 |
-| `joined` | 3.393 / 8.532 | 4.053 / 10.236 | 9.228 / 19.733 |
+| `node` | 0.394 / 0.880 | 0.561 / 1.210 | 0.679 / 1.430 |
+| `native` | 0.970 / 1.732 | 1.268 / 2.507 | 1.883 / 4.333 |
+| `fresh` | 4.072 / 7.941 | 6.288 / 10.567 | 33.732 / 95.615 |
+| `persistent` | 1.569 / 3.451 | 3.618 / 5.580 | 28.593 / 73.205 |
+| `original` | 3.070 / 6.139 | 3.736 / 7.040 | 8.742 / 14.955 |
+| `llhttp` | 3.062 / 7.402 | 3.665 / 6.871 | 8.620 / 23.037 |
+| `scalar` | 2.935 / 7.746 | 3.582 / 10.150 | 8.758 / 31.414 |
+| `joined` | 3.066 / 8.230 | 3.682 / 14.550 | 8.605 / 25.386 |
 
 Native Node had the lowest median for all three cases. Median latency
-for `joined` was 9.1, 7.6 and 14.2 times that of native Node. Relative to
-the two-module build the medians rose by 4.2%, 0.8% and 2.4%. The ordering
-changed across rounds. For the 64 KiB echo each build won four rounds.
+for `joined` was 7.8, 6.6 and 12.7 times that of native Node. Relative to
+the two-module build the medians changed by +0.1%, +0.5% and -0.2%.
+The linked SIMD build had the lower median in 2, 3 and 4 of eight
+rounds, respectively.
 
-SIMD changed the medians by +1.1%, +0.2% and −0.6% relative to `scalar`.
-It won three, four and three of the eight rounds respectively. The p95
-latencies were higher here. These runs show no consistent latency gain
-from either linking or SIMD. Other jobs ran on this machine. Timings
-cover the entire request, including the WASI adapter, copies and
-application code. They cannot establish parser-only performance.
+SIMD changed the medians by +4.4%, +2.8% and -1.7% relative to `scalar`.
+It won 2, 3 and 4 of the eight rounds respectively. The 4 KiB p95 was
+14.550 ms with SIMD versus 6.871 ms with two modules. There was no
+consistent latency gain. Other jobs ran on this machine. Timings cover
+the entire request, including the WASI adapter, copies and application code.
+They cannot establish parser-only performance.
 
-The compact module was 1,562,740 bytes. The original Node build was
-13,504,441 bytes with the JS parser. The two-module C build used a
-13,320,923-byte server and an 80,565-byte parser. The combined command
-was 13,419,045 bytes for `scalar` and 13,419,311 bytes for `joined`.
+The compact module was 1,513,376 bytes. The original Node build was
+9,514,504 bytes with the JS parser. The two-module C build used a
+9,402,408-byte server and an 80,565-byte parser. The combined command
+was 9,484,247 bytes for `scalar` and 9,484,513 bytes for `joined`.
 
 ## Parallel HTTP throughput
 
@@ -223,15 +224,16 @@ the median requests per second across rounds.
 
 | Mode | Default workerd | With `--multithreaded` | First calls, default / threaded |
 | --- | ---: | ---: | ---: |
-| `llhttp` | 98 | 1,327 | 77.3% / 0.6% |
-| `scalar` | 81 | 1,220 | 78.1% / 0.5% |
-| `joined` | 89 | 1,140 | 77.5% / 0.7% |
+| `llhttp` | 72 | 1,133 | 79.0% / 0.6% |
+| `scalar` | 77 | 1,009 | 79.1% / 0.9% |
+| `joined` | 70 | 1,069 | 79.3% / 0.5% |
 
-Native Node reached 12,931 requests/s. In each of seven rounds all three
-workerd configurations were faster with the thread pool. For `joined`
-the ratio of medians was 12.9. The last column counts timed requests
-whose `x-wasm-request` was 1. With one idle slot per isolate, running
-more isolates also avoids starting the server for most requests.
+Native Node reached 4,650 requests/s. With the thread pool, `joined` won
+all seven rounds. The ratio of medians was 15.2×. The last column
+counts timed requests whose `x-wasm-request` was 1. With one idle slot per
+isolate, running more isolates also avoids starting the server for most
+requests. Native Node ranged from 2,172 to 13,631 requests/s over seven
+rounds, so absolute rates on this shared machine deserve caution.
 
 ### Controlling for instance reuse
 
@@ -244,12 +246,10 @@ Each extra retained instance costs memory, so the usual limit remains one.
 
 | SIMD command | Default workerd | With `--multithreaded` | First calls, default / threaded |
 | --- | ---: | ---: | ---: |
-| `joined` (one idle slot) | 99 | 1,500 | 77.3% / 0.4% |
-| `pool` (eight idle slots) | 947 | 1,369 | 0.0% / 0.4% |
+| `joined` (one idle slot) | 108 | 1,263 | 77.2% / 0.6% |
+| `pool` (eight idle slots) | 614 | 1,163 | 0.0% / 0.3% |
 
-In this control, native Node reached 12,943 requests/s. With eight slots,
-the thread pool still won five of five rounds, with a 1.45× ratio of
-medians. Keeping extra instances had a much larger effect on one thread.
-The ranges for threaded `joined` and `pool` overlapped (1,103–1,547 and
-1,035–1,469 requests/s). The measurements are specific to this workload
-and local workerd.
+In this control, native Node reached 6,252 requests/s. With eight slots,
+the thread pool won all five rounds, with a 1.89× ratio of medians.
+Keeping extra instances had a larger effect on one thread. The measurements
+are specific to this workload and local workerd.
