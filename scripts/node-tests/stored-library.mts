@@ -57,8 +57,9 @@ function builtinsOf(library: NodeLibrary, files: readonly string[]): string[] {
   const builtins = new Set<string>();
   const add = ({ builtins: asked }: NodeParts): void => asked.forEach((id) => builtins.add(id));
   for (const file of files) {
-    const { missingModules, script } = loadTestGraph(join(CHECKOUT, "test", file), CHECKOUT, library);
-    if (script && missingModules.length === 0) add(script.parts);
+    const { missingModules, script, modules } = loadTestGraph(join(CHECKOUT, "test", file), CHECKOUT, library);
+    const program = script ?? modules;
+    if (program && missingModules.length === 0) add(program.parts);
   }
   return [...builtins].sort();
 }

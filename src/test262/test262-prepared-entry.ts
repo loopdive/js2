@@ -1182,9 +1182,8 @@ function presentAnalyzed(
 }
 
 /**
- * `elide`, `unlowerableBodies` and `pipeline` are test seams only: a test passes the identity to compare the gate's
- * verdict without the elision, "refuse" to compare the program's refusal without abort bodies, and (#8635) a pipeline
- * that compiles a library or a program on one. A program picks `"throw"` with the option `unsupportedCode`.
+ * Tests can disable elision, refuse abort bodies or supply a pipeline for a library or its program (#8635).
+ * A program picks `"throw"` with the option `unsupportedCode`.
  */
 export async function compile(
   source: string,
@@ -1201,12 +1200,13 @@ export async function compile(
   const prepared = await withRuntimeEval(source, file, captured);
   return present({ [file]: source }, file, prepared, true, elide, unlowerableBodies, pipeline);
 }
-/** `located`: the user's places in what `unsupportedCode` throws and lists. No option, because options are data only. */
+/** Options are data only. Pass source locations for `unsupportedCode` and a test library pipeline separately. */
 export async function compileMulti(
   files: Record<string, string>,
   entryFile: string,
   options: Test262CompileOptions,
   located?: LocatePlace,
+  pipeline?: Pipeline,
 ): Promise<CompileResult> {
-  return present(files, entryFile, strictOptions(options), false, undefined, undefined, undefined, located);
+  return present(files, entryFile, strictOptions(options), false, undefined, undefined, pipeline, located);
 }
