@@ -96,6 +96,7 @@ import { setupNpmCompatCatalogPackage } from "../tests/dogfood/npm-compat-catalo
 import {
   buildNpmCompatPerfDriver,
   getNpmCompatPerfSpec,
+  withProbeEnvironment,
   labelDriverShapeRefusal,
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
 } from "../tests/dogfood/npm-compat-perf-specs.mjs";
@@ -923,7 +924,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const lanes = await resolveStandalonePerfLanes({
     bounded: !perfOnly,
     selected: SELECTED_PERF_LANES,
-    inProcess: measureLane,
+    inProcess: (lane) => withProbeEnvironment(spec, () => measureLane(lane)),
     inChild: (lane) => perfLaneInChild(name, lane),
   });
   return packagePerfRecord(spec.sampleOp, lanes, spec.workloadId);
