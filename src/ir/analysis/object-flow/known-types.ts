@@ -33,6 +33,8 @@ export interface KnownTypes {
   declarationOf(name: ts.Identifier): ts.Declaration | undefined;
   /** Whether there is one binding of the declaration, which all code of the file can reach. */
   isAtTop(declaration: ts.Declaration): boolean;
+  /** (#10233) Whether the names of the file count as open only because another file runs code that it does not spell. */
+  isDynamicOnlyElsewhere(source: ts.SourceFile): boolean;
 }
 
 export interface Assumptions {
@@ -186,6 +188,7 @@ export function knownTypesWhile(
       return symbol && evaluation.isOwn(symbol) ? symbol.valueDeclaration : undefined;
     },
     isAtTop: index.isAtTop,
+    isDynamicOnlyElsewhere: index.isDynamicOnlyElsewhere,
     isInitialized: (name) => names.isInitialized(name),
     onlyValue(name) {
       const symbol = evaluation.imported(identifierValueSymbol(checker, name));

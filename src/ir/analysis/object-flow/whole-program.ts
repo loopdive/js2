@@ -29,10 +29,14 @@ export interface WholeProgram {
 
 export interface ProgramTypes {
   readonly types: KnownTypes;
-  /** Whether objects with a layout can come of it: only then do the other answers about the program pay. */
+  /** Whether objects with a layout can come of it. */
   readonly hasLayouts: boolean;
-  /** Whether code gets a variable of the module that does not import it by name. It counts as one that anybody writes. */
-  handsOutVariable(source: ts.SourceFile): boolean;
+  /**
+   * Whether the flow over the module alone tells more about it. Where code gets a variable of the module that does not
+   * import it by name, the variable counts here as one that anybody writes. (#10233) `eval`, `with` or `caller` in
+   * another module opens the names of all.
+   */
+  knowsLessOf(source: ts.SourceFile): boolean;
 }
 
 interface Run {
@@ -89,7 +93,11 @@ function lastRun(
   };
   const types =
     modules && givenUp.unless("whole program", sources, () => knownTypesWhile(goesOn, entry, checker, assumptions));
-  const found = types && { types, hasLayouts, handsOutVariable: modules.handsOutVariable };
+  const found = types && {
+    types,
+    hasLayouts,
+    knowsLessOf: (source: ts.SourceFile) => modules.handsOutVariable(source) || types.isDynamicOnlyElsewhere(source),
+  };
   runs.set(entry, { isScript, guardsKeys, parts, found });
   return found;
 }
