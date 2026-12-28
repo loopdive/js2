@@ -18,12 +18,14 @@ const {
   options: {
     target: { type: "string", default: "both" },
     "timeout-ms": { type: "string", default: "60000" },
+    "test-modules": { type: "string" },
     all: { type: "boolean" },
   },
 });
 const timeout = Number(values["timeout-ms"]);
 if (
   !root ||
+  values["test-modules"] === "" ||
   !["native", "wasm", "both"].includes(values.target) ||
   Boolean(values.all) === Boolean(requested.length) ||
   !Number.isSafeInteger(timeout) ||
@@ -31,9 +33,10 @@ if (
   timeout > 2147483647
 )
   throw new Error(
-    "Usage: node --import tsx scripts/check-cpython.mjs <Lib> [--target wasm|native|both] [--timeout-ms N] (--all | test.test_bool ...)",
+    "Usage: node --import tsx scripts/check-cpython.mjs <Lib> [--test-modules DIR] " +
+      "[--target wasm|native|both] [--timeout-ms N] (--all | test.test_bool ...)",
   );
-const program = await snapshot(readLibrary(root));
+const program = await snapshot(readLibrary(root), values["test-modules"]);
 const folder = mkdtempSync(join(tmpdir(), "js2-cpython-"));
 try {
   for (const target of values.target === "both" ? ["wasm", "native"] : [values.target]) {
@@ -48,7 +51,10 @@ try {
       console.error(target, name, row.status);
     }
     const result = summary(selected, rows);
-    console.log(JSON.stringify({ version: VERSION, engine: "embedded-cpython", target, timeout, ...result, rows }));
+    const { testModules } = program;
+    console.log(
+      JSON.stringify({ version: VERSION, engine: "embedded-cpython", target, testModules, timeout, ...result, rows }),
+    );
     if (!result.selectedPassed) process.exitCode = 1;
   }
 } finally {

@@ -20,6 +20,11 @@ Node, and takes a few minutes with 4 cores (seconds the second time). What for:
 
 After a change of compiler flags delete `interpreter/` in the work folder, or old object files stay in.
 
+Pass `--test-modules` after the work folder to build the interpreter and
+CPython's C test extensions in `<work folder>/test-modules`. This mode
+leaves the production files in `third_party/cpython` untouched. See the
+[CPython test runner](../../tests/dogfood/cpython/README.md) for a complete example.
+
 ## Packages with parts in C, C++ or Rust
 
 Once `build.sh` has run, this builds a package from its source at PyPI for the interpreter, with the package's own build

@@ -213,16 +213,26 @@ export function declarationsReadAsValues(
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
   if (multiple && !modules) return [];
-  // (#8151) An entry that builds its arguments object reads its function object, the object's `callee`. Its home is
-  // optional: a declaration that could have none (`declarationValues` would refuse it) keeps its body's refusal.
-  const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration): boolean =>
-    materializesStableArguments(declaration, true) &&
-    canHaveHome(declaration) &&
-    !hasSecondDeclaration(checker, declaration);
   const read = new Set<ts.Declaration>(startupSources.filter((source) => namespaces.has(source)));
   const called = new Set<ts.Declaration>();
   const calledWithSpread = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
+  const record = (node: ts.Expression, declaration: ts.Declaration, underWith = false): void => {
+    const call = node.parent;
+    // (#8135, #8587) A `with` reference and an optional callee need the binding's value first.
+    if (
+      underWith ||
+      !ts.isCallExpression(call) ||
+      call.expression !== node ||
+      call.questionDotToken ||
+      (ts.isFunctionDeclaration(declaration) && callReadsBinding(checker, declaration))
+    ) {
+      read.add(declaration);
+    } else {
+      called.add(declaration);
+      if (!hasCountedArguments(call)) calledWithSpread.add(declaration);
+    }
+  };
   const visit = (node: ts.Node): void => {
     if (
       ((ts.isFunctionDeclaration(node) && node.body) || isClassValueDeclaration(node)) &&
@@ -232,28 +242,22 @@ export function declarationsReadAsValues(
     else if (ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier) {
       const declaration = checker.getExportSpecifierLocalTargetSymbol(node)?.valueDeclaration;
       if (declaration) exported.add(declaration);
-    } else if (ts.isIdentifier(node) && (readsValue(node) || isCallee(node))) {
+    } else if (ts.isIdentifier(node) && referencesBinding(node)) {
       // Script properties can name global functions. Modules resolve namespace members separately below.
       if (!modules || (isNonPropertyIdentifier(node) && isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
-        // (#8135) Under a `with`, a name is resolved when it runs, and a call gets its callee's value from the
-        // Reference: no direct call.
         const withSymbol = withBodyReferenceSymbol(node, checker);
         const symbol = withSymbol ?? identifierValueSymbol(checker, node);
         const imported = modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
         const value = imported ? moduleExports.importedDeclaration(symbol) : symbol && ownValueDeclaration(symbol);
-        const fn = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : undefined;
-        const declaration = fn ?? value;
-        const callee = isCallee(node) && withSymbol === undefined && !(fn && callReadsBinding(checker, fn));
+        const declaration = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : value;
         if (declaration && ts.isSourceFile(declaration) && !moduleExports.readsNamespaceObject(node)) return;
-        if (declaration) (callee ? called : read).add(declaration);
-        if (declaration && callee && !hasCountedArguments(node.parent as ts.CallExpression))
-          calledWithSpread.add(declaration);
+        if (declaration) record(node, declaration, withSymbol !== undefined);
       }
     }
     // (#8093) `ns.x` of a namespace import reads (or, as a callee, calls) the binding its export resolves to.
     if (modules && ts.isPropertyAccessExpression(node)) {
       const member = moduleExports.namespaceMember(node);
-      if (member && isResolvedBinding(member)) (isCallee(node) ? called : read).add(member);
+      if (member && isResolvedBinding(member)) record(node, member);
     }
     ts.forEachChild(node, visit);
   };
@@ -271,12 +275,11 @@ export function declarationsReadAsValues(
     (read.has(declaration) ||
       globalProperties.has(declaration) ||
       isGeneratorDeclaration(declaration) ||
-      (declaration.name !== undefined &&
-        (declarationsStoreInto(declaration.name) ||
-          buildsArgumentsWithHome(declaration) ||
-          (calledWithSpread.has(declaration) &&
-            canHaveHome(declaration) &&
-            !hasSecondDeclaration(checker, declaration)))) ||
+      (declaration.name !== undefined && declarationsStoreInto(declaration.name)) ||
+      // (#8151, #8620) The arguments object's callee and the spread dispatcher both need the function value.
+      ((calledWithSpread.has(declaration) || (declaration.name && materializesStableArguments(declaration, true))) &&
+        canHaveHome(declaration) &&
+        !hasSecondDeclaration(checker, declaration)) ||
       (exported.has(declaration) && exportedAsValue(declaration)));
   // (#8813) A call by name needs the dispatcher to bind the declaration's `this`. A nested one always has a value.
   const bindsReceiver = (node: ts.Node): node is ts.FunctionDeclaration =>
@@ -318,23 +321,16 @@ export function declarationsReadAsValues(
 }
 
 /**
- * Whether `identifier` reads its binding's value: not the declaration's own name, not a call's callee (the direct
- * call), not a meta property's name (`new.target`), and not an export specifier (`export { f }` names the unit, the
- * export join's question).
+ * A declaration's own name, a meta property's name and an export specifier do not read or call a binding.
  */
-function readsValue(identifier: ts.Identifier): boolean {
+function referencesBinding(identifier: ts.Identifier): boolean {
   const { parent } = identifier;
   return !(
     ((ts.isFunctionDeclaration(parent) || ts.isClassDeclaration(parent)) && parent.name === identifier) ||
-    isCallee(identifier) ||
     isMetaPropertyName(identifier) ||
     ts.isExportSpecifier(parent)
   );
 }
-
-/** (#8587) The callee of `f?.()` is read as a value first, to be tested. */
-const isCallee = (callee: ts.Expression): boolean =>
-  ts.isCallExpression(callee.parent) && callee.parent.expression === callee && !callee.parent.questionDotToken;
 
 /**
  * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function

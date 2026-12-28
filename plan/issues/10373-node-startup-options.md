@@ -69,10 +69,11 @@ launches and `NODE_OPTIONS` remain outside this change.
 
 The existing Web Crypto module supplies four globals. Node's own lazy
 getter checks the receiver. The 17 Web Streams constructors come from
-`stream/web`. On 2026-12-28 regenerating
-`src/node-library/generated/node-files.ts` added 19 lines and 211,688
-bytes for these Node sources, the runtime options and the getter. This
-generated file is the only file over budget.
+`stream/web`. Regenerating `src/node-library/generated/node-files.ts`
+initially added 19 lines and 211,688 bytes. After merging upstream
+`2a1a1782fecc72`, which already includes Blob and its dependencies,
+the difference is nine lines and 35,547 bytes. This generated file
+is the only file over budget.
 
 The internal `hostServices: "random"` profile imports only the random
 source. It keeps the script's clock and job queue. A library compiled
@@ -112,9 +113,9 @@ checks both strict and sloppy functions, fills a byte array and throws
 from an immediate. The exact error must reach the runner. Its throwaway
 Git fixtures no longer request the developer's signature.
 
-For the Wasm comparison the test checkout also contained the pending
+For the first Wasm comparison the test checkout also contained the
 [Blob implementation](https://github.com/loopdive/js2/pull/10151) at
-`457c9c5db7b2dd`. This branch does not include that separate change.
+`457c9c5db7b2dd`. That implementation has since landed on main.
 All 12 files in the initial comparison reached the missing global
 `crypto` with startup options alone. With the Web Crypto globals, 12
 of 15 unchanged tests passed. The other three identified missing

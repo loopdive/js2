@@ -154,6 +154,7 @@ export function evaluation({
     live,
   );
   names.set("object", run.object);
+  names.set("NotImplemented", { kind: "NotImplementedType" });
   const inPython = run.importModule("builtins", START).cells;
   for (const [name, value] of inPython) if (value.kind === "class") names.set(name, value);
   for (const [name, value] of names) if (!inPython.has(name)) inPython.set(name, value);

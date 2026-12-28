@@ -5,7 +5,8 @@ import type { IrType } from "../core/types.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, booleanConst, carried } from "./dynamic-value-types.js";
 
 /**
  * (#8158) `proxied` where the program holds proxies (`MemberAccessBuilders.proxies`) and the once-evaluated `value` is

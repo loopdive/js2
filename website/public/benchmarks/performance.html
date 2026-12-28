@@ -106,6 +106,38 @@
         text-decoration-color: var(--fg-faint);
         text-underline-offset: 3px;
       }
+      #application-results > div {
+        overflow-x: auto;
+        margin: 28px 0;
+      }
+      #application-results table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 15px;
+        font-variant-numeric: tabular-nums;
+      }
+      #application-results :is(th, td) {
+        padding: 18px 12px;
+        text-align: right;
+        border-bottom: 1px solid var(--line);
+        white-space: nowrap;
+      }
+      #application-results th:first-child {
+        text-align: left;
+        padding-left: 0;
+      }
+      #application-results td strong {
+        color: #87ddc0;
+      }
+      #application-results td.problem strong {
+        color: #ffae91;
+      }
+      #application-results small {
+        display: block;
+        margin-top: 5px;
+        font-weight: 400;
+        color: var(--fg-soft);
+      }
       benchmark-table {
         margin-top: 44px;
       }
@@ -144,6 +176,22 @@
         linear memory build without LLVM.
       </p>
       <benchmark-table section="overview"></benchmark-table>
+    </section>
+
+    <section id="applications">
+      <h2>Real-world benchmarks</h2>
+      <p>
+        Node.js supplies the expected output for both WebAssembly builds. We compare complete HTML for React and check
+        10,000 in-memory API responses when the module starts successfully. No network traffic is involved.
+      </p>
+      <div id="application-results" aria-live="polite">Loading application results…</div>
+      <p>
+        <a href="./results/applications.json">Raw results</a>
+        ·
+        <a href="https://github.com/loopdive/js2/tree/main/benchmarks/applications">Source and method</a>
+        ·
+        <a href="../npm-compat.html">Package compatibility</a>
+      </p>
     </section>
 
     <section id="acorn">
@@ -250,6 +298,7 @@
       ></benchmark-table>
     </section>
 
+    <script type="module" src="../components/benchmark-applications.js"></script>
     <script type="module" src="../components/benchmark-table.js"></script>
     <script src="../components/site-nav.js"></script>
   </body>

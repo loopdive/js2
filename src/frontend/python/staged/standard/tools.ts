@@ -119,9 +119,30 @@ def ref(object):
     return lambda: object
 `;
 
+// ABCMeta assigns __abstractmethods__ after type.__new__ runs __init_subclass__.
+// In that hook the namespace and bases already describe the eventual class.
+const INSPECT = `
+def isabstract(object):
+    if not isinstance(object, type):
+        return False
+    if hasattr(object, "__abstractmethods__"):
+        return bool(object.__abstractmethods__)
+    from abc import ABCMeta
+    if not isinstance(object, ABCMeta):
+        return False
+    for member in object.__dict__.values():
+        if getattr(member, "__isabstractmethod__", False):
+            return True
+    for base in object.__bases__:
+        for key in getattr(base, "__abstractmethods__", ()):
+            if getattr(getattr(object, key, None), "__isabstractmethod__", False):
+                return True
+    return False
+`;
+
 export const TOOLS: readonly (readonly [string, string])[] = [
   ["functools", FUNCTOOLS],
-  ["inspect", ""],
+  ["inspect", INSPECT],
   ["itertools", ITERTOOLS],
   ["numbers", NUMBERS],
   ["operator", OPERATOR],

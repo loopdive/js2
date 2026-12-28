@@ -22,6 +22,7 @@ import { finishRegExpMatcher, RE_FIELD_FLAGS, REGEXP_ORIGINAL_SOURCE_FIELD } fro
 import type { FuncHandle, GlobalHandle, TypeHandle, ValType } from "../../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
+import { CLASS_BUCKETS } from "../regexp-class-table.js";
 import { indexPlainWordAlternatives } from "./indexed-alternatives.js";
 import { defineCaseImages } from "./case-images.js";
 import { defineCoreHelpers } from "./core.js";
@@ -77,6 +78,7 @@ import {
   F_PROG,
   F_PROPS,
   F_RP,
+  F_RLEN,
   F_SBASE,
   F_SLEN,
   F_SOFF,
@@ -173,6 +175,7 @@ export function buildRegExpPatternCompilerDriverBody(
   init[F_UMODE] = flag(RE_FLAG_U | RE_FLAG_V);
   init[F_NODES] = newArr(96);
   init[F_RP] = newArr(32);
+  init[F_RLEN] = c(CLASS_BUCKETS); // Zeroed prefix reserved for sharing class tables at emission.
   init[F_NAMES] = newArr(2);
   init[F_NPOOL] = newArr(2);
   init[F_PAIRS] = newArr(0);
