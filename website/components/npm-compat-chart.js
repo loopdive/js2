@@ -252,23 +252,84 @@ class NpmCompatChart extends HTMLElement {
     );
   }
 
+  // Upstream definitions can expand into many cases. Only the scored cases
+  // have a native reference, and even a case that did not run can be scored.
+  _testScope(pkg) {
+    const t = pkg.tests;
+    const details = [];
+    if (Number.isFinite(t.admitted)) details.push(`${t.admitted} selected`);
+    if (Number.isFinite(t.executed)) {
+      if (this._hasCounts(t)) details.push(`${t.total} scored`);
+      details.push(`${t.executed} executed`);
+    }
+    // Older React reports used the native failure count for both fields.
+    const legacy = t.filesWithoutResult == null && (pkg.name === "react" || pkg.name === "react-dom");
+    const unavailable = !legacy && Number.isFinite(t.unavailableInfra) ? t.unavailableInfra : 0;
+    if (Number.isFinite(t.registrationSites)) {
+      details.push(
+        unavailable > 0
+          ? `${unavailable} of ${t.registrationSites} test definitions not run (their setup is missing)`
+          : `${t.registrationSites} test definitions`,
+      );
+    } else {
+      if (Number.isFinite(t.upstreamTestsSeen)) details.push(`upstream count ${t.upstreamTestsSeen}`);
+      if (unavailable > 0) details.push(`${unavailable} skipped (unavailable infra)`);
+    }
+    if (t.quarantined > 0) details.push(`${t.quarantined} compile-quarantined`);
+    if (t.implementationInvalidTests > 0)
+      details.push(`${t.implementationInvalidTests} blocked by an invalid compiled module`);
+    if (t.filesWithoutResult > 0)
+      details.push(`${t.filesWithoutResult} selected ${t.filesWithoutResult === 1 ? "file" : "files"} without results`);
+    if (t.harnessIncompatible > 0) details.push(`${t.harnessIncompatible} native failures excluded`);
+    return details.length ? ` <span class="muted">${this._esc(details.join(" · "))}</span>` : "";
+  }
+
+  _reportReason(reason) {
+    // Older reports stored only the host's default tag, without a guest payload.
+    return this._esc(String(reason).replace("[object WebAssembly.Exception]", "Guest exception (payload unavailable)"));
+  }
+
+  _firstFailure(pkg) {
+    const samples = pkg.tests?.kind === "api-workload" ? pkg.tests : pkg.tests?.packageApiWorkload;
+    const input = samples?.cases?.find((item) => item.match === false);
+    if (input) {
+      // Keep raw stacks and machine paths in the report, off the public card.
+      const errorClass = /^([a-z]+Error):/i.exec(input.error)?.[1];
+      const result =
+        input.error !== undefined
+          ? `threw (${this._blocker(input.error, errorClass ?? "guest exception")})`
+          : `returned ${input.actual ?? "no numeric value"}`;
+      return this._row(
+        "API difference",
+        this._esc(`Input ${input.seed} · Node returned ${input.expected} · Wasm ${result}`),
+      );
+    }
+    const file = pkg.playground?.files?.find((item) => item.status === "fail" || item.status === "compile_error");
+    if (!file) return "";
+    const failed = file.tests?.find((test) => ["failed", "runtime-failed", "compile-failed"].includes(test.status));
+    const name = failed?.name?.replace(`${file.path} > `, "");
+    const location = [file.path?.split("/").pop(), name].filter(Boolean).join(" · ");
+    return this._row(file.status === "compile_error" ? "compile failure" : "failed test", this._esc(location));
+  }
+
   _coverage(packages) {
-    const metric = (label, available) => {
-      const rows = packages.filter(available);
+    const metric = (label, available, group = packages) => {
+      if (group.length === 0) return "";
+      const rows = group.filter(available);
       const old = rows.filter((pkg) => pkg.refresh?.status === "stale").length;
       const previous = old ? ` <span class="muted">(+${old} previous)</span>` : "";
-      return `<span><b>${rows.length - old}/${packages.length}</b> ${label}${previous}</span>`;
+      return `<span><b>${rows.length - old}/${group.length}</b> ${label}${previous}</span>`;
     };
+    const sampleOnly = (pkg) => pkg.tests?.kind === "api-workload";
+    const met = (pkg) => this._hasCounts(pkg.tests) && pkg.tests.passed === pkg.tests.total;
     return [
       metric("test results", (pkg) => this._hasCounts(pkg.tests)),
       metric(
         "all selected tests pass",
-        (pkg) =>
-          this._hasCounts(pkg.tests) &&
-          pkg.tests.passed === pkg.tests.total &&
-          !pkg.tests.filesWithoutResult &&
-          !pkg.tests.harnessIncompatible,
+        (pkg) => met(pkg) && !pkg.tests.filesWithoutResult && !pkg.tests.harnessIncompatible,
+        packages.filter((pkg) => !sampleOnly(pkg)),
       ),
+      metric("all sampled inputs matched", met, packages.filter(sampleOnly)),
       metric("dynamic speed", (pkg) => this._laneRatio(pkg.perf?.lanes?.standaloneDynamic) != null),
       metric("static speed", (pkg) => this._laneRatio(pkg.perf?.lanes?.standalone) != null),
     ].join(" ");
@@ -635,14 +696,19 @@ class NpmCompatChart extends HTMLElement {
     // fraction, and a fraction invites reading 18/21 as a score rather than as
     // three wrong answers. This row states which of the three states the
     // package is in, and "unverified" is never a synonym for "fine".
+    // Historical summaries described even unexecuted tests as wrong return values.
+    const t = pkg.tests;
+    const missing = this._hasCounts(t) && Number.isFinite(t.executed) ? t.total - t.executed : 0;
+    const difference =
+      missing > 0 ? `${missing} of ${t.total} scored cases without an execution result` : pkg.correctness?.reason;
     const correctness = pkg.correctness
       ? this._row(
           "correctness",
           pkg.correctness.status === "verified"
-            ? `${badge(true, "verified")} <span class="muted">selected tests matched Node</span>`
+            ? `${badge(true, "verified")} <span class="muted">${t?.kind === "api-workload" ? "sample inputs" : "selected tests"} matched Node</span>`
             : pkg.correctness.status === "divergent"
-              ? `${badge(false, "divergent")} <span class="muted">${this._esc(pkg.correctness.reason ?? "")}</span>`
-              : `${badge(null, "unverified")} <span class="muted">${this._esc(pkg.correctness.reason ?? "correctness unknown")}</span>`,
+              ? `${badge(false, "divergent")} <span class="muted">${this._reportReason(difference ?? "")}</span>`
+              : `${badge(null, "unverified")} <span class="muted">${this._reportReason(pkg.correctness.reason ?? "correctness unknown")}</span>`,
         )
       : "";
 
@@ -673,27 +739,7 @@ class NpmCompatChart extends HTMLElement {
       const reason = compiles ? "runtime not verified" : "compile blocked";
       tests = this._row("tests", `<span class="muted">n/a — ${reason}</span>`);
     } else {
-      const {
-        kind,
-        passed,
-        total,
-        passRatePct,
-        status,
-        reason,
-        admitted,
-        executed,
-        upstreamTestsSeen,
-        harnessIncompatible,
-        unavailableInfra,
-        quarantined,
-        implementationInvalidTests,
-        filesWithoutResult,
-        registrationSites,
-      } = pkg.tests;
-      // Older React reports used the native failure count for both fields.
-      // New reports provide the separate selected-file inventory.
-      const legacyReact = filesWithoutResult == null && (pkg.name === "react" || pkg.name === "react-dom");
-      const unavailableInfraCount = !legacyReact && Number.isFinite(unavailableInfra) ? unavailableInfra : 0;
+      const { kind, passed, total, passRatePct, status, reason } = pkg.tests;
       const label =
         kind === "official-suite"
           ? "own test suite"
@@ -706,57 +752,12 @@ class NpmCompatChart extends HTMLElement {
                 : kind === "api-workload"
                   ? "API vs Node"
                   : "differential ops";
-      // The pass count is over the SCORED set — tests the native oracle also
-      // passes, so a failure is attributable to the compiler. React's suite is
-      // welded to Jest/ReactDOM/jsdom, so most of it runs but cannot be scored.
-      // Selection, execution and scoring are separate: compile-quarantined
-      // tests must not be described as run.
-      // A definition (`it(...)`) in a loop or a table makes many cases, so the
-      // definitions that did not run are a share of the definitions, never of
-      // the cases.
-      const ran = Number.isFinite(executed)
-        ? `${executed} executed · `
-        : Number.isFinite(admitted)
-          ? `${admitted} selected · `
-          : "";
-      const definitions = !Number.isFinite(registrationSites)
-        ? `upstream count ${this._esc(upstreamTestsSeen)}${unavailableInfraCount > 0 ? `, ${unavailableInfraCount} skipped (unavailable infra)` : ""}`
-        : unavailableInfraCount > 0
-          ? `${unavailableInfraCount} of ${registrationSites} test definitions not run (their setup is missing)`
-          : `${registrationSites} test definitions`;
-      const slice = upstreamTestsSeen
-        ? ` <span class="muted">${ran}${definitions}${quarantined ? `, ${quarantined} compile-quarantined` : ""}${
-            // Not the same thing as "unavailable infra": these tests were
-            // blocked by the COMPILER — the package's own implementation does
-            // not produce a valid module (#3978) — so hiding them inside the
-            // infra count would read as the harness's limitation rather than
-            // ours.
-            implementationInvalidTests ? `, ${implementationInvalidTests} blocked by an invalid compiled module` : ""
-          }</span>`
-        : "";
-      const gaps = [
-        filesWithoutResult > 0
-          ? `${this._esc(filesWithoutResult)} selected ${filesWithoutResult === 1 ? "file" : "files"} without results`
-          : "",
-        harnessIncompatible > 0 ? `${this._esc(harnessIncompatible)} native failures excluded` : "",
-      ].filter(Boolean);
-      const gapNote = gaps.length ? ` <span class="muted">${gaps.join(" · ")}</span>` : "";
-      if (!this._hasCounts(pkg.tests)) {
-        tests = this._row(
-          "tests",
-          `<span class="muted">n/a — ${this._esc(reason ?? status ?? "no scored cases")}</span>${
-            unavailableInfraCount > 0
-              ? ` <span class="muted">${unavailableInfraCount} skipped (unavailable infra)</span>`
-              : ""
-          } <span class="tag">${this._esc(label)}</span>${gapNote}`,
-        );
-      } else {
-        const pct = passRatePct != null ? passRatePct : total ? ((passed / total) * 100).toFixed(1) : null;
-        tests = this._row(
-          "tests",
-          `<span class="mono">${passed}/${total}</span>${pct != null ? ` <span class="muted">${pct}%</span>` : ""} <span class="tag">${this._esc(label)}</span>${slice}${gapNote}`,
-        );
-      }
+      const measured = this._hasCounts(pkg.tests);
+      const pct = measured ? (passRatePct ?? ((passed / total) * 100).toFixed(1)) : null;
+      const score = measured
+        ? `<span class="mono">${passed}/${total}</span> <span class="muted">${this._esc(pct)}%</span>`
+        : `<span class="muted">n/a — ${this._reportReason(reason ?? status ?? "no scored cases")}</span>`;
+      tests = this._row("tests", `${score} <span class="tag">${this._esc(label)}</span>${this._testScope(pkg)}`);
     }
 
     const workload = pkg.tests?.packageApiWorkload;
@@ -833,7 +834,7 @@ class NpmCompatChart extends HTMLElement {
             ? `<span class="badge" title="The published entry module only re-exports other packages, so these badges describe the barrel — see the tests row for the real implementation.">entry is a barrel</span>`
             : ""
         }</div>
-        <div class="rows">${refreshNotice}${correctness}${tests}${perf}${bugs}</div>
+        <div class="rows">${refreshNotice}${correctness}${tests}${this._firstFailure(pkg)}${perf}${bugs}</div>
         <div class="card-links">
           ${
             declarations || pkg.playground?.kind === "unavailable"
@@ -1189,6 +1190,7 @@ class NpmCompatChart extends HTMLElement {
         }
         .row .v {
           min-width: 0;
+          overflow-wrap: anywhere;
           text-align: left;
         }
         .row .v a { color: var(--accent, #6c8aff); text-decoration: none; }

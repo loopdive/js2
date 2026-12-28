@@ -218,6 +218,7 @@ const BY_IDENTITY: ReadonlySet<Value["kind"]> = new Set<Value["kind"]>([
   "module",
   "none",
   "ellipsis",
+  "NotImplementedType",
   "iterator",
 ]);
 
@@ -283,6 +284,8 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
 
 /** The truth of `value`, of the type `bool`. */
 export function truth(run: Evaluator, value: Value, at: Node): Scalar {
+  if (value.kind === "NotImplementedType")
+    return raise("TypeError", "NotImplemented should not be used in a boolean context", at);
   if (isScalar(value) && typeName(value) === "bool") return value;
   if (isConstant(value) || value.kind === "bytes") return bool(Boolean(value.value));
   if (isNumber(value)) return compared(run.residual, "!=", value, int(0))!;
