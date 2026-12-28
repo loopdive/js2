@@ -7,7 +7,11 @@ const WEB = { platform: "web", prefer: "quick-build" } as const;
 
 async function exportsOfWeb(result: CompileResult): Promise<Record<string, (...args: unknown[]) => unknown>> {
   expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
-  const imports = buildCompiledImports(result, { dateNow: Date.now }, { pageGlobals: { Response } });
+  const imports = buildCompiledImports(
+    result,
+    { dateNow: Date.now },
+    { pageAccess: "trusted", pageGlobals: { Response } },
+  );
   const { instance } = await WebAssembly.instantiate(
     result.binary as BufferSource,
     imports as unknown as WebAssembly.Imports,

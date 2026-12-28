@@ -174,7 +174,7 @@ describe.each<Target>(["standalone", "linear"])("#9449 the line between a progra
   it("belongs to one instance", async () => {
     const result = await build(PLAIN_PROGRAM, target, { allowJs: true, fileName: "program.js" });
     const { document } = new JSDOM("<p></p>").window;
-    const imports = buildCompiledImports(result, {}, { domRoot: document });
+    const imports = buildCompiledImports(result, {}, { pageAccess: "trusted", domRoot: document });
     const module = new WebAssembly.Module(result.binary as BufferSource);
     const start = () => {
       const instance = new WebAssembly.Instance(module, imports as unknown as WebAssembly.Imports);
