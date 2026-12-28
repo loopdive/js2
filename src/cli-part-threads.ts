@@ -92,9 +92,11 @@ class Threads implements PartThreads {
   }
 }
 
-/** Opens threads for the parts of a program, or none where the compiler is not there as a file of its own for them. */
-export function openPartThreads(cacheDirectory: string): (() => PartThreads) | undefined {
-  const file = new URL("./part-worker.js", import.meta.url);
+/** Opens threads for the parts of a program, or none where the compiler is not there as a `file` of its own for them. */
+export function openPartThreads(
+  cacheDirectory: string,
+  file = new URL("./part-worker.js", import.meta.url),
+): (() => PartThreads) | undefined {
   const isThere = file.protocol === "file:" && existsSync(fileURLToPath(file));
   return isThere && availableParallelism() > 1 ? () => new Threads(file, cacheDirectory) : undefined;
 }

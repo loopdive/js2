@@ -7,10 +7,10 @@ import type { LibraryImageSource } from "../compiler/library-image.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import { librarySupply } from "../compiler/realm-library-supply.js";
 import type { CompileResult } from "../index.js";
-import type { LocatePlace } from "../ir/control-flow/unsupported-throws.js";
 import { compileMulti, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { compiledLibrary, type LibrarySource } from "./compiled-library-store.js";
 import { PARTS_GLOBAL } from "./cut-program.js";
+import { type FileOrigins, placeToThrow } from "./edited-text.js";
 import type { ProgramFiles } from "./module-graph.js";
 
 /** Has no code: the first part makes the global, and nowhere else does a program name it. */
@@ -23,13 +23,14 @@ export interface PartJob {
   /** The library that all parts are compiled on. */
   readonly source: LibraryImageSource & LibrarySource;
   readonly library: Pick<CompiledLibrary, "neededSlots" | "onlyReached" | "part">;
+  /** The way from its files back to those of the user. */
+  readonly forms: readonly FileOrigins[];
 }
 
 /** Compiles the part of `job`, on `compiled`, the library that the job names. */
 export function compilePart(
-  { part, options, source, library }: PartJob,
+  { part, options, source, library, forms }: PartJob,
   compiled: CompiledLibrary,
-  located: LocatePlace,
 ): Promise<CompileResult> {
   const image = {
     holds: [...source.holds, PARTS_ON_IMAGE.library.name],
@@ -40,30 +41,17 @@ export function compilePart(
     part.files,
     part.entry,
     { ...options, realmLibraries: [PARTS_ON_IMAGE], libraryImages: [{ source: image, load }], needsImage: true },
-    located,
+    placeToThrow(forms),
   );
 }
 
 /** What a thread answers, as data. */
 export type ThreadAnswer = Pick<CompileResult, "success" | "errors" | "programPart">;
 
-/**
- * Compiles the part of `job` in a thread, on the library that its store has. Undefined for a part with code that js2
- * does not support: the error it throws names a place in the user's text, which only the thread with that text knows.
- */
-export async function answerJob(job: PartJob): Promise<ThreadAnswer | undefined> {
-  let asksPlace = false;
-  const located = (): never => {
-    asksPlace = true;
-    throw new Error("the place is not known in this thread");
-  };
-  try {
-    const { success, errors, programPart } = await compilePart(job, await compiledLibrary(job.source), located);
-    return asksPlace ? undefined : { success, errors, programPart };
-  } catch (error) {
-    if (asksPlace) return undefined;
-    throw error;
-  }
+/** Compiles the part of `job` in a thread, on the library that its store has. */
+export async function answerJob(job: PartJob): Promise<ThreadAnswer> {
+  const { success, errors, programPart } = await compilePart(job, await compiledLibrary(job.source));
+  return { success, errors, programPart };
 }
 
 /** Threads for the parts of one program. */

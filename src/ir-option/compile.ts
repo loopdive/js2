@@ -33,7 +33,7 @@ import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
 import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
-import { defineText, type EditedText, type Place } from "./edited-text.js";
+import { defineText, type FileOrigin, type FileOrigins, type Place, placeToThrow, userPlace } from "./edited-text.js";
 import { withPythonModules } from "../compiler/python-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
@@ -64,7 +64,6 @@ import {
   type OnImage,
   type QuickCompile,
 } from "./on-stored-image.js";
-import type { LocatePlace } from "../ir/control-flow/unsupported-throws.js";
 import { compileLinked, partsBaseFor } from "./linked-packages.js";
 import type { ProgramFiles } from "./module-graph.js";
 import type { ThreadAnswer } from "./part-compile.js";
@@ -87,7 +86,6 @@ function entryRow(file: string, message: string, severity: "error" | "warning"):
 const isTypeScriptSource = ({ fileName }: ts.SourceFile): boolean => isTypeScriptName(fileName);
 
 /** The name by which the checker, which drops the root, and the caller mean the same file. */
-const withoutRoot = (name: string): string => name.replace(/^(?:\.{0,2}\/)+/, "");
 
 function placeIn(source: ts.SourceFile, position: number) {
   const { line, character } = source.getLineAndCharacterOfPosition(position);
@@ -364,30 +362,30 @@ const fitsStoredImage = (options: CompileOptions): boolean =>
   !options.webgpu &&
   options.regExpLink !== "separate";
 
+type Locate = <Row extends Place>(row: Row) => Row;
+
 interface DefinedProgram {
   readonly files: Record<string, string>;
-  /** The place in the user's text, whose file has the name the user gave it. */
-  locate<Row extends Place>(row: Row): Row;
+  /** The files as the user gave them. */
+  readonly origins: FileOrigins;
 }
 
 /** The program with the values of `define` in its scripts. */
 function definedProgram(files: IrPathProgram["files"], define: CompileOptions["define"]): DefinedProgram {
-  const defined = Object.entries(files).map(([name, original]): [string, EditedText] => [
-    name,
-    define && !isPythonFile(name) ? defineText(original, define) : { text: original },
-  ]);
-  const placed = new Map(defined.map(([name, { locate }]) => [withoutRoot(name), { name, locate }]));
+  const defined = Object.entries(files).map(
+    ([file, original]): FileOrigin => ({
+      file,
+      edited: define && !isPythonFile(file) ? defineText(original, define) : undefined,
+    }),
+  );
   return {
-    files: Object.fromEntries(defined.map(([name, { text }]) => [name, text])),
-    locate(row) {
-      const source = row.file === undefined ? undefined : placed.get(withoutRoot(row.file));
-      return source ? { ...(source.locate?.(row) ?? row), file: source.name } : row;
-    },
+    files: Object.fromEntries(defined.map(({ file, edited }) => [file, edited?.text ?? files[file]!])),
+    origins: new Map(defined.map((origin) => [normalizeMultiFileName(origin.file), origin])),
   };
 }
 
 /** The source map of the JavaScript form, for the user's files. Code a file got appended has no place in them, nor has a Node module. */
-function userSourceMap(json: string, files: IrPathProgram["files"], locate: DefinedProgram["locate"]): string {
+function userSourceMap(json: string, files: IrPathProgram["files"], locate: Locate): string {
   const ends = new Map(
     Object.entries(files).map(([name, text]) => [
       name,
@@ -448,7 +446,8 @@ async function withOptimizedLibrary(result: CompileResult, options: CompileOptio
 async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBeOnLibrary: boolean) {
   rejectRemovedOptions(options);
   const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
-  const { files, locate: undefine } = definedProgram(provided.files, options.define);
+  const { files, origins } = definedProgram(provided.files, options.define);
+  const undefine: Locate = (row) => userPlace([origins], row);
   const placeOf = (at: ts.Node) => undefine(placeIn(at.getSourceFile(), at.getStart()));
   const lackRows = (lacks: readonly Lack[]): CompileError[] =>
     lacks.map((lack) => ({
@@ -602,6 +601,7 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions, mayBe
     partsBase: isLinked ? partsBaseFor(ast) : undefined,
     nameOf: plain.nameOf,
     onCompiledLibrary: program.onCompiledLibrary,
+    forms: [plain.origins, origins],
     undefine,
     diagnostics,
     laterWarnings,
@@ -624,8 +624,8 @@ export async function compileOnIrPath(
 ): Promise<CompileResult> {
   const plan = await prepareForIr(given, options, mayBeOnLibrary);
   if ("success" in plan) return plan;
-  const { javaScript, entry, undefine } = plan;
-  const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
+  const { javaScript, entry, forms, undefine } = plan;
+  const locate: Locate = (row) => userPlace(forms, row);
   const wholeProgram = (waits = plan.exportsJobs): ProgramFiles => ({
     files: { ...javaScript.files, [entry]: javaScript.files[entry]! + (waits ? JOBS_EXPORTS : "") },
     entry,
@@ -649,12 +649,11 @@ export async function compileOnIrPath(
     // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
     besideLinear: (options.besideLinear || options.besideNative) && !(plan.hasBridgeEntry && hasBridge(options)),
   });
-  const located: LocatePlace = (place) => (isValueBridgeFile(place.file) ? {} : locate(place));
   const compileWith = async ({ files, waits, ...onImage }: OnImage) => {
     const compiled = wholeProgram(waits || plan.exportsJobs);
     const kernels = plan.kernels && (await kernelOptions(plan.kernels, options));
     const all = { ...compileOptions(compiled), ...kernels, ...onImage };
-    return compileMulti({ ...compiled.files, ...files }, compiled.entry, all, located);
+    return compileMulti({ ...compiled.files, ...files }, compiled.entry, all, placeToThrow(forms));
   };
   const command = plan.onCompiledLibrary && (await compileWith(onCommandLibrary(plan.onCompiledLibrary)));
   if (command?.success === false) {
@@ -692,7 +691,7 @@ export async function compileOnIrPath(
             }),
           ]),
         options: compileOptions,
-        located,
+        forms,
         warningsOf,
         compileWhole,
       })

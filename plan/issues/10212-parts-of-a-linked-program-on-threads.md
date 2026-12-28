@@ -1,10 +1,11 @@
 ---
 id: 10212
 title: "The parts of a linked program are compiled at the same time"
-status: blocked
+status: done
+completed: 2026-12-28
 sprint: current
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 priority: high
 horizon: m
 feasibility: medium
@@ -21,8 +22,6 @@ flat-dir-budget-allow:
 
 # #10212 — The parts of a linked program are compiled at the same time
 
-Paused on 2026-12-27 by the project lead. Based on PR 9932 (#10129), which is not on main. Not reviewed, no tests yet.
-
 ## Problem
 
 `--package-link static` compiles one part after the other, though the parts before the last ask nothing of each other.
@@ -34,15 +33,23 @@ Paused on 2026-12-27 by the project lead. Based on PR 9932 (#10129), which is no
 - `src/cli-part-threads.ts`: threads of the command line, by processors and free memory. A thread that fails gives no answer
   and the asking thread compiles the part. `src/part-worker.ts` is the thread, an entry of the package's build.
 - `src/ir-option/linked-packages.ts`: starts the early parts, waits until none waits for a thread, compiles the last part.
-- A part with code that js2 does not support is compiled by the asking thread: the error names a place that only it knows.
+- `src/ir-option/edited-text.ts`: the way back to the user's text becomes data (`EditedText`, `FileOrigins`), because every
+  spot that can throw names its place and a thread cannot be given a closure. `userPlace` replaces the two equal
+  `locate` closures of `compile.ts` and `javascript-program.ts`.
+
+Code quality: one function finds a place in the user's text, for all forms of a program; no second way to compile a part.
 
 Acceptance: the same bytes with and without threads; a program with Acorn, Lodash and Moment builds sooner.
 
-## State
+## Result
 
-It builds and typechecks, and a linked program comes out. The threads do NOT speed it up yet: Acorn, Lodash and Moment
-took 246 s with 314 s of processor time (2026-12-27, Node 24, 4 cores), so nearly all of it ran on one thread. In a run with
-messages at the start and end of each thread, none was printed. First thing to find out: does `partThreads()` answer any threads
-in the built package (does `usePartThreads` reach the same module, is `part-worker.js` found beside the chunk)?
+Threads started before, but each gave up: it could not look up the places. Now (2026-12-28, Node 24, 4 cores, `-O0`, one
+run each, the compiled library stored) Acorn, Lodash and Moment build in 98 s with threads and 238 s without, with the same
+bytes. In one whole program they take 188 s. The first build, which makes the library too, takes 147 s.
+
+It gives a program of the size of Acorn alone nothing: there is no second part that takes long.
 
 The estimate of memory (9 KB for each character) comes from one part: 320,000 characters, 3.2 GB.
+
+Tests: `tests/issue-10212-part-threads.test.ts` (the threads), `tests/issue-10129-package-link.test.ts` (same bytes, warnings
+and places, also when a thread fails).

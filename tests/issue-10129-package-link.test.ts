@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CONSOLE_IMAGE } from "../src/compiler/library-image.js";
 import { type CompileOptions, type CompileResult, compileProject } from "../src/index.js";
 import { libraryQuestion, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
+import { answerJob, type PartJob, usePartThreads } from "../src/ir-option/part-compile.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { instantiateProject } from "./helpers/instantiate-project.js";
@@ -34,6 +35,7 @@ beforeEach(() => {
   made = 0;
 });
 afterAll(() => {
+  usePartThreads(undefined);
   useLibraryStore(undefined);
   setPreparedValidation(checksItself);
   rmSync(directory, { recursive: true });
@@ -188,6 +190,34 @@ console.log([n, k, new Map().is, isNaN(1), parseInt("1"), typeof WeakRef, typeof
     const linked = await build();
     expect(linked.errors.map(({ message }) => message)).toEqual([]);
     expect(stdoutOf((await start(linked)).exports)).toBe("1,2,replaced,replaced,by another name,undefined,undefined\n");
+  });
+
+  it("#10212 gives the same bytes and warnings when threads compile the parts, also when one fails", async () => {
+    write({
+      "node_modules/words/index.js": `${LARGE}export const at = [PLACE, () => /a{10001}/];\n`,
+      "node_modules/shapes/index.js": `${LARGE}export function area({ width, height }) { return width * height; }\n`,
+      "main.js": `import { at } from "words"; import { area } from "shapes"; console.log(at[0], area({ width: 2, height: 3 }));
+try { at[1](); } catch ({ message }) { console.log(message.slice(-15)); }\n`,
+    });
+    // The compiled text is longer than that of the user, whose places the warnings and the thrown errors name.
+    const options = { define: { PLACE: JSON.stringify("a place") } };
+    const alone = await build(options);
+    expect(alone.errors).not.toEqual([]);
+    expect(made).toBe(3);
+    parts.clear();
+    const jobs: PartJob[] = [];
+    let stopped = 0;
+    usePartThreads(() => ({
+      // As a message to a thread does, copies only data.
+      compile: async (job) => (jobs.push(structuredClone(job)) === 2 ? undefined : answerJob(jobs.at(-1)!)),
+      begun: async () => {},
+      stop: () => void stopped++,
+    }));
+    const together = await build(options).finally(() => usePartThreads(undefined));
+    expect([jobs.length, made, stopped]).toEqual([3, 6, 1]);
+    expect(together.errors).toEqual(alone.errors);
+    expect(Buffer.compare(together.binary, alone.binary)).toBe(0);
+    expect(stdoutOf((await start(together)).exports)).toBe("a place 6\n/index.js:2:27)\n");
   });
 
   it("compiles whole what cannot be cut, and says why", async () => {

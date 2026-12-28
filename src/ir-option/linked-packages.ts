@@ -10,7 +10,6 @@ import type { CompiledLibrary } from "../compiler/program-library.js";
 import { namesBuiltinsAtRunTime } from "../compiler/run-time-names.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { CompileError, CompileResult } from "../index.js";
-import type { LocatePlace } from "../ir/control-flow/unsupported-throws.js";
 import { globalsReplacedBy } from "../ir/realm/builtin-global-binding.js";
 import { bytesDigest } from "../shared/contracts/text-digest.js";
 import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
@@ -27,7 +26,7 @@ export interface LinkedCompile {
   /** All beside the texts of a part that its compile depends on, as text. */
   readonly settings: (part: ProgramFiles) => string;
   readonly options: (part: ProgramFiles) => Test262CompileOptions;
-  readonly located: LocatePlace;
+  readonly forms: PartJob["forms"];
   /** The warnings of a part. */
   readonly warningsOf: (result: ThreadAnswer) => readonly CompileError[];
   readonly compileWhole: () => Promise<QuickCompile>;
@@ -87,11 +86,12 @@ class PartCompiler {
       options: this.request.options(part),
       source: this.source,
       library: { neededSlots, onlyReached, part: { ...place, replacedGlobals: this.replacedGlobals } },
+      forms: this.request.forms,
     };
   }
 
   async #compile(job: PartJob): Promise<CompileResult> {
-    return linkable(await compilePart(job, this.library, this.request.located));
+    return linkable(await compilePart(job, this.library));
   }
 
   last(part: ProgramFiles, earlier: readonly Uint8Array[] | undefined): Promise<CompileResult> {
