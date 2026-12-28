@@ -1,4 +1,7 @@
-// Browser stub for node:fs — all operations are no-ops in browser context.
+// Browser stand-ins for node:fs and the WASI component adapter's node:fs/promises import.
+export async function readFile() {
+  throw new Error("readFile() is not available in browser builds");
+}
 export function readFileSync() {
   return "";
 }
