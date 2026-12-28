@@ -72,7 +72,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { references } from "./check-compiler-boundaries.mjs";
@@ -100,21 +100,27 @@ function scanRefs(srcDir, rel, text) {
   return references(sf, {}).map(({ specifier, typeOnly }) => ({ specifier, typeOnly }));
 }
 
+/** Resolve against the source root before relativizing, including paths that leave and re-enter src. */
+export function localImportPath(srcDir, from, specifier) {
+  if (!specifier?.startsWith(".")) return undefined;
+  const absolute = resolve(dirname(join(srcDir, from)), specifier);
+  return relative(srcDir, absolute).split(sep).join("/");
+}
+
 /**
  * Value-import graph over `refsByFile` (Map<file relative to srcDir, refs>):
  * Map<file, sorted importees>. `typeOnlySkipped` counts the type-only
  * references that resolved to a node and were left out.
  */
 function resolveGraph(srcDir, refsByFile) {
-  const toRel = (abs) => relative(srcDir, abs).split(sep).join("/");
   const resolveSpecifier = (fromRel, specifier) => {
-    if (!specifier || !specifier.startsWith(".")) return undefined;
-    const base = resolve(dirname(join(srcDir, fromRel)), specifier);
+    const base = localImportPath(srcDir, fromRel, specifier);
+    if (base === undefined) return undefined;
     const candidates = [];
     if (base.endsWith(".js")) candidates.push(`${base.slice(0, -3)}.ts`);
     if (base.endsWith(".ts")) candidates.push(base);
-    candidates.push(`${base}.ts`, join(base, "index.ts"));
-    return candidates.map(toRel).find((rel) => refsByFile.has(rel));
+    candidates.push(`${base}.ts`, posix.join(base, "index.ts"));
+    return candidates.find((rel) => refsByFile.has(rel));
   };
   const adj = new Map();
   let typeOnlySkipped = 0;

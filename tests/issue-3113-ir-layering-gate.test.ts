@@ -10,7 +10,8 @@ const SCRIPT = resolve(import.meta.dirname, "../scripts/check-ir-layering.mjs");
 
 /** What the gate says of a source tree with the module `ir/core/a.ts`, or of this repository's. */
 function gate(module?: string, before?: string): { status: number | null; output: string } {
-  const src = mkdtempSync(join(tmpdir(), "ir-layering-gate-"));
+  const root = mkdtempSync(join(tmpdir(), "ir-layering-gate-"));
+  const src = join(root, "src");
   const files = {
     "ir/core/a.ts": module ?? "",
     "ir/core/b.ts": "export const b = 1;",
@@ -28,7 +29,7 @@ function gate(module?: string, before?: string): { status: number | null; output
     }
     const args = module === undefined ? [] : ["--src", src];
     if (before !== undefined) {
-      const base = join(src, "base");
+      const base = join(root, "base", "src");
       mkdirSync(join(base, "ir/core"), { recursive: true });
       writeFileSync(join(base, "ir/core/a.ts"), before);
       args.push("--base-src", base);
@@ -36,7 +37,7 @@ function gate(module?: string, before?: string): { status: number | null; output
     const run = spawnSync("node", [SCRIPT, ...args], { encoding: "utf8" });
     return { status: run.status, output: run.stdout + run.stderr };
   } finally {
-    rmSync(src, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -57,6 +58,11 @@ describe("#3113 what src/ir may import", () => {
       "src/ir/core/a.ts -> src/compiler/d.ts",
     ],
     ["the front door", `export { e } from "../../index.js";`, "src/ir/core/a.ts -> src/index.ts"],
+    [
+      "a path back into src",
+      `export { d } from "../../../src/compiler/d.js";`,
+      "src/ir/core/a.ts -> src/compiler/d.ts",
+    ],
     ["only a type", `import type { d } from "../../compiler/d.js"; export type D = typeof d;`, "d.ts (type-only)"],
   ])("refuses %s", (_what, module, edge) => {
     const { status, output } = gate(module);
@@ -76,6 +82,8 @@ describe("#10345 direct backend dependencies", () => {
   it.each([
     load,
     type,
+    load.replace("../../", "../../../src/"),
+    type.replace("../../", "../../../src/"),
     'export { type store } from "../../backend/wasmgc/store.js";',
     'export * from "../../backend/wasmgc/store.js";',
     'import "../../backend/wasmgc/store.js";',
@@ -93,6 +101,7 @@ describe("#10345 direct backend dependencies", () => {
     expect(swapped.status).toBe(1);
     expect(swapped.output).toContain("src/backend/wasmgc/read.ts");
     expect(gate(load, load).status).toBe(0);
+    expect(gate(load, load.replace("../../", "../../../src/")).status).toBe(0);
     expect(gate('export { b } from "./b.js";', load).status).toBe(0);
   });
 

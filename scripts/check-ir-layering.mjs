@@ -6,10 +6,10 @@
 // file pairs so deleting one dependency cannot pay for a different one.
 //
 // Usage: node scripts/check-ir-layering.mjs [--src <dir> [--base-src <dir>]]
-import { dirname, posix, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { baseReferences, sourceReferences } from "./check-import-cycles.mjs";
+import { baseReferences, localImportPath, sourceReferences } from "./check-import-cycles.mjs";
 import { resolveChangeBase } from "./lib/change-scope.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -25,8 +25,8 @@ function layerEdges(refs) {
         violations.push(`src/${from} -> cannot determine the destination of a computed module reference`);
         continue;
       }
-      if (!specifier.startsWith(".")) continue;
-      const target = posix.join(posix.dirname(from), specifier).replace(/\.js$/, ".ts");
+      const target = localImportPath(src, from, specifier)?.replace(/\.js$/, ".ts");
+      if (target === undefined) continue;
       const pair = `src/${from} -> src/${target}`;
       if (ABOVE_IR.test(target)) violations.push(pair + (typeOnly ? " (type-only)" : ""));
       // One value use is enough to load a module, even with separate type imports.
@@ -38,7 +38,8 @@ function layerEdges(refs) {
 }
 
 const { values } = parseArgs({ options: { src: { type: "string" }, "base-src": { type: "string" } } });
-const ir = resolve(REPO_ROOT, values.src ?? "src", "ir");
+const src = resolve(REPO_ROOT, values.src ?? "src");
+const ir = resolve(src, "ir");
 const refs = sourceReferences(ir);
 if (!refs.size) throw new Error(`ir-layering gate: no TypeScript modules in ${ir}`);
 
