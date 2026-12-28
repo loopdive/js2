@@ -133,6 +133,7 @@ int __wrap_fstat(int fd, struct stat *info) {
   if (!result) {
     struct inode *inode = NULL;
     int error = js2_fd_metadata(fd, &inode);
+    if (info->st_dev == JS2_PIPE_DEVICE) info->st_mode = S_IFIFO;
     report_mode(info, error, inode);
   }
   return result;

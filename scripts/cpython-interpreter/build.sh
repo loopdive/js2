@@ -117,6 +117,15 @@ fi
 if ! grep -q '^#define JS2_WASI_PTHREAD_STUBS 1$' "$build/pyconfig.h"; then
   printf '#define JS2_WASI_PTHREAD_STUBS 1\n' >>"$build/pyconfig.h"
 fi
+# CPython's os.pipe uses the guest descriptor table in files.c, including in cached builds.
+if ! grep -q '^#define HAVE_PIPE 1$' "$build/pyconfig.h"; then
+  printf '#define HAVE_PIPE 1\n#ifdef __cplusplus\nextern "C"\n#endif\nint pipe(int [2]);\n' >>"$build/pyconfig.h"
+fi
+# The upstream WASI config disables vector I/O for hosts that use only the first buffer.
+# The guest handles all buffers in one call, including atomic writes to pipes.
+if ! grep -q '^#define HAVE_READV 1$' "$build/pyconfig.h"; then
+  printf '#define HAVE_READV 1\n#define HAVE_WRITEV 1\n#define HAVE_PREADV 1\n#define HAVE_PWRITEV 1\n' >>"$build/pyconfig.h"
+fi
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
 make -C "$build" -j "$jobs" OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
   Modules/_decimal/libmpdec/libmpdec.a Modules/_hacl/libHacl_{HMAC,Hash_{BLAKE2,MD5,SHA1,SHA2,SHA3}}.a >"$build/make.log" 2>&1
@@ -176,7 +185,7 @@ awk '/^    cc = FFI_DEFAULT_ABI;/ {print "    flags |= FUNCFLAG_PYTHONAPI;"; n++
 ffi=(-I"$types" -I"$work/libffi/include" -I"$ctypes" -DHAVE_FFI_PREP_CIF_VAR=0 -DHAVE_FFI_PREP_CLOSURE_LOC=1)
 compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.c "$stage/callproc.c" \
   "$here"/{ffi-closures,foreign-calls}.c -- "${python[@]}" "${ffi[@]}"
-compile "$here"/{files,modes,paths,program,rust-calls,storage,system,tree}.c -- "${python[@]}" -Wall
+compile "$here"/{files,modes,paths,pipes,program,rust-calls,storage,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.

@@ -37,11 +37,20 @@ The build checks the SQLite archive against its pinned SHA3-256 digest and compi
 connections by inode. The guest has one process and shares no files with other processes. The build supports
 rollback journals, serialization, FTS4, FTS5 and RTree. WAL and loadable SQLite extensions are disabled.
 
+CPython's `os.pipe()` creates two guest descriptors sharing a 64 KiB FIFO. Writes of up to
+4096 bytes are atomic. Duplicates share blocking flags and keep their end open. An empty
+pipe reports EOF only after its last writer closes. An operation that would have to wait
+returns `EAGAIN` in nonblocking mode. In blocking mode it returns `EDEADLK` because the only
+guest thread would be waiting for itself. WASI polling can report queued data, remaining
+space and hangup. No host pipe is opened. CPython's vector I/O functions are enabled here
+because both the file and pipe implementations support multiple buffers in one request.
+
 | File | |
 | --- | --- |
 | `program.c` | what the compiler and the program's host call |
 | `files.c`, `tree.c` | WASI's functions for files: those of the compiler, and temporary ones in `/tmp` that the program writes |
 | `paths.c` | resolves up to 40 symbolic links per lookup, relative to their parent or to the guest root. Temporary names can contain raw bytes. The compiler exchanges paths as UTF-8. |
+| `pipes.c` | bounded anonymous pipes shared by guest descriptors, including across subinterpreters |
 | `modes.c` | creation masks and file permissions for the single guest user |
 | `storage.c` | contiguous bytecode and file prefixes, with 4 KiB pages for distant writes and zero reads across holes |
 | `sqlite.c` | SQLite build options and the Unix VFS record locks for the private filesystem |
