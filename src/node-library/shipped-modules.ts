@@ -29,6 +29,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "readline",
   "readline/promises",
   "stream",
+  "stream/consumers",
   "stream/promises",
   "string_decoder",
   "sys",
@@ -92,7 +93,7 @@ export const hasNodeGlobals = ({ provided, isForNode }: NodeImportOptions): bool
 
 /** Whether a text of `files` may read a global that only Node has. */
 export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) => /\b(Buffer|process|global)\b/.test(text));
+  Object.values(files).some((text) => /\b(Buffer|process|global|URLPattern)\b/.test(text));
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>

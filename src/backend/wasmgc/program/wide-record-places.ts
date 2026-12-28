@@ -54,7 +54,7 @@ export function placeAccess(d: WideLayout, place: number) {
   const { at, locals } = accessLocals(d, first);
   const { at: own, locals: ownLocals } = localSlotTable(first + locals.length, {
     shape: { name: "shape", type: nullableRef(d.shape) },
-    keys: { name: "keys", type: nullableRef(d.keys) },
+    keys: { name: "keys", type: nullableRef(d.values) },
     row: i32Local("row"),
   });
   const rowIn = (field: number): NeutralInstr[] => [get(place), recordGet(d.place, field)];
@@ -68,7 +68,7 @@ export function placeAccess(d: WideLayout, place: number) {
       miss,
       get(own.keys),
       get(own.row),
-      { op: "sequence.get", type: d.keys },
+      { op: "sequence.get", type: d.values },
       get(1),
       { op: "object.same" },
       eqz,

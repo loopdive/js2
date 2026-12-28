@@ -42,6 +42,13 @@ lib/jsdom/living/css/helpers/computed-style.js also needs __dirname.
   No host path or worker code may be embedded. The worker must not be
   evaluated, even when resolving it succeeds.
 
+- Cover the public CommonJS entry rewritten as an ES export as well as
+  generated loaders. Collect static imports and known calls before
+  substituting guest path values. A computed require must not gain an
+  import edge. Keep delete of a wrapper binding unsupported, including a
+  parenthesized operand. Allow a read of the receiver of a property delete.
+  Exercise both forms of the entry when the graph must be rebuilt.
+
 ## Verification
 
 CommonJS and ES metadata share the mapping from canonical project files
@@ -73,3 +80,22 @@ Running that same test body directly under Node 25.9.0 with strict
 assertions passed all 11 checks in 159.36 s (58.20 s CPU). This separate
 diagnostic covered the import list, guest paths, instance isolation and
 the absence of a host file. The repository timeout is unchanged.
+
+## Exported entry follow-up
+
+The independent review reproduced unresolved names in an exported
+CommonJS entry. The new test failed on the private root filename before
+the change. The first revision shared edits with the generated loaders
+and passed 57 checks. Further review reproduced two more problems.
+Substitution before the export rewrite turned a computed require into
+an absolute import. Deleting a wrapper binding became deletion of a
+literal, changing the result of the expression.
+
+Identify imports and linked require calls before substituting private
+values. Only replace reads of the two wrapper names, including a read
+as the receiver of a property delete. Replaced resolvers and shadowed
+names stay intact. Four of the five new controls failed before the fix.
+All pass with the correction. On Node 25.9.0 the three suites for virtual
+paths, aliases and JSON initialization passed 62/62. The loader, entry
+member and LinkeDOM binding and lock suites passed 98/98. The TypeScript
+7 typecheck, lint and formatting passed.

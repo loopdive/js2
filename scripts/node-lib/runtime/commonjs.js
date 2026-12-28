@@ -41,11 +41,30 @@ function load(program, filename, parent) {
   return module.exports;
 }
 
+// Like internal/process/pre_execution, expose only enabled aliases. process.js declares the names for
+// the library checker. The effective options stay private to this launch of the compiled library.
+function setOptions(library, { execArgv, values }) {
+  const { process } = library;
+  library.optionValues = values;
+  process.execArgv = execArgv;
+  const aliases = {
+    noDeprecation: values["--deprecation"] === false,
+    noProcessWarnings: values["--warnings"] === false,
+    traceProcessWarnings: values["--trace-warnings"],
+    traceDeprecation: values["--trace-deprecation"],
+    throwDeprecation: values["--throw-deprecation"],
+  };
+  for (const [name, value] of Object.entries(aliases)) {
+    if (value) Object.defineProperty(process, name, { value, writable: false, configurable: true, enumerable: true });
+    else delete process[name];
+  }
+}
+
 /**
  * Runs the file `main` of `files`. `onEnd` hears of the end of the program (`entry.js`); a program without Node's
  * modules ends with its script. `parts` holds js2's own that only a program with them has.
  */
-module.exports = function runMain({ files, main, globals, requireBuiltin, onEnd, parts }) {
+module.exports = function runMain({ files, main, globals, requireBuiltin, onEnd, parts, startup }) {
   const script = () => load({ files, requireBuiltin, cache: { __proto__: null }, main: undefined }, main, undefined);
   if (parts === undefined) {
     try {
@@ -58,6 +77,7 @@ module.exports = function runMain({ files, main, globals, requireBuiltin, onEnd,
     return;
   }
   const { library } = requireBuiltin;
+  if (startup) setOptions(library, startup);
   library.process.argv.push("node", main);
   parts.createEntry(requireBuiltin, onEnd);
   parts.defineGlobals(globals, requireBuiltin);

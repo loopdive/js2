@@ -5,7 +5,7 @@ on:
   # `merge shard reports` and `check for test262 regressions`, pass without a measurement. A green PR is therefore NOT
   # conformance evidence.
   #
-  #   merge_group → every edition through `gatedThrough` (scripts/test262-current-edition.json): `merge shard reports`
+  #   merge_group → every numbered edition including the draft (#10335): `merge shard reports`
   #     fails on a per-test pass → not-pass against the base commit's measurement, and auto-park parks the PR with the
   #     regressed tests listed. A first pass → compile_timeout is listed and watched, not gated; a repeat is charged to
   #     the PRs where it first appeared (label + alarm).
@@ -424,8 +424,7 @@ jobs:
     name: select IR standalone measurement scope
     # #7551 — two scopes, one job graph:
     #   merge_group (the queue's gate) and push (a merge the queue did not
-    #     measure: a direct push) → every edition through `gatedThrough`
-    #     (scripts/test262-current-edition.json, with the shard count; #8864), diffed
+    #     measure: a direct push) → every numbered edition, diffed
     #     per test against the nearest earlier IR measurement; uploaded as
     #     `test262-ir-standalone-edition-measurement`. A queue run measures the
     #     exact tree that lands, so the push after it reuses that artifact and
@@ -437,7 +436,7 @@ jobs:
     #     measures linear memory beside it (#9668), as
     #     `test262-ir-linear-measurement`, and the same programs built by clang
     #     (#9904), as `test262-ir-native-measurement`. When the queue measured the same
-    #     commit, the shards run only the other editions and the merge job adds
+    #     commit, the shards run only files outside those editions and the merge job adds
     #     the queue's rows (#9061).
     # The distinct artifact names are what keep an edition run from ever being
     # read as a whole-corpus measurement: the site (#7616,
@@ -530,15 +529,15 @@ jobs:
           const run = scheduled || queued || merged || manual;
           const current = JSON.parse(process.env.CURRENT_EDITION);
           const perMerge = queued || merged || checked;
-          if (perMerge && !(typeof current.edition === 'string' && Number.isInteger(current.chunks) && current.chunks > 0))
-            throw new Error('scripts/test262-current-edition.json needs an edition and a positive chunk count');
+          if (perMerge && !(typeof current.edition === 'string' && current.gatedThrough === 'all' &&
+              Number.isInteger(current.chunks) && current.chunks > 0 && current.chunks <= 256))
+            throw new Error('scripts/test262-current-edition.json needs a site edition, gatedThrough "all" and 1–256 chunks');
           const scope = perMerge ? 'edition' : 'full';
           // The queue measures standalone only.
           const reuseRun = scope === 'full' && !linear && process.env.QUEUE_INPUTS === 'true' ? process.env.QUEUE_RUN ?? '' : '';
-          // (#9061) About six minutes a shard: an entry of the merge queue that starts during a full run gets its
-          // runners that soon. The gated editions are 262 of the 1,414 runner-minutes. GitHub allows 256 jobs, and
-          // with linear memory beside it (#9668) a full run needs all of them to come near that.
-          const chunks = scope === 'edition' ? current.chunks : linear ? 256 : reuseRun ? 200 : 240;
+          // A reused measurement now supplies 42,862 of 54,111 files (#10335).
+          // Split the remaining 11,249 over one wave. Keep the whole-corpus matrices unchanged.
+          const chunks = scope === 'edition' ? current.chunks : linear ? 256 : reuseRun ? 100 : 240;
           const editions = scope === 'edition' ? 'gated' : reuseRun ? 'rest' : '';
           const edition = scope === 'edition' ? current.edition : '';
           const results = 'test262-measurement-ir-standalone';
@@ -562,14 +561,17 @@ jobs:
           // IR_MEASUREMENT_PLAN_END
           NODE
 
-  # (#9413) A Temporal file compiles about 30 % faster on the library compiled once than with its text (#8759). Only a full
-  # standalone run has such files, and nothing it waits for is asked in `if:`, so the merge queue skips this at once.
+  # (#9413, #10335) Queue shards now include Temporal (ES2026). A Temporal file compiles about
+  # 30 % faster on the library compiled once than with its text (#8759). Skip unused plans.
   # Soft in every part: without `built`, or without a library that fits, a shard compiles the text as before.
   compile-realm-library:
     name: compile the Temporal library once
+    needs: [compiler-path-measurement-plan]
     if: |
-      github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' && !inputs.queue_check)
+      !cancelled() &&
+      needs.compiler-path-measurement-plan.outputs.deferred == '' &&
+      needs.compiler-path-measurement-plan.result == 'success' &&
+      needs.compiler-path-measurement-plan.outputs.run == 'true'
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -650,9 +652,13 @@ jobs:
       TEST262_IT_TIMEOUT_MS: "300000"
 
     steps:
+      # Sparse checkout can lose its connection while materializing blobs,
+      # after the initial fetch has succeeded. Retry only the setup step.
       - name: Checkout
+        id: shard_checkout
+        continue-on-error: true
         uses: actions/checkout@v5
-        with:
+        with: &shard-checkout
           submodules: recursive
           fetch-depth: 1
           # (#8931) Everything but the folders no shard reads. The merge job
@@ -667,6 +673,11 @@ jobs:
             !/tests/equivalence/
             /tests/test262-*
           sparse-checkout-cone-mode: false
+
+      - name: Checkout shard again after a failed transfer
+        if: steps.shard_checkout.outcome == 'failure'
+        uses: actions/checkout@v5
+        with: *shard-checkout
 
       - name: Setup Node and pnpm (cached)
         uses: ./.github/actions/setup-node-pnpm
@@ -734,7 +745,7 @@ jobs:
 
   merge-ir-measurement:
     name: merge complete IR standalone measurement${{ matrix.lane.suffix }}
-    needs: [compiler-path-measurement-plan, test262-ir-measurement-shard]
+    needs: [compiler-path-measurement-plan, test262-ir-measurement-shard, compile-realm-library]
     strategy:
       fail-fast: false
       matrix:
@@ -864,6 +875,13 @@ jobs:
           # seen here is charged to exactly these PRs.
           from=$(node -p "require('./ir-baseline/baseline-ref.json').sha" 2>/dev/null || echo "$FROM")
           node scripts/test262-post-merge-alarm.mjs pr-set --from "$from" --to HEAD --out ir-measurement/prs.json
+      - name: Fetch the shards' optional Temporal library for a re-check
+        if: env.SCOPE == 'edition' && needs.compile-realm-library.outputs.built == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: test262-realm-library-${{ github.run_id }}
+          path: .test262-cache/realm-library
       - name: Report the edition against that baseline, re-checking what it would act on (#7551, #7537)
         id: edition_report
         if: env.SCOPE == 'edition'
@@ -1091,10 +1109,10 @@ jobs:
             exit 0
           fi
           if [ "$IR_RESULT" != "success" ]; then
-            echo "::error::IR current-edition measurement result: '${IR_RESULT}'. A test of the gated editions that passed on the base commit does not pass on the merged state, or the measurement did not complete — see 'merge complete IR standalone measurement'."
+            echo "::error::IR all-edition measurement result: '${IR_RESULT}'. A previously passing test failed on the merged state or the measurement did not complete — see 'merge complete IR standalone measurement'."
             exit 1
           fi
-          echo "-> IR current-edition measurement passed: no test of the gated editions went pass -> not pass against the base commit (or no comparable baseline existed, which its summary says)."
+          echo "-> IR measurement passed for all numbered ES editions."
 
   # A job of its own, after the measurement is uploaded: a breach fails the daily run, and the site still gets the
   # numbers (scripts/test262-ir-site-measurements.mjs asks for the success of the measurement job only).

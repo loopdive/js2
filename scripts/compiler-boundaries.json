@@ -4104,6 +4104,14 @@
       "nextBoundary": "The performance report on the command line (#9476): moves with src/cli.ts, its only caller."
     },
     {
+      "path": "src/cli/llvm-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10100",
+      "nextBoundary": "Move with src/cli-build-store.ts, which keys finished builds by the same clang."
+    },
+    {
       "path": "src/cli/source-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7490,6 +7498,14 @@
       "destination": "compiler",
       "owner": "10175",
       "nextBoundary": "The code for other realms in the files of a program (#10175); moves with test262-prepared-entry.ts, its one caller."
+    },
+    {
+      "path": "src/test262/runtime-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10350",
+      "nextBoundary": "Move runtime library selection with the Prepared compiler entry when it separates Script analysis from module assembly."
     },
     {
       "path": "src/test262/test262-prepared-entry.ts",

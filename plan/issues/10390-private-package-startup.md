@@ -73,7 +73,7 @@ The static checksum was 1 and the dynamic checksum was 2, both matching
 Node. The three dynamic inputs returned exactly 1, 2 and 3 child nodes.
 These are API comparisons. No upstream suite ran in these probes.
 
-### TypeScript 5.9.3 remains blocked
+### TypeScript 5.9.3 on the early loader
 
 On `c5e4c763dc` with the same driver change, the standalone dynamic
 probe under Node 25.9.0 on arm64 stopped in V8 with
@@ -83,12 +83,26 @@ The last phase was code generation. The native stack included
 and `NativeModule::AddCompiledCode`. The process ran for 2,837 s.
 The diagnostic child had no parent enforcing the normal 2,700 s limit.
 
-The compiler can instantiate an instrumented copy of the program in
-`startModule` before the report receives any binary. No binary reached
-`--inspect-binary` in this run. The stack alone does not identify the
-oversized function or establish whether the earlier missing fs was reached.
-Capture the bytes at `src/compiler/prepared-lowering.ts` before the
-instance is constructed and correlate the function names and sizes
-with V8's `--trace-wasm-compilation-times` on replay. The large immediately
-invoked function in lib/typescript.js is one candidate. There is no
-TypeScript API result or speed from this run.
+The follow-up [large-frame experiment](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10402-large-reference-frames)
+identified the oversized reference frame. Compacting it allowed startup
+to finish. The dynamic TypeScript 5.9.3 program with this private loader
+selection compiled at O0 in 1,685.74 s. It has no imports. The artifact
+(SHA-256 `fbd6f945737767c94912c44e4157539f4cd865285675f96f4ad6d84590c9e19e`)
+matched Node on 143 output lengths. The subsequent
+[cold-script repair](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10406-cold-unsupported-calls)
+also matched the first result in nine pairs of fresh processes. These
+are separate diagnostics. A complete refresh on the combined revision,
+the static driver and output text equality remain unverified.
+
+### Integration with main on 28 December 2026
+
+After the CommonJS loader landed at `0a252281bbf4`, an independent
+comparison against that commit checked all 75 specifications and all 150
+generated drivers. Only TypeScript and PostCSS gain the private Node
+environment. The driver sources are byte-identical. Stylelint still
+uses its own seeded filesystem.
+
+Eight selected test suites returned 81 passes, one skip and one failure.
+Both standalone host-import controls passed. The old JS-host check for
+`__get_process_env` also failed in a separate checkout of the unchanged
+base. This change does not modify that compiler or its test.

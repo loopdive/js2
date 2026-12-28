@@ -69,11 +69,17 @@ const moduleOf = (value: string): string => `const value = ${value};\nexport { v
 function literal(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(literal).join(", ")}]`;
   if (typeof value === "object" && value !== null) return `({ ${Object.entries(value).map(property).join(", ")} })`;
+  return jsonPrimitive(value);
+}
+
+/** JavaScript spelling of a JSON primitive, shared with the CommonJS loader. */
+export function jsonPrimitive(value: unknown): string {
   if (typeof value !== "number") return JSON.stringify(value);
   // What `JSON.stringify` loses: -0, and a number too large, which reads as an infinity.
   return Object.is(value, -0) ? "-0" : String(value).replace("Infinity", "1e999");
 }
 
 /** A plain `"__proto__": value` would set the prototype. */
-const property = ([key, value]: [string, unknown]): string =>
-  `${key === "__proto__" ? `["__proto__"]` : JSON.stringify(key)}: ${literal(value)}`;
+export const jsonKey = (key: string): string => (key === "__proto__" ? `["__proto__"]` : JSON.stringify(key));
+
+const property = ([key, value]: [string, unknown]): string => `${jsonKey(key)}: ${literal(value)}`;

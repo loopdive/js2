@@ -1076,7 +1076,7 @@ export function fillNativeRealmResources(
         defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)
           .functions[1]!,
       });
-    if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
+    if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel, pack.requirements.program.wholeRuntime === true);
     if (k.buffers)
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
         arrays: k.arrays,
@@ -1393,6 +1393,7 @@ export function requireCompletedNativeRuntimeSlots(
           receiver: receiver && tx.physicalIndex(receiver),
           ...storage,
           findOwn: tx.physicalIndex(k.lookup.findOwn),
+          symbolKey: { type: k.symbols.types.symbol.typeIndex, hash: tx.physicalIndex(k.lookup.hash) },
           state: tx.physicalIndex(k.kernel.globals.state),
           initialize: tx.physicalIndex(k.kernel.functions.initialize),
           stringWrapper: k.wrappers?.layouts.types.String.typeIndex,

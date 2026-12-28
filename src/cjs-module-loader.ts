@@ -14,10 +14,11 @@
 
 import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
 import { type RequireCall, type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
-import { isJsPropertyDeclarationTarget, isStoredInto } from "./shared/binding-writes.js";
+import { isDeleteOperand, isJsPropertyDeclarationTarget, isStoredInto } from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { COMMONJS_BODY, LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
+import { jsonInitializer } from "./shared/json-initializer.js";
 import { ts } from "./ts-api.js";
 
 interface TextEdit {
@@ -177,6 +178,8 @@ function pathRead(
 ): TextEdit | undefined {
   if (!paths) return;
   if (what === "__filename" || what === "__dirname") {
+    // Deleting a binding and deleting the value of a string literal give different results.
+    if (isDeleteOperand(node)) return;
     const value =
       what === "__filename" ? paths.filename : paths.filename.slice(0, paths.filename.lastIndexOf("/")) || "/";
     const text = JSON.stringify(value);
@@ -198,6 +201,18 @@ function pathRead(
   return path === undefined ? undefined : replacement(call, JSON.stringify(path));
 }
 
+export function wrapperEdits(names: WrapperNames, paths: CommonJsLinks["paths"], aborts?: Aborts): TextEdit[] {
+  // A non-call use may replace or delete the wrapper's resolve property.
+  const stableResolver =
+    !names.passesRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);
+  const edits: TextEdit[] = [];
+  for (const use of names.unsupported) {
+    const edit = pathRead(use, paths, stableResolver) ?? aborts?.edit(use);
+    if (edit) edits.push(edit);
+  }
+  return edits;
+}
+
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
 function linkSource(source: ts.SourceFile, { linked, entryIsEsModule, freshModule, paths }: CommonJsLinks) {
   const names = wrapperNames(source);
@@ -206,13 +221,10 @@ function linkSource(source: ts.SourceFile, { linked, entryIsEsModule, freshModul
   const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
-  // A non-call use may replace or delete the wrapper's resolve property.
-  const stableResolver =
-    !names.passesRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);
   const edits = [
     ...thisEdits,
     ...calls.edits,
-    ...names.unsupported.map((use) => pathRead(use, paths, stableResolver) ?? aborts.edit(use)),
+    ...wrapperEdits(names, paths, aborts),
     ...names.mainReads.map((read) =>
       replacement(read, entryIsEsModule ? "(void 0)" : aborts.call("require.main of a CommonJS entry")),
     ),
@@ -294,26 +306,15 @@ export function __cjs_load() {
 }
 `;
 
-/** Whether JSON text is valid and means the same as a literal, which takes a key `__proto__` for the prototype. */
-function isLiteralJson(text: string): boolean {
-  let hasProtoKey = false;
-  try {
-    JSON.parse(text, (key) => void (hasProtoKey ||= key === "__proto__"));
-  } catch {
-    return false;
-  }
-  return !hasProtoKey;
-}
-
 /**
  * The loader of a JSON file. One that is not valid throws when it is loaded, as in Node. The variable has no type, so a
  * TypeScript importer can read any member.
  */
 export function jsonLoader(json: string): string {
-  const text = json.trim();
-  return `let __cjs_value;
+  const { helpers, value } = jsonInitializer(json.replace(/^\uFEFF/, ""));
+  return `${helpers}let __cjs_value;
 export function __cjs_load() {
-  return (__cjs_value ??= ${isLiteralJson(text) ? text : `JSON.parse(${JSON.stringify(text)})`});
+  return (__cjs_value ??= ${value});
 }
 `;
 }
