@@ -25,8 +25,9 @@ import type { StartupOptions } from "./startup-options.mts";
 /** What a `require` names: another file of the program, or one of Node's modules. */
 export type RequireTarget = { readonly file: string } | { readonly builtin: string };
 
-/** File name to specifier to target. A specifier without a target throws when it is required. */
-export type RequireGraph = ReadonlyMap<string, ReadonlyMap<string, RequireTarget>>;
+/** A path from require.resolve alone must never authorize loading a module. */
+export type RequireResolution = RequireTarget | { readonly pathOnly: string };
+export type RequireGraph = ReadonlyMap<string, ReadonlyMap<string, RequireResolution>>;
 
 const FILE_PARAMETERS = "exports, require, module, __filename, __dirname";
 
@@ -38,7 +39,7 @@ function contentsOf(file: string, esModule: boolean): [string, string] {
     : ["compiled", wrap(FILE_PARAMETERS, text.replace(/^#!.*/, ""))];
 }
 
-function fileRecord(file: string, targets: ReadonlyMap<string, RequireTarget>, esModule: boolean): string {
+function fileRecord(file: string, targets: ReadonlyMap<string, RequireResolution>, esModule: boolean): string {
   return table([
     ["directory", JSON.stringify(dirname(file))],
     contentsOf(file, esModule),
