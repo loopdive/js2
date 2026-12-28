@@ -34,6 +34,27 @@ for one. Native compilation needs Clang and can take several minutes.
 `--timeout-ms` sets the limit for each guest invocation, including discovery.
 The default is 60,000 ms. Compilation is outside that limit.
 
+## CPython's C test modules
+
+The normal build excludes CPython's test extensions. To run cases that
+require them, build a separate interpreter with WASI SDK 29. This step
+needs Python 3.14 on the build machine. Use a work directory without
+spaces and pass the resulting test directory to the runner.
+
+```sh
+work=$(mktemp -d)
+bash scripts/cpython-interpreter/build.sh "$work" --test-modules
+pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" \
+  test.test_pkgutil test.test_bytes test.test_traceback
+```
+
+The build takes the source lists for `_testcapi`, `_testlimitedcapi` and
+`_testmultiphase` from CPython's Modules/Setup.stdlib.in. The runner links
+the three Wasm libraries before Python starts. Both targets use the same
+snapshot. The `testModules` field lists the registered extensions and is
+empty for ordinary runs. An incomplete test build fails before discovery.
+The same skip, failure and timeout rules apply to both modes.
+
 ## Read the results
 
 The guest uses CPython's `libregrtest.findtests` and checks its inventory
