@@ -36,7 +36,6 @@ import {
   type NativeStringLayout,
 } from "./string-layouts.js";
 import {
-  localGet,
   localGet as get,
   localSet as set,
   localTee as tee,
@@ -845,7 +844,8 @@ function finishWord(
       ? [get(wordFlag), ...mode.falseValue, recordSet(d.kernel.entryTypeIdx, PROP_ENTRY_FIELD.value)]
       : []),
     ...publish,
-    ...buildFlatStringView(d.strings.nativeStrTypeIdx, start, cursor, offset, [localGet(data)]),
+    // Give the slice room for a later computed-key hash without copying its text.
+    ...buildFlatStringView(d.strings.nativeStrTypeIdx, start, cursor, offset, [get(data)], d.strings.hashedStrTypeIdx),
     { op: "value.from_object" },
   ];
 }

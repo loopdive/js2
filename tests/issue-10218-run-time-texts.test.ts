@@ -3,7 +3,7 @@
 // #10218 — `eval` and `Function` with texts that only run time knows: QuickJS in the module runs them.
 import { runInNewContext } from "node:vm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { type CompileOptions, compile } from "../src/index.js";
+import { type CompileOptions, compile, compileMulti, wrapCompiledExports } from "../src/index.js";
 import { compiledExports, exportsInNode } from "./helpers/answers-as-node.js";
 
 const PROGRAM = `
@@ -214,5 +214,21 @@ describe("#10218 scripts, and programs without QuickJS", () => {
     );
     expect(allowed!.errors).toEqual([]);
     expect(allowed!.binary).toEqual(refused!.binary);
+  }, 120_000);
+
+  it("runs known texts in a program of modules that may replace eval", async () => {
+    const files = {
+      "main.js": `import { replace as store } from "./other.js";
+        export const run = (n) => { let sum = 1; eval("sum += n"); return sum; };
+        export const replace = (n) => store("ev", n);`,
+      "other.js": "export const replace = (start, n) => { globalThis[start + 'al'] = () => n; };",
+    };
+    const options: CompileOptions = { allowJs: true, prefer: "quick-build", runtimeEvalProvider: false };
+    const result = await compileMulti(files, "main.js", options);
+    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    const { run, replace } = wrapCompiledExports(result, instance) as Record<string, (n: number) => unknown>;
+    const before = run!(4);
+    replace!(0);
+    expect([before, run!(4)]).toEqual([5, 1]);
   }, 120_000);
 });
