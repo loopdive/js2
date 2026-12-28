@@ -2,7 +2,7 @@
 // #9171 — the website's benchmark charts stood still from 2026-11-13: `performance.now()` was the constant 0 in WASI
 // programs, and a finished measurement was thrown away whenever main had advanced while it ran.
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -19,6 +19,11 @@ describe("#9171 performance.now() in a WASI program", () => {
     const clockIds: number[] = [];
     const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {
       wasi_snapshot_preview1: {
+        fd_write: () => 0,
+        poll_oneoff: () => 0,
+        proc_exit: () => {
+          throw new Error("unexpected exit");
+        },
         clock_time_get: (clockId: number, _precision: bigint, out: number) => {
           clockIds.push(clockId);
           new DataView((instance.exports.memory as WebAssembly.Memory).buffer).setBigUint64(out, nanoseconds, true);
@@ -32,10 +37,57 @@ describe("#9171 performance.now() in a WASI program", () => {
   });
 });
 
+const workflow = readFileSync(resolve(import.meta.dirname, "../.github/workflows/benchmark-refresh.yml"), "utf8");
+
+describe("the optional Octane run", () => {
+  const script = workflowStepScript(workflowStep(workflow, "Select Octane results"));
+  const sha = "a".repeat(40);
+  const old = JSON.stringify({ js2Commit: "b".repeat(40), generatedAt: "2026-12-27T00:00:00Z" });
+  const fresh = JSON.stringify({ js2Commit: sha, generatedAt: "2026-12-28T00:00:00Z" });
+
+  it("isolates Octane from the required measurements and preserves cancellation", () => {
+    const required = workflow.slice(workflow.indexOf("  measure-and-gate:"), workflow.indexOf("  promote-benchmarks:"));
+    expect(required).toContain("!cancelled() && needs.source.result == 'success'");
+    expect(required).toContain("refresh:benchmarks:acorn");
+    expect(required).not.toContain("refresh:benchmarks:octane");
+    expect(workflowStep(workflow, "Measure Octane")).toContain("refresh:benchmarks:octane");
+  });
+
+  it.each([
+    ["skipped", undefined, 0, old],
+    ["failure", fresh, 0, old],
+    ["success", old, 1, old],
+    ["success", fresh, 0, fresh],
+  ] as const)(
+    "selects only a complete result for this revision (%s, case %#)",
+    (outcome, artifact, status, expected) => {
+      const root = mkdtempSync(join(tmpdir(), "octane-"));
+      try {
+        const results = join(root, "candidate/benchmarks/results");
+        mkdirSync(results, { recursive: true });
+        const output = join(results, "octane.json");
+        writeFileSync(output, old);
+        if (artifact) {
+          mkdirSync(join(root, "octane"));
+          writeFileSync(join(root, "octane/octane.json"), artifact);
+        }
+        const run = spawnSync("bash", ["-c", script], {
+          cwd: root,
+          env: { PATH: process.env.PATH, DOWNLOAD: outcome, BENCHMARK_SOURCE_SHA: sha },
+          encoding: "utf8",
+        });
+        expect(run.status, run.stderr).toBe(status);
+        expect(readFileSync(output, "utf8")).toBe(expected);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
 describe("#9171 promotion of a finished measurement", () => {
   const RESULTS = "benchmarks/results";
   const MANIFEST = `${RESULTS}/benchmark-manifest.json`;
-  const workflow = readFileSync(resolve(import.meta.dirname, "../.github/workflows/benchmark-refresh.yml"), "utf8");
   const script = workflowStepScript(workflowStep(workflow, "Atomically promote the complete benchmark set"));
 
   let root: string;
@@ -113,14 +165,19 @@ describe("#9171 promotion of a finished measurement", () => {
   it("replays when main advances between its fetch and its push", () => {
     // The first push loses the race: the hook lands another commit on main and refuses.
     const hook = join(root, "origin.git/hooks/pre-receive");
-    cpSync(join(root, "dev"), join(root, "racer"), { recursive: true });
-    write(join(root, "racer"), "src/race.ts", "raced");
-    git(join(root, "racer"), "add", "-A");
-    git(join(root, "racer"), "commit", "-qm", "race");
+    const dev = join(root, "dev");
+    write(dev, "src/race.ts", "raced");
+    git(dev, "add", "src/race.ts");
+    git(dev, "commit", "-qm", "race");
+    git(dev, "push", "-q", "origin", "HEAD:refs/heads/racer");
     writeFileSync(
       hook,
-      `#!/bin/sh\nrm "$0"\nunset $(env | sed -n 's/^\\(GIT_QUARANTINE[^=]*\\|GIT_[A-Z_]*OBJECT[^=]*\\)=.*/\\1/p')\n` +
-        `git fetch -q "${root}/racer" HEAD && git update-ref refs/heads/main FETCH_HEAD\nexit 1\n`,
+      `#!/bin/sh
+rm "$0"
+unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+git update-ref refs/heads/main refs/heads/racer
+exit 1
+`,
       { mode: 0o755 },
     );
     const run = promote();

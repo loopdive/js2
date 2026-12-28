@@ -74,7 +74,7 @@ function isCaught(run: Evaluator, scope: Scope, { handlers }: StatementOf<"try">
   });
 }
 
-function exceptionOf(run: Evaluator, { value, args, exception, text, at }: Raised): Instance {
+export function exceptionOf(run: Evaluator, { value, args, exception, text, at }: Raised): Instance {
   if (value) return value;
   const type = run.builtins.get(exception) ?? refuse(`Python raises ${exception} here`, at);
   return run.call(type, { values: args ?? [str(text)], keywords: new Map() }, at) as Instance;

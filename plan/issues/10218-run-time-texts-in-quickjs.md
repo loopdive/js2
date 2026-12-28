@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-27
 sprint: current
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 priority: high
 horizon: l
 feasibility: hard
@@ -72,3 +72,7 @@ needs a second way: WasmGC, linear memory, WASI and native programs take the sam
 
 Also fixed: the fields of a class whose object has a proxy as prototype threw; `getSymbolsInScope` of js2's own checker
 listed only globals.
+
+**2026-12-28, follow-up:** a program of several modules that may replace `eval` by a name that only run time knows (every
+command that uses `process`) kept its evals of known texts, and they trapped. They are now written into the program behind
+a check of `eval`, as in a program of one script.

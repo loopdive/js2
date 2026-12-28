@@ -25,7 +25,8 @@ export function run(result: CompileResult, pageGlobals: PageGlobals = {}, page?:
   const imports = buildCompiledImports(
     result,
     { dateNow: Date.now },
-    { domRoot: page ? window.document : root, pageGlobals },
+    // These Web API conformance fixtures exercise the complete browser bridge.
+    { pageAccess: "trusted", domRoot: page ? window.document : root, pageGlobals },
   );
   const instance = new WebAssembly.Instance(
     new WebAssembly.Module(result.binary as BufferSource),

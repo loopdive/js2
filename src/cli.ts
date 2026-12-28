@@ -5,11 +5,13 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { ensureHeapFor } from "./cli-heap.js";
+import { isWasiVersion, wasiFormat, type WasiVersion } from "./shared/contracts/wasi-version.js";
 import { sourceFilePath } from "./cli/source-file.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory } from "./cli-cache-directory.js";
 import { PROGRAM_SUFFIX } from "./native/clang.js";
+import type { CompileOptions } from "./index.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { isPackageLink, PACKAGE_LINKS, type PackageLink } from "./shared/contracts/package-link.js";
 import { type ReachRequest, reachRequest, runReach } from "./reach/command-line.js";
@@ -98,7 +100,7 @@ Options:
                     Also accepts --out=<dir>.
   --target <t>      Host/output target — the single host axis (#2736):
                       standalone (default) pure WasmGC, no JS host, no WASI;
-                      wasi  standalone WASI Preview 1 (fd-based host calls);
+                      wasi  WASI command (default 0.1, see --wasi-version);
                       linear  the linear-memory backend.
                     The JS host mode (web, node, deno, gc) left main with #8057
                     and lives on branch js-host-mode; naming it is an error.
@@ -180,7 +182,10 @@ Options:
   --wat             Print the text and write no files
   --no-wat          Undo an earlier --emit-wat
   --no-dts          Skip .d.ts output
-  --component       Write a WebAssembly component, a Preview 2 command with --target wasi.
+  --wasi-version <version>
+                    With --target wasi, select 0.1 (core), 0.2, 0.3 or latest
+                    (component). For 0.3, a patch release can also be selected.
+  --component       Write a WebAssembly component (WASI 0.2 by default for commands).
   --wit             Write the WIT interface alongside the binary.
   --wit-package <p> Set the WIT package (ns:name[@version]). Implies --wit.
   -v, --verbose     Accepted without effect
@@ -253,7 +258,7 @@ Options:
   -h, --help        Show this help
 
 Output files:
-  <name>.wasm       Core module, or component with --component
+  <name>.wasm       Core module, or component with --component or WASI 0.2+
   <name>.wit        Interface with --wit or --wit-package
   <name>.wat        WebAssembly text format, with --emit-wat
   <name>.d.ts       TypeScript declarations for core modules
@@ -270,6 +275,7 @@ let outDir: string | undefined;
 let emitWat = false;
 let emitDts = true;
 let component = false;
+let wasiVersion: WasiVersion | undefined;
 let wit: boolean | { packageName: string } = false;
 let emitPerformanceReport = true;
 let cpuProfile: string | undefined;
@@ -365,6 +371,13 @@ for (let i = 0; i < args.length; i++) {
     emitWat = arg === "--emit-wat";
   } else if (arg === "--no-dts") {
     emitDts = false;
+  } else if (arg === "--wasi-version" || arg.startsWith("--wasi-version=")) {
+    const value = arg === "--wasi-version" ? args[++i] : arg.slice("--wasi-version=".length);
+    if (!isWasiVersion(value)) {
+      console.error(`error: --wasi-version expects 0.1, 0.2, 0.3 or latest, got ${value ?? "no value"}`);
+      process.exit(1);
+    }
+    wasiVersion = value;
   } else if (arg === "--component") {
     component = true;
   } else if (arg === "--wit") {
@@ -572,6 +585,12 @@ if (besideNative) {
   }
 }
 
+if (wasiVersion && target !== "wasi") {
+  console.error("error: --wasi-version requires --target wasi");
+  process.exit(1);
+}
+component ||= wasiVersion !== undefined && wasiFormat(wasiVersion) !== "0.1";
+
 if (component && (watOnly || emitWat || explainMode !== undefined)) {
   console.error("error: --component cannot be combined with --wat, --emit-wat or explain");
   process.exit(1);
@@ -621,9 +640,10 @@ if (explainMode !== undefined || cpuProfile) {
   packageLink = undefined;
 }
 
-const compileOptions = {
+const compileOptions: CompileOptions = {
   regExpLink,
   ...(component && { component }),
+  ...(wasiVersion && { wasiVersion }),
   ...(wit && { wit }),
   emitWat: emitWat || watOnly,
   optimize,
