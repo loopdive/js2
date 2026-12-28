@@ -46,6 +46,7 @@ describe("npm compatibility performance coverage", () => {
         const topLevel = driver.split("\n").filter((line) => /^\S/.test(line) && line !== "}");
         expect(topLevel, `${name} ${lane}`).toEqual([
           ...Array.from({ length: name === "lodash-es" ? 2 : 1 }, () => expect.stringMatching(/^import /)),
+          ...(name === "supports-color" ? ['import process from "node:process";'] : []),
           expect.stringMatching(/^export function /),
         ]);
       }
