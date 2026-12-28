@@ -41,3 +41,5 @@ The local static driver spent 77.65 s in Prepared code generation and
 under a second of the short worker budget. Give this graph the existing
 large package limit. Static checksum 1/1. The dynamic control returned
 lengths 1, 3 and 4 for the three source strings, matching Node.
+
+Regression coverage in tests/issue-10244-npm-popular.test.ts.
