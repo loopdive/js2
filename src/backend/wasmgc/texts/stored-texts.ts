@@ -17,12 +17,12 @@ import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef, ProgramTextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { importCount, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { calleeIn, importCount, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { ModuleAdditions } from "../module-additions.js";
 import { SOURCE_TEXT_SLOT } from "../resources/native-slot-carriers.js";
 import { getGlobal } from "../startup/code.js";
 import { isExternal } from "../startup/object-types.js";
-import { type KeepsText, type LiteralText, literalTexts } from "./literal-texts.js";
+import { type LiteralText, literalTexts, type UseOfText } from "./literal-texts.js";
 import { decodeText, readText, storedTextType, type StringForm, TEXT_BYTES, unreadText } from "./text-reader.js";
 import { storeTexts, type TextStore } from "./text-store.js";
 
@@ -30,29 +30,40 @@ type ProgramModule = Packed<PhysicalModuleStorage<LoweredInstr> & { readonly pro
 
 const CALL = opNumber("call");
 const GLOBAL_GET = opNumber("global.get");
+const I32_CONST = opNumber("i32.const");
 const STRUCT_GET = opNumber("struct.get");
 const TO_EXTERNAL = opNumber("extern.convert_any");
 
 /** `started`: whether the program's top-level code ran already, and put together the strings it needed. */
 export function withStoredTexts<M extends ProgramModule>(module: M, started: boolean): M {
-  const keepsText = sourceTextKeepers(module);
-  const literals = literalTexts(module, keepsText);
+  const useOf = usesOfTexts(module);
+  const literals = literalTexts(module, useOf);
   const form = [...literals.values()][0]?.form;
   if (!form) return module;
   const oversized = started ? [] : (module.programTexts?.oversized ?? []);
   const store = storeTexts([...oversized, ...literals.values()].map(({ text }) => text));
-  return new StoredTexts(module, form, store).rewrite(literals, oversized, keepsText);
+  return new StoredTexts(module, form, store).rewrite(literals, oversized, useOf);
 }
 
-/** Whether the text that a row pushes goes to the function that keeps its last argument as the source text of a function. */
-function sourceTextKeepers(module: ProgramModule): KeepsText {
-  const keeper = module.programTexts?.keepSourceText;
-  if (keeper === undefined) return () => false;
-  const target = physicalFunctionIndex(module, keeper);
-  const { code } = module;
+/**
+ * A text is kept if it is the last argument of the function that keeps source texts, and a message if it is the argument
+ * of one that makes an error, before the number of the error's kind if that takes one.
+ */
+function usesOfTexts(module: ProgramModule): UseOfText {
+  const { code, programTexts } = module;
+  const callee = calleeIn(module);
+  const functionAt = (handle: number): number => physicalFunctionIndex(module, handle);
+  const keeper = programTexts?.keepSourceText === undefined ? undefined : functionAt(programTexts.keepSourceText);
+  const errorMakers = new Set(programTexts?.makeError.map(functionAt));
   return (row, end) => {
-    const next = row + 1 < end && code.op[row + 1] === TO_EXTERNAL ? row + 2 : row + 1;
-    return next < end && code.op[next] === CALL && physicalFunctionIndex(module, code.first[next]!) === target;
+    let next = row + 1;
+    if (next < end && code.op[next] === TO_EXTERNAL) next++;
+    const takesKind = next < end && code.op[next] === I32_CONST;
+    if (takesKind) next++;
+    const target = next < end ? callee(next) : undefined;
+    if (target === undefined) return "read";
+    if (errorMakers.has(target)) return "message";
+    return target === keeper && !takesKind ? "kept" : "read";
   };
 }
 
@@ -90,11 +101,7 @@ class StoredTexts<M extends ProgramModule> {
     return { kind: "ref", typeIdx: this.#stored };
   }
 
-  rewrite(
-    literals: ReadonlyMap<number, LiteralText>,
-    oversized: ProgramTextSlots["oversized"],
-    keepsText: KeepsText,
-  ): M {
+  rewrite(literals: ReadonlyMap<number, LiteralText>, oversized: ProgramTextSlots["oversized"], useOf: UseOfText): M {
     const module = this.#module;
     const first = importCount(module, "global");
     const globals = module.globals.map((global, index) => {
@@ -107,7 +114,7 @@ class StoredTexts<M extends ProgramModule> {
         return [physicalFunctionIndex(module, make), this.#added.free.global + index];
       }),
     );
-    this.#rewriteCode(literals, makers, keepsText);
+    this.#rewriteCode(literals, makers, useOf);
     const { code } = module;
     const pack = (fn: WasmFunction): PackedFunction => packFunction(code, fn);
     const imported = importCount(module, "func");
@@ -139,7 +146,7 @@ class StoredTexts<M extends ProgramModule> {
   #rewriteCode(
     literals: ReadonlyMap<number, LiteralText>,
     makers: ReadonlyMap<number, number>,
-    keepsText: KeepsText,
+    useOf: UseOfText,
   ): void {
     const { code } = this.#module;
     const kept = this.#keptSourceText();
@@ -152,7 +159,7 @@ class StoredTexts<M extends ProgramModule> {
       code.replaceRows(list, (row) => {
         const [op, first, second] = [code.op[row]!, code.first[row]!, code.second[row]!];
         const text = textOf(op, first);
-        if (text !== undefined) return [getGlobal(text), ...(keepsText(row, end) ? [] : [call(this.#read)])];
+        if (text !== undefined) return [getGlobal(text), ...(useOf(row, end) === "kept" ? [] : [call(this.#read)])];
         const type = op === STRUCT_GET ? kept(first, second) : undefined;
         return type && [{ op: "struct.get", typeIdx: first, fieldIdx: second }, call(this.#sourceText(type))];
       });
