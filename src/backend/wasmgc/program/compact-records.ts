@@ -36,18 +36,11 @@ import { specializeSingleRecordWrites } from "./compact-record-writes.js";
 import { replaceCompactRecordPairs } from "./compact-record-pair-writes.js";
 import { specializeCompactRecordAppends } from "./compact-record-appends.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
-import { recordAccess } from "./compact-record-access.js";
+import { recordAccess, type CompactFields } from "./compact-record-access.js";
 import { listRecordFields } from "./compact-record-lists.js";
 import { inlineCompactRecordSites } from "./compact-record-inline.js";
 import { installParentAbsence } from "./compact-record-parents.js";
-import {
-  allocateRecord,
-  materializer,
-  recordType,
-  shapeType,
-  tailType,
-  type RecordLayout,
-} from "./compact-record-storage.js";
+import { allocateRecord, materializer, recordType, shapeType, tailType } from "./compact-record-storage.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
@@ -68,7 +61,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
 ): {
   module: M;
   fast: Block;
-  compactFields?: { layout: RecordLayout; absent: number };
+  compactFields?: CompactFields;
   specializeWrites?: (complete: M) => M;
   accessSites?: (complete: M) => M;
   specializeReads?: (complete: M, publish?: (target: number) => void) => M;
@@ -141,7 +134,12 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   if (!distinctTypes(types, [shape, record, d.object, d.propMap, d.propEntry, d.hashedString])) return old;
   functions.push(materializer(d, record + 1), absentOnParents(d, record + 2, undefined));
   const globals = [...mod.globals];
-  const initialShape = installRecordShapes(d, { types, globals, functions }, record + 3, string.fields.length);
+  const { initialShape, unique } = installRecordShapes(
+    d,
+    { types, globals, functions },
+    record + 3,
+    string.fields.length,
+  );
   if (d.shadows !== undefined) functions.push(shadowsData(d, record + 2));
   const arrayExpand =
     deferredArray !== undefined && distinctTypes(types, [deferredArray])
@@ -246,7 +244,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   return {
     module,
     fast: guarded,
-    compactFields: { layout: d, absent },
+    compactFields: { layout: d, absent, unique: retireBeforeFlags ? unique : undefined },
     // Existing receiver groups get first claim on their pair calls. Only
     // consider original callers, leaving the new helpers' fallback intact.
     specializeWrites(complete) {

@@ -32,16 +32,28 @@ export const LOOKUP_ONLY_ORDINAL = -1;
 // Array indices come before all names in a list of keys, so without them the slots of
 // a shape have the order of the list. No known program brings one here.
 function literalPool(d: RecordLayout, globals: GlobalDef<NeutralInstr>[], hashOffset: number) {
+  // Every nonempty shape comes from a verified transition or reuses its
+  // exact edge. Identity proves absence only for a unique spelling in this
+  // pool. Count even candidates that might lose a collision during insertion.
+  const first = new Map<string, number>();
+  const unique = new Set<number>();
   const keys = globals.flatMap((key, index) => {
     const { type, init } = key;
     const hash = init.at(-hashOffset);
     const text = literalName(key, d);
-    return text !== undefined &&
-      arrayIndexOfKey(text) === undefined &&
-      (type.kind === "ref" || type.kind === "ref_null") &&
-      hash?.op === "i32.const"
-      ? [{ index, hash: hash.value }]
-      : [];
+    if (
+      text === undefined ||
+      arrayIndexOfKey(text) !== undefined ||
+      (type.kind !== "ref" && type.kind !== "ref_null") ||
+      hash?.op !== "i32.const"
+    )
+      return [];
+    const previous = first.get(text);
+    if (previous === undefined) {
+      first.set(text, index);
+      unique.add(index);
+    } else unique.delete(previous);
+    return [{ index, hash: hash.value }];
   });
   const bits = Math.min(13, Math.max(4, Math.ceil(Math.log2(keys.length * 2))));
   const size = 1 << bits;
@@ -55,7 +67,7 @@ function literalPool(d: RecordLayout, globals: GlobalDef<NeutralInstr>[], hashOf
       break;
     }
   }
-  return { bits, pool };
+  return { bits, pool, unique };
 }
 
 function probe(
@@ -197,7 +209,7 @@ export function installRecordShapes(
   stringFields: number,
 ) {
   const literals = edges + 1;
-  const { bits, pool } = literalPool(d, globals, stringFields - HASHED_STRING_HASH_FIELD + 1);
+  const { bits, pool, unique } = literalPool(d, globals, stringFields - HASHED_STRING_HASH_FIELD + 1);
   types.push(
     { kind: "array", name: "$RecordTransitions", element: nullableRef(d.shape), mutable: true },
     { kind: "array", name: "$RecordLiterals", element: { kind: "eqref" }, mutable: false },
@@ -232,11 +244,12 @@ export function installRecordShapes(
   );
   if (d.leftShape !== d.emptyShape) globals.push(keyless("leftRecordShape"));
   functions.push(transition(d, edges, literals, bits));
-  return () =>
+  const initialShape = () =>
     globals.push({
       name: "initialShape" + globals.length,
       type: ref(d.shape),
       mutable: true,
       init: [globalGet(d.emptyShape)],
     }) - 1;
+  return { initialShape, unique };
 }
