@@ -58,7 +58,6 @@ interface Service {
 }
 
 const F64 = { kind: "f64" } as const;
-const I32 = { kind: "i32" } as const;
 
 const NOW: LocalDef = { name: "now", type: F64 };
 const [DEADLINE, NOW_LOCAL] = [1, 2];
