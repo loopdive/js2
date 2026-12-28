@@ -688,7 +688,7 @@ import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
 import { constantTarget } from "./functions/constant-callees.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
-import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
+import { directCallArityPlan, publishDirectArguments, refuseUncountedSpread } from "./functions/direct-call-arity.js";
 import {
   bindEntryThis,
   callArgs,
@@ -6632,11 +6632,13 @@ function lowerDirectCall(
       `ir/from-ast: exact fnctor native-string boundary disagrees with its direct-call plan (${cx.funcName})`,
     );
   }
-  // Slice 8a (#1169g): spread args with statically-known sources
-  // (ArrayLiteralExpression with no nested spread). Expand at compile
-  // time to one IR arg per literal element. The pre-expansion arity
-  // check below counts spread elements as their literal element count.
-  const expandedArgExprs = expandStaticSpreadArgs(expr.arguments, cx.funcName);
+  const expandedArgExprs = countedArguments(expr.arguments);
+  if (!expandedArgExprs) {
+    // (#8620) A direct namespace plan excludes rewritten bindings and callees that observe the receiver (#8879).
+    if (ts.isPropertyAccessExpression(expr.expression) && cx.resolver?.resolveNamespaceExport?.(expr.expression))
+      return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
+    return refuseUncountedSpread(cx.funcName);
+  }
   const arity = directCallArityPlan(direct, expandedArgExprs.length, cx);
   if (expandedArgExprs.length !== calleeSig.params.length && arity === null) {
     demoteToLegacy(
@@ -6757,7 +6759,7 @@ function lowerClosureCall(
   if (signature.returnType === null && !statementPosition) {
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
   }
-  const expandedArgExprs = expandStaticSpreadArgs(argExprs, cx.funcName);
+  const expandedArgExprs = countedArguments(argExprs) ?? refuseUncountedSpread(cx.funcName);
   // (#7926) The all-dynamic contract pads a missing argument with `undefined`, from which the callee's entry takes
   // its default; only a typed signature's f64 default suffix bounds the count from below.
   const dynamicContract = isDynamicClosureSignature(signature);
@@ -7722,16 +7724,11 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
   });
 }
 
-/**
- * A method call whose result is discarded. Statement calls enter
- * `lowerMethodCallWithSourcePlan` directly rather than through `lowerExpr`,
- * so a certified native-buffer call (a DataView setter) is matched here.
- */
+/** Statement calls bypass `lowerExpr`, so match namespace and native-buffer calls here too. */
 function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAccessExpression, cx: LowerCtx): void {
   if (lowerPreparedOptionalChain(expr, cx) !== undefined) return;
   // (#9173) No dispatcher knows the functions that such a call reaches.
   if (cx.resolver?.knownCallSignature?.(expr)) return void lowerCall(expr, cx, /* statementPosition */ true);
-  // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
   if (lowerNumberBufferWrite(expr, numberBufferHost(cx))) return;
