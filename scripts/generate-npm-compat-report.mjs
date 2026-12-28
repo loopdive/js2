@@ -56,9 +56,7 @@ import { classifyPackageRow, esEditionRollup } from "./lib/npm-compat-es-edition
 import { runHarness as runEslint } from "../tests/dogfood/eslint-harness.mjs";
 import { runHarness as runEslintWorkload } from "../tests/dogfood/eslint-workload-harness.mjs";
 import { runHarness as runEslintUpstreamSuite } from "../tests/dogfood/eslint-upstream-suite.mjs";
-import { runHarness as runReduxWorkload } from "../tests/dogfood/redux-workload-harness.mjs";
 import { runHarness as runReduxUpstreamSuite } from "../tests/dogfood/redux-upstream-suite.mjs";
-import { runHarness as runJsdomWorkload } from "../tests/dogfood/jsdom-harness.mjs";
 import { runHarness as runJsdomUpstreamSuite } from "../tests/dogfood/jsdom-upstream-suite.mjs";
 import { runHarness as runPrettier } from "../tests/dogfood/prettier-harness.mjs";
 import { runHarness as runPrettierUpstreamSuite } from "../tests/dogfood/prettier-upstream-suite.mjs";
@@ -81,6 +79,7 @@ import { runHarness as runTypescriptUpstreamSuite } from "../tests/dogfood/types
 import { packagePerfLimits } from "./lib/npm-compat-limits.mjs";
 import { NPM_COMPAT_ALL_PACKAGE_NAMES, NPM_COMPAT_CATALOG } from "../tests/dogfood/npm-compat-catalog.mjs";
 import { runNpmCompatCatalogHarness } from "../tests/dogfood/npm-compat-catalog-harness.mjs";
+import { catalogWorkload } from "../tests/helpers/npm-catalog-workload.mjs";
 import { NPM_COMPAT_UPSTREAM_SOURCES } from "../tests/dogfood/npm-compat-upstream-sources.mjs";
 
 import { setupAcorn } from "../tests/dogfood/setup-acorn.mjs";
@@ -1534,12 +1533,7 @@ for (const entry of NPM_COMPAT_CATALOG) {
   if (entry.name === "react-dom") continue;
   console.log(`[npm-compat] ${entry.name} — bounded published package-entry compile/validate...`);
   const report = await runNpmCompatCatalogHarness(entry.name, { quiet: true });
-  const workloadRunner = entry.name === "jsdom" ? runJsdomWorkload : entry.name === "redux" ? runReduxWorkload : null;
-  const workload =
-    workloadRunner && report.compile.success && report.validation.validates
-      ? await workloadRunner({ quiet: true })
-      : null;
-  const hasApiWorkload = workloadRunner !== null;
+  const packageApiWorkload = await catalogWorkload(entry.name, report);
   // (#6851) Name each phase, so a measure job that dies (OOM, runner kill)
   // leaves the phase it died in on the CI log instead of only the first line.
   console.log(`[npm-compat] ${entry.name} — upstream suite...`);
@@ -1573,29 +1567,14 @@ for (const entry of NPM_COMPAT_CATALOG) {
   const evidence = catalogUpstreamReport
     ? upstreamSuiteEvidence(catalogUpstreamReport, `${entry.name} upstream unit tests`, 3995)
     : null;
-  const tests =
-    (evidence
-      ? {
-          ...evidence.tests,
-          quarantined: 0,
-          packageApiWorkload: workload?.tests ?? undefined,
-        }
-      : null) ??
-    workload?.tests ??
-    upstreamTests ??
-    (hasApiWorkload
-      ? {
-          kind: "api-workload",
-          status: "blocked",
-          reason: report.compile.success
-            ? `package-entry validation did not produce a runnable ${entry.name} workload`
-            : `package-entry compile blocked before the ${entry.name} workload could run`,
-        }
-      : {
-          kind: "upstream-suite",
-          status: "not-integrated",
-          reason: "not shipped in npm tarball; adapter pending",
-        });
+  const suiteTests = evidence ? { ...evidence.tests, quarantined: 0 } : upstreamTests;
+  const tests = suiteTests
+    ? { ...suiteTests, packageApiWorkload }
+    : (packageApiWorkload ?? {
+        kind: "upstream-suite",
+        status: "not-integrated",
+        reason: "not shipped in npm tarball; adapter pending",
+      });
   packages.push(
     await buildPackageEntry({
       name: entry.name,
