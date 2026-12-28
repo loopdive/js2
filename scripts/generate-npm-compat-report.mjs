@@ -140,6 +140,7 @@ import {
   checkDeclarations,
   compareModuleSamples,
   laneRuntimeError,
+  replaySampleErrors,
   sampleEvidence,
 } from "../tests/dogfood/popular/evidence.mjs";
 import { createPackageEntryHarness } from "../tests/dogfood/package-entry-harness.mjs";
@@ -905,7 +906,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     } catch (error) {
       return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
     }
-    const record = await measurePreparedLane({
+    const probe = {
       inputMode,
       sampleOp: spec.sampleOp,
       program,
@@ -914,7 +915,17 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
       nodeOperation: dynamic
         ? (seed, index) => spec.nativeOperation(nativeModule, spec.dynamicInput(spec.staticInput, seed, index))
         : () => spec.nativeOperation(nativeModule, spec.staticInput),
-    });
+    };
+    const record = await measurePreparedLane(probe);
+    if (perfOnly && inspectRuntimeErrors) {
+      try {
+        for (const { seed, reason } of await replaySampleErrors(probe, record.apiTests, compilePreparedBenchmark)) {
+          console.error(`[npm-compat] diagnostic replay only, input ${seed} — ${reason}`);
+        }
+      } catch (error) {
+        console.error("[npm-compat] diagnostic replay failed", errorText(error));
+      }
+    }
     return record.status === "compile-error"
       ? { ...record, diagnostic: labelDriverShapeRefusal(spec, record.diagnostic) }
       : record;

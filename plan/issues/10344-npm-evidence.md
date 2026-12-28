@@ -81,7 +81,7 @@ node --import tsx scripts/generate-npm-compat-report.mjs --no-write --only zod -
   --lane standalone-dynamic --partial-output .tmp/zod.json --inspect-binary .tmp/zod.wasm
 ```
 
-- 61 focused tests passed across the comparison fixtures, suite summaries, verdicts and real
+- 64 focused tests passed across the comparison fixtures, suite summaries, verdicts and real
   chart components. Two independently instantiated Wasm modules threw the payloads 42 and 43
   from different tags. The next input matched Node. The private-tag fixture reports the payload
   as unavailable. A failed initialization reports its own payload without assigning a score.
@@ -93,3 +93,27 @@ node --import tsx scripts/generate-npm-compat-report.mjs --no-write --only zod -
 - The [find-up PR](https://github.com/loopdive/js2/pull/10081) includes the restart logic already
   on main. Keep it intact. The separate isexe and private-storage PRs change package setup.
   Neither this report change nor the focused probe updates any package pin or committed result.
+
+### Follow-up to the focused run
+
+With the original benchmark options, both the raw and optimized Zod guest failed all three
+inputs. Neither exported an exception tag or a text reader, and the engine supplied no stack.
+The unavailable-payload result was accurate, but a newly built sample can say more.
+
+Forward the existing `exceptionKindExport` option in `src/benchmarks/prepared-compile.ts`, only on
+request. Keep the existing measured build unchanged. When a focused `--perf-only` run also
+requests `--inspect-runtime-errors`, replay unreadable guest throws through a separate compile
+with the readers enabled. Print the diagnostic to stderr. Its answers, binary size and timings
+must never replace the uninstrumented record. Verify both paths on the same throwing program,
+then replay the pinned Zod inputs.
+
+```sh
+node --import tsx scripts/generate-npm-compat-report.mjs --no-write --only zod --perf-only \
+  --lane standalone-dynamic --reuse-standalone-binary .tmp/zod.wasm \
+  --inspect-runtime-errors --partial-output .tmp/zod-replay.json
+```
+
+The measured Zod binary was 6,422,802 bytes and threw when checking the checksum. It had no
+speed result. With a smaller throwing control, the regular build was 22,701 bytes and had no
+readers. The diagnostic build was 23,005 bytes and reported `TypeError: bad input`. The control's
+original 2/3 measurement and unavailable payload were unchanged after the diagnostic call.

@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import wabt from "wabt";
 import { failedPerfLane, npmPerfRows, packagePerfRecord } from "../scripts/lib/npm-compat-perf.mjs";
 import { NPM_COMPAT_PERF_BENCHMARK_EXPORT as entry } from "./dogfood/npm-compat-perf-specs.mjs";
-import { compareModuleSamples, sampleEvidence } from "./dogfood/popular/evidence.mjs";
+import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.js";
+import { compareModuleSamples, replaySampleErrors, sampleEvidence } from "./dogfood/popular/evidence.mjs";
 
 const lane = { sampleCount: 3, nodeOperation: (seed: number) => seed + 1 };
 
@@ -89,6 +90,30 @@ describe("npm dynamic API evidence after a trap", () => {
     const blocked = compareModuleSamples(lane, await throwingFixture("setup"));
     expect(blocked).toMatchObject({ status: "blocked", phase: "setup", reason: "Wasm setup failed: 91", cases: [] });
     expect(blocked).not.toHaveProperty("passed");
+  });
+
+  it("reads a failure on a diagnostic build without changing the original measurement", async () => {
+    const source = `export function ${entry}(n: number, seed: number): number {
+      if (seed === 0) throw new TypeError("bad input");
+      return n + seed;
+    }`;
+    const program = { files: { "entry.ts": source }, entry: "entry.ts" };
+    const build = await compilePreparedBenchmark(program, { target: "standalone", unsupportedCode: "throw" });
+    if (!build.ok) throw new Error(build.error);
+    const module = new WebAssembly.Module(build.binary as BufferSource);
+    expect(WebAssembly.Module.exports(module).some((item) => item.name === "__exn_tag")).toBe(false);
+    const measurement = compareModuleSamples(lane, module);
+    expect(measurement).toMatchObject({ passed: 2, total: 3 });
+    const original = structuredClone(measurement);
+    const diagnostic = await replaySampleErrors({ ...lane, program }, measurement, compilePreparedBenchmark);
+    expect(diagnostic).toEqual([{ seed: 0, reason: "TypeError: bad input" }]);
+    expect(measurement).toEqual(original);
+    const known = compareModuleSamples(lane, await throwingFixture("public"));
+    expect(
+      await replaySampleErrors(lane, known, () => {
+        throw Error("unnecessary build");
+      }),
+    ).toEqual([]);
   });
 
   it("discards a poisoned instance after a sample trap and keeps both actual matches", async () => {

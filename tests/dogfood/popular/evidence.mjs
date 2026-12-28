@@ -2,11 +2,13 @@
 import { abortSiteOf, renderHarnessThrownText, safeStringifyThrown } from "../../../scripts/lib/wasm-exn-render.mjs";
 import { NPM_COMPAT_PERF_BENCHMARK_EXPORT } from "../npm-compat-perf-specs.mjs";
 
+const UNREADABLE_GUEST_ERROR = "WebAssembly.Exception (guest payload unavailable)";
+
 // A trap can name the dynamic operation the Prepared path could not perform (#7486).
 export function laneRuntimeError(error, instance, abortSites) {
   const site = abortSiteOf(instance, abortSites);
   const text = renderHarnessThrownText(error, instance);
-  const reason = text === "[object WebAssembly.Exception]" ? "WebAssembly.Exception (guest payload unavailable)" : text;
+  const reason = text === "[object WebAssembly.Exception]" ? UNREADABLE_GUEST_ERROR : text;
   return reason + (site ? ` (abort site in ${site.name}: ${site.detail})` : "");
 }
 
@@ -35,6 +37,24 @@ export function compareModuleSamples(lane, module, instance, abortSites) {
     restart,
     describe,
   );
+}
+
+// A measured binary need not export its exception tag. A separate diagnostic
+// build may explain an opaque failure. Its score, bytes and timings are never published.
+export async function replaySampleErrors(lane, tests, compile) {
+  const opaque = tests?.cases.filter((input) => input.error === UNREADABLE_GUEST_ERROR);
+  if (!opaque?.length) return [];
+  const build = await compile(lane.program, {
+    target: "standalone",
+    unsupportedCode: "throw",
+    exceptionKindExport: true,
+  });
+  if (!build.ok) throw new Error(build.error);
+  const replay = compareModuleSamples(lane, new WebAssembly.Module(build.binary), undefined, build.abortSites);
+  return opaque.map(({ seed }) => {
+    const input = replay.cases.find((entry) => entry.seed === seed);
+    return { seed, reason: input?.error ?? replay.reason ?? "the throw did not recur" };
+  });
 }
 
 // (#10244) Compare one call per input, never a sum that could hide a pair of errors.

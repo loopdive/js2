@@ -71,6 +71,8 @@ export interface PreparedBenchmarkOptions extends BenchmarkProfiles {
    * and does not refuse the program. For a harness that checks the program's answers.
    */
   readonly unsupportedCode?: "throw";
+  /** A standalone comparison reads the guest error while the instance still owns its payload. */
+  readonly exceptionKindExport?: boolean;
   /** wasm-opt level; omitted, wasm-opt does not run. */
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
@@ -228,6 +230,7 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     ...(options.truthinessProfiling ? { truthinessProfiling: options.truthinessProfiling } : {}),
     ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
     ...(options.unsupportedCode ? { unsupportedCode: options.unsupportedCode } : {}),
+    ...(options.exceptionKindExport ? { exceptionKindExport: true } : {}),
   });
 }
 
