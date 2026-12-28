@@ -401,6 +401,35 @@
         line-height: 1.72;
       }
 
+      .node-results {
+        grid-template-columns: repeat(2, 1fr);
+        margin-top: 32px;
+      }
+
+      .node-results strong {
+        display: inline-block;
+        margin-right: 0.4rem;
+        color: var(--fg);
+        font-size: clamp(32px, 4vw, 52px);
+        letter-spacing: -0.045em;
+        line-height: 1.1;
+      }
+
+      @media (max-width: 420px) {
+        .node-results strong {
+          display: block;
+        }
+      }
+
+      .node-results progress {
+        display: block;
+        width: 100%;
+        height: 8px;
+        margin: 14px 0 18px;
+        accent-color: #57dba4;
+        color-scheme: dark;
+      }
+
       /* Conformance diagrams */
       .conformance-diagrams {
         display: grid;
@@ -1676,6 +1705,7 @@
           <div class="compatibility-report-actions">
             <span class="compatibility-report-label">Compatibility Test Report:</span>
             <a class="btn-outline" id="conformance-report-link" href="./benchmarks/report.html">ECMAScript</a>
+            <a class="btn-outline" href="#node-compatibility">Node.js</a>
             <a class="btn-outline npm-packages-button" href="./npm-compat.html">
               <img src="./npm-logo-white.svg" alt="npm" />
               <span>packages</span>
@@ -1929,15 +1959,22 @@ console.log(legacy(1, 2, 3)); // 3
                   <details>
                     <summary></summary>
                     <pre data-snippet="example.js">
-console.log(eval("1 + 2")); // 3
-const source = ["2", "3"].join(" * ");
-console.log(eval(source)); // 6</pre
+// Known at compile time: compiled with the program
+const known = ["2", "3"].join(" * ");
+console.log(eval(known)); // 6
+
+// Known only at run time: QuickJS runs it
+const late = Date.now() + " > 0";
+console.log(eval(late)); // true</pre
                     >
                     <div class="feat-explain">
-                      The compiler works out both texts above and compiles them like the rest of the program, so they
-                      cost nothing extra at runtime. For a text that only exists at runtime, js2 links QuickJS into the
-                      module. It sees the program's variables and objects, but its code runs slower, and the module
-                      grows by 1.5 to 2 MB.
+                      The compiler works out the first text and compiles it like the rest of the program, so it costs
+                      nothing extra at runtime. The second one exists only when the program runs. For that, js2 links
+                      QuickJS into the module, which grows by 1.5 to 2 MB. It sees the program's variables and objects,
+                      but its code runs slower. For code that runs often, a host with js2 can compile the text to a side
+                      module and link it instead. The
+                      <a href="./benchmarks/performance.html#eval">benchmark page</a>
+                      has the figures of each way.
                     </div>
                   </details>
                 </div>
@@ -3623,6 +3660,48 @@ match (value) {
 
       <hr class="divider" />
 
+      <section class="section-pad" id="node-compatibility">
+        <div class="intro">
+          <h2>Node.js compatibility.</h2>
+          <p>
+            On
+            <time datetime="2026-12-28">28 December 2026</time>
+            we ran the js2 port’s unit tests and a sample of the Node.js v24.24.0 test suite for the
+            <code>node:path</code>
+            module.
+          </p>
+        </div>
+        <div class="features-grid node-results">
+          <article class="feature-card">
+            <h3>js2 Node.js port</h3>
+            <p>
+              <strong>683 / 683</strong>
+              tests passed
+            </p>
+            <progress aria-label="Port unit tests passed" value="683" max="683"></progress>
+            <p>All 36 suites passed, including tests for module loading, file access, HTTP servers and streams.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Node.js · node:path</h3>
+            <p>
+              <strong>15 / 16</strong>
+              files passed
+            </p>
+            <progress aria-label="Upstream path test files passed" value="15" max="16"></progress>
+            <p>
+              js2 compiled the original Node.js test files to WasmGC. One Windows-only test skipped itself on the Linux
+              target. The runner counts that skip as a failure.
+            </p>
+          </article>
+        </div>
+        <div class="compatibility-report-actions">
+          <a class="btn-outline" href="./node-compatibility.csv" download>Results by file (CSV)</a>
+          <a class="btn-outline" href="./demos/node/">Try Node.js programs</a>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
       <section class="section-pad" id="benchmarks">
         <div class="intro">
           <h2>How fast compiled code runs.</h2>
@@ -3962,6 +4041,7 @@ export function main() {
               <li><a href="./playground/">Playground</a></li>
               <li><a href="https://github.com/loopdive/js2wasm/blob/main/ROADMAP.md">Roadmap</a></li>
               <li><a href="./benchmarks/report.html">Conformance Report</a></li>
+              <li><a href="#node-compatibility">Node.js Compatibility</a></li>
               <li><a href="./npm-compat.html">Real npm Packages</a></li>
               <li><a href="./packages/">Packages to Download</a></li>
               <li><a href="./demos/module-sandbox/">Module Sandbox</a></li>
