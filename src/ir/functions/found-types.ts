@@ -10,7 +10,6 @@ import { isFunctionConstructor, referencesOwnNewTarget } from "../../shared/new-
 import { ts } from "../../ts-api.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import { handedOnOperands } from "../analysis/carrier-expression.js";
-import { onlyBuiltIn } from "../analysis/object-flow/array-uses.js";
 import {
   isArray,
   objectsOf,
@@ -21,6 +20,7 @@ import {
   type Known,
   type Type,
 } from "../analysis/object-flow/known.js";
+import { onlyBuiltIn } from "../analysis/object-flow/only-built-in.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";

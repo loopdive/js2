@@ -7,6 +7,8 @@
  * result marshalling as part of the package workload.
  */
 
+import { popularSpecs } from "./popular/operations.mjs";
+
 const valueOf = (namespace) => namespace?.default ?? namespace;
 
 const dynamicComment = (staticInput, seed, index) =>
@@ -37,6 +39,7 @@ function reactElement(input, createElement, cloneElement, isValidElement) {
 const SPEC = (spec) => Object.freeze(spec);
 
 export const NPM_COMPAT_PERF_SPECS = Object.freeze({
+  ...popularSpecs,
   acorn: SPEC({
     sampleOp: "parse(source).body.length",
     importPath: "package/dist/acorn.mjs",
@@ -325,6 +328,17 @@ function __npmCompatPackageOperation(input) {
     importClause: "* as __pkgNs",
     operation: "Object.keys(__pkgNs).length + input.length",
     nativeOperation: (namespace, input) => Object.keys(namespace).length + input.length,
+  }),
+  linkedom: SPEC({
+    sampleOp: "parseHTML(html) → nested paragraph text",
+    importPath: "package/worker.js",
+    staticInput: "<main><p>7</p></main>",
+    dynamicInput: (_input, seed) => "<main><p>" + (seed % 7) + "</p></main>",
+    dynamicSource: '"<main><p>" + (seed % 7) + "</p></main>"',
+    importClause: "{ parseHTML }",
+    operation: "parseHTML(input).document.documentElement.firstElementChild.textContent.charCodeAt(0)",
+    nativeOperation: ({ parseHTML }, input) =>
+      parseHTML(input).document.documentElement.firstElementChild.textContent.charCodeAt(0),
   }),
 });
 

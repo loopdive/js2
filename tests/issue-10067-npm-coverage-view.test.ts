@@ -249,3 +249,24 @@ it("keeps timeout evidence and excludes invalid sizes and unrelated diagnostics"
   expect(root.querySelectorAll(".entry-details")).toHaveLength(1);
   expect(text(".entry-details")).toBe("Time limit reached · 900,000 ms elapsed");
 });
+
+it("keeps declaration checks separate from runtime failures and speed coverage", () => {
+  const { root, text } = page([
+    { tests: { kind: "api-workload", ...ok }, perf: { lanes: { standaloneDynamic: measured } } },
+    {
+      name: "@types/node",
+      shape: "declarations",
+      compile: { status: "declarations-only" },
+      validation: {},
+      tests: { kind: "declaration-check", reason: "TypeScript consumer passed." },
+    },
+  ]);
+  expect(text(".coverage")).toContain("1/1 dynamic speed");
+  expect(text(".package-groups")).toContain("Type declarations");
+  expect(text(".package-groups")).toContain("API vs Node");
+  const card = root.querySelectorAll(".card")[1];
+  expect(card.textContent).toContain("TypeScript consumer passed.");
+  expect(card.querySelector(".speed-factor")).toBeNull();
+  expect(card.querySelector(".playground-link")).toBeNull();
+  expect(card.closest(".package-group")?.textContent).not.toContain("Fail to compile");
+});

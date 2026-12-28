@@ -57,13 +57,17 @@ export interface SealedInvocations {
   addend(operand: ts.Expression): readonly SealedTarget[] | undefined;
 }
 
-/** `accessAt`: what is known of a member access in the current context. */
+/**
+ * `accessAt`: what is known of a member access in the current context. `hasText`: whether `+` on the instance is a direct
+ * call (`hasDirectText`).
+ */
 export function sealedInvocations(
   known: KnownTypes,
   { functionOf }: Pick<SealedLayouts, "functionOf">,
   constructors: SealedConstructors,
   accessAt: (node: Access) => SealedAccess | undefined,
   callables: Callables,
+  hasText: (instance: AbstractObject) => boolean,
 ): SealedInvocations {
   /** Whether it is the `arguments` of the function around it, which is no arrow function's. */
   const isOwnArguments = (node: ts.Expression | undefined): boolean => {
@@ -173,7 +177,9 @@ export function sealedInvocations(
     return { ...run, access: callee, mayBeNullish: access.mayBeNullish, self, args };
   };
   const addend = (operand: ts.Expression): readonly SealedTarget[] | undefined => {
-    const instances = objectsOf(known.expression(operand)).filter((object) => constructors.of(object));
+    const instances = objectsOf(known.expression(operand)).filter(
+      (object) => constructors.of(object) && hasText(object),
+    );
     for (const instance of instances) constructors.reach(instance, "toString");
     const receivers = instances.map((instance) => constructors.of(instance)!);
     return targetsOf({ key: "toString", receivers, hasOtherReceivers: false })?.targets;

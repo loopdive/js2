@@ -81,14 +81,17 @@ function lastRun(
   const hasLibrary = sourceFiles.length > sources.length;
   const known = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, hasLibrary };
   const assumptions = { ...known, mostCalls: MOST_CALLS };
-  const arePossible = whileLayoutsArePossible();
   let hasLayouts = true;
-  const goesOn = (...state: Parameters<typeof arePossible>): boolean => {
-    hasLayouts &&= arePossible(...state);
-    return true;
+  const start = () => {
+    const arePossible = whileLayoutsArePossible();
+    hasLayouts = true;
+    return (...state: Parameters<typeof arePossible>): boolean => {
+      hasLayouts &&= arePossible(...state);
+      return true;
+    };
   };
   const types =
-    modules && givenUp.unless("whole program", sources, () => knownTypesWhile(goesOn, entry, checker, assumptions));
+    modules && givenUp.unless("whole program", sources, () => knownTypesWhile(start, entry, checker, assumptions));
   const found = types && { types, hasLayouts, handsOutVariable: modules.handsOutVariable };
   runs.set(entry, { isScript, guardsKeys, parts, found });
   return found;

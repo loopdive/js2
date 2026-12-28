@@ -20,6 +20,7 @@ import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
 import { lowerArrayCall, lowerArrayTest, ProvenArrayMember } from "./proven-array-sites.js";
 import { type TypedArrayStructs, typedArrayStructs } from "./proven-typed-arrays.js";
 import type { ElementsByIndex } from "../arrays/place-loops.js";
+import { IndexedInstance } from "./indexed-instances.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import {
   passedStorage,
@@ -157,6 +158,8 @@ export interface SealedSites {
   readonly call: SealedCallLowering;
   readonly addend: SealedAddendLowering;
   member(access: ts.Node): MemberSite | undefined;
+  /** (#10199) Whether `receiver` is a struct, where the call also reaches values with a built-in method. */
+  isStructInCall(call: ts.CallExpression, builder: IrFunctionBuilder, receiver: IrValueId): IrValueId | undefined;
   /** (#9115) The array that `expr` makes, where it is a proven one. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
   /** (#9848) The elements that the loop reads of `iterated`, where that is a proven array. */
@@ -229,8 +232,11 @@ export function sealedSites(
       if (access) return new SealedMember(access, shapes, homes, bodies);
       if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
       const array = arrays.accesses.get(node);
-      return array && new ProvenArrayMember(node, array, shapes);
+      if (array) return new ProvenArrayMember(node, array, shapes);
+      return facts.indexed.has(node) ? new IndexedInstance(shapes.header) : undefined;
     },
+    isStructInCall: (call, builder, receiver) =>
+      facts.mixedCalls.has(call) ? isInstance(builder, receiver, shapes.header) : undefined,
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);
       if (!array) return undefined;
