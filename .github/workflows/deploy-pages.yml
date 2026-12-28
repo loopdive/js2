@@ -4,16 +4,8 @@ on:
   push:
     branches:
       - main
-  # (#3788) `benchmark-refresh.yml` measures for ~4 minutes and only THEN
-  # commits the refreshed numbers, with `[skip ci]` in the message. That
-  # `[skip ci]` is deliberate (it stops the commit retriggering its own
-  # workflow, and #1951 established that any push to main rebuilds every
-  # queued merge group) — but it suppresses EVERY workflow for that push,
-  # including this one. So the push-triggered deploy above always builds from
-  # the numbers committed BEFORE the current push's refresh, and the fresh
-  # ones only reach the site on the next unrelated push to main. Deploying
-  # once more when Refresh Benchmarks finishes closes that window without
-  # touching the `[skip ci]` semantics.
+  # A refresh can finish after the triggering push. Pages uses its validated snapshot
+  # even when the merge queue defers the data commit (#9171).
   workflow_run:
     workflows: ["Refresh Benchmarks", "Test262 Sharded"]
     types: [completed]
@@ -22,7 +14,7 @@ on:
 
 permissions:
   contents: read
-  actions: read # Download separate completed IR measurements, never write results to main.
+  actions: read # Download completed measurements, never write results to main.
   pages: write
   id-token: write
 
@@ -175,6 +167,11 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Use the latest successful benchmark measurements from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/benchmark-site-measurements.mjs
 
       - name: Build Pages artifact
         run: pnpm build:pages
