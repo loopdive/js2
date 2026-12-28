@@ -1,10 +1,10 @@
 ---
 id: 10208
 title: "A large file is cut into parts that are compiled apart"
-status: blocked
+status: in-progress
 sprint: current
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 priority: high
 horizon: m
 feasibility: medium
@@ -17,8 +17,6 @@ assignee: "ttraenkler/bundle-lane"
 ---
 
 # #10208 — A large file is cut into parts that are compiled apart
-
-Paused on 2026-12-27 by the project lead. Based on PR 9932 (#10129), which is not on main. Not reviewed.
 
 ## Problem
 
@@ -33,8 +31,14 @@ Paused on 2026-12-27 by the project lead. Based on PR 9932 (#10129), which is no
   names of another piece are reached through accessors of the piece that declares them, also before it has run (`undefined`
   for a `var`, an error for the others). Functions keep their text (`ownTextMark`).
 - `src/ir-option/large-files.ts`: the program with its large modules cut; `cut-program.ts` then treats a piece as a package.
-- Not cut: a module with direct `eval`, `with`, decorators or `import.meta`, one in an import circle, one whose exports change
-  in another piece, and a file that is no module.
+- Not cut: a module with direct `eval`, `with`, decorators, `import.meta` or `using` of its own; one in an import circle; one
+  whose exports change in another piece; one where a function that reaches a changing name of another piece starts in a way
+  that `ownTextMark` does not know; and a file that is no module.
+- `linked-packages.ts`: the pieces are one more form on the way back to the user's text (`FileOrigins`). The result of the last
+  part stays as it is, because a changed one loses its unsupported code and its performance report.
+
+Code quality: a piece is a module like any other for `cut-program.ts`, so nothing after it knows of pieces but their names.
+`file-cut.ts` decides, `file-pieces.ts` writes. Removed: the check of words before a function in `ownTextMark` for `static` alone.
 
 Acceptance: a cut module does what the whole one does; compiled at the same time (#10212) a large bundle builds sooner.
 

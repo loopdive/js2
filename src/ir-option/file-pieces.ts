@@ -46,6 +46,20 @@ function named(name: string, value: ts.Expression): TextEdit[] {
     : [];
 }
 
+const endsByItself = (node: ts.Node): boolean =>
+  ts.isExpressionStatement(node) ||
+  ts.isVariableStatement(node) ||
+  ts.isReturnStatement(node) ||
+  ts.isThrowStatement(node) ||
+  ts.isExportAssignment(node) ||
+  ts.isPropertyDeclaration(node);
+
+/** The semicolon that the statement around `use` lacks. An arrow function ends it at a new line, a property does not. */
+function ending({ at }: NameUse): number[] {
+  const { end } = ts.findAncestor(at, endsByItself) ?? {};
+  return namesFunction(at) && end !== undefined && at.getSourceFile().text[end - 1] !== ";" ? [end] : [];
+}
+
 /** The edits that make `use` name `property` instead. */
 function reachedThrough(use: ts.Identifier, property: string): TextEdit[] {
   const { parent, text } = use;
@@ -75,10 +89,6 @@ function textMarks(uses: readonly NameUse[]): TextEdit[] | undefined {
   return marks;
 }
 
-const isExported = (statement: ts.Statement): boolean =>
-  ts.canHaveModifiers(statement) &&
-  ts.getModifiers(statement)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword) === true;
-
 /** What one piece has to do with the names of the others. */
 class PieceNames {
   /** What it takes when it starts, with the piece that has it. */
@@ -96,10 +106,10 @@ class PieceNames {
 }
 
 /** The names that cross from piece to piece, or nothing where the module exports one that changes in another piece. */
-function crossingNames({ statements }: ts.SourceFile, cut: FileCut): readonly PieceNames[] | undefined {
+function crossingNames(cut: FileCut): readonly PieceNames[] | undefined {
   const pieces = Array.from({ length: cut.last + 1 }, () => new PieceNames());
   const last = pieces.at(-1)!;
-  for (const [name, { kind, declared, uses }] of cut.names) {
+  for (const [name, { kind, declared, isExported, uses }] of cut.names) {
     if (kind === "import") continue;
     const home = cut.pieceOf[declared]!;
     const { given, written, early } = pieces[home]!;
@@ -108,7 +118,7 @@ function crossingNames({ statements }: ts.SourceFile, cut: FileCut): readonly Pi
       given.add(name);
       pieces[piece]!.taken.set(name, home);
     };
-    if (home < cut.last && isExported(statements[declared]!)) {
+    if (home < cut.last && isExported) {
       if (changes) return undefined;
       take(cut.last);
       last.exported.push(name);
@@ -137,13 +147,26 @@ function accessors(name: string, isWritten: boolean, scope = ""): string {
   return isWritten ? `${read}, set ${name}(${name}_) { ${name} = ${name}_; ${scope}}` : read;
 }
 
-/** The module with the object of all pieces. Until a piece starts, its names there are what a declaration later in the text is. */
+/** The names of `own` that an earlier piece reaches and another one writes. */
+const writtenEarly = ({ early, written }: PieceNames): string[] => [...early].filter((name) => written.has(name));
+
+/**
+ * The module with the object of all pieces. Until a piece starts, its names there are what a declaration later in the
+ * text is. A write that waits, as `v = await x`, takes the object before it waits: so what is written early has one more
+ * (`e0`) that stays.
+ */
 function sharedModule(shared: string, pieces: readonly PieceNames[], cut: FileCut): string {
-  const properties = pieces.flatMap(({ early, written }, piece) => {
-    const names = Array.from(early, (name) =>
-      cut.names.get(name)!.kind === "var" ? `${name}: void 0` : accessors(name, written.has(name), `let ${name}; `),
+  const properties = pieces.flatMap((own, piece) => {
+    const names = Array.from(own.early, (name) =>
+      cut.names.get(name)!.kind === "var" ? `${name}: void 0` : accessors(name, own.written.has(name), `let ${name}; `),
     );
-    return names.length > 0 ? [`p${piece}: { __proto__: null, ${names.join(", ")} }`] : [];
+    const staying = writtenEarly(own).map((name) => {
+      const now = `${shared}.p${piece}.${name}`;
+      return `get ${name}() { return ${now}; }, set ${name}(_) { ${now} = _; }`;
+    });
+    return Object.entries({ p: names, e: staying }).flatMap(([kind, all]) =>
+      all.length > 0 ? [`${kind}${piece}: { __proto__: null, ${all.join(", ")} }`] : [],
+    );
   });
   return `export const ${shared} = { ${["__proto__: null", ...properties].join(", ")} };\n`;
 }
@@ -151,7 +174,7 @@ function sharedModule(shared: string, pieces: readonly PieceNames[], cut: FileCu
 /** What a piece does before its own code. */
 function pieceStart(shared: string, piece: number, own: PieceNames, cut: FileCut): string {
   const taken = Array.from(own.taken, ([name, home]) => `${name} = ${shared}.p${home}.${name}`);
-  const writtenBefore = [...own.early].filter((name) => own.written.has(name) && cut.names.get(name)!.kind === "var");
+  const writtenBefore = writtenEarly(own).filter((name) => cut.names.get(name)!.kind === "var");
   const given = Array.from(own.given, (name) => accessors(name, own.written.has(name)));
   return [
     taken.length > 0 ? `const ${taken.join(", ")};` : "",
@@ -162,14 +185,50 @@ function pieceStart(shared: string, piece: number, own: PieceNames, cut: FileCut
 
 const requestOf = (file: string): string => `import ${JSON.stringify(file)};`;
 
-/** The statement as `piece` has it: the first piece requests all that the module does, in its order. */
-function requestEdits(
-  statement: ts.ImportDeclaration | ts.ExportDeclaration,
-  isUsed: boolean,
-  isFirst: boolean,
+/** The pieces that use what each statement imports. */
+function importedIn(cut: FileCut): ReadonlyMap<number, ReadonlySet<number>> {
+  const found = new Map<number, Set<number>>();
+  for (const { kind, declared, uses } of cut.names.values()) {
+    if (kind !== "import") continue;
+    const pieces = found.get(declared) ?? new Set();
+    for (const { statement } of uses) pieces.add(cut.pieceOf[statement]!);
+    found.set(declared, pieces);
+  }
+  return found;
+}
+
+/** The statement at `place` as `piece` has it. The first piece requests all that the module does, in its order. */
+function statementEdits(
+  statement: ts.Statement,
+  place: number,
+  piece: number,
+  cut: FileCut,
+  importing: ReturnType<typeof importedIn>,
 ): TextEdit[] {
-  if (isUsed) return [];
-  return [[statement.getStart(), statement.end, isFirst ? `import ${statement.moduleSpecifier!.getText()};` : ";"]];
+  const isLast = piece === cut.last;
+  const all = [statement.getStart(), statement.end] as const;
+  if (requestsModule(statement)) {
+    if (importing.get(place)?.has(piece) || (isLast && ts.isExportDeclaration(statement))) return [];
+    return [[...all, piece === 0 ? `import ${statement.moduleSpecifier!.getText()};` : ";"]];
+  }
+  // Without the semicolon the statement before could go on with the one after.
+  if (cut.pieceOf[place] !== piece) return [[...all, ";"]];
+  const modifiers = !isLast && ts.canHaveModifiers(statement) ? ts.getModifiers(statement) : undefined;
+  const word = modifiers?.find(({ kind }) => kind === ts.SyntaxKind.ExportKeyword);
+  return word ? [[word.getStart(), word.end, ""]] : [];
+}
+
+/** The edits that reach the names of `own` in the other pieces. */
+function reachingEdits(shared: string, own: PieceNames, pieces: readonly PieceNames[], cut: FileCut): TextEdit[] {
+  // The last one comes first, so that of two that end at one place the inner one does.
+  const uses = [...own.reached].sort((a, b) => b.at.pos - a.at.pos);
+  const reached = uses.flatMap(({ at }) => {
+    const home = cut.pieceOf[cut.names.get(at.text)!.declared]!;
+    const { early, written } = pieces[home]!;
+    const kind = early.has(at.text) && written.has(at.text) ? "e" : "p";
+    return reachedThrough(at, `${shared}.${kind}${home}.${at.text}`);
+  });
+  return [...reached, ...Array.from(new Set(uses.flatMap(ending)), (end) => insertion(end, ";"))];
 }
 
 /**
@@ -182,51 +241,30 @@ export function piecesOf(
   sharedFile: string,
   fileOf: (piece: number) => string,
 ): FilePieces | undefined {
-  const pieces = crossingNames(module, cut);
+  const pieces = crossingNames(cut);
   if (!pieces) return undefined;
   let shared = SHARED;
   while (module.text.includes(shared)) shared += "_";
-  const { statements } = module;
-  const importedIn = new Map<number, Set<number>>();
-  for (const { kind, declared, uses } of cut.names.values())
-    if (kind === "import") {
-      const using = importedIn.get(declared) ?? new Set();
-      for (const { statement } of uses) using.add(cut.pieceOf[statement]!);
-      importedIn.set(declared, using);
-    }
+  const importing = importedIn(cut);
   const texts = pieces.map((own, piece) => {
-    const isLast = piece === cut.last;
     const marks = textMarks(own.reached);
     if (!marks) return undefined;
-    const start = [
-      ...(isLast ? pieces.slice(0, -1).map((_, earlier) => requestOf(fileOf(earlier))) : []),
+    const isLast = piece === cut.last;
+    const earlier = isLast ? pieces.slice(0, -1).map((_, before) => requestOf(fileOf(before))) : [];
+    const edits = [
+      ...module.statements.flatMap((statement, place) => statementEdits(statement, place, piece, cut, importing)),
+      ...marks,
+      ...reachingEdits(shared, own, pieces, cut),
+    ].sort(([a, aEnd], [b, bEnd]) => a - b || aEnd - bEnd);
+    // After the module's own imports, so that this one is compiled with the first piece.
+    const end = [
       `import { ${shared} } from ${JSON.stringify(sharedFile)};`,
-      pieceStart(shared, piece, own, cut),
+      own.exported.length > 0 ? `export { ${own.exported.join(", ")} };` : "",
     ];
-    const edits = statements.flatMap((statement, place): TextEdit[] => {
-      if (requestsModule(statement)) {
-        const isUsed = importedIn.get(place)?.has(piece) || (isLast && ts.isExportDeclaration(statement));
-        return requestEdits(statement as ts.ImportDeclaration, isUsed, piece === 0);
-      }
-      // Without the semicolon the statement before could go on with the one after.
-      if (cut.pieceOf[place] !== piece) return [[statement.getStart(), statement.end, ";"]];
-      if (isLast || !isExported(statement)) return [];
-      const word = (statement as ts.FunctionDeclaration).modifiers!.find(
-        ({ kind }) => kind === ts.SyntaxKind.ExportKeyword,
-      )!;
-      return [[word.getStart(), word.end, ""]];
-    });
-    const exported = own.exported.length > 0 ? `\nexport { ${own.exported.join(", ")} };` : "";
-    const reached = own.reached.flatMap(({ at }) => {
-      const home = cut.pieceOf[cut.names.get(at.text)!.declared]!;
-      return reachedThrough(at, `${shared}.p${home}.${at.text}`);
-    });
-    const inOrder = [...edits, ...marks, ...reached].sort(([a, aEnd], [b, bEnd]) => a - b || aEnd - bEnd);
-    const first = statements[0]!.getStart();
     return editText(module.text, [
-      insertion(first, start.join("")),
-      ...inOrder,
-      insertion(module.text.length, exported),
+      insertion(module.statements[0]!.getStart(), [...earlier, pieceStart(shared, piece, own, cut)].join("")),
+      ...edits,
+      insertion(module.text.length, `\n${end.join("")}`),
     ]);
   });
   if (!texts.every((text) => text !== undefined)) return undefined;

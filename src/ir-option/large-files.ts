@@ -38,16 +38,17 @@ export function withFilesCut(program: ProgramFiles, modules: Iterable<ProgramMod
   const resolutions = { ...program.resolutions };
   const origins = new Map<string, PieceOrigin>();
   for (const module of modules) {
-    const cut = isInCircle(module) ? undefined : cutOf(module.source, pieceSize);
-    if (!cut) continue;
+    const cut = cutOf(module.source, pieceSize);
+    if (!cut || isInCircle(module)) continue;
     const { file } = module;
     const besides = (what: string | number): string => file.replace(/([^/]*?)(\.[^./]+)?$/, `$1 <${what}>$2`);
-    const written = piecesOf(module.source, cut, besides("names"), besides);
+    const shared = besides("names");
+    const written = piecesOf(module.source, cut, shared, besides);
     if (!written) continue;
     const names = written.pieces.map((_, piece) => (piece === cut.last ? file : besides(piece)));
-    const own = Object.fromEntries([besides("names"), ...names.slice(0, -1)].map((name) => [name, name]));
-    files[besides("names")] = written.shared;
-    origins.set(normalizeMultiFileName(besides("names")), { file, group: names[0]! });
+    const own = Object.fromEntries([shared, ...names.slice(0, -1)].map((name) => [name, name]));
+    files[shared] = written.shared;
+    origins.set(normalizeMultiFileName(shared), { file, group: names[0]! });
     for (const [piece, edited] of written.pieces.entries()) {
       const name = names[piece]!;
       files[name] = edited.text;

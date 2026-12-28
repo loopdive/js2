@@ -320,7 +320,8 @@ export function cutProgram(uncut: ProgramFiles, pieceSize?: number): CutProgram 
     throw new NotLinkable("its modules import each other in a circle");
   const last = stretches.pop()!;
   const parts = [startPart(program), ...stretches.map((part) => writer.early(part)), writer.last(last)];
-  const cutFrom = ({ files }: ProgramFiles): string[] =>
-    Object.keys(files).flatMap((file) => origins.get(normalizeMultiFileName(file))?.file ?? []);
+  const cutFrom = ({ files }: ProgramFiles): string[] => [
+    ...new Set(Object.keys(files).flatMap((file) => origins.get(normalizeMultiFileName(file))?.file ?? [])),
+  ];
   return { parts: parts.map((part) => ({ ...part, cutFrom: cutFrom(part) })), origins };
 }

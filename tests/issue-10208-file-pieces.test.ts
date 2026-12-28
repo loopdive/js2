@@ -130,6 +130,37 @@ const PROGRAMS: readonly (readonly [title: string, pieces: readonly string[]])[]
       "const it = count(); it.next(); it.next(); tell(all.length); tell(step);",
     ],
   ],
+  [
+    "a write waits for its value",
+    [
+      "function* set() { v = yield; [w = yield] = []; l += yield; } const it = set(); it.next(); tell(typeof v);",
+      "var v, w; let l = 1; it.next(5); it.next(6); it.next(7); tell([v, w, l].join());",
+      "const add = () => { l++; }; add(); tell(l);",
+    ],
+  ],
+  [
+    "a line ends after an arrow function",
+    [
+      "let f, g; const names = () => tell([f, g].map((each) => each?.name).join());",
+      "f = () => {}\n[1, 2].forEach((each) => tell(each))\nconst set = () => { g = () => {}\n(tell)(3) }\nset(); names();",
+      "f = () => g = () => 1\nnames(); f(); names(); g = () => f = () => 1; g(); names();",
+    ],
+  ],
+  [
+    "exports stand before their declarations",
+    [
+      "let late = 1; const set = () => { late++; }; var twice = 1; export var twice = 2;",
+      "export function read() { set(); return late; } export class Read { ['now']() { return late; } *[Symbol.iterator]() { yield late; } 'a b'() { return late; } }",
+      "tell(read()); tell([...new Read()].join()); tell(new Read().now() + new Read()['a b']()); tell(twice);",
+    ],
+  ],
+];
+
+const NOT_CUT: readonly (readonly [title: string, code: string])[] = [
+  ["a direct eval, also in parentheses", "const secret = 1; tell((eval)('typeof secret'));"],
+  ["a resource that the module holds to its end", "using held = { [Symbol.dispose]() {} };"],
+  ["a decorator", "const mark = () => {}; @mark class C {}"],
+  ["`import.meta`", "tell(typeof import.meta);"],
 ];
 
 describe("a module in pieces", () => {
@@ -150,5 +181,18 @@ describe("a module in pieces", () => {
       Function.prototype.toString = show;
     }
     expect((whole as unknown[]).length).toBeGreaterThan(1);
+  });
+
+  it("keeps the names of other modules apart from its own", () => {
+    const other = `export const count = "other", more = "more";`;
+    const imports = `import { count as theirs } from "other.js"; export * as count from "other.js"; export { more } from "other.js";\n`;
+    const text = `${imports}${inPieces(LOG, "let count = 0, more = 1; const add = () => { count++; more++; };", "add(); tell(theirs);", "tell(count + more);")}`;
+    const files = piecesOf(text, { "other.js": other });
+    expect(Object.keys(files).length).toBeGreaterThan(3);
+    expect(seenBy(files)).toEqual(["other", 3]);
+  });
+
+  it.each(NOT_CUT)("stays whole where it has %s", (_, code) => {
+    expect(Object.keys(piecesOf(inPieces(LOG, code, "tell(1);", "tell(2);")))).toEqual(["main.js"]);
   });
 });

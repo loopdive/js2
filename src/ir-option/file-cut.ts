@@ -13,6 +13,7 @@ import {
   isDeclaredLocalName,
   isNonReferenceName,
 } from "../shared/binding-writes.js";
+import { hasModifier } from "../resolve/module-specifiers.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 
@@ -32,6 +33,8 @@ export interface ModuleName {
   /** The first statement that declares it, and the last one: a `var` can have several. */
   readonly declared: number;
   declaredLast: number;
+  /** Whether a declaration has `export` before it. */
+  isExported: boolean;
   readonly uses: NameUse[];
 }
 
@@ -45,13 +48,11 @@ export interface FileCut {
 }
 
 /** `import … from` and `export … from`. */
-export const requestsModule = (statement: ts.Statement): boolean =>
+export const requestsModule = (statement: ts.Statement): statement is ts.ImportDeclaration | ts.ExportDeclaration =>
   (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) && statement.moduleSpecifier !== undefined;
 
 const isDefaultExport = (statement: ts.Statement): boolean =>
-  ts.isExportAssignment(statement) ||
-  (ts.canHaveModifiers(statement) &&
-    ts.getModifiers(statement)?.some(({ kind }) => kind === ts.SyntaxKind.DefaultKeyword) === true);
+  ts.isExportAssignment(statement) || hasModifier(statement, ts.SyntaxKind.DefaultKeyword);
 
 /** Whether an identifier that declares nothing is only a word: the key of a pattern, or what an export is called. */
 function isOnlyWord(word: ts.Identifier): boolean {
@@ -68,9 +69,15 @@ function kindOf(name: ts.Identifier): ModuleName["kind"] {
   return list && !ts.isClassDeclaration(name.parent) && isVarDeclarationList(list) ? "var" : "lexical";
 }
 
+/** `using` of the module itself, which ends with the module. */
+const endsWithModule = (node: ts.Node): boolean =>
+  ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Using) !== 0 && ts.isSourceFile(node.parent.parent);
+
 /** What makes the names of a module more than its text shows, or a statement's place matter. */
 const isBeyondText = (node: ts.Node): boolean =>
-  ts.isDecorator(node) || (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword);
+  ts.isDecorator(node) ||
+  (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) ||
+  endsWithModule(node);
 
 /** The names of the module's own scope, or nothing where its text does not show all that uses them. */
 function namesOf(module: ts.SourceFile): Map<string, ModuleName> | undefined {
@@ -78,9 +85,13 @@ function namesOf(module: ts.SourceFile): Map<string, ModuleName> | undefined {
   const uses: (readonly [string, NameUse])[] = [];
   const written = new Set<ts.Identifier>();
   const declare = (name: ts.Identifier, statement: number): void => {
+    const isExported = hasModifier(module.statements[statement]!, ts.SyntaxKind.ExportKeyword);
     const known = names.get(name.text);
-    if (known) known.declaredLast = statement;
-    else names.set(name.text, { kind: kindOf(name), declared: statement, declaredLast: statement, uses: [] });
+    if (known) {
+      known.declaredLast = statement;
+      known.isExported ||= isExported;
+    } else
+      names.set(name.text, { kind: kindOf(name), declared: statement, declaredLast: statement, isExported, uses: [] });
   };
   const visit = (node: ts.Node, statement: number): boolean => {
     if (isBeyondText(node)) return false;
@@ -88,7 +99,7 @@ function namesOf(module: ts.SourceFile): Map<string, ModuleName> | undefined {
     if (ts.isIdentifier(node)) {
       if (isBindingSiteName(node)) {
         if (bindingScope(node) === module) declare(node, statement);
-      } else if (!isOnlyWord(node) && bindingScope(node) === module)
+      } else if (!requestsModule(module.statements[statement]!) && !isOnlyWord(node) && bindingScope(node) === module)
         uses.push([node.text, { at: node, statement, isWrite: written.has(node) }]);
     }
     return !ts.forEachChild(node, (child) => !visit(child, statement));
