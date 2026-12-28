@@ -17,8 +17,8 @@ import { hasModifier } from "../resolve/module-specifiers.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 
-/** What a piece has of the text, about: each costs a compile of its own. */
-const PIECE_SIZE = 250_000;
+/** What a piece has of the text, about: each costs a compile of its own, so a file of fewer than three stays whole. */
+const PIECE_SIZE = 125_000;
 
 /** A place that names what the module declares or imports, outside its declarations. */
 export interface NameUse {
@@ -190,7 +190,7 @@ function placement(module: ts.SourceFile, names: Iterable<ModuleName>, pieceSize
 
 /** The pieces of `module`, or nothing where it is small or they would not do what it does. */
 export function cutOf(module: ts.SourceFile, pieceSize = PIECE_SIZE): FileCut | undefined {
-  if (module.text.length < 1.5 * pieceSize || !ts.isExternalModule(module)) return undefined;
+  if (module.text.length < 3 * pieceSize || !ts.isExternalModule(module)) return undefined;
   const names = namesOf(module);
   if (!names || names.has("__proto__")) return undefined;
   const pieceOf = placement(module, names.values(), pieceSize);

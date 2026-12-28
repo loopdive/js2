@@ -1,7 +1,8 @@
 ---
 id: 10208
 title: "A large file is cut into parts that are compiled apart"
-status: in-progress
+status: done
+completed: 2026-12-28
 sprint: current
 created: 2026-12-27
 updated: 2026-12-28
@@ -12,7 +13,7 @@ reasoning_effort: high
 task_type: performance
 area: tooling
 goal: performance
-related: [10129, 10172, 10212]
+related: [10129, 10172, 10212, 10274]
 assignee: "ttraenkler/bundle-lane"
 ---
 
@@ -42,12 +43,23 @@ Code quality: a piece is a module like any other for `cut-program.ts`, so nothin
 
 Acceptance: a cut module does what the whole one does; compiled at the same time (#10212) a large bundle builds sooner.
 
-## State
+## Result
 
-Works from end to end. 22 bundles made by esbuild (Acorn, Lodash, Prettier, React, Three.js and others) and 12 written programs
-do the same whole and cut in Node. A bundle of 1 MB in 4 pieces, linked by the command, behaves as before (2026-12-27, Node 24,
-`-O0`): a recorded session takes 1.07 s against 1.01 s whole. One piece after the other took about 11 minutes with 3.3 GB, so
-this needs #10212 before it pays. After an edit outside the bundle: 118 s.
+Measured on 2026-12-28 on Node 24 and 4 processors, `-O0`, one run each, on main 54cb14dc71 with #10212 and #10274. The bundle has
+1 MB, and a recorded session of it answers as in Node.
 
-Open: a review; the ratchets; `file-cut.ts` and `linked-packages.ts` meet #10172 and #10212; a bundle of CommonJS packages (React,
-TypeScript) has its code in few large functions, which stay whole; after an edit of the file all its pieces are compiled again.
+| Bundle of 1 MB | Time | Memory |
+| --- | --- | --- |
+| whole | 584 s | 7.0 GB |
+| in parts, first build on a computer | 331 s | 5.5 GB |
+| in parts, the compiled library already there | about 240 s (from the start of the first part) | |
+
+- Pieces of 125,000 characters: with 250,000 the build waited 264 s for the slowest one (354 s in all, against 314 s in the same
+  hour). A fourth thread and a lower guess of the memory changed nothing: the processors are busy.
+- 18 bundles made by esbuild (Acorn, lodash-es, Marked, Hono, Prettier, web streams, React, Three.js, plain and minified) do the same
+  whole and cut into 2, 5 and 17 pieces in Node.
+- The 805 programs of `scripts/prepared-byte-identity.mts` have the same bytes as on main.
+- Also fixed: a linked program lost the warnings about unsupported code of its last part.
+
+Limits: a bundle of CommonJS packages has its code in few large functions, which stay whole. After an edit of the file all its
+pieces are compiled again. In stack traces and error texts a name of another piece reads `js2Names…`.
