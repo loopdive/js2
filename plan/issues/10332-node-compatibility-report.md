@@ -22,8 +22,8 @@ related: [10302, 10294]
 ## Implementation Plan
 
 Explain the limits of the port on the homepage. Link to a static HTML
-report that shows how js2 compiles Node code, when a host is needed and
-which APIs are missing. Replace the CSV with tables of all 52 files,
+report with the same short notice as the homepage, as requested in
+#10351. Replace the CSV with tables of all 52 files,
 each linked to its source at the revision used for the test run.
 
 ## Verification

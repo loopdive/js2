@@ -10,7 +10,9 @@ const report = page("public/node-compatibility/index.html");
 it("opens the compatibility report in the browser and identifies the scope of the run", () => {
   expect(overview.querySelector('a[href="./node-compatibility/"]:not([download])')).toBeTruthy();
   expect(overview.querySelector("[download]")).toBeNull();
-  expect(report.querySelector("header")?.textContent).toContain("not fully compatible");
+  const note = overview.querySelector(".intro p")!.textContent!.trim();
+  expect(note).toContain("work in progress");
+  expect(report.querySelector("header p")?.textContent?.trim()).toBe(note);
   expect(report.querySelector("time")?.dateTime).toBe(overview.querySelector("time")?.dateTime);
   expect(report.querySelector('a[href="#path"]')?.textContent).toContain("Node.js v24.24.0");
 });

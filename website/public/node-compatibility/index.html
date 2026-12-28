@@ -6,7 +6,7 @@
     <title>Node.js compatibility and test results · js2</title>
     <meta
       name="description"
-      content="How js2 compiles Node.js programs to WebAssembly, which APIs have limits and which Node.js tests passed."
+      content="Node.js support in js2 is a work in progress. See unit tests and original Node.js path test results."
     />
     <link rel="icon" href="../js2logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../shared/demo.css" />
@@ -30,7 +30,6 @@
       strong {
         color: var(--fg);
       }
-      code,
       tbody th {
         font-family: var(--mono);
         overflow-wrap: anywhere;
@@ -112,51 +111,14 @@
     <header>
       <a href="../#node-compatibility">← Back to the overview</a>
       <h1>Node.js compatibility</h1>
-      <p>
-        <strong>js2 is not fully compatible with Node.js.</strong>
-        Whether your program runs depends on the APIs it uses, the libraries it imports and the resources its host
-        provides. The results below measure two specific sets of tests. They do not measure the percentage of Node.js
-        that js2 supports.
-      </p>
+      <p>Node.js support is a work in progress. Some APIs are still missing.</p>
     </header>
     <main>
       <section>
-        <h2>How js2 runs Node.js code</h2>
-        <p>
-          js2 compiles your program and the parts of Node’s JavaScript library it needs into a WebAssembly module. Where
-          Node calls native code, js2 supplies its own implementations for supported operations. The compiled program
-          can run without a Node.js installation.
-        </p>
-        <p>
-          For example,
-          <code>path.join()</code>
-          combines path segments inside the module. Listing a directory with
-          <code>fs.readdirSync()</code>
-          requires a host that can access the file system. Compile with
-          <code>--target wasi</code>
-          and grant access to that directory when you run the program.
-        </p>
-        <p>
-          <strong>Some APIs are missing.</strong>
-          On the WASI target,
-          <code>fs.watch()</code>
-          cannot monitor files for changes. An HTTP server can use a socket provided by its host, but the port does not
-          implement TLS or HTTP/2. Check the APIs your dependencies use and run your own tests on your target host.
-        </p>
-        <div class="actions">
-          <a class="download" href="../demos/node/">Try Node.js programs</a>
-          <a class="download" href="https://github.com/loopdive/js2/blob/main/docs/standalone-io.md">
-            File and host requirements
-          </a>
-        </div>
-      </section>
-      <section>
-        <h2>Test results</h2>
-        <p>
-          Select a result from the
-          <time datetime="2026-12-28">28 December 2026</time>
-          run to see the files. Follow a file name to read its source.
-        </p>
+        <h2>
+          Test results ·
+          <time datetime="2026-12-28">28 Dec 2026</time>
+        </h2>
         <nav class="results" aria-label="Test results by suite">
           <a href="#port">
             <span aria-hidden="true">↓</span>
@@ -175,10 +137,9 @@
       <section id="path">
         <h2 id="path-title">Original Node.js tests for node:path</h2>
         <p>
-          We compiled 16 unchanged files from the Node.js v24.24.0 test suite to WebAssembly with garbage collection
-          (WasmGC). The
-          <a href="#windows-only">Windows device name test</a>
-          skipped itself on the Linux target. The runner records that skip as a failure, so it remains in the total.
+          One
+          <a href="#windows-only">Windows-only test</a>
+          skipped on Linux and counts as a failure.
         </p>
         <div class="table">
           <table aria-labelledby="path-title">
@@ -355,10 +316,6 @@
       </section>
       <section id="port">
         <h2 id="port-title">js2 port unit tests</h2>
-        <p>
-          These 36 suites test js2’s implementation, including module loading, file access, streams and HTTP servers.
-          Each row counts individual tests in one js2 test file.
-        </p>
         <div class="table">
           <table aria-labelledby="port-title">
             <thead>

@@ -3663,18 +3663,7 @@ match (value) {
       <section class="section-pad" id="node-compatibility">
         <div class="intro">
           <h2>Node.js compatibility.</h2>
-          <p>
-            <strong>js2 supports part of Node.js.</strong>
-            It compiles your program and the parts of Node’s JavaScript library it uses to WebAssembly. File and network
-            access depend on the host. TLS and HTTP/2 are currently unsupported.
-          </p>
-          <p>
-            On
-            <time datetime="2026-12-28">28 December 2026</time>
-            we ran the port’s own tests and a sample of the Node.js v24.24.0 test suite for the
-            <code>node:path</code>
-            module. The figures below describe those tests alone.
-          </p>
+          <p>Node.js support is a work in progress. Some APIs are still missing.</p>
         </div>
         <div class="features-grid node-results">
           <article class="feature-card">
@@ -3684,23 +3673,23 @@ match (value) {
               tests passed
             </p>
             <progress aria-label="Port unit tests passed" value="683" max="683"></progress>
-            <p>All 36 suites passed, including tests for module loading, file access, HTTP servers and streams.</p>
+            <p>
+              36 suites ·
+              <time datetime="2026-12-28">28 Dec 2026</time>
+            </p>
           </article>
           <article class="feature-card">
-            <h3>Node.js · node:path</h3>
+            <h3>Node.js v24.24.0 · node:path</h3>
             <p>
               <strong>15 / 16</strong>
               files passed
             </p>
             <progress aria-label="Upstream path test files passed" value="15" max="16"></progress>
-            <p>
-              js2 compiled the original Node.js test files to WasmGC. One Windows-only test skipped itself on the Linux
-              target. The runner counts that skip as a failure.
-            </p>
+            <p>One Windows-only test skipped on Linux.</p>
           </article>
         </div>
         <div class="compatibility-report-actions">
-          <a class="btn-outline" href="./node-compatibility/">How it works and test results</a>
+          <a class="btn-outline" href="./node-compatibility/">View test results</a>
           <a class="btn-outline" href="./demos/node/">Try Node.js programs</a>
         </div>
       </section>
