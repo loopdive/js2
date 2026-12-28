@@ -58,6 +58,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       return found?.kind === "descriptor" && found.role !== "property" ? bound(run, found, object, object, at) : found;
     }
     case "builtin":
+      if (name === "__self__") return object.self;
       if (object.name === "dict" && name === "fromkeys") return dictOfKeys(run);
       return name === "__name__" ? str(object.name) : undefined;
     case "function":
@@ -135,13 +136,18 @@ function surelyLacks(object: Value, name: string): boolean {
       return !object.owner.isFromLibrary;
     default:
       // None of Python's own types has a name with one underscore.
-      return object.kind === "none" || object.kind === "function" || /^_(?!_)/.test(name);
+      return (
+        object.kind === "none" ||
+        object.kind === "function" ||
+        (object.kind === "builtin" && name === "__fspath__") ||
+        /^_(?!_)/.test(name)
+      );
   }
 }
 
 /** Python's `object` has most names with underscores around; these are only there where a class defines them. */
 const isInherited = (name: string): boolean =>
-  /^__\w+__$/.test(name) && !/^__(post_init|call|len|iter|contains|getitem|setitem|enter|exit)__$/.test(name);
+  /^__\w+__$/.test(name) && !/^__(post_init|call|len|iter|fspath|contains|getitem|setitem|enter|exit)__$/.test(name);
 
 /** Only the library itself can hold what it has not. */
 export function requirePresent(run: Evaluator, found: Value, at: Node): void {

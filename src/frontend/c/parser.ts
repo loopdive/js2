@@ -11,12 +11,13 @@ export function parseC(tokens: readonly Token[], file: string): TranslationUnit 
 }
 
 class Parser extends DeclarationParser {
+  private readonly internal = new Set<string>();
   private readonly functions = new Map<string, FunctionDefinition>();
   private readonly globals = new Map<string, Variable>();
 
   unit(): TranslationUnit {
     while (this.next.kind !== "end") if (!this.accept(";")) this.external();
-    return { functions: this.functions, variables: this.globals };
+    return { internal: this.internal, functions: this.functions, variables: this.globals };
   }
 
   private external(): void {
@@ -24,18 +25,24 @@ class Parser extends DeclarationParser {
     if (this.accept(";")) return;
     const first = this.declarator(specifiers.type);
     if (first.type.kind === "function" && specifiers.storage !== "typedef") {
+      if (specifiers.storage === "static") this.internal.add(first.name);
       if (this.is("{")) this.function(first, true);
       else this.prototypes(specifiers, first);
       return;
     }
-    for (const variable of this.variables(specifiers, false, first)) this.global(variable);
+    for (const variable of this.variables(specifiers, false, first)) {
+      if (specifiers.storage === "static") this.internal.add(variable.name);
+      this.global(variable);
+    }
   }
 
-  private prototypes({ type }: Specifiers, first: Declarator): void {
+  private prototypes({ type, storage }: Specifiers, first: Declarator): void {
     this.function(first, false);
     while (!this.accept(";")) {
       this.expect(",");
-      this.function(this.declarator(type), false);
+      const fn = this.declarator(type);
+      if (storage === "static") this.internal.add(fn.name);
+      this.function(fn, false);
     }
   }
 
@@ -108,10 +115,18 @@ class Parser extends DeclarationParser {
         this.take();
         this.expect(";");
         return { kind: text, position };
-      case "goto":
-        return refuse("goto is not supported", this.next);
+      case "goto": {
+        this.take();
+        const name = this.name().text;
+        this.expect(";");
+        return { kind: "goto", name, position };
+      }
     }
-    if (this.is(":", this.ahead(1))) refuse(`the label ${text} is not supported here`, this.next);
+    if (this.is(":", this.ahead(1))) {
+      this.take();
+      this.take();
+      return { kind: "label", name: text, body: this.statement(), position };
+    }
     if (!this.startsType()) return this.expressionStatement();
     return { kind: "declaration", variables: this.variables(this.specifiers(), true), position };
   }

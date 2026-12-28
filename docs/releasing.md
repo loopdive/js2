@@ -111,10 +111,10 @@ daily (`docs/ci-policy.md`, "The merge-queue test262 gate").
    either differs** from the tag. Only when they match does it publish
    `@loopdive/js2`, the `js2wasm` proxy, and JSR. The JSR job builds a
    name-preserving minified `dist/` package, retains only the declarations
-   reachable from its three public entries, and rejects declaration syntax
+   reachable from its public entries, and rejects declaration syntax
    that the registry forbids (including global/module augmentation). It also
-   refuses to publish at 18 MiB, leaving 2 MiB of headroom below JSR's
-   aggregate package limit.
+   refuses to publish at 19.5 MB, because JSR takes only packages of less
+   than 20 MB.
 
 ## Why the tag travels with the branch (and the merge-method dependency)
 

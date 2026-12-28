@@ -3,8 +3,11 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
-import type { WasmModule } from "../src/ir/types.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
+import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
+import { someInstruction, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
@@ -120,7 +123,7 @@ async function compileScanner() {
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
     const binary = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(binary)).toEqual([]);
-    const mod = spy.mock.calls.at(-1)?.[0];
+    const mod = lastEmitted(spy);
     if (!mod) throw new Error("Missing Wasm emission");
     return { binary, mod };
   } finally {
@@ -128,21 +131,63 @@ async function compileScanner() {
   }
 }
 
+function countDirectChecks(mod: WasmModule, instructions: Instr[]) {
+  const hits = counter(mod, "direct");
+  walkInstructionDag(instructions, (op) => {
+    if (op.op !== "block") return;
+    const tail = op.body.at(-1);
+    if (tail?.op !== "br" || tail.depth !== 1) return;
+    // The shared layout guard now checks all three live method descriptors
+    // in the same block. Count only successful checks on this direct path.
+    const checks: number[] = [];
+    const slots = new Set<number>();
+    for (const [i, read] of op.body.entries()) {
+      const field = op.body[i - 2],
+        failed = op.body[i + 5];
+      if (
+        read.op !== "struct.get" ||
+        read.fieldIdx !== PROP_ENTRY_FIELD.value ||
+        op.body[i - 1]?.op !== "local.tee" ||
+        field?.op !== "struct.get" ||
+        op.body[i + 3]?.op !== "ref.test" ||
+        op.body[i + 4]?.op !== "i32.eqz" ||
+        failed?.op !== "br_if" ||
+        failed.depth !== 0
+      )
+        continue;
+      slots.add(field.fieldIdx);
+      checks.push(i + 6);
+    }
+    if (checks.length !== 3) return;
+    expect(slots.size).toBe(3);
+    expect(someInstruction(op.body, ({ op }) => /^(?:return_)?call(?:_indirect|_ref)?$/.test(op))).toBe(false);
+    for (const at of checks.reverse()) op.body.splice(at, 0, ...hits);
+  });
+}
+
+function countTableSearches(mod: WasmModule, instructions: Instr[]) {
+  // A changed target may reenter the lookup helper and still reuse its
+  // cached cell. Count the actual search on either uncached exit.
+  const scans = counter(mod, "parents");
+  const find = mod.functions.findIndex((fn) => fn.name === "__ordinary_object_findOwn");
+  const fast = instructions[0];
+  if (fast?.op !== "block") throw new Error("Missing parent cache guard");
+  for (const body of [fast.body, instructions]) {
+    const at = body.findIndex((op) => op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === find);
+    if (at < 0) throw new Error("Missing parent table search");
+    body.splice(at, 0, ...scans);
+  }
+}
+
 function observe(captured: WasmModule) {
   const mod = structuredClone(captured);
-  const region = mod.functions.find((fn) => fn.name?.endsWith("js.object.try-ascii-token-region"));
+  const region = mod.functions.find((fn) => fn.name?.endsWith("js.object.try-ascii-token-region__views"));
   const parent = mod.functions.find((fn) => fn.name === "__lookup_layout_parent");
   if (!region) throw new Error("Missing compiled token region");
   if (!parent) throw new Error("Missing inherited descriptor lookup");
-  const hits = counter(mod, "direct");
-  walkInstructionDag(region.body, (op) => {
-    if (op.op !== "block" || op.body.filter((x) => x.op === "array.get").length !== 2) return;
-    const tail = op.body.at(-1);
-    if (tail?.op !== "br" || tail.depth !== 1) return;
-    expect(op.body.some((x) => x.op === "call" || x.op === "call_indirect")).toBe(false);
-    op.body.splice(-1, 0, ...hits);
-  });
-  parent.body.unshift(...counter(mod, "parents"));
+  countDirectChecks(mod, region.body);
+  countTableSearches(mod, parent.body);
+  parent.body.unshift(...counter(mod, "parentEntries"));
   region.body.unshift(...counter(mod, "entered"));
   expect(region.body.at(-1)).toMatchObject({ op: "i32.const", value: -1 });
   region.body.splice(-1, 0, ...counter(mod, "rejected"));
@@ -165,10 +210,12 @@ it("reuses live methods after warmup and resumes once after a changed descriptor
   // The cold path must validate all three inherited methods. Two further
   // scans of that same receiver must perform no additional parent lookup.
   expect(cold("entered")).toBe(1);
+  expect(cold("parentEntries")).toBe(3);
   expect(cold("parents")).toBe(3);
   expect(cold("direct")).toBe(0);
   expect(cold("rejected")).toBe(0);
   expect(warm("entered")).toBe(3);
+  expect(warm("parentEntries")).toBe(cold("parentEntries"));
   expect(warm("parents")).toBe(cold("parents"));
   expect(warm("direct")).toBe(6);
   expect(warm("rejected")).toBe(0);

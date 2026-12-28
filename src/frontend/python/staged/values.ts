@@ -318,6 +318,7 @@ export interface Builtin {
   readonly kind: "builtin";
   readonly name: string;
   readonly call: (args: Arguments, at: Node) => Value;
+  readonly self?: Value;
   /** What the original has under this name is missing here. */
   readonly isAbsent?: boolean;
 }
