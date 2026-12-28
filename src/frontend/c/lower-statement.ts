@@ -14,8 +14,18 @@ import { type CType, INT, isScalar, sizeOf } from "./types.js";
 export function lowerStatement(body: FunctionBody, statement: Statement): boolean {
   const { builder, inside } = body.code;
   switch (statement.kind) {
-    case "block":
-      return lowerStatements(body, statement.statements);
+    case "block": {
+      if (!statement.exit) return lowerStatements(body, statement.statements);
+      const label = builder.freshLoopLabel();
+      body.exits.set(statement.exit, label);
+      const parts = inside(() => lowerStatements(body, statement.statements));
+      body.exits.delete(statement.exit);
+      builder.emitLabeledBlock({ label, body: parts });
+      return true;
+    }
+    case "goto":
+      builder.emitBrLabel(body.exits.get(statement.label)!, "break");
+      return false;
     case "declaration":
       for (const variable of statement.variables) declare(body, variable);
       return true;

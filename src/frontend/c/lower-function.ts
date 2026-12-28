@@ -20,6 +20,8 @@ export class FunctionBody {
   readonly code: Code;
   /** By `local`. */
   private readonly places = new Map<string, Place>();
+  /** Function-level labels in a separate namespace from loop control. */
+  readonly exits = new Map<string, IrLabelId>();
   /** Where `break` and `continue` go; a `switch` only takes `break`. */
   readonly targets: { readonly break: IrLabelId; readonly continue?: IrLabelId }[] = [];
   /** The arguments behind the named ones, in a function that takes any number. */

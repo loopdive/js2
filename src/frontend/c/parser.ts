@@ -2,6 +2,7 @@
 /** Reads a C program: the statements, and the functions and variables outside of them. */
 import { DeclarationParser, type Declarator, type Specifiers } from "./declaration-parser.js";
 import { refuse } from "./diagnostics.js";
+import { ForwardExits } from "./forward-exits.js";
 import { Scope } from "./scope.js";
 import type { Expression, FunctionDefinition, Statement, SwitchClause, TranslationUnit, Variable } from "./syntax.js";
 import type { Token } from "./tokens.js";
@@ -11,6 +12,7 @@ export function parseC(tokens: readonly Token[], file: string): TranslationUnit 
 }
 
 class Parser extends DeclarationParser {
+  private exits!: ForwardExits;
   private readonly functions = new Map<string, FunctionDefinition>();
   private readonly globals = new Map<string, Variable>();
 
@@ -52,7 +54,15 @@ class Parser extends DeclarationParser {
   private body(parameters: readonly Variable[]): Statement[] {
     for (const { name, local } of parameters) this.scope.define(name, "other", local);
     this.expect("{");
-    return this.statementsUntil("}");
+    this.exits = new ForwardExits();
+    while (!this.accept("}")) {
+      if (this.next.kind === "end") refuse("} is missing", this.next);
+      if (this.next.kind === "name" && this.is(":", this.ahead(1))) {
+        this.exits.label(this.take());
+        this.take();
+      } else this.exits.append(this.statement());
+    }
+    return this.exits.finish();
   }
 
   private global(variable: Variable): void {
@@ -108,8 +118,12 @@ class Parser extends DeclarationParser {
         this.take();
         this.expect(";");
         return { kind: text, position };
-      case "goto":
-        return refuse("goto is not supported", this.next);
+      case "goto": {
+        const at = this.take();
+        const label = this.name().text;
+        this.expect(";");
+        return this.exits.jump(label, at);
+      }
     }
     if (this.is(":", this.ahead(1))) refuse(`the label ${text} is not supported here`, this.next);
     if (!this.startsType()) return this.expressionStatement();
