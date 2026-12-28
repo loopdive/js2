@@ -32,10 +32,17 @@ Each implementation records its own baseline, controls and observed results. Kee
 - [10342 · Match generated TypeScript declarations to callable JavaScript exports](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10342-export-declarations)
 - [10343 · Fail the library build on declaration errors and clear the TypeScript 5 diagnostics](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10343-strict-declaration-build)
 - [10344 · Make npm comparison failures and unexecuted tests observable](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10344-npm-evidence)
+- [8620 · A spread argument counted at run time in a call of a module's function on the Prepared path](8620-run-time-counted-spread-in-module-graphs.md). The focused Zod 4.6.7 replay located the failure at `checks.minLength(...args)`. The module fix gave `0, 1, 1` for `"x", "ok", "good"` in both raw and optimized Wasm. The full npm report still describes the previous measurement.
 - [10345 · Bound direct IR imports of WasmGC and reduce cycles in the program layer](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10345-ir-backend-boundaries)
 - [10346 · Measure and reduce the JavaScript needed to start the playground](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10346-playground-startup)
 - [10348 · Fail closed when the local quality runner cannot start its checks](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10348-quality-runner-errors)
 - [10349 · Preserve Boolean results in JavaScript wrappers of scalar Wasm exports](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10349-boolean-export-signatures)
+
+## Cross-branch verification
+
+On a temporary tree combining the 13 review branches at `ea111ca3a831`, both TypeScript checks passed. The original consumer compiled against identical declarations from the two targets. All 34 comparisons with Node agreed, including the async, buffer, regular expression and property cases. The original `issue-8932-value-bridge` suite passed all 15 tests. The seven mandatory files passed 61 tests with one existing skip. This check preceded the separate module spread fix.
+
+Both differential gates accepted the complete 120-file control. Each returned 1 for a mismatch and 2 for a missing row or an empty report. The Test262 artifact replay compared 42,862 numbered paths and caught the injected ES2027 regression. The first merge-group run will provide the fresh per-file measurement.
 
 ## Checks on the updated base
 
