@@ -22,6 +22,9 @@ export function realpathSync(p) {
 export function mkdtempSync(prefix) {
   return `${prefix}browser-stub`;
 }
+export function renameSync() {
+  throw new Error("renameSync() is not available in browser builds");
+}
 export function rmSync() {}
 export default {
   readFileSync,
@@ -32,5 +35,6 @@ export default {
   statSync,
   realpathSync,
   mkdtempSync,
+  renameSync,
   rmSync,
 };
