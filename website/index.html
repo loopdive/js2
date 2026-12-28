@@ -3664,11 +3664,16 @@ match (value) {
         <div class="intro">
           <h2>Node.js compatibility.</h2>
           <p>
+            <strong>js2 supports part of Node.js.</strong>
+            It compiles your program and the parts of Node’s JavaScript library it uses to WebAssembly. File and network
+            access depend on the host. TLS and HTTP/2 are currently unsupported.
+          </p>
+          <p>
             On
             <time datetime="2026-12-28">28 December 2026</time>
-            we ran the js2 port’s unit tests and a sample of the Node.js v24.24.0 test suite for the
+            we ran the port’s own tests and a sample of the Node.js v24.24.0 test suite for the
             <code>node:path</code>
-            module.
+            module. The figures below describe those tests alone.
           </p>
         </div>
         <div class="features-grid node-results">
@@ -3695,7 +3700,7 @@ match (value) {
           </article>
         </div>
         <div class="compatibility-report-actions">
-          <a class="btn-outline" href="./node-compatibility.csv" download>Results by file (CSV)</a>
+          <a class="btn-outline" href="./node-compatibility/">How it works and test results</a>
           <a class="btn-outline" href="./demos/node/">Try Node.js programs</a>
         </div>
       </section>

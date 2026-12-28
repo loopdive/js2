@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Node.js compatibility and test results · js2</title>
+    <meta
+      name="description"
+      content="How js2 compiles Node.js programs to WebAssembly, which APIs have limits and which Node.js tests passed."
+    />
+    <link rel="icon" href="../js2logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../shared/demo.css" />
+    <style>
+      header,
+      main,
+      footer {
+        max-width: 1000px;
+      }
+      h1 {
+        font-size: clamp(32px, 5vw, 58px);
+        letter-spacing: -0.045em;
+        line-height: 1.06;
+        margin: 20px 0;
+      }
+      header p,
+      section > p {
+        font-size: 16px;
+        line-height: 1.65;
+      }
+      strong {
+        color: var(--fg);
+      }
+      code,
+      tbody th {
+        font-family: var(--mono);
+        overflow-wrap: anywhere;
+      }
+      .results {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+        gap: 12px;
+        margin-top: 20px;
+      }
+      .results a {
+        padding: 18px 22px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        color: var(--fg-soft);
+        text-decoration: none;
+      }
+      .results a:hover,
+      .results a:focus-visible {
+        background: var(--surface-hover);
+        border-color: var(--line-strong);
+      }
+      .results strong {
+        display: block;
+        font-size: 30px;
+        letter-spacing: -0.04em;
+        font-variant-numeric: tabular-nums;
+      }
+      .results span {
+        color: #a7baff;
+        float: right;
+      }
+      section,
+      tr {
+        scroll-margin-top: 84px;
+      }
+      tbody th,
+      td {
+        min-width: 0;
+      }
+      tbody th {
+        font-size: 13px;
+        font-weight: 400;
+      }
+      tbody a {
+        color: inherit;
+        text-decoration-color: var(--line-strong);
+        text-underline-offset: 3px;
+      }
+      tbody a:hover {
+        color: #a7baff;
+      }
+      tr > :last-child {
+        text-align: right;
+        white-space: nowrap;
+      }
+      tbody td {
+        color: var(--green);
+      }
+      #windows-only {
+        background: #fbbf240a;
+      }
+      #windows-only td {
+        color: #fcd477;
+      }
+      @media (max-width: 540px) {
+        th,
+        td {
+          padding: 10px 8px;
+        }
+        tbody th {
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <site-nav base="../"></site-nav>
+    <header>
+      <a href="../#node-compatibility">← Back to the overview</a>
+      <h1>Node.js compatibility</h1>
+      <p>
+        <strong>js2 is not fully compatible with Node.js.</strong>
+        Whether your program runs depends on the APIs it uses, the libraries it imports and the resources its host
+        provides. The results below measure two specific sets of tests. They do not measure the percentage of Node.js
+        that js2 supports.
+      </p>
+    </header>
+    <main>
+      <section>
+        <h2>How js2 runs Node.js code</h2>
+        <p>
+          js2 compiles your program and the parts of Node’s JavaScript library it needs into a WebAssembly module. Where
+          Node calls native code, js2 supplies its own implementations for supported operations. The compiled program
+          can run without a Node.js installation.
+        </p>
+        <p>
+          For example,
+          <code>path.join()</code>
+          combines path segments inside the module. Listing a directory with
+          <code>fs.readdirSync()</code>
+          requires a host that can access the file system. Compile with
+          <code>--target wasi</code>
+          and grant access to that directory when you run the program.
+        </p>
+        <p>
+          <strong>Some APIs are missing.</strong>
+          On the WASI target,
+          <code>fs.watch()</code>
+          cannot monitor files for changes. An HTTP server can use a socket provided by its host, but the port does not
+          implement TLS or HTTP/2. Check the APIs your dependencies use and run your own tests on your target host.
+        </p>
+        <div class="actions">
+          <a class="download" href="../demos/node/">Try Node.js programs</a>
+          <a class="download" href="https://github.com/loopdive/js2/blob/main/docs/standalone-io.md">
+            File and host requirements
+          </a>
+        </div>
+      </section>
+      <section>
+        <h2>Test results</h2>
+        <p>
+          Select a result from the
+          <time datetime="2026-12-28">28 December 2026</time>
+          run to see the files. Follow a file name to read its source.
+        </p>
+        <nav class="results" aria-label="Test results by suite">
+          <a href="#port">
+            <span aria-hidden="true">↓</span>
+            js2 port
+            <strong>683 / 683</strong>
+            unit tests passed
+          </a>
+          <a href="#path">
+            <span aria-hidden="true">↓</span>
+            Node.js v24.24.0 · node:path
+            <strong>15 / 16</strong>
+            test files passed
+          </a>
+        </nav>
+      </section>
+      <section id="path">
+        <h2 id="path-title">Original Node.js tests for node:path</h2>
+        <p>
+          We compiled 16 unchanged files from the Node.js v24.24.0 test suite to WebAssembly with garbage collection
+          (WasmGC). The
+          <a href="#windows-only">Windows device name test</a>
+          skipped itself on the Linux target. The runner records that skip as a failure, so it remains in the total.
+        </p>
+        <div class="table">
+          <table aria-labelledby="path-title">
+            <thead>
+              <tr>
+                <th scope="col">File in test/parallel/</th>
+                <th scope="col">Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-basename.js"
+                  >
+                    test-path-basename.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-dirname.js"
+                  >
+                    test-path-dirname.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-extname.js"
+                  >
+                    test-path-extname.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-glob.js"
+                  >
+                    test-path-glob.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-isabsolute.js"
+                  >
+                    test-path-isabsolute.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-join.js"
+                  >
+                    test-path-join.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-makelong.js"
+                  >
+                    test-path-makelong.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-normalize.js"
+                  >
+                    test-path-normalize.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-parse-format.js"
+                  >
+                    test-path-parse-format.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-posix-exists.js"
+                  >
+                    test-path-posix-exists.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-posix-relative-on-windows.js"
+                  >
+                    test-path-posix-relative-on-windows.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-relative.js"
+                  >
+                    test-path-relative.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-resolve.js"
+                  >
+                    test-path-resolve.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-win32-exists.js"
+                  >
+                    test-path-win32-exists.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+              <tr id="windows-only">
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-win32-normalize-device-names.js"
+                  >
+                    test-path-win32-normalize-device-names.js
+                  </a>
+                </th>
+                <td>Skipped</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/nodejs/node/blob/5ce7963b998f5e944b6f18def1dbe23e7e2e164d/test/parallel/test-path-zero-length-strings.js"
+                  >
+                    test-path-zero-length-strings.js
+                  </a>
+                </th>
+                <td>Passed</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section id="port">
+        <h2 id="port-title">js2 port unit tests</h2>
+        <p>
+          These 36 suites test js2’s implementation, including module loading, file access, streams and HTTP servers.
+          Each row counts individual tests in one js2 test file.
+        </p>
+        <div class="table">
+          <table aria-labelledby="port-title">
+            <thead>
+              <tr>
+                <th scope="col">File in tests/</th>
+                <th scope="col">Passed / total</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-10012-wasi-commands-on-node-library.test.ts"
+                  >
+                    issue-10012-wasi-commands-on-node-library.test.ts
+                  </a>
+                </th>
+                <td>12 / 12</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-10044-workerd-node-library.test.ts"
+                  >
+                    issue-10044-workerd-node-library.test.ts
+                  </a>
+                </th>
+                <td>1 / 1</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-10057-made-for-node.test.ts"
+                  >
+                    issue-10057-made-for-node.test.ts
+                  </a>
+                </th>
+                <td>5 / 5</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-10057-writable-streams.test.ts"
+                  >
+                    issue-10057-writable-streams.test.ts
+                  </a>
+                </th>
+                <td>4 / 4</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-10064-vm-new-context.test.ts"
+                  >
+                    issue-10064-vm-new-context.test.ts
+                  </a>
+                </th>
+                <td>23 / 23</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-8549-node-tests-runner.test.ts"
+                  >
+                    issue-8549-node-tests-runner.test.ts
+                  </a>
+                </th>
+                <td>78 / 78</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-8802-node-lib-modules.test.ts"
+                  >
+                    issue-8802-node-lib-modules.test.ts
+                  </a>
+                </th>
+                <td>42 / 42</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-8815-cjs-loader-graph.test.ts"
+                  >
+                    issue-8815-cjs-loader-graph.test.ts
+                  </a>
+                </th>
+                <td>77 / 77</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-8987-internal-slots-for-node-library.test.ts"
+                  >
+                    issue-8987-internal-slots-for-node-library.test.ts
+                  </a>
+                </th>
+                <td>9 / 9</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9227-node-path-import.test.ts"
+                  >
+                    issue-9227-node-path-import.test.ts
+                  </a>
+                </th>
+                <td>20 / 20</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9294-program-on-node-library.test.ts"
+                  >
+                    issue-9294-program-on-node-library.test.ts
+                  </a>
+                </th>
+                <td>13 / 13</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9319-node-program-environment.test.ts"
+                  >
+                    issue-9319-node-program-environment.test.ts
+                  </a>
+                </th>
+                <td>12 / 12</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9353-own-process-global.test.ts"
+                  >
+                    issue-9353-own-process-global.test.ts
+                  </a>
+                </th>
+                <td>3 / 3</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9405-node-files-connections-http.test.ts"
+                  >
+                    issue-9405-node-files-connections-http.test.ts
+                  </a>
+                </th>
+                <td>34 / 34</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9439-node-util-import.test.ts"
+                  >
+                    issue-9439-node-util-import.test.ts
+                  </a>
+                </th>
+                <td>29 / 29</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9452-node-http-server.test.ts"
+                  >
+                    issue-9452-node-http-server.test.ts
+                  </a>
+                </th>
+                <td>2 / 2</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9468-node-modules-import.test.ts"
+                  >
+                    issue-9468-node-modules-import.test.ts
+                  </a>
+                </th>
+                <td>7 / 7</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9468-without-comments.test.ts"
+                  >
+                    issue-9468-without-comments.test.ts
+                  </a>
+                </th>
+                <td>2 / 2</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9510-lean-http.test.ts"
+                  >
+                    issue-9510-lean-http.test.ts
+                  </a>
+                </th>
+                <td>115 / 115</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9511-native-files.test.ts"
+                  >
+                    issue-9511-native-files.test.ts
+                  </a>
+                </th>
+                <td>1 / 1</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9511-node-fs-wasi.test.ts"
+                  >
+                    issue-9511-node-fs-wasi.test.ts
+                  </a>
+                </th>
+                <td>6 / 6</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9533-node-timers-os.test.ts"
+                  >
+                    issue-9533-node-timers-os.test.ts
+                  </a>
+                </th>
+                <td>5 / 5</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9576-node-net-http-wasi.test.ts"
+                  >
+                    issue-9576-node-net-http-wasi.test.ts
+                  </a>
+                </th>
+                <td>4 / 4</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9626-node-process-wasi.test.ts"
+                  >
+                    issue-9626-node-process-wasi.test.ts
+                  </a>
+                </th>
+                <td>26 / 26</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9636-node-test-wasi.test.ts"
+                  >
+                    issue-9636-node-test-wasi.test.ts
+                  </a>
+                </th>
+                <td>2 / 2</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9648-lean-http-wasi.test.ts"
+                  >
+                    issue-9648-lean-http-wasi.test.ts
+                  </a>
+                </th>
+                <td>43 / 43</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9689-node-crypto.test.ts"
+                  >
+                    issue-9689-node-crypto.test.ts
+                  </a>
+                </th>
+                <td>32 / 32</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9696-node-tty.test.ts"
+                  >
+                    issue-9696-node-tty.test.ts
+                  </a>
+                </th>
+                <td>2 / 2</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9701-node-zlib.test.ts"
+                  >
+                    issue-9701-node-zlib.test.ts
+                  </a>
+                </th>
+                <td>20 / 20</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9816-node-globals.test.ts"
+                  >
+                    issue-9816-node-globals.test.ts
+                  </a>
+                </th>
+                <td>19 / 19</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9822-page-node-returns.test.ts"
+                  >
+                    issue-9822-page-node-returns.test.ts
+                  </a>
+                </th>
+                <td>3 / 3</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9827-process-output-events.test.ts"
+                  >
+                    issue-9827-process-output-events.test.ts
+                  </a>
+                </th>
+                <td>6 / 6</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9832-node-shared-globals.test.ts"
+                  >
+                    issue-9832-node-shared-globals.test.ts
+                  </a>
+                </th>
+                <td>4 / 4</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9884-node-demo.test.ts"
+                  >
+                    issue-9884-node-demo.test.ts
+                  </a>
+                </th>
+                <td>5 / 5</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9899-process-of-global-object.test.ts"
+                  >
+                    issue-9899-process-of-global-object.test.ts
+                  </a>
+                </th>
+                <td>13 / 13</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <a
+                    href="https://github.com/loopdive/js2/blob/5c1a47b6f3318f16e0f5965a1bdb7aad4646496a/tests/issue-9969-node-builtin-precedence.test.ts"
+                  >
+                    issue-9969-node-builtin-precedence.test.ts
+                  </a>
+                </th>
+                <td>4 / 4</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <footer><a href="../#node-compatibility">Back to Node.js compatibility</a></footer>
+    <script type="module" src="../components/site-nav.js"></script>
+  </body>
+</html>
