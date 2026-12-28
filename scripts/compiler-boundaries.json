@@ -7462,6 +7462,14 @@
       "nextBoundary": "The code for other realms in the files of a program (#10175); moves with test262-prepared-entry.ts, its one caller."
     },
     {
+      "path": "src/test262/runtime-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10350",
+      "nextBoundary": "Move runtime library selection with the Prepared compiler entry when it separates Script analysis from module assembly."
+    },
+    {
       "path": "src/test262/test262-prepared-entry.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
