@@ -1,14 +1,21 @@
 # CPython with its interpreter
 
 `build.sh <work folder>` writes `third_party/cpython/interpreter.wasm` and `interpreter-library.json.br`. It downloads the
-sources of CPython 3.14.6, zlib, bzip2 and libffi and the wasi-sdk into the work folder, needs `python3.14` on the PATH and
-Node, and takes a few minutes with 4 cores (seconds the second time). What for:
+sources of CPython 3.14.6, SQLite, zlib, bzip2 and libffi and the WASI SDK into the work folder. The build needs
+`python3.14` and Node on the PATH. For the interpreter design see
 [ADR-0026](../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md).
+
+The build checks the SQLite archive against its pinned SHA3-256 digest and compiles CPython's original
+`Modules/_sqlite` sources. Databases live in memory or in guest files under `/tmp`. SQLite's Unix VFS coordinates
+connections by inode. The guest has one process and shares no files with other processes. The build supports
+rollback journals, serialization, FTS4, FTS5 and RTree. WAL and loadable SQLite extensions are disabled.
 
 | File | |
 | --- | --- |
 | `program.c` | what the compiler and the program's host call |
 | `files.c`, `tree.c` | WASI's functions for files: those of the compiler, and temporary ones in `/tmp` that the program writes |
+| `modes.c` | creation masks and file permissions for the single guest user |
+| `sqlite.c` | SQLite build options and the Unix VFS record locks for the private filesystem |
 | `system.c` | the rest of WASI: the time and random bits from the host, and what does not exist here |
 | `rust-calls.c` | WASI under the names by which Rust calls it |
 | `foreign-calls.c` | what `_ctypes` asks of the system and of libffi |
