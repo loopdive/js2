@@ -18,7 +18,6 @@ const TARGETS = ["standalone", "linear"] as const;
 const REFUSED = {
   hostBridge: "always",
   abi: "c",
-  wit: true,
   link: ["node:fs"],
   exceptionKindExport: true,
   hostServices: true,
@@ -71,6 +70,7 @@ const DEFAULTS = {
   hostBridge: "auto",
   packageLinking: true,
   wit: false,
+  component: false,
   sourceMap: false,
   utf8Storage: false,
   safe: false,

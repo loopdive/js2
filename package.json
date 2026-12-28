@@ -67,10 +67,14 @@
     "node": ">=20"
   },
   "peerDependencies": {
+    "@bytecodealliance/jco": "1.17.6",
     "binaryen": "^132.0.0",
     "typescript": "*"
   },
   "peerDependenciesMeta": {
+    "@bytecodealliance/jco": {
+      "optional": true
+    },
     "binaryen": {
       "optional": true
     },
@@ -336,6 +340,7 @@
   "devDependencies": {
     "@biomejs/biome": "^1",
     "@bytecodealliance/componentize-js": "^0.20.0",
+    "@bytecodealliance/jco": "1.17.6",
     "@types/lodash": "^4.17.24",
     "@types/lodash-es": "^4.17.12",
     "@types/node": "^22",

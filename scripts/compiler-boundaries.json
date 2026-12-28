@@ -876,6 +876,11 @@
   },
   "externalPackages": [
     {
+      "name": "@bytecodealliance/jco",
+      "layers": ["compiler"],
+      "reason": "Optional build tool for encoding components and adapting WASI commands."
+    },
+    {
       "name": "node:*",
       "layers": ["frontend-ts", "compiler", "legacy-host", "standalone-platform"],
       "reason": "Host compiler tooling and explicitly isolated platform code only."

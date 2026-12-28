@@ -208,6 +208,7 @@ export function handleBridge(
   names: PreludeTarget["names"],
   texts: TextWay = "packs",
   callsMain = false,
+  requiredHandles?: ReadonlySet<string>,
 ): HandleBridge {
   const sources = new BridgeSources();
   const program = JSON.stringify(specifiers.program);
@@ -224,7 +225,9 @@ export function handleBridge(
     names(QUEUES_JOBS) || names(RUNS_LATER) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
-  const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
+  const bridged = targets.filter(
+    (target) => target.mayAnswerOther || !takesOnlyNumbers(target) || requiredHandles?.has(target.exportName),
+  );
   if (bridged.length > 0) addValueFunctions(sources, bridged, names, texts);
   return sources.finish(specifiers.bridge);
 }

@@ -650,28 +650,32 @@ describe("prepared WIT original mixed and earlier source refusals", () => {
   });
 });
 
-describe("earlier preparation failures remain distinct from WIT preflight", () => {
+describe("default parameters at the prepared WIT boundary", () => {
+  const files = { "./entry.ts": "export function add(value=2):number{return value+1;}" };
   for (const backend of BACKENDS)
-    for (const [name, source, code, detail] of [
-      [
-        "default-inferred",
-        "export function add(value=2):number{return value+1;}",
-        "type-resolution-unsupported",
-        "function add has an unresolved parameter contract",
-      ],
-    ] as const)
-      it(`${backend}: ${name} preserves the exact earlier failure with and without WIT`, () => {
-        for (const wit of [false, true]) {
-          const result = runPreparedIrPipelinePresentation(
-            realPipelineInput({ "./entry.ts": source }, backend, { wit }),
-          );
-          expect(result.kind).toBe("unsupported");
-          if (result.kind !== "unsupported") throw Error("earlier refusal erased");
-          expect(result.phase).toBe("preparation");
-          expect(result.failure).toMatchObject({ code, detail, sourceFile: "entry.ts" });
-          expect(result).not.toHaveProperty("artifacts");
-        }
+    it(`${backend}: distinguishes a dynamic return from an unsupported WIT declaration`, () => {
+      const plain = runPreparedIrPipelinePresentation(realPipelineInput(files, backend, { wit: false }));
+      expect(plain).toMatchObject({
+        kind: "unsupported",
+        phase: "preparation",
+        failure: {
+          code: "type-resolution-unsupported",
+          detail: "a dynamic value flows into number without a conversion (ReturnStatement)",
+          sourceFile: "entry.ts",
+        },
       });
+      expect(plain).not.toHaveProperty("artifacts");
+      const wit = runPreparedIrPipelinePresentation(realPipelineInput(files, backend));
+      typedGap(wit, "declaration", "non-numeric-boundary");
+      expect(wit).toMatchObject({
+        gaps: [
+          {
+            sourceFile: "entry.ts",
+            detail: "complete synchronous numeric or Boolean function declarations are required",
+          },
+        ],
+      });
+    });
 });
 
 describe("genuine empty public census", () => {
