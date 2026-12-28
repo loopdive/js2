@@ -41,3 +41,14 @@ it("the compiler's bundle for browsers finds each name that it imports, and load
   const page = createContext({ ...PAGE_GLOBALS });
   expect(() => new Script(bundle!.text).runInContext(page)).not.toThrow();
 });
+
+// #10309. An exact alias lookup in esbuild misses Vite's prefix matching.
+it("Vite resolves the WASI component adapter's file reader in the browser build", async () => {
+  const { resolveConfig } = await import("vite");
+  const { resolve } = await websiteConfig({ command: "build", mode: "production" });
+  const config = await resolveConfig({ configFile: false, resolve }, "build");
+  const file = await config.createResolver()("node:fs/promises");
+  expect(file).toBe(resolve.alias["node:fs/promises"]);
+  const fs = await import(/* @vite-ignore */ file!);
+  await expect(fs.readFile("adapter.wasm")).rejects.toThrow("not available in browser builds");
+});
