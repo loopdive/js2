@@ -249,7 +249,14 @@ class NpmCompatChart extends HTMLElement {
     };
     return [
       metric("test results", (pkg) => this._hasCounts(pkg.tests)),
-      metric("all selected tests pass", (pkg) => this._hasCounts(pkg.tests) && pkg.tests.passed === pkg.tests.total),
+      metric(
+        "all selected tests pass",
+        (pkg) =>
+          this._hasCounts(pkg.tests) &&
+          pkg.tests.passed === pkg.tests.total &&
+          !pkg.tests.filesWithoutResult &&
+          !pkg.tests.harnessIncompatible,
+      ),
       metric("dynamic speed", (pkg) => this._laneRatio(pkg.perf?.lanes?.standaloneDynamic) != null),
       metric("static speed", (pkg) => this._laneRatio(pkg.perf?.lanes?.standalone) != null),
     ].join(" ");
@@ -269,7 +276,17 @@ class NpmCompatChart extends HTMLElement {
     return fallback;
   }
 
+  _requiresRuntimeInput(lane) {
+    return (
+      lane?.status === "skipped" &&
+      /requires external runtime input\. Static evaluation is disabled\.$/.test(lane.reason)
+    );
+  }
+
   _speedReason(lane) {
+    if (this._requiresRuntimeInput(lane)) return "Runtime input required";
+    if (lane?.status === "host-import-error") return "Host imports required";
+    if (lane?.status === "validation-error") return "Wasm validation failed";
     if (lane?.status === "skipped") return "Skipped";
     if (lane?.status === "result-mismatch") return "Result mismatch";
     if (lane?.status === "oracle-unavailable") return "Node comparison unavailable";
@@ -279,15 +296,18 @@ class NpmCompatChart extends HTMLElement {
   }
 
   _laneDetails(label, lane, stale) {
-    const ratio = this._laneRatio(lane);
     const prefix = stale ? "Previous " + label.toLowerCase() : label;
-    let value = this._speedReason(lane);
-    if (ratio != null) {
-      const us = (n) => n.toLocaleString("en-US", { maximumSignificantDigits: 4 });
-      const times = [lane.wasmUs, lane.nodeUs].every((n) => Number.isFinite(n) && n > 0);
-      value = times ? `Wasm ${us(lane.wasmUs)} µs · Node ${us(lane.nodeUs)} µs` : this._speedFactor(ratio).text;
-    }
-    return `<div class="lane-detail"><span>${prefix}</span><span>${this._esc(value)}</span></div>`;
+    const row = (title, value) =>
+      `<div class="lane-detail"><span>${this._esc(title)}</span><span>${this._esc(value)}</span></div>`;
+    const ratio = this._laneRatio(lane);
+    if (ratio == null) return row(prefix, this._speedReason(lane));
+
+    const us = (n) => n.toLocaleString("en-US", { maximumSignificantDigits: 4 });
+    const pair = (wasm, node) =>
+      [wasm, node].every((n) => Number.isFinite(n) && n > 0) ? `Wasm ${us(wasm)} µs · Node ${us(node)} µs` : null;
+    const warm = pair(lane.wasmUs, lane.nodeUs);
+    const cold = !lane.coldDiagnostic && pair(lane.coldWasmUs, lane.coldNodeUs);
+    return row(`${prefix} · warm`, warm ?? this._speedFactor(ratio).text) + (cold ? row(`${prefix} · cold`, cold) : "");
   }
 
   _currentSpeedSnapshot(pkg) {
@@ -366,10 +386,14 @@ class NpmCompatChart extends HTMLElement {
 
   _speedChart(pkg, history, includePrecompiled = false) {
     const historyPoints = this._historyPoints(pkg, history);
+    const lanes = pkg.perf?.lanes;
+    // A previous static workload cannot represent one that now requires runtime input.
+    // Keep the reason in the details, but exclude the incompatible series from the axis and legend.
+    const showStatic = includePrecompiled && !this._requiresRuntimeInput(lanes?.standalone);
     // Only a package measured on linear memory too shows that series, and then the two backends name the lines.
-    const comparesBackends = pkg.perf?.lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear);
+    const comparesBackends = lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear);
     const definitions = [
-      ...(includePrecompiled ? [{ target: "standalone", key: "static", label: "Static", color: "#4ade80" }] : []),
+      ...(showStatic ? [{ target: "standalone", key: "static", label: "Static", color: "#4ade80" }] : []),
       ...(comparesBackends ? [{ target: "linear", key: "dynamic", label: "Linear memory", color: "#fbbf24" }] : []),
       {
         target: "standalone",
@@ -389,7 +413,6 @@ class NpmCompatChart extends HTMLElement {
         .filter((point) => Number.isFinite(point.ratio) && point.ratio > 0),
     }));
     const measuredSeries = series.filter((item) => item.points.length > 0);
-    const lanes = pkg.perf?.lanes;
     const stale = pkg.refresh?.status === "stale";
     const details = [
       this._laneDetails(comparesBackends ? "WasmGC" : "Dynamic", lanes?.standaloneDynamic, stale),
@@ -627,8 +650,13 @@ class NpmCompatChart extends HTMLElement {
         unavailableInfra,
         quarantined,
         implementationInvalidTests,
+        filesWithoutResult,
+        registrationSites,
       } = pkg.tests;
-      const unavailableInfraCount = Number.isFinite(unavailableInfra) ? unavailableInfra : harnessIncompatible;
+      // Older React reports used the native failure count for both fields.
+      // New reports provide the separate selected-file inventory.
+      const legacyReact = filesWithoutResult == null && (pkg.name === "react" || pkg.name === "react-dom");
+      const unavailableInfraCount = !legacyReact && Number.isFinite(unavailableInfra) ? unavailableInfra : 0;
       const label =
         kind === "official-suite"
           ? "own test suite"
@@ -644,12 +672,21 @@ class NpmCompatChart extends HTMLElement {
       // welded to Jest/ReactDOM/jsdom, so most of it runs but cannot be scored.
       // Selection, execution and scoring are separate: compile-quarantined
       // tests must not be described as run.
-      // Registration sites can each generate many cases. Their count is
-      // independent of the number of individual cases scored by the runner.
+      // A definition (`it(...)`) in a loop or a table makes many cases, so the
+      // definitions that did not run are a share of the definitions, never of
+      // the cases.
+      const ran = Number.isFinite(executed)
+        ? `${executed} executed · `
+        : Number.isFinite(admitted)
+          ? `${admitted} selected · `
+          : "";
+      const definitions = !Number.isFinite(registrationSites)
+        ? `upstream count ${this._esc(upstreamTestsSeen)}${unavailableInfraCount > 0 ? `, ${unavailableInfraCount} skipped (unavailable infra)` : ""}`
+        : unavailableInfraCount > 0
+          ? `${unavailableInfraCount} of ${registrationSites} test definitions not run (their setup is missing)`
+          : `${registrationSites} test definitions`;
       const slice = upstreamTestsSeen
-        ? ` <span class="muted">${Number.isFinite(executed) ? `${executed} executed · ` : Number.isFinite(admitted) ? `${admitted} selected · ` : ""}upstream count ${this._esc(upstreamTestsSeen)}${
-            unavailableInfraCount > 0 ? `, ${unavailableInfraCount} skipped (unavailable infra)` : ""
-          }${quarantined ? `, ${quarantined} compile-quarantined` : ""}${
+        ? ` <span class="muted">${ran}${definitions}${quarantined ? `, ${quarantined} compile-quarantined` : ""}${
             // Not the same thing as "unavailable infra": these tests were
             // blocked by the COMPILER — the package's own implementation does
             // not produce a valid module (#3978) — so hiding them inside the
@@ -658,6 +695,13 @@ class NpmCompatChart extends HTMLElement {
             implementationInvalidTests ? `, ${implementationInvalidTests} blocked by an invalid compiled module` : ""
           }</span>`
         : "";
+      const gaps = [
+        filesWithoutResult > 0
+          ? `${this._esc(filesWithoutResult)} selected ${filesWithoutResult === 1 ? "file" : "files"} without results`
+          : "",
+        harnessIncompatible > 0 ? `${this._esc(harnessIncompatible)} native failures excluded` : "",
+      ].filter(Boolean);
+      const gapNote = gaps.length ? ` <span class="muted">${gaps.join(" · ")}</span>` : "";
       if (!this._hasCounts(pkg.tests)) {
         tests = this._row(
           "tests",
@@ -665,13 +709,13 @@ class NpmCompatChart extends HTMLElement {
             unavailableInfraCount > 0
               ? ` <span class="muted">${unavailableInfraCount} skipped (unavailable infra)</span>`
               : ""
-          } <span class="tag">${this._esc(label)}</span>`,
+          } <span class="tag">${this._esc(label)}</span>${gapNote}`,
         );
       } else {
         const pct = passRatePct != null ? passRatePct : total ? ((passed / total) * 100).toFixed(1) : null;
         tests = this._row(
           "tests",
-          `<span class="mono">${passed}/${total}</span>${pct != null ? ` <span class="muted">${pct}%</span>` : ""} <span class="tag">${this._esc(label)}</span>${slice}`,
+          `<span class="mono">${passed}/${total}</span>${pct != null ? ` <span class="muted">${pct}%</span>` : ""} <span class="tag">${this._esc(label)}</span>${slice}${gapNote}`,
         );
       }
     }
@@ -683,13 +727,22 @@ class NpmCompatChart extends HTMLElement {
         : this._blocker(workload.reason, workload.status === "blocked" ? "Blocked" : "Not measured");
       tests += this._row("API check", `<span class="mono">${this._esc(value)}</span>`);
     }
-    if (pkg.compile?.success === false) {
-      const evidence = Object.values(pkg.compile.categories ?? {})
-        .map((item) => item?.sample)
-        .join(" ");
-      const cause = pkg.compile.timedOut ? "Time limit reached" : this._blocker(evidence, "Compilation failed");
-      tests += this._row("entry", `<span class="muted">${cause}</span>`);
+    const { durationMs, binaryBytes, categories } = pkg.compile ?? {};
+    const samples = Object.values(categories ?? {}).map((item) => item?.sample);
+    const entry = [];
+    if (compiles === false) {
+      entry.push(pkg.compile.timedOut ? "Time limit reached" : this._blocker(samples.join(" "), "Compilation failed"));
     }
+    if (Number.isFinite(durationMs) && durationMs >= 0) entry.push(`${durationMs.toLocaleString("en-US")} ms elapsed`);
+    if (compiles && Number.isSafeInteger(binaryBytes) && binaryBytes > 0) {
+      entry.push(`${binaryBytes.toLocaleString("en-US")} bytes`);
+    }
+    // A diagnostic count alone also includes harmless type warnings.
+    if (compiles && samples.some((sample) => /^This code throws an error when it is reached:/.test(sample))) {
+      entry.push("Some code throws if reached");
+    }
+    if (entry.length)
+      tests += this._row(isStale ? "previous entry" : "entry", this._esc(entry.join(" · ")), "entry-details");
 
     // Perf — historical ratios stay split by input knowledge and placement;
     // full methodology lives below the dashboard.
@@ -762,7 +815,7 @@ class NpmCompatChart extends HTMLElement {
     const failToRun = pkgs.filter((pkg) => pkg.compile?.success && !pkg.validation?.validates);
     const groups = [
       {
-        label: "Run",
+        label: "Compiles and validates",
         packages: pkgs.filter((pkg) => pkg.compile?.success && pkg.validation?.validates),
       },
       ...(failToRun.length ? [{ label: "Fail to run", packages: failToRun }] : []),

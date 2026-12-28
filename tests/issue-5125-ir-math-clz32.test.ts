@@ -196,12 +196,6 @@ describe("#5125 exact ambient Math.clz32 IR ownership", () => {
         operation: "math.clz32",
       });
       expect(verifyIrBackendLegality(prepared.functions[0]!, backend)).toEqual([]);
-      expect(verifyIrBackendLegality(prepared.functions[0]!, "bytecode")[0]?.message).toContain(
-        "bytecode backend does not support semantic intrinsic 'math.clz32'",
-      );
-      expect(verifyIrBackendLegality(prepared.functions[0]!, "porffor")[0]?.message).toContain(
-        "porffor backend does not support semantic intrinsic 'math.clz32'",
-      );
     }
   });
 

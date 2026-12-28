@@ -43,6 +43,8 @@ export interface PreparedBenchmarkProgram {
   readonly entry: string;
   /** A package graph resolved on disk keeps its import edges (`keyedProjectGraph`): bare specifiers need them. */
   readonly projectResolutions?: ProjectModuleResolutions;
+  /** Argument strings observed in a training run, never the result of a call. */
+  readonly observedFunctionTexts?: readonly (readonly string[])[];
 }
 
 /** One numeric export of a typed entry: its name and how many number parameters it takes. */
@@ -58,6 +60,11 @@ export interface PreparedBenchmarkOptions {
    * same path. The module then has one import, the exchange with the page.
    */
   readonly usesPage?: boolean;
+  /**
+   * `"throw"`: a package's code that cannot be compiled throws when it is reached, as in the package's own compile,
+   * and does not refuse the program. For a harness that checks the program's answers.
+   */
+  readonly unsupportedCode?: "throw";
   /** wasm-opt level; omitted, the binary ships as emitted. */
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
@@ -196,6 +203,8 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
   const { target, prefer, laneWidth, forcedMisses, performanceReport } = options;
   const common = {
     allowJs: true,
+    // No benchmark reads the text, which takes gigabytes for a program the size of TypeScript.
+    emitWat: false,
     target,
     prefer,
     laneWidth,
@@ -206,7 +215,12 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
   };
   if (options.usesPage) return compileProject({ ...program.files }, program.entry, { ...common, ir: true });
   const wholeProgram = { kind: "prepared-program-required", version: 1 } as const;
-  return compileMulti({ ...program.files }, program.entry, { ...common, wholeProgram });
+  return compileMulti({ ...program.files }, program.entry, {
+    ...common,
+    wholeProgram,
+    ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
+    ...(options.unsupportedCode ? { unsupportedCode: options.unsupportedCode } : {}),
+  });
 }
 
 async function buildPrepared(
@@ -240,7 +254,7 @@ async function buildPrepared(
       stage: "refused",
       error: firstError(result.errors),
     };
-  const aborts = requiredPreparedAbortBodies(result) ?? [];
+  const aborts = options.unsupportedCode ? [] : (requiredPreparedAbortBodies(result) ?? []);
   if (aborts.length > 0) {
     const listed = aborts.slice(0, 3).map((a) => `${a.name}: ${a.code}: ${a.detail}`);
     return {
@@ -258,6 +272,7 @@ async function buildPrepared(
         ...requestedOptimization({ optimize: level, prefer, target }),
         passes: options.optimizePasses,
         preserveNames: options.preserveNames,
+        isWholeProgram: true,
         wasmBranchProfile: target === "standalone" ? requested : undefined,
       })
     : { binary: result.binary, optimized: false, warning: undefined, branchHints: undefined };

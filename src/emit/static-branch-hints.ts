@@ -116,12 +116,18 @@ function likelyArm(answer: Direction, then: Arm, otherwise: Arm, leavesLoop: (ex
 }
 
 /**
+ * `result; result != exception; br_if; drop`: the quick way had an answer. A `br_if` with another test may take a value
+ * along, too, but then mostly a constant, for a check that failed.
+ */
+const takesResultAlong = (opcodes: readonly number[], i: number): boolean =>
+  opcodes[i + 1] === OP.drop && opcodes[i - 1] === OP.i64_ne && opcodes[i - 2] === OP.i64_const;
+
+/**
  * One direction per `if` and `br_if` of a decoded function, read off its instructions alone. A wrong guess costs time,
  * never correctness.
  *
- * `br_if; drop` is a jump that takes a value along: it leaves a block early with the result of its quick test, and that
- * is the usual case. One that leaves a loop, or goes round it from its end, gets no guess. Any other one leaves the code
- * that usually runs, and is rare.
+ * A `br_if` leaves the code that usually runs, and is rare, but for one that takes the result of a quick test along.
+ * One that leaves a loop, or goes round it from its end, gets no guess.
  */
 export function staticBranchDirections(body: DecodedBody): Direction[] {
   const { opcodes, depths } = body;
@@ -168,7 +174,7 @@ export function staticBranchDirections(body: DecodedBody): Direction[] {
       } else if (opensBlock(op)) frames.push({ opener: op, end: exits.ends.get(i), arm: emptyArm() });
       else if (op === OP.br_if) {
         const isExit = exits.byJump(frames, depths.get(i)!) !== exits.from(frames, i + 1);
-        directions.push(isExit ? null : opcodes[i + 1] === OP.drop ? 1 : 0);
+        directions.push(isExit ? null : takesResultAlong(opcodes, i) ? 1 : 0);
       }
     }
   }

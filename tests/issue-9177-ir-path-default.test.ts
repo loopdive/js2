@@ -89,11 +89,11 @@ describe("#9177 the IR path is the default", () => {
       `export { x } from "elsewhere"; export function f(): number { return 1; }`,
       `the module "elsewhere"`,
     ],
-    ["a property of globalThis", "export function f(): number { return globalThis.process ? 1 : 2; }", "'process'"],
+    ["a property of globalThis", "export function f(): number { return globalThis.Deno.pid; }", "'Deno'"],
     [
       "a use its `typeof` does not guard",
-      "const has = typeof process; export function f(): string { process(1); return has; }",
-      "'process'",
+      "const has = typeof Deno; export function f(): string { Deno(1); return has; }",
+      "'Deno'",
     ],
     [
       "a declared function",
@@ -120,7 +120,7 @@ describe("#9177 the IR path is the default", () => {
       "export const f = (cb: () => number): number => cb();",
       "the export 'f', which takes or returns more than data,",
     ],
-    ["a property of a cast globalThis", "export function f(): void { (globalThis as any).process(1); }", "'process'"],
+    ["a property of a cast globalThis", "export function f(): void { (globalThis as any).Deno(1); }", "'Deno'"],
     [
       "a module of import()",
       `export async function f(): Promise<number> { await import("elsewhere"); return 1; }`,
@@ -136,12 +136,7 @@ describe("#9177 the IR path is the default", () => {
       "declare global { function log(a: number): void; } export function f(): void { log(1); }",
       "'log'",
     ],
-    [
-      "a class of the page the program adds to",
-      "declare global { interface WebSocket { own: number; } } export function f(): number { return new WebSocket('x').own; }",
-      "'WebSocket'",
-    ],
-    ["a global of Node", "export function f(): number { return Buffer.from('x').length; }", "'Buffer'"],
+    ["a global of Deno", "export function f(): number { return Deno.args.length; }", "'Deno'"],
   ])("refuses a program that needs what the IR path lacks: %s", async (_name, source, lack) => {
     const { success, errors } = await compile(source);
     expect(success).toBe(false);
@@ -152,8 +147,8 @@ describe("#9177 the IR path is the default", () => {
 
   it("names the place of each need, in its own file and once", async () => {
     const files = {
-      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Buffer.from('x');\n}`,
-      "./later.ts": "export const later = (): void => {\n  process(1);\n  process(2);\n};",
+      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Bun.gc();\n}`,
+      "./later.ts": "export const later = (): void => {\n  Deno(1);\n  Deno(2);\n};",
     };
     const { errors } = await compileMulti(files, "./main.ts");
     expect(errors.map(({ file, line, column, severity }) => [file, line, column, severity])).toEqual([
@@ -163,13 +158,13 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it("names a file above the entry's directory as the caller did", async () => {
-    const files = { "../b.ts": "export const g = (): unknown => Buffer;", "./a.ts": `export { g } from "../b";` };
+    const files = { "../b.ts": "export const g = (): unknown => Bun;", "./a.ts": `export { g } from "../b";` };
     expect((await compileMulti(files, "./a.ts")).errors).toMatchObject([{ file: "../b.ts", line: 1, column: 33 }]);
   });
 
   it("names a file on disk by its full path, for a type error too", async () => {
     const at = "/work/main.ts";
-    for (const source of ["export const f = (): unknown => Buffer;", "export const f = (): number => 'x';"])
+    for (const source of ["export const f = (): unknown => Bun;", "export const f = (): number => 'x';"])
       expect((await compile(source, { fileName: at, checkTypes: true })).errors).toMatchObject([{ file: at, line: 1 }]);
   });
 

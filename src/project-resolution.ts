@@ -40,3 +40,5 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
     rootDir,
   };
 }
+
+export type ResolvedProject = ReturnType<typeof resolveProject>;

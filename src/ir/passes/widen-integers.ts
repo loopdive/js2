@@ -4,6 +4,7 @@
  * this pass gives them that type. It follows `narrowIntegers`, which takes the ones that an i32 can hold.
  */
 import { numberComparisonOperator, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
+import { effectsOnlyRead } from "../analysis/effects.js";
 import { indexTestOf } from "../analysis/index-conversions.js";
 import { isWordOperator } from "../core/number-operators.js";
 import type { ProgramRanges } from "../analysis/program-ranges.js";
@@ -25,6 +26,7 @@ import {
   rewriteInstructions,
 } from "../packed/edits.js";
 import type { PackedFunction } from "../packed/packed-function.js";
+import { RowEffects } from "../packed/row-effects.js";
 import { type Computation, I64, PackedNewValues } from "./new-values.js";
 
 /** What stands for NaN, and the least i64 that stands for a number. */
@@ -53,6 +55,7 @@ class IntegerWidening {
   /** The i64 of each parameter that is needed as one, before a loop reads it. */
   private readonly start: BufferWriter;
   private readonly added: PackedNewValues;
+  private readonly effects: RowEffects;
   private changed = false;
 
   constructor(
@@ -62,6 +65,7 @@ class IntegerWidening {
   ) {
     this.start = new BufferWriter(packed);
     this.added = new PackedNewValues(packed);
+    this.effects = new RowEffects(packed);
   }
 
   /** Answers whether anything changed. */
@@ -83,9 +87,16 @@ class IntegerWidening {
     const instr = packed.sources[row]!;
     const toWide = (value: IrValueId): IrValueId => this.wideOf(value, instr, out);
     const test = instr.result === null ? undefined : indexTestOf(instr.result, this.ranges.defs);
-    if (test && values.isWide(test.number)) {
+    // What the branch of an `if` does is done for a fraction too then.
+    if (test && values.isWide(test.number) && (instr.kind !== "if" || effectsOnlyRead(this.effects.of(row)))) {
       const { result, resultType, site } = instr;
-      const rhs = this.added.constantWide(BigInt(test.length), instr, out);
+      const { value, constant } = test.length;
+      // The branch may compute the length of a vector.
+      if (instr.kind === "if") out.append(packed.bufferOf(row, 0));
+      const rhs =
+        constant === undefined
+          ? this.added.wide({ kind: "unary", op: "i64.extend_i32_u", rand: value }, instr, out)
+          : this.added.constantWide(BigInt(constant), instr, out);
       const lhs = toWide(test.number);
       this.replace(row, { kind: "binary", op: "i64.lt_u", lhs, rhs, result, resultType, site }, out);
     } else if (instr.kind === "slot.write" && values.isWideSlot(instr.slotIndex)) {

@@ -33,10 +33,9 @@ const options = {
   fileName: "test.js",
   allowJs: true,
 } as Test262CompileOptions;
+/** Why the built-in `Function` ends the program for a text that is no source of it. */
+const DYNAMIC_FUNCTION = "Function(…) (dynamic code)";
 const NO_EVAL_PROVIDER = "ir/from-ast: eval statement has no eval provider in <module-init>";
-// (#7624) A pristine `Function` call that is no site reaches the realm's built-in `Function`, which has no Prepared
-// intrinsic for dynamic code.
-const NO_DYNAMIC_FUNCTION = "dynamic operation Function(…) (dynamic code) has no Prepared intrinsic";
 const SETTINGS = [
   ["semantic diagnostics", options],
   ["skipSemanticDiagnostics", { ...options, skipSemanticDiagnostics: true } as Test262CompileOptions],
@@ -122,17 +121,23 @@ describe("#7487 — the function site predicate", () => {
   );
 
   // Annex B.1.1: TypeScript parses `a <!--b` as `a < !(--b)`, so a text that may hold one makes no source, for both
-  // kinds (`hasHtmlLikeComment`), and the call keeps its refusal: the built-in `Function`'s, or the eval provider's.
-  // (#8141) A Function piece without a quote, backtick, slash or backslash has its comments rewritten instead.
+  // kinds (`hasHtmlLikeComment`): the eval provider refuses the call, (#10097) and the built-in `Function` ends the
+  // program there. (#8141) A Function piece without a quote, backtick, slash or backslash has its comments rewritten
+  // instead.
   it.each([
-    ["`<!--` in a Function body", 'Function("", "\'x\' <!-- y")', NO_DYNAMIC_FUNCTION],
-    ["`<!--` in a Function parameter piece", 'Function("<!-- /x", "")', NO_DYNAMIC_FUNCTION],
-    ["a line-leading `-->` in a Function body", 'Function("", "`\\n--> x`")', NO_DYNAMIC_FUNCTION],
-    ["`<!--` in an eval text", 'eval("1 <!-- x");', NO_EVAL_PROVIDER],
-    ["a line-leading `-->` in an eval text", 'eval("\\n--> x");', NO_EVAL_PROVIDER],
-  ])("no source for an HTML-like comment: %s", async (_label, source, label) => {
+    ["`<!--`", 'eval("1 <!-- x");'],
+    ["a line-leading `-->`", 'eval("\\n--> x");'],
+  ])("no source for an HTML-like comment in an eval text: %s", async (_label, source) => {
     expect(literalDynamicCodeTexts("test.js", source)).toEqual([]);
-    expect(errorsOf(await compile(source, options, undefined, "refuse"))).toEqual([label]);
+    expect(errorsOf(await compile(source, options, undefined, "refuse"))).toEqual([NO_EVAL_PROVIDER]);
+  });
+  it.each([
+    ["`<!--` in a body", 'Function("", "\'x\' <!-- y")'],
+    ["`<!--` in a parameter piece", 'Function("<!-- /x", "")'],
+    ["a line-leading `-->` in a body", 'Function("", "`\\n--> x`")'],
+  ])("no source for an HTML-like comment in a Function text: %s", async (_label, source) => {
+    expect(literalDynamicCodeTexts("test.js", source)).toEqual([]);
+    await abortsAtRunTime(source, runnerOptions(), DYNAMIC_FUNCTION);
   });
 
   it.each([
@@ -389,11 +394,8 @@ describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admi
     expect(site).toEqual(none);
   });
 
-  it("answers a reached site whose body does not lower with the body's own refusal", async () => {
-    const source = `Function(${UNLOWERED}, "return a();")({}, {});`;
-    expect(errorsOf(await compile(source, options, undefined, "refuse"))).toEqual([
-      "ir/from-ast: a parameter reads a binding in its TDZ (__js2wasm_dynamic_function_0)",
-    ]);
+  it("(#10097) ends at a reached site whose body does not lower", async () => {
+    await abortsAtRunTime(`Function(${UNLOWERED}, "return 1;")({}, {});`, runnerOptions(), DYNAMIC_FUNCTION);
   });
 });
 

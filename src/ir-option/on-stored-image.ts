@@ -3,19 +3,20 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { holdsNodeLibrary } from "../compiler/console-library.js";
 import { mayPrintObjects } from "../compiler/console-uses.js";
-import { DEFERRING_GLOBALS, LIBRARY_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
-import { CONSOLE_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
-import { FILES_ON_IMAGE, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
-import { obtainableGlobals, spelledNames } from "../compiler/run-time-names.js";
+import { DEFERRING_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
+import { intlLibrary } from "../compiler/intl-library.js";
+import { CONSOLE_IMAGE, INTL_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
+import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
+import type { CompiledLibrary } from "../compiler/program-library.js";
+import { obtainableGlobals } from "../compiler/run-time-names.js";
+import { demandedLibraries, type SourceSupply } from "../compiler/realm-library-supply.js";
 import type { CompileError, CompileResult } from "../index.js";
-import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
+import type { ProgramFiles } from "../node-library/module-files.js";
+import { suppliesOf, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
-import { compiledLibrary, ensureLibraryStore, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
+import { compiledLibrary, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
 import type { LibraryLink } from "../shared/contracts/library-link.js";
-
-/** The globals whose library no image holds. */
-const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.includes(name));
 
 /**
  * Whether a program can obtain a timer without a name that tells: the host could not resume it (`mayRunLater`). Only on
@@ -24,14 +25,29 @@ const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.inclu
 const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): boolean =>
   !own.some(({ text }) => RUNS_LATER.test(text)) && [...DEFERRING_GLOBALS].some(obtainableGlobals(own, checker));
 
-/** The smallest image a program can use, if any: by the names it has, and by whether it may print objects. */
-function imageFor(ast: MultiTypedAST): LibraryImageSource | undefined {
-  const { sourceFiles, checker } = ast;
-  const own = ownSources(ast);
-  const names = spelledNames(own);
-  if (NEED_MORE.some((name) => names.has(name))) return undefined;
-  if (WEB_IMAGE.globals.some((name) => names.has(name))) return hidesTimers(own, checker) ? undefined : WEB_IMAGE;
-  return mayPrintObjects(sourceFiles, checker) ? CONSOLE_IMAGE : undefined;
+/** Node's image is stored by name. Both choices outlive the checker that selected them. */
+type ImageChoice = LibraryImageSource | typeof NODE_LIBRARY;
+
+/** The libraries that the program needs beside its own files. */
+export const librariesOf = (ast: MultiTypedAST): readonly SourceSupply[] =>
+  demandedLibraries(suppliesOf({}, intlLibrary(ast, []), false), ast, !ts.isExternalModule(ast.entryFile), []).sources;
+
+/** The smallest image that holds the `libraries` a program needs, if any. */
+export function imageWith(ast: MultiTypedAST, libraries: readonly SourceSupply[]): LibraryImageSource | undefined {
+  if (libraries.length === 0) return CONSOLE_IMAGE;
+  if (hidesTimers(ownSources(ast), ast.checker)) return undefined;
+  return [WEB_IMAGE, INTL_IMAGE].find(({ holds }) => libraries.every(({ library }) => holds.includes(library.name)));
+}
+
+/** The image for a program that is compiled in one piece. */
+export function imageFor(ast: MultiTypedAST, libraryLink: LibraryLink | undefined): ImageChoice | undefined {
+  // (#9862) Who asks for a link gets it without a store too.
+  if (libraryLink ? libraryLink === "whole-program" : !hasLibraryStore()) return undefined;
+  // What wakes a program is exported by its entry, which makes a module of a script.
+  if (holdsNodeLibrary(ast)) return ts.isExternalModule(ast.entryFile) ? NODE_LIBRARY : undefined;
+  const image = imageWith(ast, librariesOf(ast));
+  // The console's library alone pays only for a program that may print objects.
+  return image === CONSOLE_IMAGE && !mayPrintObjects(ast.sourceFiles, ast.checker) ? undefined : image;
 }
 
 /** What the compile of a program on images has beside that of any other. */
@@ -42,44 +58,48 @@ export type OnImage = Pick<Test262CompileOptions, "libraryImages" | "realmLibrar
   readonly waits?: boolean;
 };
 
-interface QuickCompile {
+export interface QuickCompile {
   readonly result: CompileResult;
+  /** Of the build itself, by the names that the checker gives the files. */
   readonly warnings: readonly CompileError[];
+  /** (#10129) What the compiles of the program's parts before the last warned of, at the places in the user's files. */
+  readonly partWarnings?: readonly CompileError[];
 }
 type CompileWith = (onImage: OnImage) => Promise<CompileResult>;
 
-const slowerBuild = ({ entryFile }: MultiTypedAST, message: string): CompileError[] => [
-  { message, line: 1, column: 1, severity: "warning", file: entryFile.fileName },
+export const slowerBuild = (file: string, message: string): CompileError[] => [
+  { message, line: 1, column: 1, severity: "warning", file },
 ];
 
+/** What the compile of a program on Node's `library` has, and what `parts` say of it. */
+const onNode = (library: CompiledLibrary, parts: Pick<OnImage, "files" | "waits">): OnImage => ({
+  ...parts,
+  realmLibraries: [NODE_ON_IMAGE],
+  libraryImages: [{ source: NODE_IMAGE, load: () => library }],
+  needsImage: true,
+});
+
+/** (#10012) The same for a command whose modules of Node are the library's. It waits for its timers itself. */
+export const onCommandLibrary = ({ library, setsUpProcess }: NonNullable<ProgramFiles["onCompiledLibrary"]>): OnImage =>
+  onNode(library, { files: filesOnImage(setsUpProcess) });
+
 /** (#9294) On Node's library, where the store has it: to compile that takes minutes and more memory than a process has. */
-async function compileOnNode(ast: MultiTypedAST, compileWith: CompileWith): Promise<QuickCompile> {
-  // What wakes a program is exported by its entry, which makes a module of a script.
-  const library = ts.isExternalModule(ast.entryFile) ? storedLibrary(NODE_LIBRARY) : undefined;
+async function compileOnNode(file: string, compileWith: CompileWith): Promise<QuickCompile> {
+  const library = storedLibrary(NODE_LIBRARY);
   if (!library) return { result: await compileWith({}), warnings: [] };
-  const quick = await compileWith({
-    files: FILES_ON_IMAGE,
-    waits: true,
-    realmLibraries: [NODE_ON_IMAGE],
-    libraryImages: [{ source: NODE_IMAGE, load: () => library }],
-    needsImage: true,
-  });
+  const quick = await compileWith(onNode(library, { files: filesOnImage(), waits: true }));
   if (quick.success) return { result: quick, warnings: [] };
   const result = await compileWith({});
   // What the program's own fault is, that compile says too.
-  return { result, warnings: result.success ? slowerBuild(ast, quick.errors[0]!.message) : [] };
+  return { result, warnings: result.success ? slowerBuild(file, quick.errors[0]!.message) : [] };
 }
 
 /** On the image of `source`, whose library this build makes where the store lacks it. */
-async function compileOn(
-  source: LibraryImageSource,
-  ast: MultiTypedAST,
-  compileWith: CompileWith,
-): Promise<QuickCompile> {
+async function compileOn(source: LibraryImageSource, file: string, compileWith: CompileWith): Promise<QuickCompile> {
   let warnings: CompileError[] = [];
-  const library = await compiledLibrary(source.text).catch((error: unknown) => {
+  const library = await compiledLibrary(source).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
-    warnings = slowerBuild(ast, `A compiled library cannot be made, so this build takes longer (${reason}).`);
+    warnings = slowerBuild(file, `A compiled library cannot be made, so this build takes longer (${reason}).`);
     return undefined;
   });
   const libraryImages = library && [{ source, load: () => library }];
@@ -88,24 +108,16 @@ async function compileOn(
 
 /**
  * (#9263) The compile of a program with a compiled image of libraries, where there is a library store and the program
- * may print objects, (#9828) need a class of the web platform or (#9294) import a module of Node. A program that needs more than that, by the
- * names it uses or as `fitsNone` says, is compiled as ever. The result stays the object the compiler made: what is known
- * about it (`requiredPreparedUnsupportedCode`) hangs on that.
+ * may print objects, need (#9828) a class of the web platform, (#9858) `Intl` or `Temporal`, or (#9294) import a module of
+ * Node. A program that needs more than that is compiled as ever. The result stays the object the compiler made: what is
+ * known about it (`requiredPreparedUnsupportedCode`) hangs on that.
  */
 export async function compileOnStoredImage(
-  ast: MultiTypedAST,
-  fitsNone: boolean,
-  libraryLink: LibraryLink | undefined,
+  file: string,
+  image: ImageChoice | undefined,
   compileWith: CompileWith,
 ): Promise<QuickCompile> {
-  // (#9862) Who asks for a link gets it without a store too.
-  if (!fitsNone && libraryLink !== "whole-program") {
-    if (libraryLink) ensureLibraryStore();
-    if (hasLibraryStore()) {
-      if (holdsNodeLibrary(ast)) return compileOnNode(ast, compileWith);
-      const source = imageFor(ast);
-      if (source) return compileOn(source, ast, compileWith);
-    }
-  }
+  if (image === NODE_LIBRARY) return compileOnNode(file, compileWith);
+  if (image) return compileOn(image, file, compileWith);
   return { result: await compileWith({}), warnings: [] };
 }

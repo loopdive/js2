@@ -1,16 +1,26 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9554) The types that the object flow (`object-flow/known-types.ts`) finds in a JavaScript file, where the
- * compiler asked TypeScript's inference before (`checker/flow-checker.ts`).
+ * compiler asked TypeScript's inference before (`checker/value-types.ts`).
  */
 import type { FoundType, FoundTypes } from "../../shared/found-types.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { isFunctionConstructor, referencesOwnNewTarget } from "../../shared/new-target-reads.js";
 import { ts } from "../../ts-api.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import { handedOnOperands } from "../analysis/carrier-expression.js";
 import { onlyBuiltIn } from "../analysis/object-flow/array-uses.js";
-import { isNothing, isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
+import {
+  isArray,
+  objectsOf,
+  isNothing,
+  isNumber,
+  isPrimitive,
+  onlyHolds,
+  type Known,
+  type Type,
+} from "../analysis/object-flow/known.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
@@ -23,12 +33,14 @@ import { isDeclaredNumber } from "./number-parameters.js";
 export const declaredFlow = (
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  assumptions: Pick<Assumptions, "isScript" | "guardsKeys">,
-): KnownTypes | undefined => knownTypesInTime(source, checker, { ...assumptions, proven: annotatedPrimitive });
+  assumptions: Pick<Assumptions, "isScript" | "guardsKeys" | "hasLibrary" | "modules" | "proven">,
+): KnownTypes | undefined => knownTypesInTime(source, checker, { proven: annotatedPrimitive, ...assumptions });
 
 const WITHOUT_FLOW: FoundTypes = {
   ofValue: () => undefined,
   ofDeclaration: () => undefined,
+  holderOf: () => undefined,
+  membersOf: () => undefined,
   // (#10023) A declaration without a value return needs no flow to prove a void result.
   // Leave functions that can need hidden parameters on their existing value-export path.
   ofResult: (fn) =>
@@ -124,6 +136,8 @@ export function foundTypes(flow: KnownTypes | undefined, checker: ts.TypeChecker
         ? oneType(flow.declared(declaration), startsUndefined(declaration), holdsOwnBigInt(declaration))
         : "number",
     ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), answersUndefined(fn), true) : undefined),
+    holderOf: (node) => holderOf(node, flow),
+    membersOf: (receiver, key) => membersOf(flow.expression(receiver), key),
   };
 }
 
@@ -131,6 +145,30 @@ export function foundTypes(flow: KnownTypes | undefined, checker: ts.TypeChecker
 const takesElement = (node: ts.Expression, flow: KnownTypes): boolean =>
   ts.isCallExpression(node) &&
   ["Array.prototype.pop", "Array.prototype.shift"].includes(onlyBuiltIn(flow.expression(node.expression)) ?? "");
+
+function holderOf(node: ts.PropertyAccessExpression, flow: KnownTypes): string | undefined {
+  if (node.name.text === "length") return onlyHolds(flow.expression(node.expression), isArray) ? "Array" : undefined;
+  return /^(\w+)\.prototype\.\w+$/.exec(onlyBuiltIn(flow.expression(node)) ?? "")?.[1];
+}
+
+/** The members of the classes of all that the receiver can be; undefined where some of it has none. */
+function membersOf(receiver: Known, key: string): readonly ts.ClassElement[] | undefined {
+  if (receiver.open) return undefined;
+  const found = objectsOf(receiver).map((object) => {
+    for (const { origin } of object.chain()) {
+      const { at } = origin;
+      if (typeof at === "string" || !ts.isClassLike(at)) continue;
+      const isStatic = object.origin.at === at && object.code !== undefined;
+      const member = at.members.find((each) => isStaticElement(each) === isStatic && nameOf(each) === key);
+      if (member) return member;
+    }
+    return undefined;
+  });
+  const members = new Set(found.filter((member) => member !== undefined));
+  return members.size === 0 || !found.includes(undefined) ? [...members] : undefined;
+}
+const nameOf = ({ name }: ts.ClassElement): string | undefined =>
+  name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) ? name.text : undefined;
 
 /** The one type of the value, apart from an `undefined` and a BigInt that are not its own. */
 function oneType({ types, open }: Known, ownUndefined: boolean, ownBigInt: boolean): FoundType | undefined {

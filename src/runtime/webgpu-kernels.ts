@@ -46,6 +46,17 @@ export const kernelImports = (host: WebgpuKernelHost): WebAssembly.Imports => ({
 });
 export const waitingCall = promising;
 
+/** `host` for a program that `print` shows the output of while it waits, and that ends there when `signal` says so. */
+export function observedHost(host: WebgpuKernelHost, print: () => void, signal?: AbortSignal): WebgpuKernelHost {
+  const read: WebgpuKernelHost["read"] = async (...places) => {
+    print();
+    const answer = await host.read(...places);
+    signal?.throwIfAborted();
+    return answer;
+  };
+  return { ...host, read };
+}
+
 /** `memory` answers the memory of the program, which exists once it has been instantiated. */
 export function webgpuKernelHost(device: GPUDevice, memory: () => WebAssembly.Memory): WebgpuKernelHost {
   const { queue } = device;

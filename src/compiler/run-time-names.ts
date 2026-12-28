@@ -39,7 +39,7 @@ export function namesBuiltinsAtRunTime(sources: readonly ts.SourceFile[], checke
 }
 
 /** The identifiers in `sources`, and the strings, one of which may be a key: no word of a comment. */
-export function spelledNames(sources: readonly ts.SourceFile[]): ReadonlySet<string> {
+function spelledNames(sources: readonly ts.SourceFile[]): ReadonlySet<string> {
   const names = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) names.add(node.text);

@@ -6,7 +6,6 @@
 import { writeSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { startupSnapshot } from "node:v8";
-import { preloadLibFiles } from "../src/checker/index.ts";
 import { HOST_IMAGE } from "../src/compiler/library-image.ts";
 import { decodeLibrary } from "../src/compiler/program-library.ts";
 import { TEMPORAL_LIBRARY } from "../src/compiler/temporal-library.ts";
@@ -71,9 +70,6 @@ async function main(args) {
     process.exitCode = 1;
   }
 }
-
-// The compiler reads what the built-ins are from the TypeScript package, which is not beside the executable.
-preloadLibFiles(TYPESCRIPT_LIBRARY);
 
 // Compiled here once, instead of from its text for every program that names it.
 const supplies = { libraries: [], images: [] };

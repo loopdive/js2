@@ -27,6 +27,7 @@ import type {
   NativeResourceRecipe,
   NativeStringValueDeclaration,
 } from "../src/runtime/wasmgc/values/native-resource-declaration-types.js";
+import { selectNativeStringLiteral } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 
 function fixture() {
   const module = createEmptyModule();
@@ -209,8 +210,8 @@ it.each([false, true])(
     expect(recipe.globals.map((row) => row.cacheKey)).toStrictEqual(inventory.globals.map((row) => row.cacheKey));
     expect(recipe.functions).toHaveLength(1);
     expect(recipe.functions[0]!.chunkKeys).toStrictEqual([
-      `u16:${"x".repeat(10000)}`,
-      `u16:${"x".repeat(10000)}`,
+      selectNativeStringLiteral(false, false, "x".repeat(10000)).key,
+      selectNativeStringLiteral(false, false, "x".repeat(10000)).key,
       "u16:x",
     ]);
     expect(inventory.functions[0]!.chunkGlobals[0] === inventory.functions[0]!.chunkGlobals[1]).toBe(true);

@@ -93,6 +93,16 @@ describe("#3898 plausibility guard", () => {
     expect(flagImplausibleLanes([honest, collapsed])).toEqual([collapsed]);
   });
 
+  it("accepts the native lanes of 2026-12-27 in CI, which vectors make faster than the general floor (#10089)", () => {
+    const measured = { "array/map-filter": 0.0208, "mixed/sieve": 0.141, "mixed/matrix-multiply": 0.026 };
+    const rows = [...arrayBenchmarks, ...mixedBenchmarks].flatMap(({ name, opsPerCall, minNsPerOp }) => {
+      const medianMs = measured[name as keyof typeof measured];
+      return medianMs ? [lane({ name, opsPerCall, minNsPerOp, medianMs, strategy: "native" })] : [];
+    });
+    expect(rows).toHaveLength(3);
+    expect(flagImplausibleLanes(rows)).toEqual([]);
+  });
+
   it("skips lanes that do not declare an operation count", () => {
     const results = [lane({ name: "dom/create-elements", medianMs: 0.0000001 })];
     expect(flagImplausibleLanes(results)).toHaveLength(0);

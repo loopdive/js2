@@ -84,8 +84,9 @@ From how many elements on one instruction is used comes from this measurement (`
 ## Left out
 
 - Typed arrays that a function makes for itself (`vec.*`), and a counter that has no proof to be an int32.
-- `a[i] = b[i]` where `b[i]` may be missing makes `b` a general object of the realm, so there is no such loop to find.
-  `b[i] | 0` does not. That is a matter of #8993.
+- The value of the assignment used (`a[i] = a[j] = b[i]`), and a variable that switches between two typed arrays: both
+  make the arrays general objects of the realm. A plain `a[i] = b[i]` does not, with or without `| 0` (measured
+  2026-12-27 in 18 spellings).
 
 ## Size budgets
 

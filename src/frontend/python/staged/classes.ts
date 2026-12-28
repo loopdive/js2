@@ -2,7 +2,7 @@
 /** The definition of a class at compile time. */
 import { refuse } from "../diagnostics.js";
 import type { ClassDefinition, Expression } from "../syntax.js";
-import type { Evaluator } from "./evaluator.js";
+import { type Evaluator, positional } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
 import { Scope } from "./scope.js";
 import { SPECIAL } from "./operators.js";
@@ -12,9 +12,11 @@ import { ClassObject } from "./values.js";
 /** What the evaluation asks a class for. Any other name with a meaning in Python would be overlooked. */
 const SPECIAL_NAMES: ReadonlySet<string> = new Set(
   [
-    ..."new init call len bool getitem setitem delitem iter contains getattr setattr delattr instancecheck str repr neg pos invert abs int float index round divmod eq ne lt le gt ge enter exit doc module post_init".split(
+    ..."copy new init call len bool getitem setitem delitem iter contains getattr setattr delattr instancecheck format hash str repr neg pos invert abs int float index round divmod eq ne lt le gt ge enter exit doc module qualname post_init init_subclass".split(
       " ",
     ),
+    // For copies in a file, which there are none of.
+    ..."getstate setstate reduce".split(" "),
     ...Object.values(SPECIAL).flatMap((name) => [name, `r${name}`, `i${name}`]),
   ].map((name) => `__${name}__`),
 );
@@ -56,6 +58,8 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Clas
     const method = value.kind === "descriptor" ? value.callee : value;
     if (method.kind === "function") method.owner ??= type;
   }
+  const inherited = type.order.slice(1).find(({ cells }) => cells.has("__init_subclass__"));
+  if (inherited) run.call(inherited.cells.get("__init_subclass__")!, positional(type), at);
   return type;
 }
 

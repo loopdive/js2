@@ -85,12 +85,10 @@ const BINARY_FOLD_TABLE: Readonly<Record<Exclude<IrBinop, MachineBinop>, BinaryF
   "f64.le": (l, r) => f64Cmp(l, r, (a, b) => a <= b),
   "f64.gt": (l, r) => f64Cmp(l, r, (a, b) => a > b),
   "f64.ge": (l, r) => f64Cmp(l, r, (a, b) => a >= b),
-  // i32 comparison (bool === / !==) → bool.
-  "i32.eq": (l, r) => i32Cmp(l, r, (a, b) => a === b),
-  "i32.ne": (l, r) => i32Cmp(l, r, (a, b) => a !== b),
-  // i32 logical (bool && / bool ||, operands are 0|1).
-  "i32.and": (l, r) => i32Bool(l, r, (a, b) => a !== 0 && b !== 0),
-  "i32.or": (l, r) => i32Bool(l, r, (a, b) => a !== 0 || b !== 0),
+  "i32.eq": (l, r) => i32CmpSigned(l, r, (a, b) => a === b),
+  "i32.ne": (l, r) => i32CmpSigned(l, r, (a, b) => a !== b),
+  "i32.and": (l, r) => i32Bitwise(l, r, (a, b) => a & b),
+  "i32.or": (l, r) => i32Bitwise(l, r, (a, b) => a | b),
   "i64.eq": (l, r) => i64Cmp(l, r, (a, b) => a === b),
   "i64.lt_u": (l, r) => i64Cmp(l, r, (a, b) => BigInt.asUintN(64, a) < BigInt.asUintN(64, b)),
   "i64.add": (l, r) => i64Arith(l, r, (a, b) => a + b),
@@ -286,18 +284,11 @@ function i64Cmp(l: IrConst, r: IrConst, fn: (a: bigint, b: bigint) => boolean): 
   return { kind: "bool", value: fn(l.value, r.value) };
 }
 
-function i32Cmp(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  return { kind: "bool", value: fn(la, ra) };
-}
-
-function i32Bool(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  return { kind: "bool", value: fn(la, ra) };
+/** `&&` and `||` of two booleans are emitted as these too; readers know a boolean by the kind of its constant. */
+function i32Bitwise(l: IrConst, r: IrConst, fn: (a: number, b: number) => number): IrConst | null {
+  return l.kind === "bool" && r.kind === "bool"
+    ? { kind: "bool", value: fn(Number(l.value), Number(r.value)) !== 0 }
+    : i32Arith(l, r, fn);
 }
 
 /**
@@ -322,7 +313,7 @@ function toI32(c: IrConst): number | null {
 }
 
 /**
- * #1126 Stage 3 — fold a signed i32 magnitude compare over two i32 / bool
+ * #1126 Stage 3 — fold a signed i32 compare over two i32 / bool
  * constants. JS `<`, `<=`, etc. on signed `number`s match Wasm `i32.lt_s`
  * etc. directly because the values fit in [-2^31, 2^31).
  */

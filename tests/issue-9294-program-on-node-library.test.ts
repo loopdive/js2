@@ -8,7 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openCacheDirectory } from "../src/cli-cache-directory.js";
-import { NODE_LIBRARY } from "../src/compiler/node-image.js";
+import { NODE_IMAGE, NODE_LIBRARY } from "../src/compiler/node-image.js";
 import { nodeImageText } from "../src/compiler/node-image-text.js";
 import { compile, compileMulti } from "../src/index.js";
 import { useLibraryStore } from "../src/ir-option/compiled-library-store.js";
@@ -24,7 +24,7 @@ const checksItself = preparedValidationEnabled();
 const LIBRARY = `${nodeImageText(["path"])}globalThis.randomBits = () => ${RANDOM_CALL}();\n`;
 let compiled: Uint8Array;
 beforeAll(async () => {
-  compiled = await storedLibrary(LIBRARY, "mjs", { asksHost: true });
+  compiled = await storedLibrary(LIBRARY, "mjs", { asksHost: true, holds: NODE_IMAGE.holds });
 }, 600_000);
 afterAll(() => rmSync(directory, { recursive: true }));
 

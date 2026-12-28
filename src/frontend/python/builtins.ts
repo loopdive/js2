@@ -8,11 +8,15 @@ import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { askFormats } from "./formats.js";
-import { asFloat, compared, floatConstant, numberOf, rangeOf } from "./numbers.js";
+import { MATH_MODULE } from "./library.js";
+import { asFloat, floatConstant, numberOf, rangeOf } from "./numbers.js";
+import { isInteger, isNumber, shortInteger } from "./objects/integer-values.js";
+import { comparedExactly, floatOfInteger, sizeOfInteger } from "./objects/integers.js";
 import { writeText } from "./runtime-calls.js";
 import { hasOwnText, reprOf, textOf } from "./texts.js";
 import type { Expression, NumberComparison } from "./syntax.js";
-import { F64, isNumeric, OBJECT } from "./types.js";
+import { F64, INTEGER, isNumeric, OBJECT } from "./types.js";
+import { adapted } from "./unions.js";
 
 type Args = readonly PythonValue[];
 type Builtin = (body: PythonBody, args: Args, at: Expression) => PythonValue;
@@ -43,7 +47,7 @@ const ofShown = (name: string, call: typeof textOf): Builtin =>
 const ofShortNumber =
   (call: Builtin): Builtin =>
   (body, args, at) =>
-    body.objects && body.isUntyped && (args[0]?.type === "float" || args[0]?.type === "str")
+    body.objects && body.hasLongIntegers && (args[0]?.type === "float" || args[0]?.type === "str")
       ? refuse("an integer of any length is not supported", at)
       : call(body, args, at);
 
@@ -56,16 +60,23 @@ const converting =
     return value?.type === "str" && !more ? body.callPrelude(ofText, value) : ofNumber(body, args, at);
   };
 
+/** `ofLong` does it for an integer of any length. */
+const ofInteger =
+  (ofLong: (body: PythonBody, value: PythonValue, at: Expression) => PythonValue, ofShort: Builtin): Builtin =>
+  (body, args, at) =>
+    args.length === 1 && isInteger(args[0]!) ? ofLong(body, args[0]!, at) : ofShort(body, args, at);
+
 /** The first of the arguments that no other one precedes in the order of `operator`. */
 const extreme =
   (name: string, operator: NumberComparison): Builtin =>
   (body, args, at) => {
-    if (args.length < 2 || args.some(({ type }) => type !== args[0]!.type || !isNumeric(type)))
+    const given = args.some(isInteger) ? args.map((arg) => adapted(body, arg, INTEGER)) : args;
+    if (given.length < 2 || given.some((value) => value.type !== given[0]!.type || !isNumber(value)))
       return refuse(`${name} takes two or more numbers of one type`, at);
-    return args.reduce((best, next) =>
+    return given.reduce((best, next) =>
       body.choose(
         best.type,
-        compared(body, operator, next, best),
+        comparedExactly(body, operator, next, best, at),
         () => next.id,
         () => best.id,
       ),
@@ -88,30 +99,37 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
     type: "bool",
     id: truth(body, value),
   })),
-  float: converting("_to_float", "_float_of_text", ofNumber("float", asFloat)),
-  int: ofShortNumber(
-    converting(
-      "_to_int",
-      "_int_of_text",
-      ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+  float: ofInteger(floatOfInteger, converting("_to_float", "_float_of_text", ofNumber("float", asFloat))),
+  int: ofInteger(
+    (_, value) => value,
+    ofShortNumber(
+      converting(
+        "_to_int",
+        "_int_of_text",
+        ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+      ),
     ),
   ),
   ord: ofValue("ord", (body, value, at) =>
     value.type === "str" ? body.callPrelude("_ord", value) : refuse("ord takes one character", at),
   ),
-  chr: ofValue("chr", (body, value, at) =>
-    value.type === "int" ? body.callPrelude("_chr", value) : refuse("chr takes one int", at),
-  ),
-  abs: ofNumber("abs", (body, value) => {
-    const id = body.builder.emitUnary("f64.abs", value.id, F64);
-    if (value.type === "float") return { type: "float", id };
-    const { min, max } = rangeOf(value);
-    return {
-      type: "int",
-      id,
-      range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
-    };
+  chr: ofValue("chr", (body, given, at) => {
+    const value = shortInteger(body, given);
+    return value.type === "int" ? body.callPrelude("_chr", value) : refuse("chr takes one int", at);
   }),
+  abs: ofInteger(
+    sizeOfInteger,
+    ofNumber("abs", (body, value) => {
+      const id = body.builder.emitUnary("f64.abs", value.id, F64);
+      if (value.type === "float") return { type: "float", id };
+      const { min, max } = rangeOf(value);
+      return {
+        type: "int",
+        id,
+        range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
+      };
+    }),
+  ),
   round: ofShortNumber((body, [value, places, ...more], at) => {
     if (!value || more.length || !isNumeric(value.type) || (places && places.type !== "int"))
       return refuse("round takes a number and an int", at);
@@ -149,7 +167,29 @@ const ofAngle =
     return result;
   };
 
+/** One that is written in Python (`math-code.ts`). */
+const written =
+  (name: string, count = 1): Builtin =>
+  (body, args, at) =>
+    args.length === count && args.every(({ type }) => isNumeric(type))
+      ? body.callLibrary(
+          MATH_MODULE,
+          name,
+          args.map((value) => numberOf(body, value)),
+          at,
+        )!
+      : refuse(`math.${name} takes one number`, at);
+
+const [LOG, LOG_TO] = [written("log"), written("_log_to", 2)];
+
 const MATH: Readonly<Record<string, Builtin>> = {
+  acos: written("acos"),
+  ceil: written("ceil"),
+  exp: written("exp"),
+  fabs: written("fabs"),
+  isfinite: written("isfinite"),
+  log: (body, args, at) => (args.length === 2 ? LOG_TO : LOG)(body, args, at),
+  log2: written("log2"),
   sin: ofAngle("sin"),
   cos: ofAngle("cos"),
   tan: ofAngle("tan"),

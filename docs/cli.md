@@ -77,14 +77,14 @@ IR program and introduces some additional code for linking.
 
 ### `--library-link <whole-program|static|dynamic>`
 
-How a program gets js2's own libraries: `console`'s printing of objects, timers, and
-the web platform's classes such as `URL` and `Response`. `--library-link=<m>` also works.
+How a program gets js2's own libraries: `console`'s printing of objects, timers,
+the web platform's classes such as `URL` and `Response`, `Intl` and `Temporal`. `--library-link=<m>` also works.
 
 | Value | Build | File | Speed of the program |
 |-------|-------|------|----------------------|
 | `whole-program` (default) | Compiles and optimizes the libraries with the program. | One, the smallest in total. | The fastest. |
-| `static` | Puts a library that was compiled before into the module. | One, 2 to 5 MB. | Slower. |
-| `dynamic` | Writes that library beside the program. | A small one per program, and one library, often of 2 to 3 MB, for all of them. | As `static`. |
+| `static` | Puts a library that was compiled before into the module. | One, 2 to 5 MB, about 11 MB with `Intl` or `Temporal`. | Slower. |
+| `dynamic` | Writes that library beside the program. | A small one per program, and one library, often of 2 to 3 MB, more with `Intl` or `Temporal`, for all of them. | As `static`. |
 
 ```sh
 js2wasm example.ts --library-link dynamic -o dist
@@ -119,9 +119,42 @@ optimizer on, the first `dynamic` build optimizes the library too, which takes s
 seconds, and keeps it in the cache directory. A program that needs no library, or more
 than one has, or one with WASI, linear memory, a source map, `--emit-wat`, `--regexp-link separate`,
 `--js-string-builtins`, `--freeze-built-ins`, `--guard-keys` or `--hide-time`, is
-compiled whole. With `dynamic`, a warning says so.
+compiled whole. With `dynamic`, a warning says so. Only `static` puts a WASI
+command that uses more of Node on a library (see `--cache-dir`).
 `--explain` and `--cpu-profile` always compile whole. Builds for development use
 `static` where you don't choose (see `--cache-dir`).
+
+### `--package-link <whole-program|static>`
+
+How a program gets its npm packages. `--package-link=<m>` also works.
+
+| Value | Build after an edit | File |
+|-------|---------------------|------|
+| `whole-program` (default) | Compiles and optimizes the packages again, with the program. | The smallest. |
+| `static` | Compiles only the part that has the edit, and joins it with the finished others. | Several megabytes larger. |
+
+```sh
+js2wasm example.js --package-link static -O0
+```
+
+js2 cuts the program where its packages begin and end, in the order the files run. Each part is
+compiled on js2's compiled libraries (`--library-link static`), kept in the directory of `--cache-dir`,
+or without that option in the cache directory of the system, and used by every program that has the
+same part. Imports keep their meaning. While the packages start,
+the global object has a property `__js2ProgramParts` that a list of all its properties shows; it is
+gone before the program's own last part runs. Between two parts js2 optimizes nothing: a call from one
+to the other is as slow as a call of an unknown function, and a report on slow code covers only the last part. So a linked build is for quick
+edits, not for shipping: Acorn parses about 9 times slower linked than compiled whole for WasmGC, and about 4.5 times
+slower for linear memory. `-O0` leaves out Binaryen, which would
+optimize the joined program as a whole and take most of the time that linking saves.
+
+This works for WasmGC (the default target) and for linear memory (`--target linear`), where the finished parts are kept
+before their objects get addresses. No library for linear memory is shipped, so the first such build on a computer
+compiles it, which takes about half a minute; it is kept for all later ones. A program for WASI is compiled whole. A program is also compiled whole, with a
+warning that names the reason, where a module awaits at its top
+level, loads another by `import()` or imports it with a phase or an attribute, and where the program needs what a compiled library does not
+have, such as QuickJS. Parts stay together where modules import each other, or where a package assigns an exported
+variable after it started. With the compiler API, pass `packageLink: "static"` to `compileProject`.
 
 ### `--wat`
 
@@ -216,6 +249,22 @@ The choice never changes what the program computes. With the `compile()` API it 
 js2wasm add.ts --prefer compact
 ```
 
+### `--optimizer llvm`
+
+With `--target linear`: LLVM optimizes the finished module, then `wasm-opt` does. The program is often
+faster and larger, and the build takes longer. Memory, exports and imports stay the same.
+
+It needs `clang` 18 or newer that can make WebAssembly (Debian and Ubuntu: `apt install clang`, macOS:
+`brew install llvm`; Apple's own clang cannot). The variable `CC` names another one. Without such a clang the
+build fails, as it does with `-O0`, `--prefer quick-build`, a source map or another target: LLVM is never left
+out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. `--cache-dir`
+keeps no finished program, because it does not know which clang made it. With the `compile()` API it is
+`{ target: "linear", optimizer: "llvm" }`, which also turns `optimize` on.
+
+```bash
+js2wasm app.js --target linear --optimizer llvm
+```
+
 ## Target flags
 
 ### `--target <t>`
@@ -245,10 +294,24 @@ the `all-proposals` caveat), plus `bun -b` and Deno — see the runtime matrix i
 ### `--beside-linear`
 
 Writes `<name>.linear.wasm` and `<name>.linear.imports.js` beside the usual output: the same program for linear memory, as
-`--target linear` makes it. Only with `--target standalone`. The two share the compile up to the
-target's own steps, which saves up to nearly half of the time of two compiles. A program that exports functions to JavaScript
-is compiled twice, because linear memory carries their texts in another way. In the API: `besideLinear: true`, and
-`result.linear`.
+`--target linear` makes it. Only with `--target standalone` or `wasi`. The two share the compile up to the
+target's own steps, which saves up to nearly half of the time of two compiles. Some programs are compiled for linear memory on their own
+all the same: those that export functions to JavaScript, because linear memory carries their texts in another way, and those that
+gain from a step that only linear memory has, such as loops calculated in wide vectors. In the API: `besideLinear: true`,
+and `result.linear`.
+
+### `--beside-native`
+
+Writes the program for this machine too, `<name>` without an extension, as [`--native`](#--native) makes it. Only with
+`--target wasi`. With both options one call writes all three programs:
+
+```bash
+js2wasm app.js --target wasi --beside-linear --beside-native
+```
+
+`--native-cpu` counts for it too. `--native-webgpu` needs `--native`, because WASI has no graphics processor for the
+other programs. In the API `besideNative: true` gives `result.native`, the module
+that such a program is built from.
 
 ### `--standalone`
 
@@ -288,14 +351,19 @@ chose. Both are an error now, and so is what only the older one had: `--wit`, `-
 Where a program needs something js2 does not support yet, it stops with an error that names it and the place in the source.
 That holds for:
 
-- a program that uses `process` without `--target wasi`, unless a `typeof` test guards the use;
+- a program for a web page that uses `process` or `Buffer`, unless a `typeof` test guards the use. Any other program that
+  uses one of them gets Node's own;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program. Of Node's modules `path`, `path/posix` and `path/win32` work:
   they come from Node's own library, which takes about 80 seconds to compile;
 - an exported function that takes or returns something other than data, such as a
   callback.
 
-With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
+Where only an installed package (a file under `node_modules`) needs it, the program compiles, with a warning that names
+the package and the place: that code throws when it is reached. Many packages mention `window` or `MessageChannel` in
+branches that never run outside a browser.
+
+With `--ir` (`ir: true`) a program whose own code needs it compiles too, with a warning:
 that code throws when it is reached, and that export is left out.
 
 Timers, `queueMicrotask` and `performance.now()` work. Without `--target wasi` a waiting program returns to its host, so the page stays usable, and imports two
@@ -334,6 +402,9 @@ the US, Britain and India. For any other language it uses English, as the standa
 locale without data, and `resolvedOptions().locale` answers `en-US`. A warning names each place
 that asks for a language without data, and the first whose language is known only at run time.
 To support a choice of languages, spell their tags: `const LANGUAGES = ["de", "fr"]`.
+A development build on the compiled library (see `--cache-dir`) has all these languages, whatever
+the program spells, and `toLocaleString` always answers as `Intl` does; the warnings hold for the
+build without it.
 
 TypeScript has no types for `Temporal` yet: its values are `any` in the program.
 
@@ -358,7 +429,7 @@ What it does not do yet:
 - A function whose result you declare as `number` or `boolean`, or that is called
   without `wrapCompiledExports`, answers a number even where it returns something
   else: `NaN` for a string.
-- The compiler can resolve [some `eval` and `Function` strings](../tests/issue-9378-texts-passed-to-eval.test.ts) ahead of time. Test any string supplied at run time separately.
+- `eval` and `Function` with a text that is known only at run time put QuickJS into the module ([limits](run-time-code.md)).
 - `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
   other encodings with a `RangeError`, as the standard does for unknown ones.
 - A standalone program using `Date.now()` can import `env.__date_now`. Supply the clock through `buildCompiledImports(result, { dateNow: Date.now })`.
@@ -372,6 +443,15 @@ catches, also one in a timer or in a rejected promise, is printed there and ends
 command with status 1. An exported function that a host calls first runs the modules and
 `main` before it. A top-level `await` that nothing can end gives status 13, as in
 Node.
+
+### `--experimental-decorators`
+
+The decorators of TypeScript files are TypeScript's older ones, as with
+`"experimentalDecorators": true` in a `tsconfig.json`: a decorator gets the prototype or
+the class, the key and the property descriptor, and parameters can have decorators. From
+JavaScript: `{ experimentalDecorators: true }`. Without the option decorators are the ones
+of the ECMAScript proposal, and code that is plainly written for the older ones is an
+error. js2 does not write the types that `emitDecoratorMetadata` asks for.
 
 ### `--guard-keys`
 
@@ -417,6 +497,9 @@ object: a TypeError in strict code, nothing in sloppy code. From JavaScript:
 - The object that `setTimeout` returns cannot get its own property of a timer method's name (`timer.unref = f`).
 - The globals that the program itself adds, and the objects that its modules share, are not frozen.
 
+It can also make a program faster: js2 then calls the methods of strings, such as `charCodeAt`, without
+looking them up. Freezing itself adds code to the program.
+
 It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.
 
 A program that has to change built-ins first can freeze them later, by calling `lockdown()`:
@@ -424,6 +507,19 @@ A program that has to change built-ins first can freeze them later, by calling `
 
 ```bash
 js2wasm main.js --freeze-built-ins --guard-keys
+```
+
+### `--reach`, `--accept-reach <file>`, `--check-reach <file>`
+
+What the code of each npm package in the program can reach: network, files, environment, global variables, built-ins, and
+`unknown` where js2 cannot tell. `--reach` prints the list and `--accept-reach` also writes it to a file; neither builds
+anything. `--check-reach` stops the build with status 1 where a package reaches more than the file says. Give all three
+the options of the build. What the list covers, and what it does not:
+[What each npm package can reach](package-reach.md).
+
+```bash
+js2wasm main.js --accept-reach js2-reach.json
+js2wasm main.js --check-reach js2-reach.json
 ```
 
 ### `--omit-function-source`
@@ -439,11 +535,22 @@ flag with a program that reads its functions' texts, for example to find the nam
 js2wasm main.js --omit-function-source
 ```
 
+### `--no-quickjs`
+
+Leaves QuickJS out: an `eval` or `Function` whose text is known only at run time then throws an `EvalError`. From
+JavaScript: `{ runtimeEvalProvider: false }`.
+
+js2 compiles code. A text that it can work out while it compiles (`eval("a + 1")`, `new Function("return this")`) is
+compiled like the rest of the program. Only for a text that nobody can know before the program runs (`eval(userInput)`)
+does js2 put [QuickJS](https://github.com/quickjs-ng/quickjs) into the module, with a warning. A program without such a
+call never contains it. This works with every target, `--native` included. [What such code can do, and what it
+costs](run-time-code.md).
+
 ### `--js-string-builtins`
 
 With `--target standalone`: a string that JavaScript passes to an export
 or gets from one is copied in one call, by the engine's own `wasm:js-string`
-functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`; Off by default, because the module then has two
+functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`. Off by default, because the module then has two
 imports and runs only in an engine that has these functions, such as Chrome 130 or
 Node 22.24. The third argument is needed (`instantiateWasm` passes it itself):
 
@@ -464,7 +571,7 @@ them, so keep secrets in another process. [What it does and what it does not](un
 
 ### `--native`
 
-Writes a program for the machine you are on, `<name>` without an extension, in place of the WebAssembly files:
+Writes a program for the machine you are on, `<name>` without an extension (`<name>.exe` on Windows), in place of the WebAssembly files:
 
 ```bash
 js2wasm app.js --native
@@ -472,12 +579,21 @@ js2wasm app.js --native
 ```
 
 It compiles for linear memory and gives LLVM's text form of the result to clang. Building needs clang 15
-or newer (`apt install clang`, or `xcode-select --install` on macOS); set `CC` for a certain one. The program needs
+or newer; set `CC` for a certain one. The program needs
 nothing: arguments, environment, standard input, files and timers work as in a WASI command
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
 directories.
 
-- Linux and macOS. It is tested on Linux x86-64.
+- Linux, macOS and Windows. It is tested on Linux and Windows with an x86-64 processor and on macOS with an ARM one.
+
+  | System | clang |
+  | --- | --- |
+  | Linux | `apt install clang` or the package of your distribution |
+  | macOS | `xcode-select --install` |
+  | Windows | `winget install LLVM.LLVM`, and the C++ tools of [Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) |
+
+- On Windows the program is `<name>.exe`, and it can be neither a server on a socket that it is started with nor use WebGPU. The names in
+  `process.env` have to be spelled as in the system there, so `Path`, and timers wait while a line is typed.
 - The program uses all instructions of the processor it is built on, among them wide vectors (AVX2, AVX-512), which clang
   uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
   `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
@@ -521,25 +637,38 @@ itself, or from `<dir>`: ship the two files together.
 Keeps the optimized functions of a build in `<dir>` (safe to delete; `--cache-dir=<dir>` also works), and
 later builds link them instead of making them again. The output is the same.
 
+The finished build is kept too. While the program, its options, js2 and
+`wasm-opt` stay the same, the next build takes it from there: less than a second
+for a program that takes half a minute to compile. Builds that failed, or that
+`wasm-opt` gave up on, are not kept.
+
 With `-O0` or `--prefer quick-build`, a build for development, a
-program that prints objects is linked to a compiled console library, and one
-that uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
-`crypto`, `structuredClone` and so on) to a compiled library of these. Such a
-build takes less than half the time. The npm package brings both libraries; in
-a checkout of js2 the first build makes the one it needs, which takes about a
-minute. The module has 2 to 5 MB, more with the web classes or where the program
-picks built-ins by names made at run time (`Math[name]()`).
+program that prints objects is linked to a compiled console library, one that
+uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
+`crypto`, `structuredClone` and so on) to a compiled library of these, and one
+that uses `Intl`, `Temporal` or a method with a locale
+(`n.toLocaleString("de")`) to one that has these too. Such a build takes less
+than half the time. The npm package brings the three libraries; in a checkout of
+js2 the first build makes the one it needs, which takes one to three minutes.
+The module has 2 to 5 MB, with `Intl` or `Temporal` about 11 MB, and more where
+the program picks built-ins by names made at run time (`Math[name]()`).
 
 A program that imports modules of Node (`node:util`, `node:crypto` and the like)
-is linked to a third library, which holds them all and comes with the npm
+is linked to a fourth library, which holds them all and comes with the npm
 package only. Such a build takes about ten seconds instead of one to two
 minutes. The module has about 17 MB, and always asks its host for the time, a
-wake-up and random numbers. WASI commands get no library, nor does such a program
-whose first file neither imports nor exports anything.
+wake-up and random numbers. A program whose first file neither imports nor exports
+anything gets no such library, nor does one that uses `Intl` or `Temporal` too.
 
-`Temporal`, `Intl` and `--emit-wat` compile without a library. A program that
-does not fit on the library is compiled as without the cache, and a warning says
-why.
+A WASI command that needs more of Node than js2's own small `node:fs` and
+`node:process` is linked to a fifth library, with the modules that reach the
+system too (`node:http`, `node:net` and the like). Its module has about 23 MB and
+imports 33 functions of `wasi_snapshot_preview1`, also those that the program
+never calls. Other commands get no library, nor do those that import `node:vm`.
+
+`--emit-wat` compiles without a library. A program that needs more than a
+library holds is compiled as without the cache, and so is, with a warning, one
+that does not fit on it.
 
 ### `--host-bridge <auto|off>`
 
@@ -597,7 +726,8 @@ Useful for stripping development-only branches at compile time.
 ### `--check-types`
 
 Report the type errors of the TypeScript files, as `tsc` does; most of them then
-fail the compile. Without it an annotation is a hint: a wrong one does not stop
+fail the compile. It needs the package `typescript` in version 5.9 installed
+beside js2, which nothing else does. Without the flag an annotation is a hint: a wrong one does not stop
 the compile, and the program computes what its JavaScript would. Syntax errors
 always fail the compile.
 
@@ -608,8 +738,6 @@ such as `return text as any` in a function declared `number` gives `NaN`.
 ```bash
 js2wasm app.ts --check-types
 ```
-
-The legacy compiler (`--no-ir`) always checks types.
 
 ### `--skip-semantic-diagnostics`
 
@@ -661,6 +789,46 @@ The performance report follows: the functions of the program that decide at run
 time what the compiler could not prove, with the line, the work, the reason and,
 where one is known, a fix. The order is an estimate from the source. In a large
 program it often misses where the time goes; `--cpu-profile` orders by time.
+
+Before the functions stand the unknowns of the program: the few places that keep
+the compiler from knowing something, each with all that follows from it.
+
+```text
+  99.8 %  app.js:2  JSON.parse(text)
+          a JSON text can hold anything
+          slows 16 places
+          fix: copy the numbers you need of it with Number(…) into variables, an object literal or a new array
+```
+
+- For slow code the share is a part of the estimated cost of all slow places, and
+  the most that can go: some places stay slow with known types. Shares can
+  overlap.
+- For unused code the share is a part of the source text. `eval`, `import()`,
+  `require` and a namespace object that is used as a value can use any function,
+  so js2 leaves none out.
+
+Then comes what makes the program slow to compile: the code that takes js2 the
+most work while it follows the values through the program.
+
+```text
+  40.1 %  yaml.js:158  Object.defineProperty(t,e,{get:n,enumerable:!1})
+          js2 can not tell the names of the properties that this defines, so many others may run their functions
+          fix: write out the names
+```
+
+- The share is a part of that work, not a time. It is the same in each run, but
+  another version of js2 can divide the work differently.
+- Such helpers often come from a bundler. js2 needs none of those where it
+  compiles the modules themselves.
+- Above a limit js2 gives up following the values, and the report says so. The
+  program still works, but its objects are slower. No single place has to stand
+  out then.
+- A program that takes little work has no such part.
+
+Last come waits that could run at the same time, as in
+`const a = await f(id); const b = await g(id);`, with the line that does it. js2
+never changes their order. It looks only at the names, so check that no call
+needs an earlier one to be done.
 
 ### `--explain-json`
 

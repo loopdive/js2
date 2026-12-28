@@ -67,10 +67,14 @@
     "node": ">=20"
   },
   "peerDependencies": {
-    "binaryen": "^132.0.0"
+    "binaryen": "^132.0.0",
+    "typescript": "*"
   },
   "peerDependenciesMeta": {
     "binaryen": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   },
@@ -85,7 +89,7 @@
     "build:test262-cli": "node scripts/build-test262-cli.mjs",
     "build:pytorch-files": "node --import tsx scripts/build-pytorch-files.mts",
     "build:pytorch-kernels": "node --import tsx scripts/build-pytorch-kernels.mts",
-    "build:playground": "vite build --config website/playground/vite.config.ts",
+    "build:playground": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build --config website/playground/vite.config.ts",
     "build:acorn-wasm": "node --max-old-space-size=6144 --import tsx scripts/build-acorn-wasm.mjs",
     "check:acorn-wasm": "node --max-old-space-size=6144 --import tsx scripts/build-acorn-wasm.mjs --check",
     "dev": "pnpm run build:compiler-bundle && (pnpm run dashboard:watch &) && vite serve --config website/playground/vite.config.ts",
@@ -107,7 +111,6 @@
     "check:jstag-seam": "node scripts/check-jstag-seam.mjs",
     "check:ir-layering": "node scripts/check-ir-layering.mjs",
     "check:prepared-closure": "node scripts/check-prepared-closure.mjs",
-    "check:experimental-isolation": "node scripts/check-experimental-isolation.mjs",
     "check:import-cycles": "node scripts/check-import-cycles.mjs",
     "check:flat-dir-budget": "node scripts/check-flat-dir-budget.mjs",
     "check:compiler-boundaries": "node scripts/check-compiler-boundaries.mjs",
@@ -131,6 +134,7 @@
     "c": "tsx scripts/run-c.mts",
     "rust": "tsx scripts/run-rust.mts",
     "python": "tsx scripts/run-python.mts",
+    "build:library-facts": "node --import tsx scripts/build-library-facts.mts",
     "build:python-library": "node scripts/build-python-library.mjs",
     "census:entries": "node scripts/wasm-entry-census.mjs",
     "check:coercion-sites": "node scripts/check-coercion-sites.mjs",
@@ -262,9 +266,10 @@
     "refresh:benchmarks": "npx tsx --experimental-wasm-stringref --experimental-wasm-custom-descriptors benchmarks/run.ts && pnpm run build:compiler-bundle && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-playground-benchmark-sidebar.mjs && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-playground-benchmark-sidebar-no-jit.mjs && pnpm run generate:size-benchmarks && node scripts/generate-browser-runtime-benchmarks.mjs",
     "refresh:benchmarks:no-jit": "pnpm run build:compiler-bundle && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-playground-benchmark-sidebar-no-jit.mjs",
     "refresh:benchmarks:wasmtime": "pnpm run build:compiler-bundle && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-wasmtime-hot-runtime.mjs",
-    "refresh:benchmarks:octane": "node benchmarks/octane/run.mjs --lanes node,ir --timeout 600 && node benchmarks/octane/publish.mjs",
+    "refresh:benchmarks:octane": "node benchmarks/octane/run.mjs --lanes node,ir,ir-linear,native --timeout 600 && node benchmarks/octane/publish.mjs",
     "check:speed": "node benchmarks/speed-guard/run.mjs",
     "check:npm": "npx tsx scripts/npm-corpus/run.mts --guard --compare scripts/npm-corpus/guard.jsonl --out .tmp/npm-guard.jsonl --jobs 4",
+    "check:npm-command": "npx tsx scripts/npm-corpus/command-line.mts",
     "check:library": "bash scripts/build-test262-bundles.sh && node scripts/library-guard/run.mjs",
     "refresh:benchmarks:acorn": "pnpm run build:compiler-bundle && node scripts/generate-acorn-benchmark.mjs",
     "benchmark:octane": "node benchmarks/octane/run.mjs",
@@ -283,6 +288,7 @@
     "typecheck:ts7": "pnpm run typecheck",
     "generate:intl-data": "node scripts/generate-intl-locale-data.mjs && node scripts/generate-intl-stdlib-data.mjs",
     "generate:intl-break-data": "node scripts/generate-intl-break-data.mjs",
+    "import:intl-numbering-systems": "node scripts/import-intl-numbering-systems.mjs",
     "generate:temporal-time-zones": "node scripts/generate-temporal-time-zones.mjs",
     "compare:ts7": "tsx scripts/compare-ts-frontends.mts",
     "generate:editions": "npx tsx scripts/generate-editions.ts",
@@ -320,9 +326,6 @@
     "check:issue-ids:against-open-prs": "node scripts/check-issue-ids.mjs --against-open-prs",
     "new:issue-id:allocate": "node scripts/claim-issue.mjs --allocate"
   },
-  "dependencies": {
-    "typescript": "5.9.3"
-  },
   "optionalDependencies": {
     "@wasm-opt/darwin-arm64": "2.0.1",
     "@wasm-opt/linux-arm64": "2.0.1",
@@ -336,6 +339,8 @@
     "@types/lodash": "^4.17.24",
     "@types/lodash-es": "^4.17.12",
     "@types/node": "^22",
+    "@types/trusted-types": "2.0.7",
+    "@webcomponents/shadycss": "1.11.2",
     "acorn": "^8.16.0",
     "axios": "^1.16.1",
     "binaryen": "^132.0.0",
@@ -366,6 +371,7 @@
     "three": "0.185.1",
     "ts-morph": "^27.0.2",
     "tsx": "4.23.1",
+    "typescript": "5.9.3",
     "typescript7": "npm:typescript@^7.1.2",
     "uuid": "14.0.1",
     "vite": "^6",

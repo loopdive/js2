@@ -9,11 +9,11 @@ import { isDict } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { callOf } from "./loops.js";
-import { isOptional, isOptionalValue, mapped, NONE, nothingOf } from "./optionals.js";
+import { isOptional, isOptionalValue, mapped, NONE, nothingOf, withoutNothing } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { isTuple } from "./tuples.js";
-import { isList, isScalar, keyOf, OBJECT, type ValueType } from "./types.js";
+import { isInt, isList, isScalar, keyOf, OBJECT, type ValueType } from "./types.js";
 import { eachArm, isUnion, isUnionValue } from "./unions.js";
 
 /** The facts about variables that hold where `condition` is `outcome`. */
@@ -60,7 +60,7 @@ function typeFacts(body: PythonBody, condition: ExpressionOf<"call">, outcome: b
   const type = test && typeOfName(body, test.value);
   if (!type) return [];
   const { name } = test.value as ExpressionOf<"name">;
-  const inside = isOptional(type) ? type.element : type;
+  const inside = withoutNothing(type);
   const arms = isUnion(inside) ? inside.arms.filter((arm) => test.matches(arm) !== outcome) : [];
   return [...(isOptional(type) && outcome ? [NONE] : []), ...arms.map(keyOf)].map((isNot) => ({ name, isNot }));
 }
@@ -90,7 +90,7 @@ function testOf(body: PythonBody, asked: Expression): TypeTest["matches"] {
     return (other) => other === type;
   }
   if (!body.isOwnName(name)) {
-    if (name === "int") return (other) => other === "int" || other === "bool";
+    if (name === "int") return (other) => isInt(other) || other === "bool";
     if (isScalar(name)) return (other) => other === name;
     if (name === "list") return isList;
     if (name === "tuple") return isTuple;

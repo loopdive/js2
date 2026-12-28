@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
@@ -13,6 +14,7 @@ import {
   nativeStringLiteralReservationInventory,
   type NativeStringLiteralBinding,
   type NativeStringLiteralReservations,
+  nativeStringLiteralInstrs,
 } from "./native-string-literals.js";
 import {
   assertNativeRealmRequirementsIssued,
@@ -444,6 +446,18 @@ export const stringLayout = (
   tx: PhysicalModuleReservations,
   { requests }: { readonly requests: NativeBuiltinFunctionRequests },
 ) => nativeBuiltinFunctionRequestDependencies(tx, requests).strings.layout;
+
+/** The externref of a realm string literal. */
+export function literalKey(
+  tx: PhysicalModuleReservations,
+  { kernel }: { readonly kernel: { readonly requests: NativeBuiltinFunctionRequests } },
+) {
+  const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+  return (text: string): NeutralInstr[] => [
+    ...nativeStringLiteralInstrs(tx, strings, text),
+    { op: "value.from_object" },
+  ];
+}
 
 interface PublicOwner {
   readonly tx: PhysicalModuleReservations;

@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
+import { markLibrarySource } from "../src/ir/realm-library/program-parts.js";
 import { REALM_CODE } from "../src/ir/program/dynamic-realm-code.js";
 
-function reached(trailer: string) {
+function reached(trailer: string, library = false) {
   const name = "./entry.js";
   const code = `
     export const loaded = true;
@@ -14,6 +15,7 @@ function reached(trailer: string) {
     function ${REALM_CODE}() { return helper(); }
     ${trailer}`;
   const { entryFile, checker } = analyzeMultiSource({ [name]: code }, name, undefined, { allowJs: true });
+  if (library) markLibrarySource(entryFile, { name: "test", globals: [], members: [] });
   const { functions } = knownTypes(entryFile, checker, { isCompiled: true }).flow;
   return entryFile.statements.slice(1, 4).map((fn) => functions.isEverReached(fn));
 }
@@ -38,6 +40,10 @@ describe("implicit realm calls", () => {
       return types.isInitialized(first.expression);
     });
     expect(initialized).toEqual([true, false]);
+  });
+
+  it("retains a library dispatcher even when another declaration follows it", () => {
+    expect(reached("export const after = 1;", true)).toEqual([false, true, true]);
   });
 
   it("leaves a same-named declaration outside the dispatcher position unreachable", () => {

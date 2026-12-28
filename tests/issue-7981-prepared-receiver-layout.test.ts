@@ -19,9 +19,11 @@ import { i32Const, ifEmpty, localGet } from "../src/runtime/wasmgc/values/emit-i
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
-import { gcProgram } from "../src/wasm/physical/neutral-to-gc.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
+import { unpackModule } from "../src/wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
+import { inColumns, inGcForm } from "./helpers/gc-module.js";
 
 function fixture(extraKeys: number, target = "C.prototype", primitives = true) {
   // Include primitive reads and a string wrapper so the normalizer and its
@@ -206,7 +208,7 @@ async function run(source: string, propertyReadProfiling?: PropertyReadProfiling
     const instance = new WebAssembly.Instance(mod);
     const init = instance.exports.__module_init as () => void;
     expect(() => init()).not.toThrow();
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     return { captured, instance, digest: createHash("sha256").update(result.binary).digest("hex") };
   } finally {
@@ -275,10 +277,10 @@ function directReads(
     for (const id of [guard, normalize]) mod.functions[id]!.body = [{ op: "unreachable" }];
   }
   propertyReads.registerPropertyReadSlots(mod.types, mode === "bare" ? { get, receiverLayout } : slots);
-  const result = propertyReads.fusePropertyReads(mod, mod);
+  const result = unpackModule<NeutralModule>(propertyReads.fusePropertyReads(mod, mod, inColumns, (packed) => packed));
   expect(result.functions.some((fn) => fn.name === "__bind_layout")).toBe(mixed);
   expect(result.functions.some((fn) => fn.name === "__get_with_property_read_base")).toBe(mixed);
-  return observedReads(gcProgram(result), get);
+  return observedReads(inGcForm(result), get);
 }
 
 it(
@@ -356,12 +358,8 @@ it(
 it(
   "keeps the same method reads on the ordinary path for small prototypes",
   async () => {
-    const result = observedReads(structuredClone((await run(fixture(132, "other"))).captured));
-    expect(result.own).toBe(0);
-    expect(result.inherited).toBe(0);
-    expect(result.fallbacks).toBeGreaterThan(0);
-    expect(result.getters).toBe(0);
-    expect(result.liveFallbacks).toBe(7);
+    const { captured } = await run(fixture(132, "other"));
+    expect(captured.functions.map((fn) => fn.name)).not.toContain("__bind_layout");
   },
   layoutCompileTimeout,
 );

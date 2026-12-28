@@ -6,7 +6,7 @@ import { asVal, type IrType } from "../../../ir/core/types.js";
 import type { IrFuncRef, IrGlobalRef } from "../../../ir/core/value-references.js";
 import { irBool } from "../../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "../body.js";
-import { F64, I32, OBJECT } from "../types.js";
+import { F64, I32, irTypeOf, OBJECT, type ValueType } from "../types.js";
 import type { ObjectKnowledge } from "./knowledge.js";
 import type { ObjectLibrary, ObjectUse } from "./library.js";
 
@@ -19,7 +19,7 @@ export interface ObjectStorage {
     result: IrType | undefined,
     write: (builder: IrFunctionBuilder) => readonly IrValueId[],
   ): IrFuncRef;
-  objectVariable(name: string): IrGlobalRef;
+  objectVariable(name: string, type: ValueType): IrGlobalRef;
 }
 
 interface LibraryFunction {
@@ -46,10 +46,15 @@ export class ObjectRuntime {
     private readonly storage: ObjectStorage,
   ) {}
 
+  /** Whether the translation has come to a value that is an object. */
+  get isUsed(): boolean {
+    return this.functions.size > 0;
+  }
+
   /** What the finished program takes from the library. */
   get use(): ObjectUse {
     const stubs = [...this.functions.keys()].map((symbol) => ({ name: stubName(symbol), symbol }));
-    return { library: this.library, stubs, names: this.names };
+    return this.library.useOf(stubs, this.names);
   }
 
   /** Call the function `symbol`, which returns a number or an address. */
@@ -67,6 +72,12 @@ export class ObjectRuntime {
     const id = this.call(body, symbol, ...args);
     body.failIf(body.builder.emitUnary("i32.eqz", id, irBool()), "_object_error");
     return body.ownership.own(id);
+  }
+
+  /** Raise the exception that CPython has, if any. */
+  requireSuccess(body: PythonBody): void {
+    const failed = this.call(body, "js2_has_failed");
+    body.failIf(body.builder.emitBinary("i32.ne", failed, i32(body, 0), irBool()), "_object_error");
   }
 
   /** Call a function that returns a number, below zero with an exception. */
@@ -131,14 +142,15 @@ export class ObjectRuntime {
     for (const { ref, make } of this.constants.values()) body.builder.emitGlobalSet(ref, make(body));
   }
 
-  private constant(body: PythonBody, key: string, make: Constant["make"]): PythonValue {
-    return { type: OBJECT, id: body.builder.emitGlobalGet(this.variable(key, make), I32) };
+  /** The value `key`, which `make` makes when the program starts. */
+  constant(body: PythonBody, key: string, make: Constant["make"], type: ValueType = OBJECT): PythonValue {
+    return { type, id: body.builder.emitGlobalGet(this.variable(key, make, type), irTypeOf(type)) };
   }
 
-  private variable(key: string, make: Constant["make"]): IrGlobalRef {
+  private variable(key: string, make: Constant["make"], type: ValueType = OBJECT): IrGlobalRef {
     let known = this.constants.get(key);
     if (!known) {
-      known = { ref: this.storage.objectVariable(key), make };
+      known = { ref: this.storage.objectVariable(key, type), make };
       this.constants.set(key, known);
     }
     return known.ref;
@@ -164,7 +176,7 @@ export class ObjectRuntime {
   }
 }
 
-const makeNone: Constant["make"] = (body) => body.objects!.call(body, "js2_none");
+const makeNone: Constant["make"] = (body) => body.runtime!.call(body, "js2_none");
 
 const NEW_NUMBER = { int: "js2_int", float: "PyFloat_FromDouble" } as const;
 

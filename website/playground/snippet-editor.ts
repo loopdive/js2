@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10042) The Monaco editor in the place of a snippet. Loaded when a visitor first edits one. */
 import "monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution.js";
+import "monaco-editor/esm/vs/basic-languages/python/python.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution.js";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api.js";
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
+import { fileLanguage } from "./file-language.js";
 import { ignoreClipboardCancellations } from "./monaco-cancellations.js";
 
 ignoreClipboardCancellations();
@@ -34,20 +36,22 @@ monaco.editor.defineTheme("snippet", {
 export interface SnippetEditor {
   value(): string;
   focus(): void;
+  onChange(listener: () => void): void;
+  dispose(): void;
 }
 
-/** Puts an editor with `text` into `host`, in the type of `code`, and as high as its text. */
+/** Puts an editor with the `text` of the file into `host`, in the type of `code`, and as high as its text. */
 export function createSnippetEditor(
   host: HTMLElement,
-  { text, code, language, label }: { text: string; code: Element; language: string; label: string },
+  { fileName, text, code }: { fileName: string; text: string; code: Element },
   onRun: () => void,
 ): SnippetEditor {
   const { fontFamily, fontSize, lineHeight } = getComputedStyle(code);
   const editor = monaco.editor.create(host, {
     value: text,
-    language,
+    language: fileLanguage(fileName),
     theme: "snippet",
-    ariaLabel: label,
+    ariaLabel: fileName,
     fontFamily,
     fontSize: parseFloat(fontSize),
     lineHeight: parseFloat(lineHeight),
@@ -72,5 +76,13 @@ export function createSnippetEditor(
   editor.onDidContentSizeChange(fit);
   fit();
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, onRun);
-  return { value: () => editor.getValue(), focus: () => editor.focus() };
+  return {
+    value: () => editor.getValue(),
+    focus: () => editor.focus(),
+    onChange: (listener) => void editor.onDidChangeModelContent(listener),
+    dispose: () => {
+      editor.getModel()?.dispose();
+      editor.dispose();
+    },
+  };
 }

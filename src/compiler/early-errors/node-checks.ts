@@ -5,6 +5,7 @@
 // dispatch over node kinds that delegates to the per-concern rule modules.
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
+import { unlabelled } from "../../shared/function-labels.js";
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { importPhase, isImportExpression } from "../../shared/import-calls.js";
@@ -453,8 +454,7 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
     // labels. `l1: l2: function f(){}` at top level is legal sloppy Annex B.
     if (parent && !ts.isLabeledStatement(parent) && isStatementPosition(parent, node)) {
       // Check if the innermost statement (through label nesting) is a function/class declaration
-      let inner: ts.Statement = node.statement;
-      while (ts.isLabeledStatement(inner)) inner = inner.statement;
+      const inner = unlabelled(node);
       if (ts.isFunctionDeclaration(inner)) {
         ctx.addError(node, "Function declaration in a labeled statement within iteration/if body is a SyntaxError");
       }

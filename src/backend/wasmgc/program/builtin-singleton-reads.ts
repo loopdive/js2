@@ -7,17 +7,20 @@ import {
   localTee as tee,
   globalGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
-import { callersOf } from "../../../wasm/physical/code-columns.js";
+import { seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import type { CodeEntry, Packed, PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import { indexPhysicalTypes, type PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
+import { physicalFunctionIndex, rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { builtinOwnData } from "./builtin-own-data.js";
-import type { LocalDef } from "../../../wasm/model/instructions.js";
+import { projectionRewriter } from "./closed-projection.js";
+import type { BlockType, LocalDef } from "../../../wasm/model/instructions.js";
 import type { FunctionObjectSlots } from "./pending-function-objects.js";
 import type { LiteralTableSlots } from "./literal-tables.js";
+import type { StringMethodSlots } from "./string-method-cells.js";
 
 export interface BuiltinSingletonReadSlots {
   readonly ownData?: { readonly get: number | undefined; readonly object: number };
@@ -27,6 +30,8 @@ export interface BuiltinSingletonReadSlots {
   readonly getters: ReadonlyMap<number, number>;
   /** (#9471) Where the program holds source function objects: what makes them. */
   readonly functionObjects?: FunctionObjectSlots;
+  /** (#9614) Where the program reads methods of texts by name. */
+  readonly stringMethods?: StringMethodSlots;
 }
 interface Sites extends BuiltinSingletonReadSlots {
   readonly program: ReadonlySet<number>;
@@ -48,8 +53,7 @@ export function copyBuiltinSingletonReads(original: readonly TypeDef[], copy: re
   if (slots) registerBuiltinSingletonReads(copy, slots);
 }
 
-const getGlobal = (op: NeutralInstr | undefined, index: number) => op?.op === "global.get" && op.index === index;
-const initialized = (op: NeutralInstr | undefined) => op?.op === "i32.const" && op.value === BUILTIN_REALM_INITIALIZED;
+const isReady = (code: PackedCode, row: number) => code.is(row, "i32.const", BUILTIN_REALM_INITIALIZED);
 const straightLine = new Set([
   "local.get",
   "local.tee",
@@ -75,134 +79,177 @@ const straightLine = new Set([
   "select",
 ]);
 
-/** Retain exact source call nodes so receiver/method clones can use the proof
- * without confusing native bootstrap or JS property lookup bodies for callers. */
-export function planBuiltinSingletonReads(original: PhysicalModuleStorage<NeutralInstr>) {
-  const slots = sitesByTypes.get(original.types);
-  if (!slots || original.imports.length || !slots.getters.size) return;
-  const { state: realmState } = slots;
-  const sourceCalls = new WeakSet<NeutralInstr>();
-  const readsOriginal = callersOf(original, slots.getters);
-  for (const index of slots.program) {
-    const fn = original.functions[index];
-    if (!fn || !readsOriginal(fn.body)) continue;
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "call" && slots.getters.has(physicalFunctionIndex(original, op.funcIdx))) sourceCalls.add(op);
-    });
-  }
-  return <M extends PhysicalModuleStorage<NeutralInstr>>(mod: M): M => {
-    const types = indexPhysicalTypes(mod.types).entries;
-    const match = directCallMatcher(mod);
-    if (mod.globals[slots.state]?.type.kind !== "i32") return mod;
-    const readers = new Map<
-      number,
-      { load: NeutralInstr[]; blockType: Extract<NeutralInstr, { op: "if" }>["blockType"] }
-    >();
-    for (const [getter, singleton] of slots.getters) {
-      const fn = mod.functions[getter];
-      const signature = fn && types[fn.typeIdx]?.definition;
-      const body = fn?.body;
-      if (
-        !body ||
-        (body.length !== 6 && body.length !== 7) ||
-        fn.locals.length ||
-        signature?.kind !== "func" ||
-        signature.params.length ||
-        signature.results.length !== 1
-      )
-        continue;
-      const [state, ready, ne, slow, load, cast, conversion] = body;
-      const result = signature.results[0]!;
-      if (
-        !getGlobal(state, slots.state) ||
-        !initialized(ready) ||
-        ne?.op !== "i32.ne" ||
-        slow?.op !== "if" ||
-        slow.blockType.kind !== "empty" ||
-        slow.else?.length ||
-        slow.then.length !== 1 ||
-        !match(slow.then[0], slots.initialize) ||
-        !getGlobal(load, singleton) ||
-        cast?.op !== "object.non_null" ||
-        (result.kind === "externref" ? conversion?.op !== "value.from_object" : conversion !== undefined) ||
-        (result.kind !== "externref" && result.kind !== "anyref" && result.kind !== "eqref")
-      )
-        continue;
-      readers.set(getter, { load: body.slice(4), blockType: { kind: "val", type: result } });
-    }
-    if (!readers.size) return mod;
-    const ownData = builtinOwnData(mod, types, slots);
-    const reads = callersOf(mod, readers);
-    let changed = false;
-    const functions = mod.functions.map((fn, index) => {
-      const originalSource = slots.program.has(index);
-      const signature = types[fn.typeIdx]?.definition;
-      if (signature?.kind !== "func" || !reads(fn.body)) return fn;
-      const local = signature.params.length + fn.locals.length;
-      const extra: LocalDef[] = [];
-      const allocate = (slot: LocalDef) => local + extra.push(slot) - 1;
-      const inline = originalSource && ownData?.(allocate);
-      let shared: number | undefined;
-      let count = 0;
-      const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-      function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
-        const cached = memo.get(ops);
-        if (cached) return cached;
-        let knownReady = false;
-        let priorCheck: number | undefined;
-        const out: NeutralInstr[] = [];
-        memo.set(ops, out);
-        for (let at = 0; at < ops.length; at++) {
-          const op = ops[at]!;
-          const reader =
-            op.op === "call" && (originalSource || sourceCalls.has(op))
-              ? readers.get(physicalFunctionIndex(mod, op.funcIdx))
-              : undefined;
-          if (reader && count < maxSitesPerFunction) {
-            count++;
-            if (knownReady) {
-              out.push(...reader.load);
-            } else {
-              if (priorCheck !== undefined) {
-                shared ??= allocate({ name: "builtinRealmReady", type: i32 });
-                if (priorCheck >= 0) out.splice(priorCheck, 0, tee(shared));
-                priorCheck = -1;
-                out.push(get(shared));
-              } else {
-                out.push(globalGet(realmState), n(BUILTIN_REALM_INITIALIZED), { op: "i32.eq" });
-                priorCheck = out.length;
-              }
-              // A false cached result only takes the original getter. It cannot
-              // claim readiness after reentry or if only part of bootstrap ran.
-              out.push({ op: "if", blockType: reader.blockType, then: reader.load, else: [op] });
-            }
-            const site = inline && inline(ops, at, reader.load[0]!);
-            if (site) {
-              out.push(...site.body);
-              at = site.end;
-              // The original Get can call user code on a miss.
-              knownReady = false;
-              priorCheck = undefined;
-            }
-          } else {
-            if (!straightLine.has(op.op)) {
-              knownReady =
-                op.op === "br_if" &&
-                ops[at - 1]?.op === "i32.ne" &&
-                initialized(ops[at - 2]) &&
-                getGlobal(ops[at - 3], realmState);
-              priorCheck = undefined;
-            }
-            out.push(rewriteChildren(op, rewrite));
-          }
-        }
-        return out;
-      }
-      const body = rewrite(fn.body);
-      if (!count) return fn;
-      changed = true;
-      return { ...fn, body, locals: extra.length ? [...fn.locals, ...extra] : fn.locals };
-    });
-    return changed ? { ...mod, functions } : mod;
+/**
+ * Marks the calls of getters in the functions of the program, so that copies of them in other functions can use the proof
+ * without confusing native bootstrap or JS property lookup bodies for callers.
+ */
+export function markBuiltinReads<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M, slots: Sites): M {
+  const { getters, program } = slots;
+  const rewrite = projectionRewriter(seek([], mod, { calls: getters.keys() }), (ops, child) =>
+    ops.map((op) =>
+      op.op === "call" && getters.has(physicalFunctionIndex(mod, op.funcIdx))
+        ? { ...op, readsBuiltin: true }
+        : rewriteChildren(op, child),
+    ),
+  );
+  return {
+    ...mod,
+    functions: mod.functions.map((fn, index) => (program.has(index) ? withBody(fn, rewrite(fn.body)) : fn)),
   };
+}
+
+/** What a getter does once its realm is there. */
+interface Reader {
+  /** The rows that load the object, and a list of them. */
+  readonly load: readonly number[];
+  readonly list: number;
+  readonly blockType: BlockType;
+}
+
+/** The getters that still have the body they were made with. */
+function singletonReaders(mod: PackedStorage, slots: Sites, types: readonly PhysicalTypeEntry[]) {
+  const { code } = mod;
+  const calls = rowCallMatcher(mod);
+  const readers = new Map<number, Reader>();
+  for (const [getter, singleton] of slots.getters) {
+    const fn = mod.functions[getter];
+    const signature = fn && types[fn.typeIdx]?.definition;
+    if (!fn || fn.locals.length || signature?.kind !== "func" || signature.params.length) continue;
+    const [result] = signature.results;
+    if (signature.results.length !== 1 || !["externref", "anyref", "eqref"].includes(result!.kind)) continue;
+    const rows = code.rowsOf(fn.list);
+    if (rows.length !== (result!.kind === "externref" ? 7 : 6)) continue;
+    const [state, ready, ne, slow, get, cast, conversion] = rows as [
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number?,
+    ];
+    const branch = code.part(slow);
+    if (branch?.op !== "if" || branch.blockType.kind !== "empty") continue;
+    const [first, ...others] = Array.from(code.nestedIn(slow));
+    if (
+      code.is(state, "global.get", slots.state) &&
+      isReady(code, ready) &&
+      code.is(ne, "i32.ne") &&
+      others.every((list) => code.isEmpty(list)) &&
+      code.end(first!) - code.start(first!) === 1 &&
+      calls(code.start(first!), slots.initialize) &&
+      code.is(get, "global.get", singleton) &&
+      code.is(cast, "object.non_null") &&
+      (conversion === undefined || code.is(conversion, "value.from_object"))
+    ) {
+      const load = rows.slice(4);
+      readers.set(getter, { load, list: code.add(load), blockType: { kind: "val", type: result! } });
+    }
+  }
+  return readers;
+}
+
+/** What is known at a place of the code about the realm being there. */
+interface Readiness {
+  /** The code only gets here with a finished realm. */
+  isProven: boolean;
+  /** Where the result of the first test of this stretch goes into a local, once a second read asks for it. */
+  test: number | "kept" | undefined;
+}
+
+/** Writes the reads of one function: the load of the object, behind a test where nothing proves the realm. */
+function readWriter(code: PackedCode, state: number, allocate: (slot: LocalDef) => number) {
+  let shared: number | undefined;
+  return (out: CodeEntry[], row: number, { load, list, blockType }: Reader, readiness: Readiness) => {
+    if (readiness.isProven) {
+      out.push(...load);
+      return;
+    }
+    if (readiness.test === undefined) {
+      out.push(globalGet(state), n(BUILTIN_REALM_INITIALIZED), { op: "i32.eq" });
+      readiness.test = out.length;
+    } else {
+      shared ??= allocate({ name: "builtinRealmReady", type: i32 });
+      if (readiness.test !== "kept") out.splice(readiness.test, 0, tee(shared));
+      readiness.test = "kept";
+      out.push(get(shared));
+    }
+    // A false cached result only takes the original getter. It cannot
+    // claim readiness after reentry or if only part of bootstrap ran.
+    const test: NeutralInstr = { op: "if", blockType, then: [], else: [] };
+    out.push({ of: test, nested: [list, code.add([row])] });
+  };
+}
+
+/** Reads the objects of the realm in place, behind one test for all of a stretch without branches and calls. */
+export function readBuiltinsInPlace<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: Packed<M>,
+  slots: Sites,
+): Packed<M> {
+  if (mod.imports.length || mod.globals[slots.state]?.type.kind !== "i32") return mod;
+  const { code } = mod;
+  const types = indexPhysicalTypes(mod.types).entries;
+  const readers = singletonReaders(mod, slots, types);
+  if (!readers.size) return mod;
+  const readerOf = (row: number) => {
+    const callee = code.callee(row);
+    return callee === undefined ? undefined : readers.get(physicalFunctionIndex(mod, callee));
+  };
+  /** Whether the branch in `row` leaves unless the realm is there. */
+  const provesRealm = (row: number, start: number) =>
+    row - 3 >= start &&
+    code.is(row, "br_if") &&
+    code.is(row - 1, "i32.ne") &&
+    isReady(code, row - 2) &&
+    code.is(row - 3, "global.get", slots.state);
+  const ownData = builtinOwnData(mod, types, slots);
+  const isSought = code.holding((row) => !!readerOf(row));
+  const functions = mod.functions.map((fn, index) => {
+    const isOfProgram = slots.program.has(index);
+    const signature = types[fn.typeIdx]?.definition;
+    if (signature?.kind !== "func" || !isSought(fn.list)) return fn;
+    const local = signature.params.length + fn.locals.length;
+    const extra: LocalDef[] = [];
+    const allocate = (slot: LocalDef) => local + extra.push(slot) - 1;
+    const inline = isOfProgram ? ownData?.(allocate) : undefined;
+    const writeRead = readWriter(code, slots.state, allocate);
+    let count = 0;
+    const rewritten = new Map<number, number>();
+    /** Lists in the order of the code, which decides on the numbers of the locals and which reads are within the limit. */
+    function rewrite(list: number): number {
+      if (!isSought(list)) return list;
+      const known = rewritten.get(list);
+      if (known !== undefined) return known;
+      const [start, end] = [code.start(list), code.end(list)];
+      let readiness: Readiness = { isProven: false, test: undefined };
+      let isChanged = false;
+      const out: CodeEntry[] = [];
+      for (let row = start; row < end; row++) {
+        const reader = isOfProgram || code.isMarked(row, "readsBuiltin") ? readerOf(row) : undefined;
+        if (!reader || count >= maxSitesPerFunction) {
+          if (!straightLine.has(code.name(row))) readiness = { isProven: provesRealm(row, start), test: undefined };
+          const entry = code.withNested(row, rewrite);
+          out.push(entry);
+          isChanged ||= entry !== row;
+          continue;
+        }
+        count++;
+        isChanged = true;
+        writeRead(out, row, reader, readiness);
+        const site = inline?.(row, end, reader.load[0]!);
+        if (site) {
+          out.push(...site.body);
+          row = site.last;
+          // The original Get can call user code on a miss.
+          readiness = { isProven: false, test: undefined };
+        }
+      }
+      const result = isChanged ? code.add(out) : list;
+      rewritten.set(list, result);
+      return result;
+    }
+    const list = rewrite(fn.list);
+    return count ? { ...fn, list, locals: [...fn.locals, ...extra] } : fn;
+  });
+  return { ...mod, functions };
 }

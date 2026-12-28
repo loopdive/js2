@@ -5,6 +5,7 @@
 // below the file binds it. A `var` of the file is the parameter itself, as in Node; a function declaration replaces it.
 
 import { argumentsObjectOwner, bindsBelow, resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
+import { moduleAliasAccess, type ModuleAliasAccess } from "./ir/modules/cjs-closed-module-alias.js";
 import { identifierWritesOf, isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 
@@ -40,6 +41,8 @@ export interface WrapperNames {
   readonly requires: readonly RequireCall[];
   /** `require` is a value or is called with a computed name, so it can be called with any name. */
   readonly passesRequire: boolean;
+  /** A guarded alias needs the loader, but all its calls have known names. */
+  readonly moduleAlias: ModuleAliasAccess;
   /**
    * With `passesRequire`: the names in calls that may be calls of that value. (#9094) An absolute one is a file of the
    * machine, which such a call reads or runs (`readFileSync("/usr/bin/ldd")`): no module of the program.
@@ -116,6 +119,7 @@ class WrapperNamesReader implements WrapperNames {
   readonly mainReads: ts.Expression[] = [];
   readsProcess = false;
   passesRequire = false;
+  readonly moduleAlias: ModuleAliasAccess = "open";
   keepsRequire = false;
   readsModuleRequire = false;
   /** The file's own functions with these names: no use of them is one of the wrapper's. */
@@ -127,8 +131,16 @@ class WrapperNamesReader implements WrapperNames {
     this.readBindings(source);
     for (const name of this.functions) this.replaced.add(name);
     this.readUses(source);
-    if (this.passesModule && this.readsRequireMember)
+    if (this.passesModule && this.readsRequireMember) {
+      if (
+        !this.passesRequire &&
+        !this.replaced.has("module") &&
+        !this.declared.has("require") &&
+        !this.unsupported.length
+      )
+        this.moduleAlias = moduleAliasAccess(source, this.passedSpecifiers);
       this.readsModuleRequire = this.keepsRequire = this.passesRequire = true;
+    }
   }
 
   /** The file's bindings first: what a name means does not depend on the order of the text. */

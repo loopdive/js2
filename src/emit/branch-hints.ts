@@ -5,7 +5,7 @@ import {
   Reader,
   closesBlock,
   codeImmediates,
-  isDecodedSimdOpcode,
+  isDecodedPrefixedOpcode,
   opensBlock,
   type CodeImmediate,
 } from "../wasm/code-immediates.js";
@@ -13,6 +13,7 @@ import { inlineHotCalls, type HotCall } from "./hot-calls.js";
 import { specializeTypedBranches, type TypedBranch } from "./typed-branches.js";
 import { outlineColdArms } from "./cold-arms.js";
 import { customName } from "./cold-arm-types.js";
+import { readFunctionNames } from "./name-section.js";
 import { OP } from "./opcodes.js";
 import { referenceBranchDirection, staticBranchDirections } from "./static-branch-hints.js";
 import {
@@ -70,19 +71,7 @@ function standaloneModule(bytes: Uint8Array, branches: boolean) {
 function functionNames(mod: WebAssembly.Module) {
   const ns = WebAssembly.Module.customSections(mod, "name");
   if (ns.length !== 1) throw new Error("missing or duplicate name section");
-  const names = new Map<number, string>();
-  const decoder = new TextDecoder("utf8", { fatal: true, ignoreBOM: true });
-  for (const { id, payload } of sections(new Uint8Array(ns[0]!)))
-    if (id === 1) {
-      const r = new Reader(payload);
-      for (let n = r.u32(); n--; ) {
-        const index = r.u32();
-        if (names.has(index)) throw new Error("duplicate function index");
-        names.set(index, decoder.decode(r.blob()));
-      }
-      if (r.pos !== payload.length) throw new Error("invalid name section");
-    }
-  return names;
+  return readFunctionNames(new Uint8Array(ns[0]!));
 }
 
 function decodeCode(bytes: Uint8Array, branches: boolean, names?: ReadonlyMap<number, string>) {
@@ -171,10 +160,7 @@ function validateProfile(profile: WasmBranchProfile) {
             (op >= 0x18 && op <= 0x1c) ||
             (op >= 0x1f && op <= 0xc4) ||
             (op >= 0xd0 && op <= 0xd6) ||
-            (op >= 256 &&
-              ((op % 256 === 0xfb && op < 32 * 256) ||
-                (op % 256 === 0xfc && op < 19 * 256) ||
-                (op % 256 === 0xfd && isDecodedSimdOpcode(Math.floor(op / 256) - 1))))),
+            (op >= 256 && isDecodedPrefixedOpcode(op % 256, Math.floor(op / 256) - 1))),
       );
       if (op === 4 || op === 13) {
         if (f.coldArms) {

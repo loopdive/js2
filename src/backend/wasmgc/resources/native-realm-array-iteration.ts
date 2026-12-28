@@ -11,7 +11,12 @@ import {
   DEFAULT_ITERATORS,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
-import { buildArrayIterationTest, type WatchedMethod } from "../../../runtime/wasmgc/values/array-iteration-body.js";
+import {
+  buildArrayIterationTest,
+  buildArrayMethodsTest,
+  type WatchedMethod,
+} from "../../../runtime/wasmgc/values/array-iteration-body.js";
+import { i32Const } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { internedSymbol } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { heldPrototype, nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
@@ -26,7 +31,7 @@ export function reserveNativeRealmArrayIteration(
   entryType: TypeReservation,
   features: readonly OrdinaryObjectRuntimeFeature[],
 ) {
-  if (!features.includes("js.object.iterates-by-indices")) return undefined;
+  if (!features.some((feature) => feature in ARRAY_ITERATION_ROWS)) return undefined;
   const type = { kind: "ref_null", typeIdx: entryType.typeIndex } as const;
   const iterator = tx.reserveGlobal(`${key}:iterator`, "__array_iterator_entry", type, true);
   const next = tx.reserveGlobal(`${key}:next`, "__array_iterator_next_entry", type, true);
@@ -53,30 +58,49 @@ function heldMethod(d: ReturnType<typeof nativeBuiltinFunctionOperands>, id: str
   return entry.singleton;
 }
 
-/** The row of the test's contract. */
-export const ARRAY_ITERATION_ROWS: Readonly<Record<"js.object.iterates-by-indices", NativeSourceObjectOperation>> = {
+type RowBody = NativeSourceObjectOperation["body"];
+
+/** What both tests look at. */
+function watched({ kernel, arrayIteration }: Parameters<RowBody>[0], tx: Parameters<RowBody>[1]) {
+  if (!arrayIteration) throw new Error("native realm array iteration: missing entries");
+  const d = nativeBuiltinFunctionOperands(tx, kernel);
+  const arrayPrototype = heldPrototype(d.objects, ARRAY_PROTOTYPE_ID);
+  const iterator: WatchedMethod = {
+    prototype: arrayPrototype,
+    method: heldMethod(d, DEFAULT_ITERATORS.get(ARRAY_PROTOTYPE_ID)),
+    key: internedSymbol(d.boxFamilySymbol, WELL_KNOWN_SYMBOL_IDS.iterator),
+    entry: tx.physicalIndex(arrayIteration.iterator),
+  };
+  // The program reaches the prototype of the array iterators only where the realm holds it.
+  const iteratorPrototype = d.objects.find(({ id }) => id === ARRAY_ITERATOR_PROTOTYPE_ID);
+  const next: WatchedMethod | undefined = iteratorPrototype && {
+    prototype: iteratorPrototype.global,
+    method: heldMethod(d, ARRAY_ITERATOR_NEXT_ID),
+    key: d.text("next"),
+    entry: tx.physicalIndex(arrayIteration.next),
+  };
+  return { d, arrayPrototype, methods: next ? [iterator, next] : [iterator] };
+}
+
+/** The rows of the tests' contracts. */
+export const ARRAY_ITERATION_ROWS: Readonly<
+  Record<"js.object.iterates-by-indices" | "js.object.keeps-array-iterator", NativeSourceObjectOperation>
+> = {
   "js.object.iterates-by-indices": {
     signature: { params: [{ kind: "externref" }], results: [{ kind: "i32" }] },
-    body: ({ kernel, arrays, arrayIteration }, tx) => {
-      if (!arrays || !arrayIteration) throw new Error("native realm array iteration: missing arrays or entries");
-      const d = nativeBuiltinFunctionOperands(tx, kernel);
-      const arrayPrototype = heldPrototype(d.objects, ARRAY_PROTOTYPE_ID);
-      const iterator: WatchedMethod = {
-        prototype: arrayPrototype,
-        method: heldMethod(d, DEFAULT_ITERATORS.get(ARRAY_PROTOTYPE_ID)),
-        key: internedSymbol(d.boxFamilySymbol, WELL_KNOWN_SYMBOL_IDS.iterator),
-        entry: tx.physicalIndex(arrayIteration.iterator),
-      };
-      // The program reaches the prototype of the array iterators only where the realm holds it.
-      const iteratorPrototype = d.objects.find(({ id }) => id === ARRAY_ITERATOR_PROTOTYPE_ID);
-      const next: WatchedMethod | undefined = iteratorPrototype && {
-        prototype: iteratorPrototype.global,
-        method: heldMethod(d, ARRAY_ITERATOR_NEXT_ID),
-        key: d.text("next"),
-        entry: tx.physicalIndex(arrayIteration.next),
-      };
-      const methods = next ? [iterator, next] : [iterator];
+    body: (dependencies, tx) => {
+      const { arrays } = dependencies;
+      // A program that iterates only typed arrays asks, too, and its realm holds no arrays.
+      if (!arrays) return { locals: [], body: [i32Const(0)] };
+      const { d, arrayPrototype, methods } = watched(dependencies, tx);
       return buildArrayIterationTest(d, arrays.dense.types.arrayTypeIdx, arrayPrototype, methods);
+    },
+  },
+  "js.object.keeps-array-iterator": {
+    signature: { params: [], results: [{ kind: "i32" }] },
+    body: (dependencies, tx) => {
+      const { d, methods } = watched(dependencies, tx);
+      return buildArrayMethodsTest(d, methods);
     },
   },
 };

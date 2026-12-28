@@ -22,7 +22,7 @@ import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import type { FunctionKeyword } from "./function-kinds.js";
 import { leavesOwnScope, storesNone, type StoresProperty } from "./function-text-scope.js";
 import { calleeIsUnshadowedGlobal } from "./literal-eval-site.js";
-import { reachedTexts, slicedScriptBodies } from "./reached-texts.js";
+import { fitsNoFile, MAX_TEXTS, reachedTexts, slicedScriptBodies } from "./reached-texts.js";
 import { suspendsCaller } from "./text-at-call.js";
 
 export type FunctionSite = ts.CallExpression | ts.NewExpression;
@@ -33,6 +33,8 @@ export interface FunctionSiteText {
   readonly text: string;
   /** (#8907) The arguments the text was made of where it is only a candidate of its site (`reachedTexts`). */
   readonly pieces?: readonly string[];
+  /** Only external samples are replayed. A source-derived body is local to its file. */
+  readonly observedArguments?: readonly string[];
 }
 
 /** The prefix of a dynamic function's synthesized name; no other identifier of a program may use it. */
@@ -285,8 +287,41 @@ export function functionSiteTexts(
   return texts;
 }
 
-/** Number literal scripts first. That keeps their names stable if the compiler drops the candidates and retries. */
-export function functionTextsOf(files: readonly ts.SourceFile[], index: number): readonly FunctionSiteText[] {
+/** (#10041) Only a dynamic body with exactly these literal parameter arguments can use the sample.
+ * The selected function still has to pass the runtime checks on the callee and every argument. */
+function acceptsSample(site: FunctionSite, parts: readonly string[]): boolean {
+  const args = site.arguments;
+  return (
+    !!args?.length &&
+    args.length === parts.length &&
+    !ts.isSpreadElement(args[args.length - 1]!) &&
+    args.slice(0, -1).every((arg, i) => ts.isStringLiteralLike(arg) && arg.text === parts[i])
+  );
+}
+
+/** Bound a profile before matching it against every module. Excess observations should
+ * leave the normal source discovery intact, including any script URLs in the file. */
+function boundedSamples(observed: readonly (readonly string[])[]): ReadonlyMap<string, readonly string[]> {
+  const samples = new Map<string, readonly string[]>();
+  let characters = 0;
+  for (const parts of observed) {
+    if (!Array.isArray(parts) || !parts.length || !parts.every((part) => typeof part === "string")) continue;
+    const key = JSON.stringify(parts);
+    if (samples.has(key)) continue;
+    characters += key.length;
+    if (samples.size >= MAX_TEXTS || fitsNoFile(samples.size + 1, characters)) return new Map();
+    samples.set(key, parts);
+  }
+  return samples;
+}
+
+/** Number literal sites in source order. Put observations last, so removing all candidates on a retry
+ * preserves the names of all literal scripts, including those after a dynamic site in the same file. */
+export function functionTextsOf(
+  files: readonly ts.SourceFile[],
+  index: number,
+  observed: readonly (readonly string[])[] = [],
+): readonly FunctionSiteText[] {
   const texts: FunctionSiteText[] = [];
   const dynamic: FunctionSite[] = [];
   const visit = (node: ts.Node): void => {
@@ -294,16 +329,27 @@ export function functionTextsOf(files: readonly ts.SourceFile[], index: number):
       const found = functionSiteTexts(node, index + texts.length, false, storesNone, false);
       texts.push(...found);
       if (
+        (observed.length || (node.arguments?.length === 1 && ts.isCallExpression(node.arguments[0]!))) &&
         !found.length &&
-        node.arguments?.length === 1 &&
-        ts.isCallExpression(node.arguments[0]!) &&
-        calleeIsUnshadowedGlobal(node, "Function")
+        !(ts.isCallExpression(node) && node.questionDotToken) &&
+        calleeIsUnshadowedGlobal(node, "Function") &&
+        !argumentTexts(node, false)
       )
         dynamic.push(node);
     }
     ts.forEachChild(node, visit);
   };
   for (const file of files) if (/\bFunction\b/.test(file.text)) visit(file);
-  for (const site of dynamic) texts.push(...functionSiteTexts(site, index + texts.length, false, storesNone));
+  if (!dynamic.length) return texts;
+  const samples = boundedSamples(observed);
+  for (const site of dynamic) {
+    const add = (pieces: readonly string[], supplied: boolean) => {
+      const made = functionPieces(pieces);
+      const text = made && validFunctionText(made, `${DYNAMIC_FUNCTION_PREFIX}${index + texts.length}`, storesNone);
+      if (text !== undefined) texts.push({ site, text, pieces, ...(supplied && { observedArguments: pieces }) });
+    };
+    for (const pieces of samples.values()) if (acceptsSample(site, pieces)) add(pieces, true);
+    for (const pieces of slicedScriptBodies(site)) if (!samples.has(JSON.stringify(pieces))) add(pieces, false);
+  }
   return texts;
 }

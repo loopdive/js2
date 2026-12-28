@@ -116,7 +116,12 @@ import {
   takeLanePhase,
   writeLanePhase,
 } from "./lib/npm-compat-opt-budget.mjs";
-import { summarizePlaygroundFiles } from "./lib/npm-compat-playground.mjs";
+import {
+  summarizePlaygroundFiles,
+  buildNpmSuitePlayground,
+  upstreamSuiteEvidence,
+  withTestAccounting,
+} from "./lib/npm-compat-playground.mjs";
 import { abortSiteOf, renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -462,7 +467,11 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
-  const build = await compilePreparedBenchmark(lane.program, { target: lane.target ?? "standalone" });
+  const build = await compilePreparedBenchmark(lane.program, {
+    target: lane.target ?? "standalone",
+    // The lane's checksum against Node says whether the operation reached such code.
+    unsupportedCode: "throw",
+  });
   if (!build.ok) {
     const { status, diagnostic } = refusalRecord(build);
     return {
@@ -866,15 +875,14 @@ function perfLaneInChild(name, lane) {
 async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const spec = getNpmCompatPerfSpec(name);
 
-  let setup;
+  let entry;
   try {
-    setup = setupFactory();
+    entry = packagePerfEntry(setupFactory(), spec);
   } catch (error) {
     return packagePerfFailure(spec, errorText(error));
   }
   // (#6660) Without the native module there is no checksum oracle. Each lane still runs its own compile so the
   // record shows ITS compile status, and only the unmeasurable checksum is attributed to the missing oracle.
-  const entry = packagePerfEntry(setup, spec);
   let nativeModule;
   let oracleFailure;
   try {
@@ -888,7 +896,12 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     const dynamic = inputMode === "runtime-dynamic";
     let program;
     try {
-      program = await resolvedDriverProgram(setup.root, lane, buildNpmCompatPerfDriver(spec, entry.specifier, lane));
+      program = await resolvedDriverProgram(
+        entry.driverRoot,
+        lane,
+        buildNpmCompatPerfDriver(spec, entry.specifier, lane),
+        spec.observeFunctions && !reuseStandaloneBinaryPath && !oracleFailure,
+      );
     } catch (error) {
       return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
     }
@@ -923,199 +936,9 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
 // Assemble
 // ---------------------------------------------------------------------------
 function knownBugsFor(name) {
-  const map = {
-    acorn: [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }],
-    marked: [{ issue: 3715, summary: "TS 'evolving array type' inference unimplemented — blocks compile entirely" }],
-    cookie: [
-      {
-        issue: 3750,
-        summary: "a property assigned dynamically inside a loop/switch onto an object is silently dropped",
-      },
-    ],
-    eslint: [
-      {
-        issue: 3672,
-        summary:
-          "the real multi-file Linter graph is still beyond the bounded mainline compile/runtime integration frontier",
-      },
-    ],
-  };
-  return map[name] ?? [];
-}
-
-// Upstream adapters deliberately keep tests that require browser, DOM, Jest,
-// or other host facilities out of the compiler score. Preserve the original
-// `harnessIncompatible` field for compatibility, but expose the user-facing
-// meaning explicitly so the card can distinguish unavailable infrastructure
-// from compiler-quarantined or invalid-module tests. A native-oracle failure is
-// not automatically unavailable infrastructure: those tests did run, but
-// their expected renderer/oracle behavior could not be reproduced.
-function countUnavailableInfrastructure(report) {
-  const explicit = report?.extraction?.unavailableInfra;
-  if (Number.isFinite(explicit)) return Math.max(0, explicit);
-  const counts = report?.extraction?.rejectionCounts;
-  if (!counts || typeof counts !== "object") return 0;
-  return Object.entries(counts).reduce(
-    (total, [reason, count]) => (reason.startsWith("needs-") ? total + (Number.isFinite(count) ? count : 0) : total),
-    0,
-  );
-}
-
-function annotateUnavailableInfra(tests) {
-  if (!tests || typeof tests !== "object") return tests;
-  const unavailableInfra = Number.isFinite(tests.unavailableInfra) ? tests.unavailableInfra : 0;
-  return { ...tests, unavailableInfra };
-}
-
-function githubRawSource(source, filePath) {
-  if (!source?.repo || !source?.ref || !filePath) return null;
-  const match = source.repo.match(/github\.com\/([^/]+)\/([^/#]+?)(?:\.git)?$/);
-  if (!match) return null;
-  const normalizedFilePath = filePath.replace(/\\/g, "/");
-  const path = [source.root && !normalizedFilePath.startsWith(`${source.root}/`) ? source.root : "", normalizedFilePath]
-    .filter(Boolean)
-    .join("/")
-    .split("/")
-    .filter(Boolean)
-    .map((part) => encodeURIComponent(part))
-    .join("/");
-  return `https://raw.githubusercontent.com/${match[1]}/${match[2]}/${encodeURIComponent(source.ref)}/${path}`;
-}
-
-function suiteSourceFromReport(report, options = {}) {
-  const suite = report?.upstreamSuite ?? report?.testSuite ?? null;
-  if (!suite?.repo || !suite?.tag) return null;
-  return {
-    repo: suite.repo,
-    ref: suite.commit ?? suite.tag,
-    root: options.sourceRoot ?? suite.testDirectory ?? "",
-  };
-}
-
-function suiteFilePaths(report, options = {}) {
-  const suite = report?.upstreamSuite ?? report?.testSuite ?? null;
-  const candidates = [
-    suite?.testFilePaths,
-    suite?.testFiles,
-    suite?.selectedFiles,
-    report?.compile?.details?.map((entry) => entry.file),
-    report?.compile?.files?.map((entry) => entry.file),
-    [...new Set((report?.results?.tests ?? []).map((entry) => entry.file))],
-  ];
-  const paths = candidates.find((value) => Array.isArray(value) && value.length > 0) ?? [];
-  const root = options.sourceRoot ?? suite?.testDirectory ?? "";
-  return [...new Set(paths.filter((value) => typeof value === "string").map((value) => value.replace(/\\/g, "/")))]
-    .map((value) => (root && !value.startsWith(`${root}/`) ? `${root}/${value}` : value))
-    .sort();
-}
-
-function fileMatches(resultFile, sourceFile) {
-  const resultPath = String(resultFile ?? "").replace(/\\/g, "/");
-  const sourcePath = String(sourceFile ?? "").replace(/\\/g, "/");
-  return resultPath === sourcePath || resultPath.endsWith(`/${sourcePath}`) || sourcePath.endsWith(`/${resultPath}`);
-}
-
-function firstResultError(results, compile) {
-  for (const result of results.filter((entry) => entry.status !== "harness-incompatible")) {
-    const error =
-      result.wasmError ??
-      result.compiledError ??
-      result.compiledMessage ??
-      result.runtimeError ??
-      result.nativeError ??
-      result.nativeMessage ??
-      result.skippedReason ??
-      result.error;
-    if (error) return String(error);
-  }
-  const compileError =
-    compile?.errors?.[0]?.message ??
-    compile?.validationError ??
-    compile?.runtimeError ??
-    compile?.nativeError ??
-    compile?.error ??
-    compile?.threw;
-  return compileError ? String(compileError) : null;
-}
-
-function buildSuiteFile(report, sourceFile, source, { singleFile = false } = {}) {
-  const tests = (report?.results?.tests ?? []).filter((entry) => fileMatches(entry.file, sourceFile));
-  const compile = [...(report?.compile?.details ?? []), ...(report?.compile?.files ?? [])].find((entry) =>
-    fileMatches(entry.file, sourceFile),
-  );
-  const scored = tests.filter((entry) => entry.status !== "harness-incompatible").length;
-  const passed = tests.filter((entry) => entry.status === "passed" || entry.status === "pass").length;
-  const failed = tests.filter((entry) =>
-    [
-      "failed",
-      "fail",
-      "runtime-failed",
-      "runtime-shape-failed",
-      "trapped",
-      "compiled-threw",
-      "compiled-parse-threw",
-      "compile-failed",
-      "divergent",
-    ].includes(entry.status),
-  ).length;
-  const compileFailed = tests.some((entry) => entry.status === "compile-failed");
-  const aggregatePassed = Number(report?.results?.passed ?? 0);
-  const aggregateTotal = Number(report?.results?.scored ?? report?.results?.total ?? 0);
-  const aggregateFailed = Math.max(0, aggregateTotal - aggregatePassed);
-  const hasAggregate = singleFile && tests.length === 0 && (aggregateTotal > 0 || aggregateFailed > 0);
-  const filePassed = hasAggregate ? aggregatePassed : passed;
-  const fileTotal = hasAggregate ? aggregateTotal : scored;
-  const fileFailed = hasAggregate ? aggregateFailed : failed;
-  const status =
-    compile?.success === false || compileFailed
-      ? "compile_error"
-      : fileFailed > 0
-        ? "fail"
-        : filePassed > 0
-          ? "pass"
-          : "skip";
-  const error = firstResultError(tests, compile) ?? (hasAggregate ? report?.results?.runtimeError : null);
-  const sourceUrl = githubRawSource(source, sourceFile);
-  return {
-    path: sourceFile,
-    status,
-    ...(tests.length > 0 || hasAggregate || compile?.success === false
-      ? { passed: filePassed, total: fileTotal || (compile?.success === false ? 1 : 0) }
-      : {}),
-    ...(error ? { error } : {}),
-    ...(tests.length > 0 ? { tests: tests.map((entry) => ({ name: entry.name, status: entry.status })) } : {}),
-    ...(sourceUrl ? { sourceUrl } : {}),
-  };
-}
-
-function buildNpmSuitePlayground(report, options = {}) {
-  const source = suiteSourceFromReport(report, options);
-  const sourceFiles = suiteFilePaths(report, options);
-  if (!source || sourceFiles.length === 0) return null;
-  const files = sourceFiles.map((sourceFile) =>
-    buildSuiteFile(report, sourceFile, source, { singleFile: sourceFiles.length === 1 }),
-  );
-  const hasPerTestResults = files.some((file) => file.tests?.length || file.total != null);
-  const summary = hasPerTestResults
-    ? summarizePlaygroundFiles(files)
-    : {
-        pass: Number(report?.results?.passed ?? 0),
-        fail: Math.max(
-          0,
-          Number(report?.results?.scored ?? report?.results?.total ?? 0) - Number(report?.results?.passed ?? 0),
-        ),
-        compile_error: report?.compile?.success === false ? files.length : 0,
-        skip: 0,
-        total: Number(report?.results?.scored ?? report?.results?.total ?? 0),
-      };
-  return {
-    kind: options.kind ?? "upstream-suite",
-    label: options.label ?? "original upstream unit tests",
-    source: { repo: source.repo, ref: source.ref },
-    files,
-    summary,
-    ...(options.note ? { note: options.note } : {}),
-  };
+  // Cards label these as open issues. Current compile, API and benchmark failures
+  // come from the measurement itself, including runs where only one axis fails.
+  return name === "acorn" ? [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }] : [];
 }
 
 function buildDifferentialPlayground(report, options = {}) {
@@ -1189,7 +1012,7 @@ async function buildPackageEntry({
     // barrel rather than the package's code. Consumers must not present that
     // as evidence the package compiles (#3977).
     ...(entryIsBarrel ? { entryIsBarrel: true } : {}),
-    tests: annotateUnavailableInfra(tests),
+    tests: withTestAccounting(tests),
     playground: playground ?? {
       kind: "unavailable",
       label: "package tests",
@@ -1574,25 +1397,7 @@ if (!perfOnly && selectedPackages.has("prettier")) {
       entryFile: prettierReport.prettier.entryModule.replace(/^package\//, ""),
       shape: "esm-project",
       report: prettierReport,
-      tests: {
-        kind: "upstream-suite",
-        passed: prettierSuite.results?.passed ?? null,
-        total: prettierSuite.results?.scored ?? null,
-        passRatePct:
-          prettierSuite.results?.scored > 0
-            ? Number(((prettierSuite.results.passed / prettierSuite.results.scored) * 100).toFixed(1))
-            : null,
-        admitted: prettierSuite.extraction?.testsRegistered ?? null,
-        executed: prettierSuite.results?.scored ?? null,
-        upstreamTestsSeen: prettierSuite.upstreamSuite?.registrationSites ?? null,
-        harnessIncompatible: prettierSuite.extraction?.nativeFailed ?? null,
-        sourceIssue: 3995,
-        upstreamPin: {
-          repo: prettierSuite.upstreamSuite?.repo ?? null,
-          tag: prettierSuite.upstreamSuite?.tag ?? null,
-          commit: prettierSuite.upstreamSuite?.commit ?? null,
-        },
-      },
+      ...upstreamSuiteEvidence(prettierSuite, "Prettier upstream unit tests", 3995),
       perf: await perfNpmCompatPackage("prettier", {
         setupFactory: setupPrettier,
       }),
@@ -1657,24 +1462,7 @@ if (!perfOnly && selectedPackages.has("lit")) {
         // so the card can say that out loud rather than letting the two numbers
         // be read as being about the same thing.
         entryIsBarrel: true,
-        tests: {
-          kind: "upstream-suite",
-          passed: litSuite.results?.passed ?? null,
-          total: litSuite.results?.scored ?? null,
-          passRatePct: litSuite.summary?.passRatePct ?? null,
-          admitted: litSuite.extraction?.admitted ?? null,
-          upstreamTestsSeen: litSuite.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: litSuite.results?.harnessIncompatible ?? null,
-          unavailableInfra: countUnavailableInfrastructure(litSuite),
-          // The headline finding, and the reason the pass rate is low: most of
-          // lit's corpus sits behind an implementation module the validator
-          // rejects (#3978), so those tests never ran against Wasm at all.
-          implementationInvalidTests: litSuite.summary?.implementationInvalidTests ?? null,
-          sourceIssue: 3977,
-        },
-        playground: buildNpmSuitePlayground(litSuite, {
-          label: "Lit upstream unit tests",
-        }),
+        ...upstreamSuiteEvidence(litSuite, "Lit upstream unit tests", 3977),
         perf: await perfNpmCompatPackage("lit", {
           setupFactory: () => setupNpmCompatCatalogPackage("lit"),
         }),
@@ -1756,33 +1544,15 @@ for (const entry of NPM_COMPAT_CATALOG) {
         },
       }
     : null;
+  const evidence = catalogUpstreamReport
+    ? upstreamSuiteEvidence(catalogUpstreamReport, `${entry.name} upstream unit tests`, 3995)
+    : null;
   const tests =
-    (catalogUpstreamReport
+    (evidence
       ? {
-          kind: "upstream-suite",
-          passed: catalogUpstreamReport.results?.passed ?? null,
-          total: catalogUpstreamReport.results?.scored ?? null,
-          passRatePct:
-            catalogUpstreamReport.results?.scored > 0
-              ? Number(((catalogUpstreamReport.results.passed / catalogUpstreamReport.results.scored) * 100).toFixed(1))
-              : null,
-          admitted: catalogUpstreamReport.extraction?.testsRegistered ?? null,
-          executed: catalogUpstreamReport.results?.scored ?? null,
-          upstreamTestsSeen:
-            catalogUpstreamReport.upstreamSuite?.registrationSites ??
-            catalogUpstreamReport.extraction?.upstreamTestsSeen ??
-            catalogUpstreamReport.results?.scored ??
-            null,
-          harnessIncompatible: catalogUpstreamReport.extraction?.nativeFailed ?? 0,
+          ...evidence.tests,
           quarantined: 0,
-          sourceIssue: 3995,
-          upstreamPin: {
-            repo: catalogUpstreamReport.upstreamSuite?.repo ?? null,
-            tag: catalogUpstreamReport.upstreamSuite?.tag ?? null,
-            commit: catalogUpstreamReport.upstreamSuite?.commit ?? null,
-          },
           packageApiWorkload: workload?.tests ?? undefined,
-          unavailableInfra: countUnavailableInfrastructure(catalogUpstreamReport),
         }
       : null) ??
     workload?.tests ??
@@ -1809,9 +1579,7 @@ for (const entry of NPM_COMPAT_CATALOG) {
       shape: entry.shape,
       report,
       tests,
-      playground: buildNpmSuitePlayground(catalogUpstreamReport, {
-        label: `${entry.name} upstream unit tests`,
-      }),
+      playground: evidence?.playground,
       perf: await perfNpmCompatPackage(entry.name, {
         setupFactory: () => setupNpmCompatCatalogPackage(entry.name),
       }),

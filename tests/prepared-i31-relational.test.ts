@@ -6,7 +6,7 @@ import type { ValType } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { neutralModule } from "./helpers/neutral-programs.js";
+import { declines, neutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const subject = `
 function compare(a, b) {
@@ -106,7 +106,7 @@ it("shares only identical misses with private scratch and ordinary control flow"
     { name: "probe", typeIdx: 0, exported: false, locals: [], body: [constant(0)] },
     ...[site(), site(), outside, escaping, reordered, handler, different, shared].map(caller),
   );
-  const split = outlineRelationalMissArms(mod, 0);
+  const split = onColumns((packed) => outlineRelationalMissArms(packed, 0), mod);
   expect(split.functions).toHaveLength(mod.functions.length + 1);
   expect(split.functions.at(-1)!.name).toBe("__module_cold_chunk_relational_1");
   expect(split.types[split.functions.at(-1)!.typeIdx]).toEqual(mod.types[0]);
@@ -116,5 +116,5 @@ it("shares only identical misses with private scratch and ordinary control flow"
     expect(branch.op === "if" && branch.else).toEqual(sharedCall);
   }
   expect(split.functions.slice(3, -1)).toEqual(mod.functions.slice(3));
-  expect(outlineRelationalMissArms(mod, undefined)).toBe(mod);
+  expect(declines((packed) => outlineRelationalMissArms(packed, undefined), mod)).toBe(true);
 });

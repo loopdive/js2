@@ -6,7 +6,8 @@
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
-import type { IrFunction, IrInstr, IrInstrIntrinsic, IrInstrUnary, IrValueId } from "../core/nodes.js";
+import { calledIntrinsic } from "../core/node-questions.js";
+import type { IrFunction, IrInstr, IrInstrCall, IrInstrIntrinsic, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
 import { replaceInstruction } from "../packed/edits.js";
@@ -45,6 +46,7 @@ import {
   booleanConst,
   booleanOf,
   carried,
+  i32Const,
   numberConst,
   statementIf,
 } from "./dynamic-value-types.js";
@@ -74,7 +76,7 @@ import {
 } from "./dynamic-value-kinds.js";
 
 export { knownKinds, type KnownKinds } from "./prepared-value-flow.js";
-export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
+export { BOOLEAN, CARRIER, I32, booleanConst, carried, i32Const } from "./dynamic-value-types.js";
 /** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
 export const anyOf = (b: Pick<ChainBuilders, "fresh">, tests: readonly Arm[]): Arm =>
   tests.reduce((any, next) => (r) => {
@@ -94,13 +96,6 @@ export function boxedBoolean(
 }
 
 export const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
-/** The constant i32 `value` into `result`: a selector, or a flag a realm contract takes as one. */
-export const i32Const = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "i32", value },
-  result,
-  resultType: I32,
-});
 
 /** The instructions that test a value for an `i32` code, and the Boolean they answer. */
 export type CodeTest = (code: number) => { readonly instrs: IrInstr[]; readonly is: IrValueId };
@@ -139,7 +134,7 @@ export const specializePreparedKindTests = (
     });
   });
 
-/** Replaces the kind test or the truth test at `instr` by its answer, where that is known. */
+/** Replaces the kind test, the truth test or the realm's question at `instr` by its answer, where that is known. */
 function foldKindTest(
   values: PreparedValues,
   packed: PackedFunction,
@@ -149,6 +144,7 @@ function foldKindTest(
   out: BufferWriter,
 ): boolean {
   const test = packed.sources[instr]!;
+  if (test.kind === "call") return foldObjectQuestion(packed, instr, test, scope, out);
   if (test.kind !== "intrinsic" && test.kind !== "unary") return false;
   const answer = testAnswer(values, test, scope);
   if (answer === undefined || (answer === "payload" && !unboxBoolean)) return false;
@@ -166,6 +162,35 @@ function foldKindTest(
     [inverted, result, resultType],
   ] as const)
     out.push({ kind: "unary", op: "i32.eqz", rand, result: into, resultType: type });
+  return true;
+}
+
+/** The kinds that the tests of a value tell apart from all that the realm makes. */
+const PLAIN_PRIMITIVES: ReadonlySet<CarrierKind> = new Set(["number", "boolean", "string", "undefined", "null"]);
+
+/**
+ * Replaces the realm's question at `instr`, which only an object answers otherwise, by its answer about a primitive.
+ * The tests of what it answers are folded when the function is looked at again.
+ */
+function foldObjectQuestion(
+  packed: PackedFunction,
+  instr: number,
+  call: IrInstrCall,
+  scope: PreparedPath,
+  out: BufferWriter,
+): boolean {
+  const asked = calledIntrinsic(call);
+  const [value, key] = call.args as readonly [IrValueId, IrValueId?];
+  const { result, resultType } = call;
+  const isPrimitive = () => scope.kindsOf(value).every((kind) => PLAIN_PRIMITIVES.has(kind));
+  if (asked === "js.object.is-ordinary-carrier") {
+    if (!isPrimitive()) return false;
+    replaceInstruction(packed, instr, booleanConst(false, result!));
+  } else if (asked === "js.object.try-read-own-data") {
+    if (!isPrimitive() && scope.kindsOf(key!).includes("string")) return false;
+    replaceInstruction(packed, instr, { kind: "const", value: { kind: "null", ty: resultType! }, result, resultType });
+  } else return false;
+  out.add(instr);
   return true;
 }
 

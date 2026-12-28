@@ -8,6 +8,7 @@ import {
   requireCompletedNativeStringLiterals,
   nativeStringLiteralReservationInventory,
 } from "../src/backend/wasmgc/resources/native-string-literals.js";
+import { selectNativeStringLiteral } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 
 function fixture(oversized = false) {
   const tx = new PhysicalModuleReservations(createEmptyModule());
@@ -44,7 +45,9 @@ describe("native string producer completion", () => {
       literals: [{ value: chunk + "x" }, { value: chunk, encoding: "ascii" }, { value: "x", encoding: "wtf16" }],
     });
     const census = nativeStringLiteralReservationInventory(tx, pack);
-    expect(census.globals.some(({ cacheKey }) => cacheKey === `u16:${chunk}`)).toBe(true);
+    expect(census.globals.some(({ cacheKey }) => cacheKey === selectNativeStringLiteral(false, false, chunk).key)).toBe(
+      true,
+    );
     expect(requireNativeStringLiteral(tx, pack, chunk)).toBe(pack.literals[1]);
     expect(requireNativeStringLiteral(tx, pack, chunk, "utf8-guaranteed")).toBe(pack.literals[1]);
     expect(() => requireNativeStringLiteral(tx, pack, chunk, "wtf16")).toThrow("missing literal");

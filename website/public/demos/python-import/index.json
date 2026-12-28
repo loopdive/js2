@@ -1,5 +1,5 @@
 {
-  "function": "(func $Summary.spread (type $96) (param $0 (ref null $15)) (result f64)\n (f64.sub\n  (struct.get $15 3\n   (local.get $0)\n  )\n  (struct.get $15 2\n   (local.get $0)\n  )\n )\n)",
+  "function": "(func $Summary.spread (type $97) (param $0 (ref null $15)) (result f64)\n (f64.sub\n  (struct.get $15 3\n   (local.get $0)\n  )\n  (struct.get $15 2\n   (local.get $0)\n  )\n )\n)",
   "builds": {
     "javascript": {
       "files": [
@@ -10,8 +10,8 @@
         },
         {
           "file": "readings.js",
-          "bytes": 1409,
-          "gzipBytes": 528
+          "bytes": 1401,
+          "gzipBytes": 523
         }
       ]
     },
@@ -19,8 +19,8 @@
       "files": [
         {
           "file": "typescript.wasm",
-          "bytes": 88816,
-          "gzipBytes": 37661
+          "bytes": 89897,
+          "gzipBytes": 37901
         }
       ]
     },
@@ -28,8 +28,8 @@
       "files": [
         {
           "file": "python.wasm",
-          "bytes": 92786,
-          "gzipBytes": 39386
+          "bytes": 93493,
+          "gzipBytes": 39728
         }
       ]
     },
@@ -37,8 +37,8 @@
       "files": [
         {
           "file": "python-linear.wasm",
-          "bytes": 134601,
-          "gzipBytes": 51068
+          "bytes": 134595,
+          "gzipBytes": 51331
         }
       ]
     },
@@ -46,8 +46,8 @@
       "files": [
         {
           "file": "python-inside.wasm",
-          "bytes": 39135,
-          "gzipBytes": 20950
+          "bytes": 2763,
+          "gzipBytes": 1416
         }
       ]
     },
@@ -55,8 +55,8 @@
       "files": [
         {
           "file": "program.wasm",
-          "bytes": 9388,
-          "gzipBytes": 3422
+          "bytes": 9396,
+          "gzipBytes": 3436
         }
       ]
     },
@@ -64,8 +64,8 @@
       "files": [
         {
           "file": "whole.wasm",
-          "bytes": 24390549,
-          "gzipBytes": 9778008
+          "bytes": 24390125,
+          "gzipBytes": 9778033
         }
       ]
     },
@@ -102,8 +102,8 @@
       "files": [
         {
           "file": "app.wasm",
-          "bytes": 17254081,
-          "gzipBytes": 5949734
+          "bytes": 17281660,
+          "gzipBytes": 5948023
         }
       ]
     },
@@ -111,8 +111,8 @@
       "files": [
         {
           "file": "rustpython.wasm",
-          "bytes": 33595446,
-          "gzipBytes": 12907505
+          "bytes": 33595209,
+          "gzipBytes": 12911132
         }
       ]
     },
@@ -135,55 +135,55 @@
     "date": "2026-12-27",
     "engine": "Node 22.24.0, Python 3.14.6",
     "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
-    "samples": 9,
+    "samples": 15,
     "times": {
       "javascript": {
-        "cold": 1.2,
-        "warm": 7.52
+        "cold": 1.44,
+        "warm": 7.79
       },
       "typescript": {
-        "cold": 2.48,
-        "warm": 19.2
+        "cold": 3.01,
+        "warm": 19.4
       },
       "python": {
-        "cold": 2.45,
-        "warm": 12
+        "cold": 2.94,
+        "warm": 12.4
       },
       "linear": {
-        "cold": 2.01,
-        "warm": 11.9
+        "cold": 2.32,
+        "warm": 11.8
       },
       "inside": {
-        "cold": 1.35,
+        "cold": 1.03,
         "warm": 8.14
       },
       "waspy": {
-        "cold": 0.82,
-        "warm": 10
+        "cold": 1.11,
+        "warm": 10.7
       },
       "py2wasm": {
-        "cold": 120,
-        "warm": 596
+        "cold": 135,
+        "warm": 614
       },
       "pyodide": {
-        "cold": 1940,
-        "warm": 358
+        "cold": 2320,
+        "warm": 367
       },
       "componentize": {
-        "cold": 90.5,
-        "warm": 344
+        "cold": 114,
+        "warm": 363
       },
       "rustpython": {
-        "cold": 211,
-        "warm": 1000
+        "cold": 244,
+        "warm": 1040
       },
       "micropython": {
-        "cold": 30,
-        "warm": 1880
+        "cold": 35.4,
+        "warm": 1960
       },
       "cpython": {
-        "cold": 15.3,
-        "warm": 163
+        "cold": 20.2,
+        "warm": 171
       }
     }
   }

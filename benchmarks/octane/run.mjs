@@ -34,7 +34,14 @@ import { READY_MARKER, ROW_MARKER, SAMPLES } from "./common.mjs";
 import { ensureOctaneSources, MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ALL_LANES = ["node", "ir", "porffor"];
+const WORKERS = {
+  node: { script: "worker-node.mjs", nodeArgs: [] },
+  ir: { script: "worker-js2.mjs", nodeArgs: ["--max-old-space-size=8192", "--import", "tsx"] },
+  "ir-linear": { script: "worker-js2.mjs", nodeArgs: ["--max-old-space-size=8192", "--import", "tsx"] },
+  native: { script: "worker-native.mjs", nodeArgs: ["--import", "tsx"] },
+  porffor: { script: "worker-porffor.mjs", nodeArgs: [] },
+};
+const ALL_LANES = Object.keys(WORKERS);
 
 function parseArgs(argv) {
   const get = (name) => {
@@ -60,11 +67,11 @@ function parseArgs(argv) {
 }
 
 /** Spawn one worker; resolve to its row (or a synthesized failure row). */
-function runWorker(bench, lane, opts, reps) {
-  const script = lane === "ir" ? "worker-js2.mjs" : `worker-${lane}.mjs`;
-  const nodeArgs = lane === "ir" ? ["--max-old-space-size=8192", "--import", "tsx"] : [];
+function runWorker(bench, lane, opts, reps, wasm) {
+  const { script, nodeArgs } = WORKERS[lane];
   const workerArgs = ["--bench", bench, "--lane", lane, "--reps", reps == null ? "auto" : String(reps)];
   if (opts.tamper) workerArgs.push("--tamper");
+  if (wasm) workerArgs.push("--wasm", wasm);
   const t0 = Date.now();
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [...nodeArgs, join(HERE, script), ...workerArgs], {
@@ -112,12 +119,12 @@ function runWorker(bench, lane, opts, reps) {
   });
 }
 
-/** Add `coldUs` to the node row and to `row`, one js2 build that ran warm. The driver and the `.wasm` are on disk. */
+/** Add `coldUs` to the node row and to `row`, one js2 build that ran warm. The driver and the build are on disk. */
 async function addColdTimes(bench, nodeRow, row) {
-  if (!isPass(nodeRow) || !isPass(row) || !row.wasm) return;
+  if (!isPass(nodeRow) || !isPass(row) || !(row.wasm || row.program)) return;
   const lanes = [
     { kind: "js", file: nodeRow.driver },
-    { kind: "wasm", file: row.wasm },
+    row.program ? { kind: "native", file: row.program } : { kind: "wasm", file: row.wasm },
   ];
   try {
     const call = { entry: "octane_run", args: [MANIFEST.benchmarks[bench].minReps] };
@@ -216,13 +223,17 @@ const rows = [];
 for (const bench of benches) {
   let reps = opts.reps;
   let nodeRow;
+  let linearRow;
   for (const lane of opts.lanes) {
     let row;
     if (opts.tamper && !MANIFEST.benchmarks[bench].tamper) {
       row = { bench, lane, status: "skipped", reason: "no tamper snippet for this bench (--tamper)" };
+    } else if (lane === "native" && !isPass(linearRow)) {
+      const reason = linearRow?.error ?? linearRow?.reason ?? "the lane ir-linear did not run";
+      row = { bench, lane, status: "skipped", reason };
     } else {
       process.stderr.write(`[octane] ${bench} / ${lane} (reps ${reps ?? "auto"}) ... `);
-      row = await runWorker(bench, lane, opts, reps);
+      row = await runWorker(bench, lane, opts, reps, lane === "native" ? linearRow.wasm : undefined);
       process.stderr.write(`${row.status}${row.error ? ` — ${String(row.error).slice(0, 120)}` : ""}\n`);
     }
     if (lane === "node") {
@@ -230,6 +241,7 @@ for (const bench of benches) {
       // The node row fixes the reps every other lane runs (identical work).
       if (isPass(row)) reps ??= row.reps;
     }
+    if (lane === "ir-linear") linearRow = row;
     await addColdTimes(bench, nodeRow, row);
     rows.push(row);
   }
@@ -247,6 +259,8 @@ const report = {
   lanes: {
     node: { engine: `node ${process.version}`, how: "driver as a plain script in a fresh node process" },
     ir: { js2: pkg.version, options: "target: standalone (zero imports asserted)" },
+    "ir-linear": { js2: pkg.version, options: "target: linear (zero imports asserted)" },
+    native: { js2: pkg.version, options: "the module of ir-linear as an executable (LLVM, -O3)" },
     porffor: porfforAvailable
       ? { available: true, dir: porfforDir }
       : { available: false, reason: `porffor not installed (no ${join(porfforDir, "porf")})` },
@@ -265,7 +279,7 @@ const report = {
       "N=5 timed calls instead of one window",
       "multi-benchmark suites (crypto, earley-boyer) score from the arithmetic mean µs over both parts, Octane uses the geomean",
       "latency sub-scores (splay) not measured",
-      "the js2 lane is timed from the host around the exported call",
+      "the js2 lanes are timed from the host around the exported call",
     ],
     timeoutSec: opts.timeoutSec,
     runTimeoutSec: opts.runTimeoutSec,

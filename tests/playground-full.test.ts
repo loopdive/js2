@@ -43,6 +43,20 @@ describe.each(["standalone", "linear"] as const)("playground examples on %s", (t
     expect(lines).toContain("rex instanceof Animal = true");
   });
 
+  it("decorators.ts prints what its decorators change", async () => {
+    const lines = await printed(await compile(read("js/decorators.ts"), options));
+    expect(lines).toEqual([
+      "plain(20) = 6765 in 21891 calls",
+      "fast(20)  = 6765 in 21 calls",
+      "  computing…",
+      "→ square(12) = 144",
+      "→ square(12) = 144",
+      "volume = 11",
+      "watts  = 40",
+      "registered: Fibonacci, Speaker",
+    ]);
+  });
+
   it("builtins.ts renders its four cards", async () => {
     const result = await compile(read("js/builtins.ts"), options);
     const page = newPage();

@@ -23,6 +23,22 @@ export function isAnonymousFunctionDefinition(expr: ts.Expression): boolean {
   return false;
 }
 
+/** Whether `node` gives a function its `name`: `function at() {}`, `at = () => 1`, and each default of that kind. */
+export function namesFunction(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) return parent.name === node;
+  if (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent))
+    return (
+      parent.name === node && parent.initializer !== undefined && isAnonymousFunctionDefinition(parent.initializer)
+    );
+  return (
+    ts.isBinaryExpression(parent) &&
+    parent.left === node &&
+    storesRightOperand(parent.operatorToken.kind) &&
+    isAnonymousFunctionDefinition(parent.right)
+  );
+}
+
 /**
  * (#5149 cluster B) §10.2.9 step 1: when the property key is a SYMBOL, the
  * function's `name` is the symbol's description wrapped in brackets —

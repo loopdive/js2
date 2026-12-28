@@ -192,7 +192,7 @@ describe("#6742 — a budget overrun names the phase that was running", () => {
 
   it("round-trips the child's phase marker into the overrun diagnostic", () => {
     const dir = mkdtempSync(join(tmpdir(), "js2-lane-phase-6742-"));
-    const partial = join(dir, "axios-standalone-dynamic.json");
+    const partial = join(dir, "fresh", "npm-compat-lane", "axios-standalone-dynamic.json");
     try {
       expect(takeLanePhase(partial)).toBeNull();
       expect(laneBudgetOverrun("standalone-dynamic", 120_000, null)).toEqual({
@@ -200,6 +200,10 @@ describe("#6742 — a budget overrun names the phase that was running", () => {
           "standalone-dynamic lane exceeded the 120000ms harness budget before it recorded a phase (compile-budget)",
         phase: "startup",
       });
+
+      writeLanePhase(partial, "codegen", 812.4);
+      expect(takeLanePhase(partial)).toEqual({ phase: "codegen", atMs: 812 });
+      expect(existsSync(partial)).toBe(false);
 
       writeLanePhase(partial, "codegen", 812.4);
       writeLanePhase(partial, "wasm-opt -O2 (limit 31000 ms)", 61_234.6);

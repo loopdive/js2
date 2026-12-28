@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9904) The entry of a native program that tells what its module did: one line of JSON for each step, on the
-// standard output. The module has no imports and starts with `__module_init`. The exports are named in
+// standard output. The module has no imports. The exports are named in
 // `shared/contracts/native-output.ts`; a module lacks those it has no use for.
 
 import { THROWN_SLOT, THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
 
 const SLOTS = Object.values(THROWN_SLOT);
 
-/** The exports that `main` calls if the module has them, and their types in C. */
-const OPTIONAL: Readonly<Record<string, readonly [result: string, parameters: string]>> = {
+/** The exports that `main` calls if the module has them, and their types in C. An empty program has none. */
+const CALLED: Readonly<Record<string, readonly [result: string, parameters: string]>> = {
+  __module_init: ["void", "void"],
   __drain_microtasks: ["void", "void"],
   [THROWN_VALUE_EXPORTS.kind]: ["u32", "u64 value, u32 slot"],
   [THROWN_VALUE_EXPORTS.unit]: ["u32", "u32 index"],
@@ -17,12 +18,12 @@ const OPTIONAL: Readonly<Record<string, readonly [result: string, parameters: st
   __stdout_char: ["u32", "u32 index"],
 };
 
-const DECLARATIONS = Object.entries(OPTIONAL)
+const DECLARATIONS = Object.entries(CALLED)
   .map(([name, [result, parameters]]) => `__attribute__((weak)) ${result} js2_${name}(${parameters});`)
   .join("\n");
 
 /** (#10046) Only these become symbols of LLVM. The name of another export need not be a valid one. */
-export const calledByMain = (name: string): boolean => name === "__module_init" || Object.hasOwn(OPTIONAL, name);
+export const calledByMain = (name: string): boolean => Object.hasOwn(CALLED, name);
 
 export const OBSERVED_MAIN_C = `
 #include <stdio.h>
@@ -31,7 +32,6 @@ export const OBSERVED_MAIN_C = `
 #define STACK_LIMIT ((rlim_t)256 << 20)
 extern struct { u32 tag; u64 values[]; } js2_thrown;
 extern const u32 js2_thrown_value;
-void js2___module_init(void);
 ${DECLARATIONS}
 
 /* A thrown value is lost once the module runs again, and a getter of it may throw. */

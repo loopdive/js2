@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { OPTIMIZER_WARNING } from "./shared/contracts/optimizer-warning.js";
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { ts } from "./ts-api.js";
-import { markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
+import { markOnCompiledLibrary, markReplacedGlobals, markStartupGoesOn } from "./ir/realm-library/program-parts.js";
 import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import { type TypedAST, type MultiTypedAST } from "./checker/index.js";
@@ -20,9 +21,10 @@ import {
   type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
+import type { LinearOnlyStep } from "./ir/prepared-program/linear-only-steps.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
-import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import { hostFor, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
 import {
   inLinearMemory,
   preparedPipelineArtifacts,
@@ -32,7 +34,6 @@ import {
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import { createJavaScriptAdapterManifest } from "./adapter-manifest.js";
-import { buildExportBoundaryPolicies } from "./boundary-policy.js";
 import { buildCompileExplanation } from "./compile-explain.js";
 import {
   findSmallestNodeAtPosition,
@@ -41,8 +42,11 @@ import {
   isJsDefaultInferredParamFalsePositive,
 } from "./compiler/argument-diagnostics.js";
 import { buildImportManifest, DOWNGRADE_DIAG_CODES } from "./compiler/import-manifest.js";
+import { throughLlvm } from "./compiler/llvm-optimizer.js";
 import { failResult, generateDts, generateImportsHelper, widenNonDefaultableTypes } from "./compiler/output.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
+import { unpacked } from "./emit/finished-module.js";
+import { gcProgram } from "./wasm/physical/neutral-to-gc.js";
 import { gateEmittedModule, pushSourceAnchoredDiagnostic } from "./compiler/validation.js";
 import { type LoweredPreparedProgram, lowerPreparedProgram } from "./compiler/prepared-lowering.js";
 import type { LibraryModule } from "./shared/contracts/library-link.js";
@@ -60,6 +64,7 @@ import { emitWat } from "./emit/wat.js";
 import { withCustomSection } from "./emit/wasm-sections.js";
 import { profilePhase } from "./compile-profile.js";
 import { resolveCompileTargetProfile } from "./target-profile.js";
+import type { CompletedModule } from "./compiler/kernel-image.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
 import { optimizeBinaryAsync, requestedOptimization } from "./optimize.js";
 import { renderPreparedWit } from "./wit-generator.js";
@@ -459,14 +464,8 @@ function isHardTypeScriptDiagnostic(diag: ts.Diagnostic, checker?: ts.TypeChecke
 }
 
 /**
- * #2771 — does the entry source statically import (or `require`) a RELATIVE
- * module (`./x` / `../x`)? The single-source `compile()` path reads exactly one
- * file and strips every import in `preprocessImports`, so a relative import is
- * silently unresolved — its bindings lower to bogus `env.*` host imports (which
- * the WASI strict-no-host gate then rejects). The CLI uses this to route such an
- * entry to the multi-file bundler (`compileProject`), which resolves the
- * relative deps through the TS program. Package / `node:` / bare-specifier
- * imports are NOT relative and stay on the single-source path (byte-neutral).
+ * (#2771) Whether the source imports or requires a relative module (`./x`, `../x`), so that `compile`, which reads
+ * nothing from disk, cannot compile it alone. The command compiles every file with `compileProject` (#10158).
  */
 export function entryHasRelativeImports(source: string): boolean {
   const sf = ts.createSourceFile("__detect_rel__.ts", source, ts.ScriptTarget.Latest, true);
@@ -551,28 +550,37 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
 }
 
 /**
- * #1927 — apply the optional Binaryen wasm-opt pass in place over an already
- * produced {@link CompileResult}. This is the ONLY async step in the pipeline;
+ * #1927 — apply the optional optimizers, LLVM (#10170) and Binaryen's wasm-opt, to an already
+ * produced {@link CompileResult}. Only this step of the pipeline is async;
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
  * points and {@link compileSource} all funnel through here so the optimize
- * behavior is defined once. A no-op when neither `options.optimize` nor `options.prefer` asks for it or the
- * compile already failed. `anchor` supplies the source file used to attribute a
+ * behavior is defined once. A no-op when `requestedOptimization` finds no wish for it or the
+ * compile already failed. `anchor` supplies the source file or location used to attribute a
  * wasm-opt warning diagnostic; a single-source compile has none and reports it at the start.
  */
 export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
-  anchor?: ts.SourceFile,
+  anchor?: ts.SourceFile | Pick<CompileError, "line" | "column">,
+  isWholeProgram = true,
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
-    if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning");
-    else result.errors.push({ message, line: 0, column: 0, severity: "warning" });
+    if (anchor && "statements" in anchor)
+      pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning", OPTIMIZER_WARNING);
+    else {
+      const { line, column } = anchor ?? { line: 0, column: 0 };
+      result.errors.push({ message, line, column, severity: "warning", code: OPTIMIZER_WARNING });
+    }
   };
   const requested = requestedOptimization(options);
   if (!requested) {
     if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
     return result;
+  }
+  if (options.optimizer) {
+    result = await throughLlvm(result, requested);
+    if (!result.success) return result;
   }
   if (result.regExpModule) {
     const engine = await optimizeBinaryAsync(result.regExpModule, {
@@ -586,6 +594,8 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
+    isWholeProgram:
+      isWholeProgram && !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
@@ -634,12 +644,14 @@ export interface PipelineInput {
    */
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
+  /** Adds what a frontend of another language needs in the module once all passes have run. */
+  completeModule?: (module: WasmModule) => CompletedModule | undefined;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */
 export type PipelineOutputContext = Pick<
   PipelineInput,
-  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent"
+  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent" | "completeModule"
 > & {
   readonly regExpSlots?: readonly number[];
   readonly preparedStartup?: Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>["startup"];
@@ -706,7 +718,8 @@ export function compilePreparedLibrary(input: PreparedPipelineInput) {
   if (prepared.kind !== "request") return prepared;
   const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
   if (result.kind !== "library") return result;
-  const uses = { asksHost: input.options.hostServices === true, besideLinear: input.besideLinear === true };
+  const host = hostFor(prepared.targetProfile.environment, input.options);
+  const uses = { host, besideLinear: input.besideLinear === true };
   return { kind: "library" as const, library: presentLibrary(result, uses) };
 }
 
@@ -721,9 +734,17 @@ export function runPreparedIrPipelinePresentation(
   library?: CompiledLibrary,
 ): PreparedIrPipelinePresentationResult {
   if (library)
-    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
+    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])]) {
       markOnCompiledLibrary(source, library.globals);
-  const requested = preparedPipelineRequest(input, unlowerableBodies);
+      if (!library.part) continue;
+      markReplacedGlobals(source, library.part.replacedGlobals);
+      if (!library.part.isLast) markStartupGoesOn(source);
+    }
+  const linearLacks = new Set<LinearOnlyStep>();
+  const requested = preparedPipelineRequest(
+    input.besideLinear ? { ...input, tellLinearOnlyStep: (step) => void linearLacks.add(step) } : input,
+    unlowerableBodies,
+  );
   if (requested.kind !== "request") return requested;
   const { request, targetProfile } = requested;
   const { options } = request.output;
@@ -760,6 +781,7 @@ export function runPreparedIrPipelinePresentation(
     startup: prepared.startup,
     artifacts,
     linearArtifacts: linear && preparedPipelineArtifacts(finalizePipelineModule(linear.output, emitted, linear.form)),
+    linearLacks,
     ...(finalization ? { finalization: finalization.receipt! } : {}),
   };
 }
@@ -814,19 +836,23 @@ function finalizePipelineModule(
   };
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
   let regExpModule: Uint8Array | undefined;
-  let encodingModule = mod;
+  let encodingModule: Parameters<typeof emitBinary>[0] = mod;
   let startedWhileCompiling = false;
-  let emitOnLibrary: LoweredPreparedProgram["emitOnLibrary"];
+  /** Where part of the code was compiled beforehand. */
+  let emitLinked: LoweredPreparedProgram["emitOnLibrary"];
   let libraryModule: LibraryModule | undefined;
+  let programPart: Uint8Array | undefined;
   try {
     if (input.preparedStartup)
       ({
         module: encodingModule,
         started: startedWhileCompiling,
-        emitOnLibrary,
+        emitOnLibrary: emitLinked,
         regExpModule,
       } = lowerPreparedProgram(mod, targetProfile, options, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
+    const completed = input.completeModule?.(gcProgram(unpacked(encodingModule)));
+    if (completed) ({ module: encodingModule, emit: emitLinked } = completed);
   } catch (e) {
     return emitFailed(e);
   }
@@ -834,7 +860,7 @@ function finalizePipelineModule(
   // #4401/#6979 Reject unclassified imports before emission so a declined
   // native lowering cannot bring back a retired host-semantic dependency.
   const imports = buildImportManifest(encodingModule);
-  const hostImportInventory = buildHostImportInventory(encodingModule, imports, options.link, targetEnvironment);
+  const hostImportInventory = buildHostImportInventory(encodingModule);
   if (targetProfile.backend === "wasmgc") {
     const forbidden = hostImportInventory.filter((entry) => entry.classification === "unknown");
     if (forbidden.length > 0) {
@@ -868,8 +894,8 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let sourceMapJson: string | undefined;
   try {
-    if (emitOnLibrary) {
-      ({ binary, libraryModule } = profilePhase("emit-binary", emitOnLibrary));
+    if (emitLinked) {
+      ({ binary, libraryModule, programPart } = profilePhase("emit-binary", emitLinked));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
@@ -934,7 +960,6 @@ function finalizePipelineModule(
     capabilityRequirements,
     targetEnvironment,
   );
-  const exportBoundaryPolicies = buildExportBoundaryPolicies(mod.exportSignatures, targetProfile);
   // Step 6: Generate WIT from the same frozen capability requirements used by
   // explain output and adapter validation, never from a parallel authority map.
   let witOutput: string | undefined;
@@ -949,10 +974,8 @@ function finalizePipelineModule(
   const adapterManifest = createJavaScriptAdapterManifest({
     targetProfile,
     imports,
-    stringPool: mod.stringPool,
     capabilities: capabilityRequirements,
     exportSignatures: mod.exportSignatures,
-    exportBoundaries: exportBoundaryPolicies,
   });
   // Step 7: Generate the helper from the same frozen adapter plan returned to
   // API callers. The serialized helper therefore cannot silently recover the
@@ -971,6 +994,7 @@ function finalizePipelineModule(
     binary,
     ...(regExpModule && { regExpModule }),
     ...(libraryModule && { libraryModule }),
+    ...(programPart && { programPart }),
     wat,
     dts,
     importsHelper,
@@ -990,14 +1014,12 @@ function finalizePipelineModule(
     hasTopLevelStatements: input.preparedStartup?.hasTopLevelStatements ?? mod.hasTopLevelStatements === true,
     startedWhileCompiling,
     exportSignatures: mod.exportSignatures,
-    exportBoundaryPolicies,
     adapterManifest,
     explanation: buildCompileExplanation({
       target: targetProfile,
       hostImports: hostImportSummary,
       capabilities: capabilityRequirements,
       capabilityDiagnostics: capabilityProviderDiagnostics,
-      exportBoundaries: exportBoundaryPolicies,
     }),
   };
 }

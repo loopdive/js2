@@ -4,9 +4,10 @@
  *
  *   pnpm run build:pytorch-kernels <PyTorch's source> <XNNPACK's source> [clang's version]
  *
- * It needs clang with WASI's C and C++ libraries. On Ubuntu 26.04: `apt-get source --download-only pytorch xnnpack`,
- * the `.orig.tar.xz` of both, and the packages clang-20 lld-20 wasi-libc libc++-20-dev-wasm32 libc++abi-20-dev-wasm32
- * libclang-rt-20-dev-wasm32 libsimde-dev. PyTorch makes some of its headers with Python 3, `pyyaml` and `typing_extensions`.
+ * It needs clang with WASI's C and C++ libraries, from Ubuntu 24.04: clang-20 lld-20 wasi-libc libc++-20-dev-wasm32
+ * libc++abi-20-dev-wasm32 libclang-rt-20-dev-wasm32 libsimde-dev. The sources are the `.orig.tar.xz` that
+ * `apt-get source --download-only pytorch xnnpack` gets on Ubuntu 26.04. PyTorch makes some of its headers with Python 3,
+ * `pyyaml` and `typing_extensions`. With PyTorch in /tmp/et/src, which its messages name, the bytes are always the same.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -37,7 +38,7 @@ import type {
 import { WasmEncoder } from "../src/emit/encoder.js";
 
 const KERNELS = ["multiply", "softmax", "gelu", "gelu_tanh", "layer_norm"];
-const RANDOM = ["seed", "uniform", "uniform_double", "normal"];
+const RANDOM = ["seed", "uniform", "uniform_double", "random_integers", "normal"];
 const FUNCTIONS = [...KERNELS, ...RANDOM];
 const SOURCES = fileURLToPath(new URL("pytorch-kernels", import.meta.url));
 const OUTPUT = fileURLToPath(

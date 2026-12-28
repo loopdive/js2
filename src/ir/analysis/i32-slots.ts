@@ -66,8 +66,8 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
-import { detectI32LoopVar, type CheckedBounds } from "./loop-counter.js";
-import { isRelationalOperator, numberCompoundBinaryOperator } from "./operand-admissibility.js";
+import { detectI32LoopVar } from "./loop-counter.js";
+import { isRelationalOperator, jsBitwiseBinop, numberCompoundBinaryOperator } from "./operand-admissibility.js";
 
 const I32_MIN = -2147483648;
 const I32_MAX = 2147483647;
@@ -225,10 +225,7 @@ function declarationScope(d: ts.VariableDeclaration): ts.Node {
 }
 
 /** Every `let`/`const`/`var` declaration and parameter name in `fn`'s own scope. */
-function collectDeclarationSites(
-  fn: ts.FunctionLikeDeclaration,
-  region: ts.Node,
-): {
+function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
   readonly byName: ReadonlyMap<string, readonly ts.VariableDeclaration[]>;
   readonly paramNames: ReadonlySet<string>;
 } {
@@ -246,7 +243,7 @@ function collectDeclarationSites(
     }
     forEachChild(node, walk);
   };
-  walk(region);
+  walk(fn.body!);
   return { byName, paramNames };
 }
 
@@ -452,8 +449,6 @@ interface Candidate {
  * `mutatedLets` is from-ast's own "this name is reassigned somewhere" set —
  * only those names get a slot at all, so only those can be promoted.
  *
- * With `checked` it plans the locals declared in that loop only.
- *
  * Returns the set of DECLARATION NODES (not names): `from-ast.ts` matches on
  * node identity at `lowerVarDecl`, and every read/write already resolves
  * through `cx.scope`, so shadowing can never mis-target a promotion.
@@ -461,14 +456,12 @@ interface Candidate {
 export function planI32Slots(
   fn: ts.FunctionLikeDeclaration,
   mutatedLets: ReadonlySet<string>,
-  checked?: CheckedBounds,
 ): ReadonlySet<ts.VariableDeclaration> {
   if (!fn.body || !ts.isBlock(fn.body) || mutatedLets.size === 0) return EMPTY;
-  const region = checked?.loop ?? fn.body;
 
   // (1) Q-CANON — legacy's hardened value proof, reused verbatim. Name-keyed,
   // and it already drops any name declared twice among `VariableStatement`s.
-  const canonNames = collectI32CoercedLocals(fn, checked);
+  const canonNames = collectI32CoercedLocals(fn);
 
   // (1b) for-loop counters, via `detectI32LoopVar`.
   // `collectI32CoercedLocals` deliberately does NOT return these (it only
@@ -478,7 +471,7 @@ export function planI32Slots(
   const collectCounters = (node: ts.Node): void => {
     if (node !== fn && isFunctionLikeNode(node)) return;
     if (ts.isForStatement(node)) {
-      const info = detectI32LoopVar(node, checked);
+      const info = detectI32LoopVar(node);
       const init = node.initializer;
       if (info && init && ts.isVariableDeclarationList(init) && init.declarations.length === 1) {
         counterDecls.add(init.declarations[0]!);
@@ -486,9 +479,9 @@ export function planI32Slots(
     }
     forEachChild(node, collectCounters);
   };
-  collectCounters(region);
+  collectCounters(fn.body);
 
-  const { byName, paramNames } = collectDeclarationSites(fn, region);
+  const { byName, paramNames } = collectDeclarationSites(fn);
 
   // (2) Build candidates, resolving each to its binding scope. A name whose
   // declarations do NOT have pairwise-disjoint scopes (genuine shadowing, e.g.
@@ -593,21 +586,6 @@ export function makePlannedI32Probe(slots: ReadonlySet<ts.VariableDeclaration>):
 // ---------------------------------------------------------------------------
 // Pure token/op tables shared with `from-ast.ts`'s emitter
 // ---------------------------------------------------------------------------
-
-/** The `js.bit*` IrBinop of each bitwise operator token. */
-export const JS_BITWISE_BINOPS = {
-  [ts.SyntaxKind.AmpersandToken]: "js.bitand",
-  [ts.SyntaxKind.BarToken]: "js.bitor",
-  [ts.SyntaxKind.CaretToken]: "js.bitxor",
-  [ts.SyntaxKind.LessThanLessThanToken]: "js.shl",
-  [ts.SyntaxKind.GreaterThanGreaterThanToken]: "js.shr_s",
-  [ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken]: "js.shr_u",
-} as const satisfies Partial<Record<ts.SyntaxKind, IrBinop>>;
-
-/** The `js.bit*` IrBinop for a bitwise operator token, or null. */
-export function jsBitwiseBinop(k: ts.SyntaxKind): IrBinop | null {
-  return JS_BITWISE_BINOPS[k as keyof typeof JS_BITWISE_BINOPS] ?? null;
-}
 
 /** Signed native i32 magnitude compare for a relational operator token. */
 export const I32_COMPARE_BINOPS = {

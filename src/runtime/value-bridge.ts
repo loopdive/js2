@@ -9,6 +9,7 @@ import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint
 import { hostError } from "./thrown-value.js";
 import { type TextTransfer, textTransfer } from "./value-bridge-text.js";
 import {
+  ABSENT_PREFIX,
   isValueBridgeName,
   RUN_JOBS,
   TYPED_ARRAY_NAMES,
@@ -408,14 +409,14 @@ class ValueBridge {
 /**
  * Splits a module's exports: `wrapped` holds the bridged ones by their public names, `remaining` the names that
  * `wrapExports` treats as before. The bridge copies values, so a caller that asked for handles or live views gets
- * the module's own exports. A call of a remaining export has to be followed by `afterCall`: it may have settled a
- * promise that an earlier call answered. Shows what the module printed so far, as `printing` says.
+ * the module's own exports. What a call of a remaining export returns has to go through `afterCall`: it may stand for
+ * `undefined`, and the call may have settled a promise that an earlier one answered. Shows what the module printed so far, as `printing` says.
  */
 export function splitValueBridge(
   exports: Exports,
   copies: boolean,
   printing?: PrintOptions,
-): { wrapped: Record<string, any>; remaining: string[]; afterCall: () => void } {
+): { wrapped: Record<string, any>; remaining: string[]; afterCall: (name: string, result: unknown) => unknown } {
   const wrapped: Record<string, any> = Object.create(null);
   const names = Object.keys(exports);
   const bridge = new ValueBridge(exports);
@@ -431,6 +432,10 @@ export function splitValueBridge(
   return {
     wrapped,
     remaining: names.filter((name) => !(name in wrapped) && !isValueBridgeName(name)),
-    afterCall: () => bridge.checkpoint(),
+    afterCall(name, result) {
+      const isAbsent = Number.isNaN(result) && exports[ABSENT_PREFIX + name]?.() === 1;
+      bridge.checkpoint();
+      return isAbsent ? undefined : result;
+    },
   };
 }

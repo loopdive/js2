@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { emitBinary, emitBinaryWithSourceMap, encodeInstr, type SourceMapEntry } from "../src/emit/binary.js";
+import { emitBinary, emitBinaryWithSourceMap, type SourceMapEntry } from "../src/emit/binary.js";
+import { encodeInstr } from "./helpers/encode-instruction.js";
 import { WasmEncoder } from "../src/emit/encoder.js";
 import { createEmptyModule, type Instr, type SourcePos, type WasmModule } from "../src/ir/types.js";
 import { SOURCE_POS } from "../src/wasm/model/instructions.js";

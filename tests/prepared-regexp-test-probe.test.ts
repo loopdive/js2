@@ -6,21 +6,22 @@ import * as emitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const scan = "function scan(r,s){runs++;return r.test(s)?1:0}";
-const words = 'var r=new RegExp("^(?:w0z|w1z|w2z|w3z|w4z|w5z|w6z|w7z)$");';
+const words = 'var r=new RegExp((0,"^(?:w0z|w1z|w2z|w3z|w4z|w5z|w6z|w7z)$"));';
 const entries = {
   indexedExec: words + 'var m=r.exec("w0z");return (m[0]==="w0z"?100:0) + +m.index + +m.length;',
   indexedOffset: words + 'r.lastIndex=42;return scan(r,"@w0z!".slice(1,4))*100+r.lastIndex;',
   indexedCollision: words + 'r.lastIndex=-1;return scan(r,"w9z")*100+r.lastIndex;',
-  indexedUnicode: 'var r=new RegExp("^(?:a|é)$");return scan(r,"é");',
-  indexedEmpty: 'var r=new RegExp("^(?:|a|a|b|c|d|e|)$");return scan(r,"");',
+  indexedUnicode: 'var r=new RegExp((0,"^(?:a|é)$"));return scan(r,"é");',
+  indexedEmpty: 'var r=new RegExp((0,"^(?:|a|a|b|c|d|e|)$"));return scan(r,"");',
   indexedOverride: words + 'r.exec=function(){n++;return null};return scan(r,"w0z")*100+n;',
   indexedTestOverride: words + 'r.test=function(){n++;return true};return scan(r,"w9z")*100+n;',
   indexedCoercion:
     words +
     'var v={};v["valueOf"]=function(){n++;throw 37};r.lastIndex=v;try{return scan(r,"w0z")}catch(e){return n*100+ +e}',
-  indexedFlags: 'var r=new RegExp("^(?:w0z|w1z)$","g");r.lastIndex=1;return scan(r,"w0z")*100+r.lastIndex;',
+  indexedFlags: 'var r=new RegExp((0,"^(?:w0z|w1z)$"),"g");r.lastIndex=1;return scan(r,"w0z")*100+r.lastIndex;',
 
   parser:
     'var p={keywords:/a/};function readWord(){var word="a";return p.keywords.test(word)?1:0}var v=readWord();p.keywords.test=function(){n++;return false};return v*100+readWord()*10+n;',
@@ -60,7 +61,7 @@ it("tests the live RegExp directly where its methods are the realm's, and keeps 
     });
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const captured = spy.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(spy);
     if (!captured) throw new Error("Missing Wasm emission");
     const mod = structuredClone(captured);
     const probe = mod.functions.find((fn) => fn.name.endsWith("source-objects:js.object.try-regexp-test"));

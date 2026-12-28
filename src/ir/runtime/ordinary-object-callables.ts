@@ -99,6 +99,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.dense-elements": declaration("js.object.dense-elements", [EXTERNAL], [EXTERNAL]),
   "js.object.dense-length": declaration("js.object.dense-length", [EXTERNAL], [I32]),
   "js.object.dense-number": declaration("js.object.dense-number", [EXTERNAL, I32], [FLAGS]),
+  // (#9598) The element of a dense array at an index, null for a hole, an index past the end and any other value.
+  "js.object.dense-element": declaration("js.object.dense-element", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-backward-mask-scan": declaration(
     "js.object.try-array-backward-mask-scan",
@@ -128,6 +130,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.try-read-symbol-method": declaration("js.object.try-read-symbol-method", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.keep-key-hash": declaration("js.object.keep-key-hash", [EXTERNAL], [EXTERNAL]),
+  // 1 for an own property of an array, 0 for none, 2 where `js.object.has-own` has to answer.
+  "js.object.try-array-has-own": declaration("js.object.try-array-has-own", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#9153) It stores the value where the receiver itself has a writable data property of the key, and says so.
   "js.object.try-write-own-data": declaration(
@@ -419,6 +423,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // already converted `message`, or none for null; and the text of an error with a
   // converted `name` and `message` (§20.5.3.4 steps 7 to 9).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
+  // (#10075) The error that JavaScript sees where another language raised `name` with `message`.
+  "js.object.create-raised-error": declaration("js.object.create-raised-error", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.error-to-string": declaration("js.object.error-to-string", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#7354 F1b) A source function object's own properties, once, right after its closure is created: `length`,
   // `name` (a native string) and, for a constructor ((#7840) its `FUNCTION_CONSTRUCTOR_KIND`), `prototype`
@@ -729,6 +735,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
   // (#9168) What a program exchanges with its page (`page-abi.ts`).
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
+  // (#10218) What it exchanges with the QuickJS in it (`engine-abi.ts`).
+  "js.object.engine": declaration("js.object.engine", [FLAGS, FLAGS], [FLAGS]),
   /** (#9387) `() -> bits`: 32 random bits of the host. */
   "js.object.host-random": declaration("js.object.host-random", [], [FLAGS]),
   // (#9314) A whole string between the module and its embedder (`text-copy-abi.ts`).
@@ -773,6 +781,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.join-leave": declaration("js.object.join-leave", [], []),
   // (#10062) Whether iterating the value is a walk over the indices of an array. No says nothing.
   "js.object.iterates-by-indices": declaration("js.object.iterates-by-indices", [EXTERNAL], [BOOLEAN]),
+  // (#10084) Whether a new array is iterated by the realm's own functions. No says nothing.
+  "js.object.keeps-array-iterator": declaration("js.object.keeps-array-iterator", [], [BOOLEAN]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });

@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
+import type { SourceJoin } from "./source-join.js";
 import { prepareSealedProgram, programObjectFacts } from "../classes/sealed-program.js";
-import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
+import { ownSources, sourcesOfLibraries, tries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { classDefinitionParts, definitionParts, isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
@@ -19,6 +20,7 @@ import {
   lowerSourceUnit,
   type SourceUnitLowering,
 } from "./program-source-units.js";
+import { withStackOverflow } from "../program/stack-overflow.js";
 import { storingUnit } from "./program-module-plans.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import type { TypedIrProgramGlobal, TypedIrProgramInput } from "../program/input-contracts.js";
@@ -30,7 +32,6 @@ import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMap
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "../identity.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { BuildChoices } from "../../shared/contracts/build-preference.js";
-import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import { declarationListKind } from "../../shared/var-declaration-lists.js";
 import type {
   IrUnitInventory,
@@ -55,6 +56,7 @@ import { createModuleExports } from "../modules/module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { realmCodeOf } from "../realm/realm-code.js";
+import type { TellLinearOnlyStep } from "./linear-only-steps.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
 import {
@@ -69,7 +71,7 @@ import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } f
 import type { IrClassShape, IrType } from "../core/types.js";
 import { freezePreparedIrRuntimeValue } from "../program/data.js";
 import { classifyIrFailure } from "../outcomes.js";
-import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
+import { type ProgramAbiDerivedUnitRecord, runtimeSupportUnit } from "../program/abi.js";
 import { diagnosedFailure } from "../program/owner.js";
 import { preparedSelectRefusal } from "./prepared-select-refusals.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
@@ -821,6 +823,9 @@ export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices {
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
+  readonly joinSources?: SourceJoin;
+  /** (#9668) Present where the program is lowered for linear memory too. */
+  readonly tellLinearOnlyStep?: TellLinearOnlyStep;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
@@ -1302,10 +1307,6 @@ export function prepareIrProgramSources(
   }
 }
 
-function addGlobals(globalById: Map<string, PreparedSourceGlobal>, added: readonly PreparedSourceGlobal[]): void {
-  for (const global of added) globalById.set(global.binding.globalRef.binding.bindingId, global);
-}
-
 /** The program with an initializer in each source without top-level code but the `uninitialized`, or those idle there. */
 function prepareInitializedSources(
   input: IrProgramSourceInput,
@@ -1368,17 +1369,16 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const { sealedFacts, ...unitFacts } = programObjectFacts(sourceFiles, input, moduleExports);
-    const readOrigin =
-      entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
+    const facts = programObjectFacts(sourceFiles, input, moduleExports);
+    const readBaseUnit = entryOwner && runtimeSupportUnit(entryOwner, "runtime-support:property-read-base");
     const contractOptions = {
-      sealedFacts,
+      ...facts,
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
       ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
-      propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
+      propertyReadBase: readBaseUnit && { unitId: readBaseUnit.id, name: "__property_read_base" },
       realmCode: realmCodeOf(identity, input.entrySource, sourceFiles),
       moduleExports,
     };
@@ -1490,9 +1490,10 @@ function prepareInitializedSources(
       globalByDeclaration,
     );
     const homes = siteHomes(homeSites, startup, identity.sourceIdBySourceFile);
-    addGlobals(globalById, [...(blockFunctionVars?.globals ?? []), ...homes.values()]);
+    for (const global of [...(blockFunctionVars?.globals ?? []), ...homes.values()])
+      globalById.set(global.binding.globalRef.binding.bindingId, global);
     const storage = { startup, globalById, sourceMapRequest };
-    const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
+    const sealed = facts.sealedFacts && prepareSealedProgram(facts.sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
     const closureCallableParameters = new Set(
@@ -1523,7 +1524,7 @@ function prepareInitializedSources(
       globalByDeclaration,
       postStartupUnits,
       sealed,
-      ...unitFacts,
+      ...facts,
       moduleInitStatements,
       instantiatingUnit: instantiatingUnit(startup, identity, moduleExports),
       moduleExports,
@@ -1563,10 +1564,10 @@ function prepareInitializedSources(
     }
     // Asked of the lowered functions: the ToPrimitive lift below retargets calls into new function objects.
     const readBase = dynamicContracts.propertyReadBase?.(functions);
-    if (entryOwner && readOrigin && readBase) {
-      diagnostic.active = entryOwner.id;
+    if (readBaseUnit && readBase) {
+      diagnostic.active = readBaseUnit.parentId;
       functions.push(readBase);
-      derivedUnits.push({ ...readOrigin, id: readBase.unitId, sourceId: entryId, terminalOwnerId: entryOwner.id });
+      derivedUnits.push(readBaseUnit);
     }
     nativeFamily?.assertCurrent();
     const { sharedFunctionOwner } = dynamicContracts;
@@ -1586,7 +1587,8 @@ function prepareInitializedSources(
       );
     const sourceMap =
       sourceMapProjector && finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
-    const dynamic = legalizeDynamicGlobals(dropUnreadSourceTexts(functions), globals, storingUnit(units));
+    const complete = withStackOverflow(functions, tries(own) && entryOwner, derivedUnits, allocations);
+    const dynamic = legalizeDynamicGlobals(dropUnreadSourceTexts(complete), globals, storingUnit(units));
     const prepared: IrProgramSourcePreparation = {
       kind: "prepared",
       ...(sourceMap === undefined ? {} : { sourceMap }),

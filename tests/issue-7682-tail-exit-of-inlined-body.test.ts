@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { replaceTailFrames } from "../src/backend/wasmgc/program/tail-frames.js";
 import type { ValType } from "../src/ir/types.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { packModule, unpackModule } from "../src/wasm/physical/packed-code.js";
 import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const i32: ValType = { kind: "i32" };
@@ -21,7 +22,7 @@ function countdown(region: NeutralInstr): NeutralModule {
   const body: NeutralInstr[] = [region, { op: "return", properTail: true }];
   module.functions.push({ name: "run", typeIdx: 0, locals: [], body, exported: true });
   module.exports.push({ name: "run", desc: { kind: "func", index: 0 } });
-  return replaceTailFrames(module);
+  return unpackModule<NeutralModule>(replaceTailFrames(packModule(module, false, "neutral")));
 }
 const run = async (module: NeutralModule, argument: number): Promise<unknown> => {
   const { instance } = await WebAssembly.instantiate(emitGc(module) as BufferSource);

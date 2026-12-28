@@ -40,7 +40,7 @@ describe("#9832 the globals of a program made for Node", () => {
         ["const has = typeof fetch === 'function'; export const get = () => (has ? fetch('x') : null);", "fetch"],
         ["export function open(url: string) { return new WebSocket(url); }", "WebSocket"],
       ]) {
-        const { success, errors } = await compile(source!, NODE);
+        const { success, errors } = await compile(source!, { ...NODE, checkTypes: true });
         expect(success, source).toBe(true);
         expect(errors.map(({ message }) => message).join()).toContain(`'${name}'`);
       }

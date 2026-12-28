@@ -15,7 +15,7 @@ const checksItself = preparedValidationEnabled();
 const asked: string[] = [];
 beforeAll(async () => {
   setPreparedValidation(false);
-  const compiled = await storedLibrary(WEB_IMAGE.text, "mjs", { asksHost: true });
+  const compiled = await storedLibrary(WEB_IMAGE.text, "mjs", { asksHost: true, holds: WEB_IMAGE.holds });
   const read = (text: string) => {
     asked.push(text);
     return compiled;

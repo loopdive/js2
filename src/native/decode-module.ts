@@ -3,6 +3,7 @@
 // Reads a finished WebAssembly module without garbage collected types, as far as its translation needs it.
 // It trusts the module: whoever calls it has had an engine or Binaryen validate the bytes.
 
+import { BRANCH_HINT_SECTION, type BranchHint, decodeBranchHints } from "../emit/branch-hint-section.js";
 import type { Limits } from "../link/byte-reader.js";
 import { CodeReader } from "./code-reader.js";
 
@@ -29,6 +30,8 @@ export interface DecodedFunction {
   readonly locals: readonly ValueType[];
   /** Where the instructions lie in `NativeModule.bytes`. */
   readonly start: number;
+  /** What the condition of the `if` or `br_if` at a place in `NativeModule.bytes` usually is, where the module says so. */
+  readonly usually: ReadonlyMap<number, BranchHint["usually"]>;
 }
 export interface NativeModule {
   readonly bytes: Uint8Array;
@@ -41,6 +44,8 @@ export interface NativeModule {
   readonly memories: Limits[];
   readonly globals: { readonly type: ValueType; readonly mutable: boolean; readonly init: Initializer }[];
   readonly tags: number[];
+  /** By the index of the function. The section stands in front of the code. */
+  readonly branchHints: Map<number, readonly BranchHint[]>;
   readonly exports: { readonly name: string; readonly kind: ExternalKind; readonly index: number }[];
   start?: number;
   readonly elements: {
@@ -148,6 +153,7 @@ export function decodeModule(bytes: Uint8Array): NativeModule {
     memories: [],
     globals: [],
     tags: [],
+    branchHints: new Map(),
     exports: [],
     elements: [],
     data: [],
@@ -157,7 +163,7 @@ export function decodeModule(bytes: Uint8Array): NativeModule {
   while (reader.remaining) {
     const id = reader.byte();
     const end = reader.u32() + reader.pos;
-    if (id === 0) nameSection(reader, module, end);
+    if (id === 0) customSection(reader, module, end);
     else SECTIONS[id]?.(reader, module);
     reader.pos = end;
   }
@@ -212,17 +218,20 @@ const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModul
     module.start = reader.u32();
   },
   9: (reader, { elements }) => reader.repeat(() => elements.push(elementSegment(reader))),
-  10: (reader, { functions, functionTypes, imports }) =>
-    reader.repeat((index) => {
+  10: (reader, { functions, functionTypes, imports, branchHints }) =>
+    reader.repeat((position) => {
+      const index = imports.length + position;
       const size = reader.u32();
-      const end = reader.pos + size;
+      const body = reader.pos;
+      const end = body + size;
       const locals: ValueType[] = [];
       reader.repeat(() => {
         const count = reader.u32();
         const type = valueType(reader);
         for (let i = 0; i < count; i++) locals.push(type);
       });
-      functions.push({ type: functionTypes[imports.length + index]!, locals, start: reader.pos });
+      const usually = new Map(branchHints.get(index)?.map((hint) => [body + hint.offset, hint.usually]));
+      functions.push({ type: functionTypes[index]!, locals, start: reader.pos, usually });
       reader.pos = end;
     }),
   11: (reader, { data }) =>
@@ -252,8 +261,15 @@ function elementSegment(reader: CodeReader): NativeModule["elements"][number] {
   return { mode, table, offset, items };
 }
 
-function nameSection(reader: CodeReader, { names }: NativeModule, end: number): void {
-  if (reader.name() !== "name") return;
+function customSection(reader: CodeReader, module: NativeModule, end: number): void {
+  const name = reader.name();
+  if (name === "name") functionNames(reader, module, end);
+  else if (name === BRANCH_HINT_SECTION)
+    for (const [index, hints] of decodeBranchHints(reader.bytesBetween(reader.pos, end)))
+      module.branchHints.set(index, hints);
+}
+
+function functionNames(reader: CodeReader, { names }: NativeModule, end: number): void {
   while (reader.pos < end) {
     const id = reader.byte();
     const next = reader.u32() + reader.pos;

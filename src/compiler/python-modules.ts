@@ -1,13 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9504) The Python files that a program imports, each as a TypeScript module and the code that joins it. */
-import type { ImportedPython } from "../frontend/python/imported/join.js";
-import type { ResidualProgram, SourceFile } from "../frontend/python/staged/program.js";
+import type { ImportedPython, MakeKernels } from "../frontend/python/imported/join.js";
+import type { KernelImage } from "../frontend/python/staged/kernels.js";
+import type { FindForeign } from "../frontend/python/staged/foreign.js";
+import type { FindModule, ResidualProgram } from "../frontend/python/staged/program.js";
 import type { Accelerator } from "../frontend/python/staged/support.js";
 import type { ImportedNames, Statement } from "../frontend/python/syntax.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
-import { isPythonFile, type ProgramFiles } from "./python-files.js";
+import { ts } from "../ts-api.js";
+import { isPythonFile, moduleFinder, type ProgramFiles } from "./python-files.js";
 
 /** A Python file that cannot be compiled. */
 interface PythonFailure {
@@ -24,12 +27,17 @@ interface WithPythonModules<Program> {
   readonly failures: readonly PythonFailure[];
   /** `nameOf`: the name that a file of `program` has once its types are erased. */
   readonly joinSources?: (nameOf: (file: string) => string) => IrWholeProgramPreparationInput["joinSources"];
+  /** What a program that is Python only in part needs for the kernels it calls. */
+  readonly image?: KernelImage;
   /** (#9886) What the evaluation left of a program that calls the kernels of a library. No module stands for it. */
   readonly withKernels?: ResidualProgram;
 }
 
 /** `import "./stats.py"` finds the module under this name, as every import finds a file by its name without the type. */
 const facadeName = (name: string): string => (isPythonFile(name) ? `${name}.ts` : name);
+
+/** The module that the kernels of an evaluated program come from. */
+const KERNELS = "_kernels";
 
 const moduleNameOf = (file: string): string => file.replace(/^.*\/|\.py$/g, "");
 
@@ -41,12 +49,13 @@ export async function withPythonModules<Program extends PythonProgram>(
 ): Promise<WithPythonModules<Program>> {
   const names = Object.keys(program.files).filter(isPythonFile);
   if (names.length === 0) return { program, failures: [] };
-  const [{ importedPython }, { PythonCompileError }, { parsePython }, { importedFile }] = await Promise.all([
-    import("../frontend/python/imported/join.js"),
-    import("../frontend/python/diagnostics.js"),
-    import("../frontend/python/parser.js"),
-    import("./python-typescript.js"),
-  ]);
+  const [{ importedPython }, { PythonCompileError }, { parsePython }, { importedFile, typeScriptFile }] =
+    await Promise.all([
+      import("../frontend/python/imported/join.js"),
+      import("../frontend/python/diagnostics.js"),
+      import("../frontend/python/parser.js"),
+      import("./python-typescript.js"),
+    ]);
   const failures: PythonFailure[] = [];
   /** What `make` answers for the file. Undefined: it cannot be compiled, and `failures` says why. */
   const attempt = <Made>(file: string, make: () => Made): Made | undefined => {
@@ -59,11 +68,12 @@ export async function withPythonModules<Program extends PythonProgram>(
     }
   };
   const modules = new Map<string, ImportedPython>();
-  const add = (file: string, statementsOf: () => readonly Statement[]): void => {
+  const add = (file: string, statementsOf: () => readonly Statement[], kernels?: MakeKernels): void => {
     const isEntry = isSameFile(file, program.entry);
-    const fileOf = (statement: ImportedNames) => importedFile(statement, file, program);
+    const fileOf = (statement: ImportedNames) =>
+      kernels && statement.module === KERNELS ? undefined : importedFile(statement, file, program);
     const module = attempt(file, () =>
-      importedPython(statementsOf(), fileOf, isEntry ? undefined : moduleNameOf(file)),
+      importedPython(statementsOf(), fileOf, isEntry ? undefined : moduleNameOf(file), kernels),
     );
     if (module) modules.set(file, module);
   };
@@ -74,19 +84,34 @@ export async function withPythonModules<Program extends PythonProgram>(
       failures.push({ message, file, line: 1, column: 1 });
     }
   }
-  // (#9886) The evaluation takes programs without types and more of the language, but only if all is Python.
-  if (failures.length > 0 && names.length === Object.keys(program.files).length) {
-    const { residualProgram } = await import("../frontend/python/staged/program.js");
+  // (#9886) The evaluation takes programs without types and more of the language, but only if Python starts them.
+  if (failures.length > 0 && isPythonFile(program.entry)) {
+    const [{ residualProgram }, { KernelCode }] = await Promise.all([
+      import("../frontend/python/staged/program.js"),
+      import("../frontend/python/staged/kernels.js"),
+    ]);
     failures.length = 0;
     modules.clear();
     const { entry } = program;
+    const foreignIn: FindForeign = (module) => {
+      if (typeScriptFile({ module }, entry, program) === undefined) return undefined;
+      return (name, { position }) =>
+        importedFile({ kind: "from", module, names: [{ name, local: name, position }], position }, entry, program)
+          .definitions[0]!;
+    };
     const residual = attempt(entry, () =>
-      residualProgram({ name: entry, text: program.files[entry]! }, moduleIn(program), accelerator),
+      residualProgram({ name: entry, text: program.files[entry]! }, moduleIn(program), accelerator, foreignIn),
     );
-    if (residual?.callsKernels) return { program, failures, withKernels: residual };
-    if (residual) add(entry, () => residual.statements);
+    const isAllPython = names.length === Object.keys(program.files).length;
+    if (residual?.callsKernels && isAllPython) return { program, failures, withKernels: residual };
+    if (residual)
+      add(
+        entry,
+        () => residual.statements,
+        residual.callsKernels ? (home) => new KernelCode(home, residual.kernels) : undefined,
+      );
   }
-  return { ...withFacades(program, modules), failures };
+  return { ...withFacades(program, modules), image: modules.get(program.entry)?.image, failures };
 }
 
 /** The program with its facades in the place of its Python files, and the code that joins those. */
@@ -101,25 +126,31 @@ function withFacades<Program extends PythonProgram>(
   const entry = facadeName(program.entry);
   return {
     program: { ...program, entry, files, ...(resolutions && { resolutions: facadeResolutions(resolutions) }) },
-    joinSources: (nameOf) => (sources) =>
-      [...modules].reduce(
-        (joined, [file, module]) => module.join(joined, normalizeMultiFileName(nameOf(facadeName(file)))),
-        sources,
-      ),
+    joinSources: (nameOf) => {
+      const byName = new Map(
+        [...modules].map(([file, module]) => [normalizeMultiFileName(nameOf(facadeName(file))), module]),
+      );
+      return {
+        join: (sources) => [...byName].reduce((joined, [name, module]) => module.join(joined, name), sources),
+        replacesBody: (fn) =>
+          ts.isFunctionDeclaration(fn) && byName.get(fn.getSourceFile().fileName)?.places.has(fn.name!.text) === true,
+      };
+    },
   };
 }
 
 const isSameFile = (one: string, other: string): boolean =>
   normalizeMultiFileName(one) === normalizeMultiFileName(other);
 
-/** Finds the module `a.b` in `a/b.py` beside the program's entry. */
-const moduleIn =
-  ({ files, entry }: PythonProgram) =>
-  (module: string): SourceFile | undefined => {
-    const wanted = `${entry}/../${module.replaceAll(".", "/")}.py`;
-    const name = Object.keys(files).find((file) => isSameFile(file, wanted));
-    return name === undefined ? undefined : { name, text: files[name]! };
-  };
+/** Finds the module `a.b` beside the program's entry. */
+export function moduleIn({ files, entry }: Pick<PythonProgram, "files" | "entry">): FindModule {
+  const texts = new Map(Object.entries(files).map(([name, text]) => [normalizeMultiFileName(name), text]));
+  return moduleFinder(
+    [normalizeMultiFileName(entry).replace(/[^/]*$/, "")],
+    (path) => texts.get(normalizeMultiFileName(path)),
+    (path) => [...texts.keys()].some((name) => name.startsWith(path)),
+  );
+}
 
 const facadeResolutions = (resolutions: ProjectModuleResolutions): ProjectModuleResolutions =>
   Object.fromEntries(

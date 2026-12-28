@@ -80,7 +80,12 @@ export function isLiftedBodyRole(role: string): role is IrLiftedBodyRole {
 
 /** Whether a derived unit of `role` is a copy of its parent for particular arguments or uses of its result. */
 export function isVersionRole(role: string): boolean {
-  return role === "monomorphization-clone" || role === "parameter-guess" || role === "string-length";
+  return (
+    role === "monomorphization-clone" ||
+    role === "parameter-guess" ||
+    role === "string-length" ||
+    role === "fixed-extras"
+  );
 }
 
 export function createIrBindingId(input: CreateIrBindingIdInput): IrBindingId {

@@ -8,6 +8,11 @@ import type {
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import { THROWN_SLOT, THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
+import {
+  REALM_RAISED_ERROR,
+  REALM_RANGE_ERROR,
+  REALM_TYPE_ERROR,
+} from "../../../shared/contracts/realm-error-contracts.js";
 import { buildStdoutCharDefinition } from "../../../runtime/wasmgc/values/stdout-bodies.js";
 import { kernelGetInto } from "../../../runtime/wasmgc/values/kernel-get-body.js";
 import {
@@ -25,6 +30,16 @@ function fieldIndex({ object }: TypeReservation, name: string): number {
   if (object.kind !== "struct") throw new Error("exception reader: the error layout is no record");
   return object.fields.findIndex((field) => field.name === name);
 }
+
+/** (#10075) The operations that only make the runtime's own errors. */
+const ERROR_MAKERS: ReadonlySet<string> = new Set([REALM_TYPE_ERROR, REALM_RANGE_ERROR, REALM_RAISED_ERROR]);
+
+/** Whether the program can throw an object with properties. */
+const looksIntoObjects = ({ requirements: { description, source } }: NativeRealmReservations): boolean =>
+  source !== undefined ||
+  description.globalKeys !== undefined ||
+  description.intrinsics.length > 0 ||
+  description.features.some((feature) => !ERROR_MAKERS.has(feature));
 
 /** Read a slot of `THROWN_SLOT`. Only objects can report a kind or a message, and only a string is a text.
  * A thrown function must never identify itself as an instance by its own name.
@@ -85,7 +100,7 @@ function kindBody(
       op: "if",
       blockType: { kind: "empty" },
       then: bySlot(errorField("message"), errorField("name")),
-      else: readMember,
+      else: looksIntoObjects(realm) ? readMember : [...missing],
     },
   ];
   return [

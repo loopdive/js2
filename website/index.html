@@ -1266,7 +1266,7 @@
       }
       .feat-row {
         display: grid;
-        grid-template-columns: 30px 1fr 24px;
+        grid-template-columns: 30px minmax(0, 1fr) 24px;
         align-items: center;
         column-gap: 10px;
         row-gap: 0;
@@ -1568,7 +1568,7 @@
         .feat-row details pre,
         .how-code {
           white-space: pre-wrap;
-          max-width: 40ch;
+          max-width: min(40ch, 100%);
         }
       }
     </style>
@@ -1636,11 +1636,11 @@
             <h3>No Embedded Runtime</h3>
             <p>
               Modules run in standalone WebAssembly runtimes such as Wasmtime, with no JavaScript host and no engine
-              inside. Only code generated at runtime (
+              inside.
               <code>eval</code>
-              /
+              and
               <code>new Function</code>
-              ) needs a small interpreter, linked in as a separate module.
+              work where the compiler can work out the text. Code that only exists at runtime is not supported yet.
             </p>
           </article>
           <article class="feature-card">
@@ -1922,9 +1922,7 @@ console.log(legacy(1, 2, 3)); // 3
                 <div class="feat-row" data-t262-paths="language/eval-code,built-ins/eval">
                   <span class="feat-badge partial">⚠</span>
                   <span class="feat-name">eval()</span>
-                  <span class="feat-desc">
-                    Dynamic code evaluation — constant strings compiled away, else interpreted
-                  </span>
+                  <span class="feat-desc">Dynamic code evaluation — only for texts the compiler can work out</span>
                   <details>
                     <summary></summary>
                     <pre data-snippet="example.js">
@@ -1933,10 +1931,8 @@ const source = ["2", "3"].join(" * ");
 console.log(eval(source)); // 6</pre
                     >
                     <div class="feat-explain">
-                      A compile-time-constant source string is parsed and spliced inline, so it costs nothing at
-                      runtime. A source string only known at runtime falls back to a WasmGC-native interpreter linked in
-                      as a zero-import provider module, so it works in standalone Wasm with no JS host. A JS host, when
-                      present, can serve the same call by recompiling through js2wasm instead.
+                      The compiler works out both texts above and compiles them like the rest of the program, so they
+                      cost nothing extra at runtime. A text that only exists at runtime is not supported yet.
                     </div>
                   </details>
                 </div>
@@ -3885,15 +3881,14 @@ export function main() {
                 <p>
                   That is the real risk, and we treat it as an open empirical question rather than a solved one. The
                   approach is compiled-code-first: resolve as much as possible statically and lower it directly, so the
-                  common paths carry no interpreter. The genuinely unstatic corners of the language &mdash;
+                  common paths carry no interpreter. The genuinely unstatic corners of the language,
                   <code>eval</code>
                   and dynamic
                   <code>Function</code>
-                  construction &mdash; are served by a small interpreter fallback that runs only on those paths, linked
-                  in as a separate provider module rather than a full engine embedded in every module. Whether that
-                  fallback stays small while the rest is compiled, and how much real code can avoid it, is precisely
-                  what the prototype is testing. If it turns out the only way to be compatible is to ship an engine,
-                  that would be a negative result worth knowing.
+                  construction, work today only where the compiler can work out the text. Code that only exists at
+                  runtime is not supported yet. How much real code can do without it is precisely what the prototype is
+                  testing. If it turns out the only way to be compatible is to ship an engine, that would be a negative
+                  result worth knowing.
                 </p>
               </div>
             </details>
@@ -3965,10 +3960,13 @@ export function main() {
               <li><a href="./npm-compat.html">Real npm Packages</a></li>
               <li><a href="./packages/">Packages to Download</a></li>
               <li><a href="./demos/module-sandbox/">Module Sandbox</a></li>
+              <li><a href="./demos/package-sandbox/">Package Sandbox</a></li>
               <li><a href="./demos/python-import/">Python Import</a></li>
               <li><a href="./demos/edge/">Servers and Shop Rules</a></li>
+              <li><a href="./demos/notebook/">PyTorch Notebook</a></li>
               <li><a href="./demos/python-scene/">Python Scene</a></li>
               <li><a href="./demos/node/">Node Programs</a></li>
+              <li><a href="./demos/operating-system/">Operating System</a></li>
               <li><a href="./docs/whitepaper.html">Whitepaper</a></li>
               <li><a href="#goals">Compatibility</a></li>
             </ul>

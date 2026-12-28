@@ -106,6 +106,11 @@
       "broken_by": "#4796 (the per-package split made a single header timestamp wrong; react-dom showed 3-day-old numbers under a current one)"
     },
     {
+      "path": "tests/issue-9504-python-import.test.ts",
+      "guards": "TypeScript calls into an imported Python file: values, exceptions, instances and start order on both backends, and the type errors of a wrong call with `checkTypes`",
+      "broken_by": "#9870 made type errors optional, and this file, which no pull request touched, was red on main until #10026. About 45 s (2026-12-27, 4 cores)"
+    },
+    {
       "path": "tests/issue-6789-trampoline-null-this.test.ts",
       "guards": "an extracted method called with no receiver (`const m = obj.m; m()`, object-literal at function and module scope, and class) throws a CATCHABLE TypeError instead of trapping inside __obj_meth_tramp_*, the instance survives, and a method that never reads `this` (or an empty one) still runs without a spurious throw",
       "broken_by": "#2025's fix regressed silently: the trampoline's this-usage was captured while the method body was still empty (not yet compiled) and that stale `false` was reused by the finalize rebuild, dropping the TypeError arm. tests/issue-2025.test.ts went red on main (1 of 6) without any PR touching it, because it is in no gating lane (#6783)"
@@ -119,6 +124,11 @@
       "path": "tests/issue-9559-test262-worker-bundle.test.ts",
       "guards": "the npm package builds: the test262 worker bundles and holds no copy of the compiler",
       "broken_by": "#9316 made scripts/test262-native-drain.mjs read src/shared/contracts/native-output.ts, and `pnpm run build`, which the publish workflow runs, stopped with an error for a day without a red check. Under 1 s"
+    },
+    {
+      "path": "tests/issue-10108-browser-bundle.test.ts",
+      "guards": "the compiler bundles for browsers with the website's stand-ins for Node's modules",
+      "broken_by": "#8896 (PR 9719) imported `createHash` by name from node:crypto, and the website was not deployed until #10108. Under 2 s"
     }
   ]
 }

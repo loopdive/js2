@@ -5,7 +5,7 @@ import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { NeutralInstr, RecordFactory } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { ordinaryAllocation } from "./record-allocation.js";
@@ -18,7 +18,6 @@ import {
   profileProbe,
   type RewriteChildren,
 } from "./record-table-reads.js";
-import { registerRecordFactory } from "./realm-state.js";
 import { specializeConstructors } from "./record-construction.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
@@ -29,7 +28,7 @@ import { replaceCompactRecordPairs } from "./compact-record-pair-writes.js";
 import { specializeCompactRecordAppends } from "./compact-record-appends.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
 import { recordAccess } from "./compact-record-access.js";
-import { listRecordValues } from "./compact-record-values.js";
+import { listRecordFields } from "./compact-record-lists.js";
 import { inlineCompactRecordSites } from "./compact-record-inline.js";
 import { installParentAbsence } from "./compact-record-parents.js";
 import {
@@ -102,11 +101,10 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const ordinary = ordinaryAllocation(creator, mod, d);
   // Constructor sites repeat the allocation, so it has to be all that the operation does.
   if (!ordinary || ordinary.prefix.length) return old;
-  const allocate = (prototype: number): NeutralInstr[] => {
-    const row = allocateRecord(d, prototype);
-    registerRecordFactory(row.at(-1)!, d);
-    return ordinary.choose(prototype, row);
-  };
+  const { state, initialize, object, createWithPrototype } = slots;
+  const factory: RecordFactory = { state, initialize, object, record, createWithPrototype };
+  const allocate = (prototype: number): NeutralInstr[] =>
+    ordinary.choose(prototype, allocateRecord(d, prototype, undefined, factory));
   const readers = mapReaders(mod, d);
   if (!readers || ![slots.findOwn, getter, fused, ...slots.initializers].every((i) => readers.has(i))) return old;
   const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];
@@ -153,11 +151,13 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     if (sig?.kind !== "func") return old;
     functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind, initialShape, cache);
   }
-  if (source.ownElements !== undefined) {
-    const fn = functions[source.ownElements]!,
+  for (const listed of ["keys", "values"] as const) {
+    const i = source.ownElements[listed];
+    if (i === undefined) continue;
+    const fn = functions[i]!,
       sig = table[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return old;
-    functions[source.ownElements] = listRecordValues(fn, sig, d);
+    functions[i] = listRecordFields(fn, sig, d, listed);
   }
   for (const i of slots.recordsOnly ? [source.copy, source.copyFour] : []) {
     if (i === undefined) continue;

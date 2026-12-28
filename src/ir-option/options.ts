@@ -34,6 +34,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   freezeBuiltIns: "forwarded",
   target: "forwarded",
   besideLinear: "read",
+  besideNative: "read",
   environment: "forwarded",
   webgpu: "read",
   fileName: "read",
@@ -52,7 +53,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   jsStringBuiltins: "read",
   hideTime: "forwarded",
   strictNoHostImports: "no effect", // What a module imports follows from its program alone.
-  runtimeEvalProvider: "no effect", // Code from a text made at run time throws.
+  runtimeEvalProvider: "read",
 
   // One realm out of several modules.
   standaloneScriptVarBindings: refused(undefined, false),
@@ -62,6 +63,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   allowJs: "read",
   checkTypes: "read",
   skipSemanticDiagnostics: "forwarded",
+  experimentalDecorators: "read",
   enforceJsEarlyErrors: "forwarded",
   strictJsSyntax: refused("Use 'enforceJsEarlyErrors', which stops on every early error.", false),
   safe: refused(undefined, false),
@@ -74,6 +76,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // The output's form.
   prefer: "forwarded",
+  optimizer: "read",
   laneWidth: "forwarded",
   threads: "forwarded",
   optimize: "read",
@@ -97,6 +100,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   fieldOrderProfile: "forwarded",
   regExpLink: "forwarded",
   libraryLink: "forwarded",
+  packageLink: "read",
   experimentalCompactRecordParentCache: "forwarded",
 
   // What left main with the JS-host mode.
@@ -149,6 +153,10 @@ export const unsupported = ({ what, instead, at }: Lack): string =>
   [`js2 does not support ${what}${at ? " yet" : ""}.`, instead, at ? OLDER_COMPILER_OR_WITHOUT : OLDER_COMPILER]
     .filter(Boolean)
     .join(" ");
+
+/** (#10180) The sentence for what only an installed package asks for, often in code that never runs. */
+export const unsupportedInPackage = (what: string, name: string): string =>
+  `js2 does not support ${what} yet. The package '${name}' uses it: that code throws an error if it is reached.`;
 
 /** Something the caller asks for and this path does not have; for a need of the program its place, for an option a hint. */
 export interface Lack {

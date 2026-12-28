@@ -3,6 +3,7 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "../../ir/core/async-callables.js";
+import { HOST_RANDOM } from "../../shared/contracts/host-random.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { BORDERS } from "./characters.js";
@@ -41,6 +42,10 @@ const unary =
     type,
     id: body.builder.emitUnary(operation, value!, F64),
   });
+
+const ofMath =
+  (name: "acos" | "exp" | "log" | "log2" | "pow"): RuntimeCall =>
+  ({ builder }, args) => ({ type: "float", id: builder.emitIntrinsic(`math.${name}`, args)! });
 
 const searched =
   (callee: "js.object.string-index-of" | "js.object.string-last-index-of"): RuntimeCall =>
@@ -139,8 +144,15 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
   _lower: changed("js.object.string-to-lower"),
   _upper: changed("js.object.string-to-upper"),
   _size: unary("float", "f64.abs"),
+  _log: ofMath("log"),
+  _log2: ofMath("log2"),
+  _exp: ofMath("exp"),
+  _acos: ofMath("acos"),
+  _pow: ofMath("pow"),
   _floor: unary("float", "f64.floor"),
   _whole: unary("int", "f64.trunc"),
+  // 32 random bits of the host, or nan if it has none.
+  _random_bits: ({ builder }) => ({ type: "float", id: builder.emitCall(irIntrinsicFuncRef(HOST_RANDOM), [], F64)! }),
   _with_sign: (body, [size, sign]) => ({
     type: "float",
     id: body.builder.emitBinary("f64.copysign", size!, sign!, F64),

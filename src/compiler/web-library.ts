@@ -14,10 +14,12 @@ import {
   WEB_FORMS,
   WEB_HEADERS,
   WEB_MESSAGES,
+  WEB_STREAM_QUEUE,
   WEB_STREAMS,
   WEB_URLS,
   WEB_UTF8,
   WEB_VALUES,
+  WEB_WRITABLE_STREAMS,
 } from "../stdlib/generated/web-library.js";
 import { librarySupply, type SourceSupply } from "./realm-library-supply.js";
 import { MICROTASK_LIBRARY, PERFORMANCE_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
@@ -39,11 +41,18 @@ const EVENTS = part(
   [VALUES, MICROTASK_LIBRARY, PERFORMANCE_LIBRARY],
 );
 const ABORT = part("abort", WEB_ABORT, ["AbortController", "AbortSignal"], [EXCEPTION, EVENTS, TIMER_LIBRARY]);
+const STREAM_QUEUE = part("stream-queue", WEB_STREAM_QUEUE, [], []);
 const STREAMS = part(
   "streams",
   WEB_STREAMS,
   ["ReadableStream", "ReadableStreamDefaultReader", "ReadableStreamDefaultController"],
-  [VALUES],
+  [VALUES, STREAM_QUEUE],
+);
+const WRITABLE_STREAMS = part(
+  "writable-streams",
+  WEB_WRITABLE_STREAMS,
+  ["WritableStream", "WritableStreamDefaultWriter", "WritableStreamDefaultController"],
+  [VALUES, STREAM_QUEUE, ABORT],
 );
 const BLOBS = part("blobs", WEB_BLOBS, ["Blob", "File"], [UTF8, STREAMS]);
 const FORMS = part("forms", WEB_FORMS, ["FormData"], [BLOBS]);
@@ -68,7 +77,9 @@ export const WEB_LIBRARY_PARTS: readonly SourceSupply[] = [
   CLONE,
   EVENTS,
   ABORT,
+  STREAM_QUEUE,
   STREAMS,
+  WRITABLE_STREAMS,
   BLOBS,
   FORMS,
   MESSAGES,
@@ -81,5 +92,5 @@ export function joinWebLibrary(supplies: readonly SourceSupply[]): readonly Sour
   if (parts.length === 0) return supplies;
   const globals = parts.flatMap(({ library }) => library.globals);
   const web = librarySupply("web", parts.map(({ text }) => text).join(""), globals);
-  return [...supplies.filter((supply) => !parts.includes(supply)), web];
+  return [...supplies.filter((supply) => !parts.includes(supply)), { ...web, parts }];
 }

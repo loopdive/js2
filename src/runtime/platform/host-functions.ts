@@ -49,8 +49,9 @@ export function addSignature({ types }: PhysicalModuleStorage, { params, results
   return types.reduce((count, type) => count + (type.kind === "rec" ? type.types.length : 1), -1);
 }
 
-/** Imports `hosts` into a module without imports, in front of its own functions: the first is function 0. */
+/** Imports `hosts` into a module whose other imports are functions too, behind those and in front of its own functions. */
 export function importHostFunctions(module: PhysicalModuleStorage, hosts: readonly HostFunction[]): Import[] {
+  const first = module.imports.length;
   const imports = hosts.map(
     ({ module: from, name, ...signature }): Import => ({
       module: from,
@@ -59,8 +60,8 @@ export function importHostFunctions(module: PhysicalModuleStorage, hosts: readon
     }),
   );
   module.imports.push(...imports);
-  const shift = liveFunctionShifter(0, hosts.length);
-  const moved = (handle: FuncHandle): FuncHandle => (inLiveShiftRange(handle, 0) ? handle + hosts.length : handle);
+  const shift = liveFunctionShifter(first, hosts.length);
+  const moved = (handle: FuncHandle): FuncHandle => (inLiveShiftRange(handle, first) ? handle + hosts.length : handle);
   for (const { body } of module.functions) shift(body);
   for (const { init } of module.globals) shift(init);
   if (module.startFuncIdx !== undefined) module.startFuncIdx = moved(module.startFuncIdx);
@@ -83,6 +84,22 @@ export function defineFunction(
   commitDefinedFuncOrdinal(module, handle);
   module.functions.push({ name, typeIdx: addSignature(module, signature), locals, body, exported: false });
   return handle;
+}
+
+/**
+ * Turns the imports of the open `module` from the one at `first` into functions of its own, which keep their indices.
+ * Nobody asks them, so none has an answer that looks like one.
+ */
+export function fillSlots(module: PhysicalModuleStorage, first: number): void {
+  const slots = module.imports.splice(first).map(({ name, desc }): WasmFunction => {
+    if (desc.kind !== "func") throw new Error("host functions: a slot is a function");
+    const body = signatureAt(module, desc.typeIdx).results.map(
+      ({ kind }): Instr => (kind === "f64" ? { op: "f64.const", value: NaN } : { op: "i32.const", value: -1 }),
+    );
+    return { name, typeIdx: desc.typeIdx, locals: [], body, exported: false };
+  });
+  module.functions.unshift(...slots);
+  module.funcOrdinalToPosition = module.funcOrdinalToPosition.map((position) => position + slots.length);
 }
 
 /** The mutable global `name`, added for the first who asks, and exported if the embedder needs it. */
@@ -130,20 +147,22 @@ export function replaceBody(
   if (position !== undefined) functions[position] = { ...functions[position]!, ...code };
 }
 
-/** Imports the host's functions into a module without imports, and makes each stub call its own. */
-export function connectHosts(module: PhysicalModuleStorage, stubs: readonly HostStub[]): void {
+/** Imports the host's functions as `importHostFunctions` does, and makes each stub call its own. */
+export function connectHosts(module: PhysicalModuleStorage, stubs: readonly HostStub[]): Import[] {
+  const first = module.imports.length;
   const places = stubs.map(({ name }) => position(module.functions, name)!);
   const calls = stubs.map(({ host, from }, index): HostFunction => {
     const { params, results } = signatureAt(module, module.functions[places[index]!]!.typeIdx);
     return { module: from, name: host, params, results };
   });
-  importHostFunctions(module, calls);
-  calls.forEach(({ params }, funcIdx) =>
-    replaceBody(module, places[funcIdx], {
+  const imports = importHostFunctions(module, calls);
+  calls.forEach(({ params }, index) =>
+    replaceBody(module, places[index], {
       locals: [],
-      body: [...params.map((_, index) => localGet(index)), { op: "call", funcIdx }],
+      body: [...params.map((_, param) => localGet(param)), { op: "call", funcIdx: first + index }],
     }),
   );
+  return imports;
 }
 
 /** Where the one entry of that name is; undefined when there is none. */

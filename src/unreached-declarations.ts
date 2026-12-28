@@ -16,6 +16,7 @@
 import { type Blank, isPureInitializer, withBlanks } from "./deadcode-elide.js";
 import { directExportNames, hasModifier } from "./resolve/module-specifiers.js";
 import { isBindingSiteName, isNonReferenceName } from "./shared/binding-writes.js";
+import { isDeferredModulesFile } from "./shared/contracts/deferred-modules.js";
 import { isDecorated, isStaticElement } from "./shared/class-syntax.js";
 import { importedNamespaces } from "./shared/module-requests.js";
 import { forEachChild, ts } from "./ts-api.js";
@@ -40,16 +41,69 @@ export function withoutUnreachedDeclarations(
   entry: ts.SourceFile,
   anyExport = false,
 ): ReadonlyMap<ts.SourceFile, string> {
-  const units: Unit[] = [];
-  const roots = new Set<string>(anyExport ? [EVERY_EXPORT] : []);
-  for (const source of sources) addSource(source, source === entry, units, roots);
-  const unreached = unreachedNodes(units, roots);
+  const unreached = unreachedOf(sources, entry, anyExport, new Unknowns());
   const texts = new Map<ts.SourceFile, string>();
   for (const source of sources) {
     const text = blanked(source, unreached);
     if (text !== source.text) texts.set(source, text);
   }
   return texts;
+}
+
+/** What a program keeps only because some of its code may use any function by a name that the source does not spell. */
+export interface KeptByUnknowns {
+  readonly places: readonly ts.Node[];
+  /** With the variables that hold functions. */
+  readonly functions: readonly ts.Node[];
+}
+
+/** (#9864) The same question as `withoutUnreachedDeclarations`, asked again as if those places used nothing. */
+export function keptByUnknowns(
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+  anyExport = false,
+): KeptByUnknowns {
+  const unknowns = new Unknowns();
+  const unreached = unreachedOf(sources, entry, anyExport, unknowns);
+  const isReached = (node: ts.Node | undefined): boolean => !node || (!unreached.has(node) && isReached(node.parent));
+  if (unknowns.places.size === 0) return { places: [], functions: [] };
+  const known = unreachedOf(sources, entry, false, new Unknowns(true));
+  const functions = [...known].filter((node) => !unreached.has(node) && declaresCode(node));
+  // A file reads a namespace object as a whole, so the place can also stand in a function that is left out.
+  const reached = [...unknowns.places].filter(isReached);
+  return { places: reached.length > 0 ? reached : [...unknowns.places], functions };
+}
+
+const declaresCode = (node: ts.Node): boolean =>
+  ts.isFunctionLike(node) ||
+  ts.isClassLike(node) ||
+  (ts.isVariableStatement(node) &&
+    node.declarationList.declarations.some(
+      ({ initializer }) => initializer && (ts.isFunctionLike(initializer) || ts.isClassLike(initializer)),
+    ));
+
+/** The places that may use every export, or everything in their file. */
+class Unknowns {
+  readonly places = new Set<ts.Node>();
+  constructor(private readonly areIgnored = false) {}
+
+  /** Whether `place`, if there is one, counts. */
+  counts(place: ts.Node | undefined): boolean {
+    if (place) this.places.add(place);
+    return place !== undefined && !this.areIgnored;
+  }
+}
+
+function unreachedOf(
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+  anyExport: boolean,
+  unknowns: Unknowns,
+): ReadonlySet<ts.Node> {
+  const units: Unit[] = [];
+  const roots = new Set<string>(anyExport ? [EVERY_EXPORT] : []);
+  for (const source of sources) addSource(source, source === entry, units, roots, unknowns);
+  return unreachedNodes(units, roots);
 }
 
 function unreachedNodes(units: readonly Unit[], roots: ReadonlySet<string>): ReadonlySet<ts.Node> {
@@ -70,14 +124,20 @@ function unreachedNodes(units: readonly Unit[], roots: ReadonlySet<string>): Rea
   return unreached;
 }
 
-function addSource(source: ts.SourceFile, isEntry: boolean, units: Unit[], roots: Set<string>): void {
-  const evaluates = namesEval(source);
+function addSource(
+  source: ts.SourceFile,
+  isEntry: boolean,
+  units: Unit[],
+  roots: Set<string>,
+  unknowns: Unknowns,
+): void {
+  const evaluates = unknowns.counts(evalName(source));
   if (evaluates) roots.add(EVERY_EXPORT);
   const keepsAll = evaluates || !ts.isExternalModule(source);
   // TypeScript leaves out an import that no code uses, and the module it names then never runs.
   const keepsImports = keepsAll || (source.flags & ts.NodeFlags.JavaScriptFile) === 0;
   const declared = new Set<string>();
-  const reads = namespaceReads(source);
+  const reads = namespaceReads(source, unknowns);
   const localExports: ts.ExportSpecifier[] = [];
   const add = (node: ts.Node, names: readonly ts.Node[], exportNames: readonly string[], reaches: Set<string>) => {
     const own = [...names.map((name) => localKey((name as ts.Identifier).text, node)), ...exportNames.map(exportKey)];
@@ -91,9 +151,10 @@ function addSource(source: ts.SourceFile, isEntry: boolean, units: Unit[], roots
   };
   for (const statement of source.statements) {
     if (ts.isImportDeclaration(statement)) {
+      const keepsNames =
+        keepsImports || statement.importClause?.phaseModifier !== undefined || namesDeferred(statement);
       for (const { node, name, reaches } of importedNames(statement, reads))
-        if (keepsImports || statement.importClause!.phaseModifier !== undefined)
-          reaches.forEach((key) => roots.add(key));
+        if (keepsNames) reaches.forEach((key) => roots.add(key));
         else add(node, [name], [], reaches);
     } else if (ts.isExportDeclaration(statement)) {
       const { exportClause, moduleSpecifier } = statement;
@@ -103,10 +164,10 @@ function addSource(source: ts.SourceFile, isEntry: boolean, units: Unit[], roots
       } else if (exportClause || isEntry) roots.add(EVERY_EXPORT);
     } else {
       const names = keepsAll ? undefined : inertDeclarationNames(statement);
-      if (!names) addUses(statement, [], roots);
+      if (!names) addUses(statement, [], roots, unknowns);
       else {
         const reaches = new Set<string>();
-        addUses(statement, names, reaches);
+        addUses(statement, names, reaches, unknowns);
         add(statement, names, [...directExportNames(statement)], reaches);
       }
     }
@@ -151,6 +212,10 @@ const declaresOnlyMethods = (declaration: ts.ClassDeclaration): boolean =>
       !(ts.isFunctionLike(member) && member.parameters.some(isDecorated)),
   );
 
+/** (#10192) Whether each name of the import requests a module for a later evaluation (`test262/deferred-modules.ts`). */
+const namesDeferred = ({ moduleSpecifier }: ts.ImportDeclaration): boolean =>
+  ts.isStringLiteral(moduleSpecifier) && isDeferredModulesFile(moduleSpecifier.text);
+
 /** The names an import gives, and what each of them reaches. */
 function importedNames(
   { importClause }: ts.ImportDeclaration,
@@ -173,14 +238,15 @@ function importedNames(
 /**
  * The exports a file reads of each namespace object it imports: `ns.name`, or any where the object itself is a value.
  */
-function namespaceReads(source: ts.SourceFile): ReadonlyMap<string, Set<string>> {
+function namespaceReads(source: ts.SourceFile, unknowns: Unknowns): ReadonlyMap<string, Set<string>> {
   const bindings = importedNamespaces(source);
   const reads = new Map(bindings.map(({ text }) => [text, new Set<string>()]));
   const visit = (node: ts.Node): void => {
     const own = ts.isIdentifier(node) ? reads.get(node.text) : undefined;
     if (own && !bindings.includes(node as ts.Identifier) && !isNonReferenceName(node as ts.Identifier)) {
       const { parent } = node;
-      own.add(ts.isPropertyAccessExpression(parent) ? exportKey(parent.name.text) : EVERY_EXPORT);
+      if (ts.isPropertyAccessExpression(parent)) own.add(exportKey(parent.name.text));
+      else if (unknowns.counts(node)) own.add(EVERY_EXPORT);
     }
     forEachChild(node, visit);
   };
@@ -189,23 +255,24 @@ function namespaceReads(source: ts.SourceFile): ReadonlyMap<string, Set<string>>
 }
 
 /** Adds what the code of `root` reaches. `own` are the names it declares itself. */
-function addUses(root: ts.Node, own: readonly ts.Identifier[], reaches: Set<string>): void {
+function addUses(root: ts.Node, own: readonly ts.Identifier[], reaches: Set<string>, unknowns: Unknowns): void {
   const visit = (node: ts.Node): void => {
     // A declaration of the name inside counts too: whether it hides the outer one is not asked.
     if (ts.isIdentifier(node) && !own.includes(node) && (isBindingSiteName(node) || !isNonReferenceName(node)))
       reaches.add(localKey(node.text, node));
     // `import()` and `require` answer a namespace object.
-    if (node.kind === ts.SyntaxKind.ImportKeyword || ts.isExternalModuleReference(node)) reaches.add(EVERY_EXPORT);
+    const isWhole = node.kind === ts.SyntaxKind.ImportKeyword || ts.isExternalModuleReference(node);
+    if (isWhole && unknowns.counts(node.parent)) reaches.add(EVERY_EXPORT);
     forEachChild(node, visit);
   };
   visit(root);
 }
 
-function namesEval(source: ts.SourceFile): boolean {
-  if (!source.text.includes("eval")) return false;
-  const visit = (node: ts.Node): boolean | undefined =>
-    (ts.isIdentifier(node) && node.text === "eval" && !isNonReferenceName(node)) || forEachChild(node, visit);
-  return visit(source) === true;
+function evalName(source: ts.SourceFile): ts.Node | undefined {
+  if (!source.text.includes("eval")) return undefined;
+  const visit = (node: ts.Node): ts.Node | undefined =>
+    ts.isIdentifier(node) && node.text === "eval" && !isNonReferenceName(node) ? node : forEachChild(node, visit);
+  return visit(source);
 }
 
 /** The text of `source` with blanks for its `unreached` nodes. */

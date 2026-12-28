@@ -7,13 +7,11 @@ import { printedText } from "../src/shared/contracts/native-output.js";
 
 const PROGRAM = readFileSync(new URL("fixtures/python/imported/without-annotations.py", import.meta.url), "utf8");
 const PRINTED = readFileSync(new URL("fixtures/python/imported/without-annotations.txt", import.meta.url), "utf8");
-const DEMO = readFileSync(
-  new URL("../website/public/demos/python-import/program/readings.py", import.meta.url),
-  "utf8",
-);
-/** Takes the annotations of the demo out; they are names and lists of names. */
-const withoutAnnotations = (text: string): string =>
-  text.replace(/ -> [\w[\]]+:/g, ":").replace(/(\w+): (?:int|float|list\[float\])(?=[,)]| =)/g, "$1");
+/** The Python file of the page /demos/python-import/ with annotations and as the page has it. */
+const [ANNOTATED, DEMO] = [
+  ["scripts/python-import/annotated.py"],
+  ["website/playground/programs/python/readings/readings.py", "scripts/python-import/measure.py"],
+].map((files) => files.map((file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8")).join("\n"));
 
 describe.each(["standalone", "linear"] as const)("Python without annotations on %s", (target) => {
   const compile = (main: string, python: string): Promise<CompileResult> =>
@@ -31,11 +29,9 @@ describe.each(["standalone", "linear"] as const)("Python without annotations on 
   });
 
   it("gives the demo the bytes that it has with annotations", async () => {
-    const bare = withoutAnnotations(DEMO);
-    expect(bare).not.toMatch(/float|: int/);
     const main = `import { smooth, summarize } from "./program.py";
 console.log(summarize([1, 2, 4.5]).spread(), smooth([1, 2, 6], 2).join());`;
-    const [typed, untyped] = await Promise.all([DEMO, bare].map((text) => compile(main, text)));
+    const [typed, untyped] = await Promise.all([ANNOTATED, DEMO].map((text) => compile(main, text!)));
     expect(untyped!.errors).toEqual([]);
     expect(Buffer.from(untyped!.binary).equals(Buffer.from(typed!.binary))).toBe(true);
   });

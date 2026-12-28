@@ -412,9 +412,7 @@ export type IrUnop =
   | "i64.trunc_f64_s"
   // (#3168) boolean → f64 ToNumber for unary `+`/`-` (§7.1.4: false/true →
   // 0/1). Same pass-through footprint as the #1371 Math family below: the
-  // WasmGC/linear emitters push the op tag verbatim (a valid `Instr` op); the
-  // bytecode backend's `unopToOpcode` throws loudly for it (not in the #1584
-  // production subset), exactly like `f64.abs` et al.
+  // emitters push the op tag verbatim (a valid `Instr` op).
   | "f64.convert_i32_s"
   | "f64.convert_i64_s"
   | "i32.wrap_i64"
@@ -2234,7 +2232,7 @@ export interface IrModule extends IrModuleDeclarations {
 // that let `while.loop`/`for.loop` body buffers go unwalked by DCE (#1922), so
 // the most ordinary loop shape silently demoted off the IR path. Consumers now
 // route their structural traversal through `forEachNestedBuffer`; what a kind
-// carries is one row of `IR_INSTR_FIELDS`, which the compiler checks for gaps.
+// carries is one row of `instruction-fields.ts`, which the compiler checks for gaps.
 // ---------------------------------------------------------------------------
 
 type FieldsOf<T> = { readonly [name: string]: T };

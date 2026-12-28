@@ -141,6 +141,7 @@ import {
   IR_DYN_ITERATOR_CLOSE_THROW,
   IR_DYN_ITERATOR_DELEGATE,
   IR_DYN_ITERATOR_OPEN,
+  IR_DYN_ITERATOR_OPEN_SINGLE,
   IR_DYN_ITERATOR_STEP,
   IR_DYN_ITERATOR_VALUE,
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
@@ -170,6 +171,7 @@ import {
   dynamicIteratorCloseThrow,
   dynamicIteratorDelegate,
   dynamicIteratorOpen,
+  dynamicIteratorOpenSingle,
   dynamicIteratorStep,
   dynamicIteratorValue,
 } from "./dynamic-iterator-record.js";
@@ -394,6 +396,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
   [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],
+  [IR_DYN_ITERATOR_OPEN_SINGLE, dynamicIteratorOpenSingle],
   [IR_DYN_ITERATOR_STEP, dynamicIteratorStep],
   [IR_DYN_ITERATOR_VALUE, dynamicIteratorValue],
   [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],
@@ -726,8 +729,8 @@ export function legalizeDynamicValues(
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
         const named = symbol === undefined ? undefined : namedAccessOfHelper(symbol);
-        if (named?.access === "call") return sharedMethodCall(objectStatics, instr, definitions, named.name);
-        if (named !== undefined) return namedReadFunction(memberAccess, instr, named.name);
+        if (named?.access === "read") return namedReadFunction(memberAccess, instr, named.name);
+        if (named !== undefined) return sharedMethodCall(objectStatics, instr, definitions, named);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
         const defaultOf = symbol === undefined ? undefined : defaultPrototypeOfHelper(symbol);
         if (defaultOf !== undefined) return defaultPrototypeFunction(objectStatics, instr, defaultOf);

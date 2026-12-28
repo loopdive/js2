@@ -145,11 +145,9 @@ export function run(): number {
     iterations: 50,
     // 10000 pushes + 10000 map visits + 10000 filter visits.
     opsPerCall: 30000,
-    // No per-benchmark floor: measured 2026-08-04 at 4.4 ns/op (js) and 18.3
-    // (host-call / gc-native). A quarter of the honest cost is ~1.1 ns, i.e.
-    // essentially the universal 1 ns bound, so that bound is the right and only
-    // floor here. This lane is genuinely ~4.2x slower than js and stable across
-    // 14 consecutive runs (4.0x-5.1x) — it is a real gap, not a collapsed loop.
+    // (#10089) 0.69 ns is the fastest honest lane seen in CI: the native program does the three loops with vectors, and
+    // its time grows with the number of elements.
+    minNsPerOp: 0.15,
     source: `
 export function run(): number {
   const arr: number[] = [];

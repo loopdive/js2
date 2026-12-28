@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
 const REPO_ROOT = join(import.meta.dirname, "../..");
-const SAMPLES = 9;
+const SAMPLES = 15;
 
 export interface BuildFile {
   readonly file: string;
@@ -44,13 +44,16 @@ export function optimizedFunction(named: Uint8Array, name: string): string {
 /** Sorts `values`. */
 export const median = (values: number[]): number => values.sort((a, b) => a - b)[values.length >> 1]!;
 
-/** The median times of each build. `script` prints those of the build it is given, in a process of its own. */
+/**
+ * The median times of each build. `script` prints those of the build it is given, in a process of its own. The builds
+ * take turns, so that a machine that gets slower or faster changes the times of all.
+ */
 export function measureBuilds(script: string, builds: readonly string[], ...args: readonly string[]) {
   const run = (build: string): { cold: number; warm: number } =>
     JSON.parse(execFileSync(process.execPath, [script, build, ...args], { encoding: "utf8" }));
-  const times = builds.map((build) => {
-    const samples = Array.from({ length: SAMPLES }, () => run(build));
-    const middle = (key: "cold" | "warm") => Number(median(samples.map((sample) => sample[key])).toPrecision(3));
+  const samples = Array.from({ length: SAMPLES }, () => builds.map(run));
+  const times = builds.map((build, at) => {
+    const middle = (key: "cold" | "warm") => Number(median(samples.map((turn) => turn[at]![key])).toPrecision(3));
     return [build, { cold: middle("cold"), warm: middle("warm") }];
   });
   return {

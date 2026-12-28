@@ -7,7 +7,7 @@
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { WasmEncoder } from "./encoder.js";
 import { OP, SECTION } from "./opcodes.js";
-import { joinVectors, MODULE_HEADER_LENGTH, readSections, readU32 } from "./wasm-sections.js";
+import { joinVectors, MODULE_HEADER, readSections, readU32 } from "./wasm-sections.js";
 
 /** V8 calls a function small when its body has fewer bytes. */
 const SMALL_BODY = 50;
@@ -34,7 +34,7 @@ export function withFullInliningBudget(binary: Uint8Array): { readonly binary: U
     return vector.finish();
   };
   const out = new WasmEncoder();
-  out.bytes(binary.subarray(0, MODULE_HEADER_LENGTH));
+  out.bytes(MODULE_HEADER);
   for (const { id, content } of readSections(binary, "the optimized module"))
     out.section(id, (section) => {
       if (id === SECTION.function) joinVectors(content, entries(firstEntry(content)), section);

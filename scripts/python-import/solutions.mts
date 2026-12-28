@@ -86,15 +86,15 @@ function waspy(program: string) {
   return filesOf(folder, ["program.wasm"]);
 }
 
-/** `measured` is readings.py with `measure`. The answer: the files of each solution. */
-export function makeSolutions(measured: string): Record<string, { files: BuildFile[] }> {
+/** `measured` is readings.py with `measure`, and `annotated` the same with types. The answer: the files of each solution. */
+export function makeSolutions(measured: string, annotated: string): Record<string, { files: BuildFile[] }> {
   const withPart = (part: string) => measured + readFileSync(join(import.meta.dirname, part), "utf8");
   writeFileSync(join(SOLUTIONS, "measured.py"), measured);
   writeFileSync(join(SOLUTIONS, "whole.py"), withPart("itself.py"));
   const features = ["--no-default-features", "--features", RUSTPYTHON_FEATURES, "--target", "wasm32-wasip1"];
   const micropython = "@micropython/micropython-webassembly-pyscript";
   return {
-    waspy: waspy(measured),
+    waspy: waspy(annotated),
     py2wasm: py2wasm(),
     pyodide: filesOf(npmPackage("pyodide", "pyodide", VERSIONS.pyodide), PYODIDE_FILES),
     componentize: componentize(withPart("component.py")),

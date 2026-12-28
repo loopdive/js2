@@ -11,6 +11,7 @@ import {
 import {
   nativeStringLiteralHash,
   planNativeStringLiteral,
+  selectNativeStringLiteral,
 } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 
 const required = ["then", "Chaining cycle detected for promise", "TypeError"];
@@ -37,7 +38,7 @@ describe("native literal and TypeError resources (literal-only family)", () => {
       { op: "i32.const", value: 4 },
     ]);
     expect(planNativeStringLiteral(strings.layout, true, "€".repeat(4000), "utf8-guaranteed")).toMatchObject({
-      key: `u16:${"€".repeat(4000)}`,
+      key: selectNativeStringLiteral(false, false, "€".repeat(4000)).key,
     });
     expect(() => planNativeStringLiteral(strings.layout, true, "\ud800", "utf8-guaranteed")).toThrow(/surrogate/);
     // Independent BigInt arithmetic oracle avoids sharing the Math.imul implementation.

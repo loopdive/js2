@@ -1,15 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Lists and dictionaries as the program writes them out, whose values can be of several types. */
+import { commonType } from "./common-types.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
 import { isDict, newDict, setItem } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { newList } from "./lists.js";
-import { isOptional } from "./optionals.js";
+import { emptyDictType, emptyListType } from "./empty-literals.js";
+import { lengthened, widest } from "./open-types.js";
+import { isOptional, withoutNothing } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
-import { isList, listOf, OBJECT, type ValueType } from "./types.js";
+import { INTEGER, isList, listOf, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny, isUnion } from "./unions.js";
 
 /** What engines let one instruction take off the stack. */
@@ -61,21 +64,6 @@ export function typeOfOther(
   return open.kind !== "none" || isInstance(type) || isOptional(type) ? type : body.module.optionalOf(type);
 }
 
-/** The type that holds each value of `types`, and None if `hasNone`; undefined if nothing says which one. */
-export function commonType(
-  { module }: PythonBody,
-  types: readonly ValueType[],
-  hasNone: boolean,
-): ValueType | undefined {
-  if (!types.length) return undefined;
-  // No union has an arm for it, and each of the values can be an object.
-  if (types.includes(OBJECT)) return OBJECT;
-  if (types.some(isAny)) return module.any;
-  const type = module.unionOf(types.map((type) => (isOptional(type) ? type.element : type)));
-  const canBeNone = hasNone || types.some(isOptional);
-  return canBeNone && !isInstance(type) ? module.optionalOf(type) : type;
-}
-
 /** The one type for all lists and dictionaries that the program writes next to each other, whose elements can differ. */
 function sharedType(body: PythonBody, expressions: readonly Expression[]): ValueType | undefined {
   const nested = expressions.filter((each) => (each.kind === "list" || each.kind === "dict") && !isEmpty(each));
@@ -89,7 +77,7 @@ function sharedType(body: PythonBody, expressions: readonly Expression[]): Value
 }
 
 function merged(body: PythonBody, types: readonly ValueType[], at: Node): ValueType {
-  const inside = types.map((type) => (isOptional(type) ? type.element : type));
+  const inside = types.map(withoutNothing);
   const arms = inside.flatMap((type) => (isUnion(type) && !isAny(type) ? type.arms : [type]));
   const [lists, dicts] = [arms.filter(isList), arms.filter(isDict)];
   const others = arms.filter((type) => !isList(type) && !isDict(type));
@@ -97,13 +85,13 @@ function merged(body: PythonBody, types: readonly ValueType[], at: Node): ValueT
   if (lists.length) others.push(listOf(of(lists.map(({ element }) => element))));
   if (dicts.length)
     others.push(body.module.dictOf(of(dicts.map(({ keyType }) => keyType)), of(dicts.map(({ value }) => value)), at));
-  return commonType(body, others, types.some(isOptional))!;
+  return commonType(body.module, others, types.some(isOptional))!;
 }
 
 /** The elements of `tuple` in a list. */
 export function listOfTuple(body: PythonBody, tuple: TupleValue, at: Node): PythonValue {
   const { elements } = tuple.type;
-  const type = commonType(body, elements, false)!;
+  const type = commonType(body.module, elements, false)!;
   const element = elementsOf(body, tuple);
   const values = elements.map((_, index) => heldAs(body, element(index), type, at));
   return newList(body, listOf(type), values);
@@ -152,7 +140,7 @@ class Alike {
       expressions.some((expression, index) => !given[index] && expression.kind === kind);
     if (isOpen("list") && !types.some(isList)) types.push(listOf(module.any));
     if (isOpen("dict") && !types.some(isDict)) types.push(module.dictOf("str", module.any, expressions[0]!));
-    const type = commonType(body, types, isOpen("none")) ?? module.any;
+    const type = commonType(body.module, types, isOpen("none")) ?? module.any;
     const values = expressions.map((expression, index) => {
       const value = given[index] ?? body.value(expression, type);
       return heldAs(body, value, type, expression);
@@ -176,23 +164,27 @@ export function lowerList(body: PythonBody, at: ExpressionOf<"list">, expected?:
   const { elements } = at;
   if (elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
   const wanted = expected && isList(expected) ? expected : undefined;
-  if (!elements.length)
-    return newList(body, wanted ?? refuse("an empty list needs a type: name: list[int] = []", at), []);
+  if (!elements.length) return newList(body, wanted ?? emptyListType(body, at), []);
   const { type, values } = alike(body, elements, wanted?.element);
-  return newList(body, listOf(type), values);
+  const list = wanted?.element === type ? wanted : lengthened(body.module, listOf(type), at);
+  return newList(
+    body,
+    list,
+    values.map((value) => adapted(body, value, list.element)),
+  );
 }
 
 export function lowerDict(body: PythonBody, at: ExpressionOf<"dict">, expected?: ValueType): PythonValue {
   const { entries } = at;
   const wanted = expected && isDict(expected) ? expected : undefined;
-  if (!entries.length)
-    return newDict(body, wanted ?? refuse("an empty dictionary needs a type: name: dict[str, int] = {}", at));
+  if (!entries.length) return newDict(body, wanted ?? emptyDictType(body, at));
   const names = entries.map(({ key, value }) => key ?? refuse("'**' in a dictionary is not supported", value));
   const contents = entries.map(({ value }) => value);
   const [keys, values] = [new Alike(body, names, wanted?.keyType), new Alike(body, contents, wanted?.value)];
   for (const _ of entries) for (const each of [keys, values]) each.next();
   const [ofKeys, ofValues] = [keys.settle(), values.settle()];
-  const dict = newDict(body, body.module.dictOf(ofKeys.type, ofValues.type, at));
+  const type = body.module.dictOf(ofKeys.type, ofValues.type, at);
+  const dict = newDict(body, type === wanted ? wanted : lengthened(body.module, type, at));
   ofKeys.values.forEach((key, index) => setItem(body, dict, key, ofValues.values[index]!, at));
   return dict;
 }

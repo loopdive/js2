@@ -16,7 +16,7 @@
  */
 
 import { inlineHintArgs } from "./inline-hints.js";
-import { buildLimits, type BuildPreference } from "./shared/contracts/build-preference.js";
+import { buildLimits, type BuildPreference, type ModuleOptimizer } from "./shared/contracts/build-preference.js";
 import {
   BINARYEN_BASE_FEATURE_FLAGS,
   BINARYEN_COMPACT_IMPORTS_DISABLE_FLAG,
@@ -128,6 +128,11 @@ export interface OptimizeOptions {
   /** (#9938) For Wasmtime, to which a WASI command goes: ask for the exact type of an object before the general one. */
   exactTypeTests?: boolean;
   /**
+   * (#10178) No other js2 module gets objects of this one or gives it some, so its types may change: a field that nothing
+   * reads goes, and a type without objects too. A host only holds the references, which stay the same to it.
+   */
+  isWholeProgram?: boolean;
+  /**
    * Wall-clock limit for one `wasm-opt` CLI invocation, in ms (#6742).
    * Default 600000. A caller with its own budget (the npm-compat standalone
    * lane) passes what it can afford; a run that hits the limit reports
@@ -146,14 +151,16 @@ const COPIED_CALLEE_OPTION = "--flexible-inline-max-function-size";
  */
 const ENLARGED_CALLER = ["--inline-max-combined-binary-size", 200_000] as const;
 
-/** What the compile options ask of Binaryen: nothing without a level or a preference, or for a quick build. */
+/** What the compile options ask of the optimizers: nothing without a level or another wish, or for a quick build. */
 export function requestedOptimization({
   prefer,
-  optimize = prefer !== undefined,
+  optimizer,
+  optimize = prefer !== undefined || optimizer !== undefined,
   target,
 }: {
   readonly optimize?: boolean | 1 | 2 | 3 | 4;
   readonly prefer?: BuildPreference;
+  readonly optimizer?: ModuleOptimizer;
   readonly target?: string;
 }): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints" | "exactTypeTests"> | undefined {
   const { optimizes, shrinks } = buildLimits(prefer);
@@ -175,13 +182,14 @@ interface OptimizerRun {
   readonly shrinkLevel: number;
   /** {@link BuildLimits.copiedCallee}. */
   readonly copiedCallee: number;
+  readonly isWholeProgram: boolean;
 }
 
-function optimizerRun({ level = 3, prefer }: OptimizeOptions): OptimizerRun {
+function optimizerRun({ level = 3, prefer, isWholeProgram = false }: OptimizeOptions): OptimizerRun {
   const { shrinks, copiedCallee } = buildLimits(prefer);
   return shrinks
-    ? { option: "-Oz", optimizeLevel: 2, shrinkLevel: 2, copiedCallee }
-    : { option: `-O${level}`, optimizeLevel: level, shrinkLevel: 0, copiedCallee };
+    ? { option: "-Oz", optimizeLevel: 2, shrinkLevel: 2, copiedCallee, isWholeProgram }
+    : { option: `-O${level}`, optimizeLevel: level, shrinkLevel: 0, copiedCallee, isWholeProgram };
 }
 
 /**
@@ -189,11 +197,11 @@ function optimizerRun({ level = 3, prefer }: OptimizeOptions): OptimizerRun {
  * and `JS2WASM_INLINE_HINTS` may hold a limit already.
  */
 export function optimizerArgs(options: OptimizeOptions, others: readonly string[] = []): readonly string[] {
-  const { option, copiedCallee } = optimizerRun(options);
+  const { option, copiedCallee, isWholeProgram } = optimizerRun(options);
   const isBinaryenDefault = copiedCallee === buildLimits(undefined).copiedCallee;
   const limits = [...(isBinaryenDefault ? [] : [[COPIED_CALLEE_OPTION, copiedCallee] as const]), ENLARGED_CALLER];
   const free = limits.filter(([name]) => !others.some((other) => other.startsWith(name)));
-  return [option, ...free.map(([name, limit]) => `${name}=${limit}`)];
+  return [...(isWholeProgram ? ["--closed-world"] : []), option, ...free.map(([name, limit]) => `${name}=${limit}`)];
 }
 
 /** Result of {@link optimizeBinaryAsync}. */
@@ -577,10 +585,66 @@ async function getBinaryenModule(): Promise<any | null> {
   return _binaryenModulePromise;
 }
 
+/** Runs `run` with `settings`, each named as in Binaryen's `set…` and `get…`; an older version lacks some. */
+function withBinaryenSettings<T>(binaryen: any, settings: Readonly<Record<string, unknown>>, run: () => T): T {
+  const known = Object.entries(settings).filter(([name]) => binaryen[`set${name}`] && binaryen[`get${name}`]);
+  const before = known.map(([name]) => binaryen[`get${name}`]());
+  try {
+    for (const [name, value] of known) binaryen[`set${name}`](value);
+    return run();
+  } finally {
+    known.forEach(([name], index) => binaryen[`set${name}`](before[index]));
+  }
+}
+
+/**
+ * What js2 emits (#1580), by the names that Binaryen had for it over time. One missing makes it refuse the module.
+ *
+ * Never `Features.All` (#1973): it holds custom descriptors, sometimes without a name, and with them Binaryen turns
+ * `(ref $T)` into `(ref (exact $T))`, which V8, JavaScriptCore and Wasmtime up to 44 reject.
+ */
+const EMITTED_FEATURES = [
+  "BulkMemory",
+  "BulkMemoryOpt",
+  "MutableGlobals",
+  "SignExt",
+  "TruncSat",
+  "NontrappingFPToInt",
+  "TailCall",
+  "Multivalue",
+  "TypedFunctionReferences",
+  "Strings",
+  "GCNNLocals",
+  "RelaxedSIMD",
+  "ExtendedConst",
+  "SIMD128",
+  "Atomics",
+  "MultiMemory",
+  "CallIndirectOverlong",
+];
+
+/** The mask for Binaryen's module; a version without one of the names does without it. */
+function binaryenFeatures(
+  flags: Readonly<Record<string, number | undefined>>,
+  {
+    gc,
+    referenceTypes,
+    exceptionHandling,
+  }: Required<Pick<OptimizeOptions, "gc" | "referenceTypes" | "exceptionHandling">>,
+): number {
+  const names = [
+    ...EMITTED_FEATURES,
+    ...(gc ? ["GC", "ReferenceTypes"] : []),
+    ...(referenceTypes ? ["ReferenceTypes"] : []),
+    ...(exceptionHandling ? ["ExceptionHandling"] : []),
+  ];
+  return names.reduce((mask, name) => mask | (flags[name] ?? 0), 0);
+}
+
 function optimizeWithBinaryenModule(
   binaryen: any,
   binary: Uint8Array,
-  { optimizeLevel, shrinkLevel, copiedCallee }: OptimizerRun,
+  { optimizeLevel, shrinkLevel, copiedCallee, isWholeProgram }: OptimizerRun,
   gc: boolean,
   referenceTypes: boolean,
   exceptionHandling: boolean,
@@ -589,95 +653,33 @@ function optimizeWithBinaryenModule(
   const featureFlags = binaryen.Features ?? binaryen.features;
   if (!featureFlags) return null;
 
+  const features = binaryenFeatures(featureFlags, { gc, referenceTypes, exceptionHandling });
   let mod: any;
   try {
-    mod = binaryen.readBinary(binary);
+    // Without the features, the reader takes the module for one without GC and refuses its types (#10217).
+    mod = binaryen.readBinary(binary, features);
   } catch (e) {
     // Binaryen may not support all WasmGC features we emit
     return null;
   }
 
   try {
-    const previousOptimizeLevel =
-      typeof binaryen.getOptimizeLevel === "function" ? binaryen.getOptimizeLevel() : undefined;
-    const previousShrinkLevel = typeof binaryen.getShrinkLevel === "function" ? binaryen.getShrinkLevel() : undefined;
-    const previousDebugInfo = typeof binaryen.getDebugInfo === "function" ? binaryen.getDebugInfo() : undefined;
-
-    // Set features on the module. #1580: enable the full superset js2wasm
-    // can emit so wasm-opt doesn't bail on saturating-float-to-int,
-    // tail-call, multivalue, typed-function-references, or strings. The
-    // binaryen Features bitset accepts ORs; unknown flags on older binaryen
-    // simply read as 0 and are no-ops. The "All" feature mask covers
-    // everything binaryen knows about — equivalent to the CLI
-    // `--all-features`.
-    // #1973: build the mask by OR-ing the NAMED feature keys, never starting
-    // from `Features.All`. binaryen 125's `All` (0x3FFFFF) includes an *unnamed*
-    // custom-descriptors bit (0x200000) that its JS Features enum does not
-    // expose as a key, so the `CustomDescriptors !== undefined` guard below
-    // silently no-ops and `mod.optimize()` can rewrite `(ref $T)` → `(ref (exact
-    // $T))` — a type stock V8/JSC and wasmtime ≤ 44 reject. OR-ing only the
-    // named keys covers everything js2wasm emits (the explicit list below is the
-    // same superset as the non-`All` branch) without that latent bit.
-    let features = 0;
-    if (gc) features |= (featureFlags.GC ?? 0) | (featureFlags.ReferenceTypes ?? 0);
-    if (referenceTypes) features |= featureFlags.ReferenceTypes ?? 0;
-    if (exceptionHandling) features |= featureFlags.ExceptionHandling ?? 0;
-    features |= featureFlags.BulkMemory ?? 0;
-    features |= featureFlags.MutableGlobals ?? 0;
-    features |= featureFlags.SignExt ?? 0;
-    features |= featureFlags.TruncSat ?? 0;
-    features |= featureFlags.TailCall ?? 0;
-    features |= featureFlags.Multivalue ?? 0;
-    features |= featureFlags.TypedFunctionReferences ?? 0;
-    features |= featureFlags.Strings ?? 0;
-    features |= featureFlags.GCNNLocals ?? 0;
-    features |= featureFlags.RelaxedSIMD ?? 0;
-    features |= featureFlags.ExtendedConst ?? 0;
-    features |= featureFlags.SIMD128 ?? 0;
-    features |= featureFlags.Atomics ?? 0;
-    features |= featureFlags.MultiMemory ?? 0;
-    features |= featureFlags.CallIndirectOverlong ?? 0;
-    // Defensive: if a future binaryen DOES name the CustomDescriptors bit, still
-    // clear it (its GC passes introduce the unparseable exact types). On 125 the
-    // key is undefined, so OR-ing named keys above already excludes the bit.
-    if (featureFlags.CustomDescriptors !== undefined) {
-      features &= ~featureFlags.CustomDescriptors;
-    }
     mod.setFeatures(features);
 
-    // Match the requested optimization level more closely than a bare optimize() call.
-    // Binaryen's npm API exposes global optimize/shrink settings that affect mod.optimize().
-    if (typeof binaryen.setOptimizeLevel === "function") {
-      binaryen.setOptimizeLevel(optimizeLevel >= 4 ? 3 : optimizeLevel);
-    }
-    if (typeof binaryen.setShrinkLevel === "function") {
-      binaryen.setShrinkLevel(optimizeLevel >= 4 ? 1 : shrinkLevel);
-    }
-    const previousCopiedCallee = binaryen.getFlexibleInlineMaxSize?.();
-    binaryen.setFlexibleInlineMaxSize?.(copiedCallee);
-    if (preserveNames && typeof binaryen.setDebugInfo === "function") {
-      binaryen.setDebugInfo(true);
-    }
-
-    try {
-      // Run optimization
+    // `optimize` follows settings that all modules share. The try_table reshape stays with the program (#7168).
+    const settings = {
+      OptimizeLevel: optimizeLevel >= 4 ? 3 : optimizeLevel,
+      ShrinkLevel: optimizeLevel >= 4 ? 1 : shrinkLevel,
+      FlexibleInlineMaxSize: copiedCallee,
+      ClosedWorld: isWholeProgram,
+      // Binaryen writes the name section only while this is set.
+      ...(preserveNames && { DebugInfo: true }),
+    };
+    return withBinaryenSettings(binaryen, settings, () => {
       mod.optimize();
       if (optimizeLevel >= 4) mod.optimize();
-      // Keep debug info enabled until emission, so Binaryen writes the name section.
-      // The try_table reshape remains confined to the CLI path (#7168).
       return { binary: new Uint8Array(mod.emitBinary()), optimized: true };
-    } finally {
-      if (previousCopiedCallee !== undefined) binaryen.setFlexibleInlineMaxSize(previousCopiedCallee);
-      if (typeof binaryen.setOptimizeLevel === "function" && previousOptimizeLevel !== undefined) {
-        binaryen.setOptimizeLevel(previousOptimizeLevel);
-      }
-      if (typeof binaryen.setShrinkLevel === "function" && previousShrinkLevel !== undefined) {
-        binaryen.setShrinkLevel(previousShrinkLevel);
-      }
-      if (typeof binaryen.setDebugInfo === "function" && previousDebugInfo !== undefined) {
-        binaryen.setDebugInfo(previousDebugInfo);
-      }
-    }
+    });
   } finally {
     mod.dispose();
   }
@@ -691,24 +693,26 @@ const WASM_OPT_DEFAULT_TIMEOUT_MS = 600_000;
 /**
  * (#6985) Keep the compiler's module-init chunks out of Binaryen's FULL
  * inliner. A large module initializer is deliberately emitted as bounded
- * `__module_init_chunk_*` helpers (`src/codegen/module-init-chunks.ts`, whose
+ * `__module_init_chunk_*` helpers (`shared/module-init-chunk-plan.ts`, whose
  * prefix this pattern mirrors), but each chunk has exactly one caller and
  * Binaryen's one-caller rule (`-ocimfs`, unlimited by default) inlines every
  * one of them back. lodash-es then re-optimized a 985 KB `__module_init` in
  * `inlining-optimizing`, serially: 402 s of the -O4 pipeline, against 72 s
- * with the chunks kept opaque — the same boundary the in-tree inliner already
- * draws (`moduleInitInlineBoundary`, `codegen/ir-inline.ts`). Initializers run
- * once, so the call boundary costs nothing measurable. The same pattern
- * keeps explicitly outlined `__module_cold_chunk_*` tails out of hot frames.
+ * with the chunks kept opaque. Initializers run once, so the call boundary
+ * costs nothing measurable. The same pattern keeps explicitly outlined
+ * `__module_cold_chunk_*` tails out of hot frames.
  *
  * (#8493) `__same_bytes` of linear memory has one caller, too, in a program that
  * only compares strings. Inlined, it takes string equality past the 500 bytes
  * up to which V8 inlines a function, and most comparisons end before it.
+ * (#10125) The write to an element that an array does not hold yet does the same
+ * to every write by an index, most of which replace an element.
  *
  * Each run of the pass takes ONE pattern. Must precede `-O<level>` — these are
  * passes, run in command order. A module without such a function matches nothing.
  */
-const NO_FULL_INLINE_ARGS = ["__module_*_chunk_*", "__same_bytes"].flatMap((pattern) => [
+const NO_FULL_INLINE = ["__module_*_chunk_*", "__same_bytes", "native-realm:arrays:dense:fill"];
+const NO_FULL_INLINE_ARGS = NO_FULL_INLINE.flatMap((pattern) => [
   "--no-full-inline",
   `--pass-arg=no-full-inline@${pattern}`,
 ]);

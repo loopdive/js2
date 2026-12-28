@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9168, #9298) Finds what a program uses of its page, and joins the page library to it. */
-import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
-import { CALL_BACK } from "../shared/contracts/page-abi.js";
-import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
+import type { MultiTypedAST } from "../checker/index.js";
+import { isDomDeclaration } from "../checker/library-text.js";
+import { CALL_BACK, PAGE_LIBRARY } from "../shared/contracts/page-abi.js";
 import { ts } from "../ts-api.js";
 import { GLOBAL_VALUE_NAMES, HOST_ONLY_GLOBAL_NAMES } from "../shared/contracts/provided-global-name.js";
 import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import { CALLED_BY_PAGE, type LibraryPart, pageGlobal, pageLibrary, type PageNames } from "./page-library.js";
 import type { MemberKind } from "./page-objects.js";
-import { runTimeNames } from "./page-names.js";
+import { partsOf, runTimeNames } from "./page-names.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
 
 /** The methods that answer an iterator. */
@@ -16,8 +16,6 @@ const ITERATED = new Set(["entries", "keys", "values"]);
 
 /** What gives an object a text or a number of its own. */
 const CONVERTED = new Set(["toString", "valueOf", "toPrimitive", "Date"]);
-
-const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
 
 /** What joins a program that needs its page. */
 interface JoinedPage extends PageNames {
@@ -179,6 +177,16 @@ const readsTag = (name: ts.Identifier): boolean => {
   );
 };
 
+const { StringLike, NumberLike, BooleanLike, Undefined, Null, Void } = ts.TypeFlags;
+const PRIMITIVE = StringLike | NumberLike | BooleanLike | Undefined | Null | Void;
+
+/** (#10099) Whether the page's global is a function such as `prompt`, which takes and answers only primitive values. */
+function givesNoObject(global: ts.Declaration, checker: ts.TypeChecker): boolean {
+  if (!ts.isFunctionDeclaration(global) || !global.type) return false;
+  const types = [global.type, ...global.parameters.map(({ type }) => type!)].map(checker.getTypeFromTypeNode);
+  return types.flatMap(partsOf).every(({ flags }) => (flags & PRIMITIVE) !== 0);
+}
+
 /** What the program uses of its page, or nothing when it needs none. */
 export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const { checker } = ast;
@@ -198,10 +206,10 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const isPageClass = (name: ts.Identifier): boolean =>
     declarationOf(name.text) !== undefined &&
     (mirrored.has(name.text) || checker.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
-  const needsNames = runTimeNames(checker, (name) => all.has(name));
+  const needsNames = runTimeNames(checker, own, (name) => all.has(name));
   // A prototype can reach an untyped delete or an alias of Reflect.deleteProperty.
   let mayDelete = false;
-  const visit = (node: ts.Node): void => {
+  const visitUseOfObjects = (node: ts.Node): void => {
     mayDelete ||=
       ts.isDeleteExpression(node) ||
       ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "deleteProperty");
@@ -222,14 +230,19 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     if (probe && isPageClass(probe.ofClass)) addTo(probed, probe.name, probe.ofClass.text);
     if (passesOptions(node)) parts.add("listeners");
     if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
+    if (ts.isIdentifier(node) && node.text === "handleEvent") parts.add("listeners");
+    if (ts.isIdentifier(node) && readsTag(node)) parts.add("tags");
+  };
+  // Without an object of the page no name in the program stands for a member of one.
+  const hasObjects = [...globals, ...mirrored].some((name) => !givesNoObject(declarationOf(name)!, checker));
+  const visit = (node: ts.Node): void => {
+    if (hasObjects) visitUseOfObjects(node);
     // A program that only takes them asks with `typeof value === "bigint"`.
     if (ts.isBigIntLiteral(node) || (ts.isStringLiteralLike(node) && node.text === "bigint")) parts.add("bigints");
     if (ts.isIdentifier(node)) {
       if (/bigint/i.test(node.text)) parts.add("bigints");
       if (isUint8(node.text)) parts.add("bytes");
-      if (node.text === "handleEvent") parts.add("listeners");
       if (CONVERTED.has(node.text)) parts.add("conversions");
-      if (readsTag(node)) parts.add("tags");
     }
     ts.forEachChild(node, visit);
   };
@@ -248,12 +261,12 @@ export function joinPage({ files, nameOf }: JavaScriptProgram, use: JoinedPage):
   for (const [file, globals] of use.files) {
     const names = [...globals].map((name) => `${pageGlobal(name)} as ${name}`).join(", ");
     // Behind the program's own text, whose lines stay where they are.
-    files[nameOf(file)] += `\nimport { ${names} } from "${LIBRARY}";\n`;
+    files[nameOf(file)] += `\nimport { ${names} } from "${PAGE_LIBRARY}";\n`;
   }
-  files[LIBRARY] = pageLibrary(use);
+  files[PAGE_LIBRARY] = pageLibrary(use);
 }
 
 /** The typed export through which the page calls a function of the program. */
-export const PAGE_ENTRY = `import { ${CALLED_BY_PAGE} } from "${LIBRARY}";
+export const PAGE_ENTRY = `import { ${CALLED_BY_PAGE} } from "${PAGE_LIBRARY}";
 export function ${CALL_BACK}(number: number): void { ${CALLED_BY_PAGE}(number); }
 `;

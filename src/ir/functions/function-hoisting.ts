@@ -9,6 +9,7 @@ import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   assignedIdentifier,
+  hasWithStatement,
   updatedIdentifier,
   identifierValueSymbol,
   skipOuterExpressions,
@@ -19,6 +20,7 @@ import { isDescendantOf, isNonPropertyIdentifier } from "../../shared/identifier
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import {
   isInWithBody,
+  isLetOrConstDeclarationList,
   isVarDeclarationList,
   namesSimpleCatchParameter,
   withBodyReferenceSymbol,
@@ -45,9 +47,11 @@ import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-de
 import { isGlobalConstantVar } from "../modules/module-init-vars.js";
 import { sharesFunctionBinding } from "../modules/script-function-bindings.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
+import { holdsDirectEval } from "../eval/text-at-call.js";
+import { isEntryLexical } from "./entry-lexicals.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { areCaptures, mayBeWritten, sharedStorage } from "./shared-bindings.js";
-import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
+import { directFunctionExit, statementsThroughReturn } from "../../shared/function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 import { isFunctionScopeBoundary, parametersOf, type VarScope } from "../../shared/var-scopes.js";
 
@@ -88,25 +92,43 @@ export function bodyVarBinding(
 /**
  * Prepared lists may stop at a throw as well as a return. A with record hides its consulted names
  * from the local scope, but a var still belongs to the enclosing function, even on an untaken path.
- * Only accept slots tagged with the declaration’s own function body. Lexical declarations and
- * block functions in the suffix keep the full list and their ordinary binding checks.
+ * Only accept slots tagged with the declaration’s own function body. Observable lexical declarations
+ * and block functions in the suffix keep the full list and their ordinary binding checks.
  */
 export function executableStatements(
   statements: readonly ts.Statement[],
   cx: {
     readonly scope: ReadonlyMap<string, ScopeBinding>;
     readonly resolver?: LaneResolver;
+    readonly checker?: ts.TypeChecker;
     readonly objectEnvironment?: ObjectEnvironment<ReadonlyMap<string, ScopeBinding>>;
   },
   nested: boolean,
 ): readonly ts.Statement[] {
   const prepared = onPreparedDynamicLane(cx.resolver);
   if (nested && !prepared) return statements;
+  // A direct lexical in this body's unreachable suffix cannot be observed when no earlier
+  // code or hoisted declaration needs its entry cell. Dynamic lookup can name it unseen.
+  let staticScope: boolean | undefined;
+  const unobserved = (d: ts.VariableDeclaration): boolean => {
+    const { checker } = cx;
+    if (nested || !checker || cx.objectEnvironment) return false;
+    const statement = d.parent.parent;
+    if (!ts.isVariableStatement(statement) || statement.parent !== enclosingFunctionBody(d)) return false;
+    const names = ts.isIdentifier(d.name) ? [d] : [...patternLeaves(d.name)];
+    return (
+      names.every((name) => checker.getSymbolAtLocation(name.name) !== undefined && !isEntryLexical(name, checker)) &&
+      (staticScope ??= !hasWithStatement(statement.parent) && !holdsDirectEval(statement.parent))
+    );
+  };
   return statementsThroughReturn(
     statements,
     (d) => {
       if (matchingVarBinding(d, cx.scope)?.bodyVar !== undefined) return true;
       if (!prepared) return false;
+      if (ts.isVariableDeclarationList(d.parent) && isLetOrConstDeclarationList(d.parent)) {
+        return unobserved(d);
+      }
       if (sharesParameter(d)) return true;
       for (let env = cx.objectEnvironment; env; env = env.outer)
         if (matchingVarBinding(d, env.entryScope)?.bodyVar !== undefined) return true;
@@ -359,14 +381,12 @@ function bindingContainer(declaration: ts.VariableDeclaration): ts.Node | undefi
 }
 
 /**
- * B.3.3.1: whether a block function of function code also assigns a var binding of its name when it is evaluated. Not
- * for `arguments`, whose binding is the entry's own.
+ * B.3.3.1: whether a block function of function code also assigns a var binding of its name when it is evaluated.
  */
 export function annexBApplies(declaration: ts.FunctionDeclaration): boolean {
   const body = enclosingFunctionBody(declaration);
   return (
     body !== undefined &&
-    declaration.name?.text !== "arguments" &&
     annexBBlockFunctions(body.parent).some((entry) => entry.declaration === declaration && entry.writesVar)
   );
 }

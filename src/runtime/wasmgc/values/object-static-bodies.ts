@@ -20,6 +20,7 @@ import {
 import { abortUnmodelledRow } from "./builtin-function-property-bodies.js";
 import { isHeldObject } from "./emit-idioms.js";
 import { eachDetachedKey, TABLE_WALK_LOCALS, tableWalkFrom, type TableWalkLocals } from "./global-key-bodies.js";
+import { targetOfProxy } from "./proxy-realm-bodies.js";
 import { CREATE_DATA_PROPERTY, type SourceObjectDefinition } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import {
@@ -84,10 +85,21 @@ export function buildDescriptorDefineDefinition(
   };
 }
 
-/** `js.object.define-element-data(object, key, value, word)`: DefinePropertyOrThrow of a data property. */
+/**
+ * `js.object.define-element-data(object, key, value, word)`: DefinePropertyOrThrow of a data property. An instance whose
+ * prototype is a proxy is of the proxy kind (`proxy-realm-bodies.ts`), and its target has its properties.
+ */
 export const buildDefineElementDataDefinition = (d: ObjectStaticOperands): SourceObjectDefinition => ({
   locals: [],
-  body: [get(0), get(1), get(2), get(3), call(d.defineData), { op: "drop" }],
+  body: [
+    ...(d.proxyTypeIdx === undefined ? [] : targetOfProxy(d.proxyTypeIdx)),
+    get(0),
+    get(1),
+    get(2),
+    get(3),
+    call(d.defineData),
+    { op: "drop" },
+  ],
 });
 
 /**

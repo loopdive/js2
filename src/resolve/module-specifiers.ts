@@ -4,6 +4,7 @@
 // walks of `src/resolve.ts`, `consumer-driven-barrels.ts` and `cjs-loader-graph.ts`.
 
 import { extractRequireSpecifier } from "../cjs-rewrite.js";
+import { boundIdentifiers } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 
 function scriptKind(filePath: string): ts.ScriptKind {
@@ -18,13 +19,7 @@ export function parseModule(filePath: string, content: string): ts.SourceFile {
 }
 
 export function bindingNames(name: ts.BindingName, out: Set<string>): void {
-  if (ts.isIdentifier(name)) {
-    out.add(name.text);
-    return;
-  }
-  for (const element of name.elements) {
-    if (!ts.isOmittedExpression(element)) bindingNames(element.name, out);
-  }
+  for (const { text } of boundIdentifiers(name)) out.add(text);
 }
 
 export function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
@@ -111,3 +106,7 @@ export function jsdocImportSpecifiers(content: string): Set<string> {
   }
   return specifiers;
 }
+
+/** The installed package that the file belongs to; undefined for a file of the program itself. */
+export const packageOfFile = (fileName: string): string | undefined =>
+  /^(?:.*[\\/])?node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)/.exec(fileName)?.[1];

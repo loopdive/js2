@@ -282,6 +282,7 @@ pre {
     display: none;
   }
   td.trend {
+    width: auto;
     grid-column: 1 / -1;
   }
   .trend:empty {

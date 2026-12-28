@@ -1,6 +1,7 @@
 # ADR-019 — Bytecode interpreter ISA: register+accumulator, i32-packed encoding, side exception table
 
-**Status**: Accepted
+**Status**: Withdrawn 2026-12-27 (#10186): the interpreter was never part of a compile, and `src/interp/` was
+removed. The text stays as the record of the design.
 **Date**: 2026-07-17
 **Issue**: #3101 (E1 of the standalone bytecode interpreter; slice E of the
 `runtime-eval` roadmap, #2928/#1584)

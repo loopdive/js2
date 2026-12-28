@@ -12,7 +12,7 @@
 // `JS2WASM_TS7=1` (set by the `--ts7` CLI flag): opt-in attempt to use
 // TypeScript 7 (the Go-port, GA on npm as `typescript@7` since 7.0 — installed
 // here under the `typescript7` npm alias so it can coexist with the
-// typescript@5 runtime dependency). The shim detects the env var at module
+// typescript@5 of the type checker). The shim detects the env var at module
 // load time and exposes the active backend via `tsRuntime` and `isTs7`. The
 // static re-export below (`export { ts }`) always points at that copy so
 // type-level access (`ts.Node`, `ts.SourceFile`, `ts.SyntaxKind`, …) keeps
@@ -35,8 +35,8 @@
 //   Under `JS2WASM_TS7=1` we synthesize a partial typescript@5-shaped object
 //   from the TS7 subpaths (SyntaxKind, isXxx predicates, factory helpers)
 //   and expose it via the `tsRuntime` named export. Call sites that need a
-//   real Program/TypeChecker still go through the static `typescript`
-//   namespace re-exported below — i.e. running `--ts7` today exercises the
+//   real Program/TypeChecker still go through js2's copy, which is
+//   re-exported below — i.e. running `--ts7` today exercises the
 //   shim plumbing but does not yet replace the parser/checker. Full
 //   migration is tracked in #1029; the checker-independence work it needs
 //   is #4218.
@@ -259,10 +259,9 @@ export function forEachChild<T>(
   // TS7 native-preview AST nodes carry `forEachChild` as a prototype method.
   // typescript@5 nodes do NOT have this method on the prototype, so this check
   // distinguishes the two without a backend-detection round-trip.
-  const inst = (node as unknown as { forEachChild?: (cb: (n: ts.Node) => T | undefined) => T | undefined })
-    .forEachChild;
+  const inst = (node as unknown as { forEachChild?: ts.Node["forEachChild"] }).forEachChild;
   if (typeof inst === "function") {
-    return inst.call(node, cbNode);
+    return inst.call(node, cbNode, cbNodeArray) as T | undefined;
   }
   return ts.forEachChild(node, cbNode, cbNodeArray);
 }

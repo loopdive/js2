@@ -11,7 +11,7 @@ import { openCacheDirectory } from "../src/cli-cache-directory.js";
 import { CONSOLE_IMAGE } from "../src/compiler/library-image.js";
 import { decodeLibrary, encodeLibrary } from "../src/compiler/program-library.js";
 import { compile, type CompileResult } from "../src/index.js";
-import { compiledLibrary, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
+import { compiledLibrary, type LibrarySource, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { printedBy, stdoutOf } from "./helpers/prepared-stdout.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
@@ -93,8 +93,8 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     expect(printedBy(whole.binary)).toBe(inNode(picked));
   });
 
-  it.each([`console.log([Temporal.PlainDate.from("2026-12-26").day]);`])(
-    "asks for no library where the program needs another library: %s",
+  it.each([`console.log([...Iterator.zip([[1], [2]])]);`])(
+    "asks for no library where the program needs one that none holds: %s",
     async (source) => {
       const read = vi.fn();
       useLibraryStore({ read, write: () => {} });
@@ -189,12 +189,11 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
 
   it("compiles a library once, and again where its file is damaged", async () => {
     const texts: string[] = [];
-    const compiling = async (text: string) => {
+    const compiling = async ({ text }: LibrarySource) => {
       texts.push(text);
       return compiled;
     };
-    const types = async (text: string) => (await compiledLibrary(text, compiling))?.prefix.types.length;
-    expect(await types("a")).toBeUndefined();
+    const types = async (text: string) => (await compiledLibrary({ text, holds: [] }, compiling)).prefix.types.length;
     const { read, write } = openCacheDirectory(directory, "libraries");
     useLibraryStore({ read, write });
     expect(await types("a")).toBeGreaterThan(0);
@@ -204,7 +203,7 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
     expect(await types("a")).toBeGreaterThan(0);
     expect(await types("b")).toBeGreaterThan(0);
     expect(texts).toEqual(["a", "a", "b"]);
-    write("b", encodeLibrary({ ...decodeLibrary(compiled), slots: undefined })); // One that cannot ask for the time.
+    write("b", encodeLibrary({ ...decodeLibrary(compiled), host: "none", slots: undefined })); // One that cannot ask for the time.
     expect(await types("b")).toBeGreaterThan(0);
     expect(texts).toEqual(["a", "a", "b", "b"]);
   });

@@ -79,6 +79,55 @@ it("keeps historical ratios dated and separate from the latest outcome", () => {
   expect(text(".coverage")).toContain("1/1 static speed");
 });
 
+it("hides Acorn's obsolete static speed without losing either backend's dynamic history", () => {
+  const standalone = {
+    status: "skipped",
+    inputMode: "compile-time-static",
+    reason: "Acorn self-parse requires external runtime input. Static evaluation is disabled.",
+  };
+  const acorn = { standalone: { static: 37, dynamic: 0.25 }, linear: { dynamic: 0.5 } };
+  const { text } = page(
+    [{ name: "acorn", perf: { lanes: { standalone, standaloneDynamic: measured, linearDynamic: measured } } }],
+    { runs: [{ generatedAt: "2026-12-01T10:00:00Z", packages: { acorn } }] },
+  );
+  expect.soft(text(".speed-standalone-static")).toBe("Runtime input required");
+  expect.soft(text(".standalone-precompiled-chart")).toContain("Runtime input required");
+  expect.soft(text(".standalone-precompiled-chart svg")).not.toContain("37× faster");
+  expect.soft(text(".standalone-precompiled-chart .chart-legend")).not.toContain("37× faster");
+  for (const chart of [".standalone-dynamic-chart", ".standalone-precompiled-chart"]) {
+    expect(text(chart + " svg")).toMatch(/WasmGC · [^·]+ · 4× slower/);
+    expect(text(chart + " svg")).toMatch(/Linear memory · [^·]+ · 2× slower/);
+  }
+  expect(text(".coverage")).toContain("0/1 static speed");
+});
+
+it("keeps dated static history for ordinary skips without showing the raw reason", () => {
+  const standalone = { status: "skipped", reason: "lane not selected <img src=x>" };
+  const { root, text } = page([{ name: "acorn", perf: { lanes: { standalone } } }], {
+    runs: [{ generatedAt: "2026-12-01T10:00:00Z", packages: { acorn: { standalone: { static: 37 } } } }],
+  });
+  expect(text(".speed-standalone-static")).toBe("Skipped");
+  expect(text(".standalone-precompiled-chart .chart-legend")).toMatch(/37× faster · history at .*2026/);
+  expect(text(".card")).not.toContain("lane not selected");
+  expect(root.querySelector(".card img")).toBeNull();
+});
+
+it.each([
+  ["host-import-error", "Host imports required"],
+  ["validation-error", "Wasm validation failed"],
+])("explains %s in the card and chart without exposing diagnostics", (status, label) => {
+  const lane = { status, diagnostic: "internal detail <img src=x>", ratio: 0.99 };
+  const { root, text } = page([{ perf: { lanes: { standaloneDynamic: lane, standalone: lane } } }]);
+  expect(text(".speed-standalone-dynamic")).toBe(label);
+  expect(text(".speed-standalone-static")).toBe(label);
+  expect(text(".standalone-dynamic-chart")).toContain(label);
+  expect(text(".standalone-precompiled-chart")).toContain(label);
+  expect(text(".card")).not.toContain("internal detail");
+  expect(root.querySelector(".card img, .chart-empty svg")).toBeNull();
+  expect(text(".coverage")).toContain("0/1 dynamic speed");
+  expect(text(".coverage")).toContain("0/1 static speed");
+});
+
 it("updates the counts when filtering, excluding stale, missing and unscored results", () => {
   const perf = { lanes: { standaloneDynamic: measured } };
   const { dom, root, text } = page([
@@ -120,4 +169,83 @@ it("keeps upstream registration counts separate from generated cases", () => {
   const { text } = page([{ tests: { ...ok, executed: 3, upstreamTestsSeen: 1 } }]);
   expect(text(".rows")).toContain("3 executed · upstream count 1");
   expect(text(".rows")).not.toContain("3 of 1");
+  const typescript = { ...ok, executed: 731, upstreamTestsSeen: 1761, registrationSites: 1761, unavailableInfra: 1706 };
+  expect(page([{ tests: typescript }]).text(".rows")).toContain(
+    "731 executed · 1706 of 1761 test definitions not run (their setup is missing)",
+  );
+});
+
+it("reports the scored subset without claiming unmeasured files or native failures passed", () => {
+  const { text } = page([
+    { tests: { ...ok, upstreamTestsSeen: 4, filesWithoutResult: 1 } },
+    { tests: { ...ok, upstreamTestsSeen: 4, harnessIncompatible: 2 } },
+    { tests: { ...ok, upstreamTestsSeen: 2, registrationSites: 2, executed: 3 } },
+  ]);
+  expect(text(".coverage")).toContain("3/3 test results");
+  expect(text(".coverage")).toContain("1/3 all selected tests pass");
+  expect(text(".package-groups")).toContain("1 selected file without results");
+  expect(text(".package-groups")).toContain("2 native failures excluded");
+  expect(text(".package-groups")).toContain("3 executed · 2 test definitions");
+});
+
+it("does not count the same native failures twice on older React cards", () => {
+  const { text } = page([
+    { name: "react", tests: { ...ok, upstreamTestsSeen: 24, unavailableInfra: 21, harnessIncompatible: 21 } },
+    { name: "react-dom", tests: { ...ok, upstreamTestsSeen: 401, unavailableInfra: 398, harnessIncompatible: 398 } },
+  ]);
+  expect(text(".package-groups")).toContain("21 native failures excluded");
+  expect(text(".package-groups")).toContain("398 native failures excluded");
+  expect(text(".package-groups")).not.toContain("skipped (unavailable infra)");
+});
+
+it("pairs cold Wasm and Node times with the right measured input and freshness", () => {
+  const lanes = {
+    standaloneDynamic: { ...measured, coldWasmUs: 1500, coldNodeUs: 300 },
+    standalone: { ...measured, coldWasmUs: 280, coldNodeUs: 90 },
+  };
+  const { text } = page([{ perf: { lanes }, refresh: { status: "stale" } }]);
+  const dynamic = text(".standalone-dynamic-chart");
+  expect(dynamic).toContain("Previous dynamic · warm");
+  expect(dynamic).toContain("Wasm 5 µs · Node 2 µs");
+  expect(dynamic).toContain("Previous dynamic · cold");
+  expect(dynamic).toContain("Wasm 1,500 µs · Node 300 µs");
+  expect(dynamic).not.toContain("280 µs");
+  expect(text(".standalone-precompiled-chart")).toContain("Wasm 280 µs · Node 90 µs");
+});
+
+it("omits partial, invalid, failed or mismatched cold comparisons", () => {
+  const pair = { ...measured, coldWasmUs: 130, coldNodeUs: 50 };
+  const invalid = [
+    { ...measured, coldNodeUs: 50 },
+    { ...pair, coldNodeUs: 0 },
+    { ...pair, coldWasmUs: Infinity },
+    { ...pair, coldDiagnostic: "failed <img src=x>" },
+    { ...pair, status: "result-mismatch" },
+  ];
+  const { text } = page(invalid.map((standaloneDynamic) => ({ perf: { lanes: { standaloneDynamic } } })));
+  expect(text(".cards")).not.toMatch(/cold|130 µs|50 µs|Infinity/i);
+  expect(text(".cards")).toContain("Wasm 5 µs · Node 2 µs");
+  expect(text(".cards")).toContain("Result mismatch");
+});
+
+it("reports entry timing and bytes without claiming execution or exposing compiler text", () => {
+  const sample = "This code throws an error when it is reached: <img src=x>";
+  const compile = { success: true, durationMs: 1250, binaryBytes: 2048, categories: { warning: { sample } } };
+  const { root, text } = page([{ tests: ok, compile }]);
+  expect(text(".group-title")).toContain("Compiles and validates");
+  expect(text(".entry-details")).toBe("1,250 ms elapsed · 2,048 bytes · Some code throws if reached");
+  expect(text(".rows")).toContain("3/3");
+  expect(root.querySelector(".card img")).toBeNull();
+});
+
+it("keeps timeout evidence and excludes invalid sizes and unrelated diagnostics", () => {
+  const { root, text } = page([
+    { compile: { success: true, durationMs: -1, binaryBytes: 0, errorCount: 1 } },
+    {
+      compile: { success: true, durationMs: NaN, binaryBytes: 1.5, categories: { other: { sample: "implicit any" } } },
+    },
+    { compile: { success: false, timedOut: true, durationMs: 900000, binaryBytes: 100 } },
+  ]);
+  expect(root.querySelectorAll(".entry-details")).toHaveLength(1);
+  expect(text(".entry-details")).toBe("Time limit reached · 900,000 ms elapsed");
 });

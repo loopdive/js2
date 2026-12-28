@@ -32,6 +32,8 @@ export interface CommonJsLinks {
   readonly linked: ReadonlySet<string>;
   /** Whether `require.main` is undefined, as in a program whose entry is an ES module. */
   readonly entryIsEsModule: boolean;
+  /** This file starts in an unmodified realm before any other user module can run. */
+  readonly freshModule?: boolean;
 }
 
 /** `base`, or a longer name that the file's text does not have. */
@@ -91,11 +93,13 @@ export function requireFunction(
   uses: RequireUses,
   loaders: ReadonlyMap<string, string>,
   aborts: Aborts,
+  closedModuleAlias = false,
 ): string {
   if (!uses.passesRequire) return `function ${name}(id) {\n  ${MISSING_MODULE}}\n`;
   const isOneOf = (specifiers: readonly string[]) =>
     specifiers.map((specifier) => `id === ${JSON.stringify(specifier)}`).join(" || ");
   const loads = [...loaders].map(([specifier, loader]) => `  if (${isOneOf([specifier])}) return ${loader}();\n`);
+  if (closedModuleAlias) return `function ${name}(id) {\n${loads.join("")}  ${MISSING_MODULE}}\n`;
   const missing = [...requiredSpecifiers(uses)].filter((specifier) => !loaders.has(specifier));
   const unseen = `  ${missing.length > 0 ? `if (!(${isOneOf(missing)})) ` : "return "}${aborts.call("require of a computed name")};\n`;
   return `function ${name}(id) {\n${loads.join("")}${unseen}${missing.length > 0 ? `  ${MISSING_MODULE}` : ""}}\n`;
@@ -163,7 +167,7 @@ export function linkRequireCalls(
 export const PROCESS_IMPORT = `import process from "node:process";\n`;
 
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
-function linkSource(source: ts.SourceFile, { linked, entryIsEsModule }: CommonJsLinks) {
+function linkSource(source: ts.SourceFile, { linked, entryIsEsModule, freshModule }: CommonJsLinks) {
   const names = wrapperNames(source);
   const aborts = new Aborts(source);
   const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require");
@@ -179,7 +183,8 @@ function linkSource(source: ts.SourceFile, { linked, entryIsEsModule }: CommonJs
     ),
   ];
   const leavesRequire = names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
-  const requireText = leavesRequire ? requireFunction("require", names, loaders, aborts) : "";
+  const closed = names.moduleAlias === "closed" || (freshModule === true && names.moduleAlias === "fresh");
+  const requireText = leavesRequire ? requireFunction("require", names, loaders, aborts, closed) : "";
   if (names.readsProcess) imports.push(PROCESS_IMPORT);
   return {
     prelude: imports.join("") + [...aborts.functions.values()].join("") + requireText,

@@ -51,21 +51,17 @@ def _no_next() -> None:
 
 def _require_count(count: int, wanted: int) -> None:
     if count > wanted:
-        raise ValueError(f"too many values to unpack (expected {wanted})")
+        raise ValueError(f"too many values to unpack (expected {wanted}, got {count})")
     if count < wanted:
         raise ValueError(f"not enough values to unpack (expected {wanted}, got {count})")
 
+def _require_length(length: int, wanted: int) -> None:
+    if length > wanted:
+        raise ValueError(f"too many values to unpack (expected {wanted})")
+    _require_count(length, wanted)
+
 def _division_by_zero() -> None:
     raise ZeroDivisionError("division by zero")
-
-def _floor_division_by_zero() -> None:
-    raise ZeroDivisionError("integer division or modulo by zero")
-
-def _modulo_by_zero() -> None:
-    raise ZeroDivisionError("integer modulo by zero")
-
-def _float_division_by_zero() -> None:
-    raise ZeroDivisionError("float division by zero")
 
 def _negative_shift() -> None:
     raise ValueError("negative shift count")
@@ -88,6 +84,44 @@ def _empty_pop() -> None:
 def _math_domain_error() -> None:
     raise ValueError("math domain error")
 
+def _no_operation(operator: str, left: str, right: str) -> None:
+    if left in ("str", "list", "tuple") and operator in ("+", "+="):
+        raise TypeError(f'can only concatenate {left} (not "{right}") to {left}')
+    if operator in ("*", "*=") and (left in ("str", "list", "tuple") or right in ("str", "list", "tuple")):
+        raise TypeError("can't multiply sequence by non-int of type 'NoneType'")
+    name = "** or pow()" if operator == "**" else operator
+    raise TypeError(f"unsupported operand type(s) for {name}: '{left}' and '{right}'")
+
+def _none_not_negative() -> None:
+    raise TypeError("bad operand type for unary -: 'NoneType'")
+
+def _none_not_expected(expected: str) -> None:
+    raise TypeError(f"expected {expected}, got NoneType")
+
+def _none_no_number() -> None:
+    raise TypeError("must be real number, not NoneType")
+
+def _none_not_joinable() -> None:
+    raise TypeError("can only join an iterable")
+
+def _none_not_unpacked() -> None:
+    raise TypeError("cannot unpack non-iterable NoneType object")
+
+def _none_not_subscriptable() -> None:
+    raise TypeError("'NoneType' object is not subscriptable")
+
+def _none_takes_no_items() -> None:
+    raise TypeError("'NoneType' object does not support item assignment")
+
+def _none_not_iterable() -> None:
+    raise TypeError("'NoneType' object is not iterable")
+
+def _none_contains_nothing() -> None:
+    raise TypeError("argument of type 'NoneType' is not a container or iterable")
+
+def _none_has_no_length() -> None:
+    raise TypeError("object of type 'NoneType' has no len()")
+
 def _no_attribute(name: str) -> None:
     raise AttributeError(f"'NoneType' object has no attribute '{name}'")
 
@@ -96,7 +130,7 @@ def _no_attribute_to_set(name: str) -> None:
 
 def _float_floor_division(left: float, right: float) -> float:
     if right == 0.0:
-        raise ZeroDivisionError("float floor division by zero")
+        _division_by_zero()
     rest = _remainder(left, right)
     quotient = (left - rest) / right
     if rest != 0.0 and (right < 0.0) != (rest < 0.0):
@@ -108,7 +142,7 @@ def _float_floor_division(left: float, right: float) -> float:
 
 def _float_modulo(left: float, right: float) -> float:
     if right == 0.0:
-        raise ZeroDivisionError("float modulo by zero")
+        _division_by_zero()
     rest = _remainder(left, right)
     if rest == 0.0:
         return _with_sign(0.0, right)

@@ -5,6 +5,7 @@ import type { StagedLibrary } from "../libraries.js";
 import { COLLECTIONS, COLLECTIONS_ABC } from "./collections.js";
 import { DATACLASSES } from "./dataclasses.js";
 import { EXCEPTIONS } from "./exceptions.js";
+import { RANDOM } from "./random.js";
 import { CLOCKS, TIME } from "./time.js";
 import { TOOLS } from "./tools.js";
 import { TYPING } from "./typing.js";
@@ -20,6 +21,7 @@ export const STANDARD: StagedLibrary = {
     ["typing", TYPING],
     ["typing_extensions", TYPING],
     ...TOOLS,
+    ...RANDOM,
   ]),
-  kernels: CLOCKS,
+  kernels: [CLOCKS],
 };

@@ -3,7 +3,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { bitwiseRange } from "../analysis/index-bounds/values.js";
+import { rangeByLiterals } from "../analysis/index-bounds/values.js";
 import { type IntegerRange, unionRange } from "../analysis/integer-range.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
@@ -47,7 +47,7 @@ export function elementRanges(program: ElementRangeProgram): (read: ts.Expressio
     const node = value && skipOuterExpressions(value);
     if (!node || !ts.isBinaryExpression(node)) return undefined;
     if (node.operatorToken.kind !== ts.SyntaxKind.PercentToken) {
-      const bits = bitwiseRange(node);
+      const bits = rangeByLiterals(node);
       return bits && { range: bits, dividends: [] };
     }
     const divisor = staticIntegerRange({ oracle }, node.right);

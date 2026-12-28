@@ -328,8 +328,9 @@ export class ExpressionParser {
     const { position } = token;
     switch (token.kind) {
       case "int":
+        return { kind: "int", value: token.value, text: token.text.replaceAll("_", ""), position };
       case "float":
-        return { kind: token.kind, value: token.value, position };
+        return { kind: "float", value: token.value, position };
       case "str":
       case "format":
         return this.text(token);

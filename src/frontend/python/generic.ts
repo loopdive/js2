@@ -13,11 +13,20 @@ import { PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
 import { isOwnCode, TEXTS_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
-import { eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
+import { adapted, eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
 import { valuesOf } from "./names.js";
-import type { Expression, ExpressionOf, FunctionDefinition, Node, Statement, StatementOf } from "./syntax.js";
-import { holdsObjects } from "./type-parts.js";
-import { keyOf, ReferenceType, type ValueType } from "./types.js";
+import { anyOfObject } from "./objects/conversions.js";
+import { isInteger, shortInteger } from "./objects/integer-values.js";
+import type {
+  Expression,
+  ExpressionOf,
+  FunctionDefinition,
+  Node,
+  Parameter,
+  Statement,
+  StatementOf,
+} from "./syntax.js";
+import { INTEGER, isInt, isList, keyOf, OBJECT, ReferenceType, type ValueType, holdsObjects } from "./types.js";
 
 /** What a parameter always is in the function made for a call. */
 export type Constant =
@@ -32,7 +41,7 @@ export interface GenericFunction {
   readonly definition: FunctionDefinition;
 }
 
-type Argument = PythonValue | Constant;
+export type Argument = PythonValue | Constant;
 export type ArgumentType = ValueType | Constant;
 
 export const isConstant = (type: ArgumentType): type is Constant =>
@@ -61,10 +70,40 @@ export function callGeneric(
   // A default that is a name would be looked up in the program.
   if (parameters.some(({ rest, standard }) => rest || standard?.kind === "name"))
     refuse(`${module.name}.${name}() is not supported`, at);
-  const args = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower)).map((arg, index) =>
-    "id" in arg ? given(arg, index) : arg,
+  const written = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower));
+  const args = written.map((arg, index) =>
+    "id" in arg ? given(forParameter(body, module, parameters[index]!, arg), index) : arg,
   );
-  return callInstance(body, { module, definition }, args, at);
+  return callInstance(body, { module, definition }, besideLists(body, parameters, args), at);
+}
+
+/** The parameters of the library with which its code only counts, where it writes no type. */
+const COUNTS: ReadonlySet<string> = new Set(["n", "lo", "hi", "indent", "width", "max_lines", "tabsize"]);
+
+/** `value` as code of the library takes it that declares an `int`, counts with it or takes an `Any`. */
+function forParameter(
+  body: PythonBody,
+  module: PythonModule,
+  { name, annotation }: Parameter,
+  value: PythonValue,
+): PythonValue {
+  if (value.type === OBJECT && module.isRewritten) return anyOfObject(body, value);
+  return annotation || COUNTS.has(name) ? shortInteger(body, value) : value;
+}
+
+/** An integer beside a list goes into that or is compared with what is there, so both have to hold integers of one kind. */
+function besideLists(
+  body: PythonBody,
+  parameters: readonly Parameter[],
+  args: readonly Argument[],
+): readonly Argument[] {
+  const isItem = (arg: Argument, index: number): arg is PythonValue =>
+    "id" in arg && isInt(arg.type) && !COUNTS.has(parameters[index]!.name) && !parameters[index]!.annotation;
+  const lists = args.flatMap((arg) => ("id" in arg && isList(arg.type) && isInt(arg.type.element) ? arg.type : []));
+  if (args.some((arg, index) => isItem(arg, index) && isInteger(arg)))
+    for (const list of lists) if (list.element === "int") body.runtime!.knowledge.lengthen(keyOf(list), 0);
+  const isLong = lists.some(({ element }) => element === INTEGER);
+  return args.map((arg, index) => (isLong && isItem(arg, index) ? adapted(body, arg, INTEGER) : arg));
 }
 
 /** Call `generic` with `args`, one for each parameter. */
@@ -185,6 +224,7 @@ function hasDefault(body: PythonBody, name: string): boolean {
 /** The questions about the values of an iterable that the code in `iterables.ts` can ask. */
 const QUESTIONS: Readonly<Record<string, (element: ValueType | undefined) => boolean>> = {
   _gives_float: (element) => element === "float",
+  _gives_int: (element) => element === "int" || element === "bool",
   /** Whether their comparison can run code of the program. */
   _have_code: (element) => element !== undefined && typeof element !== "string",
 };

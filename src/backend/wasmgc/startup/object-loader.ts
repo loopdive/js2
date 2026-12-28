@@ -14,6 +14,7 @@ import { type FreeIndices, ModuleAdditions } from "../module-additions.js";
 import { OBJECT, repeat, setGlobal } from "./code.js";
 import { call, get, I32, i32, op, set, tee, when } from "../../../wasm/model/instruction-builders.js";
 import { StreamReader } from "./stream-reader.js";
+import { markWeakRoots } from "./weak-roots.js";
 import { ObjectStream } from "./object-stream.js";
 import { nullOf, type ObjectTypes, slotAt } from "./object-types.js";
 import type { StartedHeap, StartedValue } from "./started-heap.js";
@@ -27,6 +28,9 @@ export interface Loaded {
   /** The program's globals that hold an object the loader makes. */
   readonly globals: readonly { readonly index: number; readonly type: ValType; readonly object: number }[];
 }
+
+const numbersIn = (values: readonly StartedValue[]): (number | bigint)[] =>
+  values.flatMap((value) => (value.kind === "number" ? [value.value] : []));
 
 export class ObjectLoader {
   readonly module: ModuleAdditions;
@@ -67,7 +71,15 @@ export class ObjectLoader {
       return [...this.#reader.read(type), setGlobal(index)];
     });
     const functions = [...this.#functions].flatMap(([funcIdx, number]) => this.#reader.setFunction(number, funcIdx));
-    return [...functions, ...known, ...made, ...filled, ...set];
+    return [
+      ...functions,
+      ...known,
+      ...made,
+      ...filled,
+      ...set,
+      ...[...constants.unfilled].flatMap((array) => this.#fillArray(array)),
+      ...markWeakRoots(this.#loaded),
+    ];
   }
 
   #number(object: number): number {
@@ -150,8 +162,7 @@ export class ObjectLoader {
     const definition = this.#loaded.types.get(type)!;
     const element = slotAt(definition, 0)?.type;
     if (definition.kind === "array" && !nullOf(element)) {
-      const numbers = values.flatMap((value) => (value.kind === "number" ? [value.value] : []));
-      this.#stream.numbers(element, numbers);
+      this.#stream.numbers(element, numbersIn(values));
       return;
     }
     if (definition.kind === "array") this.#stream.int(values.length);
@@ -167,8 +178,29 @@ export class ObjectLoader {
     }
     const next = call(this.#reader.next);
     if (nullOf(slots[0]!.type)) return this.#referencesMaker(name, typeIdx, slots[0]!.type);
-    const dataIdx = this.module.free.data + 1;
-    return this.module.function(name, OBJECT, [next, next, { op: "array.new_data", typeIdx, dataIdx }]);
+    return this.module.function(name, OBJECT, [next, next, this.#arrayFromData(typeIdx)]);
+  }
+
+  #arrayFromData(typeIdx: number): Instr {
+    return { op: "array.new_data", typeIdx, dataIdx: this.module.free.data + 1 };
+  }
+
+  /** Copies its numbers into an array of the constants. What is zero at its end is there already. */
+  #fillArray(object: number): Instr[] {
+    const { heap, types, constants } = this.#loaded;
+    const { type: typeIdx, values } = heap.objects[object]!;
+    const { type } = slotAt(types.get(typeIdx)!, 0);
+    const numbers = numbersIn(values);
+    let length = numbers.length;
+    while (length && !numbers[length - 1]) length--;
+    const offset = this.#stream.putArray(type, numbers.slice(0, length));
+    const { code } = constants.value({ kind: "ref", typeIdx }, { kind: "object", object })!;
+    // prettier-ignore
+    return [
+      ...code, i32(0),
+      i32(offset), i32(length), this.#arrayFromData(typeIdx), i32(0),
+      i32(length), { op: "array.copy", dstTypeIdx: typeIdx, srcTypeIdx: typeIdx },
+    ];
   }
 
   #referencesMaker(name: string, typeIdx: number, element: ValType): number {

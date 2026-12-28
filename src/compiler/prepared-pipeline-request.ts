@@ -10,6 +10,7 @@ import type { WasmModule } from "../ir/types.js";
 import {
   type CompileTargetProfile,
   defersTopLevelInit,
+  linearMemoryOf,
   preparedBackendTarget,
   resolveCompileTargetProfile,
 } from "../target-profile.js";
@@ -18,13 +19,13 @@ import {
   type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./ir-program-presentation.js";
-import { isLibrarySource } from "../ir/realm-library/program-parts.js";
+import { standsApart } from "../ir/realm-library/program-parts.js";
 import type { ts } from "../ts-api.js";
 import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedPresentationPolicy } from "./prepared-provider-census.js";
 
 export type PreparedPipelineInput = PipelineInput &
-  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "joinSources"> & {
+  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "joinSources" | "tellLinearOnlyStep"> & {
     /** (#8894) The modules an `import()` of a single-source program may load. */
     readonly importableModules?: readonly ts.SourceFile[];
     /** (#9668) Lower the program for linear memory too, or (#9840) make a library that such programs can be on. */
@@ -41,11 +42,11 @@ export function preparedPresentationRequest(
   const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
   return {
     preparation: {
-      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
-      // import and the sources of its literal dynamic-code sites.
+      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, (#10175) the code it
+      // has for other realms, the modules it may import and the sources of its literal dynamic-code sites.
       sourceFiles: multiAst?.sourceFiles ?? [
         entryAst.sourceFile,
-        ...input.userSourceFiles.filter(isLibrarySource),
+        ...input.userSourceFiles.filter(standsApart),
         ...(input.importableModules ?? []),
         ...(literalDynamicCodeSources ?? []).map((row) => row.source),
       ],
@@ -59,6 +60,7 @@ export function preparedPresentationRequest(
       yieldsToHost: options.hostServices === true && targetProfile.environment !== "wasi",
       literalDynamicCodeSources,
       joinSources: input.joinSources,
+      tellLinearOnlyStep: input.tellLinearOnlyStep,
     },
     backendOptions,
     output: {
@@ -67,6 +69,7 @@ export function preparedPresentationRequest(
       entryAst,
       diagnosticAnchor: input.diagnosticAnchor,
       sourcesContent: input.sourcesContent,
+      completeModule: input.completeModule,
     },
   };
 }
@@ -79,6 +82,7 @@ export function preparedPipelineArtifacts(
     binary: result.binary,
     ...(result.regExpModule && { regExpModule: result.regExpModule }),
     ...(result.libraryModule && { libraryModule: result.libraryModule }),
+    ...(result.programPart && { programPart: result.programPart }),
     wat: result.wat,
     dts: result.dts,
     importsHelper: result.importsHelper,
@@ -98,7 +102,6 @@ export function preparedPipelineArtifacts(
     hasTopLevelStatements: result.hasTopLevelStatements,
     startedWhileCompiling: result.startedWhileCompiling,
     exportSignatures: result.exportSignatures,
-    exportBoundaryPolicies: result.exportBoundaryPolicies,
     adapterManifest: result.adapterManifest,
     explanation: result.explanation,
   };
@@ -109,7 +112,7 @@ export function inLinearMemory<
   Output extends { readonly options: CompileOptions; readonly errors: CompileError[] },
   Form extends { targetProfile: CompileTargetProfile },
 >(output: Output, form: Form): { output: Output; form: Form } {
-  const options: CompileOptions = { ...output.options, target: "linear" };
+  const options: CompileOptions = { ...output.options, ...linearMemoryOf(output.options) };
   const targetProfile = resolveCompileTargetProfile(options);
   return { output: { ...output, options, errors: [...output.errors] }, form: { ...form, targetProfile } };
 }

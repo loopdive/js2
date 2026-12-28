@@ -1,26 +1,21 @@
 # Octane harness (#874)
 
-The [worker](worker-js2.mjs) uses the Prepared entry for the `ir` lane.
-The other js2 lanes load [the direct-path default](../../scripts/lib/direct-path.mjs).
-The historical lane name `gc` leaves the target unspecified, which now selects
-standalone. It does not select the retired JavaScript-host target.
-
 Runs a DOM-free subset of [Octane v9](https://github.com/chromium/octane)
-on node (V8, the 1× reference) and on js2 (lane `ir`), with Octane's own
+on node (V8, the 1× reference) and on js2 (lanes `ir`, `ir-linear` and `native`), with Octane's own
 reference constants and validation checks, so a js2 Richards score is directly
 comparable to published Octane numbers (e.g. NightMonkey, VMIL 2026: Richards
 AOT ~16.4k vs native JIT ~28k; Porffor passes only richards at 1470).
 
 ```bash
 pnpm run benchmark:octane:fetch        # pinned sources → .octane-cache/<commit>/, SHA256-verified
-pnpm run benchmark:octane              # all benches × node, ir, porffor
+pnpm run benchmark:octane              # all benches × node, ir, ir-linear, native, porffor
 pnpm run benchmark:octane -- --only richards,deltablue --lanes node,ir --timeout 300
 pnpm run benchmark:octane -- --only richards --tamper   # self-test: must report wrong-result
 ```
 
 Output: `benchmarks/results/octane-latest.json` + `octane-<timestamp>.json`
-(both gitignored). `pnpm run refresh:benchmarks:octane` runs the lanes `node`
-and `ir` and writes `benchmarks/results/octane.json`, the file the website shows;
+(both gitignored). `pnpm run refresh:benchmarks:octane` runs every lane but
+`porffor` and writes `benchmarks/results/octane.json`, the file the website shows;
 `benchmark-refresh.yml` does this on main (#9435), so do not commit it by hand.
 The merge queue's speed guard (`benchmarks/speed-guard/`, #9322) builds on its driver.
 
@@ -58,6 +53,8 @@ worker becomes a `skipped` row whose `reason` names the phase:
 | --- | --- | --- |
 | `node` | `worker-node.mjs` | driver as a plain script in a fresh node process; calibrates `reps` so one call ≥ 50 ms |
 | `ir` | `worker-js2.mjs` | `target: "standalone"` through the Prepared whole-program front door (`src/test262/test262-prepared-entry.ts`, `wholeProgram: { kind: "prepared-program-required" }`) — the IR-only path test262's `TEST262_COMPILER_PATH=ir` measures. The driver is written as TypeScript with number signatures on its two exports, because only a typed export is host-callable on this path. The row records `irEmitted` (proof the binary is the Prepared emission) and `irAbortBodies` / `irAbortSample` (functions compiled to the run-time abort, with the refusal reason). |
+| `ir-linear` | `worker-js2.mjs` | the same with `target: "linear"` |
+| `native` | `worker-native.mjs` | the module of `ir-linear` as an executable, as `js2 --native` builds it; needs `ir-linear` in the same run and clang. The program times itself |
 | `porffor` | `worker-porffor.mjs` | `$PORFFOR_DIR/porf` (default `/home/user/porffor`); `skipped` when absent |
 
 The node row's `reps` is passed to every other lane (identical work). Each row
@@ -78,7 +75,7 @@ for reproduction.
   JSON `methodology` field (fixed reps instead of a 1 s window, N=5, splay
   latency not measured, arithmetic mean over the two parts of crypto /
   earley-boyer).
-- **Cold** (`coldUs`, lane `ir` and its node reference): a fresh process per
+- **Cold** (`coldUs`, the js2 lanes and their node reference): a fresh process per
   sample, from the program in memory to the end of its first run
   (`benchmarks/cold/`). `minUsPerRun` is the warm time.
 - **Absolute numbers are instance-specific.** The JSON records `uptime` and

@@ -22,6 +22,7 @@ import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const wideFields = (object: string) =>
   Array.from({ length: RECORD_WIDTH }, (_, i) => `${object}.wide${i} = ${i};`).join(" ");
@@ -320,7 +321,8 @@ function checkAllocationSites(mod: WasmModule, receiverLayouts: boolean) {
     });
     expect(allocations, name).toBe(selected && receiverLayouts ? 1 : 0);
     expect(calls.has(factory), name).toBe(selected && !receiverLayouts);
-    expect(calls.has(ordinary), name).toBe(!selected);
+    // `inherit` leaves the allocation to the shared call of `Object.create` (#9600).
+    expect(calls.has(ordinary), name).toBe(!selected && name !== "inherit");
   }
   const shared = mod.functions.findIndex((fn) => fn.name === "__construct:1");
   expect(callsFrom(mod, "make").has(shared), "make").toBe(true);
@@ -480,7 +482,7 @@ async function run(
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     const instance = new WebAssembly.Instance(mod);
     (instance.exports.__module_init as () => void)();
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     return { captured, instance, digest: createHash("sha256").update(result.binary).digest("hex") };
   } finally {
@@ -668,6 +670,8 @@ it("keeps live values and enumeration order through profiled reads and materiali
       total += read(item);
     }
     note(total); note(alias.f); note(mixed(item)); keys(alias);
+    // Unlike the list of the keys, this one builds the property table.
+    note(Object.getOwnPropertyNames(alias).length);
     item.amount = 91; note(mixed(alias)); keys(item);
     Object.defineProperty(alias, "amount", { get: function() { return 73; } });
     note(mixed(item));
@@ -864,7 +868,7 @@ it("constructs an initialized record on a cached parent hit and runs the live su
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(spy.mock.calls.at(-1)?.[0]);
+    const mod = structuredClone(lastEmitted(spy));
     if (!mod) throw new Error("Missing Wasm emission");
     const suffix = mod.functions.findIndex(({ name }) => name.endsWith("__initialized_record"));
     expect(suffix).toBeGreaterThanOrEqual(0);
@@ -1096,7 +1100,7 @@ it("directly allocates shared field values in a nested no-argument construction"
     const result = await compileFixture(subject + "\nexport { witness, Record };", driver);
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(spy.mock.calls.at(-1)?.[0]);
+    const mod = structuredClone(lastEmitted(spy));
     if (!mod) throw new Error("Missing Wasm emission");
     const sharedRow = mod.globals.findIndex(({ name }) => name === "recordSharedParentRow");
     expect(sharedRow).toBeGreaterThanOrEqual(0);

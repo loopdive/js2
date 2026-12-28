@@ -7,10 +7,10 @@
  * The closures one call can reach share their calls' form, so they are decided together, with everything else those
  * calls' other callees are called by.
  */
-import { forEachOwnScopeUse, isOfTheCall } from "../../shared/body-references-own-this.js";
 import type { KnownClosure } from "../../shared/known-closures.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
+import { ignoresItsCall } from "./constant-callees.js";
 import { isNumber, objectsOf, onlyHolds } from "../analysis/object-flow/known.js";
 import { type FunctionLocalDeclaration, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { takesConstantType } from "./number-parameters.js";
@@ -95,17 +95,14 @@ function plainClosures(source: ts.SourceFile): ReadonlySet<Closure> {
 const isClosure = (node: ts.Node): node is Closure =>
   ts.isArrowFunction(node) || ts.isFunctionExpression(node) || isFunctionLocalDeclaration(node);
 
-const isPlain = ({ kind, name, asteriskToken, modifiers, type, parameters, body }: Closure): boolean =>
+const isPlain = (fn: Closure): boolean =>
   // An expression's own name is a binding that its calls would have to pass on.
-  (kind === ts.SyntaxKind.FunctionDeclaration || !name) &&
-  !asteriskToken &&
-  !modifiers?.length &&
-  !type &&
-  parameters.every(
-    ({ name, initializer, dotDotDotToken, questionToken, type }) =>
-      ts.isIdentifier(name) && !initializer && !dotDotDotToken && !questionToken && !type,
+  (ts.isFunctionDeclaration(fn) || !fn.name) &&
+  !fn.type &&
+  fn.parameters.every(
+    ({ name, initializer, questionToken, type }) => ts.isIdentifier(name) && !initializer && !questionToken && !type,
   ) &&
-  !forEachOwnScopeUse([body], isOfTheCall, () => true);
+  ignoresItsCall(fn);
 
 export function knownClosureSignature({ parameters, result }: KnownClosure): IrClosureSignature {
   const typeOf = (type: KnownClosure["result"]): IrType => (type === "number" ? irVal({ kind: "f64" }) : irDynamic());

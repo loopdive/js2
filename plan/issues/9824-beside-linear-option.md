@@ -49,4 +49,4 @@ name.
 ## Limits
 
 - Programs with exported functions gain no time. One bridge for both targets would change that.
-- Only with target `standalone`. A WASI command for both targets is not offered.
+- A WASI command for both targets: since #9915.

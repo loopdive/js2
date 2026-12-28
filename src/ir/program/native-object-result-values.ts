@@ -15,7 +15,6 @@ import {
   nativeValueBufferSelected,
   nativeValueOriginal,
   type NativeValueDefinitions,
-  type NativeValueOccurrence,
 } from "./native-value-definitions.js";
 export function objectResultDefinitions(
   demands: NativeStringValueDemands,

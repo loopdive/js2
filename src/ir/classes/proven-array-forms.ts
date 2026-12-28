@@ -121,7 +121,7 @@ export class GrowingArray extends ProvenArray {
     const { builder } = this;
     const others = this.#readOthers();
     const present = () => read(builder.emitBox(others, irDynamic()));
-    return builder.emitIfElseValue(builder.emitRefIsNull(others), none, present, type);
+    return builder.emitIfElseValue(builder.emitRefIsNull(others), none, present, type, "else");
   }
 
   /** The second array, made for the first key that needs it. */

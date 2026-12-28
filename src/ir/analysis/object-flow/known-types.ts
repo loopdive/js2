@@ -6,6 +6,7 @@
 import type ts from "typescript";
 import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
+import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { Evaluation } from "./evaluation.js";
@@ -41,9 +42,12 @@ export interface Assumptions {
   readonly modules?: ProgramModules;
   readonly guardsKeys?: boolean;
   readonly suppliedGlobals?: readonly string[];
+  readonly hasLibrary?: boolean;
   readonly audit?: Audit;
   /** How many calls the analysis follows before it gives up. */
   readonly mostCalls?: number;
+  /** Counts what the analysis does, for a report. */
+  readonly work?: AnalysisWork;
 }
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
@@ -51,13 +55,15 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
   !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && types.has("int32"));
 
 /**
- * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations.
+ * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations. For a
+ * parameter, that is all it ever holds; for the name in its declaration (#9876), only what the calls pass.
  * (#8948) `isCompiled`: the file is compiled as a program of its own, so nobody calls a function that it neither calls
  * nor exports, as others may in a library, and what it exports as a function can only be called.
  * (#9045) `isScript`: the file is a script in spite of an `export`.
  * (#9165) `modules`: the program that the file is the entry of. Without it, the file counts as all of the program.
  * (#9512) `guardsKeys`: a key that the source does not spell finds no built-in, but undefined (`CompileOptions.guardKeys`).
  * (#9755) `suppliedGlobals`: what code outside the analysis has defined on the global object before the program runs.
+ * (#10151) `hasLibrary`: a library's code runs with the file, and may store in the objects that it gets.
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => true, source, checker, assumptions)!;
@@ -91,8 +97,10 @@ export function knownTypesWhile(
     modules = onlyModule(source),
     guardsKeys = false,
     suppliedGlobals = [],
+    hasLibrary = false,
     audit,
     mostCalls = Number.POSITIVE_INFINITY,
+    work,
   }: Assumptions = {},
 ): KnownTypes | undefined {
   const index = indexSources(source, checker, isScript, modules, audit !== undefined);
@@ -116,6 +124,8 @@ export function knownTypesWhile(
   );
   const { flow, names } = evaluation;
   flow.callsLeft = mostCalls;
+  flow.outside.mayStore = hasLibrary;
+  flow.work = work;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
   let hasRunFromOutside = false;

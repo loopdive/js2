@@ -1,9 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The static types of Python values and the IR types that carry them. */
-import { irVal, irVec, type IrType } from "../../ir/core/types.js";
+import { asVal, irVal, irVec, type IrType } from "../../ir/core/types.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { InstanceType } from "./classes.js";
 import type { IteratorType } from "./iterators.js";
+import type { PythonModule } from "./module.js";
+import type { OpenType } from "./open-types.js";
+import type { Node } from "./syntax.js";
 import type { OptionalType } from "./optionals.js";
 import type { UnionType } from "./unions.js";
 import type { DictType, ViewType } from "./dictionaries.js";
@@ -32,18 +35,23 @@ export type ValueType =
   | DictType
   | SetType
   | ViewType
-  | ObjectType;
+  | ObjectType
+  | IntegerType
+  | OpenType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 
 export const isNumeric = (type: ValueType): boolean => type === "int" || type === "float" || type === "bool";
 export const irTypeOf = (type: ValueType): IrType => (typeof type === "string" ? SCALARS[type] : type.irType);
 
+/** Whether values of this type in the IR are addresses, such as those of CPython's objects. */
+export const isAddress = (type: IrType): boolean => asVal(type)?.kind === "i32";
+
 export const keyOf = (type: ValueType): string => (typeof type === "string" ? type : type.key);
 
 /** What a variable of the module holds: a number, or a reference in the one form for all types. */
 export const sharedStorage = (type: ValueType): IrType =>
-  isNumeric(type) || type === OBJECT ? irTypeOf(type) : EXTERNREF;
+  isNumeric(type) || isCounted(type) ? irTypeOf(type) : EXTERNREF;
 
 /** What a list holds: a bool as a number, since lists have no `i32`. */
 export const elementStorage = (type: ValueType): IrType => (type === "bool" ? F64 : sharedStorage(type));
@@ -64,6 +72,14 @@ export abstract class ReferenceType {
     this.listed ??= new ListType(this);
     return this.listed;
   }
+
+  /** The types of what a value has inside. Those of an `Any` never have code of the program. */
+  get inside(): readonly ValueType[] {
+    return [];
+  }
+
+  /** The type of a container like those of this type with `inside`. Only types of containers have this. */
+  containing?(module: PythonModule, inside: readonly ValueType[], at: Node): ValueType;
 
   /** Whether its values have a hash. */
   get canBeKey(): boolean {
@@ -91,12 +107,48 @@ class ObjectType extends ReferenceType {
 
 export const OBJECT = new ObjectType();
 
+/** An integer of any length (`objects/integers.ts`). It can hold a reference to an object, too. */
+class IntegerType extends ReferenceType {
+  readonly irType = F64;
+  readonly key = "integer";
+
+  override get canBeKey(): boolean {
+    return true;
+  }
+
+  /** Python has one type for all integers. */
+  override toString(): string {
+    return "int";
+  }
+}
+
+export const INTEGER = new IntegerType();
+
+/** Whether values of `type` are Python's `int`, short or not. */
+export const isInt = (type: ValueType): boolean => type === "int" || type === INTEGER;
+
+export const partsOf = (type: ValueType): readonly ValueType[] => (typeof type === "string" ? [] : type.inside);
+
+/** Whether a value of `type` is an object of CPython or has one inside, which only another object can hold. */
+export const holdsObjects = (type: ValueType): boolean => type === OBJECT || partsOf(type).some(holdsObjects);
+
+/** Whether a value of `type` can be a reference to one of CPython's objects, which these count. */
+export const isCounted = (type: unknown): boolean => type === OBJECT || type === INTEGER;
+
 export class ListType extends ReferenceType {
   readonly irType: IrType;
 
   constructor(readonly element: ValueType) {
     super();
     this.irType = irVec(elementStorage(element));
+  }
+
+  override get inside(): readonly ValueType[] {
+    return [this.element];
+  }
+
+  override containing(_: PythonModule, [element]: readonly ValueType[]): ListType {
+    return listOf(element!);
   }
 
   override get key(): string {

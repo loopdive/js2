@@ -3,11 +3,12 @@
 import { refuse } from "../diagnostics.js";
 import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
 import { isInstanceOf } from "./attributes.js";
+import { type Completion, resumed } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
 import type { Scope } from "./scope.js";
-import { type Completion, runStatements } from "./statements.js";
+import { runStatements } from "./statements.js";
 import { textOf } from "./text.js";
 import { type ClassObject, type Instance, str } from "./values.js";
 
@@ -24,8 +25,9 @@ export function runRaise(run: Evaluator, scope: Scope, { error, ...at }: Stateme
 
 /** As a report names it. */
 function nameOf(type: ClassObject): string {
-  const module = type.find("__module__");
-  return module?.kind === "str" ? `${module.value}.${type.name}` : type.name;
+  const [module, name] = [type.find("__module__"), type.find("__qualname__")];
+  const shown = name?.kind === "str" ? name.value : type.name;
+  return module?.kind === "str" ? `${module.value}.${shown}` : shown;
 }
 
 export function runTry(run: Evaluator, scope: Scope, at: StatementOf<"try">): Completion {
@@ -39,13 +41,14 @@ export function runTry(run: Evaluator, scope: Scope, at: StatementOf<"try">): Co
     if (own) return own;
     throw error;
   }
-  return runStatements(run, scope, at.last) ?? end;
+  // Unless that leaves the block in a way of its own.
+  return resumed(run, runStatements(run, scope, at.last), "end", () => end, at);
 }
 
 function handling(run: Evaluator, scope: Scope, at: StatementOf<"try">): Completion {
   const reaches = (name: string): boolean => at.last.length > 0 || isCaught(run, scope, at, name);
   const { end, raised } = contained(run, () => runStatements(run, scope, at.body), LATER, at, reaches);
-  if (!raised) return end ?? runStatements(run, scope, at.otherwise);
+  if (!raised) return resumed(run, end, "end", () => runStatements(run, scope, at.otherwise), at);
   const value = exceptionOf(run, raised);
   const handler = at.handlers.find(({ type }) => !type || isInstanceOf(run, value, evaluate(run, scope, type), type));
   if (!handler) throw raised;
@@ -100,7 +103,7 @@ export function contained(
       raised = error;
     }
   });
-  if (mayRaise(code, reaches)) refuse(refusal, at);
+  if (mayRaise(run, code, reaches)) refuse(refusal, at);
   run.residual.append(code);
   return raised ? { raised } : { end };
 }
@@ -108,22 +111,24 @@ export function contained(
 const HARMLESS_CALLS = /^((?:kernel|webgpu)_\w+|print|str|len|range|float|abs|min|max|append)$/;
 
 /** Whether some of this code of a residual program can raise what Python would raise there, too. */
-function mayRaise(code: unknown, reaches: (exception: string) => boolean): boolean {
+function mayRaise(run: Evaluator, code: unknown, reaches: (exception: string) => boolean): boolean {
   if (typeof code !== "object" || code === null) return false;
-  if (Array.isArray(code)) return code.some((part) => mayRaise(part, reaches));
+  if (Array.isArray(code)) return code.some((part) => mayRaise(run, part, reaches));
   const node = code as Statement | Expression;
-  if (node.kind === "index") return true;
+  if (node.kind === "index" && !run.residual.found.has(node)) return true;
   if ((node.kind === "arithmetic" || node.kind === "augmented") && !"+-*".includes(node.operator)) return true;
   if (node.kind === "call") {
     const { callee } = node;
     if (!("name" in callee) || !HARMLESS_CALLS.test(callee.name)) return true;
+    // Of a list, which can be empty.
+    if (/^m(ax|in)$/.test(callee.name) && node.args.length === 1) return true;
   }
   // The limits of a library, which Python does not know.
   if (node.kind === "raise") {
     const name = nameRaised(node.error!);
     return !name || (name !== "NotImplementedError" && reaches(name));
   }
-  return Object.values(node).some((part) => mayRaise(part, reaches));
+  return Object.values(node).some((part) => mayRaise(run, part, reaches));
 }
 
 const nameRaised = (error: Expression): string | undefined =>

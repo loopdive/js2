@@ -13,6 +13,9 @@ export type BuildPreference = "fast" | "compact" | "quick-build";
  */
 export type LaneWidth = 128 | "open";
 
+/** (#10170) `CompileOptions.optimizer`: what optimizes the finished module in front of Binaryen. */
+export type ModuleOptimizer = "llvm";
+
 /** What the compile options leave to the passes over the IR. No choice changes a result. */
 export interface BuildChoices {
   /** (#9027) `CompileOptions.prefer`. */
@@ -30,10 +33,15 @@ export const buildChoices = ({ prefer, laneWidth, threads }: BuildChoices): Buil
 });
 
 export interface BuildLimits {
-  /** (#9354) Whether the passes over the IR and Binaryen run: what a program that runs once does not gain back. */
+  /**
+   * (#9354) Whether the passes over the IR and Binaryen run: what a program that runs once does not gain back. (#10013) The
+   * ones that its results depend on always run: dead-code elimination, realm copies and proper tail calls.
+   */
   readonly optimizes: boolean;
   /** Whether a loop over numbers may run several iterations at once, beside the loop for the rest. */
   readonly groupsIterations: boolean;
+  /** Whether a loop whose bounds may be any number runs in one of two copies, by a check of them in front (#9659). */
+  readonly checksLoopBounds: boolean;
   /** How many levels of its calls of itself a small function takes into its own body (#9381). */
   readonly recursionLevels: number;
   /** Whether a function gets a version for the kinds that its parameters seem to have (#9569). */
@@ -54,6 +62,7 @@ export interface BuildLimits {
 const BALANCED: BuildLimits = Object.freeze({
   optimizes: true,
   groupsIterations: true,
+  checksLoopBounds: true,
   recursionLevels: 3,
   guessesParameters: true,
   lengthVersionValues: 256,
@@ -68,6 +77,7 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
   compact: Object.freeze({
     ...BALANCED,
     groupsIterations: false,
+    checksLoopBounds: false,
     recursionLevels: 0,
     guessesParameters: false,
     lengthVersionValues: 0,

@@ -12,7 +12,7 @@ import { tryOut } from "./trial/trial-run.js";
 import { type BuiltIn, UNKNOWN, type Value } from "./trial/values.js";
 
 /** More candidates than this at one site are a table of programs, which each would join the compiled one. */
-const MAX_TEXTS = 16;
+export const MAX_TEXTS = 16;
 /** (#9264) The tables one file may have: in characters, and in texts of `eval` that make functions and call them. */
 const MAX_RUNS_OF_FILE = 640;
 const MAX_CHARACTERS_OF_FILE = 200_000;

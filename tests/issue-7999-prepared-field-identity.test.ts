@@ -11,6 +11,7 @@ import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -115,7 +116,7 @@ it("guards direct and saved property comparisons without replaying getters or co
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     const instance = new WebAssembly.Instance(mod);
     expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     observe(structuredClone(captured));
   } finally {

@@ -1,30 +1,38 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** An imported Python module: the TypeScript module for its exports, and its code in the program that imports it. */
 import { IrFunctionBuilder } from "../../../ir/builder.js";
-import { irUnitFuncRef } from "../../../ir/core/callable-bindings.js";
+import { irIntrinsicFuncRef, irUnitFuncRef } from "../../../ir/core/callable-bindings.js";
 import type { IrClassShape, IrFunction, IrValueId } from "../../../ir/core/nodes.js";
 import { irTypeEquals, type IrType } from "../../../ir/core/types.js";
 import type { IrProgramSourcePreparation } from "../../../ir/prepared-program/program-source.js";
 import type { ProgramAbiDerivedUnitRecord } from "../../../ir/program/abi.js";
 import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
+import { REALM_RAISED_ERROR, REALM_TYPE_ERROR } from "../../../shared/contracts/realm-error-contracts.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../../shared/contracts/identity-values.js";
 import { annotated } from "../annotating/annotated.js";
+import type { ModuleHome } from "../../addressed-module.js";
 import { type CodeHome, type ForeignCode, globalBindings, PythonCode } from "../code.js";
 import { isLibrary } from "../library.js";
+import type { KernelCode, KernelImage } from "../staged/kernels.js";
 import type { ImportedNames, Statement } from "../syntax.js";
 import { EXTERNREF, F64, irTypeOf, isNumeric, STRING } from "../types.js";
 import { type BorderType, type Entry, isPython } from "./entries.js";
 import { type Exit, Exits } from "./exits.js";
-import { facadeOf, type ImportedFile, RAISE, START } from "./facade.js";
+import { EXITS, FAIL, facadeOf, type ImportedFile, RAISE, START } from "./facade.js";
+import { neededOnlyBy } from "./unreached.js";
 
 const ROLE = "imported-source:python";
 
 export interface ImportedPython {
   /** The TypeScript module that stands for the file. */
   readonly facade: string;
+  /** What the finished program needs for the kernels of the module. */
+  readonly image?: KernelImage;
   /** `program` with the Python code, where the file `fileName` is the JavaScript form of the facade. */
   join(program: IrProgramSourcePreparation, fileName: string): IrProgramSourcePreparation;
+  /** The functions of the facade that get another body with that. */
+  readonly places: ReadonlySet<string>;
 }
 
 interface Module {
@@ -33,27 +41,37 @@ interface Module {
   readonly statements: readonly Statement[];
   /** The file that each statement imports from. */
   readonly imports: ReadonlyMap<ImportedNames, ImportedFile>;
+  readonly kernels: MakeKernels | undefined;
 }
+
+/** Makes the C functions that the module can call besides, for a place in a program. */
+export type MakeKernels = (home: ModuleHome) => KernelCode;
 
 /**
  * Throws a `PythonCompileError` for a module the frontend refuses. `fileOf` finds what the module imports from other
- * files; `name` is what Python calls the module, unless it is the program's entry.
+ * files and nothing for its kernels; `name` is what Python calls the module, unless it is the program's entry.
  */
 export function importedPython(
   statements: readonly Statement[],
-  fileOf: (statement: ImportedNames) => ImportedFile,
+  fileOf: (statement: ImportedNames) => ImportedFile | undefined,
   name: string | undefined,
+  kernels?: MakeKernels,
 ): ImportedPython {
   const imports = new Map<ImportedNames, ImportedFile>();
-  for (const statement of statements)
-    if (statement.kind === "from" && !isLibrary(statement)) imports.set(statement, fileOf(statement));
+  for (const statement of statements) {
+    const file = statement.kind === "from" && !isLibrary(statement) && fileOf(statement);
+    if (file) imports.set(statement, file);
+  }
   const foreign = [...imports.values()].flatMap(({ definitions }) => definitions);
-  const module = { name, statements: annotated(statements, foreign), imports };
+  // Statements with kernels are what an evaluation left, and it gave them their types.
+  const module = { name, statements: kernels ? statements : annotated(statements, foreign), imports, kernels };
   // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
   // finds all that the frontend refuses, so `join` succeeds.
-  const { facade } = translated(module, placeholderHome(), placeholderOf);
+  const { facade, places, image } = translated(module, placeholderHome(), placeholderOf);
   return {
     facade,
+    places,
+    image,
     join: (program, fileName) => join(program, fileName, module),
   };
 }
@@ -65,35 +83,53 @@ interface Place extends Pick<IrFunction, "unitId" | "name" | "resultTypes" | "ex
 
 /** `placeOf` answers undefined for an entry that the program does not reach. */
 function translated(
-  { name, statements, imports }: Module,
-  home: CodeHome,
+  { name, statements, imports, kernels: makeKernels }: Module,
+  given: CodeHome,
   placeOf: (border: Entry | Exit) => Place | undefined,
   numberArrays?: IrClassShape,
 ) {
   const exits = new Exits();
-  const foreign: ForeignCode | undefined = imports.size
-    ? {
-        definitionsOf: (statement) => imports.get(statement)!.definitions,
-        lower: (signature, id) => {
-          const exit = exits.add(signature);
-          return exitCaller(exit, placeOf(exit)!, id, home);
-        },
-      }
-    : undefined;
-  const code = new PythonCode(statements, { ...home, moduleName: name, ...(foreign && { foreign }) });
+  // Python and the kernels number their functions together, as they are asked for.
+  let count = 0;
+  const home = { ...given, unitId: () => given.unitId(count++) };
+  const kernels = makeKernels?.(home);
+  const kernelGlobals = kernels?.module.globals ?? [];
+  const foreign: ForeignCode | undefined = (imports.size > 0 || kernels) && {
+    begin: (builder) => kernels?.begin(builder),
+    definitionsOf: (statement) => imports.get(statement)?.definitions ?? kernels!.definitionsOf(statement),
+    lower: (signature, begin) => {
+      if (signature.definition.foreign === "kernel") return kernels!.lower(signature, begin);
+      const exit = exits.add(signature);
+      return exitCaller(exit, placeOf(exit)!, begin(exit.returns));
+    },
+  };
+  const code = new PythonCode(statements, {
+    ...home,
+    firstGlobal: home.firstGlobal + kernelGlobals.length,
+    moduleName: name,
+    ...(foreign && { foreign }),
+  });
   code.exposeInstances();
   const start = code.translate();
   const { text, entries } = facadeOf(code, exits.all, [...imports.values()], numberArrays);
-  const bodies = [...entries, startEntry(start)].flatMap((entry) => {
+  const all = [...entries, startEntry(start)];
+  const bodies = all.flatMap((entry) => {
     const place = placeOf(entry);
     return place ? [entryBody(entry, place, code, home)] : [];
   });
   // The entries ask for functions of the prelude and for constructors.
   code.finish();
+  const image = kernels?.finish();
   return {
     facade: text,
-    globals: code.globals,
-    functions: [...bodies, ...code.functions.map(({ code }) => code!), start],
+    places: new Set(all.map(({ name }) => name)),
+    image,
+    globals: [...kernelGlobals, ...code.globals],
+    functions: [
+      ...bodies,
+      ...[...code.functions, ...(kernels?.module.functions ?? [])].map(({ code }) => code!),
+      start,
+    ],
   };
 }
 
@@ -108,7 +144,6 @@ function placeholderHome(): CodeHome {
     storageOwner: placeholderUnit(0),
     allocations: new AllocSiteRegistry(),
     firstGlobal: 0,
-    exportsFunctions: false,
     raise: () => {},
     unitId: (ordinal) => placeholderUnit(ordinal + 1),
   };
@@ -148,7 +183,6 @@ function join(program: IrProgramSourcePreparation, fileName: string, module: Mod
     storageOwner: parentId,
     allocations,
     firstGlobal,
-    exportsFunctions: false,
     raise: (builder, name, message) => {
       const args = [name, message].map((text) => builder.emitCoerceToExternref(text));
       builder.emitCall(irUnitFuncRef(raiser), args, raiser.resultTypes[0] ?? null);
@@ -156,17 +190,62 @@ function join(program: IrProgramSourcePreparation, fileName: string, module: Mod
     unitId: (ordinal) => unitId(ordinal + 1),
   };
   const python = translated(module, home, ({ name }) => functionNamed(name), program.numberArrays);
-  // The bodies of the entries take the place of the facade's own.
-  for (const fn of python.functions) functions.set(fn.unitId, fn);
+  // Absent where every value of JavaScript is taken.
+  const failure = functionNamed(FAIL);
+  const exits = functionNamed(EXITS)!;
+  // The bodies of the entries take the place of the facade's own. Then nothing calls the exits all at once.
+  const bodies = [
+    ...python.functions,
+    thrower(raiser, REALM_RAISED_ERROR, allocations),
+    ...(failure ? [thrower(failure, REALM_TYPE_ERROR, allocations)] : []),
+    unreachable(exits, allocations),
+  ];
+  const replaced = bodies.flatMap(({ unitId }) => functions.get(unitId) ?? []);
+  for (const fn of bodies) functions.set(fn.unitId, fn);
+  const unneeded = neededOnlyBy(replaced, functions);
+  const derivedUnits = program.derivedUnits.filter(({ id }) => !unneeded.has(id));
+  for (const { id } of program.derivedUnits) if (unneeded.has(id)) functions.delete(id);
   const bindings = [...plan.bindings, ...globalBindings(sourceId, python.globals, firstGlobal)];
   return {
     ...program,
     ir: { ...program.ir, functions: [...functions.values()] },
-    derivedUnits: [...program.derivedUnits, ...derived],
+    derivedUnits: [...derivedUnits, ...derived],
     startup: program.startup.map((row) => (row === plan ? { ...row, bindings } : row)),
     globals: [...program.globals, ...python.globals],
   };
 }
+
+/** A function at `place` that `write` gives its code, which never returns. */
+function endless(
+  { unitId, name, params, resultTypes, exported }: Place,
+  allocations: AllocSiteRegistry,
+  write: (builder: IrFunctionBuilder, ids: readonly IrValueId[]) => void,
+): IrFunction {
+  const builder = new IrFunctionBuilder({ unitId, name }, resultTypes, exported, allocations);
+  const ids = params.map((param) => builder.addParam(param.name, param.type));
+  builder.openBlock();
+  write(builder, ids);
+  builder.terminate({ kind: "unreachable" });
+  return builder.finish();
+}
+
+const unreachable = (place: Place, allocations: AllocSiteRegistry): IrFunction => endless(place, allocations, () => {});
+
+/**
+ * The function at `place`, which throws the error that `maker` builds from its arguments. The error is the runtime's own,
+ * so a program that never looks at one needs none of the code for objects.
+ */
+const thrower = (
+  place: Place,
+  maker: typeof REALM_RAISED_ERROR | typeof REALM_TYPE_ERROR,
+  allocations: AllocSiteRegistry,
+): IrFunction =>
+  endless(place, allocations, (builder, ids) => {
+    const args = ids.map((id) =>
+      irTypeEquals(builder.typeOf(id), EXTERNREF) ? id : builder.emitCoerceToExternref(id),
+    );
+    builder.emitThrow(builder.emitCall(irIntrinsicFuncRef(maker), args, EXTERNREF)!);
+  });
 
 const startEntry = (start: IrFunction): Entry => ({
   name: START,
@@ -197,14 +276,7 @@ function entryBody(
 }
 
 /** The function `id`, which Python code calls and which calls the exit at its place in the facade. */
-function exitCaller(
-  { parameters, returns }: Exit,
-  place: Place,
-  id: Pick<IrFunction, "unitId" | "name">,
-  { allocations }: CodeHome,
-): IrFunction {
-  const results = returns === "None" ? [] : [irTypeOf(returns)];
-  const builder = new IrFunctionBuilder(id, results, false, allocations);
+function exitCaller({ parameters, returns }: Exit, place: Place, builder: IrFunctionBuilder): IrFunction {
   const ids = parameters.map((type, index) => builder.addParam(`a${index}`, irTypeOf(type)));
   builder.openBlock();
   const args = ids.map((id, index) => toJavaScript(builder, id, parameters[index]!, place.params[index]!.type));

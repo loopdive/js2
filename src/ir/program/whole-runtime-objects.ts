@@ -91,6 +91,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   mathOwnProperties: true,
   mutableObjectStatics: true,
   globalObject: true,
+  weakCollections: true,
   globalNames: true,
   argumentsObjects: true,
   argumentLists: true,

@@ -51,6 +51,12 @@ extern "C" void uniform(float* to, int count, float from, float end) {
   for (int i = 0; i < count; i++) to[i] = numbers(generator);
 }
 
+extern "C" void random_integers(int* to, int count, int from, unsigned range) {
+  at::uniform_int_from_to_distribution<int> numbers(range, from);
+  Generator* generator = get_generator();
+  for (int i = 0; i < count; i++) to[i] = numbers(generator);
+}
+
 extern "C" void normal(float* to, int count, double mean, double deviation) {
   if (count < 16) {
     at::normal_distribution<double> numbers(mean, deviation);

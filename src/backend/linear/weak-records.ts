@@ -10,7 +10,7 @@
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { call, get, I32, i32, i64, loop, op, readGlobal, set, when, writeGlobal } from "./emit.js";
+import { call, get, I32, i32, i64, LEAVE, loop, op, readGlobal, set, when, writeGlobal } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import { type FieldLayout, type Layouts, load, store } from "./record-layout.js";
 import { isAddress, unboxAddress } from "./value-code.js";
@@ -116,7 +116,7 @@ export class WeakRecords {
     return [
       ...[readGlobal(first), set(record)],
       loop([
-        ...[get(record), i32(LAST), op("i32.eq"), { op: "br_if", depth: 1 } as const],
+        ...[get(record), i32(LAST), op("i32.eq"), LEAVE],
         ...[get(record), ...load(link), set(next)],
         ...visit,
         ...[get(next), set(record)],

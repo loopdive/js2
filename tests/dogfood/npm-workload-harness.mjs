@@ -43,7 +43,7 @@ function diagnosticCategories(errors, timedOut, timeoutMs) {
     return {
       "compile-budget": {
         count: 1,
-        sample: `compileProject exceeded the ${timeoutMs}ms workload budget`,
+        sample: `compiler probe exceeded the ${timeoutMs}ms workload budget`,
       },
     };
   }
@@ -75,6 +75,8 @@ function compileOptions(options) {
  *   oracle: (setup: object) => Promise<number> | number;
  *   reportName?: string;
  *   timeoutMs?: number;
+ *   nodeArgs?: readonly string[];
+ *   observeFunctions?: boolean;
  *   compile?: object;
  * }} config
  */
@@ -95,13 +97,14 @@ export function createNpmWorkloadHarness(config) {
     const child = spawnSync(
       process.execPath,
       [
-        "--max-old-space-size=2048",
+        ...(config.nodeArgs ?? ["--max-old-space-size=2048"]),
         "--import",
         "tsx",
         RUN_PROBE,
         driverPath,
         JSON.stringify(compileOptions(config.compile)),
         "runCase",
+        ...(config.observeFunctions ? ["--observe-functions"] : []),
       ],
       {
         cwd: REPOSITORY_ROOT,
@@ -120,7 +123,7 @@ export function createNpmWorkloadHarness(config) {
     const validates = compileSuccess && probe.valid === true;
     const runtimeRan = probe?.runtime?.ran === true;
     const compileBlocker = timedOut
-      ? `compileProject exceeded the ${timeoutMs}ms budget`
+      ? `compiler probe exceeded the ${timeoutMs}ms budget`
       : processFailure
         ? (errors[0]?.message ?? "workload probe emitted no structured report")
         : !compileSuccess

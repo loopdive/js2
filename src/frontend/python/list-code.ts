@@ -30,7 +30,7 @@ def index(items, value, start=0, stop=9007199254740991) -> int:
         if items[place] == value:
             return place
         place += 1
-    raise ValueError(repr(value) + " is not in list")
+    raise ValueError("list.index(x): x not in list")
 
 def count(items, value) -> int:
     number = 0
@@ -51,6 +51,26 @@ def clear(items) -> None:
 
 def copy(items):
     return items[:]
+
+def _stepped(items, start, stop, step):
+    if step == 0:
+        raise ValueError("slice step cannot be zero")
+    length = len(items)
+    first = _step_bound((0 if step > 0 else length) if start is None else start, length, step)
+    last = (length if step > 0 else -1) if stop is None else _step_bound(stop, length, step)
+    part = items[:0]
+    for place in range(first, last, step):
+        if isinstance(items, str):
+            part += items[place]
+        else:
+            part.append(items[place])
+    return part
+
+def _step_bound(place, length, step) -> int:
+    # Behind the last place, or in front of the first one for a step back, there is one more bound.
+    if place < 0:
+        return max(place + length, -1 if step < 0 else 0)
+    return min(place, length - 1 if step < 0 else length)
 
 def reverse(items) -> None:
     last = len(items) - 1

@@ -3,6 +3,7 @@
 // The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
+import type { RealmNeeds } from "../analysis/object-flow/realm-needs.js";
 import { importCallHelper, moduleHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { importPhase } from "../../shared/import-calls.js";
 import { type DynamicImports, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
@@ -34,7 +35,7 @@ import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
-import { ownSources } from "../realm-library/program-parts.js";
+import { endsProgramStartup, ownSources } from "../realm-library/program-parts.js";
 import { liftSharedFunctions } from "../objects/shared-functions.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -99,7 +100,7 @@ export interface SourceUnitLowering {
   /** (#9568) For a backend that manages memory itself. */
   readonly temporaryConstructions?: ReadonlySet<ts.Node>;
   readonly becomesText?: (fn: ts.Node) => boolean;
-  readonly neverRuns?: (fn: ts.Node) => boolean;
+  readonly needs?: Pick<RealmNeeds, "neverRuns">;
   /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   /** The unit that makes a source's function objects and namespace object (`instantiatingUnit`). */
@@ -183,7 +184,7 @@ export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit
   if (family) nativeFamily!.assertCurrent(unit.id);
   // A native async family's or a certified Promise-delay's frame is planned around the bodies it holds.
   if (family || lowering.certifiedDelays.has(unit.id))
-    return lowerUnitOnce({ ...lowering, neverRuns: undefined }, unit, family, undefined);
+    return lowerUnitOnce({ ...lowering, needs: undefined }, unit, family, undefined);
   const { abortBodies } = lowering;
   if (!abortBodies) return lowerUnitOnce(lowering, unit, undefined, undefined);
   // A script's module-init has no declaration: a refusal no function inside it owns stays the program's.
@@ -403,7 +404,7 @@ function lowerUnitOnce(
     ...(sealed && sealedResolver(sealed, codeStrictness, dynamicContracts.resolver)),
     temporaryConstructions: lowering.temporaryConstructions,
     becomesText: lowering.becomesText,
-    endsStartup: () => source === startupSourcesOf(lowering).at(-1),
+    endsStartup: () => source === startupSourcesOf(lowering).at(-1) && endsProgramStartup(source),
     // A source that awaits is a module, also without an import or export: a Script that does is refused.
     errorEndsStartup: () =>
       (ts.isExternalModule(source) || suspendsAtAwait(source)) && startupSourcesOf(lowering).includes(source),
@@ -502,11 +503,8 @@ const sourceFunctionOf = (
 ): ((unit: IrUnitId) => ts.Node | undefined) => nearestKnownUnit(lifted, identity.declarationByUnitId);
 
 /** Whether `node` gets the abort body: its own was refused, or nothing runs it. */
-const hasAbortBody = (
-  { neverRuns }: SourceUnitLowering,
-  abortBodies: AbortBodies | undefined,
-  node: ts.Node,
-): boolean => abortBodies?.has(node) === true || neverRuns?.(ts.getOriginalNode(node)) === true;
+const hasAbortBody = ({ needs }: SourceUnitLowering, abortBodies: AbortBodies | undefined, node: ts.Node): boolean =>
+  abortBodies?.has(node) === true || needs?.neverRuns(ts.getOriginalNode(node)) === true;
 
 const refusalOwners = (
   lowering: SourceUnitLowering,

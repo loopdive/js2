@@ -1,8 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { packagePerfEntry, resolvedDriverProgram } from "../scripts/lib/npm-compat-driver-program.mjs";
 import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.ts";
+import { setupEslint } from "./dogfood/setup-eslint.mjs";
+import { observeFunctionTexts } from "./helpers/observe-function-texts.mjs";
 import { NPM_COMPAT_CATALOG_NAMES, setupNpmCompatCatalogPackage } from "./dogfood/npm-compat-catalog.mjs";
 import {
   buildNpmCompatPerfDriver,
@@ -47,11 +52,51 @@ describe("npm compatibility performance coverage", () => {
       entryModulePath: "/path with spaces/lib/api.js",
       pin: { entryModule: "package/lib/api.js" },
     };
-    expect(packagePerfEntry(setup, NPM_COMPAT_PERF_SPECS.eslint)).toEqual({
+    expect(packagePerfEntry(setup, { importPath: setup.pin.entryModule })).toEqual({
+      driverRoot: setup.root,
       url: "file:///path%20with%20spaces/lib/api.js",
       specifier: "./lib/api.js",
     });
   });
+
+  it("observes only Function argument texts and restores the original even after a failed run", () => {
+    const original = globalThis.Function;
+    const samples = observeFunctionTexts(() => {
+      new Function("x", "return x + 1")(7);
+      Function("return 3")();
+    });
+    expect(globalThis.Function).toBe(original);
+    expect(samples).toEqual([["x", "return x + 1"], ["return 3"]]);
+    expect(() => observeFunctionTexts(() => new Function("return ("))).toThrow(SyntaxError);
+    expect(globalThis.Function).toBe(original);
+  });
+
+  it("runs the same pinned Linter through ESLint's public universal entry in both drivers", async () => {
+    const setup = setupEslint();
+    const spec = NPM_COMPAT_PERF_SPECS.eslint;
+    const { driverRoot, url, specifier } = packagePerfEntry(setup, spec);
+    expect(setup.entryModulePath).toBe(join(setup.root, "lib/api.js"));
+    expect(realpathSync(fileURLToPath(url))).toBe(realpathSync(join(setup.root, "lib/universal.js")));
+    expect(specifier).toBe("eslint/universal");
+    const pkg = await import(/* @vite-ignore */ url);
+    const api = await import(/* @vite-ignore */ pathToFileURL(setup.entryModulePath).href);
+    expect(pkg.Linter).toBe(api.Linter);
+    for (const lane of ["standalone-static", "standalone-dynamic"] as const) {
+      const driver = buildNpmCompatPerfDriver(spec, specifier, lane);
+      const program = await resolvedDriverProgram(driverRoot, lane, driver, spec.observeFunctions);
+      expect(program.observedFunctionTexts).toHaveLength(1);
+      expect(program.observedFunctionTexts[0].at(-1)).toContain("validate.schema");
+      const files = Object.keys(program.files);
+      expect(files.some((file) => file.endsWith("node_modules/eslint/lib/universal.js"))).toBe(true);
+      expect(files.some((file) => file.endsWith("eslint/lib/config/config-loader.js"))).toBe(false);
+      const input = (source: string) => (lane === "standalone-static" ? source : spec.dynamicInput(source, 5, 2));
+      const diagnostics = new pkg.Linter().verify(input(spec.staticInput), { rules: { semi: ["error", "always"] } });
+      expect(diagnostics).toMatchObject([{ ruleId: "semi", messageId: "missingSemi", severity: 2 }]);
+      expect(spec.nativeOperation(pkg, input(spec.staticInput))).toBe(1);
+      expect(spec.nativeOperation(pkg, input(spec.staticInput + ";"))).toBe(0);
+      expect(() => spec.nativeOperation({}, input(spec.staticInput))).toThrow(TypeError);
+    }
+  }, 120_000);
 
   it("runs Lit's public when directive with both callbacks in the native and Prepared drivers", async () => {
     const setup = setupNpmCompatCatalogPackage("lit");

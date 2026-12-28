@@ -137,6 +137,6 @@ def large(n: int) -> int:
       "other.ts": "export function f(): void { throw 1; }",
     };
     const { errors } = await compileMulti(files, "main.py", { target, ir: true, deferTopLevelInit: true });
-    expect(errors).toMatchObject([{ line: 2, message: expect.stringContaining("'try' in a file that imports") }]);
+    expect(errors).toMatchObject([{ line: 2, message: expect.stringContaining("'try' around code that can raise") }]);
   });
 });

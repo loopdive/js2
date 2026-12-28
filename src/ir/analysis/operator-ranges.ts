@@ -119,6 +119,10 @@ const BITWISE: ReadonlyMap<IrBinop, (left: Range, right: Range) => IntegerRange>
   ],
 ]);
 
+/** The range of a bitwise operator, whose operands have one where it is known. Other operators have none here. */
+export const bitwiseRange = (op: IrBinop | null, left: Range, right: Range): Range =>
+  op ? BITWISE.get(op)?.(left, right) : undefined;
+
 function isNatural(range: Range): range is IntegerRange {
   return int32Range(range) !== undefined && range!.min >= 0;
 }
@@ -175,7 +179,7 @@ export function binaryRange(
 ): NumberRange | undefined {
   const truth = comparisonRange(op, withoutNaN(left), withoutNaN(right));
   if (truth) return truth;
-  const bits = BITWISE.get(op)?.(withoutNaN(left), withoutNaN(right));
+  const bits = bitwiseRange(op, withoutNaN(left), withoutNaN(right));
   // An i32 that holds a uint32 past int32 is a negative number.
   if (bits) return asVal(resultType!)?.kind === "i32" ? (int32Range(bits) ?? INT32) : bits;
   // The sign of NaN is not known.

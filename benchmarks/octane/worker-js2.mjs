@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#874) Octane worker — the js2 lane (`ir`). One
+// (#874) Octane worker — js2 in V8, for WasmGC (`ir`) and for linear memory (`ir-linear`). One
 // fresh process per bench, spawned by run.mjs with `--import tsx`.
 // Compiles the shared driver, instantiates, times `octane_run(reps)` from the
 // host and prints exactly one status row. Every failure is a row with its
@@ -32,11 +32,14 @@ import {
 import { buildDriver, COMMON_OPTIONS, PREPARED_OPTIONS } from "./driver.mjs";
 import { MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
+const TARGETS = { ir: "standalone", "ir-linear": "linear" };
+
 const args = parseWorkerArgs();
 const meta = MANIFEST.benchmarks[args.bench];
 const now = () => performance.now();
 const row = { bench: args.bench, lane: args.lane, engine: `js2 (${args.lane}) on node ${process.version}` };
-if (args.lane !== "ir") {
+const target = TARGETS[args.lane];
+if (!target) {
   emitRow({ ...row, status: "skipped", reason: `unknown js2 lane ${args.lane}` });
 }
 
@@ -55,6 +58,7 @@ try {
     fileName: "octane.ts",
     ...COMMON_OPTIONS,
     ...PREPARED_OPTIONS,
+    target,
   });
 } catch (e) {
   emitRow({ ...row, status: "compile-error", error: `compiler threw: ${describeThrown(e)}`, stack: stackTop(e) });
@@ -95,13 +99,13 @@ try {
 // ---- instantiate (module init runs the scripts' top-level code) -----------
 let instance;
 try {
-  // Standalone: every import is a host leak.
+  // Every import is a host leak.
   const leaked = WebAssembly.Module.imports(mod).map((i) => `${i.module}.${i.name}`);
   if (leaked.length) {
     emitRow({
       ...row,
       status: "instantiate-error",
-      error: `standalone module has ${leaked.length} host import(s): ${leaked.slice(0, 6).join(", ")}`,
+      error: `module has ${leaked.length} host import(s): ${leaked.slice(0, 6).join(", ")}`,
     });
   }
   instance = await WebAssembly.instantiate(mod, {});

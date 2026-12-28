@@ -17,7 +17,7 @@ import {
   type PromiseAbstractFunction,
 } from "../../shared/contracts/promise-members.js";
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { inContextOf, withContext } from "./dynamic-async-context.js";
 import { noteReaction, noteRejection } from "./dynamic-command-failures.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
@@ -169,28 +169,49 @@ export function callWith(b: ObjectStaticBuilders, instr: IrInstr, fn: IrValueId,
   ];
 }
 
+/** The slot of a mark of `type`, which tells what a completion is, and the mark of a normal and of an abrupt one. */
+interface CompletionMarks {
+  readonly slot: number;
+  readonly type: IrType;
+  readonly returned: IrValueId;
+  readonly threw: IrValueId;
+}
+
+/** A completion kept past the `try` it is caught by, as `value` with its mark. `read` stands behind that `try`. */
+export function completionRecord(b: ObjectStaticBuilders, name: string, marks: CompletionMarks) {
+  const kept = b.slot(name, { kind: "externref" });
+  const [outcome, mark, value] = [b.fresh(), b.fresh(), b.fresh()];
+  const recorded = (with_: IrValueId, argument: IrValueId): IrInstr[] => [
+    writeSlot(marks.slot, with_),
+    writeSlot(kept, argument),
+  ];
+  return {
+    mark,
+    value,
+    returned: (argument: IrValueId) => recorded(marks.returned, argument),
+    threw: (argument: IrValueId) => recorded(marks.threw, argument),
+    /** The completion of `run`, which answers a value. */
+    completed: (run: Arm): IrInstr =>
+      attempt(b, `${name} error`, [...run(outcome), ...recorded(marks.returned, outcome)], (error) =>
+        recorded(marks.threw, error),
+      ),
+    read: [readSlot(marks.slot, mark, marks.type), readSlot(kept, value, CARRIER)],
+  };
+}
+
 /**
  * The settling of a completion by a pair of resolving functions: which of them is called, and with what, is recorded
  * while the completion is caught, and `call` makes that one call after it, so a throw of the function is not caught.
  */
-export function settlement(b: ObjectStaticBuilders, instr: IrInstr, resolve: IrValueId, reject: IrValueId) {
-  const settler = b.slot("promise settler", { kind: "externref" });
-  const settled = b.slot("promise settled value", { kind: "externref" });
-  const [outcome, fn, value] = [b.fresh(), b.fresh(), b.fresh()];
-  const recorded = (with_: IrValueId, argument: IrValueId): IrInstr[] => [
-    writeSlot(settler, with_),
-    writeSlot(settled, argument),
-  ];
-  return {
-    fulfilled: (argument: IrValueId) => recorded(resolve, argument),
-    rejected: (argument: IrValueId) => recorded(reject, argument),
-    /** What `run` answers fulfills and what it throws rejects. */
-    completed: (run: Arm): IrInstr =>
-      attempt(b, "promise completion error", [...run(outcome), ...recorded(resolve, outcome)], (error) =>
-        recorded(reject, error),
-      ),
-    call: [readSlot(settler, fn, CARRIER), readSlot(settled, value, CARRIER), ...callWith(b, instr, fn, value)],
-  };
+function settlement(b: ObjectStaticBuilders, instr: IrInstr, resolve: IrValueId, reject: IrValueId) {
+  const slot = b.slot("promise settler", { kind: "externref" });
+  const record = completionRecord(b, "promise settled value", {
+    slot,
+    type: CARRIER,
+    returned: resolve,
+    threw: reject,
+  });
+  return { ...record, call: [...record.read, ...callWith(b, instr, record.mark, record.value)] };
 }
 
 /**
@@ -221,7 +242,7 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
       [
         numberConst(PROMISE_STATE.fulfilled, fulfilled),
         { kind: "binary", op: "f64.eq", lhs: state, rhs: fulfilled, result: isFulfilled, resultType: BOOLEAN },
-        statementIf(isFulfilled, settle.fulfilled(argument.value), settle.rejected(argument.value)),
+        statementIf(isFulfilled, settle.returned(argument.value), settle.threw(argument.value)),
       ],
       [
         b.intrinsic(instr, "js.value.undefined", [], absent),

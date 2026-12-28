@@ -44,7 +44,7 @@ const DISPLAYS: { readonly [K in Expression["kind"]]?: LowerObject<K> } = {
 const LOWER: typeof DISPLAYS = {
   ...DISPLAYS,
   format: lowerFormat,
-  str: (body, { value }) => body.objects!.text(body, value),
+  str: (body, { value }) => body.runtime!.text(body, value),
   negate: (body, { operand }) => signed(body, "Negative", body.value(operand, OBJECT)),
   plus: (body, { operand }) => signed(body, "Positive", body.value(operand, OBJECT)),
   invert: (body, { operand }) => signed(body, "Invert", body.value(operand, OBJECT)),
@@ -81,7 +81,7 @@ export const lowerDisplay = (body: PythonBody, at: Expression): PythonValue | un
 export function lowerWithObjects(body: PythonBody, at: Expression): PythonValue | undefined {
   if (at.kind === "name") return body.isOwnName(at.name) ? undefined : typeNamed(body, at.name);
   // What a function without a value gives is None.
-  if (at.kind === "call") return callWithObjects(body, at) ?? body.objects!.none(body);
+  if (at.kind === "call") return callWithObjects(body, at) ?? body.runtime!.none(body);
   return lowerBy(LOWER, body, at);
 }
 
@@ -111,6 +111,8 @@ export function callWithObjects(body: PythonBody, at: ExpressionOf<"call">): Pyt
     const receiver = body.value(callee.object, OBJECT);
     return callMethod(body, receiver, callee.name, objectArguments(body, callee.name, at), at);
   }
+  // It has a version for objects.
+  if (callee.kind === "name" && body.module.isUntyped(callee.name)) return body.callFunction(at);
   if (callee.kind !== "name" || body.isOwnName(callee.name))
     return refuse("only a function with a name can be called", at);
   const { name } = callee;

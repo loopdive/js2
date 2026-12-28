@@ -1,7 +1,7 @@
 // #4558 — the linear-IR ratchet went red because 0f7f4039c (counted-push
 // preallocation) wired `emitVecSetLength` into every backend emitter but
-// never admitted `vec.set_length` in the linear/porffor legality allow-lists
-// (`linearInstrError` / `porfforInstrError` in src/ir/backend/legality.ts).
+// never admitted `vec.set_length` in the linear legality allow-list
+// (`linearInstrError` in src/ir/backend/legality.ts).
 // Every function using the preallocated-push lowering then demoted at
 // `illegal:instr-vec.set_length` despite the emitter supporting it.
 //
@@ -46,7 +46,7 @@ describe("#4558 vec.set_length backend legality", () => {
     expect(await run(await compileLinear())).toBe(JS_EXPECTED);
   });
 
-  it("vec.set_length is legal in the linear AND porffor instruction profiles", () => {
+  it("vec.set_length is legal in the linear instruction profile", () => {
     // Minimal function containing only the instruction under test.
     const setLength = { kind: "vec.set_length", vec: 0, length: 1, result: null, resultType: null };
     const func = {
@@ -57,12 +57,7 @@ describe("#4558 vec.set_length backend legality", () => {
       exported: false,
       valueCount: 2,
     } as unknown as IrFunction;
-    for (const backend of ["linear", "porffor"] as IrBackendKind[]) {
-      const errors = verifyIrBackendLegality(func, backend);
-      expect(
-        errors.filter((e) => e.instr === "vec.set_length"),
-        `${backend} must admit vec.set_length (emitVecSetLength exists in its emitter)`,
-      ).toEqual([]);
-    }
+    const errors = verifyIrBackendLegality(func, "linear");
+    expect(errors.filter((e) => e.instr === "vec.set_length")).toEqual([]);
   });
 });

@@ -49,6 +49,15 @@
       "linkAs": "@lit-labs/ssr-dom-shim"
     }
   ],
+  "developmentFiles": [
+    "packages/lit-html/src/test/lit-html_dev_mode_disable_test.ts",
+    "packages/lit-html/src/test/lit-html_dev_mode_test.ts",
+    "packages/reactive-element/src/test/reactive-element_dev_mode_disable_test.ts",
+    "packages/reactive-element/src/test/reactive-element_dev_mode_test.ts",
+    "packages/lit-element/src/test/lit-element_dev_mode_disable_test.ts",
+    "packages/lit-element/src/test/lit-element_dev_mode_test.ts"
+  ],
+  "typeTestFiles": ["packages/lit-html/src/test/directives/types_are_inferrable_test.ts"],
   "testFiles": [
     "packages/lit-html/src/test/directive-helpers_test.ts",
     "packages/lit-html/src/test/directives/async-append_test.ts",

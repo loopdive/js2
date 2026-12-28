@@ -64,6 +64,7 @@ export async function runOnWebgpu(chromium: string, module: Uint8Array): Promise
   const { port } = server.address() as AddressInfo;
   const browser = spawn(chromium, [...FLAGS, `--user-data-dir=${profile}`, `http://127.0.0.1:${port}/`], {
     stdio: "ignore",
+    detached: true,
   });
   const closed = new Promise<void>((done) => browser.once("close", () => done()));
   browser.once("error", reject);
@@ -72,7 +73,8 @@ export async function runOnWebgpu(chromium: string, module: Uint8Array): Promise
     if (fault) throw new Error(fault);
     return outcome;
   } finally {
-    browser.kill();
+    // Its helper processes too, which would go on writing into the profile.
+    if (browser.pid) process.kill(-browser.pid, "SIGKILL");
     await closed;
     server.closeAllConnections();
     server.close();

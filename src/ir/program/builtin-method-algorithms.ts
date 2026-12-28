@@ -30,7 +30,7 @@ import {
   realmCall,
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
-import { CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { int32 } from "./dynamic-number-steps.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, isOrdinaryObject, isUncoercible, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -50,7 +50,7 @@ export type Call = Extract<IrInstr, { kind: "call" }>;
 /**
  * A call that may be of a built-in: its callee, its `this` and its arguments (`args[i]`, absent where the call passes
  * none; `radix`: the first as Number.prototype.toString reads it). A method call's receiver is never `undefined` or
- * `null` (the [[Get]] that read the callee threw); a `detached` one, the caller's `this`, may be any value.
+ * `null` (the [[Get]] that read the callee threw); a `detached` one, of a call through a value, may be any value.
  */
 export interface BuiltinCall {
   readonly instr: Call;
@@ -252,14 +252,28 @@ export function ownProperty(
   const [text, key] = [b.fresh(), b.fresh()];
   const known = constantArgumentOf(b.definitions, argument);
   const query = { object: call.receiver, key, known, enumerable: method === "propertyIsEnumerable" };
+  const owns = ownsProperty(b, instr, query, call.detached);
   return [
     // A missing argument is `undefined`, whose ToString is "undefined".
     ...(argument === undefined
       ? [b.text("undefined", text), carried(text, key)]
       : toPropertyKey(b, instr, argument, key)),
-    ...ownsProperty(b, instr, query, call.detached)(result),
+    ...(query.enumerable || known !== undefined ? owns : unlessArrayKnows(b, instr, call.receiver, key, owns))(result),
   ];
 }
+
+/** (#9695) An array answers for a name that it finds at once, before the receiver's kind is asked. */
+const unlessArrayKnows =
+  (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, key: IrValueId, otherwise: Arm): Arm =>
+  (result) => {
+    const [answer, unknown, asked] = [b.fresh(), b.fresh(), b.fresh()];
+    return [
+      realmCall("js.object.try-array-has-own", [object, key], answer),
+      i32Const(2, unknown),
+      { kind: "binary", op: "i32.eq", lhs: answer, rhs: unknown, result: asked, resultType: BOOLEAN },
+      b.branch(asked, otherwise, (r) => [b.intrinsic(instr, "js.boolean.box", [answer], r)], result, CARRIER),
+    ];
+  };
 
 /**
  * §20.1.3.3: a V that is not an object answers false before ToObject(this value); else V's [[Prototype]] chain is

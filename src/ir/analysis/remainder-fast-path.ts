@@ -20,6 +20,8 @@ export type RemainderFastPathPlan =
       readonly checkRightIntegerRange: boolean;
       readonly checkDivisorNonZero: boolean;
       readonly checkSignedOverflow: boolean;
+      /** (#10075) `x % 1`, the part of `x` behind the point: a subtraction for any `x`. */
+      readonly dividesByOne: boolean;
     };
 
 /**
@@ -57,6 +59,7 @@ export function remainderFastPathPlan(
     checkRightIntegerRange: rhs.kind === "unknown",
     checkDivisorNonZero: !rhsExcludesZero,
     checkSignedOverflow: !overflowImpossible,
+    dividesByOne: rhs.kind === "known" && rhs.range.min === 1 && rhs.range.max === 1,
   };
 }
 

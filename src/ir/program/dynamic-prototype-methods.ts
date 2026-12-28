@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
+import { builtinOfCandidate } from "../../shared/contracts/method-candidates.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { throwTypeError } from "../../runtime/contracts/realm-catalog-rows.js";
@@ -26,7 +27,8 @@ import { helperKinds, reachesIteratorMethod } from "./dynamic-iterator-helper-ob
 import { ARRAY_NAMED_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
-import { sharedNamedCall } from "./dynamic-shared-named-access.js";
+import { functionToString } from "./dynamic-function-methods.js";
+import { sharedNamedCall, type NamedAccess } from "./dynamic-shared-named-access.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { REVOKER_ID } from "../../shared/contracts/proxy.js";
 import { revocable, revokeProxy } from "./dynamic-proxy-revocable.js";
@@ -55,8 +57,8 @@ import { DATE_PARSE_METHOD } from "../../shared/contracts/date-parse.js";
  * tests the rungs named `m` at its site, as it did before a built-in could be called through a value: the callee it
  * read under `m` is the pristine member in every program that holds no built-in as a value. A call through a value
  * can be a built-in only where the source reads that built-in's name as a value ({@link heldAsValue}): a detached call
- * (`var d = Object.defineProperty; d(o, k, v)`) tests the rungs that read no `this` at its site, and any other callee
- * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
+ * (`var d = Object.defineProperty; d(o, k, v)`) tests the rungs that read no `this` at its site, (#10031) one whose
+ * spelling tells the method's name calls the shared function that tests that name's rungs, and any other callee is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import { globalNumberPredicate, numberPredicate } from "./dynamic-number-predicates.js";
@@ -856,22 +858,42 @@ const SITE_METHODS: ReadonlySet<string> = new Set([
   ...["charAt", "charCodeAt", "get", "includes", "indexOf", "isArray", "push", "test"],
 ]);
 
+const rungsNamed = (program: LegalizationProgram, name: string): BuiltinRung[] =>
+  heldBuiltinRungs(program).filter((rung) => rung.name === name);
+
 /** (#9600) Whether the calls of a method `name` share a function: a built-in has it, and the program calls it repeatedly. */
 const sharesMethod = (program: LegalizationProgram, name: string): boolean =>
   program.sharedNames?.methods.has(name) === true &&
   program.objects.functions &&
   !SITE_METHODS.has(name) &&
-  heldBuiltinRungs(program).some((rung) => rung.name === name);
+  rungsNamed(program, name).length > 0;
 
-/** (#9600) The body of the shared function of a method's call, whose call is `instr`. */
+/** (#9600) The body of the shared function whose own call is `instr`: a method's or (#10031) a borrowed method's. */
 export function sharedMethodCall(
   b: ObjectStaticBuilders,
   instr: Call,
   definitions: ReadonlyMap<IrValueId, IrInstr>,
-  name: string,
+  { name, access }: Pick<NamedAccess, "name" | "access">,
 ): IrInstr[] {
   const call = { ...instr, target: irClosureMethodReference(instr.args.length - 2) };
-  return methodCallByName(b, call, name, definitions, false, undefined) ?? [call];
+  return methodCallByName(b, call, { name, detached: access === "borrowed" }, definitions, false, undefined) ?? [call];
+}
+
+/**
+ * (#10031) The call of a value that is probably the built-in method `name`, by the function that the program's calls of
+ * the borrowed method share: it asks the callee, and leaves any other to the dispatcher. `undefined` where no value of
+ * the program can be such a method.
+ */
+function borrowedMethodCall(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  name: string | undefined,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr | undefined {
+  if (name === undefined || !b.program.objects.functions) return undefined;
+  if (!rungsNamed(b.program, name).some((rung) => heldAsValue(b.program, rung))) return undefined;
+  return sharedNamedCall(instr, { access: "borrowed", name, arity: args.length - 2 }, args, result);
 }
 
 /**
@@ -898,14 +920,31 @@ export function dynamicPrototypeMethodCall(
       : [shared];
   }
   const creation = arity === 2 ? ownArguments.get(instr.args[3]!) : undefined;
-  return methodCallByName(b, instr, name, definitions, guardSourceEntries, creation);
+  const borrowed = builtinOfCandidate(instr.prototypeMethod);
+  const method = { name, detached: name === undefined, borrowed };
+  if (borrowed === undefined) return methodCallByName(b, instr, method, definitions, guardSourceEntries, creation);
+  // Later passes look for the source functions a hint names, so a built-in's ends here.
+  const call = { ...instr, prototypeMethod: undefined };
+  const direct = method.detached ? borrowedMethodCall(b, call, borrowed, call.args, call.result!) : undefined;
+  if (direct) return [direct];
+  return (
+    methodCallByName(b, call, method, definitions, guardSourceEntries, creation) ??
+    (b.program.objects.functions ? [call] : undefined)
+  );
 }
 
-/** {@link dynamicPrototypeMethodCall} written in place, of the method `name` if the site names one. */
+/** The method a call names, if it names one; `detached`: not as a member of its receiver; `borrowed`: what `call` calls. */
+interface CalledMethod {
+  readonly name: string | undefined;
+  readonly detached: boolean;
+  readonly borrowed?: string;
+}
+
+/** The rungs a call of `method` may meet, tested one after the other, before the dispatcher. */
 function methodCallByName(
   b: ObjectStaticBuilders,
   instr: Call,
-  name: string | undefined,
+  { name, detached, borrowed }: CalledMethod,
   definitions: ReadonlyMap<IrValueId, IrInstr>,
   guardSourceEntries: boolean,
   creation: Call | undefined,
@@ -914,9 +953,9 @@ function methodCallByName(
   // The dispatcher reaches the installed built-in caller, which answers what no name selects.
   if (name === undefined && b.program.sharedBuiltinCaller) return undefined;
   const radix = args.length > 0 ? radixArgument(definitions, args[0]!) : undefined;
-  const call: BuiltinCall = { instr, callee, receiver, args, radix, detached: name === undefined };
+  const call: BuiltinCall = { instr, callee, receiver, args, radix, detached };
   const atSite = (rung: BuiltinRung): boolean =>
-    call.detached ? rung.thisless === true && heldAsValue(b.program, rung) : rung.name === name;
+    (name === undefined ? rung.thisless === true : rung.name === name) && (!detached || heldAsValue(b.program, rung));
   // (#8624) A direct string call leaves the site to the receivers that are no string.
   const readsStringMethod =
     b.program.stringMethodsArePristine !== true ||
@@ -929,13 +968,17 @@ function methodCallByName(
       .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
       .map((rung) => () => rung.test(b, call)),
   ];
+  // (#10031) The realm's caller holds this one apart from the rungs, as no site that calls a member by the name tests it.
+  // Packages borrow it as often as Object.prototype's, so it goes before the `toString` of every kind of object.
+  if (detached && name === "toString")
+    tests.unshift(() => functionMethodTest(b, instr, name, callee, (result) => functionToString(b, call, result)));
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
   if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
     const [thisArg, ...forwarded] = args as [IrValueId, ...IrValueId[]];
     tests.push(() =>
       functionMethodTest(b, instr, "call", callee, (result) => [
-        {
+        borrowedMethodCall(b, instr, borrowed, [thisArg, receiver, ...forwarded], result) ?? {
           ...instr,
           target: irClosureMethodReference(forwarded.length),
           args: [thisArg, receiver, ...forwarded],

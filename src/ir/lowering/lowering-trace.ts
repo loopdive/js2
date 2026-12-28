@@ -25,6 +25,8 @@ export type TypeObserver = (node: SourceNode, type: IrType) => void;
 
 interface TraceOptions {
   readonly observe?: TypeObserver;
+  /** (#9864) Gets the places that may change the methods of a string. */
+  readonly observeStringMethods?: (places: readonly SourceNode[]) => void;
   /** (#9513) Whether the emitted code keeps the positions, for a source map. */
   readonly placesCode?: boolean;
 }
@@ -79,6 +81,11 @@ class LoweringTrace {
   /** The type `node`, an expression or a declaration, is held in. */
   typed(node: SourceNode, type: IrType): void {
     this.options.observe?.(node, type);
+  }
+
+  /** The program may change `String.prototype` at `places`, or nowhere. */
+  changesStringMethods(places: readonly SourceNode[]): void {
+    this.options.observeStringMethods?.(places);
   }
 
   get placesCode(): boolean {

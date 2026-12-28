@@ -89,6 +89,15 @@ export const wholeIntlLibraryText = (): string =>
     locales: new Set(INTL_OTHER_LOCALES),
   });
 
+/** All of it, for programs that are not known yet. */
+export const INTL_LIBRARY: SourceSupply = {
+  library: { name: "intl", globals: [INTL], members: [] },
+  kind: "source",
+  get text() {
+    return wholeIntlLibraryText();
+  },
+};
+
 /** `Intl`, or the property of the global object by that name with the object in front of it. */
 const intlValue = (node: ts.Identifier): ts.Node =>
   ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;

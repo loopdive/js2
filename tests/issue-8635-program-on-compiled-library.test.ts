@@ -8,6 +8,7 @@ import { decodeLibrary, type CompiledLibrary } from "../src/compiler/program-lib
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { SECTION } from "../src/emit/opcodes.js";
 import { readSections, readU32 } from "../src/emit/wasm-sections.js";
+import { decodeModule } from "../src/native/decode-module.js";
 import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
 import { linearResult } from "../src/test262/test262-prepared-entry.js";
 import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
@@ -145,6 +146,31 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
   it("gives the same result in linear memory (#9840)", async () => {
     expect(await outcome(RIGHT, library, FOR_LINEAR_MEMORY)).toBe("passes");
     expect(await outcome(WRONG, library, FOR_LINEAR_MEMORY)).toBe("throws");
+  });
+
+  it("leaves the library its table slots in linear memory (#10160)", async () => {
+    const tableOf = async (closures: number) => {
+      const source = Array.from({ length: closures }, (_, i) => `var f${i} = (a) => a + ${i}; f${i}(1);`).join("\n");
+      return decodeModule(await moduleOf(source, library, FOR_LINEAR_MEMORY)).tables;
+    };
+    expect(await tableOf(1)).toEqual(await tableOf(20));
+  });
+
+  it("gives linear memory the same program after others as alone (#10183)", async () => {
+    const strict = "function down(n) { 'use strict'; return n ? L.call(down, n - 1) : 0 } if (down(9)) throw down;";
+    const named = "function __call_fn_method_1__tail(a) { return a } __call_fn_method_1__tail(1);";
+    const sources = [
+      "throw 1;",
+      program("L.record();"),
+      program(strict),
+      program("L.record().a = {};"),
+      named,
+      "throw 1;",
+    ];
+    for (const source of sources)
+      expect(await moduleOf(source, library, FOR_LINEAR_MEMORY)).toEqual(
+        await moduleOf(source, decodeLibrary(stored), FOR_LINEAR_MEMORY),
+      );
   });
 
   it("is lowered for linear memory beside WasmGC, on a library that has the bodies (#9840)", async () => {

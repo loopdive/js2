@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names that statements assign, by the text alone: once for each place that does. */
-import type { Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
+import type { Annotation, Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
 
 export interface AssignedNames {
   /** Those of `global` statements. */
@@ -26,12 +26,15 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
 export function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
   for (const statement of statements) {
     visit(statement);
-    if (statement.kind === "if") eachStatement([...statement.then, ...statement.otherwise], visit);
-    else if (statement.kind === "try") {
-      const { body, handlers, otherwise, last } = statement;
-      eachStatement([...body, ...handlers.flatMap((handler) => handler.body), ...otherwise, ...last], visit);
-    } else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
+    if (statement.kind === "if") eachStatement(statement.then, visit);
+    else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
       eachStatement(statement.body, visit);
+    else if (statement.kind === "try") {
+      eachStatement(statement.body, visit);
+      for (const handler of statement.handlers) eachStatement(handler.body, visit);
+    }
+    if ("otherwise" in statement) eachStatement(statement.otherwise, visit);
+    if (statement.kind === "try") eachStatement(statement.last, visit);
   }
 }
 
@@ -85,6 +88,18 @@ export function raisesStop(code: unknown): boolean {
   if (kind === "name" && name === "StopIteration") return true;
   if (kind === "call" && callee!.kind === "name" && callee!.name === "next") return true;
   return Object.values(code).some(raisesStop);
+}
+
+/** Whether the code declares a type anywhere. The parser gives a type to `self`, at the place of the name itself. */
+export function hasAnnotation(code: unknown): boolean {
+  if (typeof code !== "object" || code === null) return false;
+  const { annotation, returns, position } = code as {
+    annotation?: Annotation;
+    returns?: Annotation;
+    position?: unknown;
+  };
+  const isWritten = !!annotation && annotation.position !== position;
+  return isWritten || !!returns || Object.values(code).some(hasAnnotation);
 }
 
 /** Whether a function with this body can return more than None. */

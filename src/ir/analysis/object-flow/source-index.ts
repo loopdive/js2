@@ -21,6 +21,7 @@ import { isDeclaredGlobally } from "../../../shared/script-global-names.js";
 import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
+import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { isStoredBeforeRead } from "./first-store.js";
 import type { ProgramModules } from "./program-modules.js";
 import { storeWhereMissing } from "./store-where-missing.js";
@@ -88,8 +89,6 @@ export function ambiguousDeclarations(source: ts.SourceFile, isScript: boolean):
 /** Every declaration and store of a file. */
 function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
   const stores = new Map<ts.Symbol, IdentifierWrite[]>();
-  /** The identifiers of each name. */
-  const mentions = new Map<string, ts.Identifier[]>();
   /** The functions that use `arguments` in a way that may change their parameters, or only where `apply` is another. */
   const aliased = new Set<ts.Node>();
   const applying = new Set<ts.Node>();
@@ -104,7 +103,6 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     if (api.isPropertyAccessExpression(node) && node.name.text === "caller") readsCaller = true;
     if (api.isStringLiteralLike(node) && node.text === "caller") readsCaller = true;
     if (api.isExportSpecifier(node) || api.isExportAssignment(node) || isExported(node)) hasExports = true;
-    if (api.isIdentifier(node)) push(mentions, node.text, node);
     if (
       api.isIdentifier(node) &&
       node.text === "arguments" &&
@@ -126,8 +124,8 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     api.isPropertyAccessExpression(parent) &&
     api.isCallExpression(parent.parent) &&
     parent.parent.expression === parent;
-  if (!mentions.get("apply")?.every(isCalled)) for (const fn of applying) aliased.add(fn);
-  return { nodes, declarations, stores, mentions, readsCaller, aliased, hasExports };
+  if (!identifierIndex(source).get("apply")?.every(isCalled)) for (const fn of applying) aliased.add(fn);
+  return { nodes, declarations, stores, readsCaller, aliased, hasExports };
 }
 
 export const hasModifier = (node: ts.Node, flag: ts.ModifierFlags): boolean =>
@@ -192,8 +190,7 @@ function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: b
     const list = declaration.parent;
     if (!api.isVariableDeclarationList(list)) return false;
     if (api.isForInStatement(list.parent) || api.isForOfStatement(list.parent)) return isVarDeclarationList(list);
-    if (!declaration.initializer)
-      return !isStoredBeforeRead(declaration, index.mentions.get(declaration.name.getText()) ?? [], checker);
+    if (!declaration.initializer) return !isStoredBeforeRead(declaration, checker);
     if (!isVarDeclarationList(list)) return false;
     return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)

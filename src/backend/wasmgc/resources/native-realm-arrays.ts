@@ -10,6 +10,7 @@ import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-
 import { denseArrayFieldIndex, nullable } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
+  buildDenseElement,
   buildDenseElements,
   buildDenseLength,
   buildDenseNumber,
@@ -30,7 +31,7 @@ import {
   buildPlainOwnElements,
   buildPlainOwnList,
   type OwnElements,
-} from "../../../runtime/wasmgc/values/plain-own-values.js";
+} from "../../../runtime/wasmgc/values/plain-own-lists.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { scopeScanGuardParameters } from "../../../shared/contracts/scope-scan-guard.js";
 import type {
@@ -86,9 +87,9 @@ import { APPEND_RANGE_PARAMETERS, buildAppendRange } from "../../../runtime/wasm
 import {
   buildNumberIndexKeyDefinition,
   buildStringIndexKeyDefinition,
-  SMALL_INDEX_KEY_COUNT,
+  KEPT_INDEX_TEXTS,
+  KEPT_INDEX_TEXT_COUNT,
 } from "../../../runtime/wasmgc/values/string-index-key-body.js";
-import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
 
 /**
  * The canonical index-key formatter and its cache of small keys, which array own-key lists and (#7350 B3c) a String
@@ -164,12 +165,12 @@ export function reserveNativeIndexKeys(
   const type = tx.reserveType(key + ":arrays:index-cache-type", {
     kind: "array",
     name: "ArrayIndexKeys",
-    element: { kind: "ref", typeIdx: stringType },
-    mutable: false,
+    element: { kind: "ref_null", typeIdx: stringType },
+    mutable: true,
   });
   const global = tx.reserveGlobal(
     key + ":arrays:index-cache",
-    "__array_index_keys",
+    KEPT_INDEX_TEXTS.keys,
     { kind: "ref", typeIdx: type.typeIndex },
     false,
   );
@@ -245,26 +246,16 @@ export function fillNativeIndexKeys(
   kernel: NativeBuiltinFunctionReservations,
 ): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-  const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index) =>
-    buildNativeWtf16LiteralInitializer(layout, String(index)),
-  );
   const arrayType = indexCache.type.typeIndex;
   tx.fillGlobal(indexCache.global, [
-    ...keys.flat(),
-    { op: "sequence.new_fixed", type: arrayType, length: keys.length },
+    { op: "i32.const", value: KEPT_INDEX_TEXT_COUNT },
+    { op: "sequence.new_default", type: arrayType },
   ]);
   tx.fillFunction(
     indexKey,
-    buildStringIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, {
-      arrayType,
-      global: tx.physicalIndex(indexCache.global),
-    }),
+    buildStringIndexKeyDefinition(layout, { arrayType, global: tx.physicalIndex(indexCache.global) }),
   );
-  if (numberKey)
-    tx.fillFunction(
-      numberKey,
-      buildNumberIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, indexKey.handle),
-    );
+  if (numberKey) tx.fillFunction(numberKey, buildNumberIndexKeyDefinition(layout, indexKey.handle));
 }
 
 /** The realm's held receivers, the realm root included, each with its row's named abort where the realm has one. */
@@ -391,7 +382,7 @@ const arraysFor = (list: string, arrays: NativeRealmArrays | undefined): NativeR
  * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys
  * only for receivers with a complete own key table.
  */
-export function nativeRealmOwnKeyListDefinition(
+function nativeRealmOwnKeyListDefinition(
   tx: PhysicalModuleReservations,
   kernel: NativeBuiltinFunctionReservations,
   arrays: NativeRealmArrays | undefined,
@@ -447,6 +438,7 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.dense-elements"
   | "js.object.dense-length"
   | "js.object.dense-number"
+  | "js.object.dense-element"
   | "js.object.try-array-tail-read"
   | "js.object.try-array-backward-mask-scan"
   | "js.object.try-scope-scan-guard"
@@ -472,6 +464,7 @@ export const ARRAY_ACCESS_ROWS: Record<
     ({ types }, _, values) => buildDenseNumber(types, values.types.boxedNumber.typeIndex),
     { type: F64, miss: { op: "f64.const", value: Number.NaN } },
   ),
+  "js.object.dense-element": arrayOperation([EXTERNREF, F64], ({ types }) => buildDenseElement(types)),
   "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
     buildFieldTailRead(operands(), types),
   ),
@@ -513,30 +506,35 @@ const builtInListRow = (
 });
 
 /**
- * (#9968, #10006) The values or the entries of a plain object in a sequence (`plain-own-values.ts`). The compact
- * records answer their values in it (`compact-record-values.ts`).
+ * (#9968, #10006, #10078) The keys, the values or the entries of a plain object in a sequence (`plain-own-lists.ts`).
+ * The compact records answer their keys and values in it (`compact-record-lists.ts`).
  */
 const ownElements = (listed: OwnElements): NativeSourceObjectOwnHelper => ({
   name: `own-elements:${listed}`,
   signature: ({ arrays }) => ({
     params: [{ kind: "anyref" }],
-    results: [nullable(arraysFor("a list of values", arrays).dense.types.elementsTypeIdx)],
+    results: [nullable(arraysFor("a list of own properties", arrays).dense.types.elementsTypeIdx)],
   }),
   body: ({ kernel, arrays }, tx) => {
-    const { create, dense } = arraysFor("a list of values", arrays);
+    const { create, dense } = arraysFor("a list of own properties", arrays);
     const operands = nativeBuiltinFunctionOperands(tx, kernel);
     return buildPlainOwnElements({ ...operands, createArray: create.handle, dense: dense.types }, listed);
   },
 });
-export const OWN_VALUE_ELEMENTS: NativeSourceObjectOwnHelper = ownElements("values");
+export const OWN_ELEMENTS: Readonly<Record<OwnElements, NativeSourceObjectOwnHelper>> = {
+  keys: ownElements("keys"),
+  values: ownElements("values"),
+  entries: ownElements("entries"),
+};
 
-/** The array over these elements. */
-const ownPropertyListRow = (elements: NativeSourceObjectOwnHelper): Row => ({
+/** The array over these elements. Where there are none, the row answers what the own-key list `general` does, or null. */
+const ownPropertyListRow = (elements: NativeSourceObjectOwnHelper, general?: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   own: [elements],
-  body: ({ arrays }, _tx, _records, [listed]) => {
-    const { create, dense } = arraysFor("a list of values", arrays);
-    return buildPlainOwnList({ createArray: create.handle, dense: dense.types }, listed!);
+  body: ({ kernel, arrays }, tx, _records, [listed]) => {
+    const { create, dense } = arraysFor("a list of own properties", arrays);
+    const otherwise = general && nativeRealmOwnKeyListDefinition(tx, kernel, arrays, general);
+    return buildPlainOwnList({ createArray: create.handle, dense: dense.types }, listed!, otherwise);
   },
 });
 
@@ -557,11 +555,11 @@ export const KEY_LIST_ROWS: Record<
   Row
 > = {
   "js.object.own-names": ownKeyListRow("js.object.own-names"),
-  "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
+  "js.object.own-enumerable-names": ownPropertyListRow(OWN_ELEMENTS.keys, "js.object.own-enumerable-names"),
   "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
-  "js.object.try-own-values": ownPropertyListRow(OWN_VALUE_ELEMENTS),
-  "js.object.try-own-entries": ownPropertyListRow(ownElements("entries")),
+  "js.object.try-own-values": ownPropertyListRow(OWN_ELEMENTS.values),
+  "js.object.try-own-entries": ownPropertyListRow(OWN_ELEMENTS.entries),
   "js.object.try-copy-own": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }, tx) => buildPlainOwnCopy(nativeBuiltinFunctionOperands(tx, kernel)),

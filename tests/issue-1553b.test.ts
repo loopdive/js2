@@ -12,7 +12,6 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildStringConstants } from "../src/runtime.js";
 
 async function run(src: string): Promise<unknown> {
   const wrapped = `export function test(): number { ${src} return 1; }`;
@@ -73,7 +72,6 @@ async function run(src: string): Promise<unknown> {
   const imports: any = {
     env,
     "wasm:js-string": jsStringPolyfill,
-    string_constants: buildStringConstants(r.stringPool),
   };
   const { instance } = await WebAssembly.instantiate(r.binary, imports);
   return (instance.exports as { test?: () => unknown }).test?.();

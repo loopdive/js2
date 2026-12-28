@@ -15,6 +15,7 @@ import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 import { admitTypedIrProgramInput, ownTypedIrProgramOptions } from "../program/input.js";
 import type { TypedIrProgramInput, TypedIrProgramOptions } from "../program/input-contracts.js";
 import { createGvnCounters, type GvnCounters } from "../passes/gvn-core.js";
+import type { TellLinearOnlyStep } from "./linear-only-steps.js";
 import { optimizePreparedIrProgramIr } from "./program-middleend-ir.js";
 import { prepareIrProgramAbiEntries, preparedIrDraftAbiLookup } from "./program-abi-contracts.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
@@ -73,6 +74,7 @@ export function prepareTypedIrProgram(
   inlineHeat?: PreparedCallHeat,
   /** Only the whole-program caller supplies this for its private packet. Freezing alone never transfers ownership. */
   adoptIr?: (ir: IrModule) => void,
+  tellLinearOnlyStep?: TellLinearOnlyStep,
 ): IrProgramPreparationResult {
   assertCounters(counters);
   const resolved = ownTypedIrProgramOptions(options);
@@ -110,6 +112,7 @@ export function prepareTypedIrProgram(
         transformed.ir.functions = functions;
         adoptIr(transformed.ir);
       }),
+    tellLinearOnlyStep,
   );
   const runtimeSupport =
     source.runtimeSupport && demandedIrRuntimeSupport(source.runtimeSupport, optimized.ir.functions, source.inventory);
@@ -160,6 +163,7 @@ export function prepareTypedIrProgram(
     ...semantic,
     units: preparedIrReadonlyMap(semantic.inventory.terminalUnits.map((unit) => [unit.id, unit])),
     ...(resolved.wholeRuntime ? { wholeRuntime: true as const } : {}),
+    ...(resolved.askedKeys ? { askedKeys: resolved.askedKeys } : {}),
     runtime: Object.freeze(runtime),
     reconciliation: "complete",
     sealed: true,

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Loops over the values of a range, a list, a text or an iterator. */
-import type { IrValueId } from "../../ir/core/nodes.js";
+import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { askAny, hasAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { elementAt, withinLength } from "./containers.js";
@@ -13,22 +13,32 @@ import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { listOfTuple } from "./literals.js";
 import { boxed } from "./objects/conversions.js";
 import { typedOr } from "./objects/fallback.js";
-import { iterator, next, requireNoException } from "./objects/operations.js";
+import { iterator, next } from "./objects/operations.js";
 import { i32 } from "./objects/runtime.js";
+import { required } from "./operands.js";
 import { setIterator } from "./sets.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isTupleValue } from "./tuples.js";
 import { F64, I32, irTypeOf, OBJECT } from "./types.js";
 
-/** Emits the code for one value, which gets the reference if that is an object. */
-type Visit = (value: PythonValue) => void;
+/** Emits the code for one value, which gets the reference if that is an object, and that behind the last one. */
+interface Iteration {
+  visit(value: PythonValue): void;
+  otherwise: (() => void) | undefined;
+}
 
 /** Emit a loop that runs what `visit` emits for each value of `iterable`. */
-export function forEach(body: PythonBody, iterable: Expression, visit: Visit): void {
+export function forEach(
+  body: PythonBody,
+  iterable: Expression,
+  visit: Iteration["visit"],
+  otherwise?: () => void,
+): void {
+  const iteration = { visit, otherwise };
   const range = callOf(body, iterable, "range");
   const [turned] = callOf(body, iterable, "reversed")?.args ?? [];
   const falling = turned && callOf(body, turned, "range");
-  if (range || (falling && falling.args.length < 3)) forRange(body, (range ?? falling)!, !range, visit);
+  if (range || (falling && falling.args.length < 3)) forRange(body, (range ?? falling)!, !range, iteration);
   else {
     const asWritten =
       iterable.kind === "set" ? derived(iterable, (set) => ({ ...set, isIterated: true })) : iterated(iterable);
@@ -36,7 +46,7 @@ export function forEach(body: PythonBody, iterable: Expression, visit: Visit): v
       body,
       body.ownership.within(() => body.value(asWritten)),
       iterable,
-      visit,
+      iteration,
     );
   }
 }
@@ -46,15 +56,16 @@ export const iterated = (iterable: Expression): Expression =>
   iterable.kind === "tuple" ? derived(iterable, (tuple): Expression => ({ ...tuple, kind: "list" })) : iterable;
 
 /** `value` as something with places or an iterator, if it can give values one after the other. */
-export function iterableOf(body: PythonBody, value: PythonValue, at: Node): PythonValue {
+export function iterableOf(body: PythonBody, given: PythonValue, at: Node): PythonValue {
+  const value = required(body, given, "_none_not_iterable");
   if (hasAny(value)) return askAny(body, "_iterate", [value], at);
   if (isTupleValue(value)) return listOfTuple(body, value, at);
   return dictIterator(body, value, at) ?? setIterator(body, value, at) ?? value;
 }
 
-function forValues(body: PythonBody, given: PythonValue, at: Node, visit: Visit): void {
+function forValues(body: PythonBody, given: PythonValue, at: Node, iteration: Iteration): void {
   if (given.type === OBJECT) {
-    forObject(body, given, at, visit);
+    forObject(body, given, at, iteration);
     return;
   }
   const values = typedOr(
@@ -67,35 +78,40 @@ function forValues(body: PythonBody, given: PythonValue, at: Node, visit: Visit)
     () => body.ownership.within(() => boxed(body, given, at)),
   );
   if (values.type === OBJECT) {
-    forObject(body, values, at, visit);
+    forObject(body, values, at, iteration);
     return;
   }
   // What an element is needed as, its container has to hold.
-  const visitElement: Visit = (value) => visit({ ...value, source: given.source });
+  const visit = (value: PythonValue): void => iteration.visit({ ...value, source: given.source });
   if (isIteratorValue(values)) {
     whileLoop(
       body,
       body.bound,
       () => advance(body, values).id,
-      () => visitElement(current(body, values)),
+      () => visit(current(body, values)),
+      iteration.otherwise,
     );
     return;
   }
   const { builder } = body;
-  counted(body, visitElement, {
-    kind: "i32",
-    start: builder.emitConst({ kind: "i32", value: 0 }, I32),
-    goesOn: (place) => withinLength(body, values, place),
-    next: (place) => builder.emitBinary("i32.add", place, builder.emitConst({ kind: "i32", value: 1 }, I32), I32),
-    value: (place) => elementAt(body, values, place),
-  });
+  counted(
+    body,
+    { ...iteration, visit },
+    {
+      kind: "i32",
+      start: builder.emitConst({ kind: "i32", value: 0 }, I32),
+      goesOn: (place) => withinLength(body, values, place),
+      next: (place) => builder.emitBinary("i32.add", place, builder.emitConst({ kind: "i32", value: 1 }, I32), I32),
+      value: (place) => elementAt(body, values, place),
+    },
+  );
 }
 
 /** A loop over what only CPython knows how to iterate. The caller has a reference to `iterable`, which goes to the loop. */
-function forObject(body: PythonBody, iterable: PythonValue, at: Node, visit: Visit): void {
+function forObject(body: PythonBody, iterable: PythonValue, at: Node, { visit, otherwise }: Iteration): void {
   const { builder, ownership } = body;
   const { line, column } = at.position;
-  const iterating = ownership.slotOf(`for@${line}:${column}`);
+  const iterating = ownership.slotOf(`for@${line}:${column}`, OBJECT);
   ownership.within(() => ownership.write(iterating, iterator(body, ownership.own(iterable.id))));
   const found = builder.declareSlot("for$next", { kind: "i32" });
   whileLoop(
@@ -107,33 +123,54 @@ function forObject(body: PythonBody, iterable: PythonValue, at: Node, visit: Vis
       return builder.emitBinary("i32.ne", element, i32(body, 0), irTypeOf("bool"));
     },
     () => visit(ownership.own(builder.emitSlotReadAs(found, I32))),
+    // The iterator can also have ended with an error.
+    otherwise &&
+      (() => {
+        body.runtime!.requireSuccess(body);
+        otherwise();
+      }),
   );
-  requireNoException(body);
+  body.runtime!.requireSuccess(body);
   ownership.clear(iterating);
 }
 
-/** Emit a loop, behind which `after` is bound besides what every `break` had bound. */
+/** Only exhaustion reaches else. Jumps within else belong to the enclosing loop. */
 function loop(
   body: PythonBody,
   after: Bound,
-  emit: (label: ReturnType<PythonBody["builder"]["freshLoopLabel"]>) => void,
+  otherwise: (() => void) | undefined,
+  emit: (label: IrLabelId) => void,
 ): void {
-  const label = body.builder.freshLoopLabel();
+  const { builder } = body;
+  const continueLabel = builder.freshLoopLabel();
+  const breakLabel = otherwise && after ? builder.freshLoopLabel() : continueLabel;
   const breaks: Bound[] = [];
-  body.loops.push({ label, breaks });
-  emit(label);
-  body.loops.pop();
-  body.bound = breaks.reduce(meet, after);
+  const write = (): void => {
+    body.loops.push({ continueLabel, breakLabel, breaks });
+    emit(continueLabel);
+    body.loops.pop();
+    body.bound = after;
+    if (after) otherwise?.();
+  };
+  if (breakLabel === continueLabel) write();
+  else builder.emitLabeledBlock({ label: breakLabel, body: builder.collectBodyInstrs(write) });
+  body.bound = breaks.reduce(meet, body.bound);
 }
 
 /** `after`: what is known where the condition ends the loop; undefined if only a `break` does. */
-export function whileLoop(body: PythonBody, after: Bound, condition: () => IrValueId, lower: () => void): void {
+export function whileLoop(
+  body: PythonBody,
+  after: Bound,
+  condition: () => IrValueId,
+  lower: () => void,
+  otherwise?: () => void,
+): void {
   const { builder } = body;
   let condValue!: IrValueId;
   const cond = builder.collectBodyInstrs(() => {
     condValue = body.ownership.within(condition);
   });
-  loop(body, after, (loopLabel) =>
+  loop(body, after, otherwise, (loopLabel) =>
     builder.emitWhileLoop({ cond, condValue, body: builder.collectBodyInstrs(lower), loopLabel }),
   );
 }
@@ -147,7 +184,7 @@ interface Counting {
   value(count: IrValueId): PythonValue;
 }
 
-function counted(body: PythonBody, visit: Visit, counting: Counting): void {
+function counted(body: PythonBody, { visit, otherwise }: Iteration, counting: Counting): void {
   const { builder } = body;
   const slot = builder.declareSlot(`$count`, { kind: counting.kind });
   builder.emitSlotWrite(slot, counting.start);
@@ -155,7 +192,7 @@ function counted(body: PythonBody, visit: Visit, counting: Counting): void {
   const cond = builder.collectBodyInstrs(() => {
     condValue = counting.goesOn(builder.emitSlotRead(slot));
   });
-  loop(body, body.bound, (loopLabel) => {
+  loop(body, body.bound, otherwise, (loopLabel) => {
     const code = builder.collectBodyInstrs(() => visit(counting.value(builder.emitSlotRead(slot))));
     const update = builder.collectBodyInstrs(() =>
       builder.emitSlotWrite(slot, counting.next(builder.emitSlotRead(slot))),
@@ -191,7 +228,7 @@ export function rangeArguments(
   return args.length === 1 ? [intConstant(body, 0), args[0]!, step] : [args[0]!, args[1]!, step];
 }
 
-function forRange(body: PythonBody, call: ExpressionOf<"call">, isReversed: boolean, visit: Visit): void {
+function forRange(body: PythonBody, call: ExpressionOf<"call">, isReversed: boolean, iteration: Iteration): void {
   const { builder } = body;
   let [start, stop, step] = rangeArguments(body, call);
   if (isReversed) {
@@ -212,7 +249,7 @@ function forRange(body: PythonBody, call: ExpressionOf<"call">, isReversed: bool
     min: Math.max(-MAX_INT, mayFall ? Math.min(first.min, last.min + 1) : first.min),
     max: Math.min(MAX_INT, mayRise ? Math.max(first.max, last.max - 1) : first.max),
   };
-  counted(body, visit, {
+  counted(body, iteration, {
     kind: "f64",
     start: start.id,
     goesOn: (count) => {

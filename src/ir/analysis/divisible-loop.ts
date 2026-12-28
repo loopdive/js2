@@ -37,6 +37,7 @@ import {
 } from "./integer-polynomial.js";
 import { keyOf, type LoopConstant, LoopConstants } from "./loop-constants.js";
 import { type Counters, type Form, LoopForms } from "./loop-forms.js";
+import { withoutInstructions } from "./loop-copies.js";
 import { LoopReads } from "./loop-reads.js";
 import { isWrittenFirst, seesLoop } from "./loop-slots.js";
 import { costOf, mayBeInPass, type NumberFunctions, UNKNOWN_PASSES } from "./number-functions.js";
@@ -102,12 +103,6 @@ export function divisibleLoop(
   if (!onlyCounts(passes, range, REPEATABLE) || !onlyStoresElements(passes, costOfCall)) return undefined;
   if (!passesStartAfresh(loop, range, constants, facts)) return undefined;
   return new Division(loop, { range, constants, reads, passes }, facts, types, costOfCall).answer();
-}
-
-function withoutInstructions(loop: IrLoop, left: ReadonlySet<IrInstr>): IrLoop {
-  const without = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) => (left.has(instr) ? [] : mapNestedBuffers(instr, without)));
-  return mapNestedBuffers(loop, without) as IrLoop;
 }
 
 /**

@@ -183,10 +183,7 @@ class LoopFront {
       const [lhs, rhs] = [this.#arrayOf(array, out), this.#arrayOf(other, out)];
       tests.push(word({ kind: "unary", op: "i32.eqz", rand: word({ kind: "binary", op: "ref.eq", lhs, rhs }) }));
     }
-    return tests.reduce(
-      (lhs, rhs) => word({ kind: "binary", op: "i32.and", lhs, rhs }),
-      this.#values.constantWord(1, this.#loop, out),
-    );
+    return this.#values.all([this.#values.constantWord(1, this.#loop, out), ...tests], this.#loop, out);
   }
 
   /** `polynomial` as an `f64`. */

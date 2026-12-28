@@ -96,7 +96,6 @@ function compileFailure(compile) {
 export function summarizeReactPrograms({ programs, runs = [], alone = [], ...options }) {
   const files = [...runs];
   const failures = new Map();
-  let executed = 0;
   for (const program of programs) {
     const { compile } = program.result;
     const failure = compileFailure(compile);
@@ -105,24 +104,11 @@ export function summarizeReactPrograms({ programs, runs = [], alone = [], ...opt
     for (const file of program.files) {
       const run = ofFile(result, file);
       files.push(run);
-      const { native, wasm } = run.result;
       if (failure) failures.set(file, failure);
-      else if (wasm && !wasm.fatal) {
-        for (let i = 0; i < native.count; i++) {
-          if (
-            native.statuses[i] === true &&
-            native.names[i] === wasm.names[i] &&
-            typeof wasm.statuses[i] === "boolean"
-          ) {
-            executed++;
-          }
-        }
-      }
     }
   }
 
   const report = summarizeUpstreamRuns({ ...options, runs: files, programs });
-  report.results.executed = executed;
   for (const test of report.results.tests) {
     if (test.status !== "failed" || !failures.has(test.file)) continue;
     test.status = "compile-failed";
@@ -148,7 +134,8 @@ export function reactSuiteTests({ extraction, results }, sourceIssue) {
     executed: results.executed ?? results.scored,
     upstreamTestsSeen: extraction.testsRegistered,
     harnessIncompatible: extraction.nativeFailed,
-    unavailableInfra: extraction.nativeFailed,
+    unavailableInfra: extraction.unavailableInfra ?? 0,
+    filesWithoutResult: extraction.filesWithoutResult ?? null,
     sourceIssue,
   };
 }

@@ -4,6 +4,7 @@
 // before it.
 
 import { constant } from "../../../wasm/model/constants.js";
+import { i32 } from "../../../wasm/model/instruction-builders.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import { converted, isExternal, nullOf, type ObjectTypes, slotAt } from "./object-types.js";
@@ -23,12 +24,14 @@ interface Reference {
 
 export class ConstantObjects {
   readonly globals: GlobalDef[] = [];
+  /** Arrays of numbers that are too long for their elements to be in the code: they hold zeros so far. */
+  readonly unfilled = new Set<number>();
   readonly #heap: StartedHeap;
-  readonly #program: readonly GlobalDef[];
+  readonly #program: readonly GlobalDef<unknown>[];
   readonly #types: ObjectTypes;
   readonly #references = new Map<number, Reference>();
 
-  constructor(heap: StartedHeap, program: readonly GlobalDef[], types: ObjectTypes) {
+  constructor(heap: StartedHeap, program: readonly GlobalDef<unknown>[], types: ObjectTypes) {
     this.#heap = heap;
     this.#program = program;
     this.#types = types;
@@ -49,7 +52,9 @@ export class ConstantObjects {
       if (!made) return false;
       this.#references.set(
         object,
-        isShared(object) || made.depth > MAX_DEPTH ? this.#inGlobal(object, made, names.get(object)) : made,
+        isShared(object) || made.depth > MAX_DEPTH || this.unfilled.has(object)
+          ? this.#inGlobal(object, made, names.get(object))
+          : made,
       );
       return true;
     });
@@ -81,8 +86,12 @@ export class ConstantObjects {
 
   #object(object: number): Reference | undefined {
     const { type: typeIdx, values } = this.#heap.objects[object]!;
-    if (values.length > MAX_LENGTH) return undefined;
     const definition = this.#types.get(typeIdx)!;
+    if (values.length > MAX_LENGTH) {
+      if (nullOf(slotAt(definition, 0).type) || !slotAt(definition, 0).mutable) return undefined;
+      this.unfilled.add(object);
+      return { code: [i32(values.length), { op: "array.new_default", typeIdx }], depth: 0 };
+    }
     const code: Instr[] = [];
     let depth = 0;
     for (const [position, value] of values.entries()) {

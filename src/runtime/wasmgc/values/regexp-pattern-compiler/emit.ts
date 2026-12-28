@@ -29,6 +29,7 @@ import {
   F_DOTALL,
   F_MULTI,
   F_NSCR,
+  F_NODES,
   F_PC,
   F_PEND,
   F_PENDLEN,
@@ -79,6 +80,7 @@ import {
   and,
   anyOf,
   block,
+  br,
   brIf,
   c,
   call,
@@ -91,8 +93,10 @@ import {
   gt,
   if_,
   inc,
+  loop,
   lt,
   mul,
+  ne,
   or,
   ret,
   sel,
@@ -101,6 +105,7 @@ import {
   shrU,
   sub,
   whileLoop,
+  xor,
   type Locals,
   type X,
 } from "./dsl.js";
@@ -173,8 +178,8 @@ function defineEmitNode(E: RxEnv): void {
         ),
         ...ret(),
       ]),
-      ...on(K_BOL, emitV(E, ReOp.BOL, sg(E, F_MULTI))),
-      ...on(K_EOL, emitV(E, ReOp.EOL, sg(E, F_MULTI))),
+      ...on(K_BOL, emitV(E, ReOp.BOL, allOf(sg(E, F_MULTI), eqz(get(A))))),
+      ...on(K_EOL, emitV(E, ReOp.EOL, allOf(sg(E, F_MULTI), eqz(get(A))))),
       ...on(K_WB, if_(lt(CHILD, c(0)), emitV(E, ReOp.WBOUND, get(A)), call(fn.emitNode, ST, CHILD))),
       // The matcher compares a backreference by ASCII letters alone.
       ...on(K_BACKREF, [
@@ -553,6 +558,84 @@ function markReadOnly(E: RxEnv, owner: X, L: Locals): X {
   ]);
 }
 
+/** Bound a depth-first traversal of the non-consuming prefix. A bit in
+ * SAVE(0).b rejects a whole group of four ASCII units. The first unproved
+ * arm, nullable prefix, or excess work leaves that field zero. Only follow
+ * SPLIT and trivial assertions before the first unit. The proof visits at
+ * most 64 instructions in all, so failing on that unit cannot exhaust the
+ * VM step budget. A path reaching SAVE or MATCH without a unit cancels it. */
+function markExcludedStarts(E: RxEnv, L: Locals): X {
+  const pc = L.add("prefixPc"),
+    steps = L.add("prefixSteps"),
+    top = L.add("prefixTop");
+  const op = L.add("prefixOp"),
+    a = L.add("prefixA"),
+    b = L.add("prefixB"),
+    mask = L.add("excluded");
+  const count = L.add("ranges"),
+    prev = L.add("firstGap"),
+    lo = L.add("lo"),
+    hi = L.add("hi");
+  const stack = sg(E, F_NODES); // the parse tree is dead once all the assertions have been emitted
+  const cls = (offset: number) => ag(E, sg(E, F_CTAB), add(get(a), c(offset)));
+  const reject = (condition: X) => brIf("noFilter", condition);
+  // A range that touches even one unit in a group admits the whole group.
+  const allow = (low: X, high: X) => {
+    const last = sel(I32, lt(high, c(128)), high, c(127));
+    const bits = and(shl(c(-1), shrU(low, c(2))), shrU(c(-1), sub(c(31), shrU(last, c(2)))));
+    return if_(and(lt(low, c(128)), ge(high, low)), set(mask, and(get(mask), xor(bits, c(-1)))));
+  };
+  const maxSteps = 64;
+  return block("noFilter", [
+    ...reject(lt([...stack, { op: "sequence.length" }], c(maxSteps))),
+    // The ordinary leading-literal scan already knows an exact CHAR.
+    ...reject(eq(progGet(E, c(1), 0), c(ReOp.CHAR))),
+    ...set(pc, c(1)),
+    ...set(mask, c(-1)),
+    ...loop("prefix", [
+      ...inc(steps),
+      ...reject(gt(get(steps), c(maxSteps))),
+      ...set(op, progGet(E, get(pc), 0)),
+      ...set(a, progGet(E, get(pc), 1)),
+      ...set(b, progGet(E, get(pc), 2)),
+      ...if_(eq(get(op), c(ReOp.SPLIT)), [
+        ...as(E, stack, get(top), get(b)),
+        ...inc(top),
+        ...set(pc, get(a)),
+        ...br("prefix"),
+      ]),
+      // Only a single-unit assertion followed by MATCH is guaranteed
+      // not to exhaust its own execution budget. Its result can only narrow the prefix.
+      ...if_(eq(get(op), c(ReOp.LOOKAROUND)), [
+        ...reject(gt(progGet(E, get(a), 0), c(ReOp.CLASS))),
+        ...reject(ne(progGet(E, add(get(a), c(1)), 0), c(ReOp.MATCH))),
+        ...inc(pc),
+        ...br("prefix"),
+      ]),
+      ...if_(eq(get(op), c(ReOp.CHAR)), allow(get(a), get(a)), [
+        ...reject(ne(get(op), c(ReOp.CLASS))),
+        ...set(count, cls(0)),
+        // classNode stores sorted, merged ranges. For a negated class,
+        // admit the gaps, including the final one after the last interval.
+        ...reject(gt(get(count), c(maxSteps))),
+        ...set(prev, c(0)),
+        ...whileLoop("ranges", get(count), [
+          ...set(lo, cls(1)),
+          ...set(hi, cls(2)),
+          ...if_(get(b), allow(get(prev), sub(get(lo), c(1))), allow(get(lo), get(hi))),
+          ...set(prev, add(get(hi), c(1))),
+          ...inc(a, 2),
+          ...inc(count, -1),
+        ]),
+        ...if_(get(b), allow(get(prev), c(127))),
+      ]),
+      ...reject(eqz(get(mask))),
+      ...if_(get(top), [...inc(top, -1), ...set(pc, ag(E, stack, get(top))), ...br("prefix")]),
+    ]),
+    ...patch(E, c(0), 2, get(mask)),
+  ]);
+}
+
 /** drain(st): emit queued lookaround bodies (each + MATCH), FIFO; bodies may
  *  queue further lookarounds. */
 function defineDrain(E: RxEnv, prepared: boolean): void {
@@ -573,6 +656,7 @@ function defineDrain(E: RxEnv, prepared: boolean): void {
         ...restore(E, get(SAVED)),
         ...inc(I, 3),
       ]),
+      ...(prepared ? markExcludedStarts(E, L) : []),
     ];
   });
 }

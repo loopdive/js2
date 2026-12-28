@@ -113,7 +113,7 @@ describe("#6608 — per-name method dispatch on an unknown receiver, standalone"
       runStandaloneString(`(() => {${SLOTTED}
       const x = new (ce("%A%"))(1);
       return x.uniqB(); })()`),
-    ).resolves.toBe("!Value is not callable");
+    ).resolves.toBe("!called value is not a function");
   });
 
   it("fixes the ToPrimitive ladder too, which picks the FIRST declarer", async () => {

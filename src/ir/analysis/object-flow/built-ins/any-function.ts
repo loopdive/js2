@@ -15,6 +15,7 @@ import {
   open,
   STRING,
   UNDEFINED,
+  Reason,
 } from "../known.js";
 import { ANY, argumentsFrom, type Cell } from "../objects.js";
 import type { Call } from "./calls.js";
@@ -44,7 +45,7 @@ export class AnyFunctions {
     const isMethod = path.endsWith(`.prototype${ANY_FUNCTION}`);
     site.passed.add(isMethod ? join(self, given) : given);
     site.changed.add(keep(isMethod ? self : given, (type) => !isPrimitive(type)));
-    if (path.startsWith("Function.")) site.result.add(open("what a text gives as code", at, From.code));
+    if (path.startsWith("Function.")) site.result.add(open(Reason.codeOfText, at, From.code));
     // A function that it calls can be such a function too: the next round goes on from there.
     const { growth, clock } = this.builtIns.machine;
     if (site.growth !== growth.count) {

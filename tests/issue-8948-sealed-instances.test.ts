@@ -191,6 +191,28 @@ function test() {
     );
   });
 
+  // (#10222) The promise that this step answers has no `value` of a generator.
+  it("follows the step that a generator took from another iterator", async () => {
+    await check(
+      `function P(x, y) { this.x = x; this.y = y; }
+P.prototype.sum = function () { return this.x + this.y; };
+function Q(z) { this.z = z; }
+Q.prototype.sum = function () { return "Q" + this.z; };
+Object.defineProperty(Promise.prototype, "value", {
+  get: function () { this.catch(function () {}); return new Q("q"); },
+});
+function* one() { yield new P(1, 2); }
+async function* later() { yield 1; }
+function test() {
+  var a = one(), s = "";
+  a.next = later().next;
+  for (var x of a) { s += x.sum() + x.x + x.z; break; }
+  return s;
+}`,
+      [],
+    );
+  });
+
   it("makes a struct where `new` finds the constructor through an object", async () => {
     await check(
       `${POINT} P.prototype.next = function () { return new this.constructor(this.x + 1, 0); };

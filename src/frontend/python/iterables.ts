@@ -89,6 +89,21 @@ def sum(iterable, start=0):
         total += each
     return total
 
+def _sum_in_parts(iterable, start=0):
+    # An integer sum of any length as high * 2**32 + low, and any other sum as it is.
+    if _gives_int(iterable):
+        if isinstance(start, int):
+            high = 0
+            low = start * 1
+            for each in iterable:
+                if abs(low) >= 1125899906842624 or abs(each) >= 1125899906842624:
+                    high += low // 4294967296 + each // 4294967296
+                    low = low % 4294967296 + each % 4294967296
+                else:
+                    low += each
+            return high, low
+    return sum(iterable, start)
+
 def _float_sum(iterable, total):
     # As CPython since 3.12: what each addition loses is added at the end.
     lost = 0.0
@@ -123,6 +138,12 @@ def _best(iterable, is_better, message, key, default):
             best = each
             best_key = each_key
     return best
+
+def _is_before(left, right, or_same) -> bool:
+    for place in range(min(len(left), len(right))):
+        if left[place] != right[place]:
+            return left[place] < right[place]
+    return len(left) < len(right) or or_same and len(left) == len(right)
 
 def _have_same(left, right) -> bool:
     if len(left) != len(right):

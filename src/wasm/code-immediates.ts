@@ -4,7 +4,7 @@
  * global, tag and concrete type index immediate with its offset and LEB width.
  * It is written from the binary format's opcode tables, not from
  * `src/emit/binary.ts`, so object tests can check relocation completeness
- * against an independent decode (#8082). Unknown SIMD instructions fail closed.
+ * against an independent decode (#8082). Unknown instructions fail closed.
  */
 
 export type ImmediateKind = "func" | "global" | "tag" | "type";
@@ -15,6 +15,8 @@ export interface CodeImmediate {
   offset: number;
   width: number;
   value: number;
+  /** Whether it is a signed LEB: a type index where a value type or a block type can stand. */
+  signed?: true;
 }
 
 export class Reader {
@@ -162,30 +164,30 @@ const MISC_OPERANDS = new Map<number, Operand[]>([
   ...range(15, 17, ["u32"]),
 ]);
 
-// Vector operations emitted by the linear string scanner, including after O4, and those wasm-opt makes of a copy or a
-// fill of 16 bytes.
-// Unlike the GC and misc tables, missing entries here must reject the module.
+/** 0xFD (vector) sub-opcodes 0..0x113, the relaxed ones included; absent entries have no immediate. */
 const SIMD_OPERANDS = new Map<number, Operand[]>([
-  [0x00, ["memarg"]], // v128.load
-  [0x08, ["memarg"]], // v128.load16_splat
-  [0x0b, ["memarg"]], // v128.store
-  [0x0c, Array<Operand>(16).fill("byte")], // v128.const
-  [0x1d, ["byte"]], // i64x2.extract_lane
-  [0x2d, []], // i16x8.eq
-  [0x4e, []], // v128.and
-  [0x51, []], // v128.xor
-  [0x53, []], // v128.any_true
-  [0x65, []], // i8x16.narrow_i16x8_s
+  ...range(0x00, 0x0b, ["memarg"]), // whole vectors, halves, splats
+  ...range(0x0c, 0x0d, Array<Operand>(16).fill("byte")), // v128.const, i8x16.shuffle
+  ...range(0x15, 0x22, ["byte"]), // extract_lane, replace_lane
+  ...range(0x54, 0x5b, ["memarg", "byte"]), // load and store of one lane
+  ...range(0x5c, 0x5d, ["memarg"]), // v128.load32_zero, v128.load64_zero
 ]);
 
-export function isDecodedSimdOpcode(sub: number): boolean {
-  return SIMD_OPERANDS.has(sub);
-}
+/** By the prefix: the last sub-opcode, and what stands behind each. */
+const PREFIXED: ReadonlyMap<number, { readonly last: number; readonly operands: ReadonlyMap<number, Operand[]> }> =
+  new Map([
+    [0xfb, { last: 30, operands: GC_OPERANDS }],
+    [0xfc, { last: 17, operands: MISC_OPERANDS }],
+    [0xfd, { last: 0x113, operands: SIMD_OPERANDS }],
+  ]);
+
+export const isDecodedPrefixedOpcode = (prefix: number, sub: number): boolean =>
+  sub <= (PREFIXED.get(prefix)?.last ?? -1);
 
 type InstructionVisitor = (offset: number, opcode: number, subopcode: number | undefined, fn: number) => void;
 
 /** Reads instructions and value types of a section payload, and collects their index immediates if `collect` says so. */
-function instructionReader(payload: Uint8Array, visit: InstructionVisitor | undefined, collect: boolean) {
+export function instructionReader(payload: Uint8Array, visit: InstructionVisitor | undefined, collect: boolean) {
   const r = new Reader(payload);
   const out: CodeImmediate[] = [];
   const index = (kind: ImmediateKind) => {
@@ -197,7 +199,7 @@ function instructionReader(payload: Uint8Array, visit: InstructionVisitor | unde
   const s33Type = () => {
     const offset = r.pos;
     const value = r.sleb();
-    if (collect && value >= 0) out.push({ kind: "type", offset, width: r.pos - offset, value });
+    if (collect && value >= 0) out.push({ kind: "type", offset, width: r.pos - offset, value, signed: true });
   };
   const valType = () => {
     const b = r.byte();
@@ -261,20 +263,16 @@ function instructionReader(payload: Uint8Array, visit: InstructionVisitor | unde
     const offset = r.pos;
     const op = r.byte();
     let operands: Operand[] | undefined;
-    if (op === 0xfd) {
+    const prefixed = PREFIXED.get(op);
+    if (prefixed) {
       const sub = r.u32();
-      operands = SIMD_OPERANDS.get(sub);
-      if (!operands) throw new Error("unsupported SIMD opcode " + sub);
+      if (sub > prefixed.last) throw new Error(`the opcode 0x${op.toString(16)} ${sub} is not decoded`);
+      operands = prefixed.operands.get(sub);
       visit?.(offset, op, sub, fn);
     } else if (op === 0xfe) {
       const sub = r.u32();
       operands = ["memarg"]; // Every atomic operation but `atomic.fence`, which js2 does not write.
       visit?.(offset, op, sub, fn);
-    } else if (op === 0xfb || op === 0xfc) {
-      const sub = r.u32();
-      if (sub > (op === 0xfb ? 30 : 17)) throw new Error("unsupported prefixed Wasm opcode");
-      visit?.(offset, op, sub, fn);
-      operands = (op === 0xfb ? GC_OPERANDS : MISC_OPERANDS).get(sub);
     } else if (op > 0xd6) throw new Error(`opcode 0x${op.toString(16)} is not decoded`);
     else {
       visit?.(offset, op, undefined, fn);
@@ -283,7 +281,7 @@ function instructionReader(payload: Uint8Array, visit: InstructionVisitor | unde
     for (const shape of operands ?? []) operand(shape);
     return op;
   };
-  return { r, out, valType, instruction };
+  return { r, out, index, valType, instruction };
 }
 
 /** Visit the instructions of the initial values of a global section payload; `fn` is the global's place in it. */

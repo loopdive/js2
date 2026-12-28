@@ -23,7 +23,13 @@ describe("React suite execution accounting", () => {
     const message = "<--- Last few GCs --->\nFATAL ERROR: JavaScript heap out of memory\nunique stack frame";
     const failed = report(null, { success: false, validates: false, errors: [{ message }] });
     expect(failed.results).toMatchObject({ passed: 0, scored: 3, executed: 0, failed: 3 });
-    expect(reactSuiteTests(failed, 3982)).toMatchObject({ total: 3, executed: 0, passed: 0, harnessIncompatible: 1 });
+    expect(reactSuiteTests(failed, 3982)).toMatchObject({
+      total: 3,
+      executed: 0,
+      passed: 0,
+      harnessIncompatible: 1,
+      unavailableInfra: 0,
+    });
     expect(failed.results.tests.map((test: { status: string }) => test.status)).toEqual([
       "compile-failed",
       "compile-failed",

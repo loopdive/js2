@@ -28,7 +28,6 @@ import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-rec
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { registerReceiverFactory } from "./realm-state.js";
 import type { ModuleFieldStorage } from "./module-field-storage.js";
 import { sameObject } from "./receiver-paths.js";
 import { seek } from "../../../wasm/physical/code-columns.js";
@@ -37,6 +36,9 @@ export interface ReceiverReadTargets {
   readonly get: number;
   readonly fused?: number;
 }
+
+/** What the list of a compact record's fields can hold. */
+export type RecordField = "keys" | "values";
 
 export interface NativeReceiverSlots {
   readonly records?: {
@@ -60,8 +62,8 @@ export interface NativeReceiverSlots {
     readonly copyFour?: number;
     readonly replace?: number;
     readonly fieldRead?: number;
-    /** What answers the elements of a list of values (`plain-own-values.ts`). */
-    readonly ownElements?: number;
+    /** What answers the elements of a list of keys or values (`plain-own-lists.ts`). */
+    readonly ownElements: Readonly<Partial<Record<RecordField, number>>>;
     readonly set: number;
     /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
     readonly define?: number;
@@ -165,15 +167,11 @@ function promoteReceiver(
   table: NeutralInstr[],
 ): WasmFunction<NeutralInstr> {
   const { object, state, initialize, createWithPrototype } = slots;
-  const make: NeutralInstr = { op: "record.new", type: subtype };
-  registerReceiverFactory(make, {
-    object,
-    state,
-    initialize,
-    createWithPrototype,
-    record: subtype,
-    view: receiverViewType(slots),
-  });
+  const make: NeutralInstr = {
+    op: "record.new",
+    type: subtype,
+    factory: { object, state, initialize, createWithPrototype, record: subtype, view: receiverViewType(slots) },
+  };
   // Both paths use the native constructor's exact field initializers, evaluated once on the selected path.
   return {
     ...original,

@@ -110,12 +110,22 @@ function wrapperName(site: TruthinessProfileSite): string {
   );
 }
 
+function requestFor(types: PhysicalModuleStorage<unknown>["types"]) {
+  const carrier = carriers.get(types);
+  const options = configurations.get(types);
+  return carrier && options && options.ranked?.length !== 0 ? { carrier, options } : undefined;
+}
+
+/** Whether {@link applyTruthinessProfile} has something to do for a module with these types. */
+export const hasTruthinessProfile = (types: PhysicalModuleStorage<unknown>["types"]): boolean =>
+  requestFor(types) !== undefined;
+
 /** Map or specialize remaining physical calls to the authenticated native
  * ToBoolean helper. A request changes only these uses, never the SSA value. */
 export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, mod: M): M {
-  const carrier = carriers.get(original.types);
-  const options = configurations.get(original.types);
-  if (!carrier || !options || options.ranked?.length === 0) return mod;
+  const request = requestFor(original.types);
+  if (!request) return mod;
+  const { carrier, options } = request;
   const check = physicalFunctionIndex(mod, carrier.check);
   const matcher = directCallMatcher(mod);
   const signatures = indexPhysicalTypes(mod.types).entries;
@@ -229,7 +239,7 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralIn
       for (const op of ops) {
         if (op.op === "call" && op.truthProfile && matcher(op, check)) {
           const { unitId, value } = op.truthProfile;
-          const source = options!.sources.get(unitId);
+          const source = options.sources.get(unitId);
           const path = selected?.get(unitId)?.get(value);
           if (source && (!selected || path !== undefined)) {
             rewritten = true;

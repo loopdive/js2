@@ -8,6 +8,11 @@
  * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
  * (#8071) the catch of what a call throws ({@link attempt}).
  */
+import {
+  REALM_RANGE_ERROR,
+  REALM_TYPE_ERROR,
+  type RealmTypeErrorContract,
+} from "../../shared/contracts/realm-error-contracts.js";
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
@@ -23,7 +28,7 @@ import {
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
 import type { SharedFunction } from "./shared-function-family.js";
 import type { ToPrimitiveHint } from "./to-primitive-variants.js";
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
   irClosureVectorReference,
@@ -372,11 +377,11 @@ export function realmConstructorOf(
  * present element's index (an f64) and value, in source order. The legalization writes it as the realm's array.
  */
 export const ARRAY_LITERAL_HELPER = "__ir_array_literal";
+/** Whether `instr` calls the front end's helper `symbol`. */
+export const isRuntimeCall = (instr: IrInstr | undefined, symbol: string): instr is IrInstrCall =>
+  instr?.kind === "call" && instr.target.binding.kind === "runtime" && instr.target.binding.symbol === symbol;
 /** Whether `instr` is the front end's array literal call. */
-export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
-  instr?.kind === "call" &&
-  instr.target.binding.kind === "runtime" &&
-  instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
+export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean => isRuntimeCall(instr, ARRAY_LITERAL_HELPER);
 
 /** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
 export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
@@ -521,17 +526,13 @@ export interface RealmErrorBuilders {
   readonly text: (value: string, result: IrValueId, message?: true) => IrInstr;
 }
 
+export { REALM_RANGE_ERROR, REALM_TYPE_ERROR, type RealmTypeErrorContract };
+
 /**
  * (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each, or (#7732) the Error
  * constructor whose `js.object.create-error` does (a SyntaxError, held where the Error family is).
  */
 type RealmErrorContract = RealmTypeErrorContract | typeof REALM_RANGE_ERROR | RealmConstructor<"error">;
-/** (#7844) The realm contract that builds a TypeError, which the front end also throws (`throw-type-error.ts`). */
-export type RealmTypeErrorContract = "js.object.create-type-error";
-export const REALM_TYPE_ERROR: RealmTypeErrorContract = "js.object.create-type-error";
-/** The realm contract that builds a RangeError. */
-export const REALM_RANGE_ERROR = "js.object.create-range-error";
-
 /**
  * A realm error's message: a constant, or (#7732) the instructions that write a message computed at run time into the
  * string value they are given.

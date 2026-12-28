@@ -4,11 +4,27 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { isInstance } from "./classes.js";
 import { isInstanceValue, isPresent } from "./instances.js";
-import { floatConstant, numberOf } from "./numbers.js";
+import { floatConstant, numberOf, rangeOf } from "./numbers.js";
+import { isInteger, shortInteger } from "./objects/integer-values.js";
+import { match } from "./open-types.js";
 import { boxed, isMissing, isOptional, isOptionalValue, mapped, nothing, unboxed } from "./optionals.js";
+import { elementsOf, isTuple, newTuple, type TupleType, type TupleValue } from "./tuples.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
-import { canBeKey, EXTERNREF, F64, I32, isNumeric, keyOf, ReferenceType, unique, type ValueType } from "./types.js";
+import {
+  canBeKey,
+  EXTERNREF,
+  F64,
+  I32,
+  INTEGER,
+  isNumeric,
+  keyOf,
+  partsOf,
+  ReferenceType,
+  unique,
+  type ValueType,
+} from "./types.js";
 
 const FIELDS = [
   { name: "arm", type: I32 },
@@ -42,6 +58,10 @@ export class UnionType extends ReferenceType {
 
   override get canBeKey(): boolean {
     return this.arms.every(canBeKey);
+  }
+
+  override get inside(): readonly ValueType[] {
+    return this.containsItself ? [] : this.arms;
   }
 
   override get key(): string {
@@ -86,12 +106,17 @@ export const isAny = (type: ValueType): boolean =>
   isOptional(type) ? isAny(type.element) : isUnion(type) && type.containsItself;
 
 /** Whether a value of `type` can be each value of the type `given`. */
-function canHold(type: ValueType, given: ValueType): boolean {
-  if (type === given) return true;
+export function canHold(type: ValueType, given: ValueType): boolean {
+  if (type === given || (type === INTEGER && given === "int")) return true;
+  if (isTuple(type)) return isTuple(given) && areHeld(type, given);
   if (isOptional(type))
     return canHold(type.element, isOptional(given) && given.nothing === type.nothing ? given.element : given);
   return isUnion(type) && (isUnion(given) ? given.arms : [given]).every((arm) => type.arms.includes(arm));
 }
+
+/** Nothing can change a tuple, so one of other types can take its place if it has room for each element. */
+const areHeld = ({ elements }: TupleType, given: TupleType): boolean =>
+  elements.length === given.elements.length && elements.every((type, index) => canHold(type, given.elements[index]!));
 
 /** `value`, whose type is one of the union's, as a value of the union. */
 export function united(body: PythonBody, type: UnionType, value: PythonValue): PythonValue {
@@ -106,10 +131,27 @@ export function united(body: PythonBody, type: UnionType, value: PythonValue): P
   return { type, id, isNot: type.arms.filter((each) => each !== value.type).map(keyOf) };
 }
 
+/** Whether a value of the union `type` stays one: in our own `json`, and with an instance, which cannot be an object. */
+const hasNoObject = (body: PythonBody, type: ValueType): boolean =>
+  body.module.isRewritten ||
+  (isOptional(type) ? hasNoObject(body, type.element) : isUnion(type) && type.arms.some(isInstance));
+
 /** `value` as a value of `type`, if that has room for each value of its own type or if it is `Any`; else as it is. */
 export function adapted(body: PythonBody, value: PythonValue, type: ValueType): PythonValue {
   if (value.type === type) return value;
+  match(body.runtime?.knowledge, value.type, type);
+  if (type === INTEGER && value.type === "int") return { ...value, type, range: rangeOf(value) };
+  // An `Any` has the bound of `int`, and so has a number that can be something else, too, where objects are no way out.
+  if (isInteger(value) && type !== "int" && (isAny(type) || (hasNoObject(body, type) && canHold(type, "int"))))
+    return adapted(body, shortInteger(body, value), type);
   if (!canHold(type, value.type)) return isAny(value.type) ? narrowed(body, value, type) : value;
+  if (isTuple(type)) {
+    const element = elementsOf(body, value as TupleValue);
+    return newTuple(
+      body,
+      type.elements.map((each, index) => adapted(body, element(index), each)),
+    );
+  }
   if (isOptional(type)) {
     if (!isOptionalValue(value)) return boxed(body, type, adapted(body, value, type.element));
     const missing = (): IrValueId => nothing(body, type).id;
@@ -119,6 +161,13 @@ export function adapted(body: PythonBody, value: PythonValue, type: ValueType): 
   return isUnionValue(value)
     ? eachArm(body, value, wide, (inside) => united(body, wide, inside).id)
     : united(body, wide, value);
+}
+
+/** `value` as the part `index` of a container of `type`, as far as that can hold it. */
+export function heldBy(body: PythonBody, type: ValueType, index: number, value: PythonValue): PythonValue {
+  const part = partsOf(type)[index]!;
+  if (value.type === INTEGER && part === "int") body.runtime?.knowledge.lengthen(keyOf(type), index);
+  return adapted(body, value, part);
 }
 
 /** `value`, an `Any`, where the program declares the type `type`: Python goes on with any value there, this program ends. */

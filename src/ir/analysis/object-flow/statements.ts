@@ -3,8 +3,9 @@
 // (#8869) Walks the statements of the code that can run.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { isGlobalObject } from "./built-ins.js";
 import type { Evaluation } from "./evaluation.js";
-import { join, type Known, STRING, UNDEFINED } from "./known.js";
+import { join, type Known, objectsOf, open, STRING, UNDEFINED } from "./known.js";
 import { enumerated, listedNames } from "./listed-names.js";
 import type { Key } from "./objects.js";
 import { storeWhereMissing } from "./store-where-missing.js";
@@ -32,6 +33,10 @@ export class Statements {
     } else if (api.isClassDeclaration(node)) {
       const made = this.evaluation.definitions.class(node);
       if (!node.name) this.evaluation.flow.outside.handOut(made);
+    } else if (api.isModuleDeclaration(node)) {
+      // (#9910) A class or function of the same name gets what the namespace exports.
+      this.evaluation.names.bind(this.checker.getSymbolAtLocation(node.name), open("namespace", node));
+      api.forEachChild(node, this.statement);
     } else if (api.isVariableDeclaration(node)) {
       if (node.initializer) this.evaluation.stores.assign(node.name, this.evaluation.expression(node.initializer));
     } else if (api.isReturnStatement(node))
@@ -99,7 +104,10 @@ export class Statements {
     if (from.types.size === 0 && !from.open) return;
     this.evaluation.flow.list(from, "for-in", node);
     this.#assignLoop(node.initializer, STRING);
-    this.#eachTurn(node, enumerated(from));
+    // (#9859) Some hosts have globals that `for … in` gives.
+    const isOfHost =
+      this.evaluation.flow.audit?.listsReach && objectsOf(from).some((each) => [...each.chain()].some(isGlobalObject));
+    this.#eachTurn(node, isOfHost ? undefined : enumerated(from));
   }
 
   /** The body once for each of the names that the loop gives its variable, where nothing else gives it one. */

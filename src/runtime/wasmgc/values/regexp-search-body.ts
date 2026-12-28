@@ -20,6 +20,7 @@ import { alternativeStarts, programWord } from "./regexp-alternative-starts.js";
 import { REGEXP_RUN_BUDGET_EXHAUSTED, type RegExpVmBody } from "./regexp-vm-bodies.js";
 import {
   and,
+  andThen,
   block,
   br,
   brIf,
@@ -34,6 +35,7 @@ import {
   resolveLabels,
   set as write,
   shl,
+  shrU,
   type X,
 } from "./regexp-pattern-compiler/dsl.js";
 
@@ -257,18 +259,28 @@ function rawLiteralAltSearch(operands: Operands): NeutralInstr[] {
 }
 
 // The indexed matcher has finished and the scan has not initialized I yet.
+// After the alternatives scan, its range counter can hold the dynamic
+// compiler's exclusion mask. Literal programs carry zero in that word.
+const EXCLUDED = ALT_BODY_LEN;
+
 function searchStarts(type: TypeHandle): X {
-  return if_(
-    eqz(read(STICKY)),
-    alternativeStarts(
-      type,
-      read(PROG),
-      read(CTAB),
-      read(PC),
-      { cursor: I, resume: ALT_POS, budget: ALT_INDEX, mask: ALT_MATCH, ranges: ALT_BODY_LEN },
-      "search",
+  return if_(eqz(read(STICKY)), [
+    ...if_(
+      eq(programWord(type, read(PROG), c(0), 0), c(ReOp.SAVE)),
+      write(EXCLUDED, programWord(type, read(PROG), c(0), 2)),
     ),
-  );
+    ...if_(eqz(read(EXCLUDED)), [
+      ...alternativeStarts(
+        type,
+        read(PROG),
+        read(CTAB),
+        read(PC),
+        { cursor: I, resume: ALT_POS, budget: ALT_INDEX, mask: ALT_MATCH, ranges: ALT_BODY_LEN },
+        "search",
+      ),
+      ...write(EXCLUDED, c(0)),
+    ]),
+  ]);
 }
 
 /** Stop before reading the end. The VM still decides whether an empty tail matches. */
@@ -318,7 +330,7 @@ function detectLeadingOp({ i32ArrayTypeIdx: type, filterAlternatives }: Operands
   ];
   const stop = (): PlainInstr => ({ op: "br_if", depth: 1 });
   return [
-    ...(filterAlternatives ? write(ALT_MATCH, c(0)) : []),
+    ...(filterAlternatives ? [...write(ALT_MATCH, c(0)), ...write(EXCLUDED, c(0))] : []),
     n(-1),
     set(LEADCH),
     n(0),
@@ -443,6 +455,11 @@ function scanPositions(operands: Operands, runResult: number): NeutralInstr[] {
             ...skipUntil(strDataIdx, and(eqz(read(STICKY)), ge(read(LEADCH), c(0))), (unit) => eq(unit, read(LEADCH))),
             ...(operands.filterAlternatives
               ? skipUntil(strDataIdx, read(ALT_MATCH), (unit) => and(read(ALT_MATCH), shl(c(1), unit)))
+              : []),
+            ...(operands.filterAlternatives
+              ? skipUntil(strDataIdx, read(EXCLUDED), (unit) =>
+                  eqz(andThen(ge(c(127), unit), and(read(EXCLUDED), shl(c(1), shrU(unit, c(2)))))),
+                )
               : []),
             // re-init caps to -1
             { op: "local.get", index: CAPS },

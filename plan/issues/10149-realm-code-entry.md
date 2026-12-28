@@ -47,3 +47,12 @@ Type checking, formatting, import cycles and all source ratchets passed.
 All 348 tests reported by six further suites passed in the combined
 run. The Vitest worker timed out on a task update after reporting its
 results, so that invocation returned a nonzero exit status.
+
+## Integration on 2026-12-28
+
+On 19fa546883, all three vm execution tests still trap and the callee
+control fails. Reuse the expanded selection rule for the separate script
+and library from the current compiler. The dispatcher name belongs with
+its script name in the shared contract so the program layer never imports
+the realm planner. All 23 vm tests and the four object-flow controls now
+pass, including the library case with a nonterminal declaration.
