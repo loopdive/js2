@@ -32,15 +32,17 @@ export function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): Clas
       : refuse("only a class of the program can be extended", base);
   });
   const { isLibrary } = scope.module;
+  const name = at.declaredName ?? at.name;
+  const qualified = scope.qualified(name);
   const type = new ClassObject(
-    at.name,
+    name,
     bases.filter((base): base is ClassObject => base.kind === "class" && base !== run.object),
     at,
     isLibrary,
-    scope.qualified(at.name),
+    qualified,
     at.metaclass && metaclassOf(run, scope, at.metaclass),
   );
-  const inside = new Scope(type.cells, scope, scope.module, "class", scope.qualified(at.name));
+  const inside = new Scope(type.cells, scope, scope.module, "class", qualified);
   const { body = [] } = at;
   runStatements(run, inside, body);
   for (const name of type.cells.keys())

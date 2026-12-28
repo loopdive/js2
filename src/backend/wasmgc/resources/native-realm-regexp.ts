@@ -670,6 +670,7 @@ export function reserveNativeRealmRegExpMatch(
       carrier: literals.carrier.typeIndex,
       words: words.typeIndex,
       flatString: layout.nativeStrTypeIdx,
+      hashedString: layout.hashedStrTypeIdx,
       test: indexed.handle,
       ...(record && { record }),
     },

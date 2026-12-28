@@ -39,13 +39,14 @@ export function pageFor(
   addresses: readonly string[],
   note: (asked: Asked) => void,
 ): Required<Pick<PageOptions, "pageGlobals" | "onRequest">> {
-  const load = async (address: unknown, ...options: unknown[]): Promise<Response> => {
+  const load = async (address: unknown, ...options: unknown[]) => {
     const text = String(address);
     const url = URL.canParse(text) ? new URL(text).href : text;
     const granted = addresses.includes(url) && options.length === 0;
     note({ what: `fetch ${url}${options.length > 0 ? " with options" : ""}`, granted });
     if (!granted) throw new TypeError("Failed to fetch");
-    return fetch(url);
+    const response = await fetch(url);
+    return { ok: response.ok, status: response.status, text: () => response.text() };
   };
   return {
     pageGlobals: { fetch: load },
