@@ -92,19 +92,20 @@ function openExports(
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
 ): ReadonlySet<ts.Declaration> {
-  const objects = sources.flatMap(({ statements }) => statements.flatMap((statement) => moduleObject(statement) ?? []));
-  const modules = objects.map(({ name }) => aliasedSymbol(checker, checker.getSymbolAtLocation(name)!));
-  modules.push(checker.getSymbolAtLocation(entry));
+  const objects = sources.flatMap(({ statements }) => statements.flatMap((statement) => objectModule(statement) ?? []));
+  const modules = [...objects, entry].map((module) => checker.getSymbolAtLocation(module));
   return new Set(modules.flatMap((module) => exportedValues(checker, module).map(([, declaration]) => declaration)));
 }
 
-function moduleObject(statement: ts.Statement): ts.NamespaceImport | ts.NamespaceExport | undefined {
-  const bindings = ts.isImportDeclaration(statement)
-    ? statement.importClause?.namedBindings
-    : ts.isExportDeclaration(statement)
-      ? statement.exportClause
+/** The text of the module that `statement` takes as an object. The object's own name may be a text without a symbol. */
+function objectModule(statement: ts.Statement): ts.Expression | undefined {
+  if (ts.isExportDeclaration(statement))
+    return statement.exportClause && ts.isNamespaceExport(statement.exportClause)
+      ? statement.moduleSpecifier
       : undefined;
-  return bindings && (ts.isNamespaceImport(bindings) || ts.isNamespaceExport(bindings)) ? bindings : undefined;
+  if (!ts.isImportDeclaration(statement)) return undefined;
+  const bindings = statement.importClause?.namedBindings;
+  return bindings && ts.isNamespaceImport(bindings) ? statement.moduleSpecifier : undefined;
 }
 
 /** `import()` and `require()` read the exports of a module that no name says. */
