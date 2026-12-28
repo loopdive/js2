@@ -16,7 +16,38 @@
 // back to `ts.transpileModule` (correct JS, shifted offsets, no hover mapping).
 // A silent wrong answer would be worse than an honest fallback.
 
-import type * as TS from "typescript";
+import type * as TS from "../../src/frontend/typescript-syntax/syntax.js";
+import { ts } from "../../src/frontend/typescript.js";
+
+/**
+ * The JavaScript the AST panel should parse.
+ *
+ * acorn parses JavaScript; the editor holds TypeScript. Erase the TS-only
+ * syntax by blanking it with spaces, which keeps every remaining character at
+ * its ORIGINAL offset — so a node's range still points at the editor text and
+ * hover/click keep working. Constructs that need code generation rather than
+ * deletion (enum, namespace, parameter properties) can't be blanked; those fall
+ * back to a real transpile, which is correct JS at shifted offsets.
+ */
+export function javascriptForAst(editorSource: string): { code: string; mapsToEditor: boolean } {
+  try {
+    const erased = eraseTypesPreservingOffsets(ts, editorSource, "playground.ts");
+    if (erased && !erased.unsupported) return { code: erased.code, mapsToEditor: true };
+  } catch {
+    // A malformed source can trip the eraser's AST walk; transpile instead.
+  }
+  try {
+    // ESNext leaves decorators in the input, which the compiled Acorn parser cannot read.
+    const out = ts.transpileModule(editorSource, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, removeComments: false },
+      reportDiagnostics: false,
+    });
+    return { code: out.outputText, mapsToEditor: false };
+  } catch {
+    // Give acorn the raw text and let it report the real syntax error.
+    return { code: editorSource, mapsToEditor: true };
+  }
+}
 
 /** Half-open [start, end) range in the original source. */
 type Span = [number, number];

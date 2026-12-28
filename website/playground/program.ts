@@ -4,9 +4,7 @@ import "monaco-editor/esm/vs/basic-languages/python/python.contribution.js";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api.js";
 import { typescriptDefaults } from "monaco-editor/esm/vs/language/typescript/monaco.contribution.js";
 import { isPythonFile } from "../../src/compiler/python-files.js";
-import { withPythonModules } from "../../src/compiler/python-modules.js";
 import type { CompileError, CompileOptions, CompileResult } from "../../src/index.js";
-import { compileProgram, isLoneScript } from "./compile-program.js";
 import { fileLanguage } from "./file-language.js";
 
 const MARKER_OWNER = "js2-python";
@@ -75,9 +73,14 @@ export class EditorProgram {
   async compile(options: CompileOptions): Promise<CompileResult> {
     const sources = this.sources();
     const { entry } = this;
+    // Let the editor start before the compiler and its built-in libraries arrive.
+    const { compileProgram, pythonTypeFiles } = await import("./compile-program.js");
     const result = await compileProgram(sources, entry, options);
     this.showErrors(result.errors);
-    if (!isLoneScript(sources, entry)) await this.updatePythonTypes(sources);
+    for (const [path, text] of await pythonTypeFiles(sources, entry)) {
+      this.pythonTypes.get(path)?.dispose();
+      this.pythonTypes.set(path, typescriptDefaults.addExtraLib(text, `file:///${path}`));
+    }
     return result;
   }
 
@@ -99,17 +102,6 @@ export class EditorProgram {
   errorText({ file, line, column, severity, message }: CompileError): string {
     const place = file && this.models.size > 1 ? `${fileName(file)} ` : "";
     return `${place}L${line}:${column} [${severity}] ${message}`;
-  }
-
-  /** Let the editor check the calls of Python from TypeScript, with the types of the last Python that compiled. */
-  private async updatePythonTypes(files: Record<string, string>): Promise<void> {
-    if (Object.keys(files).every(isPythonFile)) return;
-    const { program } = await withPythonModules({ files, entry: this.entry });
-    for (const [path, text] of Object.entries(program.files)) {
-      if (path in files) continue;
-      this.pythonTypes.get(path)?.dispose();
-      this.pythonTypes.set(path, typescriptDefaults.addExtraLib(text, `file:///${path}`));
-    }
   }
 
   private buttons(): HTMLElement[] {
