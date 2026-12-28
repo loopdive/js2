@@ -17,11 +17,15 @@ import { NPM_COMPAT_PERF_BENCHMARK_EXPORT as entry } from "./npm-compat-perf-spe
 const here = fileURLToPath(import.meta.url);
 export const acornHash = "efb0124a960b34d53f9928c4926bfcfd300bb6a3d7ab64ee949b3a8bed1c7e5f";
 
-export function npmParse(exports) {
+export function npmParse(exports, module) {
   assert.equal(typeof exports[entry], "function", "expected the npm benchmark export");
   assert.equal(exports[entry].length, 1, "expected the batch length as the only argument");
   const probe = /^__training_|^__js2_(?:pgo_|guarded_hit_|callback_hit_)|^__truth_pgo_/;
   assert(!Object.keys(exports).some((key) => probe.test(key)), "refusing an instrumented module");
+  // The raw truthiness map encodes its sites in private function names.
+  for (const names of WebAssembly.Module.customSections(module, "name")) {
+    assert(!Buffer.from(names).includes("__truth_pgo_"), "refusing a truthiness map");
+  }
   return () => exports[entry](1);
 }
 
@@ -65,7 +69,7 @@ async function measure(path, warmups, sourcePath, npm) {
     compiled = performance.now();
     assert.deepEqual(WebAssembly.Module.imports(module), []);
     ({ exports } = new WebAssembly.Instance(module));
-    if (npm) parse = npmParse(exports);
+    if (npm) parse = npmParse(exports, module);
     else {
       exports.__module_init();
       parse = exports.parseSelf;

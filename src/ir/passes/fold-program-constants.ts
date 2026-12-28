@@ -12,11 +12,13 @@ import {
   type IrConst,
   type IrFunction,
   type IrInstr,
+  type IrInstrCall,
   type IrInstrGlobalSet,
   type IrValueId,
 } from "../core/nodes.js";
 import { forEachBodyInstruction, suspendsFunction } from "../core/node-questions.js";
 import type { ProgramAnswers } from "./constant-fold.js";
+import { foldCallPairs } from "./fold-call-pairs.js";
 
 /**
  * `functions` with these constants, each as `fold` leaves it with the answers it gets. The host can store in the `exported` globals as
@@ -32,14 +34,15 @@ export function foldProgramConstants(
   let targetOf = directTargets(current);
   const globalValue = (instr: IrInstr): IrConst | undefined =>
     instr.kind === "global.get" ? globals.get(instr.target.binding.bindingId) : undefined;
-  // One for all rounds, as it limits what the whole program may take.
-  const evaluator = new FunctionEvaluator((call) => {
+  const calleeOf = (call: IrInstrCall) => {
     const target = targetOf(call);
     return target && !suspendsFunction(target) ? target : undefined;
-  }, globalValue);
+  };
+  // One budget for all functions and rounds.
+  const evaluator = new FunctionEvaluator(calleeOf, globalValue);
   const answers: ProgramAnswers = (instr, constantOf) => {
     if (instr.kind !== "call") return globalValue(instr);
-    if (instr.result === null || !targetOf(instr)) return undefined;
+    if (instr.result === null || !calleeOf(instr)) return undefined;
     const operands: IrConst[] = [];
     for (const arg of instr.args) {
       const value = constantOf(arg);
@@ -53,7 +56,9 @@ export function foldProgramConstants(
     const known = globals.size;
     globals = constantGlobals(current, exported);
     const folded = mapArray(current, (fn) => fold(fn, answers));
-    if (folded === current || (current !== functions && globals.size === known)) return folded;
+    // Give single answers first use of the budget. A choice needs the same proof for each of its two paths.
+    if (folded === current || (current !== functions && globals.size === known))
+      return mapArray(folded, (fn) => foldCallPairs(fn, calleeOf, evaluator));
     current = folded;
     targetOf = directTargets(current);
   }

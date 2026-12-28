@@ -3,16 +3,41 @@ import { expect, it, vi } from "vitest";
 import { blockOrder, loadNpmInput, npmParse } from "./acorn-prepared-paired.mjs";
 import { NPM_COMPAT_PERF_BENCHMARK_EXPORT as entry } from "./npm-compat-perf-specs.mjs";
 
+const header = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+
+it("rejects a private truthiness marker even without exported counters", () => {
+  const blob = (bytes: number[]) => [bytes.length, ...bytes];
+  const text = (value: string) => blob([...Buffer.from(value)]);
+  const names = [1, ...blob([1, 0, ...text("__truth_pgo_5b5d")])];
+  // One private, empty function with a function-name subsection.
+  const module = new WebAssembly.Module(
+    Uint8Array.from([
+      ...header,
+      1,
+      ...blob([1, 96, 0, 0]),
+      3,
+      ...blob([1, 0]),
+      10,
+      ...blob([1, 2, 0, 11]),
+      0,
+      ...blob([...text("name"), ...names]),
+    ]),
+  );
+  expect(WebAssembly.Module.exports(module)).toEqual([]);
+  expect(() => npmParse({ [entry]: (n: number) => 422 * n }, module)).toThrow(/truthiness map/);
+});
+
 it("invokes exactly one npm iteration per sample and refuses a different or instrumented driver", () => {
   const batch = vi.fn((iterations: number) => 422 * iterations);
-  const parse = npmParse({ [entry]: batch });
+  const module = new WebAssembly.Module(header);
+  const parse = npmParse({ [entry]: batch }, module);
   expect(batch).not.toHaveBeenCalled();
   expect(parse()).toBe(422);
   expect(batch.mock.calls).toEqual([[1]]);
-  expect(() => npmParse({ parseSelf: batch })).toThrow(/npm benchmark export/);
-  expect(() => npmParse({ [entry]: batch, __training_if_counts: {} })).toThrow(/instrumented/);
-  expect(() => npmParse({ [entry]: batch, __js2_guarded_hit_1: 0 })).toThrow(/instrumented/);
-  expect(() => npmParse({ [entry]: () => 422 })).toThrow(/only argument/);
+  expect(() => npmParse({ parseSelf: batch }, module)).toThrow(/npm benchmark export/);
+  expect(() => npmParse({ [entry]: batch, __training_if_counts: {} }, module)).toThrow(/instrumented/);
+  expect(() => npmParse({ [entry]: batch, __js2_guarded_hit_1: 0 }, module)).toThrow(/instrumented/);
+  expect(() => npmParse({ [entry]: () => 422 }, module)).toThrow(/only argument/);
   expect(batch).toHaveBeenCalledTimes(1);
 });
 
