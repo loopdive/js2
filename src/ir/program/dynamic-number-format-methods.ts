@@ -7,9 +7,8 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, rangeErrorAnswer, realmCall, typeErrorThen, wrapperKindChain } from "./dynamic-realm-calls.js";
-import { I32 } from "./dynamic-value-chains.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, I32, STRING, carried } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 

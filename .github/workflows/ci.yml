@@ -354,7 +354,9 @@ jobs:
 
       - name: IR layering ratchet (#3113)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # The IR imports nothing from the backends or the front door.
+        # Compare direct backend dependencies against the first parent, also on a direct push.
+        env:
+          LOC_GATE_BASE: HEAD^1
         run: pnpm run check:ir-layering
 
       - name: Prepared-path closure gate (#8176)
