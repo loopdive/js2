@@ -21,32 +21,31 @@ related: [10302, 10324]
 
 ## Implementation Plan
 
-- Describe the Node.js code that JS² compiles, the resources a host must
-  supply and the limits of the port. Link the runnable programs and guide.
-- Keep the dated js2 unit tests and upstream path files separate. Preserve
-  the Windows-only skip and the per-file CSV.
-- Give the local workerd experiment its own scope, parser and HTTP checks,
-  limitations and reproducible comparison with native Node.js.
-- Check the published links, test the figures and inspect the production
-  build at narrow and wide viewport sizes.
+- Keep the dated port tests and upstream path files separate. Make the
+  scope of the figures and the Windows-only skip clear.
+- Show a Node.js HTTP server running on local workerd through WASI. Explain
+  how JS² compiles Node’s JavaScript and the original C parser, the limits
+  of the adapter and the comparison with native Node.js.
+- Check both the current homepage and its combination with the parallel
+  [HTML report](https://github.com/loopdive/js2/pull/10118).
 
 ## Result
 
 The [Node.js section](https://js2.loopdive.com/#node-compatibility) keeps the
-28 December snapshot of 683 unit tests and 16 upstream path files. It also
-links the browser programs and describes the local workerd experiment.
-The [measured revision](https://github.com/loopdive/js2/blob/f799f29ef1e5ff30731faad342fa8919e7d0020e/examples/workerd-node/README.md#local-http-latency)
-documents the builds, parser checks and benchmark method. The site's
-latency CSV gives the median and 95th percentile for each of the 24 groups
-of 400 requests. The table shows the 4 KiB echo. The throughput paragraph
-uses the separate five-round comparison with eight idle slots per isolate.
+28 December snapshot of 683 unit tests and 16 upstream path files. A separate
+example describes the workerd build. The expandable table compares one
+4 KiB echo on eight servers, with a median and a 95th percentile from 400
+requests per server. The throughput paragraph uses the five-round control
+with eight idle slots per isolate. The
+[experiment notes](https://github.com/loopdive/js2/blob/f799f29ef1e5ff30731faad342fa8919e7d0020e/examples/workerd-node/README.md#local-http-latency)
+document the setup and all three payload sizes.
 
 ## Verification
 
-The homepage test reads the two downloads and checks the cards, progress
-bars, upstream skip and eight table rows. All ten tests in the homepage,
-Node demo and browser bundle suites passed. Type checking and the Vite
-production build passed. In Chrome, both downloads matched the source files,
-the table opened with the keyboard and fit at widths from 320 to 1440 px,
-and all three examples ran. The HTTP responses differed only by date.
-Node decompressed the gzip output to the original bytes.
+`tests/issue-10333-node-compatibility-workerd.test.ts` checks the experiment
+links, the eight measurements and the separation from the two test counts.
+`tests/issue-10302-node-compatibility.test.ts` checks the original totals.
+Eleven tests passed across these suites, the Node demo and the browser
+bundle. A temporary merge with the HTML report passed all five tests for
+the combined page. The 4 KiB figures match the raw request timings and the
+published experiment notes.

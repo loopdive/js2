@@ -430,6 +430,7 @@
 
       .node-workerd {
         margin-top: 40px;
+        scroll-margin-top: 72px;
         border-top: 1px solid var(--line);
         padding-top: 32px;
         color: var(--fg-soft);
@@ -3783,14 +3784,11 @@ match (value) {
         <div class="intro">
           <h2>Node.js compatibility.</h2>
           <p>
-            JS² can run command-line tools, pipe streams and serve HTTP. It compiles your program with Node’s own
-            JavaScript, including internal modules. The WASI host supplies files and sockets. TLS, HTTP/2 and child
-            processes are still missing.
-          </p>
-          <p>
             On
             <time datetime="2026-12-28">28 December 2026</time>
-            we ran our unit tests and a sample of the Node.js v24.24.0 path tests.
+            we ran the js2 port’s unit tests and a sample of the Node.js v24.24.0 test suite for the
+            <code>node:path</code>
+            module.
           </p>
         </div>
         <div class="features-grid node-results">
@@ -3801,7 +3799,10 @@ match (value) {
               unit tests passed
             </p>
             <progress aria-label="Port unit tests passed" value="683" max="683"></progress>
-            <p>The 36 suites include tests for module loading, file access, HTTP servers, streams and compression.</p>
+            <p>
+              These 36 suites cover module loading, files, streams, compression and HTTP servers. Support is partial.
+              For example, programs cannot launch child processes.
+            </p>
           </article>
           <article class="feature-card">
             <h3>Node.js · node:path</h3>
@@ -3817,15 +3818,15 @@ match (value) {
           </article>
         </div>
         <div class="compatibility-report-actions">
-          <a class="btn-solid" href="./demos/node/">Run Node.js examples</a>
-          <a class="btn-outline" href="https://github.com/loopdive/js2/blob/main/docs/standalone-io.md">WASI I/O guide</a>
           <a class="btn-outline" href="./node-compatibility.csv" download>Results by file (CSV)</a>
+          <a class="btn-outline" href="./demos/node/">Try Node.js programs</a>
         </div>
-        <article class="node-workerd">
+        <article class="node-workerd" id="node-workerd">
           <h3>A Node.js HTTP server on Cloudflare workerd</h3>
           <p>
-            JS² compiled Node’s HTTP and stream modules and the unchanged C source of its HTTP parser, llhttp 9.5.0,
-            into one WebAssembly module. We ran it locally through WASI with
+            JS² compiled Node’s HTTP, stream and internal JavaScript modules together with its HTTP parser.
+            Our C compiler built the parser from the unchanged llhttp 9.5.0 sources. We ran the resulting single
+            WebAssembly module locally through WASI with
             <code>nodejs_compat</code>
             disabled.
           </p>
@@ -3834,7 +3835,8 @@ match (value) {
             all 741 inputs, including 344 invalid or incomplete ones.
           </p>
           <p>
-            This experiment handles one HTTP/1.0 request per virtual connection and limits uploads to 64&nbsp;KiB.
+            The host supplies a virtual socket for each HTTP/1.0 request. This experiment limits uploads to
+            64&nbsp;KiB and does not support keep-alive or protocol upgrades.
             Hosted Cloudflare Workers remain untested.
           </p>
           <details>
@@ -3901,10 +3903,14 @@ match (value) {
               five-round test with eight clients and room for eight idle instances per isolate, enabling workerd
               threads raised median throughput from 614 to 1,163 requests per second. Native Node.js reached 6,252.
             </p>
-            <a href="./workerd-http-latency.csv" download>Download GET, 4 KiB and 64 KiB timings (CSV)</a>
+            <a href="https://github.com/loopdive/js2/blob/f799f29ef1e5ff30731faad342fa8919e7d0020e/examples/workerd-node/README.md#local-http-latency">
+              All measurements for GET, 4 KiB and 64 KiB requests
+            </a>
           </details>
           <p>
-            <a href="https://github.com/loopdive/js2/blob/f799f29ef1e5ff30731faad342fa8919e7d0020e/examples/workerd-node/README.md#build-the-server-and-llhttp-as-one-module">Build the server and reproduce the benchmarks</a>
+            <a href="https://github.com/loopdive/js2/blob/f799f29ef1e5ff30731faad342fa8919e7d0020e/examples/workerd-node/README.md#build-the-server-and-llhttp-as-one-module">
+              Build the server and reproduce the benchmarks
+            </a>
           </p>
         </article>
       </section>
