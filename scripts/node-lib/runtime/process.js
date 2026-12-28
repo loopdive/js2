@@ -132,9 +132,10 @@ absentValues(process, [
   "_preload_modules", "allowedNodeEnvironmentFlags", "debugPort",
   "finalization", "moduleLoadList", "ppid", "report", "sourceMapsEnabled", "stdin", "title",
 ]);
+// This build has no ICU. Node libraries test for its presence before selecting an implementation.
 // prettier-ignore
 absentValues(process.versions, [
-  "acorn", "ada", "ares", "brotli", "cldr", "icu", "llhttp", "merve", "modules", "napi", "nbytes", "ncrypto", "nghttp2",
+  "acorn", "ada", "ares", "brotli", "cldr", "llhttp", "merve", "modules", "napi", "nbytes", "ncrypto", "nghttp2",
   "nghttp3", "ngtcp2", "simdjson", "simdutf", "tz", "undici", "unicode", "uv", "uvwasi", "v8", "zlib", "zstd",
 ], "versions.");
 absentValues(process.release, ["headersUrl", "lts", "sourceUrl"], "release.");

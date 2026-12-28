@@ -282,7 +282,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const alias = taken.has("global");
   if (alias) standalone("global", "globalThis.global = globalThis; export {};");
   const http = uses.get(HTTP);
-  if (http && !compiled && isLeanEnough(http, uses.keys(), program.files)) {
+  if (http && isCommand && !compiled && isLeanEnough(http, uses.keys(), program.files)) {
     const hasNodesBuffer = uses.has("buffer") || readsBuffers(program.files);
     if (hasNodesBuffer)
       take("buffer", { members: new Set(["Buffer"]), names: ["Buffer"], whole: false, typeOnly: false });

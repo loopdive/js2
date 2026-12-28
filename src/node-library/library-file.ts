@@ -145,6 +145,7 @@ const STREAM_WORDS = `addListener compose cork destroy destroyed emit end eventN
  */
 const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonly words?: readonly string[] }[]> =
   new Map([
+    ["internal/console/global", [{ asker: "console" }]],
     ["internal/process/task_queues", [{ asker: "timers" }]],
     [
       "internal/blob",
