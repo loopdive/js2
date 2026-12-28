@@ -27,6 +27,8 @@ export async function resolvedProgram(root, path, exports) {
   if (unresolved) throw new Error(`${unresolved.file}:${unresolved.line}: ${unresolved.message}`);
   const key = fileKeys.get(entry);
   const typed = typedEntryProgram(files[key], exports, key);
+  // resolveCjsLoaderGraph turns JSON into lazy ES modules under their original file names.
+  const jsonLoaders = Object.keys(files).filter((key) => key.endsWith(".json"));
   const joined = await withNodeModules({ files: { ...files, ...typed.files }, resolutions: projectResolutions });
-  return { files: joined.files, entry: typed.entry, projectResolutions: joined.resolutions };
+  return { files: joined.files, entry: typed.entry, projectResolutions: joined.resolutions, jsonLoaders };
 }

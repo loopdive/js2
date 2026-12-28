@@ -53,6 +53,7 @@ export const TRAPS = [
   "call of a null function or of one with another signature",
   "null reference",
   "uncaught exception",
+  "atomic access to an address that is no multiple of its size",
 ] as const;
 export type Trap = (typeof TRAPS)[number];
 
