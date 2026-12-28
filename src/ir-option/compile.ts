@@ -26,6 +26,8 @@ import {
 } from "../test262/test262-prepared-entry.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { virtualFilename } from "../shared/contracts/virtual-filename.js";
+import { privateFileError } from "../node-library/private-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { asksForEngine, withEngine } from "../compiler/joined-engine.js";
 import { runTimeCode } from "../compiler/run-time-code-library.js";
@@ -85,6 +87,7 @@ import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
 export interface IrPathProgram {
+  readonly guestFiles?: Readonly<Record<string, string>>;
   readonly files: Readonly<Record<string, string>>;
   readonly entry: string;
   /** The import edges of a package graph that was resolved on disk. */
@@ -129,6 +132,9 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
     (options.besideNative || (isWasiCommand(options) && (options.besideLinear || target === "linear")))
   )
     reasons.push("'jsStringBuiltins' with linear memory");
+  const filesError = privateFileError(options.privateFs);
+  if (filesError) reasons.push(filesError);
+  if (options.privateFs && isWasiCommand(options)) reasons.push("'privateFs' in a WASI command");
   if (options.threads && (target !== "linear" || isWasiCommand(options)))
     reasons.push("'threads' for anything but linear memory in a JavaScript engine");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
@@ -367,6 +373,7 @@ const languageWarnings = ({
  * still, has no text and one module for RegExp, and leaves a program neither the host's strings, a source map nor WebGPU.
  */
 const fitsStoredImage = (options: CompileOptions): boolean =>
+  !options.privateFs && // The standalone Node image excludes file modules.
   !options.freezeBuiltIns &&
   !options.guardKeys &&
   !options.hideTime &&
@@ -512,6 +519,7 @@ async function prepareForIr(
   const program = await withNodeModules(python.program, {
     unsupported: (what, at) => nodeLacks.push({ what, at }),
     isForNode: options.platform === "node",
+    privateFs: options.privateFs,
     provided: isCommand ? providedModule : undefined,
     compiledLibrary: mayTakeLibrary ? () => storedLibrary(NODE_COMMAND_LIBRARY) : undefined,
   });
@@ -719,6 +727,14 @@ async function compileOne(
     entry,
     resolutions: javaScript.resolutions,
   });
+  const guestFiles = options.privateFs
+    ? Object.fromEntries(
+        Object.keys(given.files).flatMap((name) => {
+          const guest = given.guestFiles ? given.guestFiles[name] : virtualFilename(name);
+          return guest ? [[plan.nameOf(name), guest]] : [];
+        }),
+      )
+    : undefined;
   const compileWith = async (
     { files, waits, realmLibraries = [], ...onImage }: OnImage,
     compiled = wholeProgram(waits || plan.exportsJobs),
@@ -730,6 +746,7 @@ async function compileOne(
         allowJs: true,
         enforceJsEarlyErrors: plan.lone,
         ...forwardedOptions(options),
+        guestFiles,
         // The types of TypeScript are judged above.
         skipSemanticDiagnostics: true,
         ...(compiled.resolutions ? { projectResolutions: compiled.resolutions } : {}),

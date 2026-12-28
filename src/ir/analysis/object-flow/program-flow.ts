@@ -109,6 +109,7 @@ export class ProgramFlow implements Machine {
   readonly iterators = new Cell(this.growth);
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
+  readonly #runningThen: { elements: Cell; object: AbstractObject }[] = [];
   /** (#9943) Those that the file has as a text or an own name, which a key it does not spell can then be. */
   readonly #givenKeys: Record<KeySource, Set<LeadingKey>> = { text: new Set(), "JSON text": new Set() };
   readonly #keyGiven = new Fact(this.growth);
@@ -372,6 +373,7 @@ export class ProgramFlow implements Machine {
 
   /** The objects get an accessor. */
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void {
+    if (accessor === "get") this.builtIns.noteGetter(key, fn);
     const places = this.outside.changed(into, key);
     if (isPrivate(key)) places.push(this.outside.privateNames);
     for (const object of places) object.define(accessor, key, fn, at);
@@ -517,25 +519,36 @@ export class ProgramFlow implements Machine {
     return join(...results);
   }
 
-  /** What a `then` of the file hands on. */
-  #settledBy(then: Known, self: Known, at: ts.Node): Known {
+  /** What an object gives when awaited, including what its own `then` hands on. */
+  #settledObject(object: AbstractObject, at: ts.Node): Known {
+    const self = only(object);
+    const then = this.read(self, "then", at);
+    const held = object.name === PROMISE ? object.elements : NONE;
+    if (!then.open && !ownObjects(then).length) return held === NONE ? self : held;
+    this.thenables.add(self);
+
+    // (#10337) A resolve function can itself be the `then` found here. A recursive visit reads the same
+    // result cell in this context. Its growth schedules another walk, just as for other calls.
     const elements = this.cellAt(at, "settled");
-    const listed = this.builtIns.settlers(at, "then", (value) => elements.add(value));
-    this.clock.at(this.clock.now, () => this.call(then, self, { listed }, at));
-    return then.open ? join(elements, open(Reason.awaited, at)) : elements;
+    if (!this.#runningThen.some((call) => call.elements === elements && call.object === object)) {
+      this.#runningThen.push({ elements, object });
+      try {
+        const listed = this.builtIns.settlers(at, "then", (value) => elements.add(value));
+        this.clock.at(this.clock.now, () => this.call(then, self, { listed }, at));
+      } finally {
+        this.#runningThen.pop();
+      }
+    }
+
+    // (#9849) One abstract object can represent instances with and without a callable `then`.
+    const plain = [...then.types].some((type) => (typeof type === "string" ? type : type.name) !== "Function");
+    return join(held, plain ? self : NONE, elements, then.open ? open(Reason.awaited, at) : NONE);
   }
 
   settled(value: Known, at: ts.Node): Known {
-    const values = [...value.types].map((type): Known => {
-      if (typeof type === "string") return isPrimitive(type) ? only(type) : open(Reason.awaited, at);
-      const then = this.read(only(type), "then", at);
-      const isOwn = then.open !== undefined || ownObjects(then).length > 0;
-      const held = type.name === PROMISE ? type.elements : NONE;
-      if (!isOwn) return held === NONE ? only(type) : held;
-      this.thenables.add(only(type));
-      // (#9849) An object stands for several of a run, and not each of them has to have a `then`, or one to call.
-      const isSettled = [...then.types].every((each) => (typeof each === "string" ? each : each.name) === "Function");
-      return join(held, isSettled ? NONE : only(type), this.#settledBy(then, only(type), at));
+    const values = [...value.types].map((type) => {
+      if (typeof type !== "string") return this.#settledObject(type, at);
+      return isPrimitive(type) ? only(type) : open(Reason.awaited, at);
     });
     return join(openPart(value), ...values);
   }

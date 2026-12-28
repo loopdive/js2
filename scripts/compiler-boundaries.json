@@ -7065,6 +7065,14 @@
       "nextBoundary": "The generated files as a library (#9227); moves with library-text.ts."
     },
     {
+      "path": "src/node-library/private-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10253",
+      "nextBoundary": "Keep guest file validation and UTF-8 staging with the standalone Node module loader when module-files.ts moves."
+    },
+    {
       "path": "src/node-library/shipped-modules.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

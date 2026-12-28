@@ -89,4 +89,14 @@ describe("#9175 npm-compat chart with both backends", () => {
     expect(items).toHaveLength(1);
     expect(items[0]).toMatch(/^Dynamic /);
   });
+
+  it("names the native executable beside WasmGC without inventing a linear series", () => {
+    const nativeDynamic = { ...lane, placement: "native", wasmUs: 4, ratio: 0.25 };
+    const items = legend({ standaloneDynamic: lane, nativeDynamic });
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatch(/^Native .*4/);
+    expect(items[1]).toMatch(/^WasmGC .*2/);
+    const panel = render({ standaloneDynamic: lane, nativeDynamic }, { runs: [] });
+    expect(panel.textContent).toContain("Native 4 µs");
+  });
 });

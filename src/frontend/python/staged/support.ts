@@ -117,7 +117,7 @@ export function typedModule(name: string, run: () => Evaluator): ModuleObject {
 const MAX_COPIES = 256;
 
 const isIterable = ({ kind }: Value): boolean =>
-  ["dict", "iterator", "list", "range", "set", "str", "tuple", "view"].includes(kind);
+  ["dict", "frozenset", "iterator", "list", "range", "set", "str", "tuple", "view"].includes(kind);
 
 /** What `torch.accelerator` can stand for. */
 export type Accelerator = "webgpu";
