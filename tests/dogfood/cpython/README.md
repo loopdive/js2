@@ -51,7 +51,8 @@ pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" \
 The build takes the source lists for `_testcapi`, `_testlimitedcapi`,
 `_testmultiphase`, `_testinternalcapi` and `_testbuffer` from CPython's
 Modules/Setup.stdlib.in. The runner links the five Wasm libraries before
-Python starts. Both targets use the same snapshot. The `testModules`
+Python starts. It installs their original bytes under the guest library directory with the
+`.so` suffix. CPython loads them through the same file loader as other C extensions. Both targets use the same snapshot. The `testModules`
 field lists the registered extensions and is
 empty for ordinary runs. An incomplete test build fails before discovery.
 The same skip, failure and timeout rules apply to both modes.

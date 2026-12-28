@@ -4,6 +4,9 @@
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+
+#include "tree.h"
 
 #define FUNCTION(name) extern void api_##name(void) __asm__(#name);
 #define DATA(name) extern char api_##name __asm__(#name);
@@ -48,10 +51,33 @@ static int compare(const void *name, const void *entry) {
 
 static const char *reason;
 
-/** ctypes.pythonapi opens the program itself. */
+struct initializer {
+  struct inode *file;
+  struct symbol entry;
+  struct initializer *next;
+};
+
+static struct initializer *initializers;
+
+/** The compiler has already linked this code and installed its image as a read-only file. */
+__attribute__((export_name("js2_add_initializer")))
+int js2_add_initializer(struct inode *file, const char *name, void *address) {
+  struct initializer *init = malloc(sizeof *init);
+  if (!init) return 0;
+  *init = (struct initializer){file, {name, address}, initializers};
+  initializers = init;
+  return 1;
+}
+
+/** CPython uses the same path for each module in an extension. A copy has no linked code. */
 void *dlopen(const char *name, int flags) {
   if (!name || !*name) return (void *)&reason;
-  reason = "a program in WebAssembly has no other libraries";
+  struct stat info;
+  if (!stat(name, &info) && S_ISREG(info.st_mode)) {
+    for (struct initializer *init = initializers; init; init = init->next)
+      if (init->file->number == info.st_ino) return init->file;
+  }
+  reason = "library not linked into this program";
   return NULL;
 }
 
@@ -59,8 +85,11 @@ void *dlsym(void *restrict library, const char *restrict name) {
   if (library == &reason) {
     const struct symbol *found = bsearch(name, symbols, sizeof symbols / sizeof *symbols, sizeof *symbols, compare);
     if (found) return found->address;
+  } else {
+    for (struct initializer *init = initializers; init; init = init->next)
+      if (init->file == library && !strcmp(init->entry.name, name)) return init->entry.address;
   }
-  reason = "symbol not found in the embedded Python API";
+  reason = "symbol not found in the linked library";
   return NULL;
 }
 

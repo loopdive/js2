@@ -48,7 +48,7 @@ export async function snapshot(files, directory) {
     if (!files.has(path)) runtime.addFile(LIBRARY + path, Buffer.from(text));
   }
   for (const [path, data] of files) runtime.addFile(LIBRARY + path, data);
-  runtime.start(extensions);
+  runtime.start(new Map([...extensions].map(([name, data]) => [LIBRARY + name + ".so", data])));
   runtime.addFile("program/main.py", readFileSync(new URL("./driver.py", import.meta.url)));
   const address = runtime.addFile("program/request", new Uint8Array(REQUEST_BYTES));
   runtime.setMain("/program/main.py");
