@@ -7,9 +7,9 @@
 import { isNonPropertyIdentifier } from "../../../shared/identifier-positions.js";
 import type ts from "typescript";
 import { identifierIndex } from "../../../shared/callee-name-index.js";
-import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
+import { symbolNamed } from "./name-symbols.js";
 
 export function isStoredBeforeRead(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
   const fn = api.findAncestor(declaration, api.isFunctionLike) as ts.FunctionLikeDeclaration | undefined;
@@ -18,7 +18,7 @@ export function isStoredBeforeRead(declaration: ts.VariableDeclaration, checker:
   const symbol = checker.getSymbolAtLocation(declaration.name);
   if (!symbol) return false;
   const uses = (identifierIndex(declaration.getSourceFile()).get(declaration.name.text) ?? []).filter(
-    (node) => isNonPropertyIdentifier(node) && isInside(node, body) && identifierValueSymbol(checker, node) === symbol,
+    (node) => isNonPropertyIdentifier(node) && isInside(node, body) && symbolNamed(checker, node) === symbol,
   );
   const walk = new FirstStore(new Set(uses));
   walk.after(body, false);
