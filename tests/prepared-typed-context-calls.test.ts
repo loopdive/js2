@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
+import { withForcedMisses } from "../src/shared/contracts/forced-misses.js";
 import {
   planTypedContextCall,
   specializeTypedContextCalls,
@@ -167,6 +168,20 @@ function fixture() {
   return mod;
 }
 
+// Install the counter after selection so it cannot change the dispatch proof.
+function expectDispatch(mod: Parameters<typeof emitGc>[0], values: number[], calls: number) {
+  mod.functions[0]!.body.unshift(
+    { op: "global.get", index: 1 },
+    n(1),
+    { op: "i32.add" },
+    { op: "global.set", index: 1 },
+  );
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
+  const probe = exports.probe as (kind: number) => number;
+  expect(values.map((_, kind) => probe(kind))).toEqual(values);
+  expect((exports.calls as WebAssembly.Global).value).toBe(calls);
+}
+
 it.each(["carrier and code", "code only"])(
   "calls matching closure code with the original receiver and argument (%s)",
   (guard) => {
@@ -180,17 +195,7 @@ it.each(["carrier and code", "code only"])(
         body.splice(11, 6, broad[2]!, broad[3]!, broad[5]!);
       }
       if (optimized) specializeTypedContextCalls(mod, resources, 1, [2]);
-      // Count actual entries, including mismatched carriers that use the dispatcher.
-      mod.functions[0]!.body.unshift(
-        { op: "global.get", index: 1 },
-        n(1),
-        { op: "i32.add" },
-        { op: "global.set", index: 1 },
-      );
-      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
-      const probe = exports.probe as (kind: number) => number;
-      expect([0, 1, 2, 3, 4].map(probe)).toEqual([-35, -35, -1, -1, -2]);
-      expect((exports.calls as WebAssembly.Global).value).toBe(optimized ? 2 : 4);
+      expectDispatch(mod, [-35, -35, -1, -1, -2], optimized ? 2 : 4);
     }
   },
 );
@@ -217,7 +222,7 @@ it("rejects observable work after either leading dispatch arm", () => {
   }
 });
 
-function zeroFormalFixture(projected = false) {
+function zeroFormalFixture(projected = false, receiverOnly = false) {
   const mod = fixture();
   for (const index of [0, 1]) {
     const carrier = mod.types[index]!;
@@ -257,7 +262,7 @@ function zeroFormalFixture(projected = false) {
     then: yes,
     else: no,
   });
-  const slow: NeutralInstr[] = [
+  const packageArgument: NeutralInstr[] = [
     get(5),
     n(0),
     { op: "i32.ge_s" },
@@ -271,6 +276,9 @@ function zeroFormalFixture(projected = false) {
     get(6),
     cast(0),
     get(7),
+  ];
+  const slow: NeutralInstr[] = [
+    ...packageArgument,
     cast(codeType),
     set(9),
     get(3),
@@ -280,14 +288,45 @@ function zeroFormalFixture(projected = false) {
     { op: "function.call", type: codeType },
   ];
   dispatch.locals.push({ name: "zeroFormalCode", type: { kind: "ref_null", typeIdx: codeType } });
-  second.else = [get(6), test(plain), get(7), test(codeType), { op: "i32.and" }, branch(slow, box(-1))];
+  const arm = (type: number, body: NeutralInstr[], next: NeutralInstr[]) =>
+    projected
+      ? [get(7), test(type), branch(body, next)]
+      : [get(6), test(plain), get(7), test(type), { op: "i32.and" as const }, branch(body, next)];
+  let rest = arm(codeType, slow, box(-1));
+  let unreadType = codeType;
+  let selected = slow;
+  if (receiverOnly) {
+    unreadType =
+      mod.types.push({ kind: "func", params: [{ kind: "ref_null", typeIdx: 0 }, anyref], results: [anyref] }) - 1;
+    dispatch.locals.push({ name: "receiverCode", type: { kind: "ref_null", typeIdx: unreadType } });
+    selected = [
+      ...packageArgument,
+      cast(unreadType),
+      set(10),
+      get(3),
+      get(10),
+      { op: "function.call", type: unreadType },
+    ];
+    rest = arm(unreadType, selected, rest);
+  }
   if (projected) {
     const firstTest = dispatch.body.slice(11);
     dispatch.body.splice(11, firstTest.length, firstTest[2]!, firstTest[3]!, firstTest[5]!);
-    first.else = [second.else[2]!, second.else[3]!, second.else[5]!];
-  }
+    first.else = rest;
+  } else second.else = rest;
   const unread =
-    mod.functions.push({ name: "unread", typeIdx: codeType, exported: false, locals: [], body: [get(1)] }) - 1;
+    mod.functions.push({
+      name: "unread",
+      typeIdx: unreadType,
+      exported: false,
+      locals: receiverOnly
+        ? [
+            { name: "tmp", type: anyref },
+            { name: "saved", type: anyref },
+          ]
+        : [],
+      body: receiverOnly ? [get(1), set(2), get(2), set(3), get(3)] : [get(1)],
+    }) - 1;
   const reads =
     mod.functions.push({
       name: "reads",
@@ -324,12 +363,19 @@ function zeroFormalFixture(projected = false) {
     cast(SMALL_INTEGER),
     { op: "integer.unbox" },
   ];
-  return { mod, plain, slow };
+  return { mod, plain, slow: selected };
 }
 
-it.each([false, true])("skips packaging only for unread arguments (projected %s)", (projected) => {
+const signatures = [
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+];
+
+it.each(signatures)("skips dead extras (projected %s, receiver only %s)", (projected, receiverOnly) => {
   for (const optimized of [false, true]) {
-    const { mod, plain } = zeroFormalFixture(projected);
+    const { mod, plain } = zeroFormalFixture(projected, receiverOnly);
     if (optimized) specializeTypedContextCalls(mod, resources, 1, [2]);
     const allocations = new Set<number>();
     const choose = mod.functions[5]!.body[5];
@@ -340,21 +386,12 @@ it.each([false, true])("skips packaging only for unread arguments (projected %s)
     }
     expect(allocations.size).toBe(optimized ? 2 : 1);
     expect(allocations.has(plain)).toBe(true);
-    mod.functions[0]!.body.unshift(
-      { op: "global.get", index: 1 },
-      n(1),
-      { op: "i32.add" },
-      { op: "global.set", index: 1 },
-    );
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod)));
-    const probe = exports.probe as (kind: number) => number;
-    expect([0, 1, 2].map(probe)).toEqual([42, 7, -2]);
-    expect((exports.calls as WebAssembly.Global).value).toBe(optimized ? 1 : 2);
+    expectDispatch(mod, [42, 7, -2], optimized ? 1 : 2);
   }
 });
 
-it.each([false, true])("keeps observable work in the zero-formal arm (projected %s)", (projected) => {
-  const { mod, slow } = zeroFormalFixture(projected);
+it.each(signatures)("keeps arm effects (projected %s, receiver only %s)", (projected, receiverOnly) => {
+  const { mod, slow } = zeroFormalFixture(projected, receiverOnly);
   const types = mod.types.length;
   slow.unshift(n(1), { op: "global.set", index: 1 });
   specializeTypedContextCalls(mod, resources, 1, [2]);
@@ -372,8 +409,27 @@ it("keeps a projected dispatch generic when one signature has multiple allocatio
   expect(mod.types).toHaveLength(types);
 });
 
-it.each(["guarded", "projected", "foreign"])("checks profiled call carriers and readers (%s)", (mode) => {
-  const { mod, plain } = zeroFormalFixture(mode !== "guarded");
+const profiles = [
+  "guarded",
+  "projected",
+  "foreign",
+  "receiver only",
+  "wrong receiver",
+  "training",
+  "forced miss",
+  "mixed zero",
+];
+it.each(profiles)("checks profiled call carriers and readers (%s)", (mode) => {
+  const wrong = mode === "wrong receiver";
+  const training = mode === "training";
+  const forced = mode === "forced miss";
+  const mixed = mode === "mixed zero";
+  const { mod, plain, slow } = zeroFormalFixture(
+    mode !== "guarded",
+    mode === "receiver only" || wrong || training || forced || mixed,
+  );
+  if (wrong) slow[15] = get(2);
+  if (mixed) mod.functions[7]!.body = [get(1)];
   const foreign = mode === "foreign";
   const parent = mod.types[plain]!;
   if (parent.kind !== "struct") throw new Error("Missing carrier");
@@ -397,28 +453,23 @@ it.each(["guarded", "projected", "foreign"])("checks profiled call carriers and 
   };
   const source = { sourceId: "source", sourceSha256: "1".repeat(64) };
   const callers = new Map(["caller", "readsNone", "takesArg", "readsExtras", "stale"].map((unit) => [unit, source]));
+  const site = { ...source, unitId: "caller", value: 42 };
+  const targets = [
+    { ...source, unitId: "readsNone", hits: 150 },
+    { ...source, unitId: "takesArg", hits: 120 },
+    { ...source, unitId: "readsExtras", hits: 100 },
+    { ...source, unitId: "stale", sourceSha256: "0".repeat(64), hits: 10000 },
+  ];
   registerCallTargetProfile(
     mod.types,
     {
       schema: "prepared-call-targets-v1",
-      sites: [
-        {
-          ...source,
-          unitId: "caller",
-          value: 42,
-          targets: [
-            { ...source, unitId: "readsNone", hits: 150 },
-            { ...source, unitId: "takesArg", hits: 120 },
-            { ...source, unitId: "readsExtras", hits: 100 },
-            { ...source, unitId: "stale", sourceSha256: "0".repeat(64), hits: 10000 },
-          ],
-        },
-      ],
+      ...(training ? { sites: [], instrumentCallbackCalls: true as const } : { sites: [{ ...site, targets }] }),
     },
     callers,
   );
   const profile = preparedCallTargets(mod.types);
-  expect(profile?.get("caller")?.get(42)).toEqual(["readsNone", "takesArg", "readsExtras"]);
+  if (!training) expect(profile?.get("caller")?.get(42)).toEqual(["readsNone", "takesArg", "readsExtras"]);
   const caller = mod.functions[2]!.body.at(-1);
   if (caller?.op !== "if") throw new Error("Missing checked call arm");
   caller.then[3] = { op: "call", funcIdx: 0, callTargetProfile: { unitId: "caller", value: 42 } };
@@ -438,22 +489,36 @@ it.each(["guarded", "projected", "foreign"])("checks profiled call carriers and 
   const entrySites = guardedEntrySites(linked, profile);
   for (const fn of mod.functions) walkInstructionDag(fn.body, entrySites.inspect);
   const guarded = guardSourceEntries({ ...mod, invocationContext }, entrySites, [0, 0, 0, 1, 0, 0, 7, 7]);
-  specializeTypedContextCalls(guarded, linked, 1, [], profile);
+  withForcedMisses(forced ? { every: 1, first: 0 } : undefined, () =>
+    specializeTypedContextCalls(guarded, linked, 1, [], profile),
+  );
   const direct = new Set<number>();
   walkInstructionDag(guarded.functions[2]!.body, (op) => {
     if (op.op === "call") direct.add(op.funcIdx);
   });
-  expect(direct).toEqual(new Set(foreign ? [1, 3, 0] : [1, 6, 3, 0]));
-  guarded.functions[0]!.body.unshift(
-    { op: "global.get", index: 1 },
-    n(1),
-    { op: "i32.add" },
-    { op: "global.set", index: 1 },
-  );
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(guarded)));
-  const probe = exports.probe as (kind: number) => number;
-  expect([0, 1, 2, 3].map(probe)).toEqual([foreign ? -1 : 42, 7, -2, -35]);
-  expect((exports.calls as WebAssembly.Global).value).toBe(foreign ? 2 : 1);
+  if (mixed) {
+    expect(direct).toEqual(new Set([1, 6, 7, 3, 0]));
+    expectDispatch(guarded, [42, 42, -2, -35], 0);
+    return;
+  }
+  if (forced) {
+    expect(direct).toEqual(new Set([1, 0]));
+    expectDispatch(guarded, [42, 7, -2, -35], 3);
+    return;
+  }
+  if (training) {
+    expect(direct).toEqual(new Set([1, 0]));
+    const sample = (exports: WebAssembly.Exports) => {
+      const probe = exports.probe as (kind: number) => number;
+      expect([0, 1, 2].map(probe)).toEqual([42, 7, -2]);
+    };
+    expect(recordGuardedCalls(emitGc(guarded), [sample], undefined, true).sites).toEqual([
+      { ...site, targets: [{ ...source, unitId: "readsNone", hits: 1 }] },
+    ]);
+    return;
+  }
+  expect(direct).toEqual(new Set(foreign || wrong ? [1, 3, 0] : [1, 6, 3, 0]));
+  expectDispatch(guarded, [foreign ? -1 : wrong ? 7 : 42, 7, -2, -35], foreign || wrong ? 2 : 1);
 });
 
 function callbackPlan(types: ReturnType<typeof fixture>["types"], counts: readonly number[], sites = 1) {
