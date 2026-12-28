@@ -1,8 +1,8 @@
 # CPython with its interpreter
 
 `build.sh <work folder>` writes `third_party/cpython/interpreter.wasm` and `interpreter-library.json.br`. It downloads the
-sources of CPython 3.14.6, SQLite, zlib, bzip2, XZ Utils, Zstandard and libffi and the WASI SDK into the work folder. The build needs
-`python3.14` and Node on the PATH. For the interpreter design see
+sources of CPython 3.14.6, SQLite, zlib, bzip2, XZ Utils, Zstandard, OpenSSL and libffi plus the WASI SDK
+into the work folder. The build needs `python3.14`, Perl and Node on the PATH. For the interpreter design see
 [ADR-0026](../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md).
 
 The build reads the signatures of the C API from a temporary Wasm link of libpython using Node's
@@ -20,6 +20,14 @@ CPython's original `Modules/_lzmamodule.c` and `Modules/_zstd` provide the built
 `compression.zstd`. The build verifies the SHA-256 digests of the XZ Utils and Zstandard sources and compiles
 the single-threaded libraries for WASI. Zstandard includes dictionary training. Parallel compression and
 the optional decoders for pre-1.0 Zstandard frames are disabled.
+
+CPython's original `Modules/_hashopenssl.c` provides `_hashlib` for `hashlib` and `hmac`, including
+`pbkdf2_hmac` and `scrypt`. The build verifies the OpenSSL 3.5.7 source with the SHA-256 digest from
+[CPython's installer](https://github.com/python/cpython/blob/v3.14.6/Mac/BuildScript/build-installer.py).
+It links libcrypto statically. WASI supplies locks and thread-local storage. The guest has no worker
+pool, locked pages, dynamic providers or host configuration files. Entropy comes through
+`getentropy` and the existing host random service. A missing random word returns an I/O error.
+The separate offline `_ssl` interface remains unchanged.
 
 WASI SDK 29 supplies pthread headers, locks and thread-local storage even in a single-threaded build.
 The guest's `pthread_create` always returns `ENOSYS`. The build adjusts CPython's `Include/pyport.h`
@@ -81,7 +89,8 @@ are denied. No host files, processes or executable memory are involved.
 | `extension.py` | builds a package with parts in C, C++ or Rust |
 | `compiler.sh`, `exceptions.c` | clang as the build of a package calls it, and what C++ needs of its runtime |
 
-After a change of compiler flags delete `interpreter/` in the work folder, or old object files stay in.
+Use a fresh work folder after changing compiler flags. The build rejects older CPython
+Makefiles with absolute source paths because their cached objects expose the builder's directory.
 
 Pass `--test-modules` after the work folder to build the interpreter and
 CPython's C test extensions in `<work folder>/test-modules`. This mode
