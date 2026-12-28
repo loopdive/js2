@@ -94,23 +94,27 @@ export function emitNativeRegExpCreation(
     emit(...instructions: NeutralInstr[]): void;
     words(field: "prog" | "class_table"): void;
     source(): boolean;
-    preparedFields?(): readonly NeutralInstr[];
+    preparedFields(): readonly NeutralInstr[];
   },
 ): boolean {
   output.emit({ op: "i32.const", value: compiled.flags }, { op: "i32.const", value: compiled.nGroups });
   output.words("prog");
   output.words("class_table");
   if (!output.source()) return false;
-  output.emit(
-    { op: "i32.const", value: compiled.nScratch },
+  output.emit({ op: "i32.const", value: compiled.nScratch }, ...finishRegExpMatcher(typeIdx, output.preparedFields()));
+  return true;
+}
+
+/** Literals and dynamic patterns share the lastIndex defaults, capture names and original source layout. */
+export function finishRegExpMatcher(typeIdx: TypeHandle, preparedFields: readonly NeutralInstr[]): NeutralInstr[] {
+  return [
     { op: "f64.const", value: 0 },
     { op: "value.null" },
     { op: "i32.const", value: 0 },
     { op: "i32.const", value: 0 },
-    ...(output.preparedFields?.() ?? []),
+    ...preparedFields,
     { op: "record.new", type: typeIdx },
-  );
-  return true;
+  ];
 }
 
 /** One backtrack alternative `{ pc, sp, caps }`, exactly like the reference VM's frame. */
