@@ -28,6 +28,7 @@ export interface BoundaryFunction {
 
 export interface ComponentWorld {
   wit: string;
+  jspi: boolean;
   named: Value[];
   guest: Set<string>;
   owners: Map<string, string>;
@@ -70,6 +71,7 @@ export function componentWorld(
   targets: readonly BridgedExport[],
   lost: readonly ts.Symbol[],
   wit: CompileOptions["wit"],
+  jspi = false,
 ): ComponentWorld {
   const checker = programTypeChecker(program);
   const options = typeof wit === "object" ? wit : {};
@@ -202,17 +204,20 @@ export function componentWorld(
     for (const entry of resources)
       if (typeof entry !== "string" && entry.module === "[export]$root") entry.module = "[export]objects";
   }
+  if (jspi && resources.some((r) => typeof r !== "string"))
+    throw new Error("Use native component async for future and stream endpoints");
   const render = ({ name, type }: Field) => ({ name, type: spelling(type) });
   const renderFunction = ({ name, params, result, async, group, types }: BoundaryFunction) => ({
     name,
     types,
     params: params.map(render),
     result: result ? spelling(result) : null,
-    async,
+    async: async && !jspi,
     group,
   });
   return {
     functions,
+    jspi,
     imports,
     wide: types.wide,
     named: named.filter(

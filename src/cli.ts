@@ -181,6 +181,7 @@ Options:
   --no-wat          Undo an earlier --emit-wat
   --no-dts          Skip .d.ts output
   --component       Write a WebAssembly component, a Preview 2 command with --target wasi.
+  --component-jspi  Build for jco with JS Promise Integration. Implies --component.
   --component-link <name=file>  Bind a WIT import to a component. Implies --component.
   --wit             Write the WIT interface alongside the binary.
   --wit-package <p> Set the WIT package (ns:name[@version]). Implies --wit.
@@ -271,6 +272,7 @@ let outDir: string | undefined;
 let emitWat = false;
 let emitDts = true;
 let component = false;
+let componentJspi = false;
 const providers = new Map<string, Uint8Array>();
 const providerFiles = new Map<string, Uint8Array>();
 let wit: boolean | { packageName: string } = false;
@@ -368,6 +370,8 @@ for (let i = 0; i < args.length; i++) {
     emitWat = arg === "--emit-wat";
   } else if (arg === "--no-dts") {
     emitDts = false;
+  } else if (arg === "--component-jspi") {
+    component = componentJspi = true;
   } else if (arg === "--component") {
     component = true;
   } else if (arg === "--component-link" || arg.startsWith("--component-link=")) {
@@ -649,7 +653,12 @@ if (explainMode !== undefined || cpuProfile) {
 
 const compileOptions = {
   regExpLink,
-  ...(component && { component: providers.size ? { link: Object.fromEntries(providers) } : true }),
+  ...(component && {
+    component:
+      providers.size || componentJspi
+        ? { jspi: componentJspi, link: providers.size ? Object.fromEntries(providers) : undefined }
+        : true,
+  }),
   ...(wit && { wit }),
   emitWat: emitWat || watOnly,
   optimize,
@@ -842,6 +851,11 @@ if (!bytes) {
 }
 writeFileSync(emittedWasmPath, bytes);
 console.log(`${emittedWasmPath}  (${bytes.byteLength} bytes)`);
+if (result.componentJspi) {
+  const path = resolve(dir, `${name}.jspi.json`);
+  writeFileSync(path, JSON.stringify(result.componentJspi, null, 2) + "\n");
+  console.log(path);
+}
 if (result.regExpModule) {
   const enginePath = resolve(dir, `${name}.regexp.wasm`);
   writeFileSync(enginePath, result.regExpModule);

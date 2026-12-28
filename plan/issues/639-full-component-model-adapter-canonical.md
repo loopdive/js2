@@ -26,6 +26,18 @@ files:
 ---
 # #639 — Full Component Model adapter (canonical ABI)
 
+## Timers and JavaScript integration
+
+The existing realm timers and resume entry use WASI clocks and poll.
+The adapter starts the core once its imports are connected. Linked providers
+share the clock and poll interfaces. `--component-jspi` uses the same IR
+program, layout and value bridge, with UTF-8 and synchronous WIT signatures.
+The native Component Model async surface remains the default.
+
+Tests cover delayed settlement, timer cancellation, Unicode across components,
+overlapping calls and host promise imports. The CLI guide shows how to use
+the jco options emitted alongside a JSPI component.
+
 ## Follow-up on the public IR path (2026-12-28)
 
 The same checked signature and canonical layout now drive exports and

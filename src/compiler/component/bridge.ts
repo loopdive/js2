@@ -37,17 +37,17 @@ export function componentBridge({ imports, functions, wide, resources, character
     }
     if (functions.some((fn) => fn.async)) {
       helper(
-        "settle",
+        "watch_task",
         { v: "any" },
         "any",
-        `
-        let done = false;
-        let answer;
-        v.then(x=>{answer=x;done=true},e=>{answer=e;done=true;${B}threw=1});
+        `const task={done:false};
+        v.then(x=>{task.value=x;task.done=true},e=>{task.value=e;task.done=true;task.failed=true});
         ${RUN_REALM_JOBS}();
-        if(!done) throw new Error("Component task is still pending");
-        return answer;`,
+        return task;`,
+        "object",
       );
+      helper("completed", { task: "any" }, "number", "return task.done?1:0;");
+      helper("settle", { task: "any" }, "any", `if(task.failed)${B}threw=1;return task.value;`);
     }
     if (functions.some((fn) => fn.result?.kind === "variant" && fn.result.result)) {
       helper("failure", { v: "any", text: "number" }, "any", `return {tag:"err", val:text ? String(v) : v};`, "object");

@@ -275,8 +275,22 @@ on each declaration and an opaque `interface Counter {}`. Link it with
 #### Async calls
 
 An async function can await local promises and declared async imports.
-The adapter drains the realm's promise jobs. Promises still pending after
-that require an external scheduler and trap. Host timers are unavailable.
+The adapter drains the realm's promise jobs. For timers it waits on the
+WASI Preview 2 monotonic clock and resumes the realm at the next deadline.
+A cancelled timeout no longer wakes the component. `Date.now()` requests
+the wall clock. The WIT lists the clock and poll interfaces in use, including
+those of linked providers. The host must supply these interfaces.
+
+```ts
+export async function later(n: number): Promise<number> {
+  await new Promise<void>(resolve => setTimeout(resolve, 10));
+  return n + 1;
+}
+```
+
+Timers run while the call is active. A promise that is still pending with
+no job, host operation or alarm capable of waking it traps.
+
 Declare a top-level endpoint with one of these interfaces.
 
 ```ts
@@ -293,8 +307,7 @@ A producer returns a reader from an async export. A consumer calls `read()`
 once for a future or repeatedly until `undefined` for a stream. The adapter
 transfers one item at a time. Use a runtime with Component Model async,
 async builtins and stackful support. The integration tests use Wasmtime 44.
-The pinned jco can build and inspect the components. Its JavaScript
-transpiler has limitations with async tasks and UTF-16 copies between components.
+For a JavaScript host using jco, see `--component-jspi` below.
 
 For a **WASI command**, use `js2wasm main.ts --target wasi --component --wit`.
 The Preview 1 command adapter exposes `wasi:cli/run`. The WIT file describes
@@ -306,6 +319,48 @@ in `result.component`, its interface in `result.wit`, and the ordinary core
 module in `result.binary`. Check `result.success` before using the bytes.
 When WIT is extracted from a component, tools assign the outer names
 `root:component` and `root`. The library's WIT file preserves the chosen names.
+
+### `--component-jspi`
+
+Use this option on **both** the provider and consumer when targeting
+jco 1.17.6 and a JavaScript runtime with WebAssembly JS Promise Integration
+(JSPI). It implies `--component` and emits `<name>.jspi.json` with the
+transpiler settings. The component uses canonical UTF-8 for string copies
+and synchronous WIT functions. JSPI suspends WebAssembly when an imported
+function returns a promise. Use the default native async mode for WIT
+`stream` and `future` endpoints.
+
+```bash
+js2wasm api.ts --component-jspi --wit -o dist
+```
+
+In the API, use `component: { jspi: true }`. The compiler returns the same
+settings in `result.componentJspi`. For example, a host for an async
+`shout` import and a `greet` export can use the following code with a
+trusted local component. The component takes its imports from the host.
+
+```js
+import { bindComponentJspi } from "@loopdive/js2";
+import { transpile } from "@bytecodealliance/jco";
+import { readFile } from "node:fs/promises";
+
+const settings = JSON.parse(await readFile("dist/api.jspi.json", "utf8"));
+const { files } = await transpile(await readFile("dist/api.wasm"), {
+  name: "api", instantiation: "async", base64Cutoff: 0, ...settings
+});
+const url = "data:text/javascript;base64," + Buffer.from(files["api.js"]).toString("base64");
+const { instantiate } = await import(url);
+const instance = await instantiate(file => WebAssembly.compile(files[file]), {
+  env: { shout: async text => text.toUpperCase() }
+});
+const api = bindComponentJspi(instance);
+console.log(await api.greet("Welt"));
+```
+
+Call `bindComponentJspi` once per instance. It queues overlapping calls
+until the previous one settles. Each wrapped function returns a promise.
+Separate instances can run in parallel. For timers, also supply the WASI
+clock and poll interfaces, for example from the Preview 2 shim.
 
 ### `--component-link <name=file>`
 

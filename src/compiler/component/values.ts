@@ -2,6 +2,7 @@
 /** Canonical memory ↔ the IR value bridge's numeric handles. No host calls. */
 import { VALUE_BRIDGE_PREFIX as B, VALUE_KIND, VALUES_END } from "../../shared/contracts/value-bridge-abi.js";
 import { layout, tuple, load, store } from "./layout.js";
+import { UTF8 } from "./utf8.js";
 import type { Value } from "./types.js";
 
 export function coreImport(name: string, local: string, count: number, result = true): string {
@@ -15,7 +16,9 @@ export const BRIDGE_IMPORTS = [
     coreImport(B + n, n, 1),
   ),
   ...["get", "at"].map((n) => coreImport(B + n, n, 2)),
-  ...["low", "high", "settle", "next_item", "char", "codepoint"].map((n) => coreImport(B + n, n, 1)),
+  ...["low", "high", "watch_task", "completed", "settle", "next_item", "char", "codepoint"].map((n) =>
+    coreImport(B + n, n, 1),
+  ),
   coreImport(B + "wide", "wide", 2),
   coreImport(B + "failure", "failure", 2),
   coreImport(B + "acquire", "acquire", 3),
@@ -64,7 +67,10 @@ function bridgeKind(type: Value) {
 
 /** One reader and writer per value shape. A list invokes the element functions in a loop. */
 export class ValueCode {
-  constructor(private readonly guest: ReadonlySet<string>) {}
+  constructor(
+    private readonly guest: ReadonlySet<string>,
+    private readonly utf8: boolean,
+  ) {}
   readonly functions: string[] = [];
   private readonly names = new Map<Value | string, number>();
 
@@ -242,6 +248,10 @@ export class ValueCode {
       }
       case "list":
       case "string": {
+        if (type.kind === "string" && this.utf8) {
+          if (!this.functions.includes(UTF8)) this.functions.push(UTF8);
+          return ["(call $decode (local.get $p))", "(call $encode (local.get $p) (local.get $v))"];
+        }
         // Canonical UTF-16 counts code units, exactly what text_start and text_open use.
         const string = type.kind === "string";
         const stride = string ? 2 : layout(type.element).size;

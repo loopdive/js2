@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Instantiate each provider once and pass its exports to the consumer by WIT name. */
+import { forwardClocks } from "./clocks.js";
 import { WasmEncoder } from "../../emit/encoder.js";
 import { readU32 } from "../../emit/wasm-sections.js";
 import type { ComponentWorld } from "./world.js";
@@ -103,6 +104,8 @@ export async function compose(
   const names = new Set<string>();
   const declarations: string[] = [];
   const shared = sharedTypes(world, declarations);
+  const interfaces = await Promise.all([...new Set(Object.values(links))].map((bytes) => jco.componentWit(bytes)));
+  forwardClocks([world.wit, ...interfaces], declarations, shared.args);
   const args = [...shared.args];
   for (const { group, name } of world.imports) {
     const key = (group ?? name).replace(/^%/, "");

@@ -1,35 +1,50 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Build a small core adapter. wasm-tools checks its imports against the actual, optimized program. */
 import { VALUE_BRIDGE_PREFIX } from "../../shared/contracts/value-bridge-abi.js";
+import type { ClockAdapter } from "./clocks.js";
 import { sendChannel } from "./channels.js";
 import { hostCalls, dropHandles } from "./imports.js";
 import { layout, MAX_FLAT_PARAMS, transfer, tuple, load } from "./layout.js";
-import { ARENA } from "./memory.js";
+import { ARENA, COMPONENT_START, packageCore } from "./memory.js";
 import { BRIDGE_IMPORTS, coreImport, ValueCode } from "./values.js";
 import type { ComponentWorld } from "./world.js";
 
 const allocate = (size: number) => `(call $alloc (i32.const ${size}) (i32.const 1))`;
 
-export function adapterFor({ functions, imports: hosts, resources, guest, owners }: ComponentWorld) {
-  const values = new ValueCode(guest);
-  const imports: string[] = [];
+export function adapterFor(
+  { functions, imports: hosts, resources, guest, owners, jspi }: ComponentWorld,
+  clock: ClockAdapter,
+  binary: Uint8Array,
+) {
+  const bind = clock.imports.length > 0 || hosts.length > 0 || resources.some((r) => typeof r !== "string");
+  // Direct scalar exports have exactly one flat slot per parameter.
+  const memory = clock.date || functions.some((fn) => !fn.direct || fn.params.length > MAX_FLAT_PARAMS);
+  const { binary: core, start } = packageCore(binary, memory, bind);
+  const values = new ValueCode(guest, jspi);
+  const imports = [...clock.imports];
   const host = hostCalls(hosts, values, imports, resources);
   const cleanup = dropHandles(resources, imports, guest, owners);
-  const wrappers = [];
-  let memory = false;
+  const wrappers = [...clock.functions];
+  if (start) {
+    imports.push(coreImport(COMPONENT_START, "start", 0, false));
+    wrappers.push(`(global $started (mut i32) (i32.const 0))
+      (func $ensure (if (i32.eqz (global.get $started)) (then (global.set $started (i32.const 1)) (call $start))))`);
+  }
+
   for (const [i, { name, coreName, direct, params, result, async }] of functions.entries()) {
     const types = params.map(({ type }) => type);
     const input = tuple(types);
     const indirect = input.slots.length > MAX_FLAT_PARAMS;
-    memory ||= indirect || !direct;
+
     const output = result && layout(result);
     const single = output?.slots.length === 1 ? output.slots[0] : undefined;
-    const endpoint = async && result?.kind === "handle" ? resources[result.id] : undefined;
+    const task = async && !jspi;
+    const endpoint = task && result?.kind === "handle" ? resources[result.id] : undefined;
     const producer = endpoint && typeof endpoint !== "string" ? endpoint : undefined;
-    const flatTask = async && output && output.slots.length <= MAX_FLAT_PARAMS;
+    const flatTask = task && output && output.slots.length <= MAX_FLAT_PARAMS;
     const target = direct ? coreName : `${VALUE_BRIDGE_PREFIX}call_any_${coreName}`;
     imports.push(coreImport(target, "fn" + i, params.length + Number(!direct), !direct || !!result));
-    const body = [];
+    const body = start ? ["(call $ensure)"] : [];
     if (indirect) body.push("(local.set $args (local.get 0))");
     else if (!direct && input.size) {
       body.push(`(local.set $args ${allocate(input.size)})`, transfer(types, "spill"));
@@ -51,7 +66,12 @@ export function adapterFor({ functions, imports: hosts, resources, guest, owners
       body.push("(local.set $failed (call $take_threw))");
       if (async)
         body.push(
-          "(if (f64.eq (local.get $failed) (f64.const 0)) (then (local.set $v (call $settle (local.get $v))) (local.set $failed (call $take_threw))))",
+          `(if (f64.eq (local.get $failed) (f64.const 0)) (then
+            (local.set $v (call $watch_task (local.get $v)))
+            (loop $drive (if (f64.eq (call $completed (local.get $v))(f64.const 0))
+              (then ${clock.alarm ? "(call $wait)(br $drive)" : "unreachable"})))
+            (local.set $v (call $settle (local.get $v)))
+            (local.set $failed (call $take_threw))))`,
         );
       const failure =
         result?.kind === "variant" && result.result
@@ -79,7 +99,7 @@ export function adapterFor({ functions, imports: hosts, resources, guest, owners
               : "(local.get $out)",
           );
       }
-      if (async) {
+      if (task) {
         imports.push(
           `(import "[export]${guest.size ? "objects" : "$root"}" "[task-return]${field}" (func $return${i} ${output ? "(param " + (flatTask ? output.slots.join(" ") : "i32") + ")" : ""}))`,
         );
@@ -93,8 +113,8 @@ export function adapterFor({ functions, imports: hosts, resources, guest, owners
     }
     if (indirect || !direct) body.push("(global.set $next (i32.const 8))");
     const signature = indirect ? "i32" : input.slots.join(" ");
-    wrappers.push(`(func (export "${async ? "[async-lift]" : ""}${external}") (param ${signature})
-      ${async ? "(result i32)" : output ? `(result ${single ?? "i32"})` : ""}
+    wrappers.push(`(func (export "${task ? "[async-lift]" : ""}${external}") (param ${signature})
+      ${task ? "(result i32)" : output ? `(result ${single ?? "i32"})` : ""}
       (local $args i32) (local $out i32) (local $v f64) (local $failed f64)
       ${flatTask ? output.slots.map((slot, j) => `(local $s${j} ${slot})`).join(" ") : ""}
       ${body.join("\n")})`);
@@ -102,7 +122,7 @@ export function adapterFor({ functions, imports: hosts, resources, guest, owners
   if (functions.some((fn) => !fn.direct)) imports.push(BRIDGE_IMPORTS);
   if (memory) imports.push('(import "env" "memory" (memory 1))');
   return {
-    memory,
+    core,
     wat: ["(module", ...imports, memory ? ARENA : "", ...values.functions, host, cleanup, ...wrappers, ")"].join("\n"),
   };
 }

@@ -145,6 +145,8 @@ export interface CompileResult {
   performanceReport?: import("./ir/text/performance-report.js").PerformanceReport;
   /** Encoded component when requested. `binary` remains the core module. */
   component?: Uint8Array;
+  /** Pass directly to jco.transpile when the component targets JSPI. */
+  componentJspi?: { asyncMode: "jspi"; asyncImports: string[]; asyncExports: string[] };
   /** Interface definition with `wit` or `component`. */
   wit?: string;
   /** Whether the source declares an exported main() function */
@@ -472,7 +474,12 @@ export interface CompileOptions extends PreparedProfileOptions {
   /** Build a standalone library or WASI Preview 2 command with @bytecodealliance/jco. */
   component?:
     | boolean
-    | { /** Closed provider components by WIT import name. */ link: Readonly<Record<string, Uint8Array>> };
+    | {
+        /** Closed provider components by WIT import name. */
+        link?: Readonly<Record<string, Uint8Array>>;
+        /** Use UTF-8 and synchronous WIT signatures for hosts suspending through JSPI. */
+        jspi?: boolean;
+      };
   /** Generate a WIT (WebAssembly Interface Types) file from exported functions.
    *  When set, the result will include a `wit` field with the WIT interface definition.
    *  Value can be true (derive package name from fileName/moduleName) or an object with
@@ -771,6 +778,7 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 export { entryHasRelativeImports } from "./compiler.js";
 export { getBarePackageName, keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 export { getEntryExportNames, treeshake } from "./treeshake.js";
+export { bindComponentJspi } from "./runtime/component-jspi.js";
 export { generateWit } from "./wit-generator.js";
 export type { WitGeneratorOptions } from "./wit-generator.js";
 // (#4420) The single engine-validation primitive. Exported so scoreboards

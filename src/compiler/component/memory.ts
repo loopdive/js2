@@ -1,34 +1,63 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { COMPONENT_ADAPTER, VALUE_BRIDGE_PREFIX } from "../../shared/contracts/value-bridge-abi.js";
 import { WasmEncoder } from "../../emit/encoder.js";
 import { SECTION } from "../../emit/opcodes.js";
 import { readSections, readU32 } from "../../emit/wasm-sections.js";
 
-/**
- * wit-component adapters import their memory from the main module. Give a memoryless GC
- * program a fresh one in the component copy only. Never borrow the program's own heap.
- */
-export function withBoundaryMemory(binary: Uint8Array): Uint8Array {
+export const COMPONENT_START = VALUE_BRIDGE_PREFIX + "start_component";
+
+// A GC core starts before wit-component fills in adapter function references.
+// Move its start to the first export when initialization can call those imports.
+// Keep these edits confined to the packaged copy of the core.
+export function packageCore(binary: Uint8Array, memory: boolean, bind: boolean) {
+  if (!memory && !bind) return { binary, start: false };
   const sections = readSections(binary, "component core");
-  if (sections.some(({ id }) => id === SECTION.memory))
-    throw new Error("Component data requires a memoryless standalone core");
-  // The tag section (id 13) also follows memory. Custom sections (id 0) may appear anywhere.
-  const after = sections.find(({ id }) => id > SECTION.memory);
-  const exports = sections.find(({ id }) => id === SECTION.export);
-  if (!after || !exports) throw new Error("Missing component core exports");
+  const start = bind && sections.find((s) => s.id === SECTION.start);
   const out = new WasmEncoder();
-  out.bytes(binary.subarray(0, after.start));
-  out.section(SECTION.memory, (s) => s.bytes([1, 0, 1])); // One unshared memory, initially one page.
-  out.bytes(binary.subarray(after.start, exports.start));
-  const { content } = exports;
-  out.section(SECTION.export, (s) => {
-    const { value, next } = readU32(content, 0, "exports");
-    s.u32(value + 1);
-    s.bytes(content.subarray(next));
-    s.name("memory");
-    s.bytes([2, 0]); // memory 0
-  });
-  out.bytes(binary.subarray(content.byteOffset - binary.byteOffset + content.length));
-  return out.finish();
+  out.bytes(binary.subarray(0, 8));
+  let insert = memory;
+  for (const section of sections) {
+    const { id, content } = section;
+    if (memory && id === SECTION.memory) throw new Error("Component data requires a memoryless standalone core");
+    if (insert && id > SECTION.memory) {
+      out.section(SECTION.memory, (s) => s.bytes([1, 0, 1]));
+      insert = false;
+    }
+    if (section === start) continue;
+    out.section(id, (s) => {
+      if (id === SECTION.export) {
+        const { value, next } = readU32(content, 0, "exports");
+        s.u32(value + Number(memory) + Number(!!start));
+        s.bytes(content.subarray(next));
+        if (memory) {
+          s.name("memory");
+          s.bytes([2, 0]);
+        }
+        if (start) {
+          s.name(COMPONENT_START);
+          s.bytes([0]);
+          s.bytes(start.content);
+        }
+      } else if (id === SECTION.import && bind) {
+        // checkImports has restricted the core to adapter functions. Keep the
+        // original field names, order and type indices when routing them.
+        const { value, next } = readU32(content, 0, "imports");
+        s.u32(value);
+        let pos = next;
+        for (let i = 0; i < value; i++) {
+          const mod = readU32(content, pos, "import module");
+          const field = mod.next + mod.value;
+          const name = readU32(content, field, "import name");
+          const kind = name.next + name.value;
+          if (content[kind] !== 0) throw new Error("Expected a function import");
+          pos = readU32(content, kind + 1, "import type").next;
+          s.name(COMPONENT_ADAPTER.module);
+          s.bytes(content.subarray(field, pos));
+        }
+      } else s.bytes(content);
+    });
+  }
+  return { binary: out.finish(), start: !!start };
 }
 
 // Scratch allocations belong to the current call. The module cannot be reentered while

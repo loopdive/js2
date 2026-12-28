@@ -5,7 +5,8 @@ import { COMPONENT_ADAPTER } from "../../shared/contracts/value-bridge-abi.js";
 import { compose } from "./compose.js";
 import { componentBridge } from "./bridge.js";
 import { adapterFor } from "./adapter.js";
-import { withBoundaryMemory } from "./memory.js";
+import { clockAdapter, isClock, type ClockAdapter } from "./clocks.js";
+
 import { componentWorld, type ComponentWorld } from "./world.js";
 import type { CompileOptions, CompileResult } from "../../index.js";
 import { isWasiCommand, requestedCompileTarget } from "../../target-profile.js";
@@ -14,7 +15,7 @@ import type { BridgedExport } from "../../value-bridge-exports.js";
 
 export interface ComponentPlan {
   bridge?: ReturnType<typeof componentBridge>;
-  finish: (binary: Uint8Array) => Promise<Pick<CompileResult, "component" | "wit">>;
+  finish: (binary: Uint8Array) => Promise<Pick<CompileResult, "component" | "wit" | "componentJspi">>;
 }
 
 export function planComponent(
@@ -40,7 +41,8 @@ export function planComponent(
   }
   if (requestedCompileTarget(options) !== "standalone")
     throw new Error("use --target standalone for libraries or --target wasi for commands");
-  const world = componentWorld(ast, targets, lost, options.wit);
+  const settings = typeof options.component === "object" ? options.component : undefined;
+  const world = componentWorld(ast, targets, lost, options.wit, settings?.jspi);
   // A narrower inferred result can use a numeric core export (e.g. number or
   // undefined). Ask for the existing handle entry as well when WIT needs it.
   const bridge = componentBridge(world);
@@ -49,31 +51,55 @@ export function planComponent(
   return {
     bridge: options.component || world.imports.length ? bridge : undefined,
     finish: async (binary) => {
-      checkImports(binary, false, world.imports.length > 0 || world.resources.some((r) => typeof r !== "string"));
-      return options.component
-        ? wrapComponent(binary, world, typeof options.component === "object" ? options.component.link : undefined)
-        : { wit: world.wit };
+      const names = checkImports(
+        binary,
+        false,
+        world.imports.length > 0 || world.resources.some((r) => typeof r !== "string"),
+      );
+      const clock = clockAdapter(names);
+      const wit = clock.wit(world.wit);
+      if (!options.component) return { wit };
+      const wrapped = await wrapComponent(binary, { ...world, wit, clock, links: settings?.link });
+      if (!world.jspi) return wrapped;
+      return {
+        ...wrapped,
+        componentJspi: {
+          asyncMode: "jspi" as const,
+          asyncImports: settings?.link ? [] : asyncNames(world.imports),
+          asyncExports: asyncNames(world.functions, world.guest.size ? "objects" : undefined),
+        },
+      };
     },
   };
 }
 
+function asyncNames(functions: ComponentWorld["functions"], scope?: string) {
+  return functions
+    .filter((fn) => fn.async)
+    .map((fn) => {
+      const group = (fn.group ?? scope)?.replace(/^%/, "");
+      return (group ? group + "#" : "") + fn.name.replace(/^%/, "");
+    });
+}
+
 function checkImports(binary: Uint8Array, command: boolean, linked = false) {
   const core = new WebAssembly.Module(binary as BufferSource);
-  const unsupported = WebAssembly.Module.imports(core).filter(({ module, name }) =>
+  const imports = WebAssembly.Module.imports(core);
+  const unsupported = imports.filter(({ module, name }) =>
     command
       ? module !== "wasi_snapshot_preview1"
-      : !(linked && module === COMPONENT_ADAPTER.module && name === COMPONENT_ADAPTER.name),
+      : !isClock(module, name) && !(linked && module === COMPONENT_ADAPTER.module && name === COMPONENT_ADAPTER.name),
   );
   if (unsupported.length)
     throw new Error(
       `Unmapped component imports: ${unsupported.map(({ module, name }) => module + "." + name).join(", ")}`,
     );
+  return new Set(imports.map((i) => i.name));
 }
 
 async function wrapComponent(
   binary: Uint8Array,
-  world: ComponentWorld | "wasi",
-  links?: Readonly<Record<string, Uint8Array>>,
+  world: "wasi" | (ComponentWorld & { clock: ClockAdapter; links?: Readonly<Record<string, Uint8Array>> }),
 ): Promise<{ component: Uint8Array; wit: string }> {
   // Like Binaryen, jco is an optional tool. Keep its Wasm files out of the compiler bundles.
   const specifier = "@bytecodealliance/jco";
@@ -88,13 +114,13 @@ async function wrapComponent(
     const component = await jco.componentNew(binary, [["wasi_snapshot_preview1", command]]);
     return { component, wit: await jco.componentWit(component) };
   }
-  const { memory, wat } = adapterFor(world);
+  const { wat, core } = adapterFor(world, world.clock, binary);
   const adapter = await jco.componentEmbed({
     binary: await jco.parse(wat),
     witSource: world.wit,
-    stringEncoding: "utf16",
+    stringEncoding: world.jspi ? "utf8" : "utf16",
   });
-  const component = await jco.componentNew(memory ? withBoundaryMemory(binary) : binary, [["bindings", adapter]]);
-  if (links) return compose(jco, world, component, links);
+  const component = await jco.componentNew(core, [[COMPONENT_ADAPTER.module, adapter]]);
+  if (world.links) return compose(jco, world, component, world.links);
   return { component, wit: world.wit };
 }

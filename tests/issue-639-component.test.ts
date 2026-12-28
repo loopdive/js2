@@ -5,11 +5,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { componentWit, transpile } from "@bytecodealliance/jco";
 import { describe, expect, it } from "vitest";
-import { compile, compileMulti } from "../src/index.js";
+import { bindComponentJspi, compile, compileMulti, type CompileResult } from "../src/index.js";
 
 // Execute the actual component through jco, including canonical lowering and lifting.
-async function instantiate(component: Uint8Array, imports: Record<string, unknown> = {}) {
-  const { files } = await transpile(component, { name: "test", instantiation: "async", base64Cutoff: 0 });
+async function instantiate(
+  component: Uint8Array,
+  imports: Record<string, unknown> = {},
+  options?: CompileResult["componentJspi"],
+) {
+  const { files } = await transpile(component, { name: "test", instantiation: "async", base64Cutoff: 0, ...options });
   const url = "data:text/javascript;base64," + Buffer.from(files["test.js"]).toString("base64");
   const bindings = await import(/* @vite-ignore */ url);
   return bindings.instantiate((file: string) => WebAssembly.compile(files[file]), imports);
@@ -268,6 +272,95 @@ describe("Component Model on the IR path", () => {
     invoke(app.component!, 'run({x:2,name:"hi"})', '{x: 3, name: "hi"}');
   }, 120000);
 
+  it("resumes cancelled and successive timers through WASI poll, including a linked provider", async () => {
+    const provider = await compile(
+      `
+      export async function run(n:number):Promise<number>{
+        const start=Date.now();
+        let count=0;
+        const timer=setTimeout(()=>{count=100;},1);
+        clearTimeout(timer);
+        await new Promise<void>(resolve=>setTimeout(()=>{count++;resolve()},n));
+        await new Promise<void>(resolve=>setTimeout(()=>{count++;resolve()},n));
+        return Date.now()-start>=n?count:-1;
+      }
+    `,
+      { component: true },
+    );
+    expect(provider.errors).toEqual([]);
+    expect(provider.wit).toContain("import wasi:io/poll@0.2.0");
+    expect(await componentWit(provider.component!)).toContain("import wasi:clocks/monotonic-clock@0.2.0");
+    invoke(provider.component!, "run(10)", "2");
+    const result = await compile(
+      `
+      /** @witImport */
+      declare function run(n:number):Promise<number>;
+      export async function go(n:number):Promise<number>{return (await run(n))+1}
+    `,
+      { component: { link: { run: provider.component! } } },
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.wit).toContain("import wasi:clocks/wall-clock@0.2.0");
+    invoke(result.component!, "go(10)", "3");
+  }, 150000);
+
+  it("serializes JSPI calls per instance and releases the queue after rejection", async () => {
+    let n = 0;
+    const api = bindComponentJspi({
+      async fail() {
+        await Promise.resolve();
+        n++;
+        throw new Error("failed");
+      },
+      read() {
+        return n;
+      },
+    });
+    const first = api.fail();
+    const second = api.read();
+    await expect(first).rejects.toThrow("failed");
+    await expect(second).resolves.toBe(1);
+  });
+
+  it("executes JSPI imports and UTF-8 copies across instances", async () => {
+    const source = `
+      /** @witImport env */
+      declare function shout(x:string):Promise<string>;
+      export async function run(x:string):Promise<string>{return (await shout(x))+".";}
+    `;
+    const host = await compile(source, { component: { jspi: true } });
+    expect(host.errors).toEqual([]);
+    expect(host.componentJspi).toEqual({ asyncMode: "jspi", asyncImports: ["env#shout"], asyncExports: ["run"] });
+    expect(host.wit).toContain("export run: func(x: string) -> string;");
+    const provider = await compile(
+      'export async function shout(x:string):Promise<string>{return (await Promise.resolve(x))+"!"}',
+      { component: { jspi: true } },
+    );
+    expect(provider.errors).toEqual([]);
+    const linked = await compile(source, { component: { jspi: true, link: { env: provider.component! } } });
+    expect(linked.errors).toEqual([]);
+    expect(linked.componentJspi?.asyncImports).toEqual([]);
+    invoke(linked.component!, 'run("Hé中🚀")', '"Hé中🚀!."');
+    if ("Suspending" in WebAssembly) {
+      const imports = {
+        env: {
+          shout: async (x: string) => {
+            await new Promise((r) => setTimeout(r, 5));
+            return x + "!";
+          },
+        },
+      };
+      for (const result of [host, linked]) {
+        const api = bindComponentJspi<{ run: (v: string) => Promise<string> }>(
+          await instantiate(result.component!, imports, result.componentJspi),
+        );
+        const values = ["", "A\0Ω中🚀", "火炬🚀".repeat(10000), "after growth"];
+        const answers = await Promise.all(values.map((v) => api.run(v)));
+        expect(answers).toEqual(values.map((v) => v + "!."));
+      }
+    }
+  }, 180000);
+
   it("converts Promise rejection to the error arm and flattens async results", async () => {
     const app = await compile(
       `
@@ -412,6 +505,7 @@ describe("Component Model on the IR path", () => {
         "tsx",
         resolve("src/cli.ts"),
         consumer,
+        "--component-jspi",
         "--component-link",
         "add-one=" + join(dir, "math.wasm"),
         "--wit",
@@ -419,6 +513,11 @@ describe("Component Model on the IR path", () => {
         dir,
         "--quiet",
       ]);
+      expect(JSON.parse(readFileSync(join(dir, "app.jspi.json"), "utf8"))).toEqual({
+        asyncMode: "jspi",
+        asyncImports: [],
+        asyncExports: [],
+      });
       const linked = readFileSync(join(dir, "app.wasm"));
       expect(await componentWit(linked)).not.toContain("import ");
       invoke(linked, "run(1)", "2");
