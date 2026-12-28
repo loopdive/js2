@@ -82,6 +82,60 @@ it("keeps installed filenames when an ES dependency rebuilds an exported CommonJ
   expect(JSON.stringify(program)).not.toContain(root);
 });
 
+it("keeps a named import ahead of its own dependency and leaves generated facades unnamed", () => {
+  const { add, dep, entry } = fixture();
+  writeFileSync(dep, 'const child = require("child"); module.exports = [__filename, child];');
+  const child = add("store/snapshot/node_modules/child/index.js", "module.exports = __filename;");
+  const { program, fileKeys, failures } = resolveProject(entry, options);
+  expect(failures).toEqual([]);
+  expect(program.guestFiles?.[fileKeys.get(dep)!]).toBe("/.dependencies_/0/node_modules/@scope/lib/index.js");
+  expect(program.guestFiles?.[fileKeys.get(child)!]).toBe("/.dependencies_/1/node_modules/child/index.js");
+  const external = Object.values(program.guestFiles!).filter((name) => name.startsWith("/.dependencies_/"));
+  expect(external).toHaveLength(2);
+});
+
+it.each(["entry", "loader", "seed"])("keeps a private name from the %s distinct from a linked dependency", (kind) => {
+  const { add, dep } = fixture();
+  const suffix = "/0/node_modules/@scope/lib/index.js";
+  const reserved = "/.dependencies" + suffix;
+  const query = `require.resolve(".${reserved}")`;
+  const seed = kind === "seed";
+  const unlinked = seed ? undefined : add("project" + reserved, 'throw new Error("never-load-this-file");');
+  const loader = kind === "loader" ? add("project/local.cjs", `module.exports = ${query};`) : undefined;
+  const probe = loader ? 'require("./local.cjs")' : query;
+  const entry = add(
+    "project/main.cjs",
+    `const name = require("@scope/lib").name;
+    module.exports = [name, ${seed ? "null" : probe}];`,
+  );
+  const { program, fileKeys, failures } = resolveProject(entry, {
+    ...options,
+    privateFs: seed ? { [reserved]: "seed" } : true,
+  });
+  expect(failures).toEqual([]);
+  if (unlinked) {
+    expect(fileKeys.has(unlinked)).toBe(false);
+    expect(program.files[fileKeys.get(loader ?? entry)!]).toContain(JSON.stringify(reserved));
+  }
+  const key = fileKeys.get(dep)!;
+  const name = "/.dependencies_" + suffix;
+  expect(program.guestFiles?.[key]).toBe(name);
+  expect(program.files[key]).toContain(JSON.stringify(name));
+});
+
+it("ignores package lookups by the re-export lexer when require is shadowed", () => {
+  const { add, dep, entry } = fixture();
+  writeFileSync(entry, 'import "./outer.cjs"; import "../store/snapshot/node_modules/@scope/lib/index.js";');
+  for (const body of ["", 'function fake(module,require) { module.exports = require("@scope/lib"); }']) {
+    add("project/outer.cjs", body);
+    const { program, fileKeys, failures } = resolveProject(entry, options);
+    expect(failures).toEqual([]);
+    const key = fileKeys.get(dep)!;
+    expect(program.guestFiles?.[key]).toBeUndefined();
+    expect(program.files[key]).toContain("__cjs_unsupported___filename");
+  }
+});
+
 it("does not grant path lookups into the store or enable ordinary graphs", () => {
   const { dep, entry, add } = fixture();
   const secret = add("store/snapshot/node_modules/@scope/lib/not-imported.js", "throw 42");

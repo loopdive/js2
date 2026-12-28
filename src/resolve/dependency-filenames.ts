@@ -11,7 +11,13 @@ import { packageOfFile } from "./module-specifiers.js";
  */
 export class DependencyFilenames {
   readonly #roots = new Map<string, number>();
+  readonly #occupied = new Set<string>();
   readonly names = new Map<string, string>();
+
+  /** A guest name can be observable without loading the file. */
+  reserve(filename: string): void {
+    this.#occupied.add(filename.split("/", 2)[1]!);
+  }
 
   resolved(specifier: string, file: string): void {
     const installed = installation(file);
@@ -21,14 +27,14 @@ export class DependencyFilenames {
     if (!this.#roots.has(root)) this.#roots.set(root, this.#roots.size);
   }
 
-  assign(project: string, files: ReadonlyMap<string, unknown>): void {
+  assign(project: string, files: ReadonlyMap<string, unknown>, seeded: readonly string[] = []): void {
     if (!this.#roots.size) return;
-    const occupied = new Set<string>();
+    for (const filename of seeded) this.reserve(filename);
     const pending = new Map<string, string>();
     for (const file of files.keys()) {
       const guest = projectGuestFilename(project, file);
       if (guest) {
-        occupied.add(guest.split("/")[1]!);
+        this.reserve(guest);
         continue;
       }
       const installed = installation(file);
@@ -37,7 +43,7 @@ export class DependencyFilenames {
       if (ordinal !== undefined) pending.set(file, ordinal + "/node_modules" + installed.local);
     }
     let prefix = ".dependencies";
-    while (occupied.has(prefix)) prefix += "_";
+    while (this.#occupied.has(prefix)) prefix += "_";
     for (const [file, name] of pending) this.names.set(file, "/" + prefix + "/" + name);
   }
 }
