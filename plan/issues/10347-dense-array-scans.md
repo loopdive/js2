@@ -1,0 +1,167 @@
+---
+id: 10347
+title: "Reduce repeated work in dynamic scans of dense arrays"
+status: done
+completed: 2026-12-28
+created: 2026-12-28
+updated: 2026-12-28
+priority: high
+reasoning_effort: medium
+feasibility: medium
+task_type: performance
+area: compiler
+goal: performance
+related: [10329]
+---
+
+## Problem
+
+A dynamic loop comparing indexed values to single-unit strings is still
+much slower than V8 on arrays. Each comparison group handles the receiver,
+a dynamic element and the general string indexing protocol again.
+
+## Implementation Plan
+
+Reuse the unit scan proof and existing dense array or private table proofs.
+Remove repeated checks where ownership or representation is established.
+Preserve the exact ordinary path on a miss. Test both standalone backends,
+including mutable arrays, observable reads and unusual string values.
+Measure the unchanged mixed, string and array cases against V8 and the parent.
+
+## Implementation
+
+- Share private table ownership and numeric column construction with
+  projected-tables.ts. In projected-scans.ts accept a closed, unary count
+  over strict comparisons only. Bound compile-time work by the existing
+  table limit. Reject escapes, effects, holes and prototype routes.
+- In projected-scan-lowering.ts check initialization before evaluating
+  the key. An exact index reads the column, other keys use the original
+  call with their already evaluated value. Forced misses disable this.
+- For mutable arrays, guarded-string-scans.ts retains dense storage over
+  the proven scalar loop. The new dense-unit operation shares capacity
+  checks with dense-number and flat reads with string-char-code-at.
+  Unsupported values resume the ordinary loop at the unvisited index.
+  Only completed dense scans omit the final ordinary length read.
+
+## First measurement before tracking writes
+
+Use the two source modules and measurement procedure from
+[Specialize dynamic scans of strings and dense arrays](10329-guarded-string-scans.md).
+For the fourth row, insert the following at the beginning of the second
+driver, before initializing count, and use kind 2.
+
+```js
+entries[2][0]=(seed&1)?";":"a";
+entries[3][2]=(seed&2)?":":"b";
+```
+
+Parent c2446d070c, Darwin arm64, Node 24.24.0, V8 13.6.233.17-node.66.
+Same source for all engines. Prepared WasmGC and linear at -O4 without
+LLVM. Nine fresh processes per case, rotating order, ten warmup batches,
+61 measured batches of 2,400 or 2,401 iterations. Median thread CPU ns per
+outer iteration. Startup and compilation excluded. All checksums matched.
+
+| Case | Node JS | WasmGC parent → new | Linear parent → new |
+| --- | ---: | ---: | ---: |
+| Private mixed rows | 104.96 | 42.90 → 4.17 | 41.65 → 6.66 |
+| Private strings | 96.67 | 65.00 → 4.17 | 66.22 → 6.66 |
+| Private arrays | 15.00 | 94.54 → 4.17 | 88.71 → 6.66 |
+| Mutable arrays | 14.99 | 90.38 → 46.25 | 87.88 → 43.73 |
+
+Both targets beat JS in all nine processes on each private table.
+Those cases measure a guarded column lookup, since the compiler has
+already counted each literal row. JS won 9/9 on the mutable control,
+which still reads the actual cells. Binary growth was 27–53 bytes.
+The microbenchmarks do not measure npm package throughput.
+
+## Mutable row follow-up plan
+
+The first measurement still trails V8 for mutable arrays. Extend the
+projection to bounded writes to existing string cells. Reuse the private
+table proof, update the numeric column after an ordinary store succeeds
+and compare the complete assigned value without coercion. Exercise repeated
+updates, multiple cells, throws, holes, aliases and forced misses. Measure
+the same control again and keep an escaping case as a generic control.
+
+## Maintained counts
+
+For direct, numeric writes to existing cells, projected-cell-writes.ts
+records which cells can change. One byte per such cell stores whether
+it contributed to its row's count. The successful ordinary assignment
+updates both buffers by the difference in contributions. A throwing RHS
+leaves both untouched. All stores to a cell share the same byte.
+The proof also accepts a private constant for a single row if every
+reference to it passes the same check. Untracked aliases and calls
+that receive the row retain actual element reads.
+
+For the private alias variant, add `const selected=entries[3];` after
+the table declaration and replace `entries[3][2]` in the store with
+`selected[2]`. For the escaping control, pass that row to a helper
+`function change(row,key,value){row[key]=value;}` and replace the second
+assignment with `change(selected,2,(seed&2)?":":"b");`.
+
+## Direct executable comparison
+
+Use the same driver for Node, Bun 1.5.0 with `bun compile app.mjs --outfile bun`
+and js2 with `--native -o .`. The entry imports run from each workload.
+
+```js
+import { run } from "./workload.mjs";
+const n = +process.argv[2], seed = +process.argv[3], kind = +process.argv[4];
+const warm = run(n > 0 ? 1000 : 0, seed, kind);
+const start = performance.now();
+const result = run(n, seed, kind);
+const end = performance.now();
+console.log(warm, result, end - start);
+```
+
+Rotate the three executables for ten rounds and discard the first.
+Pass n=0 for startup (external wall time including process exit), then
+n=1000000 for work (internal elapsed ms). Use seed 31 * (round + 15)
+with rounds starting at zero. Verify warmup and timed results each round.
+These are separate measurements from Wasm thread CPU time.
+
+## Final results
+
+Median milliseconds per million iterations. Each native executable ran
+the same source as Node. Warmup and timed checksums agreed throughout.
+
+| Workload | Node V8 | Bun AOT | js2 native | Faster than both, rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Private mixed rows | 106.937 | 9.471 | 2.388 | 9/9 |
+| Private strings | 95.797 | 23.630 | 2.726 | 9/9 |
+| Private arrays | 17.851 | 32.713 | 2.820 | 9/9 |
+| Fixed writes | 16.312 | 30.421 | 2.826 | 9/9 |
+| Private row alias | 17.655 | 29.702 | 2.791 | 9/9 |
+| Row passed to a helper | 17.929 | 30.405 | 150.237 | 0/9 |
+
+Range of median startup times across the six cases in milliseconds.
+
+- Node 49.92–52.80
+- Bun AOT 17.02–18.61
+- js2 native 6.21–7.71
+
+Separate Prepared comparison against the same parent using the initial
+Wasm protocol above, in nanoseconds per scan.
+
+| Case | Node JS | WasmGC parent → new | Linear parent → new |
+| --- | ---: | ---: | ---: |
+| Private mixed rows | 104.17 | 42.50 → 4.17 | 41.67 → 6.66 |
+| Private strings | 87.08 | 67.89 → 5.00 | 74.17 → 6.66 |
+| Private arrays | 15.83 | 90.83 → 5.00 | 91.67 → 6.25 |
+| Fixed writes | 15.41 | 92.92 → 5.00 | 91.21 → 6.66 |
+| Private row alias | 15.41 | 90.42 → 4.58 | 89.58 → 6.66 |
+| Row passed to a helper | 14.99 | 94.17 → 45.42 | 89.58 → 47.90 |
+
+The helper case remains slower than both engines. In this example the
+compiler cannot attribute the write through a parameter to the table.
+The executable sizes were 506,176–523,968 bytes for js2 and
+53,617,762–53,683,810 bytes for Bun. Compilation time was not timed.
+
+## Checks
+
+Node parity on both standalone backends, including invalid keys with
+side effects, UTF-16, multiple writes to the same cell, throwing stores,
+private and escaping row aliases, proxy traps, inherited getters, length
+changes and early exits. Forced misses leave the original scan path.
+The numeric loop tests still pass after sharing the storage checks.

@@ -49,6 +49,8 @@ const cases = {
   "array elements compare without coercion": `let calls=0;const obj={toString(){calls++;return "*";}};const a=["*",null,undefined,0,false,"**","",obj,"*"];return stars(a)+":"+calls+":"+classify(a);`,
   "non-zero start and end on an array": `return offset(["*","*","x","*"],1)+","+offset(["*"],-1)+","+offset(["*"],0.5);`,
   "sparse arrays, explicit null and descriptors": `const a=["*",null,"*"];a.length=8;return stars(a)+":"+stars(Object.freeze(["*","*","x"]));`,
+  "a dense scan stops at capacity after length growth": `const a=["*","*"];a.length=37;return offset(a,0)+":"+offset(a,6)+":"+offset(a,40);`,
+  "slices, changing cells and an early return": `const a=["x","a*b".slice(1,2),"x"];const p=first(a);a[1]="";a[2]="*";return p+":"+first(a)+":"+stars(a);`,
   "null throws at the length read": `try{stars(null);return "missed";}catch(e){return e.name;}`,
   "the string method is never invoked": `const old=String.prototype.charCodeAt; String.prototype.charCodeAt=()=>0;const n=stars("**");String.prototype.charCodeAt=old;return ""+n;`,
   "saved read before the loop": `function scan(s){var i=0,n=0;const before=s[i];for(;i<s.length;i++)if(before==="*")n++;return n;}return ""+scan("*xx");`,
@@ -66,7 +68,7 @@ function versioned(backend: Backend) {
     const c = functionContents(fn);
     return (
       c.ofKind("for.loop").length === 3 &&
-      c.ofKind("call").some((i) => calledIntrinsic(i) === "js.object.dense-element") &&
+      c.ofKind("call").some((i) => calledIntrinsic(i) === "js.object.dense-unit") &&
       c.ofKind("call").some((i) => calledIntrinsic(i) === "js.object.flat-string-unit")
     );
   });

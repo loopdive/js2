@@ -14,6 +14,7 @@ import {
   buildDenseElements,
   buildDenseLength,
   buildDenseNumber,
+  buildDenseUnit,
   buildFieldRead,
   buildFieldTailRead,
   buildPop,
@@ -82,7 +83,7 @@ import {
   nativeDenseArrayFunctions,
   reserveNativeDenseArrays,
 } from "./native-dense-arrays.js";
-import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
+import { nativeBuiltinFunctionRequestDependencies, stringLayout } from "./native-builtin-function-requests.js";
 import { APPEND_RANGE_PARAMETERS, buildAppendRange } from "../../../runtime/wasmgc/values/dense-array-append-range.js";
 import {
   buildNumberIndexKeyDefinition,
@@ -429,12 +430,20 @@ const arrayOperation = (
     dense: NativeDenseArrays,
     operands: () => BuiltinFunctionPrototypeOperands,
     values: NativeValueReservations,
+    strings: () => ReturnType<typeof stringLayout>,
   ) => SourceObjectDefinition,
   miss = NULL_MISS,
 ): NativeSourceObjectOperation => ({
   signature: { params, results: [miss.type] },
   body: ({ kernel, arrays, values }, tx) =>
-    arrays ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel), values) : missed(miss),
+    arrays
+      ? build(
+          arrays.dense,
+          () => nativeBuiltinFunctionOperands(tx, kernel),
+          values,
+          () => stringLayout(tx, kernel),
+        )
+      : missed(miss),
 });
 const ELEMENT_FIELD_READ = arrayOperation([EXTERNREF, EXTERNREF], (_, operands) => buildFieldRead(operands()));
 
@@ -445,6 +454,7 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.try-append-range"
   | "js.object.dense-elements"
   | "js.object.dense-length"
+  | "js.object.dense-unit"
   | "js.object.dense-number"
   | "js.object.dense-element"
   | "js.object.try-array-tail-read"
@@ -467,6 +477,11 @@ export const ARRAY_ACCESS_ROWS: Record<
     type: I32,
     miss: { op: "i32.const", value: -1 },
   }),
+  "js.object.dense-unit": arrayOperation(
+    [EXTERNREF, I32],
+    ({ types }, _, _values, strings) => buildDenseUnit(types, strings()),
+    { type: I32, miss: { op: "i32.const", value: -2 } },
+  ),
   "js.object.dense-number": arrayOperation(
     [EXTERNREF, I32],
     ({ types }, _, values) => buildDenseNumber(types, values.types.boxedNumber.typeIndex),
