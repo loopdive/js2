@@ -32,6 +32,7 @@ import { foldSloppyReceivers } from "./sloppy-receiver-prologue.js";
 import { specializeLiteralArguments } from "./literal-string-equality.js";
 import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
+import { hasWideReceiver } from "./compact-record-sites.js";
 import { wideRecords } from "./wide-records.js";
 import { specializeCursorGuards } from "./cursor-guard-proofs.js";
 import { outlineBackwardArrayScans } from "./outline-backward-array-scan.js";
@@ -346,7 +347,9 @@ export function fusePropertyReads<
       };
   // Where compact records leave the module as it is, objects of constructors can be wide records.
   const recorded =
-    result.module === fused && layout?.records && !layout.recordsOnly
+    result.module === fused &&
+    layout?.records &&
+    (!layout.recordsOnly || hasWideReceiver(fused, layout, layout.records))
       ? wideRecords(fused, layout, { get: slots.get, fused: helper }, fast)
       : { ...result, placeKeys: undefined };
   const bound = receivers ? receivers.bindFields(recorded.module, identity) : recorded.module;

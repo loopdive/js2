@@ -992,6 +992,11 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ordinaryObject: k.layouts.object,
     bigints: k.bigints,
     sourceObjects: k.sourceObjects.served,
+    errorMakers: Object.freeze([
+      ...(pack.errorCreate ? [pack.errorCreate] : []),
+      pack.substrate.errors.newTypeError,
+      ...Object.values(pack.substrate.errors.raised),
+    ]),
     completionScope: pack.completionScope,
     unavailable: pack.requirements.description.unavailable,
   });

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { readBranchHints } from "../../src/emit/branch-hint-section.js";
 import { createHash } from "node:crypto";
 import { it, expect } from "vitest";
 import {
@@ -199,7 +200,7 @@ function branchFixture(target = false, names = ["first", "second"], sub = 29, cu
     0,
     ...section(1, [2, 0x60, 1, 0x7f, 0, 0x60, 0, 0]),
     ...section(3, [functions.length, ...functions.map((_, i) => Number(i < j))]),
-    ...section(7, [2, ...text("one"), 0, j, ...text("two"), 0, j + 1]),
+    ...section(7, [names.length, ...names.flatMap((_, i) => [...text(i ? "two" : "one"), 0, j + i])]),
     ...(target ? section(8, [0]) : []),
   ];
   const executable = section(10, [
@@ -372,6 +373,20 @@ function contextSamples(
     functions: directions.map((bits, i) => ({ name: `sample-${i}`, opcodes, directions: bits })),
   };
 }
+
+it("requires a unique stripped target before transferring a whole function", () => {
+  const { opcodes } = inspectWasmCode(training.bytes).functions[0]!;
+  const sample = contextSamples(opcodes, [[1, 0]]);
+  const profile = trainWasmBranchContexts(sample, { matchFunctions: true });
+  expect(applyWasmBranchContexts(evaluation.stripped, profile).hints).toBe(0);
+  // A wider constant shifts both sites by one byte in the target. Its start function traps.
+  const target = branchFixture(true, ["single"]);
+  const { binary } = applyWasmBranchContexts(target.stripped, profile);
+  expect(readBranchHints(new WebAssembly.Module(binary as BufferSource)).get(1)).toEqual([
+    { offset: 13, usually: 1 },
+    { offset: 21, usually: 0 },
+  ]);
+});
 
 it("adds aggregate if and br_if hints to stripped code without executing start or changing code bytes", () => {
   const { opcodes } = inspectWasmCode(training.bytes).functions[0]!;

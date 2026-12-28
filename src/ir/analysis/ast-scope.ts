@@ -512,10 +512,14 @@ export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string):
  * object. Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store it rejects may
  * reach the script's binding or the global object.
  */
-export function resolvesBelowScript(identifier: ts.Identifier): boolean {
+export const resolvesBelowScript = (identifier: ts.Identifier): boolean =>
+  resolvesBelow(identifier, identifier.getSourceFile());
+
+/** {@link resolvesBelowScript}, for a scope below `top`, which has `identifier` in it. */
+export function resolvesBelow(identifier: ts.Identifier, top: ts.Node): boolean {
   const { text } = identifier;
   for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent) {
-    if (ts.isSourceFile(scope)) return false;
+    if (scope === top) return false;
     if (functionBodyBinds(scope, child, text) || bindsArgumentsObject(scope, child, text)) return true;
     if (ts.isParameter(child) && headBinds(child.parent, text)) return true;
     if (ifClauseFunctionName(scope) === text) return true;

@@ -1,4 +1,5 @@
 import { builtinModules } from "node:module";
+import { DiagnosticCategory } from "typescript";
 import { defineConfig, type ConfigEnv, type Plugin, type UserConfig } from "vite";
 import { separateLibraryDeclarations } from "./scripts/build/library-phases";
 import dts from "vite-plugin-dts";
@@ -32,6 +33,11 @@ export function createLibraryConfig({ mode }: ConfigEnv, { declarations = true, 
             // count. tsconfig keeps declarationMap on for in-repo editor
             // go-to-definition; this overrides it for the published lib build only.
             compilerOptions: { declarationMap: false },
+            afterDiagnostic(diagnostics) {
+              const errors = diagnostics.filter((entry) => entry.category === DiagnosticCategory.Error);
+              if (errors.length)
+                throw new Error(`Library declarations failed with ${errors.length} TypeScript error(s)`);
+            },
           }),
         ]
       : []) as Plugin[],

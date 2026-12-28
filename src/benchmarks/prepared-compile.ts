@@ -9,7 +9,7 @@
  * runs on the final binary: a benchmark module needs no JS host, except for its page (`usesPage`).
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import { compileMulti as compileProject, type TruthinessProfiling } from "../index.js";
+import { compileMulti as compileProject, type CompileOptions } from "../index.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import {
   optimizeBinaryAsync,
@@ -54,7 +54,10 @@ export interface TypedEntryExport {
   readonly arity: number;
 }
 
-export interface PreparedBenchmarkOptions {
+/** Collect on raw standalone Wasm, then apply on a separate compile before optimization. */
+type BenchmarkProfiles = Readonly<Pick<CompileOptions, "truthinessProfiling" | "callTargetProfiling">>;
+
+export interface PreparedBenchmarkOptions extends BenchmarkProfiles {
   readonly target: PreparedBenchmarkTarget;
   /**
    * (#9449) The program uses `document`. What joins its page to it is in the package's own compile, which takes the
@@ -68,6 +71,8 @@ export interface PreparedBenchmarkOptions {
    * and does not refuse the program. For a harness that checks the program's answers.
    */
   readonly unsupportedCode?: "throw";
+  /** A standalone comparison reads the guest error while the instance still owns its payload. */
+  readonly exceptionKindExport?: boolean;
   /** wasm-opt level; omitted, wasm-opt does not run. */
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
@@ -82,8 +87,6 @@ export interface PreparedBenchmarkOptions {
   readonly preserveNames?: boolean;
   /** Offline profile for a standalone benchmark's final Wasm. Requires optimizeLevel. */
   readonly wasmBranchProfile?: WasmBranchProfile;
-  /** Collect from raw standalone Wasm or apply before any Wasm optimization. */
-  readonly truthinessProfiling?: TruthinessProfiling;
   /** (#9476) Asks for `reported`. */
   readonly performanceReport?: boolean;
 }
@@ -216,7 +219,6 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     laneWidth,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     ...(forcedMisses ? { forcedMisses } : {}),
-    ...(options.truthinessProfiling ? { truthinessProfiling: options.truthinessProfiling } : {}),
     ...(performanceReport ? { performanceReport } : {}),
   };
   if (options.usesPage) return compileProject({ ...program.files }, program.entry, { ...common, ir: true });
@@ -224,8 +226,11 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
   return compileMulti({ ...program.files }, program.entry, {
     ...common,
     wholeProgram,
+    ...(options.callTargetProfiling ? { callTargetProfiling: options.callTargetProfiling } : {}),
+    ...(options.truthinessProfiling ? { truthinessProfiling: options.truthinessProfiling } : {}),
     ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
     ...(options.unsupportedCode ? { unsupportedCode: options.unsupportedCode } : {}),
+    ...(options.exceptionKindExport ? { exceptionKindExport: true } : {}),
   });
 }
 
@@ -259,10 +264,11 @@ async function buildPrepared(
   options: PreparedBenchmarkOptions,
   started: number,
 ): Promise<PreparedBenchmarkBuild> {
-  const { target, optimizeLevel: level } = options;
+  const { target, truthinessProfiling: conditions, callTargetProfiling: calls } = options;
+  const collecting = conditions?.mode === "map" || calls?.instrumentGuardedCalls || calls?.instrumentCallbackCalls;
   if (
-    options.truthinessProfiling &&
-    (target !== "standalone" || options.usesPage || (level && options.truthinessProfiling.mode === "map"))
+    (conditions || calls) &&
+    (target !== "standalone" || options.usesPage || (collecting && (options.optimizeLevel || options.optimizer)))
   )
     return {
       compilerPath: PREPARED_COMPILER_PATH,
@@ -270,7 +276,8 @@ async function buildPrepared(
       compileMs: performance.now() - started,
       ok: false,
       stage: "refused",
-      error: "Truthiness profiling requires standalone Wasm without page imports. Collect probes before optimization.",
+      error:
+        "Call-target and truthiness profiling require standalone Wasm without page imports. Collect probes before optimization.",
     };
   const result = await compileProgram(program, options);
   const base = {

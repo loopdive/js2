@@ -4,7 +4,6 @@ import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setImmediate } from "node:timers/promises";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openCacheDirectory } from "../src/cli-cache-directory.js";
@@ -17,6 +16,7 @@ import { RANDOM_CALL } from "../src/shared/contracts/host-random.js";
 import { RESUME } from "../src/shared/contracts/value-bridge-abi.js";
 import { printedBy } from "./helpers/prepared-stdout.js";
 import { storedLibrary } from "./helpers/stored-library.js";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
 
 const directory = mkdtempSync(join(tmpdir(), "js2-node-library-"));
 const checksItself = preparedValidationEnabled();
@@ -29,7 +29,8 @@ beforeAll(async () => {
 afterAll(() => rmSync(directory, { recursive: true }));
 
 describe("a program that imports a module of Node", { timeout: 240_000 }, () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await yieldToRpc();
     setPreparedValidation(false);
     useLibraryStore({ read: () => compiled, write: () => expect.unreachable("a build of the library") });
   });
@@ -39,7 +40,6 @@ describe("a program that imports a module of Node", { timeout: 240_000 }, () => 
   });
 
   const printed = async (source: string) => {
-    await setImmediate(); // A build holds the thread for seconds, and the test runner has to hear from it in between.
     const result = await compile(source, { ir: true, fileName: "input.ts", target: "standalone" });
     expect(result.errors).toEqual([]); // A program that does not fit on the library is compiled with a warning.
     return printedBy(result.binary);

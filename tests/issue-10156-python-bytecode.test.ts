@@ -23,11 +23,14 @@ const installed = new Map([
 const PROGRAM = `
 import plain
 import stamp
-import late
 import os, sys
+compiled = []
+sys.addaudithook(lambda event, args: compiled.append(args[1]) if event == "compile" else None)
+import late
 print(stamp.where(), stamp.SESSION.version, late.LOADED)
-print(sorted(os.path.join(folder, file) for folder, _, files in os.walk("/bytecode") for file in files))
-print(sys.dont_write_bytecode, "plain" in sys.modules)
+print(sorted(os.path.join(folder, file) for root in ("/packages", "/python")
+             for folder, _, files in os.walk(root) for file in files if file.endswith(".pyc")))
+print(sys.dont_write_bytecode, "plain" in sys.modules, sys.pycache_prefix, late.__file__ in compiled)
 `;
 
 describe("#10156 bytecode of packages", { timeout: 60_000 }, () => {
@@ -40,12 +43,14 @@ describe("#10156 bytecode of packages", { timeout: 60_000 }, () => {
     expect(error).toBeUndefined();
     const [first, files, last] = output.split("\n");
     expect(first).toBe("/packages/stamp/part.py 4 True");
-    const names = [...files!.matchAll(/'\/bytecode\/([^']*)\.cpython-314\.pyc'/g)].map(([, name]) => name);
+    const names = [...files!.matchAll(/'\/([^']*)\/__pycache__\/([^'/]*)\.cpython-314\.pyc'/g)].map(
+      ([, directory, name]) => `${directory}/${name}`,
+    );
     expect(names).toEqual(expect.arrayContaining(["packages/late", "packages/stamp/__init__", "packages/stamp/part"]));
     expect(names).toContain("python/lib/python3.14/wave");
     // Loaded by the compiler, or by nothing.
     expect(names.filter((name) => /plain|colorsys|unused/.test(name!))).toEqual([]);
-    expect(last).toBe("True True");
+    expect(last).toBe("True True None False");
     expect(Buffer.compare((await compile()).binary, binary)).toBe(0);
   });
 });

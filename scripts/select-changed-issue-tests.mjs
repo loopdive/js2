@@ -50,6 +50,10 @@ const PINNED = [
   "tests/illegal-cast-closures-585.test.ts",
   "tests/issue-1128-dstr-tdz.test.ts",
   "tests/issue-1528-closure-construct.test.ts",
+  // The public wrappers run on both backends, even when only the compiler changed.
+  "tests/public-ir-smoke.test.ts",
+  "tests/value-bridge-presence.test.ts",
+  "tests/value-bridge-promises.test.ts",
 ];
 
 // `tests/issue-<x>.test.ts` and `tests/ir/<x>.test.ts` — the two directories a
@@ -105,9 +109,13 @@ if (wantPinned === wantChanged) {
 }
 
 if (wantPinned) {
-  const files = PINNED.filter((file) => existsSync(file));
-  process.stderr.write(`select-changed-issue-tests: pinned=${files.length}\n`);
-  printFiles(files);
+  const missing = PINNED.filter((file) => !existsSync(file));
+  if (missing.length) {
+    console.error(`select-changed-issue-tests: missing pinned tests: ${missing.join(", ")}`);
+    process.exit(1);
+  }
+  process.stderr.write(`select-changed-issue-tests: pinned=${PINNED.length}\n`);
+  printFiles(PINNED);
   process.exit(0);
 }
 

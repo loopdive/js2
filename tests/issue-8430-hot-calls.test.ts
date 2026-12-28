@@ -568,3 +568,138 @@ it("keeps local names and rejects an over-budget copy without publishing its hin
     expect(instance(binary).run(3)).toBe(14);
   }
 });
+
+function tailFixture(mode: "tail" | "wrapper" | "handler") {
+  const m = createEmptyModule();
+  m.types.push({ kind: "func", params: [i32], results: [i32] });
+  m.globals.push({ name: "count", type: i32, mutable: true, init: [n(0)] });
+  const fn = (name: string, body: Instr[]) =>
+    m.functions.push({ name, typeIdx: 0, exported: name === "run", locals: [], body });
+  const transfer: Instr[] = [n(99), get(0), { op: "return_call", funcIdx: 1 }];
+  if (mode === "handler") {
+    m.types.push({ kind: "func", params: [], results: [] });
+    m.tags.push({ name: "error", typeIdx: 1 });
+    fn("run", [
+      {
+        op: "block",
+        blockType: empty,
+        body: [{ op: "try_table", blockType: empty, catches: [{ kind: "catch_all", depth: 0 }], body: transfer }],
+      },
+      n(42),
+    ]);
+    fn("fail", [{ op: "throw", tagIdx: 0 }]);
+  } else {
+    const choose: Instr[] = [get(0), { op: "if", blockType: empty, then: transfer }, n(7)];
+    const cold: Instr[] = Array.from({ length: 80 }, (): Instr => ({ op: "nop" }));
+    fn(
+      "run",
+      mode === "wrapper"
+        ? [n(11), get(0), call(2), add]
+        : [get(0), { op: "i32.eqz" }, { op: "if", blockType: empty, then: [...cold, n(0), set(0)] }, ...choose],
+    );
+    fn("target", [
+      { op: "global.get", index: 0 },
+      n(1),
+      add,
+      { op: "global.set", index: 0 },
+      get(0),
+      n(2),
+      { op: "i32.eq" },
+      { op: "if", blockType: empty, then: [n(35), { op: "return" }] },
+      get(0),
+      n(1),
+      add,
+    ]);
+    if (mode === "wrapper") fn("choose", choose);
+  }
+  m.exports.push(
+    { name: "run", desc: { kind: "func", index: 0 } },
+    { name: "count", desc: { kind: "global", index: 0 } },
+  );
+  return emitBinary(m);
+}
+
+it("trains a residual direct tail site and returns the copied result exactly once", () => {
+  const bytes = tailFixture("tail");
+  const train = (e: WebAssembly.Exports) => {
+    for (let i = 0; i < 5000; i++) (e.run as CallableFunction)(1);
+  };
+  const p = recordBranchProfile(bytes, [train, train], undefined, true, true);
+  expect(p.hotCalls ?? []).toHaveLength(0);
+  expect(p.outlinedCalls).toEqual([[0, expect.any(Number), 1]]);
+  const { binary } = applyWasmBranchProfile(bytes, p);
+  const root = inspectWasmCode(binary, false).functions[0]!;
+  expect(root.refs.filter((r) => r.kind === "func").map((r) => r.value)).toEqual([2]);
+  const e = instance(binary);
+  expect([e.run(1), e.run(2), e.run(0), e.count.value]).toEqual([2, 35, 7, 2]);
+  const hints = readBranchHints(new WebAssembly.Module(binary as BufferSource)).get(0);
+  expect(hints?.map((h) => h.offset)).toEqual(inspectWasmCode(withoutBranchHints(binary)).functions[0]!.offsets);
+});
+
+it("resumes the ordinary caller of a copied tail wrapper with its stack prefix", () => {
+  const bytes = tailFixture("wrapper");
+  const train = (e: WebAssembly.Exports) => {
+    for (let i = 0; i < 80; i++) run(e);
+  };
+  const { binary } = applyWasmBranchProfile(bytes, recordBranchProfile(bytes, [train, train], undefined, false, true));
+  const root = inspectWasmCode(binary, false).functions[0]!;
+  expect(root.refs.filter((r) => r.kind === "func").map((r) => r.value)).toEqual([1]);
+  const e = instance(binary);
+  expect([e.run(1), e.run(2), e.run(0), e.count.value]).toEqual([13, 46, 18, 2]);
+});
+
+it("keeps a throwing tail transfer outside the caller's handler even with forced feedback", () => {
+  const bytes = tailFixture("handler");
+  const code = inspectWasmCode(bytes, false);
+  const off = code.functions[0]!.refs.find((r) => r.kind === "func")!.offset - 1;
+  const edge = [0, off, 1] as const;
+  expect(hottestOutlinedCalls(code, [{ edge, hits: 20000 }])).toEqual([]);
+  const binary = inlineHotCalls(bytes, code, [edge], { outlined: { directions: [], copied: new Map() } });
+  expect(binary).toBe(bytes);
+  expect(() => instance(binary).run(3)).toThrow(WebAssembly.Exception);
+});
+
+it("does not let stale feedback outrank a genuine tail site or redirect the call", () => {
+  const bytes = tailFixture("wrapper");
+  const code = inspectWasmCode(bytes, false);
+  const off = code.functions[2]!.refs.find((r) => r.kind === "func")!.offset - 1;
+  const edge = [2, off, 1] as const;
+  const stale = [2, off, 0] as const;
+  const sites = [
+    { edge: stale, hits: 20000 },
+    { edge, hits: 5000 },
+  ];
+  const apply = (edges: (typeof edge | typeof stale)[]) =>
+    inlineHotCalls(bytes, code, edges, { outlined: { directions: [], copied: new Map() } });
+  expect(apply([stale])).toBe(bytes);
+  const fresh = apply([edge]);
+  expect(fresh).not.toBe(bytes);
+  for (const order of [sites, [...sites].reverse()]) {
+    expect(hottestOutlinedCalls(code, order)).toEqual([edge]);
+    expect(apply(order.map((s) => s.edge))).toEqual(fresh);
+  }
+});
+
+it("excludes a tail site that would exceed the local budget before ranking other sites", () => {
+  const m = createEmptyModule();
+  m.types.push({ kind: "func", params: [i32], results: [i32] });
+  const locals = (n: number) => Array.from({ length: n }, (_, i) => ({ name: "slot" + i, type: i32 }));
+  for (const n of [1998, 0]) {
+    m.functions.push({
+      name: "caller" + n,
+      typeIdx: 0,
+      exported: false,
+      locals: locals(n),
+      body: [get(0), { op: "return_call", funcIdx: 2 }],
+    });
+  }
+  m.functions.push({ name: "target", typeIdx: 0, exported: false, locals: locals(1), body: [get(0)] });
+  const code = inspectWasmCode(emitBinary(m), false);
+  const edge = (j: number) => [j, code.functions[j]!.refs.find((r) => r.kind === "func")!.offset - 1, 2] as const;
+  expect(
+    hottestOutlinedCalls(code, [
+      { edge: edge(0), hits: 20000 },
+      { edge: edge(1), hits: 5000 },
+    ]),
+  ).toEqual([edge(1)]);
+});
