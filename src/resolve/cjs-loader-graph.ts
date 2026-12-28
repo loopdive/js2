@@ -211,7 +211,9 @@ class CjsLoaderGraph {
   }
 
   private supplies(specifier: string): boolean {
-    return shippedModule(specifier, this.kind.hasSystem === true, this.kind.privateFs) !== undefined;
+    return (
+      shippedModule(specifier, this.kind.hasSystem === true, this.kind.privateFs, this.kind.hasProcess) !== undefined
+    );
   }
 
   private resolveRequire(specifier: string, filePath: string): string | null {
