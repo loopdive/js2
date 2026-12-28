@@ -213,6 +213,29 @@
       ></benchmark-table>
     </section>
 
+    <section id="eval">
+      <h2>Code from eval</h2>
+      <p>
+        <code>eval</code>
+        runs a loop of 10,000 turns, and gets its text again on every call. js2 compiles a text that it can work out
+        like the rest of the program. For a text that only exists at run time it links QuickJS, a small JavaScript
+        interpreter, into the program. That makes the program larger and such code slower than in V8. A program without
+        such a text contains nothing of QuickJS. Linear memory with QuickJS is built without LLVM.
+      </p>
+      <p>
+        The
+        <a href="./results/runtime-eval.json">raw figures</a>
+        were measured on 28 December 2026 on a cloud machine with 4 cores, in Node.js and as native programs.
+      </p>
+      <benchmark-table
+        section="eval"
+        columns="cold warm size"
+        cold="new process, first eval"
+        warm="eval again on every call"
+        size="module or program"
+      ></benchmark-table>
+    </section>
+
     <script type="module" src="../components/benchmark-table.js"></script>
     <script src="../components/site-nav.js"></script>
   </body>
