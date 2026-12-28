@@ -34,6 +34,11 @@ for one. Native compilation needs Clang and can take several minutes.
 `--timeout-ms` sets the limit for each guest invocation, including discovery.
 The default is 60,000 ms. Compilation is outside that limit.
 
+The runner uses the compiler's bytecode cache for loaded frozen modules.
+CPython's source loader compiles the corresponding installed sources without
+executing them again. As in a compiled program, only the cached files enter
+the snapshot. The test sources and the guest's import state are unchanged.
+
 ## Offline data for test_hashlib
 
 Eight cases use CPython's `test.support.open_urlresource`. Supply the

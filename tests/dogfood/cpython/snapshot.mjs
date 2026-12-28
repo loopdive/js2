@@ -69,5 +69,6 @@ export async function snapshot(files, directory) {
   runtime.addFile("program/main.py", readFileSync(new URL("./driver.py", import.meta.url)));
   const address = runtime.addFile("program/request", new Uint8Array(REQUEST_BYTES));
   runtime.setMain("/program/main.py");
-  return { binary: runtime.stored(), address, testModules: [...extensions.keys()] };
+  const saved = await runtime.withBytecode([]);
+  return { binary: saved.stored(), address, testModules: [...extensions.keys()] };
 }
