@@ -31,7 +31,9 @@ it("validates arguments like Node before refusing the host operation", () => {
     expect(() => api.spawnSync("")).toThrow(expect.objectContaining({ code: "ERR_INVALID_ARG_VALUE" }));
   }
   expect(gaps).toEqual([]);
-  const operation = "internalBinding('spawn_sync').spawn";
-  expect(() => child.spawnSync("js2-no-such-program", { env: {} })).toThrow("js2 does not provide " + operation);
-  expect(gaps).toEqual([operation]);
+  const file = "js2-no-such-program";
+  const denied = expect.objectContaining({ code: "ERR_ACCESS_DENIED", permission: "ChildProcess", resource: file });
+  expect(() => child.spawnSync(file)).toThrow(denied);
+  expect(() => child.execFile(file)).toThrow(denied);
+  expect(gaps).toEqual([]);
 });

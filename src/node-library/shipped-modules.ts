@@ -55,9 +55,11 @@ export function shippedModule(
   specifier: string,
   hasSystem: boolean,
   privateFs: NodeImportOptions["privateFs"] = false,
+  forNode = false,
 ): string | undefined {
   const id = specifier.replace(/^node:/, "");
   if (id === specifier && WITH_SCHEME.has(id)) return undefined;
+  if (forNode && id === "child_process") return id;
   if (privateFs && FILE_MODULES.has(id)) return id;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
