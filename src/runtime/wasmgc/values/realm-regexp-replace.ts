@@ -7,7 +7,8 @@
  * RegExpBuiltinExec does, so the final miss leaves it 0; an empty match moves the next search on by
  * AdvanceStringIndex. The capture names table resolves named substitutions, including absent captures.
  *
- * The result is one growable UTF-16 array. The subject between matches, each substitution and each `$`-free run of
+ * With an empty template a single retained span is a view. Otherwise the result uses one
+ * growable UTF-16 array. The subject between matches, each substitution and each `$`-free run of
  * the template are copied in as a segment (data, start, count), so no intermediate string is made.
  *
  * Also the flags read the IR makes first (`__realm_regexp_global`, {@link regExpGlobalBody}).
@@ -59,6 +60,8 @@ const LOCALS = [
   "index",
   "code",
   "size",
+  "view",
+  "offset",
 ] as const;
 
 /**
@@ -141,11 +144,17 @@ export function regExpReplaceResult(
     set(f.unicode),
     ...d.replacement,
     set(f.template),
-    ...f.lengthOf(d.subject),
     ...f.lengthOf(f.template),
-    add(),
-    { op: "sequence.new_default", type: d.units },
-    set(f.out),
+    when(
+      [
+        ...f.lengthOf(d.subject),
+        ...f.lengthOf(f.template),
+        add(),
+        { op: "sequence.new_default", type: d.units },
+        set(f.out),
+      ],
+      [int(1), set(f.view), ...f.field(d.subject, 2), set(f.out)],
+    ),
     blockLoop([
       ...exec.core,
       get(f.matched),
@@ -156,8 +165,9 @@ export function regExpReplaceResult(
       ...f.slot([int(1)]),
       set(f.end),
       ...f.segmentOf(d.subject, [get(f.next)], [get(f.start)]),
-      ...append(f),
-      ...substitution(f),
+      ...retain(f),
+      ...f.lengthOf(f.template),
+      when(substitution(f)),
       get(f.end),
       set(f.next),
       get(f.global),
@@ -176,18 +186,53 @@ export function regExpReplaceResult(
       { op: "br", depth: 0 },
     ]),
     ...f.segmentOf(d.subject, [get(f.next)], f.lengthOf(d.subject)),
-    ...append(f),
+    ...retain(f),
+    get(f.view),
     get(f.length),
-    int(0),
+    { op: "i32.eqz" },
+    { op: "i32.and" },
+    when([get(f.template), { op: "value.from_object" }, { op: "return" }]),
+    get(f.length),
+    get(f.offset),
     get(f.out),
     { op: "record.new", type: d.flatString },
     { op: "value.from_object" },
   ];
 }
 
+/** For deletion keep the first nonempty span by its absolute offset. Never write into the subject. */
+function retain(f: ReplaceFrame): NeutralInstr[] {
+  const { d, view, offset, from, length, count, out, segment } = f;
+  const materialize: NeutralInstr[] = [
+    ...f.lengthOf(d.subject),
+    { op: "sequence.new_default", type: d.units },
+    tee(out),
+    int(0),
+    get(segment),
+    get(offset),
+    get(length),
+    { op: "sequence.copy", to: d.units, from: d.units },
+    int(0),
+    set(view),
+    int(0),
+    set(offset),
+    ...copySegment(f),
+  ];
+  return [
+    get(count),
+    when([
+      get(view),
+      when<NeutralInstr>(
+        [get(length), when(materialize, [get(from), set(offset), get(count), set(length)])],
+        append(f),
+      ),
+    ]),
+  ];
+}
+
 /** Copy the segment to the end of `out`, which first grows to the double, at most a string's length, where it is too short. */
-function append({ d, out, grown, segment, length, from, count, size }: ReplaceFrame): NeutralInstr[] {
-  const copy: NeutralInstr = { op: "sequence.copy", to: d.units, from: d.units };
+function append(f: ReplaceFrame): NeutralInstr[] {
+  const { d, out, grown, length, count, size } = f;
   return [
     get(length),
     get(count),
@@ -217,16 +262,22 @@ function append({ d, out, grown, segment, length, from, count, size }: ReplaceFr
       get(out),
       int(0),
       get(length),
-      { ...copy },
+      { op: "sequence.copy", to: d.units, from: d.units },
       get(grown),
       set(out),
     ]),
+    ...copySegment(f),
+  ];
+}
+
+function copySegment({ d, out, segment, length, from, count }: ReplaceFrame): NeutralInstr[] {
+  return [
     get(out),
     get(length),
     get(segment),
     get(from),
     get(count),
-    copy,
+    { op: "sequence.copy", to: d.units, from: d.units },
     get(length),
     get(count),
     add(),

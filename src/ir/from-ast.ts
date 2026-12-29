@@ -5,6 +5,7 @@
 // this file (`lowering/`, `dynamic/`, `strings/`, ...). A shape without a lowering refuses with an `IrUnsupportedError`
 // rather than approximate.
 
+import type { NamespaceAccess } from "./modules/module-export-resolution.js";
 import {
   emitBindingReferenceError,
   emitInitializedCheck,
@@ -198,6 +199,7 @@ import {
 } from "./arrays/array-prototype-borrow-call.js";
 import { REGEXP_CARRIER_METHODS } from "./regexp/regexp-runtime-contract.js";
 import { makesRealmRegExp, nativeStaticRegExpBuilt, regExpPairOf } from "./regexp/regexp-literal-admission.js";
+import { internFactoryPattern } from "./regexp/regexp-factory.js";
 import { lowerHoleyArrayFilter } from "./array-methods/holey-filter.js";
 import { matchRegExpCarrierCall, type RegExpCarrierCall } from "../shared/regexp-static.js";
 // (#1373b C-1) Leaf-module async helpers (no codegen/index cycle).
@@ -623,7 +625,6 @@ import {
   descriptorDefinitionValues,
 } from "./objects/open-object-carrier.js";
 import {
-  isStatementDynamicModuleCall,
   localValueDeclaration,
   makeIrDeclaredPrimitiveExpressionClassifier,
   makeIrPrimitiveExpressionClassifier,
@@ -687,6 +688,7 @@ import {
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
+import { lowerImmediateRead } from "./functions/immediate-member-reads.js";
 import { constantTarget } from "./functions/constant-callees.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, publishDirectArguments, refuseUncountedSpread } from "./functions/direct-call-arity.js";
@@ -3448,6 +3450,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     moduleBinding || content || promoteI32Slot ? undefined : boxedForOtherStores(d, d.initializer, value, cx);
   if (moduleBinding) {
     loweringTrace.typed(d, moduleBinding.type);
+    if (isConst && functionObjects.onPreparedDynamicLane(cx.resolver))
+      value = internFactoryPattern(d, value, cx.builder);
     storeModuleBinding(name, moduleBinding, value, cx, stringEncoding);
     const stored = cx.scope.get(name);
     const closureType = cx.builder.typeOf(closure);
@@ -4030,7 +4034,7 @@ function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId |
   return functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
 }
 
-/** (#9115) The array `expr` makes, where the program uses it only as such and no vector stands for it. */
+/** (#9115) A proven array or an immediate choice from it where no number vector stands for it. */
 function lowerProvenArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
   if (cx.resolver?.numberVectors?.isVector(expr)) return undefined;
   return cx.resolver?.sealedSites?.array(expr, cx.builder, {
@@ -4618,15 +4622,7 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
   return cx.builder.emitVecNewFixed(storedElementIds, storedElementType, resultType);
 }
 
-/**
- * Slice 10 (#1169i) — lower a static RegExp construction: a `/pattern/flags`
- * literal, or (#7106 lever R, host-free lanes) `new RegExp(p?, f?)` over string
- * literals (`staticRegExpPair`). The flags string is `""` when no flags are
- * present (matches the legacy `compileRegExpLiteral` convention — see
- * `src/codegen/typeof-delete.ts:166-168`); a `null` flags arg would otherwise
- * produce `RegExp("...", null)` at runtime, which JS rejects as
- * `TypeError: Invalid flags 'null'`.
- */
+/** A literal or a static constructor pair. Omitted flags become "" because null converts to the invalid "null". */
 function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, shared = false): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, shared));
@@ -4956,8 +4952,9 @@ function lowerPreparedOrdinaryPropertyRead(expr: ts.PropertyAccessExpression, cx
 }
 
 /** (#8093) `ns.x` of a namespace import: the binding of the export `x` names, read live (§10.4.6.8 [[Get]]). */
-function lowerNamespaceExportRead(expr: ts.PropertyAccessExpression, cx: LowerCtx): IrValueId | undefined {
+function lowerNamespaceExportRead(expr: NamespaceAccess, cx: LowerCtx, dynamicOnly = false): IrValueId | undefined {
   const binding = cx.resolver?.resolveNamespaceExport?.(expr);
+  if (dynamicOnly && binding?.type.kind !== "dynamic") return;
   return binding && lowerResolvedModuleBindingRead(expr.name.text, binding, cx);
 }
 
@@ -6428,21 +6425,6 @@ function lowerSuperConstructorCall(expr: ts.CallExpression, cx: LowerCtx): null 
   return null;
 }
 
-function readsDynamicModuleCallee(
-  call: ts.CallExpression,
-  name: ts.Identifier,
-  binding: ScopeBinding | undefined,
-  lane: boolean,
-  cx: LowerCtx,
-): boolean {
-  const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
-  return (
-    (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
-    !cx.directCalls?.has(call) &&
-    (lane ? inHome(name) : isStatementDynamicModuleCall(call, inHome))
-  );
-}
-
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   const compilerCall = lowerCompilerCall(expr, cx, lowerExpr);
   if (compilerCall !== undefined) return compilerCall;
@@ -6463,7 +6445,16 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (expr.questionDotToken)
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`);
   const known = cx.resolver?.knownCallSignature?.(expr);
-  const constant = functionObjects.onPreparedDynamicLane(cx.resolver) ? constantTarget(expr, cx) : undefined;
+  const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
+  if (prepared && !cx.sourceMap && !cx.objectEnvironment && (!known || isDynamicClosureSignature(known))) {
+    const read = lowerImmediateRead(
+      expr,
+      () => functionObjectLoweringHost(cx),
+      (access) => lowerNamespaceExportRead(access, cx, true),
+    );
+    if (read !== undefined) return read;
+  }
+  const constant = prepared ? constantTarget(expr, cx) : undefined;
   const signature = known ?? constant?.signature;
   if (signature) {
     const callee = lowerExpr(expr.expression, cx, irDynamic());
@@ -6586,7 +6577,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const read = classifyIdentifierRead(expr.expression, cx);
   const dynamicModuleCallee =
     functionObjects.callsGlobalValue(read, cx.resolver) ||
-    readsDynamicModuleCallee(expr, expr.expression, binding, lane, cx);
+    functionObjects.readsDynamicModuleCallee(expr, expr.expression, binding, lane, cx);
   if (bindingLogicalType?.kind === "dynamic" || dynamicModuleCallee) {
     const scriptVar =
       dynamicModuleCallee && cx.checker ? localValueDeclaration(expr.expression, cx.checker) : undefined;

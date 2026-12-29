@@ -7,13 +7,16 @@
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isInside } from "../analysis/loop-shape.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, isPrimitive, join, type Known, objectsOf, only, onlyHolds } from "../analysis/object-flow/known.js";
 import { type AbstractObject, isIndex, SYMBOL } from "../analysis/object-flow/objects.js";
 import { partKey, spelledName, takenApart } from "../analysis/object-flow/pattern-parts.js";
+import { isFunction } from "../analysis/object-flow/source-index.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
+import { useOfClass } from "./local-classes.js";
 import { inheritedValue } from "./sealed-constructors.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
@@ -163,10 +166,14 @@ class Uses {
     api.forEachChild(node, this.visit);
   };
 
-  /** (#10182) Whether the file or a function of it runs the statement: no class can have a `with`. */
-  #canRun(node: ts.WithStatement): boolean {
+  /** A built-in can construct a species without a call in the file. Only ignore patterns in unused ordinary methods. */
+  #canRun(node: ts.WithStatement | ts.BindingPattern): boolean {
     const fn = codeAround(node);
-    return !fn || this.known.flow.functions.isEverReached(fn);
+    const { flow } = this.known;
+    if (!isFunction(fn) || !isInside(node, fn.body!) || flow.functions.isEverReached(fn)) return true;
+    if (api.isWithStatement(node)) return false;
+    if (!api.isMethodDeclaration(fn) || !api.isIdentifier(fn.name) || fn.modifiers || fn.asteriskToken) return true;
+    return !api.isClassLike(fn.parent) || useOfClass(fn.parent, this.known) !== "unused";
   }
 
   #access(node: Access): void {
@@ -196,7 +203,7 @@ class Uses {
 
   #pattern(node: ts.BindingPattern): void {
     const value = takenApart(node, this.known);
-    if (!value) this.areAll = true;
+    if (!value) this.areAll ||= this.#canRun(node);
     else if (!api.isObjectBindingPattern(node) || node.elements.some((part) => partKey(part) === undefined))
       this.#add(value);
   }

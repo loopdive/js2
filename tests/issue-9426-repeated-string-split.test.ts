@@ -29,16 +29,17 @@ const laterSearch = repeatedSearch("text.indexOf(needle, 1)");
 const otherSearch = repeatedSearch('text.indexOf("a")');
 
 it("shares only searches under matching string tests with identical operands", () => {
-  const count = (body: string) => {
+  const count = (body: string, units: number) => {
     const source = `export function run() { ${body} }`;
     const run = finalIr("search.js", source).ir.functions.find(({ name }) => name === "run")!;
-    return functionContents(run)
-      .ofKind("call")
-      .filter((call) => calledIntrinsic(call) === "js.object.string-index-of").length;
+    const calls = functionContents(run).ofKind("call").map(calledIntrinsic);
+    const direct = calls.filter((name) => name === "js.object.string-index-of-unit").length;
+    expect(direct).toBe(units);
+    return direct + calls.filter((name) => name === "js.object.string-index-of").length;
   };
-  expect(count(sameSearch)).toBe(1);
-  expect(count(laterSearch)).toBe(2);
-  expect(count(otherSearch)).toBe(2);
+  expect(count(sameSearch, 1)).toBe(1);
+  expect(count(laterSearch, 1)).toBe(2);
+  expect(count(otherSearch, 2)).toBe(2);
 });
 
 /** Programs that answer with a number, which has to be the one Node computes. */

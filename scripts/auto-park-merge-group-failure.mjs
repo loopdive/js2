@@ -45,7 +45,7 @@ import { BLAME_ANNOTATION_TITLE, REGRESSION_ANNOTATION_TITLE } from "./lib/regre
 const REPO = process.env.GH_REPO || "loopdive/js2wasm";
 const DRY = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
 const HOLD_LABEL = "hold"; // matches enqueue-green-prs.mjs HOLD_LABELS
-const MARKER = "<!-- auto-park-bot:merge-group-failure -->";
+export const MARKER = "<!-- auto-park-bot:merge-group-failure -->";
 
 // IMPORTANT: invoke gh via execFileSync with an ARG ARRAY (never a shell
 // string) — args bypass the shell so refs/SHAs with special chars are safe.
