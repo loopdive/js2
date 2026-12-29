@@ -78,9 +78,14 @@ field lists the registered extensions and is
 empty for ordinary runs. An incomplete test build fails before discovery.
 The same skip, failure and timeout rules apply to both modes.
 
-The WASI build lacks threads. In this configuration the critical section
-test in `test.test_capi` can stop the guest. The runner reports a
-`runner-error` for that module and continues in a fresh guest.
+Both targets run a single-threaded WASI guest. Rebuild the test modules
+when the interpreter's thread configuration changes. Older builds of
+`_testinternalcapi` can wait for workers that the guest cannot start and
+stop the guest. CPython guards three tests with `Py_CAN_START_THREADS`
+in `Modules/_testinternalcapi/test_critical_sections.c`. In this build
+`test_critical_sections_gc`, `test_critical_sections_stw` and
+`test_critical_sections_threads` are absent from discovery. They remain
+uncovered and contribute neither passes nor skip events.
 
 ## Read the results
 
