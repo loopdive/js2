@@ -9,7 +9,6 @@ import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   block,
-  objectIs,
   objectAs,
   recordGet,
   i32Const as n,
@@ -36,6 +35,7 @@ import {
   objectField,
   type PlainObjectOperands,
   refuseGlobalObject,
+  refuseSymbol,
   refuseUnlessName,
   refuseUnlessData,
   SCAN_DEPTH,
@@ -86,6 +86,11 @@ function admitReceiver(d: PlainObjectOperands, at: Omit<Slots, "names" | "span">
   ];
 }
 
+/** A literal name proves a string key without an array index for the lifetime of the entry. */
+function unlessLiteral(d: PlainObjectOperands, at: Pick<Slots, "entry">, checks: NeutralInstr[]): NeutralInstr[] {
+  return [...entryFlag(d, at, flags.literalName), { op: "i32.eqz" }, ifEmpty<NeutralInstr>(checks)];
+}
+
 /**
  * Puts each enumerable name at the number it was created by. Leaves the block around it for a key with an order of its
  * own, for a module's binding, whose read may throw, and for few keys among many numbers.
@@ -111,9 +116,7 @@ function collectNames(d: PlainObjectOperands, at: Slots): NeutralInstr[] {
       { op: "br_if", depth: SCAN_DEPTH },
       ...entryFlag(d, at, flags.enumerable),
       ifEmpty<NeutralInstr>([
-        ...entryFlag(d, at, flags.literalName),
-        { op: "i32.eqz" },
-        ifEmpty<NeutralInstr>(refuseUnlessName(d, at, SCAN_DEPTH + 2, 1)),
+        ...unlessLiteral(d, at, refuseUnlessName(d, at, SCAN_DEPTH + 2, 1)),
         get(names),
         ...entryField(d, at, PROP_ENTRY_FIELD.seq),
         ...entryValue(d, at, PROP_ENTRY_FIELD.key),
@@ -185,6 +188,8 @@ export function plainForInKeys(d: PlainObjectOperands, first: number): { locals:
  * most the string limit, so the sum fits in a signed word. */
 function addName(d: PlainObjectOperands, at: Omit<Slots, "names" | "span">, string: number): NeutralInstr[] {
   return [
+    // Only selected names contribute. The descriptor check still precedes the truth test.
+    ...unlessLiteral(d, at, refuseSymbol(d, at, SCAN_DEPTH + 2)),
     ...entryField(d, at, PROP_ENTRY_FIELD.key),
     objectAs(string),
     recordGet(string, 0),
@@ -222,7 +227,15 @@ export function countTruthyEntries(
   const test: NeutralInstr[] = [...entryValue(d, at, PROP_ENTRY_FIELD.value), { op: "call", funcIdx: truth }];
   const step: NeutralInstr[] =
     string === undefined
-      ? [get(count), ...test, { op: "i32.eqz" }, { op: "i32.eqz" }, { op: "i32.add" }, set(count)]
+      ? [
+          ...refuseSymbol(d, at, SCAN_DEPTH),
+          get(count),
+          ...test,
+          { op: "i32.eqz" },
+          { op: "i32.eqz" },
+          { op: "i32.add" },
+          set(count),
+        ]
       : [...test, ifEmpty<NeutralInstr>(addName(d, at, string))];
   return {
     locals,
@@ -233,13 +246,7 @@ export function countTruthyEntries(
         { op: "object.is_null" },
         { op: "br_if", depth: 0 },
         ...(string === undefined ? [] : [get(1), set(count)]),
-        ...eachEntry(d, at, owner, [
-          ...refuseUnlessData(d, at, SCAN_DEPTH),
-          ...entryField(d, at, PROP_ENTRY_FIELD.key),
-          objectIs(d.propertySymbolType),
-          { op: "br_if", depth: SCAN_DEPTH },
-          ...step,
-        ]),
+        ...eachEntry(d, at, owner, [...refuseUnlessData(d, at, SCAN_DEPTH), ...step]),
         get(count),
         { op: "return" },
       ]),

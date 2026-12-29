@@ -24,6 +24,11 @@ including empty strings, surrogate code units, aliases and mutations.
 Compare native output on the same drivers with Bun and Node, with independent
 checksums. Share recognition with related passes and avoid a second lowering.
 
+After integrating the length-only reduction, check it independently against
+main. Reuse the property-entry and name checks in plain-for-in-keys when
+counting selected strings. Preserve all receiver and descriptor guards.
+Check both paths for symbols with Node and compare their native costs.
+
 ## Implementation
 
 - In the immutable concat pass, match a conditional delimiter write followed by
@@ -69,3 +74,22 @@ For clsx 2.1.1 the second argument is a new object with two flags, one toggled o
 | clsx false, length | 29.868 | 29.622 | 18.186 | 21.540 | 16 | 0 | 1 |
 | clsx number or array, length | 44.120 | 44.106 | 52.372 | 46.293 | 14 | 24 | 21 |
 The direct scan control was byte-identical in the native text section. Both engines still lead on full output.
+
+## Integration with #10270 and #10272
+
+Same protocol and controls after both predecessors landed. Two series of 24 rounds each. Paired wins out of 48.
+
+| Workload | main 302568b917 | PR final | V8 | Bun | Wins vs main | vs V8 | vs Bun |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| clsx full UTF-16 sum | 62.846 | 50.565 | 35.352 | 38.584 | 48 | 0 | 1 |
+| clsx string, length | 18.038 | 18.168 | 31.792 | 20.206 | 21 | 48 | 48 |
+| clsx false, length | 16.265 | 16.337 | 15.181 | 16.718 | 23 | 1 | 39 |
+| clsx number or array, length | 28.797 | 28.692 | 42.882 | 35.460 | 26 | 48 | 48 |
+
+An initial integration won 24/24 pairs for complete output but increased the median time of two length cases by about 4–5%. Reusing the literal-name flag and deferring the symbol check to selected data entries keeps the full-text machine code byte-identical to that integration. Entries that might invoke user code are still rejected before testing their values. The pure count probe keeps its previous checks.
+
+The older symbol fixture in #10476 correctly returned the same answer as Node but still expected no guarded length probe. A for-in snapshot yields only string names even if the receiver has symbol keys. Verify emission, the forced fallback and both truthy and falsy symbol values, including an accessor that must never run. The follow-up review checked branch depths and the order of descriptor and symbol guards. The name collection and length probe share the same literal-name test. Symbol rejection is also shared with ordinary key enumeration.
+
+The full scan takes 19.86% less time in the median paired ratio against the integrated base. Length-only paired differences are +0.24%, +0.19% and −0.33% respectively. The two leads over both engines already existed on this base. V8 still leads with false, and both engines lead when every code unit is consumed.
+
+All 189 tests across #9332, #9835, #10457, #10460, #10470, #10476, #10478 and #10479 passed with allocation verification after integration. The measurements use the two separate series above. Each series has its own control. The older base is retained for comparison with the initial result.
