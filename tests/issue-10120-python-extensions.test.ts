@@ -80,14 +80,30 @@ print(ssl.Purpose.SERVER_AUTH.shortname, open(os.devnull, "w").write("text"), re
 with mmap.mmap(-1, 10) as memory:
     memory[:4] = b'maps'
     print(memory[:4])
-for call in (lambda: socket.socket(socket.AF_INET), lambda: open("new", "w")):
-    try: call()
+with socket.socket() as client:
+    try: client.connect(("192.0.2.1", 443))
     except OSError as error: print(error)
+try: open("new", "w")
+except OSError as error: print(error)
 `;
     const { binary } = await compile(program, {});
     expect((await runPython(binary)).output).toBe(
-      "serverAuth 4 ''\nb'maps'\n[Errno 58] Not supported\n" + "[Errno 69] Read-only file system: 'new'\n",
+      "serverAuth 4 ''\nb'maps'\n[Errno 40] Network unreachable\n" + "[Errno 69] Read-only file system: 'new'\n",
     );
+  });
+
+  it("uses a Python-owned descriptor from a C extension after freeing a resolver sublist", async () => {
+    const { binary } = await compile(
+      `import peers, socket
+with socket.create_server(('localhost', 0)) as listener, socket.socket() as client:
+    peers.send_message(client.fileno(), str(listener.getsockname()[1]))
+    peer, source = listener.accept()
+    with peer:
+        print(source == client.getsockname(), peer.recv(5))`,
+      {},
+      { "peers.abi3.so": () => read("tests/fixtures/python/loopback/peers.abi3.so") },
+    );
+    expect(await runPython(binary)).toMatchObject({ output: "True b'hello'\n", error: undefined });
   });
 
   it("leaves in the program only what its host calls", async () => {
