@@ -123,6 +123,12 @@ export interface PreparedProfileOptions {
    * random bits, keeping the program's own clock and synchronous timer drain.
    */
   hostServices?: boolean | "random";
+  /** Use externref strings at JavaScript imports and exports on either backend.
+   * Requires a JS engine with wasm:js-string (instantiateWasm enables the builtins).
+   * Leave off for portable modules and native hosts. Internal strings keep their native layout. */
+  jsStringBuiltins?: boolean;
+  /** Compiler-owned specialization of the page service. */
+  directPage?: import("../shared/contracts/direct-dom.js").DirectDom;
   /**
    * (#9503) On the IR path: the program cannot measure how long its own code runs (default: false). Its clocks stand
    * still while it runs, and a program that needs its page or other JavaScript code of its host is an error. This makes

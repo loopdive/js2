@@ -55,3 +55,8 @@ On December 29, all 56 tests in the three affected files and the Boolean present
 suite passed together. The incremental link test also passed for both standalone and
 linear. These focused runs cover the eleven reported failures. The full equivalence
 shards remain a merge queue check.
+
+The later DOM update on main at `f05b0511206c` adds a direct page entry and a JS string
+ABI. Preserve both when adding signatures. The bridged targets remain excluded from
+the scalar metadata. The six-file comparison, now including all 28 direct DOM and
+six JS string checks, passed all 90 tests on the integrated branch.

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { joinDirectDom } from "./direct-dom.js";
 /**
  * (#8980) The package's way into the Prepared whole-program path, behind `compile`.
  *
@@ -125,7 +126,10 @@ function duplicateSource(files: IrPathProgram["files"]): string | undefined {
 function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
-  if (options.jsStringBuiltins && (target === "linear" || options.besideLinear || options.besideNative))
+  if (
+    options.jsStringBuiltins &&
+    (options.besideNative || (isWasiCommand(options) && (options.besideLinear || target === "linear")))
+  )
     reasons.push("'jsStringBuiltins' with linear memory");
   const filesError = privateFileError(options.privateFs);
   if (filesError) reasons.push(filesError);
@@ -324,11 +328,12 @@ function addBridge(
   handles?: ReadonlySet<string>,
 ): { entry: string; scalarSignatures: CompileResult["exportSignatures"] } {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
+  const linear = requestedCompileTarget(options) === "linear";
   const { bridge, entry, scalarSignatures } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
     queues,
-    requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
+    options.jsStringBuiltins ? (linear ? "linearMailbox" : "mailbox") : linear ? "memory" : "packs",
     callsMain,
     handles,
   );
@@ -597,7 +602,19 @@ async function prepareForIr(
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
   if (webgpu) joinWebgpu(javaScript, webgpu);
-  if (page) joinPage(javaScript, page);
+  const directPage =
+    options.directDom &&
+    page &&
+    !usesSes &&
+    !options.component &&
+    !options.wit &&
+    !options.sourceMap &&
+    !thread.library &&
+    !python.image &&
+    !options.webgpu
+      ? joinDirectDom(javaScript, page, options.domBatching ?? true, options.domCommandBuffer === true)
+      : undefined;
+  if (page && !directPage) joinPage(javaScript, page, options.jsStringBuiltins);
   const runsLater = mayRunLater(ast);
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
   // await at its top level, and the top-level bindings of a script that another file runs have no storage.
@@ -608,7 +625,14 @@ async function prepareForIr(
   const evals = isPython ? undefined : await runTimeCode(ast.sourceFiles, options.runtimeEvalProvider !== false);
   const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
   const { entry, scalarSignatures } = hasBridgeEntry
-    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options, component?.handles)
+    ? addBridge(
+        javaScript,
+        targets,
+        queues,
+        { callsMain, more: page && !directPage ? PAGE_ENTRY : "" },
+        options,
+        component?.handles,
+      )
     : { entry: javaScript.entry, scalarSignatures: undefined };
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
   const fitsNone = !fitsImage || isCommand || page !== undefined;
@@ -635,6 +659,7 @@ async function prepareForIr(
     entry,
     component: component?.finish,
     originalEntry: program.entry,
+    directPage,
     checkedFile: ast.entryFile.fileName,
     scalarSignatures,
     anchor: getApproxSourceLocation(ast.entryFile),
@@ -743,6 +768,8 @@ async function compileOne(
     exceptionKindExport: true,
     performanceReport: options.performanceReport ?? true,
     hostServices: true,
+    directPage: plan.directPage,
+    jsStringBuiltins: options.jsStringBuiltins && !isWasiCommand(options),
     isThread: thread.isThread,
     // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
     besideLinear: (options.besideLinear || options.besideNative) && !(plan.hasBridgeEntry && hasBridge(options)),

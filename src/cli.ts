@@ -108,9 +108,8 @@ Options:
                     in one compile with --target standalone or wasi (#9824).
   --beside-native   Write the program for this machine too (<name>, see
                     --native), in one compile with --target wasi (#9915).
-  --standalone      Shorthand for --target standalone (pure WasmGC, no JS host,
-                    no WASI). Forces nativeStrings: true and refuses to emit
-                    wasm:js-string or env JS-host imports.
+  --standalone      Shorthand for --target standalone (WasmGC without
+                    WASI). Internal strings use the native representation.
   --ir              Compile a program without what the compiler does not support
                     yet: that code throws when it is reached (#8980). Without the
                     flag such code is an error.
@@ -139,10 +138,9 @@ Options:
                     only at run time then throws an EvalError. By default js2
                     puts QuickJS into a program with such a call (#10218).
   --js-string-builtins
-                    With WasmGC: copy strings between JavaScript and the module
-                    with the engine's own wasm:js-string functions (#9314).
-                    Faster for long strings, but the module then runs only in
-                    an engine that has them. Off by default.
+                    Pass JS strings at the boundary on standalone and linear.
+                    Requires wasm:js-string and GC arrays in the JS engine.
+                    Off by default. Leave off for native and WASI hosts.
   --hide-time       For code you do not trust: the program cannot measure how
                     long its own code runs. Its clocks stand still while it
                     runs, and it cannot use a web page. This makes Spectre
