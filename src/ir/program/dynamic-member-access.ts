@@ -11,6 +11,7 @@
  * and a write calls a setter on it, or fails (§10.1.9.2 step 2.b). A
  * String object's index keys are virtual: the realm's own-property lookup answers them (#7350 B3c).
  */
+import { literalStringText } from "../core/node-questions.js";
 import { probeElement, probeRead, type ReadProbe } from "./dynamic-read-probes.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -302,14 +303,12 @@ export function constantArgumentOf(
   value: IrValueId | undefined,
 ): string | undefined {
   if (value === undefined) return "undefined";
-  const text = constantOperandOf(definitions, value);
-  return text?.kind === "string.const" ? text.value : undefined;
+  return literalStringText(constantOperandOf(definitions, value));
 }
 
 /** The string a once-boxed constant `key` holds, if it is one. */
 export function constantKeyOf(definitions: ReadonlyMap<IrValueId, IrInstr>, key: IrValueId): string | undefined {
-  const text = boxedOperandOf(definitions, key);
-  return text?.kind === "string.const" ? text.value : undefined;
+  return literalStringText(boxedOperandOf(definitions, key));
 }
 
 /** (#7350 B3e) The definition of the value the box `value` boxes, if `value` is a box. */

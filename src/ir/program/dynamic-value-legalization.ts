@@ -605,6 +605,8 @@ export function legalizeDynamicValues(
     definitions,
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
+    // This closed-realm proof includes Object.prototype. A descriptor reader can obtain its legacy accessor.
+    foldLiteralEdits: program.objects.deletes && !!program.arrayIterationIsRealms && !program.objects.readsDescriptors,
     sharesComputedAccess: sharesConverting(program),
     testedKey: uses.testedKey,
     sharedNames: program.sharedNames,
