@@ -62,8 +62,14 @@ export interface QuickCompile {
   readonly result: CompileResult;
   /** Of the build itself, by the names that the checker gives the files. */
   readonly warnings: readonly CompileError[];
-  /** (#10129) What the compiles of the program's parts before the last warned of, at the places in the user's files. */
-  readonly partWarnings?: readonly CompileError[];
+  readonly linked?: LinkedParts;
+}
+
+/** (#10129) A program made of parts. The result is that of the last one, unchanged, because a changed one has no reports. */
+export interface LinkedParts {
+  readonly binary: Uint8Array;
+  /** What the compiles of all parts warned of, at the places in the user's files. */
+  readonly warnings: readonly CompileError[];
 }
 type CompileWith = (onImage: OnImage) => Promise<CompileResult>;
 

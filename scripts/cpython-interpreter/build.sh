@@ -64,6 +64,11 @@ if [ ! -e "$build/Makefile" ]; then
   printf '#define HAVE_DUP 1\n#define HAVE_DUP3 1\n#define dup3(from, to, flags) dup2(from, to)\n%s\n' \
     'int dup(int); int dup2(int, int);' >>"$build/pyconfig.h"
 fi
+# CPython otherwise treats chmod as a successful no-op on WASI, even for read-only databases.
+if ! grep -q '^#define HAVE_UMASK 1$' "$build/pyconfig.h"; then
+  printf '#define HAVE_CHMOD 1\n#define HAVE_FCHMOD 1\n#define HAVE_FCHMODAT 1\n#define HAVE_UMASK 1\n' >>"$build/pyconfig.h"
+  printf 'unsigned umask(unsigned);\n' >>"$build/pyconfig.h"
+fi
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
 make -C "$build" -j "$jobs" OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
   Modules/_decimal/libmpdec/libmpdec.a Modules/_hacl/libHacl_{HMAC,Hash_{BLAKE2,MD5,SHA1,SHA2,SHA3}}.a >"$build/make.log" 2>&1
@@ -78,6 +83,30 @@ python=(-I"$source/Include" -I"$source/Include/internal" -I"$build" -DPy_BUILD_C
 compile "$work"/zlib/{adler32,compress,crc32,deflate,inffast,inflate,inftrees,trees,uncompr,zutil}.c --
 compile "$work"/bzip2/{blocksort,huffman,crctable,randtable,compress,decompress,bzlib}.c -- -DBZ_NO_STDIO
 compile "$source"/Modules/{zlibmodule,_bz2module}.c -- "${python[@]}" -I"$work/zlib" -I"$work/bzip2" -DHAVE_ZLIB_COPY
+
+# SQLite 3.55.0. Check the upstream SHA3-256 even on a cached archive.
+sqlite="$work/sqlite-autoconf-3550000"
+if [ ! -f "$sqlite.tar.gz" ]; then
+  curl -fsSL "https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz" -o "$sqlite.tar.gz.part"
+  mv "$sqlite.tar.gz.part" "$sqlite.tar.gz"
+fi
+python3.14 - "$sqlite.tar.gz" <<'PY'
+import hashlib, pathlib, sys, tarfile
+archive = pathlib.Path(sys.argv[1])
+with archive.open("rb") as source:
+    if hashlib.file_digest(source, "sha3_256").hexdigest() != "21ba795069fe2197759d1622c281c299e1953c6640c327bc5604e2b0a8367a27":
+        raise SystemExit(f"SQLite checksum mismatch: {archive}")
+    source.seek(0)
+    with tarfile.open(fileobj=source) as tar:
+        tar.extractall(archive.parent, ["sqlite-autoconf-3550000/sqlite3." + ext for ext in ("c", "h")], filter="data")
+PY
+compile "$here/sqlite.c" -- -I"$sqlite" -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_GETPID
+# Several extensions have a module.c, so give each SQLite object a distinct name.
+for file in "$source"/Modules/_sqlite/*.c; do
+  $clang -Oz -DNDEBUG "${python[@]}" -I"$sqlite" -DPY_SQLITE_HAVE_SERIALIZE=1 \
+    -c "$file" -o "$compiled/sqlite-$(basename "$file" .c).o"
+done
+
 # Only libffi's types: foreign-calls.c says why.
 types=$work/interpreter-libffi
 mkdir -p "$types"
@@ -88,7 +117,7 @@ printf '#define HAVE_LONG_DOUBLE 1\n#define FFI_HIDDEN\n' >"$types/fficonfig.h"
 ffi=(-I"$types" -I"$work/libffi/include" -DHAVE_FFI_PREP_CIF_VAR=0 -DHAVE_FFI_PREP_CLOSURE_LOC=1)
 compile "$work/libffi/src/types.c" "$source"/Modules/_ctypes/{_ctypes,callbacks,callproc,cfield,stgdict}.c \
   "$here/foreign-calls.c" -- "${python[@]}" "${ffi[@]}"
-compile "$here"/{files,program,rust-calls,system,tree}.c -- "${python[@]}" -Wall
+compile "$here"/{files,modes,paths,program,rust-calls,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
@@ -109,6 +138,7 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 $clang -mexec-model=reactor "$compiled"/*.o "$build/libpython3.14.a" "$build"/Modules/_decimal/libmpdec/libmpdec.a \
   "$build"/Modules/_hacl/*.a "$build/Modules/expat/libexpat.a" \
   -lc-printscan-long-double -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \
+  -Wl,--wrap=__wasilibc_nocwd_fstatat,--wrap=fstat \
   -Wl,--gc-sections,--allow-multiple-definition,--stack-first,-z,stack-size=16777216,--strip-all \
   "-Wl,--growable-table,--export-table,--export=__stack_pointer,@$work/interpreter-exports.txt" \
   -o "$out/interpreter.wasm"

@@ -242,13 +242,17 @@ function serve(module: Module, asked: readonly AskedService[], hosts: readonly H
 export function withHostServices<M extends Module>(
   program: M,
   hidesTime: boolean,
-  directPage?: DirectDom,
-  jsStrings = false,
+  randomOnly = false,
+  options: { directPage?: DirectDom; jsStringBuiltins?: boolean } = {},
 ): M {
+  const { directPage, jsStringBuiltins: jsStrings } = randomOnly ? {} : options;
   const direct = directPage && directDomService(directPage);
   const js = jsStrings ? openModule(program) : undefined;
   const others = js || direct ? otherServices(js, direct) : OTHER_SERVICES;
-  const asked = askedOf(program, [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...others]);
+  const services = randomOnly
+    ? OTHER_SERVICES.filter(({ contract }) => contract === HOST_RANDOM)
+    : [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...others];
+  const asked = askedOf(program, services);
   if (!js && asked.length === 0) return program;
   const module = js ?? openModule(program);
   const copies = jsStrings && module.exports.some(({ name }) => name === VALUE_BRIDGE_PREFIX + "text_receive");
@@ -272,18 +276,26 @@ export function withHostServices<M extends Module>(
  * for these: a program that needs the first of them imports those in their place, and no other index moves.
  */
 const LIBRARY_HOSTS: readonly Host[] = [CLOCK, MONOTONIC_CLOCK, WAKE, RANDOM];
+/** A script that drains its own jobs must never request a host wakeup. Give it just the random slot. */
+const slotHosts = (randomOnly: boolean): readonly Host[] => (randomOnly ? [RANDOM] : LIBRARY_HOSTS);
 export const HOST_SLOTS = LIBRARY_HOSTS.length;
 /** The imports that the first `slots` of them stand for. */
-export const slotImports = (slots: number): readonly Pick<Import, "module" | "name">[] =>
-  LIBRARY_HOSTS.slice(0, slots).map(({ module, name }) => ({ module, name }));
+export const slotImports = (slots: number, randomOnly = false): readonly Pick<Import, "module" | "name">[] =>
+  slotHosts(randomOnly)
+    .slice(0, slots)
+    .map(({ module, name }) => ({ module, name }));
 /** The slots of a program that asks for the date alone, and of one that asks for any time or waits. */
 export const DATE_SLOTS = 1;
 export const TIME_SLOTS = 3;
 
 /** The services `program` asks of those hosts alone, in the functions at `called`. */
-const askedOfLibraryHosts = (program: Module, called: (position: number) => boolean): AskedService[] =>
+const askedOfLibraryHosts = (
+  program: Module,
+  available: readonly Host[],
+  called: (position: number) => boolean,
+): AskedService[] =>
   askedOf(program, [...RUNNING_TIME, ...OTHER_SERVICES]).filter(
-    ({ at, hosts }) => called(at) && hosts.every((host) => LIBRARY_HOSTS.includes(host)),
+    ({ at, hosts }) => called(at) && hosts.every((host) => available.includes(host)),
   );
 
 /**
@@ -293,42 +305,46 @@ const askedOfLibraryHosts = (program: Module, called: (position: number) => bool
 export function withHostSlots<M extends Module>(
   library: M,
   called: ReadonlySet<number>,
+  randomOnly = false,
 ): { readonly module: M; readonly slots: number } {
   const module = openModule(library);
-  const asked = askedOfLibraryHosts(library, (position) => called.has(position));
-  serve(module, asked, LIBRARY_HOSTS);
+  const available = slotHosts(randomOnly);
+  const asked = askedOfLibraryHosts(library, available, (position) => called.has(position));
+  serve(module, asked, available);
   fillSlots(module, 0);
-  const slots = Math.max(0, ...asked.flatMap(({ hosts }) => hosts.map((host) => LIBRARY_HOSTS.indexOf(host) + 1)));
+  const slots = Math.max(0, ...asked.flatMap(({ hosts }) => hosts.map((host) => available.indexOf(host) + 1)));
   return { module, slots };
 }
 
 /** Gives the open `module`, which imports all of these hosts, the first `count` alone. */
-function keepHosts(module: Module, count: number, startsClock: boolean): void {
+function keepHosts(module: Module, available: readonly Host[], count: number, startsClock: boolean): void {
   fillSlots(module, count);
-  const now = LIBRARY_HOSTS.indexOf(MONOTONIC_CLOCK);
-  if (count > now) startBehind(module, startsClock ? readClock(module, now) : []);
+  const now = available.indexOf(MONOTONIC_CLOCK);
+  if (now >= 0 && count > now) startBehind(module, startsClock ? readClock(module, now) : []);
 }
 
 /**
  * `program`, which is on a library with slots, with its first `count` hosts. Its instructions are used up. `startsClock`:
  * unless another part of the same program does.
  */
-export function onHostSlots<M extends Module>(program: M, count: number, startsClock: boolean): M {
+export function onHostSlots<M extends Module>(program: M, count: number, startsClock: boolean, randomOnly = false): M {
   const module = openModule(program);
-  importHosts(module, LIBRARY_HOSTS);
-  keepHosts(module, count, startsClock);
+  const available = slotHosts(randomOnly);
+  importHosts(module, available);
+  keepHosts(module, available, count, startsClock);
   return module;
 }
 
 /** (#10172) The same for a program that has the functions of its library in itself. */
-export function withLibraryHosts<M extends Module>(program: M, count: number): M {
+export function withLibraryHosts<M extends Module>(program: M, count: number, randomOnly = false): M {
   const module = openModule(program);
+  const available = slotHosts(randomOnly);
   serve(
     module,
-    askedOfLibraryHosts(program, () => true),
-    LIBRARY_HOSTS,
+    askedOfLibraryHosts(program, available, () => true),
+    available,
   );
-  keepHosts(module, count, true);
+  keepHosts(module, available, count, true);
   return module;
 }
 

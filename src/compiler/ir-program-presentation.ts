@@ -119,10 +119,10 @@ export interface PreparedProfileOptions {
    */
   experimentalCompactRecordParentCache?: boolean;
   /**
-   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, only
-   * its own questions let time pass, and there is no page.
+   * Import the embedder's services where requested. True yields to the host for timers. "random" asks only for
+   * random bits, keeping the program's own clock and synchronous timer drain.
    */
-  hostServices?: boolean;
+  hostServices?: boolean | "random";
   /** Use externref strings at JavaScript imports and exports on either backend.
    * Requires a JS engine with wasm:js-string (instantiateWasm enables the builtins).
    * Leave off for portable modules and native hosts. Internal strings keep their native layout. */

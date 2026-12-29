@@ -2,7 +2,11 @@
 
 // Input and events each fit in one WASI transfer. Span offsets refer to the current chunk.
 static llhttp_t parser;
+#ifdef JOINED
+static const char *bytes;
+#else
 static char bytes[65536];
+#endif
 static int output[16384];
 static int used;
 
@@ -40,7 +44,9 @@ static const llhttp_settings_t callbacks = {
   .on_message_complete = done
 };
 
+#ifndef JOINED
 char *buffer(void) { return bytes; }
+#endif
 int *events(void) { return output; }
 void reset(void) { llhttp_init(&parser, HTTP_REQUEST, &callbacks); }
 int finish(void) { return llhttp_finish(&parser); }
@@ -51,3 +57,17 @@ int parse(int length) {
   int status = llhttp_execute(&parser, bytes, length);
   return status ? -status : used * 4;
 }
+
+#ifdef JOINED
+// The command owns the input buffer. Events stay in this instance's C data.
+int reactor(int op, const char *input, int length) {
+  if (op == 0) {
+    reset();
+    return (int)events();
+  }
+  if (op == 2) return finish();
+  if (op != 1) return -1;
+  bytes = input;
+  return parse(length);
+}
+#endif
