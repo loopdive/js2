@@ -252,8 +252,9 @@ class CjsLoaderGraph {
   }
 
   private supplies(specifier: string): boolean {
-    if (this.kind.hasSystem && isWorkerThreadsModule(specifier)) return true;
-    return shippedModule(specifier, this.kind.hasSystem === true, this.kind.privateFs) !== undefined;
+    const { hasSystem, privateFs, hasProcess } = this.kind;
+    if (hasSystem && isWorkerThreadsModule(specifier)) return true;
+    return shippedModule(specifier, hasSystem === true, privateFs, hasProcess) !== undefined;
   }
 
   private resolveRequire(specifier: string, filePath: string): string | null {
