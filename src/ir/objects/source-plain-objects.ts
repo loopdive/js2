@@ -974,7 +974,6 @@ export function programObjects(
     yieldsEntries: iterableCollections.has("Map") || memberNames.has("entries"),
   });
   if (parsesJson) reserveParsedJson(realmFamilies, methodValues);
-  present ||= parsesJson;
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
   functions ||= parsesJson || holdsDisposableStacks(realmFamilies);
   reserveIteratorDisposers(realmFamilies, symbolKeys, methodValues);
@@ -1015,12 +1014,14 @@ export function programObjects(
   holdReadWrappers(wrappers, realmFamilies, callsStringMethods || iteratesString, readPrimitives);
   if (iterableCollections.size > 0) holdSetProtocol(realmFamilies, methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
-  present ||= functionValues.some(mayOwnPrototype);
+  present ||= parsesJson || functionValues.some(mayOwnPrototype);
   copiesProperties ||= heldStatics.has("assign") || realmFamilies.has("keyedPromise");
   if (functionPrototypes.mayLinkFunction(lane.needs?.mayInheritFromFunction)) realmFamilies.add("proxy");
   readsDescriptors ||= [...heldStatics].some(isDescriptorRead) || looksUpAccessor;
   return {
     ...whereTrue({
+      localRecords: objects.localRecords,
+      mayFixNestedData: fixedDataSites >= 2,
       argumentsObjects,
       argumentLists,
       listsOwnKeys,
@@ -1057,7 +1058,6 @@ export function programObjects(
     wrappers,
     mayHoldStringObjects,
     staticValues: heldStatics,
-    ...(fixedDataSites >= 2 && { mayFixNestedData: true as const }),
     deletes,
     createsFromPrototype,
     // A key built at run time names it too, where an object that has it can be read by one.
@@ -1441,8 +1441,9 @@ function reserveArrayWrappers(
 
 function objectUseSurvey(readsObjectValue: boolean, wrappers: Set<PrimitiveObjectConstructor>) {
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
-  const survey = { staticValues: new Set<string>(), readsObjectValue, fixedDataSites: 0, note };
+  const survey = { staticValues: new Set<string>(), readsObjectValue, localRecords: false, fixedDataSites: 0, note };
   function note(node: ts.Node, read: RealmRead | undefined) {
+    survey.localRecords ||= ts.isObjectLiteralExpression(node) && !!ts.findAncestor(node, ts.isFunctionLike);
     if (read?.ctor?.family === "object") {
       const identifier = node as ts.Identifier;
       survey.readsObjectValue ||= !isInertIntrinsicUse(identifier) || isWrittenObject(identifier);
