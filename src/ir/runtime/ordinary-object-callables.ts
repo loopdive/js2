@@ -134,7 +134,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.try-read-symbol-method": declaration("js.object.try-read-symbol-method", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.keep-key-hash": declaration("js.object.keep-key-hash", [EXTERNAL], [EXTERNAL]),
-  // 1 for an own property of an array, 0 for none, 2 where `js.object.has-own` has to answer.
+  // 1 for an own property of a plain object or array, 0 for none, 2 where `js.object.has-own` has to answer.
   "js.object.try-array-has-own": declaration("js.object.try-array-has-own", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-read-fixed-data": declaration("js.object.try-read-fixed-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),

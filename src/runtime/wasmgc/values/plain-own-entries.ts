@@ -69,14 +69,15 @@ export const entryFlag = (d: EntryType, at: EntryLocal, flag: number): NeutralIn
   n(flag),
   { op: "i32.and" },
 ];
-export const isObject = (d: PlainObjectOperands, object: number, global: number): NeutralInstr[] => [
+type Admission = Pick<PlainObjectOperands, "state" | "globalObject" | "objectTypeIdx" | "stringWrapperType">;
+export const isObject = (d: Pick<Admission, "objectTypeIdx">, object: number, global: number): NeutralInstr[] => [
   get(object),
   globalGet(global),
   ...asOrdinaryObject(d.objectTypeIdx),
   { op: "object.same" },
 ];
 /** The global object lists names its storage does not hold. */
-export const refuseGlobalObject = (d: PlainObjectOperands, object: number, depth: number): NeutralInstr[] =>
+export const refuseGlobalObject = (d: Admission, object: number, depth: number): NeutralInstr[] =>
   d.globalObject ? [...isObject(d, object, d.globalObject.object), { op: "br_if", depth }] : [];
 
 /** `body`, {@link SCAN_DEPTH} blocks deep, for every entry of `object`. */
@@ -107,7 +108,7 @@ export const passedObject = (index: number): NeutralInstr[] => [get(index), { op
  * `owner`.
  */
 export const admitPlainObject = (
-  d: PlainObjectOperands,
+  d: Admission,
   owner: number,
   object: readonly NeutralInstr[] = passedObject(0),
   allowed: number = PLAIN_MARKS,
