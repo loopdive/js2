@@ -21,6 +21,12 @@ CPython's original `Modules/_lzmamodule.c` and `Modules/_zstd` provide the built
 the single-threaded libraries for WASI. Zstandard includes dictionary training. Parallel compression and
 the optional decoders for pre-1.0 Zstandard frames are disabled.
 
+WASI SDK 29 supplies pthread headers, locks and thread-local storage even in a single-threaded build.
+The guest's `pthread_create` always returns `ENOSYS`. The build adjusts CPython's `Include/pyport.h`
+and `Python/thread.c` in the work folder so extensions see no `Py_CAN_START_THREADS` and Python reports
+`sys.thread_info.name == "pthread-stubs"`. The SDK still handles thread-local keys for C, C++ and Rust.
+Rebuild extensions with the configured headers after updating an existing work folder.
+
 The build checks the SQLite archive against its pinned SHA3-256 digest and compiles CPython's original
 `Modules/_sqlite` sources. Databases live in memory or in guest files under `/tmp`. SQLite's Unix VFS coordinates
 connections by inode. The guest has one process and shares no files with other processes. The build supports

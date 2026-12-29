@@ -75,6 +75,27 @@ for header in "$source"/Include/internal/pycore_{emscripten_trampoline,object}.h
   fi
 done
 
+# wasi-libc has pthread.h and working thread-local storage, but system.c cannot create a thread.
+# Keep the SDK's ABI for extensions. CPython's own pthread_stubs.h would replace its TLS implementation.
+python3.14 - "$source" <<'PY'
+from pathlib import Path
+import sys
+
+def adapt(path, original, replacement):
+    file = Path(sys.argv[1]) / path
+    text = file.read_text()
+    if text.count(replacement) == 1:
+        return
+    if text.count(original) != 1:
+        raise SystemExit(f"Unexpected CPython thread configuration in {path}")
+    file.write_text(text.replace(original, replacement))
+
+adapt("Include/pyport.h", "#if (!defined(HAVE_PTHREAD_STUBS) &&",
+      "#if (!defined(HAVE_PTHREAD_STUBS) && !defined(JS2_WASI_PTHREAD_STUBS) &&")
+adapt("Python/thread.c", "#   if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)",
+      "#   if !defined(Py_CAN_START_THREADS)")
+PY
+
 mkdir -p "$build" "$compiled"
 clang="$sdk/bin/clang --target=wasm32-wasip1"
 if [ ! -e "$build/Makefile" ]; then
@@ -91,6 +112,10 @@ fi
 if ! grep -q '^#define HAVE_UMASK 1$' "$build/pyconfig.h"; then
   printf '#define HAVE_CHMOD 1\n#define HAVE_FCHMOD 1\n#define HAVE_FCHMODAT 1\n#define HAVE_UMASK 1\n' >>"$build/pyconfig.h"
   printf 'unsigned umask(unsigned);\n' >>"$build/pyconfig.h"
+fi
+# Keep the capability in the interpreter's configuration, including when rebuilding a cached SDK.
+if ! grep -q '^#define JS2_WASI_PTHREAD_STUBS 1$' "$build/pyconfig.h"; then
+  printf '#define JS2_WASI_PTHREAD_STUBS 1\n' >>"$build/pyconfig.h"
 fi
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
 make -C "$build" -j "$jobs" OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
