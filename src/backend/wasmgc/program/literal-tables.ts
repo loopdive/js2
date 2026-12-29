@@ -19,6 +19,7 @@ import type { CodeEntry, Packed, PackedCode, PackedStorage } from "../../../wasm
 import { stackEffects } from "../../../wasm/physical/stack-effect.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { LiteralKeyLists } from "./literal-key-lists.js";
 import { literalName } from "./literal-property-key.js";
 import {
   freshDefinitions,
@@ -28,13 +29,13 @@ import {
 } from "./fresh-literal-definitions.js";
 
 export interface LiteralTableSlots {
-  readonly forIn: boolean;
   readonly literal?: number;
   readonly define?: number;
   readonly element?: number;
   readonly boxNumber?: number;
   readonly undefinedValue?: number;
   readonly stringWrapper?: number;
+  readonly keyLists?: { readonly target: number; readonly deleted: ReadonlySet<string> };
   readonly createWithPrototype: number;
   readonly object: number;
   readonly fields: number;
@@ -65,6 +66,7 @@ function tableSize(count: number): number {
 /** What stays the same for all functions of a module. */
 interface LiteralPass {
   readonly d: LiteralTableSlots;
+  readonly lists?: LiteralKeyLists;
   /** Whether a row calls the function `target`, if there is one. */
   readonly calls: (row: number, target: number | undefined) => boolean;
   readonly reader: LiteralReader;
@@ -116,7 +118,11 @@ type FieldRun = NonNullable<ReturnType<typeof fieldRun>>;
 const rowsBetween = (from: number, to: number): number[] => Array.from({ length: to - from }, (_, at) => from + at);
 
 /** The property table of `entries`, whose values are in the locals from `first` on. */
-const literalTable = ({ d, reader: { code } }: LiteralPass, entries: readonly Entry[], first: number): NeutralInstr[] =>
+const literalTable = (
+  { d, lists, reader: { code } }: LiteralPass,
+  entries: readonly Entry[],
+  first: number,
+): NeutralInstr[] =>
   knownPropertyTable(
     { entryTypeIdx: d.propEntry, mapTypeIdx: d.propMap },
     tableSize(entries.length),
@@ -127,11 +133,12 @@ const literalTable = ({ d, reader: { code } }: LiteralPass, entries: readonly En
           d.propEntry,
           [code.instruction(key) as NeutralInstr, { op: "object.as", type: COMPARABLE_OBJECT }],
           [localGet(first + seq)],
-          d.forIn && arrayIndexOfKey(text) === undefined ? plain | flags.literalName : plain,
+          lists && arrayIndexOfKey(text) === undefined ? plain | flags.literalName : plain,
           seq,
         ),
       ],
     ),
+    lists?.observe(code, entries),
   );
 
 /** Evaluates the values in source order, then gives the empty object in the local `target` its table. */
@@ -305,6 +312,7 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
   if (literal === undefined && d.element === undefined) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
   const pass: LiteralPass = {
+    lists: d.keyLists && new LiteralKeyLists(d.keyLists),
     d,
     calls,
     reader: literalReader(mod, d, calls),
@@ -334,5 +342,7 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
       ],
     };
   });
-  return { ...mod, functions };
+  const result = { ...mod, functions };
+  pass.lists?.install(result, d);
+  return result;
 }
