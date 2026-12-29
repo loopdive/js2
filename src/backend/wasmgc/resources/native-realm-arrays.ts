@@ -593,6 +593,7 @@ export const KEY_LIST_ROWS: Record<
   | "js.object.built-in-keys"
   | "js.object.for-in-keys"
   | "js.object.try-count-truthy"
+  | "js.object.try-joined-key-length"
   | "js.object.key-list-length"
   | "js.object.key-list-get",
   Row
@@ -622,6 +623,15 @@ export const KEY_LIST_ROWS: Record<
         ownDescriptor: kernel.functions.ownDescriptor.handle,
         anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
       }),
+  },
+  "js.object.try-joined-key-length": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: ({ kernel, toBoolean }, tx) =>
+      countTruthyEntries(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        toBoolean?.handle,
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+      ),
   },
   "js.object.try-count-truthy": {
     signature: { params: [EXTERNREF], results: [I32] },
