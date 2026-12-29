@@ -19,11 +19,47 @@ const disagree = (): never => {
   throw new Error("The page and the program disagree about what crossed between them");
 };
 
+/** Strings travel in request order beside the headers. Finish decoding a
+ * request before answering it, since the answer may reenter this instance. */
+export class PageStrings {
+  private incoming: string[] = [];
+  private outgoing: string[] = [];
+  private read = 0;
+  private written = 0;
+
+  resetRequest(): void {
+    this.incoming.length = this.read = 0;
+  }
+  resetReply(): void {
+    this.outgoing.length = this.written = 0;
+  }
+  take(length: number): string {
+    const value = this.incoming[this.read++];
+    return value?.length === length ? value : disagree();
+  }
+  put(value: string): void {
+    this.outgoing.push(value);
+  }
+  readonly exchange = (value: string | null): string | null => {
+    if (value === null) {
+      const result = this.outgoing[this.written++] ?? disagree();
+      if (this.written === this.outgoing.length) this.resetReply();
+      return result;
+    }
+    if (typeof value !== "string") return disagree();
+    this.incoming.push(value);
+    return null;
+  };
+}
+
 /** Collects the numbers of a request, has it answered, and hands out those of the reply. */
-export function pageExchange(answer: (request: PageRequest) => PageReply): (number: number) => number {
+export function pageExchange(
+  answer: (request: PageRequest) => PageReply,
+  strings?: PageStrings,
+): (number: number) => number {
   const texts: string[] = [];
-  const read = requestReader(texts);
-  const writer = replyWriter();
+  const read = requestReader(texts, strings);
+  const writer = replyWriter(strings);
   let request: number[] = [];
   let reply: readonly number[] = [];
   let position = 0;
@@ -32,6 +68,7 @@ export function pageExchange(answer: (request: PageRequest) => PageReply): (numb
   const respond = (packet: PageRequest): number => {
     // A short request also supersedes any interrupted stream.
     if (request.length) request.length = 0;
+    strings?.resetRequest();
     reply = writer.write(answer(packet));
     position = 1;
     return reply[0]!;
@@ -57,6 +94,7 @@ export function pageExchange(answer: (request: PageRequest) => PageReply): (numb
       writer.settle(true);
       return respond(shortRequest(SHORT.start - number, texts));
     }
+    strings?.resetRequest();
     request = [number];
     return SHORT.start;
   };
@@ -80,10 +118,11 @@ function shortRequest(code: number, texts: readonly string[]): PageRequest {
 }
 
 /** Reads the values that follow the first number of a request. */
-function requestReader(texts: string[]) {
+function requestReader(texts: string[], strings?: PageStrings) {
   let numbers: readonly number[] = [];
   let at = 0;
   const text = (length: number): string => {
+    if (strings) return strings.take(length);
     let units = "";
     for (const end = at + length; at < end; at++) units += String.fromCharCode(numbers[at]!);
     return units;
@@ -175,7 +214,7 @@ interface ReplyWriter {
   settle(isRead: boolean): void;
 }
 
-function replyWriter(): ReplyWriter {
+function replyWriter(strings?: PageStrings): ReplyWriter {
   const texts = new Map<string, number>();
   let newTexts: [text: string, number: number][] = [];
   let textCount = 0;
@@ -192,6 +231,10 @@ function replyWriter(): ReplyWriter {
       head(TAG.keptText, textCount++);
       numbers.push(value.length);
     } else head(TAG.text, value.length);
+    if (strings) {
+      strings.put(value);
+      return;
+    }
     for (let index = 0; index < value.length; index++) numbers.push(value.charCodeAt(index));
   };
   const list = (values: readonly Wire[]): void => {
@@ -231,6 +274,7 @@ function replyWriter(): ReplyWriter {
     } else list(wire as readonly Wire[]);
   }
   const write = (reply: PageReply): number[] => {
+    strings?.resetReply();
     if ("error" in reply) {
       numbers = [TAG.thrown];
       value(reply.error);

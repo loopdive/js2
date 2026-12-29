@@ -12,6 +12,9 @@ const PROGRAM = `
   export function counts() {
     return indexedDB.open() + "," + indexedDB.open(undefined) + "," + indexedDB.open(undefined, undefined);
   }
+  export function pair(first, second) {
+    return indexedDB.open(first, second);
+  }
   export function nested(name) {
     return indexedDB.cmp(() => {
       node.title = "nested-" + name;
@@ -64,6 +67,14 @@ describe.each<Target>(["standalone", "linear"])("#9851 page requests on %s", (ta
     for (const name of ["first", "second", "first"]) {
       expect(page.api.nested!(name)).toBe(name + "/nested-" + name);
       expect(page.root.querySelector("p")!.title).toBe("nested-" + name);
+    }
+  });
+
+  it("keeps distinct text numbers for property names, indices and arbitrary UTF-16", () => {
+    const names = ["__proto__", "constructor", "toString", "", "1", "01", "4294967295", "a\0b", "🦋", "\ud800"];
+    for (const name of [...names, ...names.toReversed()]) {
+      expect(page.api.pair!(name, "other")).toBe(2);
+      expect(calls.at(-1)).toStrictEqual([name, "other"]);
     }
   });
 
