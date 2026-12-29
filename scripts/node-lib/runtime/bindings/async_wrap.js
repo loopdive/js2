@@ -16,6 +16,14 @@ async_id_fields[constants.kAsyncIdCounter] = 1;
 async_id_fields[constants.kDefaultTriggerAsyncId] = -1;
 
 const binding = module.exports;
+let destroyIds = [];
+function flushDestroyed() {
+  const ready = destroyIds;
+  destroyIds = [];
+  const { destroy } = requireBuiltin("internal/async_hooks").nativeHooks;
+  for (const id of ready) destroy(id);
+}
+
 Object.assign(binding, {
   constants,
   async_hook_fields,
@@ -41,8 +49,18 @@ Object.assign(binding, {
     binding.execution_async_resources.length = 0;
   },
   executionAsyncResource: (index) => binding.execution_async_resources[index],
+  setPromiseHooks(init, before, after, settled) {
+    requireBuiltin.library.internalBinding("async_wrap/hooks").set(init, before, after, settled);
+  },
+  // Timers and ticks already run through Node's JS hooks. Handle callbacks enter from the system.
+  setCallbackTrampoline(trampoline) {
+    requireBuiltin.library.callbackTrampoline = trampoline;
+  },
+  queueDestroyAsyncId(id) {
+    if (destroyIds.push(id) === 1) requireBuiltin.library.internalBinding("timers").completeForSystem(flushDestroyed);
+  },
   /** Called when the object is collected, which a js2 program never learns. */
   registerDestroyHook() {},
 });
-// The hooks of a promise; `popAsyncContext` ends a program whose ids are corrupt.
-absent(binding, ["popAsyncContext", "queueDestroyAsyncId", "setCallbackTrampoline", "setPromiseHooks", "setupHooks"]);
+// `popAsyncContext` ends a program whose ids are corrupt.
+absent(binding, ["popAsyncContext", "setupHooks"]);

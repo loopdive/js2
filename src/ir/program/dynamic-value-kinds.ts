@@ -401,6 +401,8 @@ export interface ProgramObjects {
   readonly schedulesAgents?: true;
   /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
   readonly tracksRejections?: true;
+  /** The embedding observes Promise creation, jobs and settlement. */
+  readonly tracksPromiseHooks?: true;
   /** (#9540) The source names the entry that sets the async context (`dynamic-async-context.ts`). */
   readonly carriesAsyncContext?: true;
   /** (#9722) The program makes the host's object that emulates `undefined` (`dynamic-undefined-emulation.ts`). */
