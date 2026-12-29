@@ -327,7 +327,10 @@ describe("ordered borrowed buffers and occurrences", () => {
   it("rejects interleaved owners, reversed views and missing ownership in replayed data", () => {
     const a = owner([literal()]);
     const b = { ...a, unitId: "other" as IrUnitId };
-    const census = collect(data([a, b]).program);
+    const census = collect(freezePreparedIrRuntimeValue(data([a, b]).program));
+    const rows = (id: IrUnitId) => [...occurrencesOfKind(census, ["string.const"], id)].map((r) => r.occurrence);
+    expect(rows(a.unitId)).toEqual([0, 1]);
+    expect(rows(b.unitId)).toEqual([2, 3]);
     for (const bufferIndices of [
       [0, 2, 1, 3],
       [1, 0, 2, 3],

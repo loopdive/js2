@@ -39,7 +39,8 @@ One archived TypeScript 5.9.3 IR view contains 4,444,897 instructions in
 ## Results
 
 The index keeps three numbers per owner, independent of instruction count.
-The invocation and definition readers skip the other view. The property
+The invocation and definition readers skip the other view. The invocation
+walk retains definitions for only the most recently queried owner. The property
 reader no longer needs a second ordering check. An absent unit used to
 select the entire census in a scoped kind query. It now yields no rows.
 
