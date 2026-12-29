@@ -1,0 +1,32 @@
+name: Report parked Codex PRs
+
+# (#10395) A Claude session hears of its PR's failure in the merge queue because it subscribes to the PR. A Codex session
+# cannot. Once a day this lists the Codex PRs that the queue parked in the standing PR of the main-red alarm, for the
+# session that subscribes to it. scripts/parked-codex-prs.mjs says which of them have waited long enough to be taken over.
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  report:
+    if: github.repository == 'loopdive/js2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Report them to the subscribed session
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/parked-codex-prs.mjs

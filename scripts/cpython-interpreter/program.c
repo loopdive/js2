@@ -10,6 +10,7 @@
 PyMODINIT_FUNC PyInit_zlib(void);
 PyMODINIT_FUNC PyInit__bz2(void);
 PyMODINIT_FUNC PyInit__ctypes(void);
+PyMODINIT_FUNC PyInit__sqlite3(void);
 
 /** What libbz2 calls at a fault of its own. */
 void bz_internal_error(int code) { abort(); }
@@ -32,6 +33,7 @@ __attribute__((export_name("js2_start"))) void js2_start(void) {
   PyImport_AppendInittab("zlib", PyInit_zlib);
   PyImport_AppendInittab("_bz2", PyInit__bz2);
   PyImport_AppendInittab("_ctypes", PyInit__ctypes);
+  PyImport_AppendInittab("_sqlite3", PyInit__sqlite3);
   // Python's default without a language of the system: files are UTF-8, not ASCII.
   PyPreConfig before;
   PyPreConfig_InitIsolatedConfig(&before);
@@ -45,10 +47,12 @@ __attribute__((export_name("js2_start"))) void js2_start(void) {
   config.hash_seed = 0;
   config.install_signal_handlers = 0;
   config.module_search_paths_set = 1;
-  const wchar_t *folders[] = {L"/program", L"/packages", L"/python/lib/python3.14"};
+  const wchar_t *library = L"/python/lib/python3.14";
+  const wchar_t *folders[] = {L"/program", L"/packages", library};
   for (int i = 0; i < 3; i++) check(PyWideStringList_Append(&config.module_search_paths, folders[i]));
   check(PyConfig_SetString(&config, &config.home, L"/python"));
-  check(PyConfig_SetString(&config, &config.executable, L"/python/bin/python3.14"));
+  // There is no separate Python executable for platform.libc_ver or other guest code to open.
+  check(PyConfig_SetString(&config, &config.stdlib_dir, library));
   check(Py_InitializeFromConfig(&config));
   PyConfig_Clear(&config);
 }

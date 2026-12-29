@@ -700,7 +700,13 @@ const usesLibraries = Boolean(
 );
 if (usesLibraries) {
   const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-  useLibraryStore(openLibraryStore(cacheDirectory ?? defaultCacheDirectory(dirname(absInput))));
+  const directory = cacheDirectory ?? defaultCacheDirectory(dirname(absInput));
+  useLibraryStore(openLibraryStore(directory));
+  if (packageLink === "static") {
+    const { usePartThreads } = await import("./ir-option/part-compile.js");
+    const { openPartThreads } = await import("./cli-part-threads.js");
+    usePartThreads(openPartThreads({ libraries: directory, functions: cacheDirectory }));
+  }
 }
 // The store does not track the optional tools used for WIT or component builds.
 if (cacheDirectory && !component && !wit) {

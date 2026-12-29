@@ -315,15 +315,27 @@ describe("#8864 workflow", () => {
 
   it("judges a row exactly as the merge queue's shards do", () => {
     const sharded = read("test262-sharded.yml");
-    const queue = sharded.slice(sharded.indexOf("\n  test262-ir-measurement-shard:"));
+    const queue = sharded.slice(
+      sharded.indexOf("\n  test262-ir-measurement-shard:"),
+      sharded.indexOf("\n  merge-ir-measurement:"),
+    );
     for (const setting of [
       "TEST262_COMPILER_PATH: ir",
       "TEST262_ORACLE_MODE: honest",
       'VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"',
-      'TEST262_WORKER_MAX_OLD_SPACE_SIZE: "1024"',
     ]) {
       expect(queue, setting).toContain(setting);
       expect(lane, setting).toContain(setting);
+    }
+    // scripts/test262-ir-pages-artifacts.test.mjs exercises the plan with the queue events.
+    const recheck = sharded.slice(sharded.indexOf("\n  merge-ir-measurement:"));
+    for (const [setting, output, value] of [
+      ["TEST262_WORKER_MAX_OLD_SPACE_SIZE", "worker_heap_mb", "1024"],
+      ["TEST262_IT_TIMEOUT_MS", "callback_timeout_ms", "300000"],
+    ]) {
+      expect(queue).toContain(`${setting}: \${{ needs.compiler-path-measurement-plan.outputs.${output} }}`);
+      expect(lane).toContain(`${setting}: "${value}"`);
+      expect(recheck).toContain(`${setting}: "${value}"`);
     }
   });
 

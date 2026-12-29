@@ -8,7 +8,7 @@ import { GLOBAL_VALUE_NAMES, HOST_ONLY_GLOBAL_NAMES } from "../shared/contracts/
 import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import { CALLED_BY_PAGE, type LibraryPart, pageGlobal, pageLibrary, type PageNames } from "./page-library.js";
 import type { MemberKind } from "./page-objects.js";
-import { partsOf, runTimeNames } from "./page-names.js";
+import { isAccess, partsOf, runTimeNames } from "./page-names.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
 
 /** The methods that answer an iterator. */
@@ -102,8 +102,8 @@ function isOfRealm(node: ts.Node, checker: ts.TypeChecker): boolean {
 }
 
 /** Whether `node` names an entry of a page's object that takes any name, such as `dataset`. */
-function namesEntry(node: ts.Node, checker: ts.TypeChecker): boolean {
-  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false;
+function namesEntry(node: ts.Node, checker: ts.TypeChecker | undefined): boolean {
+  if (!checker || !isAccess(node)) return false;
   const type = checker.getTypeAtLocation(node.expression);
   return type.getStringIndexType() !== undefined && type.symbol?.declarations?.some(isDomDeclaration) === true;
 }
@@ -202,10 +202,14 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const parts = new Set<LibraryPart>();
   const statics = new Map<string, Set<string>>();
   const probed = new Map<string, Set<string>>();
+  // (#10411) Only TypeScript supplies index signatures. For js2, the binder knows the declarations of the page.
+  // Asking the flow about a member here can analyze an entire file before a computed access needs its type.
+  const interfaces = "leavesMemberOpen" in checker ? undefined : checker;
+  const declarations = interfaces ?? ast.names;
   /** Whether `name` is a class of the page, by itself or as a member of its window. */
   const isPageClass = (name: ts.Identifier): boolean =>
     declarationOf(name.text) !== undefined &&
-    (mirrored.has(name.text) || checker.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
+    (mirrored.has(name.text) || declarations.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
   const needsNames = runTimeNames(checker, own, (name) => all.has(name));
   // A prototype can reach an untyped delete or an alias of Reflect.deleteProperty.
   let mayDelete = false;
@@ -213,10 +217,11 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     mayDelete ||=
       ts.isDeleteExpression(node) ||
       ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "deleteProperty");
-    const name = isOfRealm(node, checker) ? undefined : memberName(node)?.text;
+    const name = isOfRealm(node, declarations) ? undefined : memberName(node)?.text;
     if (name !== undefined) {
       // The name says what the member is, also where the checker does not know the object.
-      const kind = all.get(name)?.kind ?? (namesEntry(node, checker) || declarationOf(name) ? "property" : undefined);
+      const kind =
+        all.get(name)?.kind ?? (namesEntry(node, interfaces) || declarationOf(name) ? "property" : undefined);
       const ofClass = classOf(node);
       const isOfPageClass = ofClass !== undefined && isPageClass(ofClass);
       if (isOfPageClass && name !== "prototype") addTo(statics, ofClass.text, name);
