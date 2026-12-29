@@ -12,6 +12,7 @@ import { indexLoop } from "./dynamic-index-loop.js";
 import {
   objectOperation,
   objectOperationType,
+  ownOr,
   realmBodyOf,
   sharedObjectOperation,
 } from "./dynamic-object-operations.js";
@@ -138,10 +139,5 @@ const visitAlongChain = unlessBelowProxy("for-in-visits", proxyForInVisits);
  * Test the live descriptor without calling its getter or speculating about the body. */
 export function ordinaryForInVisits(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, key: IrValueId): Arm {
   const otherwise = visitAlongChain(b, instr, object, key);
-  if (forcesMiss()) return otherwise;
-  const enumerable = b.fresh();
-  return (r) => [
-    ...b.selectorCall("js.object.has-own", [object, key], 1, enumerable),
-    b.branch(enumerable, (s) => [booleanConst(true, s)], otherwise, r, BOOLEAN),
-  ];
+  return forcesMiss() ? otherwise : ownOr(b, object, key, "enumerable", otherwise);
 }
