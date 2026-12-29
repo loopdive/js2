@@ -8,7 +8,14 @@ import { useCountsOf } from "../analysis/function-uses.js";
 import { stateSlotsOf } from "../analysis/effects.js";
 import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
 import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
-import { calledIntrinsic, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
+import {
+  calledIntrinsic,
+  immutableConcat,
+  intrinsicInput as intrinsic,
+  isEmptyString,
+  isPlainCarrier,
+  suspendsFunction,
+} from "../core/node-questions.js";
 import {
   directUses,
   forEachNestedBuffer,
@@ -20,14 +27,10 @@ import {
 import type { IrUnitId } from "../identity.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
-import { immutableConcat } from "./batch-string-concat.js";
-import { copiedBlocks } from "./copy-function.js";
-import { renameDirectOperands } from "./inline-small.js";
+import { copiedBlocks, fitsValueBudget } from "./copy-function.js";
+import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 import { F64, NewValues } from "./new-values.js";
 import { rewriteBlocks } from "./rewriting.js";
-
-const intrinsic = (i: IrInstr | undefined, id: string) =>
-  i?.kind === "intrinsic" && i.id === id && !i.provider && i.args.length === 1 ? i.args[0] : undefined;
 
 /** A nullable string would use the concat helper's spelling of undefined. Require actual text on every arm. */
 function knownTexts(defs: IrDefinitions): Set<IrValueId> {
@@ -45,18 +48,13 @@ function knownTexts(defs: IrDefinitions): Set<IrValueId> {
   return texts;
 }
 
-function empty(i: IrInstr | undefined, defs: IrDefinitions) {
-  const value = i?.kind === "coerce.to_externref" ? defs.get(i.value) : i;
-  return value?.kind === "string.const" && !value.message && value.value === "";
-}
-
 /** Start with a dominating empty string. No implicit state, read or conditional assignment may precede it. */
 function startsEmpty(fn: IrFunction, slot: number, defs: IrDefinitions) {
   for (const root of fn.blocks[0]!.instrs) {
     if (root.kind === "slot.write" && root.slotIndex === slot) {
       const init = defs.get(root.value);
       if (init?.kind === "intrinsic" && !init.provider && init.id === "js.value.undefined") continue;
-      return empty(init, defs);
+      return isEmptyString(init, defs);
     }
     let touches = false;
     forEachInstrDeep(root, (i) => {
@@ -89,10 +87,10 @@ function projection(fn: IrFunction, slot: number, defs: IrDefinitions) {
     }
     if (i.kind === "slot.write" && i.slotIndex === slot) {
       if (!started) {
-        started = empty(defs.get(i.value), defs);
+        started = isEmptyString(defs.get(i.value), defs);
         return;
       }
-      safe = lengths.has(i.value) || empty(defs.get(i.value), defs);
+      safe = lengths.has(i.value) || isEmptyString(defs.get(i.value), defs);
       return;
     }
     if (!directUses(i).some((v) => lengths.has(v))) return;
@@ -159,36 +157,60 @@ function checkLength(size: IrValueId, fresh: NewValues, registry: AllocSiteRegis
   });
 }
 
-export function lengthVersion(fn: IrFunction, unitId: IrUnitId, registry: AllocSiteRegistry): IrFunction | undefined {
+/** Both plans require one return value. Each also checks for early exits while walking the body. */
+export function soleResult(fn: IrFunction) {
   const term = fn.blocks[0]?.terminator;
   if (
-    fn.blocks.length !== 1 ||
-    term?.kind !== "return" ||
-    term.values.length !== 1 ||
-    !fn.slots?.length ||
-    fn.closureSubtype ||
-    fn.asyncRuntime ||
-    fn.properTail ||
-    fn.realmOfParameter !== undefined ||
-    suspendsFunction(fn) ||
-    hasCountedStringAppend(fn)
+    fn.blocks.length === 1 &&
+    term?.kind === "return" &&
+    term.values.length === 1 &&
+    !fn.closureSubtype &&
+    !fn.asyncRuntime &&
+    !fn.properTail &&
+    fn.realmOfParameter === undefined &&
+    !suspendsFunction(fn) &&
+    !hasCountedStringAppend(fn)
   )
-    return;
+    return term.values[0];
+}
+
+/** Plan before copying. A failed arm of a type dispatch must not leave new allocation sites or private functions. */
+export function lengthVersion(
+  fn: IrFunction,
+  unitId: IrUnitId,
+  registry: AllocSiteRegistry,
+  returned: IrValueId,
+  limit: number,
+) {
+  const locals = fn.slots;
+  if (!locals?.length) return;
   const defs = definitionsOf(fn);
-  const result = defs.get(term.values[0]!);
+  // A sealed text result may have a final cast of the same accumulator.
+  const value = intrinsic(defs.get(returned), "js.value.as_string") ?? returned;
+  const result = defs.get(value);
   if (result?.kind !== "slot.read") return;
   const slot = result.slotIndex;
-  const local = fn.slots.find((s) => s.index === slot);
+  const local = locals.find((s) => s.index === slot);
   if (
     local?.type.kind !== "externref" ||
     local.typeRef ||
-    fn.slots.some((s) => s.stringBuilder) ||
+    locals.some((s) => s.stringBuilder) ||
     !isPlainCarrier(result.resultType) ||
     !startsEmpty(fn, slot, defs)
   )
     return;
   const plan = projection(fn, slot, defs);
-  if (!plan) return;
+  if (!plan || !fitsValueBudget(fn, limit + plan.aliases.size)) return;
+  return () => emitLengthVersion(fn, unitId, registry, plan, slot);
+}
+
+function emitLengthVersion(
+  fn: IrFunction,
+  unitId: IrUnitId,
+  registry: AllocSiteRegistry,
+  plan: NonNullable<ReturnType<typeof projection>>,
+  slot: number,
+): IrFunction {
   const { lengths, aliases, unused } = plan;
   const copy = {
     ...fn,
@@ -198,7 +220,7 @@ export function lengthVersion(fn: IrFunction, unitId: IrUnitId, registry: AllocS
     blocks: copiedBlocks(fn, unitId, registry),
   };
   const fresh = new NewValues(fn.valueCount);
-  const blocks = rewriteBlocks(copy, (original, out) => {
+  const rewritten = rewriteBlocks(copy, (original, out) => {
     if (original.result !== null && aliases.has(original.result)) return;
     const i = renameDirectOperands(original, aliases);
     if (i.kind === "if" && unused.has(i.result!)) {
@@ -245,6 +267,10 @@ export function lengthVersion(fn: IrFunction, unitId: IrUnitId, registry: AllocS
       checkLength(i.result, fresh, registry, i, out);
     } else out.push({ ...i, resultType: F64 });
   });
-  const slots = fn.slots.map((s) => (s === local ? { ...s, type: { kind: "f64" as const } } : s));
+  const blocks = rewritten.map((block) => ({
+    ...block,
+    terminator: renameTerminatorOperands(block.terminator, aliases),
+  }));
+  const slots = fn.slots!.map((s) => (s.index === slot ? { ...s, type: { kind: "f64" as const } } : s));
   return { ...copy, blocks, slots, resultTypes: [F64], valueCount: fresh.valueCount };
 }

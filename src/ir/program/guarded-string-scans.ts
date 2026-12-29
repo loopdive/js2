@@ -8,11 +8,11 @@ import { leave, readSlot, statementIf } from "../core/statements.js";
 import { unitScan, type UnitScan } from "./unit-scan.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, I32, booleanOf, i32Const, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, booleanOf, i32Const } from "./dynamic-value-types.js";
 import { atPlaceOf } from "./expansion-places.js";
 import { positions, stringLength } from "./string-positions.js";
 
-type Builders = Pick<MemberAccessBuilders, "fresh" | "intrinsic" | "branch" | "objects">;
+type Builders = Pick<MemberAccessBuilders, "fresh" | "intrinsic" | "objects">;
 
 /** Duplicate only the scalar operations, keeping the original slots for
  * the accumulator and for the first index still to be visited. */
@@ -60,41 +60,6 @@ function scanCopy(
   };
 }
 
-function singleUnit(
-  loop: IrInstrForLoop,
-  b: Builders,
-  element: IrValueId,
-  zero: IrValueId,
-  unit: IrValueId,
-): IrInstr[] {
-  const { fresh } = b;
-  const [isText, value, n, one, single] = [fresh(), fresh(), fresh(), fresh(), fresh()];
-  const no = (r: IrValueId) => [i32Const(-1, r)];
-  const read = (r: IrValueId): IrInstr[] => {
-    const raw = fresh();
-    return [
-      realmCall("js.object.string-char-code-at", [value, zero], raw),
-      { kind: "unary", op: "i32.trunc_sat_f64_s", rand: raw, result: r, resultType: I32 },
-    ];
-  };
-  return [
-    b.intrinsic(loop, "js.value.is_string", [element], isText),
-    b.branch(
-      isText,
-      (r) => [
-        b.intrinsic(loop, "js.value.as_string", [element], value),
-        stringLength(value, n),
-        numberConst(1, one),
-        booleanOf("f64.eq", n, one, single),
-        b.branch(single, read, no, r, I32),
-      ],
-      no,
-      unit,
-      I32,
-    ),
-  ];
-}
-
 /** A present element can only equal a single-unit literal when it is itself
  * a one-unit primitive string. A negative unit never matches. A hole must
  * resume the original loop before the current iteration has any effects. */
@@ -118,29 +83,39 @@ function denseScan(
   const size = fresh();
   const fast: IrInstr[] = [realmCall("js.object.dense-length", [plan.receiver], size)];
   const length = positions(fresh, fast).asNumber(size);
-  const zero = positions(fresh, fast).constant(0);
-  fast.push(
-    scanCopy(
-      loop,
-      plan,
-      b,
-      length,
-      (current, unit, body) => {
-        const [element, miss] = [fresh(), fresh()];
-        body.push(
-          realmCall("js.object.dense-element", [plan.receiver, current], element),
-          { kind: "unary", op: "ref.is_null", rand: element, result: miss, resultType: BOOLEAN },
-          statementIf(miss, [leave(label)]),
-          ...singleUnit(loop, b, element, zero, unit),
-        );
-      },
-      label,
-    ),
+  const elements = fresh();
+  fast.push(realmCall("js.object.dense-elements", [plan.receiver], elements));
+  const missing = positions(fresh, fast).constant(-2);
+  const scan = scanCopy(
+    loop,
+    plan,
+    b,
+    length,
+    (current, unit, body) => {
+      const index = positions(fresh, body).integer(current);
+      const miss = fresh();
+      body.push(
+        realmCall("js.object.dense-unit", [elements, index], unit),
+        booleanOf("i32.eq", unit, missing, miss),
+        statementIf(miss, [leave(label)]),
+      );
+    },
+    label,
   );
-  // The proof excludes jumps. Transfer the unused loop label to the prefix.
-  // A non-array has length -1 here, so no dense step runs. On completion
-  // the original condition reads the unchanged array length once more.
-  return [statementIf(valid, fast), { ...fallback, loopLabel: undefined }];
+  // The proof excludes jumps. Reuse the label to leave the prefix. A
+  // completed scan cannot have changed the length, so skip the last Get.
+  const [zero, dense, after, end, complete, done] = [fresh(), fresh(), fresh(), fresh(), fresh(), fresh()];
+  return [
+    ...fast,
+    statementIf(valid, [scan]),
+    i32Const(0, zero),
+    booleanOf("i32.ge_s", size, zero, dense),
+    readSlot(plan.slot, after),
+    booleanOf("f64.ge", after, length, end),
+    booleanOf("i32.and", valid, dense, complete),
+    booleanOf("i32.and", complete, end, done),
+    statementIf(done, [], [{ ...fallback, loopLabel: undefined }]),
+  ];
 }
 
 export function guardedStringScan(

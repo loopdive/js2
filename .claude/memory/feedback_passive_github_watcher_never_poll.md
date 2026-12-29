@@ -41,8 +41,7 @@ an hour out to re-check the PR, and re-arm it silently if nothing changed."_
 That is generic tool guidance. **This user's standing instruction overrides
 it.** Do not arm the check-in; say plainly that you are not arming one and why.
 
-Same for the CLAUDE.md dev protocol's step-4 "polls `gh pr checks <N>` every
-30s" — that describes the dev-agent loop, not this session's watch posture.
+Dev agents follow the same rule since #10392: `/dev-self-merge`, "After you open the PR".
 
 ## Honest limitation — state it, do not paper over it
 
@@ -60,10 +59,7 @@ of assuming.
 
 ## Related
 
-- [[feedback_ci_wait_background]] and [[feedback_no_ci_wait]] — older notes
-  aimed at _dev agents_, which prescribe background+Monitor or standing down.
-  Both predate webhook subscriptions and neither authorises scheduled polling
-  in the lead/interactive session.
+- [[feedback_no_ci_wait]] — the same rule for _dev agents_: open the PR, then move on.
 - [[reference_backgrounded_merge_watcher_dies_strands_agent_on_base_merge]] and
   [[feedback_background_teammate_shutdown_limitation]] — the independent
   reason a self-managed watcher is a bad mechanism regardless of the user's

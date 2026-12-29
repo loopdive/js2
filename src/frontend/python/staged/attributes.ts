@@ -149,6 +149,7 @@ const OF_INT = `${OF_FLOAT} bit_count bit_length denominator from_bytes numerato
 const ATTRIBUTES: Readonly<Record<string, string>> = {
   list: "append clear copy count extend index insert pop remove reverse sort",
   tuple: "count index",
+  frozenset: "copy difference intersection isdisjoint issubset issuperset symmetric_difference union __iter__ __len__",
   int: OF_INT,
   bool: OF_INT,
   float: `${OF_FLOAT} fromhex hex`,
@@ -200,8 +201,6 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
   if (found) requirePresent(run, found, at);
   if (name === "__isabstractmethod__" || name === "__abstractmethods__") return found;
   if (object.kind === "instance" && name === "__dict__" && !object.type.hasDict) return undefined;
-  if (object.kind === "set" && object.frozen && ["add", "remove", "clear", "discard", "pop", "update"].includes(name))
-    return undefined;
   if (!found && ((!surelyLacks(object, name) && isInPython(object, name)) || isInherited(name)))
     refuse(`'${nameOf(object)}.${name}' is not supported`, at);
   return found;

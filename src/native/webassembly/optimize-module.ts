@@ -28,6 +28,8 @@ const FLAGS = [
   "-c",
   // The module has no library to call.
   "-fno-builtin",
+  // Without atomics LLVM can replace a read-modify-write with a load and a store.
+  "-matomics",
   "-mbulk-memory",
   "-mmultivalue",
   "-mnontrapping-fptoint",
@@ -35,9 +37,13 @@ const FLAGS = [
   "-msign-ext",
   "-msimd128",
   "-mtail-call",
-  ...["-Xclang", "-target-abi", "-Xclang", "experimental-mv"],
+  "-Xclang",
+  "-target-abi",
+  "-Xclang",
+  "experimental-mv",
   // A table for a `switch` would be data, and the program's memory has no room for any.
-  ...["-mllvm", "-switch-to-lookup=false"],
+  "-mllvm",
+  "-switch-to-lookup=false",
 ];
 
 export type LlvmLevel = "-O1" | "-O2" | "-Oz";
