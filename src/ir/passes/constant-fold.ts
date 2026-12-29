@@ -27,6 +27,8 @@
 //
 // `raw.wasm` is opaque — CF never rewrites it and never reads through it.
 
+import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
+import { calledIntrinsic } from "../core/node-questions.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { useCountsIn } from "../analysis/function-uses.js";
 import { foldNumberFunction, foldOperator, isFoldable, truthOf, type Foldable } from "../analysis/operator-results.js";
@@ -170,6 +172,7 @@ class ConstantFolding {
       this.#constantOf,
       (value) => this.#definitionOf(value, "string.const"),
       choices.answers,
+      choices.registry,
     );
     if (folded === object) return;
     if (object.alloc !== undefined && folded.alloc === undefined) choices.registry?.retire(object.alloc);
@@ -274,7 +277,30 @@ function tryFoldInstr(
   constantOf: (value: IrValueId) => IrConst | undefined,
   textOf: (value: IrValueId) => IrInstrStringConst | undefined,
   answers: ProgramAnswers | undefined,
+  registry: AllocSiteRegistry | undefined,
 ): IrInstr {
+  // The number is already evaluated. Fold only the intrinsic, never a user method
+  // or a coercion of an object. Console's special spelling of -0 is decided before this call.
+  if (
+    instr.kind === "call" &&
+    calledIntrinsic(instr) === IR_ASYNC_NUMBER_TO_STRING_FN &&
+    instr.resultType?.kind === "string" &&
+    instr.args.length === 1
+  ) {
+    const number = constantOf(instr.args[0]!);
+    if (number?.kind === "f64") {
+      return {
+        kind: "string.const",
+        value: String(number.value),
+        result: instr.result,
+        resultType: instr.resultType,
+        site: instr.site,
+        // Keep the call's allocation identity. Replacing a live site leaves its
+        // encoding annotation behind when the literal is folded again.
+        alloc: instr.alloc ?? registry?.fresh("string", instr.resultType, instr.site),
+      };
+    }
+  }
   if (instr.kind === "string.concat") return tryFoldStringConcat(instr, textOf);
   const value = (isFoldable(instr) ? foldedValue(instr, constantOf) : null) ?? answers?.(instr, constantOf);
   return value ? { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site } : instr;
