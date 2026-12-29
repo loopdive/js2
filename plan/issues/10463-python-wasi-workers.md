@@ -1,7 +1,8 @@
 ---
 id: 10463
 title: "Python runtime: run CPython tests in a shared WASI worker group"
-status: in-progress
+status: done
+completed: 2026-12-29
 created: 2026-12-29
 updated: 2026-12-29
 priority: high
@@ -45,3 +46,31 @@ owns one worker.
   compare the outcome IDs on Wasm and native ARM64 -O3, and measure
   the existing private-memory runner. No changes to test.support,
   platform detection, suite discovery or pass criteria.
+
+## Result
+
+The Wasm runner now owns all workers of one module. A child can request
+another worker while its parent waits. The same supervisor ends a
+private or shared invocation on success, error or timeout. The
+`--interpreter DIR` option takes a prelinked interpreter and its matching
+library, records both digests and keeps the release inventory check.
+Recording successful tests also handles a test that stores an integer
+in `self.id`.
+
+The focused tests in `tests/issue-10463-python-wasi-workers.test.ts`
+cover nested launches, distinct IDs, separate heaps, cleanup, child
+traps while blocked or returning, invalid imports and artifact selection. The private build
+kept all 492 inventory entries and passed test_bool 31/31. A seven
+module run of the prelinked Wasm interpreter reproduced all verdicts
+by ID on both targets, with 1,511 successes in 1,714 starts.
+
+Both local integration runs selected all 492 CPython 3.14.6 modules.
+They used the shared snapshot from issue 10458, a static build with
+six test extensions, the original Lib files, the local hashlib vectors
+and experimental blocking pipes. Native ARM64 with Clang 21 at -O3
+also used the pthread service from issue 10453. Both ran test_hmac
+with 142 successes and three 8 GiB skips. The full runs stayed red.
+Wasm reported 32,638 successes, native 32,680. The 42 extra native
+successes all belong to test_struct. The Wasm module trapped during
+shared memory growth. Both targets timed out in test_ssl after 180 s.
+Neither the interpreter build nor changes to guest I/O ship here.
