@@ -512,3 +512,31 @@ the short probe timings do not establish an advantage over JS.
 Keep simple RegExp tests internal. The two literal patterns say little about
 dynamic construction or more complex searches. Any future host path should
 check lastIndex, custom exec, captures, callbacks and thrown errors separately.
+
+## Direct Intl imports on JS hosts
+
+Run `node --import tsx benchmarks/js-host-strings.mjs --intl`. The same
+source is compiled at optimization level 3 with JS strings on both builds.
+The switch is `directIntl`. Each direct module imports exactly one constructor
+and one method from env. Real compiled loops include the UTF-16 transfers.
+Each implementation is checked against JS for 100 inputs before timing.
+Times exclude compilation, instantiation and construction. They are medians
+of five process medians, with 8 warmup and 19 timed rounds on Node v25.9.0.
+The locale is de-DE, date formatting uses UTC, and comparison alternates
+two short German words against a third. The table counts only the optimized
+Wasm file. Runtime JS and the engine's locale data are outside it.
+
+| Method | Backend | JS ns/op | Internal ns/op | Direct ns/op | Internal bytes | Direct bytes | Internal gzip | Direct gzip |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| NumberFormat.format | WasmGC | 255 | 11,033 | 281 | 1,501,618 | 111,583 | 389,310 | 45,828 |
+| NumberFormat.format | Linear | 255 | 9,987 | 281 | 1,919,605 | 176,150 | 519,740 | 61,032 |
+| DateTimeFormat.format | WasmGC | 401 | 5,671 | 424 | 1,960,445 | 110,105 | 374,731 | 45,545 |
+| DateTimeFormat.format | Linear | 401 | 5,183 | 422 | 2,113,631 | 174,057 | 488,730 | 60,567 |
+| Collator.compare | WasmGC | 57 | 11,682 | 77 | 915,901 | 110,026 | 314,105 | 45,575 |
+| Collator.compare | Linear | 57 | 11,358 | 83 | 1,442,955 | 173,389 | 400,496 | 60,471 |
+
+The receiver stays private to each instance. Tests check two number formatters
+with different options, dates, numeric collation, repeated calls, host errors,
+unsupported uses and separate instances. For a program formatting 1234.5 in
+de-DE, both WASI modules and the native compiler input matched the bytes of
+the prior compiler (c923dc48c39b55) with the option omitted.

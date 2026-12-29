@@ -12,7 +12,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { makeToRel, mergeKnownPartials, runFiles, scoreKnownFailures } from "../scripts/known-failures-gate.mjs";
+import {
+  makeToRel,
+  mergeKnownPartials,
+  runFiles,
+  scoreKnownFailures,
+  shardSlice,
+  SUITES,
+} from "../scripts/known-failures-gate.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const GATE = join(REPO, "scripts", "known-failures-gate.mjs");
@@ -122,6 +129,29 @@ describe("#7860 incomplete root-suite shards", () => {
     expect(written).toMatchObject({ shard: "1/1", complete: false, files: [], expected: [A, B] });
     expect(r.out).toContain(`RUN FAILURE: ${A} — expected by its shard but absent from the report`);
     expect(r.status).toBe(1);
+  });
+
+  it("partitions every root file once and rejects the loss of the last matrix job", () => {
+    const workflow = readFileSync(join(REPO, ".github/workflows/root-suite.yml"), "utf8");
+    const jobs: number[] = JSON.parse(workflow.match(/shard: (\[[^\n]+\])/)![1]!);
+    expect(workflow).toContain("SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}");
+    const files = SUITES["issue-tests"].list(REPO);
+    expect(files).toContain("tests/issue-7860-known-failures-incomplete-shard.test.ts");
+    // The slowest job of run 52385377036 finished 332 out of 6,222. One 30-minute batch managed 85.
+    expect(Math.ceil(6222 / jobs.length)).toBeLessThan(332);
+    expect(Number(workflow.match(/KNOWN_FAILURES_BATCH: "(\d+)"/)?.[1])).toBeLessThan(85);
+    const reports = jobs.map((job) => {
+      const shard = `${job}/${jobs.length}`;
+      const slice = shardSlice(files, shard);
+      return partial(shard, slice);
+    });
+    expect(reports.flatMap(({ files }) => files).sort()).toEqual(files);
+    function scored(parts: typeof reports) {
+      const { summary, expected } = mergeKnownPartials(parts, "issue-tests");
+      return scoreKnownFailures(summary, { known: null, diskFiles: files, expected }).ok;
+    }
+    expect(scored(reports)).toBe(true);
+    expect(scored(reports.slice(0, -1))).toBe(false);
   });
 
   // Every workflow step that runs root test files: [workflow, shard job key, next job key, step name, next step name].

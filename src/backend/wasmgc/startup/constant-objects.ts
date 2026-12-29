@@ -7,6 +7,7 @@ import { constant } from "../../../wasm/model/constants.js";
 import { i32 } from "../../../wasm/model/instruction-builders.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
+import { literalLength } from "../texts/literal-texts.js";
 import { converted, isExternal, nullOf, type ObjectTypes, slotAt } from "./object-types.js";
 import type { StartedHeap, StartedValue } from "./started-heap.js";
 
@@ -95,7 +96,14 @@ export class ConstantObjects {
     const code: Instr[] = [];
     let depth = 0;
     for (const [position, value] of values.entries()) {
-      const slot = this.value(slotAt(definition, position).type, value);
+      const field = slotAt(definition, position);
+      // The text store can move a source only while its initializer is separate.
+      if (field.keepsSourceText && value.kind === "object") {
+        const source = this.#references.get(value.object);
+        if (source && literalLength(source.code, "kept") !== undefined)
+          this.#references.set(value.object, this.#inGlobal(value.object, source));
+      }
+      const slot = this.value(field.type, value);
       if (!slot) return undefined;
       code.push(...slot.code);
       depth = Math.max(depth, slot.depth + 1);

@@ -13,7 +13,10 @@ import {
   memberCallCandidate,
 } from "./function-object-lowering.js";
 
-type Step = { named: ts.PropertyAccessExpression } | { indexed: ts.ElementAccessExpression; argument: number };
+interface Step {
+  readonly access: ts.PropertyAccessExpression | ts.ElementAccessExpression;
+  readonly argument?: number;
+}
 
 function parameter(expr: ts.Expression, parameters: ReadonlyMap<string, number>) {
   const name = skipOuterExpressions(expr);
@@ -40,7 +43,7 @@ function methodCall(call: ts.CallExpression, parameters: ReadonlyMap<string, num
 }
 
 /** A fresh arrow which cannot observe its call frame. Every reference in the expression
- * names a plain parameter. Complete the proof before committing to argument evaluation. */
+ * is a plain parameter or a literal key. Complete the proof before committing to argument evaluation. */
 function immediateMemberRead(call: ts.CallExpression, arrow: ts.ArrowFunction) {
   if (
     call.questionDotToken ||
@@ -61,16 +64,17 @@ function immediateMemberRead(call: ts.CallExpression, arrow: ts.ArrowFunction) {
     if (value.questionDotToken) return;
     if (ts.isPropertyAccessExpression(value)) {
       if (!ts.isIdentifier(value.name)) return;
-      steps.push({ named: value });
+      steps.push({ access: value });
     } else {
-      const argument = parameter(value.argumentExpression, parameters);
-      if (argument === undefined) return;
-      steps.push({ indexed: value, argument });
+      const key = skipOuterExpressions(value.argumentExpression);
+      const argument = parameter(key, parameters);
+      if (argument === undefined && !ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return;
+      steps.push({ access: value, argument });
     }
     value = skipOuterExpressions(value.expression);
   }
   const method = ts.isCallExpression(value) ? methodCall(value, parameters) : undefined;
-  if (method) steps.push({ named: method.access });
+  if (method) steps.push({ access: method.access });
   const root = parameter(method?.access.expression ?? value, parameters);
   if (root !== undefined && steps.length) return { root, steps: steps.reverse(), method };
 }
@@ -94,17 +98,17 @@ export function lowerImmediateRead(
   const expression = skipOuterExpressions(call.arguments[read.root]!);
   const receiver = args[read.root]!;
   let value = receiver;
-  for (const step of read.steps) {
-    if ("named" in step) {
-      const { name } = step.named;
-      const first = step === read.steps[0];
-      const live = first && ts.isIdentifier(expression) ? namespace({ expression, name }) : undefined;
-      value = live ?? dynamicMemberRead(step.named, value, cx);
-      if (first && read.method) {
-        const operands = read.method.args.map((index) => cx.builder.emitCoerceToExternref(args[index]!));
-        value = callFunctionObject(cx.builder, value, receiver, operands, memberCallCandidate(step.named));
-      }
-    } else value = dynamicMemberRead(step.indexed, value, cx, args[step.argument]!);
+  for (const { access, argument } of read.steps) {
+    const first = access === read.steps[0]!.access;
+    const live =
+      first && ts.isPropertyAccessExpression(access) && ts.isIdentifier(expression)
+        ? namespace({ expression, name: access.name })
+        : undefined;
+    value = live ?? dynamicMemberRead(access, value, cx, argument === undefined ? undefined : args[argument]);
+    if (first && read.method) {
+      const operands = read.method.args.map((index) => cx.builder.emitCoerceToExternref(args[index]!));
+      value = callFunctionObject(cx.builder, value, receiver, operands, memberCallCandidate(read.method.access));
+    }
   }
   return value;
 }
