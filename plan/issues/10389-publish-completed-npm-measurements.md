@@ -4,7 +4,7 @@ title: "Publish completed npm measurements while the first snapshot is in the qu
 status: done
 completed: 2026-12-28
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 sprint: current
 priority: high
 horizon: s
@@ -55,3 +55,23 @@ and history. Both pending Pages changes (the benchmark
 publisher and playground preview) applied cleanly to the edited workflow.
 No workflow or queue was triggered by the replay. Publication still needs
 the PR to land and Pages to rebuild.
+
+## Restore the assembly command on 2026-12-29
+
+The shared snapshot writer creates the output directories. The command
+still creates the input directory before listing worker reports. Its
+missing `mkdirSync` import stopped both coordinators before they could
+read the first package in runs [52357331958](https://github.com/loopdive/js2/actions/runs/52357331958)
+and [52385377141](https://github.com/loopdive/js2/actions/runs/52385377141).
+
+Restored the import. The new regression in
+`tests/es-edition-plain-node-import.test.ts` runs the CLI under plain Node
+with a real input directory and validates the three reports and public
+copies in an isolated output tree. It reproduced the ReferenceError
+before the fix. All 80 tests in seven focused suites now pass.
+
+Replaying the 77 worker reports from the second run on its measured
+revision `2af4f9138a` passed the coordinator and promotion checks.
+The snapshot contains 78 packages and 180 timings, including 60 native
+results. TypeScript retains its previous date and is marked stale.
+The replay stays local. CI publishes the next measured snapshot.
