@@ -12,6 +12,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isDeleteOperand, isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictFunction } from "../../shared/is-strict-function.js";
+import { objectLiteralDataPropertyName } from "../../shared/property-key-fold.js";
 import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isStringStatement } from "../../shared/use-strict-directive.js";
 import { insertion, type TextEdit } from "../../shared/written-over-source.js";
@@ -86,6 +87,7 @@ function isFunctionBySight(value: ts.Expression, oracle: TypeOracle): boolean {
   if (isMember && ts.isIdentifier(node.expression)) {
     const member = `${node.expression.text}.${node.name.text}`;
     if (member === "arguments.callee" || member === "Function.prototype") return true;
+    if (holdsFunction(oracle.valueDeclarationOf(node.expression), node.name.text)) return true;
   }
   if (!isMember && !ts.isIdentifier(node)) return false;
   const declared = oracle.valueDeclarationOf(isMember ? node.name : node);
@@ -93,6 +95,21 @@ function isFunctionBySight(value: ts.Expression, oracle: TypeOracle): boolean {
   const holds =
     ts.isVariableDeclaration(declared) || ts.isPropertyAssignment(declared) ? declared.initializer : declared;
   return holds !== undefined && (ts.isFunctionLike(holds) || ts.isClassLike(holds));
+}
+
+/** A mutable binding can hide an object literal's property declaration from the checker. */
+function holdsFunction(owner: ts.Declaration | undefined, key: string): boolean {
+  if (!owner || !ts.isVariableDeclaration(owner) || !owner.initializer) return false;
+  const object = skipOuterExpressions(owner.initializer);
+  return (
+    ts.isObjectLiteralExpression(object) &&
+    object.properties.some(
+      (property) =>
+        ts.isPropertyAssignment(property) &&
+        objectLiteralDataPropertyName(property.name) === key &&
+        ts.isFunctionExpression(skipOuterExpressions(property.initializer)),
+    )
+  );
 }
 
 const legacyKeyOf = (node: Member): string | undefined => {

@@ -67,12 +67,19 @@ export function lowerProjectedScan(
 
 /** After the ordinary store succeeds, replace the previous contribution.
  * RHS evaluation (including nested calls or throws) is already complete. */
-export function updateProjectedScan(cell: ts.ElementAccessExpression, cx: LowerCtx, stored: () => IrValueId) {
+export function storeWithScan(
+  cell: ts.ElementAccessExpression,
+  rhs: ts.Expression,
+  cx: LowerCtx,
+  store: (cell: ts.ElementAccessExpression, rhs: ts.Expression, cx: LowerCtx) => IrValueId,
+  box: (value: IrValueId, rhs: ts.Expression, cx: LowerCtx) => IrValueId,
+): IrValueId {
+  const stored = store(cell, rhs, cx);
   const change = cx.resolver?.numberVectors?.scanWrite(cell);
-  if (!change) return;
+  if (!change) return stored;
   const { column, flags, texts, index, bit } = change;
   const b = cx.builder,
-    value = stored();
+    value = box(stored, rhs, cx);
   let hit = i32(b, 0);
   for (const text of texts) {
     const literal = b.emitBox(b.emitStringConst(text), irDynamic());
@@ -91,4 +98,5 @@ export function updateProjectedScan(cell: ts.ElementAccessExpression, cx: LowerC
   );
   b.emitBufferSet(flags, at, hit);
   b.emitBufferSet(column, row, next);
+  return stored;
 }

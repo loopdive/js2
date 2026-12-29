@@ -25,11 +25,11 @@ export function evaluatedProgram(
   const unitId = (functionAt: () => ProgramFunction) =>
     sourceUnitId(sourceId, "top-level-function", placed.push(functionAt) - 1);
   const home = { sourceId, start, storageOwner: start.unitId, firstGlobal: 0, allocations };
-  const kernels = new KernelCode(
+  const kernels: KernelCode = new KernelCode(
     { ...home, unitId: (ordinal) => unitId(() => kernels.module.functions[ordinal]!) },
     residual.kernels,
   );
-  const python = new PythonCode(residual.statements, {
+  const python: PythonCode = new PythonCode(residual.statements, {
     ...home,
     firstGlobal: kernels.module.globals.length,
     foreign: kernels,

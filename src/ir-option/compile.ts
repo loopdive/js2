@@ -10,6 +10,7 @@ import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
 import { misplacedDecorators, olderDecoratorErrors } from "../checker/older-decorators.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { llvmObjects } from "./build-store.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
@@ -19,12 +20,14 @@ import {
   compileMulti,
   linearResult,
   requiredPreparedPerformanceReport,
-  requiredPreparedUnsupportedCode,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { virtualFilename } from "../shared/contracts/virtual-filename.js";
+import { privateFileError } from "../node-library/private-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
+import { withReactor, type WasiReactor } from "../compiler/joined-reactor.js";
 import { asksForEngine, withEngine } from "../compiler/joined-engine.js";
 import { runTimeCode } from "../compiler/run-time-code-library.js";
 import { loadTypescriptPackage } from "../frontend/typescript-package.js";
@@ -43,7 +46,7 @@ import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
 import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
-import { defineText, type EditedText, type Place } from "./edited-text.js";
+import { defineText, type FileOrigin, type FileOrigins, type Locate, placeToThrow, userPlace } from "./edited-text.js";
 import { withPythonModules } from "../compiler/python-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
@@ -76,6 +79,7 @@ import {
 } from "./on-stored-image.js";
 import { compileLinked, partsBaseFor } from "./linked-packages.js";
 import type { ProgramFiles } from "./module-graph.js";
+import { answerOf, type ThreadAnswer } from "./part-compile.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
 import { compileWithThreads, type ThreadPart } from "./threaded-program.js";
@@ -83,6 +87,8 @@ import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
 export interface IrPathProgram {
+  readonly wasiReactor?: WasiReactor;
+  readonly guestFiles?: Readonly<Record<string, string>>;
   readonly files: Readonly<Record<string, string>>;
   readonly entry: string;
   /** The import edges of a package graph that was resolved on disk. */
@@ -94,9 +100,6 @@ function entryRow(file: string, message: string, severity: "error" | "warning"):
 }
 
 const isTypeScriptSource = ({ fileName }: ts.SourceFile): boolean => isTypeScriptName(fileName);
-
-/** The name by which the checker, which drops the root, and the caller mean the same file. */
-const withoutRoot = (name: string): string => name.replace(/^(?:\.{0,2}\/)+/, "");
 
 function placeIn(source: ts.SourceFile, position: number) {
   const { line, character } = source.getLineAndCharacterOfPosition(position);
@@ -124,6 +127,9 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
   const target = requestedCompileTarget(options);
   if (options.jsStringBuiltins && (target === "linear" || options.besideLinear || options.besideNative))
     reasons.push("'jsStringBuiltins' with linear memory");
+  const filesError = privateFileError(options.privateFs);
+  if (filesError) reasons.push(filesError);
+  if (options.privateFs && isWasiCommand(options)) reasons.push("'privateFs' in a WASI command");
   if (options.threads && (target !== "linear" || isWasiCommand(options)))
     reasons.push("'threads' for anything but linear memory in a JavaScript engine");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
@@ -332,8 +338,8 @@ function addBridge(
 }
 
 /** A warning for each piece of code that throws because this path cannot compile it. */
-function unsupportedWarnings(result: CompileResult, entry: string): CompileError[] {
-  return (requiredPreparedUnsupportedCode(result) ?? [])
+function unsupportedWarnings({ unsupportedCode }: ThreadAnswer, entry: string): CompileError[] {
+  return unsupportedCode
     .filter(({ kind }) => kind === "code")
     .map(({ file = entry, line = 1, column = 1, reason }) => ({
       message: `This code throws an error when it is reached: js2 does not support it (${reason}). ${OLDER_COMPILER}`,
@@ -356,20 +362,12 @@ const languageWarnings = ({
     return { at, message: `${message} (docs/cli.md, "Temporal and Intl").` };
   });
 
-function isAsync(ast: MultiTypedAST, name: string): boolean {
-  return ast.entryFile.statements.some(
-    (statement) =>
-      ts.isFunctionDeclaration(statement) &&
-      statement.name?.text === name &&
-      statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword),
-  );
-}
-
 /**
  * Whether an image has what the options ask: it holds neither frozen built-ins, guarded keys nor a time that stands
  * still, has no text and one module for RegExp, and leaves a program neither the host's strings, a source map nor WebGPU.
  */
 const fitsStoredImage = (options: CompileOptions): boolean =>
+  !options.privateFs && // The standalone Node image excludes file modules.
   !options.freezeBuiltIns &&
   !options.guardKeys &&
   !options.hideTime &&
@@ -381,28 +379,27 @@ const fitsStoredImage = (options: CompileOptions): boolean =>
 
 interface DefinedProgram {
   readonly files: Record<string, string>;
-  /** The place in the user's text, whose file has the name the user gave it. */
-  locate<Row extends Place>(row: Row): Row;
+  /** The files as the user gave them. */
+  readonly origins: FileOrigins;
 }
 
 /** The program with the values of `define` in its scripts. */
 function definedProgram(files: IrPathProgram["files"], define: CompileOptions["define"]): DefinedProgram {
-  const defined = Object.entries(files).map(([name, original]): [string, EditedText] => [
-    name,
-    define && !isPythonFile(name) ? defineText(original, define) : { text: original },
-  ]);
-  const placed = new Map(defined.map(([name, { locate }]) => [withoutRoot(name), { name, locate }]));
+  const defined = Object.entries(files).map(
+    ([file, original]): FileOrigin => ({
+      file,
+      edited: define && !isPythonFile(file) ? defineText(original, define) : undefined,
+    }),
+  );
   return {
-    files: Object.fromEntries(defined.map(([name, { text }]) => [name, text])),
-    locate(row) {
-      const source = row.file === undefined ? undefined : placed.get(withoutRoot(row.file));
-      return source ? { ...(source.locate?.(row) ?? row), file: source.name } : row;
-    },
+    files: Object.fromEntries(defined.map(({ file, edited }) => [file, edited?.text ?? files[file]!])),
+    // `m.py` and `m.py.ts` are one module to the checker. The first one keeps the place, as that program is refused.
+    origins: new Map(defined.reverse().map((origin) => [normalizeMultiFileName(origin.file), origin])),
   };
 }
 
 /** The source map of the JavaScript form, for the user's files. Code a file got appended has no place in them, nor has a Node module. */
-function userSourceMap(json: string, files: IrPathProgram["files"], locate: DefinedProgram["locate"]): string {
+function userSourceMap(json: string, files: IrPathProgram["files"], locate: Locate): string {
   const ends = new Map(
     Object.entries(files).map(([name, text]) => [
       name,
@@ -477,7 +474,8 @@ async function prepareForIr(
 ) {
   rejectRemovedOptions(options);
   const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
-  const { files, locate: undefine } = definedProgram(provided.files, options.define);
+  const { files, origins } = definedProgram(provided.files, options.define);
+  const undefine: Locate = (row) => userPlace([origins], row);
   const placeOf = (at: ts.Node) => undefine(placeIn(at.getSourceFile(), at.getStart()));
   const lackRows = (lacks: readonly Lack[]): CompileError[] =>
     lacks.map((lack) => ({
@@ -515,6 +513,7 @@ async function prepareForIr(
   const program = await withNodeModules(python.program, {
     unsupported: (what, at) => nodeLacks.push({ what, at }),
     isForNode: options.platform === "node",
+    privateFs: options.privateFs,
     provided: isCommand ? providedModule : undefined,
     compiledLibrary: mayTakeLibrary ? () => storedLibrary(NODE_COMMAND_LIBRARY) : undefined,
   });
@@ -653,13 +652,14 @@ async function prepareForIr(
     partsBase: isLinked ? partsBaseFor(ast) : undefined,
     nameOf: plain.nameOf,
     onCompiledLibrary: program.onCompiledLibrary,
+    forms: [plain.origins, origins],
     undefine,
     diagnostics,
     laterWarnings,
     // The bridge adds a statement and exports of its own.
     hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
-    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
+    dts: generateDts({ sourceFile: ast.entryFile, checker: ast.checker }, { targets, types }),
   };
 }
 
@@ -691,57 +691,68 @@ async function compileOne(
   thread: ThreadPart,
   mayBeOnLibrary = !thread.library && !thread.isThread,
 ): Promise<CompileResult> {
-  const plan = await prepareForIr(given, options, thread, mayBeOnLibrary);
+  const reactor = given.wasiReactor;
+  if (reactor && options.target !== "wasi")
+    return failResult([entryRow(given.entry, "A C reactor needs a WASI command", "error")]);
+  const plan = await prepareForIr(given, options, thread, mayBeOnLibrary && !reactor);
   if ("success" in plan) return plan;
-  const { javaScript, entry, undefine, texts } = plan;
+  const { javaScript, entry, forms, undefine, texts } = plan;
   const engine = texts?.engine;
   let hasEngine = false;
-  const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
+  const locate: Locate = (row) => userPlace(forms, row);
   const wholeProgram = (waits = plan.exportsJobs): ProgramFiles => ({
     files: { ...javaScript.files, [entry]: javaScript.files[entry]! + (waits ? JOBS_EXPORTS : "") },
     entry,
     resolutions: javaScript.resolutions,
   });
-  const compileWith = async (
-    { files, waits, realmLibraries = [], ...onImage }: OnImage,
-    compiled = wholeProgram(waits || plan.exportsJobs),
-  ) =>
-    compileMulti(
-      { ...compiled.files, ...files },
-      compiled.entry,
-      {
-        allowJs: true,
-        enforceJsEarlyErrors: plan.lone,
-        ...forwardedOptions(options),
-        // The types of TypeScript are judged above.
-        skipSemanticDiagnostics: true,
-        ...(compiled.resolutions ? { projectResolutions: compiled.resolutions } : {}),
-        wholeProgram: { kind: "prepared-program-required", version: 1 },
-        ...(plan.globalNames && { globalNames: plan.globalNames }),
-        joinSources: plan.joinSources,
-        ...(plan.kernels && (await kernelOptions(plan.kernels, options))),
-        ...(engine && {
-          completeModule: (module) => {
-            if (!asksForEngine(module)) return undefined;
-            hasEngine = true;
-            return { module: withEngine(module, engine) };
-          },
+  const guestFiles = options.privateFs
+    ? Object.fromEntries(
+        Object.keys(given.files).flatMap((name) => {
+          const guest = given.guestFiles ? given.guestFiles[name] : virtualFilename(name);
+          return guest ? [[plan.nameOf(name), guest]] : [];
         }),
-        unsupportedCode: "throw",
-        exceptionKindExport: true,
-        performanceReport: options.performanceReport ?? true,
-        hostServices: true,
-        realmLibraries: [
-          ...realmLibraries,
-          ...[plan.library, thread.library, texts?.library].flatMap((library) => library ?? []),
-        ],
-        isThread: thread.isThread,
-        // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
-        besideLinear: (options.besideLinear || options.besideNative) && !(plan.hasBridgeEntry && hasBridge(options)),
-        ...onImage,
-      },
-      (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
-    );
+      )
+    : undefined;
+  const compileOptions = ({ resolutions }: ProgramFiles): Test262CompileOptions => ({
+    allowJs: true,
+    enforceJsEarlyErrors: plan.lone,
+    ...forwardedOptions(options),
+    guestFiles,
+    // The types of TypeScript are judged above.
+    skipSemanticDiagnostics: true,
+    ...(resolutions ? { projectResolutions: resolutions } : {}),
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+    ...(plan.globalNames && { globalNames: plan.globalNames }),
+    joinSources: plan.joinSources,
+    unsupportedCode: "throw",
+    exceptionKindExport: true,
+    performanceReport: options.performanceReport ?? true,
+    hostServices: true,
+    isThread: thread.isThread,
+    // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
+    besideLinear: (options.besideLinear || options.besideNative) && !(plan.hasBridgeEntry && hasBridge(options)),
+  });
+  const compileWith = async ({ files, waits, realmLibraries = [], ...onImage }: OnImage) => {
+    const compiled = wholeProgram(waits || plan.exportsJobs);
+    const all: Test262CompileOptions = {
+      ...compileOptions(compiled),
+      ...(plan.kernels && (await kernelOptions(plan.kernels, options))),
+      ...((engine || reactor) && {
+        completeModule: (module) => {
+          const linked = reactor ? withReactor(module, reactor) : module;
+          if (!engine || !asksForEngine(linked)) return reactor ? { module: linked } : undefined;
+          hasEngine = true;
+          return { module: withEngine(linked, engine, !!reactor) };
+        },
+      }),
+      realmLibraries: [
+        ...realmLibraries,
+        ...[plan.library, thread.library, texts?.library].flatMap((library) => library ?? []),
+      ],
+      ...onImage,
+    };
+    return compileMulti({ ...compiled.files, ...files }, compiled.entry, all, placeToThrow(forms));
+  };
   const command = plan.onCompiledLibrary && (await compileWith(onCommandLibrary(plan.onCompiledLibrary)));
   if (command?.success === false) {
     // The modules it has now are the whole ones. Without the library it gets only what it uses of them.
@@ -751,7 +762,7 @@ async function compileOne(
     return { ...compiled, errors: [...compiled.errors, warning] };
   }
   // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
-  const warningsOf = (result: CompileResult): CompileError[] => [
+  const warningsOf = (result: ThreadAnswer): CompileError[] => [
     ...result.errors
       .filter(({ code }) => !result.success || code === undefined)
       .map(locate)
@@ -763,21 +774,23 @@ async function compileOne(
   const {
     result,
     warnings: libraryWarnings,
-    partWarnings = [],
+    linked,
   } = options.packageLink === "static"
     ? await compileLinked(plan.checkedFile, plan.partsBase, {
         program: wholeProgram(),
         inLinearMemory: options.target === "linear",
         // What stands in the texts of the user moves the places that warnings and errors name.
-        settings: ({ files }) =>
+        settings: ({ files, cutFrom }) =>
           JSON.stringify([
             forwardedOptions(options),
+            guestFiles,
             Object.entries(given.files).filter(([name, text]) => {
               const compiled = plan.nameOf(name);
-              return compiled in files && files[compiled] !== text;
+              return cutFrom.includes(compiled) || (compiled in files && files[compiled] !== text);
             }),
           ]),
-        compile: compileWith,
+        options: compileOptions,
+        forms,
         warningsOf,
         compileWhole,
       })
@@ -791,12 +804,12 @@ async function compileOne(
     options.besideLinear || options.besideNative ? rows.map((row) => ({ ...row })) : rows;
   const present = (result: CompileResult): CompileResult => ({
     ...result,
+    ...(linked && { binary: linked.binary, programPart: undefined }),
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [
       ...forResult(plan.diagnostics),
       ...[...libraryWarnings, ...wholeWarnings].map(undefine),
-      ...partWarnings,
-      ...warningsOf(result),
+      ...(linked?.warnings ?? warningsOf(answerOf(result))),
       ...forResult([...(texts && hasEngine ? [texts.warning] : []), ...plan.laterWarnings]),
     ],
     hasMain: plan.hasMain,
@@ -807,7 +820,7 @@ async function compileOne(
   // The optimizer may tell equal types of functions apart where it has the whole program. The engine's calls through its
   // table make it do that, in a form that only engines with garbage collection read.
   const optimized = (result: CompileResult, own: CompileOptions): Promise<CompileResult> =>
-    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"));
+    applyOptimize(present(result), own, plan.anchor, !(hasEngine && own.target === "linear"), llvmObjects());
   const compiled = await withOptimizedLibrary(await optimized(result, options), options);
   if (!compiled.success) return compiled;
   if (plan.component) {
@@ -820,7 +833,8 @@ async function compileOne(
   let optimizedLinear: Promise<CompileResult> | undefined;
   const linearProgram = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
     const own = { ...options, ...linearMemoryOf(options), laneWidth, besideLinear: false, besideNative: false };
-    const shared = linearResult(result, laneWidth);
+    // The result of a linked program is that of its last part.
+    const shared = linked ? undefined : linearResult(result, laneWidth);
     if (!shared) return compileOne(given, own, thread);
     // Both programs start from this one module, and wide lanes are no matter of the optimizer.
     return (optimizedLinear ??= optimized(shared, own));

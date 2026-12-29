@@ -163,19 +163,22 @@ function queryQueue(exec, repo, selection, jq) {
   );
 }
 
-/**
- * How long ago the queue built its oldest merge group: the checking time a push to main throws away.
- * @returns {number} milliseconds; 0 when no group is built. An unreadable queue throws.
- */
+// GitHub dates a rebuilt group commit back to enqueue time. Its first check suite belongs to the new SHA.
 export function oldestGroupAge({ repo, nowMs, exec = execFileSync }) {
-  const dates = queryQueue(
+  const entries = queryQueue(
     exec,
     repo,
-    "entries(first:100){nodes{headCommit{committedDate}}}",
-    ".data.repository.mergeQueue.entries.nodes[].headCommit.committedDate // empty",
+    "entries(first:100){nodes{headCommit{checkSuites(first:1){nodes{createdAt}}}}}",
+    ".data.repository.mergeQueue.entries.nodes",
   );
-  const built = dates.split("\n").filter(Boolean).map(Date.parse);
-  return built.length === 0 ? 0 : nowMs - Math.min(...built);
+  let oldest = nowMs;
+  for (const { headCommit } of JSON.parse(entries)) {
+    if (headCommit === null) continue;
+    const start = Date.parse(headCommit.checkSuites.nodes[0]?.createdAt);
+    if (!Number.isFinite(start)) throw new Error("Missing check suite time for a built merge group");
+    oldest = Math.min(oldest, start);
+  }
+  return nowMs - oldest;
 }
 
 /**
@@ -193,9 +196,9 @@ export function awaitCheapMoment({ age, limitMs, now = Date.now, sleep = sleepSy
     } catch {
       last = "the merge groups could not be read";
     }
-    if (now() - started >= limitMs)
-      return { cheap: false, said: `no cheap moment in ${limitMs / 60_000} min; ${last}` };
-    sleep(POLL_MS);
+    const remaining = limitMs - (now() - started);
+    if (remaining <= 0) return { cheap: false, said: `no cheap moment in ${limitMs / 60_000} min; ${last}` };
+    sleep(Math.min(POLL_MS, remaining));
   }
 }
 

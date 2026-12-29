@@ -15,10 +15,15 @@ export class SceneView extends HTMLElement {
   #isHeld = false;
 
   connectedCallback() {
-    this.#canvas.setAttribute("aria-label", this.getAttribute("label"));
-    this.replaceChildren(this.#canvas, this.#labels);
+    if (this.#canvas.parentNode === this) return;
+    this.append(this.#canvas, this.#labels);
+    this.#bindCanvas();
     this.addEventListener("pointermove", (event) => this.#move(event));
     this.addEventListener("pointerleave", () => (this.#pointer = undefined));
+  }
+
+  #bindCanvas() {
+    this.#canvas.setAttribute("aria-label", this.getAttribute("label"));
     this.#canvas.addEventListener("pointerdown", ({ pointerId }) => {
       this.#isHeld = true;
       this.isTurning = false;
@@ -42,6 +47,16 @@ export class SceneView extends HTMLElement {
   async open() {
     this.renderer = await Renderer.create(this.#canvas);
     return this.renderer.device;
+  }
+
+  /** A canvas that has been used for WebGPU cannot change to a 2D context. */
+  useCanvas(Renderer2D) {
+    this.renderer?.device?.destroy();
+    const canvas = element("canvas", { tabIndex: 0 });
+    this.#canvas.replaceWith(canvas);
+    this.#canvas = canvas;
+    this.#bindCanvas();
+    this.renderer = new Renderer2D(canvas);
   }
 
   /** Where the pointer is in the scene, and 1; or zeros. */

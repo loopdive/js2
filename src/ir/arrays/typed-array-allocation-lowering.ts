@@ -11,7 +11,7 @@ import { irVal, type IrValueId } from "../nodes.js";
 import { emitThrowRangeErrorIf } from "../realm/throw-type-error.js";
 import { irTypedArrayNewSymbol } from "../vector-runtime.js";
 import { asStored, lowerStoredValue, type NumberBufferLoweringHost, toFloat } from "./number-buffer-lowering.js";
-import { typedArrayAccess } from "./number-memory-access.js";
+import { tableStorage, typedArrayAccess } from "./number-memory-access.js";
 import { I32, i32 } from "./place-loops.js";
 
 const F64 = irVal({ kind: "f64" });
@@ -26,7 +26,7 @@ export function lowerTypedArrayAllocation(
   const { builder } = host;
   const { memory, source } = found;
   const array = allocateFor(memory, source, host);
-  return memory.struct ? host.resolver!.sealedSites!.typedArrays.make(builder, array, memory) : array;
+  return memory.struct ? tableStorage(host).make(builder, array, memory) : array;
 }
 
 /** The vector of the numbers that the constructor gets, or of as many zeros. */

@@ -9,7 +9,7 @@ import { isWasiVersion, wasiFormat, type WasiVersion } from "./shared/contracts/
 import { sourceFilePath } from "./cli/source-file.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
-import { defaultCacheDirectory } from "./cli-cache-directory.js";
+import { defaultCacheDirectory, openCacheDirectory } from "./cli-cache-directory.js";
 import { PROGRAM_SUFFIX } from "./native/clang.js";
 import type { CompileOptions } from "./index.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
@@ -192,10 +192,9 @@ Options:
   -O, --optimize    Run Binaryen wasm-opt optimizer (on by default at -O3)
   -O1..-O4          Set optimization level (1-4)
   --no-optimize, -O0
-                    Disable the optimizer; emit raw codegen output. Optimization
-                    is ON by default; this restores the pre-#1950 behaviour.
-                    (No-op when binaryen/wasm-opt is unavailable — that path
-                    already degrades to a one-line note, never a failure.)
+                    Disable optimization, including native clang optimization.
+                    Native builds use clang -O3 by default and -O0 with this
+                    option or --prefer quick-build.
   --prefer <p>      What to prefer where they conflict: 'fast' copies more
                     small functions into their callers, 'compact' runs wasm-opt
                     -Oz in place of the -O level, 'quick-build' leaves the
@@ -691,18 +690,24 @@ if (reach) {
 
 if (cacheDirectory) useFunctionStore(openFunctionStore(cacheDirectory));
 // (#9263) A development build, whose size does not count, goes on finished libraries where nobody chose.
-const isDevelopmentBuild = cacheDirectory && (optimize === false || prefer === "quick-build");
+const isDevelopmentBuild = optimize === false || prefer === "quick-build";
 const usesLibraries = Boolean(
-  libraryLink ? libraryLink !== "whole-program" : isDevelopmentBuild || packageLink === "static",
+  libraryLink ? libraryLink !== "whole-program" : (cacheDirectory && isDevelopmentBuild) || packageLink === "static",
 );
 if (usesLibraries) {
   const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-  useLibraryStore(openLibraryStore(cacheDirectory ?? defaultCacheDirectory(dirname(absInput))));
+  const directory = cacheDirectory ?? defaultCacheDirectory(dirname(absInput));
+  useLibraryStore(openLibraryStore(directory));
+  if (packageLink === "static") {
+    const { usePartThreads } = await import("./ir-option/part-compile.js");
+    const { openPartThreads } = await import("./cli-part-threads.js");
+    usePartThreads(openPartThreads({ libraries: directory, functions: cacheDirectory }));
+  }
 }
-// The store does not track the optional tools used for LLVM, WIT or component builds.
-if (cacheDirectory && !optimizer && !component && !wit) {
+// The store does not track the optional tools used for WIT or component builds.
+if (cacheDirectory && !component && !wit) {
   const { openBuildStore } = await import("./cli-build-store.js");
-  useBuildStore(openBuildStore(cacheDirectory, { usesLibraries }));
+  useBuildStore(openBuildStore(cacheDirectory, { usesLibraries, optimizer }));
 }
 
 const result = await compileProject(absInput, compileOptions);
@@ -813,7 +818,13 @@ async function writeProgram(binary: Uint8Array): Promise<void> {
   const { NativeBuildError } = await import("./native/clang.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
-    const { compiler } = buildExecutable(binary, programPath, nativeOptions);
+    const { preparedValidationEnabled } = await import("./shared/contracts/prepared-validation.js");
+    const { compiler } = buildExecutable(binary, programPath, {
+      ...nativeOptions,
+      optimize: !isDevelopmentBuild,
+      objects:
+        cacheDirectory && !preparedValidationEnabled() ? openCacheDirectory(cacheDirectory, "native") : undefined,
+    });
     console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
   } catch (error) {
     if (!(error instanceof NativeBuildError || error instanceof NativeUnsupportedError)) throw error;

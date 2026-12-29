@@ -30,6 +30,25 @@ describe("#4127 — the gate goes red on a wrong answer", () => {
     expect(correctnessVerdict({ kind: "d", passed: 0, total: 1 }).status).toBe("divergent");
   });
 
+  it("keeps a missing execution in the score and distinguishes it from a wrong answer", () => {
+    const tests = { kind: "upstream-suite", passed: 355, total: 356, executed: 355 };
+    expect(correctnessVerdict(tests)).toMatchObject({
+      status: "divergent",
+      passed: 355,
+      total: 356,
+      reason: expect.stringContaining("1 without an execution result"),
+    });
+    expect(correctnessVerdict({ ...tests, passed: 356 }).status).toBe("unverified");
+  });
+
+  it("names throws without crediting them as matches", () => {
+    const tests = { kind: "api-workload", passed: 1, total: 3, cases: [{}, { error: "TypeError" }, {}] };
+    expect(correctnessVerdict(tests)).toMatchObject({
+      status: "divergent",
+      reason: "2 of 3 inputs did not match Node, including 1 that threw",
+    });
+  });
+
   it("reports VERIFIED only when every operation matched", () => {
     const verdict = correctnessVerdict({ kind: "differential-ops", passed: 21, total: 21 });
     expect(verdict.status).toBe("verified");

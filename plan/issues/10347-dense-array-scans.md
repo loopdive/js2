@@ -284,3 +284,11 @@ Median zero-work elapsed times across these drivers ranged from 49.945 to
 50.999 ms for Node, 16.640 to 17.254 ms for Bun and 6.593 to 6.788 ms for
 js2. Bun led on warm calls for each package. The small lead over Node
 on color-name varied by round.
+
+## Integration follow-up, 2026-12-29
+
+The [queue run](https://github.com/loopdive/js2/actions/runs/52366753236/job/161972277708)
+counted three excess lines in from-ast.ts. Move the successful store,
+lazy boxing and result propagation into storeWithScan. Keep the driver
+at the size of main without an allowance. The ordinary store still runs
+once and a throwing store cannot change the count.

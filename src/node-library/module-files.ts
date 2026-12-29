@@ -26,6 +26,7 @@ import {
 } from "./module-statements.js";
 import { PROCESS } from "./module-names.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
+import { privateFileSetup } from "./private-files.js";
 import { MODULE_TYPES } from "./module-types.js";
 import { suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
@@ -58,6 +59,7 @@ export interface NodeImport extends Taking {
 const GLOBALS: readonly { name: string; id: string; member?: string; statement: string }[] = [
   { name: PROCESS, id: PROCESS, statement: `import ${PROCESS} from` },
   { name: "Buffer", id: "buffer", member: "Buffer", statement: "import { Buffer } from" },
+  { name: "URLPattern", id: "url", member: "URLPattern", statement: "import { URLPattern } from" },
 ];
 
 /** What a program takes of one module. */
@@ -97,7 +99,12 @@ function isTypeOnly(statement: ModuleStatement): boolean {
 }
 
 /** The imports of Node's modules in the file `name` that nothing else in the program answers, the global `process` as one. */
-function nodeImports(name: string, { files, resolutions }: ProgramFiles, options: NodeImportOptions): NodeImport[] {
+function nodeImports(
+  name: string,
+  { files, resolutions }: ProgramFiles,
+  options: NodeImportOptions,
+  mayUseAlias: boolean,
+): NodeImport[] {
   if (name.endsWith(".json")) return [];
   const answered = (specifier: string): boolean =>
     resolutions
@@ -109,7 +116,9 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, options
     if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
-    const id = importsVm(specifier.text) ? "vm" : shippedModule(specifier.text, options.provided !== undefined);
+    const id = importsVm(specifier.text)
+      ? "vm"
+      : shippedModule(specifier.text, options.provided !== undefined, options.privateFs);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
     const members = uses.get(specifier.text)!;
@@ -141,6 +150,22 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, options
       ...(ofGlobalObject.has(global) ? [{ ...taking, place: "import", names: [], ofGlobalObject: true as const }] : []),
     ];
   });
+  // An earlier dependency can inspect or replace the alias via globalThis before any module reads bare global.
+  if (
+    mayUseAlias &&
+    source.text.includes("global") &&
+    (readsGlobal(source, "global") || readsGlobal(source, "globalThis"))
+  ) {
+    globals.push({
+      source,
+      id: "global",
+      place: "import",
+      members: new Set(),
+      names: [],
+      whole: false,
+      typeOnly: false,
+    });
+  }
   return [...imports, ...globals];
 }
 
@@ -215,8 +240,10 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     resolutions[file] = { ...resolutions[file], [target]: target };
   };
   const isCommand = options.provided !== undefined;
+  const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
+  const mayUseAlias = options.isForNode === true && words.has("global");
   const imports = Object.keys(program.files).flatMap((file) =>
-    nodeImports(file, program, options).map((taking) => ({ file, ...taking })),
+    nodeImports(file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
   );
   const take = (id: string, { members, names, whole, typeOnly, ofGlobalObject }: Taking): void => {
     if (!typeOnly) addUse(uses, id, members);
@@ -229,7 +256,6 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     });
   };
   const beyond = notProvided(imports, options.provided);
-  const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
   // `mock.timers` of `node:test` puts a clock in place of `Date`, and on a compiled library that global stays the realm's.
   const mayReplaceDate = imports.some(({ id }) => id === "test") && words.has("mock") && words.has("timers");
   // A script of `vm` has a realm of its own, and a compiled library's cannot be made twice.
@@ -253,6 +279,9 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     uses.delete(id);
     taken.delete(id);
   };
+  // One side effect per realm, not a local const. A write through one spelling must be seen through the other.
+  const alias = taken.has("global");
+  if (alias) standalone("global", "globalThis.global = globalThis; export {};");
   const http = uses.get(HTTP);
   if (http && !compiled && isLeanEnough(http, uses.keys(), program.files)) {
     const hasNodesBuffer = uses.has("buffer") || readsBuffers(program.files);
@@ -283,10 +312,11 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     if (ownProcess)
       for (const file of Object.keys(program.files))
         if (/\bset(Immediate|Interval|Timeout)\b/.test(program.files[file]!)) append(file, "import", LIBRARY_FILE);
-    const setUp = ownProcess?.setUp(library, "load") ?? "";
+    const setUp = ownProcess?.setUp(library, "load") ?? privateFileSetup(options.privateFs);
     if (compiled) onCompiledLibrary = { library: compiled, setsUpProcess: setUp !== "" };
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;
   }
   const onGlobalObject = GLOBALS.filter(({ id }) => taken.get(id)?.ofGlobalObject).map(({ name }) => name);
+  if (alias) onGlobalObject.push("global");
   return { files, resolutions, onGlobalObject, onCompiledLibrary };
 }

@@ -42,3 +42,13 @@ it("a module keeps the types that only `caller` in another module would open", a
   const alone = vi.mocked(knownTypes.knownTypesInTime).mock.calls.map(([{ fileName }]) => fileName);
   expect(alone.filter((file) => !file.startsWith("__js2b_"))).toEqual(["m.js"]);
 });
+
+it("a function that no code calls puts a text together in a variable that starts empty", async () => {
+  const report = `
+    function report(name, root) {
+      return (error) => { let text; text = "Error: " + \`<\${error}>\`; root.show(text, name); };
+    }`;
+  const { errors, success } = await compileOnIrPath({ files: { "m.js": report }, entry: "m.js" }, { ir: true });
+  expect(errors).toEqual([]);
+  expect(success).toBe(true);
+});
