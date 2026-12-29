@@ -43,6 +43,7 @@ import { readsBeforeAnyCode } from "../analysis/first-evaluation.js";
 import { freshWithStore } from "./fresh-with-store.js";
 import { propertiesBeside, storesNone } from "./function-text-scope.js";
 import {
+  type FunctionObservation,
   type FunctionSite,
   functionSiteTexts,
   functionTextsOf,
@@ -66,9 +67,7 @@ import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contract
 export type LiteralDynamicCodeKind = "eval" | "completion-eval" | "global-var-eval" | "function";
 
 /** A qualifying site, its kind, and the program script that holds its text. */
-export interface LiteralDynamicCodeSource {
-  /** Arguments of a candidate found in a module, checked again against the site and script. */
-  readonly observedArguments?: readonly string[];
+export interface LiteralDynamicCodeSource extends Partial<FunctionObservation> {
   readonly site: FunctionSite;
   readonly kind: LiteralDynamicCodeKind;
   readonly source: ts.SourceFile;
@@ -128,14 +127,12 @@ export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls
 export const NO_LITERAL_DYNAMIC_CODE: LiteralDynamicCodeSites = { evalCalls: new Map(), functionSites: new Map() };
 
 /** The script a qualifying site's text becomes: its name and its text. */
-export interface LiteralDynamicCodeText {
+export interface LiteralDynamicCodeText extends Partial<FunctionObservation> {
   readonly kind: LiteralDynamicCodeKind;
   readonly name: string;
   readonly text: string;
   /** (#8907) The arguments the text was made of where it is only a candidate of its site (`knownFunctionPieces`). */
   readonly pieces?: readonly string[];
-  /** Only imported observations participate in reconstruction. Inferred entry texts stay local. */
-  readonly observedArguments?: readonly string[];
   /** (#9264) The program makes the text at run time: its source spells the parts at most. */
   readonly isComposed?: true;
 }
@@ -274,9 +271,13 @@ export function literalFunctionTexts(file: ts.SourceFile): readonly { callee: ts
     }));
 }
 
-/** Replay module candidates in discovery order, once even if two sites matched. */
-function observedTexts(rows: readonly { readonly observedArguments?: readonly string[] }[]) {
-  return [...new Set(rows.flatMap((row) => (row.observedArguments ? [row.observedArguments] : [])))];
+/** Sites are numbered in source order. A literal filter can match a later sample first,
+ * so reconstruct profile order before assigning script names again. */
+function observedTexts(rows: readonly Partial<FunctionObservation>[]) {
+  const order = new Map<readonly string[], number>();
+  for (const { observedArguments, observedIndex } of rows)
+    if (observedArguments && observedIndex !== undefined) order.set(observedArguments, observedIndex);
+  return [...order].sort((a, b) => a[1] - b[1]).map(([pieces]) => pieces);
 }
 
 /** (#9132) The `Function` sites of the `others`, numbered on from the entry's; by file name, so every asker counts alike. */
@@ -336,12 +337,12 @@ export function pairLiteralDynamicCodeSources(
   );
   const byName = new Map(sourceFiles.map((source) => [source.fileName, source]));
   return added.map(({ name }) => {
-    const { site, kind, observedArguments } =
+    const { site, kind, observedArguments, observedIndex } =
       sites.get(name) ?? invalid(`the analyzed program has no site for ${name}`);
     return {
       site,
       kind,
-      ...(observedArguments && { observedArguments }),
+      ...(observedArguments && { observedArguments, observedIndex }),
       source: byName.get(name) ?? invalid(`${name} is not a script of the analyzed program`),
     };
   });

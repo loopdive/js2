@@ -17,7 +17,7 @@ import { runBody, type SealedBodies } from "./sealed-calls.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { Running, SealedAccess } from "./sealed-facts.js";
-import { PROTOTYPE_SLOT, slotOf, type SealedShape, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import { PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
   fromContent,
@@ -228,18 +228,30 @@ export class SealedMember implements MemberSite {
   /** The receivers that have the key as a field or among the `accessors`. */
   private placesOf(accessors: Running): Places {
     const { receivers, key, hasOtherReceivers } = this.access;
-    const placeIn = ({ shape, slots }: SealedShape, maker: SealedConstructor): Place[] => {
-      const [slot, accessor] = [slots.get(key), accessors.get(maker)];
-      if (slot) return [{ shape, storage: slot.storage }];
-      return accessor ? [{ shape, accessor }] : [];
-    };
+    // Keep the closest proven receiver. A wider cast here loses the concrete class
+    // of an inlined getter when the loop checks its receiver (#10010).
     const common = this.shapes.commonOf(receivers);
-    // The class above all of them can be that of every struct, so it tells no other receiver apart.
-    const isOneAccessor = !hasOtherReceivers && new Set(receivers.map((maker) => accessors.get(maker))).size === 1;
-    if (common.slots.has(key) || (accessors.size > 0 && isOneAccessor))
-      return { places: placeIn(common, receivers[0]!), count: 1 };
-    const places = receivers.flatMap((maker) => placeIn(this.shapes.of.get(maker)!, maker));
-    return { places, count: receivers.length };
+    const shared = common.slots.get(key);
+    if (shared) return { places: [{ shape: common.shape, storage: shared.storage }], count: 1 };
+    const first = accessors.get(receivers[0]!);
+    if (first && !hasOtherReceivers && receivers.every((maker) => accessors.get(maker) === first))
+      return { places: [{ shape: common.shape, accessor: first }], count: 1 };
+
+    // Merge only the field alternatives in a split dispatch. Count misses
+    // so the last test can still fall through to the prototype.
+    const distinct = new Map<IrClassShape, Place>();
+    let missing = 0;
+    for (const maker of receivers) {
+      const receiver = this.shapes.of.get(maker)!;
+      const slot = receiver.slots.get(key);
+      const shape = slot?.declaredBy ?? receiver.shape;
+      if (distinct.has(shape)) continue;
+      const accessor = accessors.get(maker);
+      if (slot) distinct.set(shape, { shape, storage: slot.storage });
+      else if (accessor) distinct.set(shape, { shape, accessor });
+      else missing++;
+    }
+    return { places: [...distinct.values()], count: distinct.size + missing };
   }
 
   /** The receiver as an instance of an alternative, which a test has shown unless it is the last one. */

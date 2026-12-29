@@ -12,6 +12,7 @@ import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
 import { describeCalls } from "../passes/describe-calls.js";
+import { shareDirectEnvironments } from "../passes/direct-environments.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
@@ -183,6 +184,7 @@ export function optimizePreparedIrProgramIr(
     calls = new Map([...callsOfProgram(functions), ...calls]);
   }
   finishFunctions(functions, ranges, reentryAmong(calls), pipeline);
+  if (standalone) replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate));
   return finishOptimization({ ...input, derivedUnits: derived.records }, { ...ir, functions }, allocations, controls);
 }
 
@@ -262,12 +264,15 @@ function replaceEach(functions: IrFunction[], next: (fn: IrFunction) => IrFuncti
 }
 
 /** Copies the loops that gain integers by a check of their bounds. Answers the ranges, if any that still hold. */
-function checkBounds(functions: IrFunction[], { allocations, exported, limits }: Pipeline): ProgramRanges | undefined {
+function checkBounds(
+  functions: IrFunction[],
+  { allocations, exported, limits, standalone }: Pipeline,
+): ProgramRanges | undefined {
   if (!limits.checksLoopBounds) return undefined;
   const ranges = new ProgramRanges(functions, exported);
   let holds = true;
   replaceEach(functions, (fn) => {
-    const next = checkLoopBounds(fn, (copied) => ranges.rangesOf(copied), allocations);
+    const next = checkLoopBounds(fn, (copied) => ranges.rangesOf(copied), allocations, standalone);
     holds &&= next === fn;
     return next;
   });

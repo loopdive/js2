@@ -13,6 +13,7 @@ import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";
+import { DOM_BUFFER } from "../shared/contracts/direct-dom.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
 import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
@@ -28,6 +29,7 @@ import type { LibraryModule } from "../shared/contracts/library-link.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { countStackDepth } from "../wasm/physical/count-stack-depth.js";
+import { compactReferenceFrames } from "../wasm/physical/large-reference-frames.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import {
@@ -39,7 +41,7 @@ import {
   unpackModule,
 } from "../wasm/physical/packed-code.js";
 import { toGcModule } from "../wasm/physical/packed-gc-form.js";
-import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
+import { withCopyingConcat } from "./linear-concat.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
 import { emitPart } from "./linked-parts.js";
@@ -70,15 +72,6 @@ function profiledBodies(profile: ColdRegionProfile, raw: FinishedModule): Map<nu
     index++;
   }
   return hashes;
-}
-
-/** The objects of linear memory have no texts that grow in shared data. */
-function withCopyingConcat(program: NeutralProgram): NeutralProgram {
-  if (!program.copyingConcat) return program;
-  const { concat, ...definition } = program.copyingConcat;
-  const place = physicalFunctionIndex(program, concat);
-  const functions = program.functions.map((fn, index) => (index === place ? { ...fn, ...definition } : fn));
-  return { ...program, functions };
 }
 
 const DROPPED: Pick<NeutralProgram["functions"][number], "locals" | "body"> = {
@@ -147,7 +140,8 @@ function lowerOnBodies(
   const neutral = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
   const module = lowerToLinear(neutral, { keepsPositions, nestedCalls, library });
   if (!hostServices) return { module, started: false };
-  return { module: withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library)), started: false };
+  const hosted = withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library), hostServices === "random");
+  return { module: hosted, started: false };
 }
 
 /** The program on a library that is finished already: the passes are for a closed module. */
@@ -262,11 +256,15 @@ export function lowerPreparedProgram(
     const shared = optimizes ? shareLocals(whole) : whole;
     if (backend === "linear") {
       const neutral = counted(unpackModule(shared));
-      const reserved = command ? hostAreaEnd(neutral) : undefined;
+      const buffered = options.directPage?.dynamic?.buffered;
+      if (buffered && (neutral.memories.length || usesSharedBytes(neutral)))
+        throw new Error("DOM buffer requires private memory");
+      const reserved = command ? hostAreaEnd(neutral) : buffered ? DOM_BUFFER.end : undefined;
       return lowerToLinear(neutral, { start, keepsPositions, reserved, nestedCalls });
     }
+    const framed = environment === "none" ? compactReferenceFrames(shared) : shared;
     return lowerToGc(
-      overflow !== undefined ? packModule(counted(unpackModule(shared)), keepsPositions, "neutral") : shared,
+      overflow !== undefined ? packModule(counted(unpackModule(framed)), keepsPositions, "neutral") : framed,
       start,
     );
   };
@@ -290,7 +288,9 @@ export function lowerPreparedProgram(
   if (!services && !separate && !usesSharedBytes(module)) return { module, started };
   // All three renumber functions, and read the numbers from GC instructions.
   const lowered = gcProgram(unpacked(module));
-  const finished = connectSharedBytes(services ? withHostServices(lowered, hidesTime) : lowered);
+  const finished = connectSharedBytes(
+    services ? withHostServices(lowered, hidesTime, services === "random", options) : lowered,
+  );
   if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
   return { module: finished, started };
 }

@@ -4,6 +4,7 @@ import {
   buildStringCharCodeAtDefinition,
   buildStringIsFlatDefinition,
 } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
+import { buildStringIndexOfUnitDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { stringLayout } from "./native-builtin-function-requests.js";
 import type { DeclaredSignature, NativeSourceObjectRow } from "./native-source-objects.js";
@@ -21,6 +22,11 @@ const ofString =
 
 /** (#9133) The unit of a string at an index, in one call and in the parts that a loop reads it with. */
 export const STRING_UNIT_ROWS = {
+  "js.object.string-index-of-unit": {
+    signature: ofString([I32], I32),
+    body: ({ kernel, flatten }, tx) =>
+      buildStringIndexOfUnitDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
+  },
   "js.object.string-char-code-at": {
     signature: ofString([I32], F64),
     body: ({ kernel, flatten }, tx) =>

@@ -201,6 +201,16 @@ export class PositionMap {
     return new PositionMap(this.edits, this.inner ? this.inner.compose(inner) : inner);
   }
 
+  /** The edits of each stage as data, the last one first. */
+  get stages(): readonly (readonly SourceEdit[])[] {
+    return [this.edits, ...(this.inner?.stages ?? [])];
+  }
+
+  /** The map that has these `stages`. */
+  static ofStages([edits = [], ...earlier]: PositionMap["stages"]): PositionMap {
+    return new PositionMap(edits, earlier.length > 0 ? PositionMap.ofStages(earlier) : undefined);
+  }
+
   /** True when this is the identity (no edits and no earlier stage). */
   get isIdentity(): boolean {
     return this.edits.length === 0 && (this.inner?.isIdentity ?? true);

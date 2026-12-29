@@ -4,7 +4,7 @@ import { hasPrivateFunctions } from "../../shared/script-global-names.js";
 import { ts } from "../../ts-api.js";
 import { namesBeforeScript, resolvesToSourceBinding } from "./ast-scope.js";
 import { proveTriviaShape } from "./ascii-trivia-shape.js";
-import { thisRead } from "./property-patterns.js";
+import { singleStatement, thisRead } from "./property-patterns.js";
 import { hasDynamicScope, isBindingSiteName, identifierWritesOf, stripParens } from "../../shared/binding-writes.js";
 
 export interface PrefixPlan {
@@ -26,8 +26,6 @@ const identifier = (expression: ts.Expression, name: string) => {
   const node = stripParens(expression);
   return ts.isIdentifier(node) && node.text === name;
 };
-const singleStatement = (stmt: ts.Statement): ts.Statement | undefined =>
-  ts.isBlock(stmt) ? (stmt.statements.length === 1 ? stmt.statements[0] : undefined) : stmt;
 
 function expressionOf(stmt: ts.Statement | undefined): ts.Expression | undefined {
   if (!stmt) return;

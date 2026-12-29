@@ -18,7 +18,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PACKAGE_ENTRIES = ["src/index.ts", "src/cli.ts", "src/runtime.ts", "src/optimize.ts", "src/threads.ts"];
+const PACKAGE_ENTRIES = [
+  "src/index.ts",
+  "src/cli.ts",
+  "src/runtime.ts",
+  "src/optimize.ts",
+  "src/threads.ts",
+  "src/part-worker.ts",
+];
 /**
  * - `stdlib`: compiled from its text, by path.
  * - `link`: a reader of the whole object format, not only of what the linker needs today.

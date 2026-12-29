@@ -6,6 +6,8 @@
  */
 import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
+import { unitInRange } from "./string-char-code-at-body.js";
+import type { NativeStringLayout } from "./string-layouts.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
@@ -243,17 +245,10 @@ export function buildDenseLength(d: DenseArrayTypes): Definition {
   return { locals, body: [{ op: "block", blockType: { kind: "empty" }, body }, i32Const(-1)] };
 }
 
-/**
- * (#9074) `(elements, index: i32) -> f64`: the Number at an index of the sequence of {@link buildDenseElements}, NaN for
- * everything else, a hole and an index past the end among them.
- */
-export function buildDenseNumber(d: DenseArrayTypes, boxedNumberTypeIdx: TypeHandle): Definition {
+/** The first argument is the dense storage, guarded by the caller. Even a
+ * valid array index can exceed capacity after a length extension. */
+function denseRead(d: DenseArrayTypes, read: NeutralInstr[], missing: NeutralInstr): Definition {
   const [elements, element] = [2, 3];
-  const held = (type: TypeHandle, number: NeutralInstr[]): NeutralInstr[] => [
-    get(element),
-    { op: "object.is", type },
-    ifEmpty([get(element), { op: "object.as", type }, ...number, { op: "return" }]),
-  ];
   return {
     locals: [
       { name: "elements", type: nullable(d.elementsTypeIdx) },
@@ -272,10 +267,59 @@ export function buildDenseNumber(d: DenseArrayTypes, boxedNumberTypeIdx: TypeHan
         { op: "sequence.get", type: d.elementsTypeIdx },
         { op: "value.to_object" },
         set(element),
-        ...held(SMALL_INTEGER, [{ op: "integer.unbox" }, { op: "f64.convert_i32_s" }]),
-        ...held(boxedNumberTypeIdx, [{ op: "record.get", type: boxedNumberTypeIdx, field: 0 }]),
+        ...read,
       ]),
-      f64Const(Number.NaN),
+      missing,
     ],
   };
+}
+
+/** A flat single-unit string yields its unit. A different length cannot match
+ * (-1). Holes, ropes and other values resume the ordinary loop (-2). */
+export function buildDenseUnit(d: DenseArrayTypes, layout: NativeStringLayout): Definition {
+  const element = 3,
+    flat = 4;
+  const type = layout.nativeStrTypeIdx;
+  const probe = denseRead(
+    d,
+    [
+      get(element),
+      { op: "object.is", type },
+      ifEmpty([
+        get(element),
+        { op: "object.as", type },
+        tee(flat),
+        { op: "record.get", type, field: 0 },
+        i32Const(1),
+        { op: "i32.ne" },
+        ifEmpty([i32Const(-1), { op: "return" }]),
+        ...unitInRange(layout, flat, false),
+        { op: "return" },
+      ]),
+    ],
+    i32Const(-2),
+  );
+  probe.locals.push({ name: "flat", type: nullable(type) });
+  return probe;
+}
+
+/**
+ * (#9074) `(elements, index: i32) -> f64`: the Number at an index of the sequence of {@link buildDenseElements}, NaN for
+ * everything else, a hole and an index past the end among them.
+ */
+export function buildDenseNumber(d: DenseArrayTypes, boxedNumberTypeIdx: TypeHandle): Definition {
+  const element = 3;
+  const held = (type: TypeHandle, number: NeutralInstr[]): NeutralInstr[] => [
+    get(element),
+    { op: "object.is", type },
+    ifEmpty([get(element), { op: "object.as", type }, ...number, { op: "return" }]),
+  ];
+  return denseRead(
+    d,
+    [
+      ...held(SMALL_INTEGER, [{ op: "integer.unbox" }, { op: "f64.convert_i32_s" }]),
+      ...held(boxedNumberTypeIdx, [{ op: "record.get", type: boxedNumberTypeIdx, field: 0 }]),
+    ],
+    f64Const(Number.NaN),
+  );
 }
