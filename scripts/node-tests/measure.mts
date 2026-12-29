@@ -10,7 +10,7 @@ import { readThrownValue } from "../lib/wasm-exn-render.mjs";
 import { END, needsRandomHost } from "../node-lib/commonjs.mts";
 import { NodeLibrary } from "../node-lib/lib-source.mts";
 import { decodeLibrary } from "../../src/compiler/program-library.ts";
-import { compileOnLibrary } from "../../tests/helpers/program-on-library.ts";
+import { compileModulesOnLibrary, compileOnLibrary } from "../../tests/helpers/program-on-library.ts";
 import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
 import { loadTestGraph, type TestGraph } from "./graph.mts";
 import { flagsOf } from "./source-facts.mts";
@@ -29,19 +29,27 @@ interface Refusal {
 /** Compiles `test`, on `library` where that has all it needs of Node. */
 async function compileProgram(
   tools: Toolchain,
-  { script, linked }: TestGraph,
+  { script, modules, linked }: TestGraph,
   source: NodeLibrary,
   library: StoredLibrary | undefined,
 ) {
-  if (script) {
-    const { builtins } = script.parts;
+  const parts = (script ?? modules)?.parts;
+  if (parts) {
+    const { builtins } = parts;
     const options = { ...PREPARED_JS_OPTIONS, ...NODE_SCRIPT_OPTIONS };
-    if (library && builtins.every((id) => library.builtins.has(id)))
-      return compileOnLibrary(script.onLibrary(), library.compiled, options);
-    // A small program without host calls can still compile as one script. A host call is private to the built-ins.
-    if (needsRandomHost(source, script.parts)) {
-      const compiled = decodeLibrary(await compileNodeLibrary(source, builtins));
-      return compileOnLibrary(script.onLibrary(), compiled, options);
+    const cached = library && builtins.every((id) => library.builtins.has(id)) ? library.compiled : undefined;
+    if (modules || cached || needsRandomHost(source, parts)) {
+      const compiled = cached ?? decodeLibrary(await compileNodeLibrary(source, builtins));
+      if (modules) {
+        const { files, entryKey, projectResolutions } = modules.onLibrary();
+        // A throw during ES evaluation escapes before the launcher can print its ending.
+        return compileModulesOnLibrary(files, entryKey, compiled, {
+          ...options,
+          projectResolutions,
+          exceptionKindExport: true,
+        });
+      }
+      return compileOnLibrary(script!.onLibrary(), compiled, options);
     }
   }
   const program = linked ?? script!.whole();
@@ -110,9 +118,10 @@ export async function measureFile(
   const flags = flagsOf(readFileSync(path, "utf8"));
   const source = new NodeLibrary(checkout);
   const test = loadTestGraph(path, checkout, source);
-  const { missingModules, sources, script, unverified } = test;
-  // A script tells of these where it asks for one.
-  const conditionalModules = script ? [] : test.conditionalModules;
+  const { missingModules, sources, unverified } = test;
+  // Both entry kinds report conditional requests at the end of the program.
+  const launched = test.script ?? test.modules;
+  const conditionalModules = launched ? [] : test.conditionalModules;
   const row = (observed: Omit<Observation, "missingModules" | "conditionalModules">): object => ({
     file,
     ...verdictOf({ missingModules, conditionalModules, ...observed }),
@@ -132,6 +141,6 @@ export async function measureFile(
   const lines: string[] = [];
   const thrown = runTest(tools, compiled, lines);
   if (thrown !== undefined) return { ...row({ thrown, unverified }), compileMs };
-  const ending = script ? endingOf(lines) : {};
+  const ending = launched ? endingOf(lines) : {};
   return { ...row({ ...ending, unverified: [...unverified, ...rejectedSources(sources)] }), compileMs };
 }

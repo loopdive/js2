@@ -10,8 +10,12 @@
  */
 function makeRequire(program, module, resolved) {
   const require = (specifier) => {
-    const target = resolved[specifier];
-    if (target === undefined) return program.requireBuiltin(specifier);
+    const target = Object.hasOwn(resolved, specifier) ? resolved[specifier] : undefined;
+    if (target === undefined) {
+      // Another program in the same build can have brought in a module this file cannot load.
+      if (program.requireBuiltin.library) program.requireBuiltin.library.missing(`the module '${specifier}'`);
+      return program.requireBuiltin(specifier);
+    }
     return target.file === undefined ? program.requireBuiltin(target.builtin) : load(program, target.file, module);
   };
   require.main = program.main;
@@ -25,10 +29,10 @@ function load(program, filename, parent) {
   const file = program.files[filename];
   const module = { id: filename, path: file.directory, exports: {}, filename, loaded: false, children: [] };
   program.cache[filename] = module;
-  if (parent === undefined) {
+  if (filename === program.entry) {
     module.id = ".";
     program.main = module;
-  } else parent.children.push(module);
+  } else parent?.children.push(module);
   try {
     if (file.json === undefined) {
       const require = makeRequire(program, module, file.resolved);
@@ -39,6 +43,36 @@ function load(program, filename, parent) {
     if (!module.loaded) delete program.cache[filename];
   }
   return module.exports;
+}
+
+// ES imports and createRequire share CommonJS's cache. An ES entry is never require.main.
+function modulesOf(program) {
+  const { files, requireBuiltin } = program;
+  const { library } = requireBuiltin;
+  library.evaluatingModules = true;
+  return {
+    builtin: (id) => requireBuiltin(id),
+    commonJS: (file) => load(program, file),
+    createRequire: (address) => {
+      const location = typeof address === "string" ? address : address?.href;
+      const filename =
+        typeof location === "string"
+          ? Object.keys(files).find(
+              (key) => files[key].url !== undefined && (key === location || files[key].url === location),
+            )
+          : undefined;
+      if (filename === undefined) {
+        library.gaps.push("createRequire outside the linked files");
+        throw new Error("Cannot resolve require from " + location);
+      }
+      return makeRequire(program, { filename, children: [] }, files[filename].resolved);
+    },
+    // The compiler evaluates the entry and its dependencies before calling finish.
+    finish: () => {
+      library.evaluatingModules = false;
+      library.enter(() => {});
+    },
+  };
 }
 
 // Like internal/process/pre_execution, expose only enabled aliases. process.js declares the names for
@@ -64,8 +98,9 @@ function setOptions(library, { execArgv, values }) {
  * Runs the file `main` of `files`. `onEnd` hears of the end of the program (`entry.js`); a program without Node's
  * modules ends with its script. `parts` holds js2's own that only a program with them has.
  */
-module.exports = function runMain({ files, main, globals, requireBuiltin, onEnd, parts, startup }) {
-  const script = () => load({ files, requireBuiltin, cache: { __proto__: null }, main: undefined }, main, undefined);
+module.exports = function runMain({ files, main, globals, requireBuiltin, onEnd, parts, startup, argv1 }) {
+  const program = { files, requireBuiltin, cache: { __proto__: null }, main: undefined, entry: main };
+  const script = () => load(program, main);
   if (parts === undefined) {
     try {
       script();
@@ -78,8 +113,9 @@ module.exports = function runMain({ files, main, globals, requireBuiltin, onEnd,
   }
   const { library } = requireBuiltin;
   if (startup) setOptions(library, startup);
-  library.process.argv.push("node", main);
+  library.process.argv.push("node", argv1);
   parts.createEntry(requireBuiltin, onEnd);
   parts.defineGlobals(globals, requireBuiltin);
+  if (files[main].url !== undefined) return modulesOf(program);
   library.enter(script);
 };

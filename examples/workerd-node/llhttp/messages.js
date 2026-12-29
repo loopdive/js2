@@ -1,23 +1,15 @@
 "use strict";
-// Replace only the MessageParser binding in this build. Socket 5 is the
-// per-request llhttp reactor. Replies are [event, first, second] records.
+// Callback records are triples of 32-bit words. The transport is chosen at build time.
 const { library } = requireBuiltin;
 const { calls, WORDS, BYTES, BYTES_SIZE, storeNumber, storeBytes, loadWord } = library.internalBinding("wasi");
 const { ParseFailure } = library.internalBinding("http/grammar");
-function events(bytes) {
+function events(bytes, output) {
   if (bytes.length > BYTES_SIZE) throw new Error("llhttp input exceeds shared buffer");
-  const vector = WORDS + 16;
-  storeBytes(BYTES, bytes, 0, bytes.length);
-  storeNumber(vector, BYTES);
-  storeNumber(vector + 4, bytes.length);
-  if (calls.fd_write(5, vector, 1, WORDS) !== 0 || loadWord(WORDS) !== bytes.length)
-    throw new Error("llhttp input failed");
-  storeNumber(vector + 4, BYTES_SIZE);
-  if (calls.fd_read(5, vector, 1, WORDS) !== 0) throw new Error("llhttp events failed");
-  const end = BYTES + loadWord(WORDS);
-  if (end > BYTES + BYTES_SIZE || (end - BYTES) % 12) throw new Error("Invalid llhttp events");
+  if (storeBytes(BYTES, bytes, 0, bytes.length) !== bytes.length) throw new Error("Short llhttp input");
+  const size = transfer(bytes);
+  if (size < 0 || size > BYTES_SIZE || size % 12) throw new Error("Invalid llhttp events");
   const out = [];
-  for (let at = BYTES; at < end; at += 4) out.push(loadWord(at));
+  for (let at = output; at < output + size; at += 4) out.push(loadWord(at));
   return out;
 }
 function text(bytes, from, end) {
@@ -32,6 +24,7 @@ class MessageParser {
   }
   start(isRequest, leniency, limit) {
     if (!isRequest || leniency) throw new Error("Only strict requests in llhttp demo");
+    this.output = begin();
     this.isRequest = true;
     this.upgrade = false;
     this.isPaused = false;
@@ -46,7 +39,7 @@ class MessageParser {
     this.bytes = bytes;
     this.stopped = false;
     this.next = [];
-    const out = events(bytes);
+    const out = events(bytes, this.output);
     for (let i = 0; i < out.length; i += 3) {
       const op = out[i],
         a = out[i + 1],
@@ -70,6 +63,7 @@ class MessageParser {
         this.sink.onHeadersComplete();
       } else if (op === 7) this.sink.onBody(a, b);
       else if (op === 8) {
+        complete();
         this.done = true;
         this.sink.onMessageComplete();
       } else throw new Error("Unknown llhttp event");

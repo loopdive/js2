@@ -347,6 +347,11 @@ bzip2/libbzip2 version 1.0.8 of 13 July 2019
 
 --------------------------------------------------------------------------
 
+# SQLite 3.55.0
+
+SQLite is in the public domain. See https://www.sqlite.org/copyright.html
+https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz
+
 # libffi 3.5.2
 
 libffi - Copyright (c) 1996-2025  Anthony Green, Red Hat, Inc and others.

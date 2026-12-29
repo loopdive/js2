@@ -55,6 +55,27 @@ const greeter = {
 };
 
 describe("#10103 Python in CPython's interpreter", { timeout: 60_000 }, () => {
+  it("#10364 reports the guest library and WASI build to Python packages", async () => {
+    const program = `import _imp, os, platform, struct, sys, sysconfig
+print(repr(sys.executable), platform.libc_ver())
+print(sys._stdlib_dir, sysconfig.get_path("stdlib"), os.path.isfile(os.path.join(sys._stdlib_dir, "os.py")))
+get = sysconfig.get_config_var
+print(get("MULTIARCH"), get("SOABI"), get("EXT_SUFFIX") == _imp.extension_suffixes()[0])
+print(get("SIZEOF_VOID_P"), struct.calcsize("P"), get("SIZEOF_LONG"))
+print(get("Py_DEBUG"), get("Py_GIL_DISABLED"), get("ABIFLAGS") == sys.abiflags)
+print(get("CC"), get("LDSHARED"))`;
+    const { output, error } = await run(program);
+    expect(error).toBeUndefined();
+    expect(output.trimEnd().split("\n")).toEqual([
+      "'' ('', '')",
+      "/python/lib/python3.14 /python/lib/python3.14 True",
+      "wasm32-wasi cpython-314-wasm32-wasi True",
+      "4 4 4",
+      "0 0 True",
+      "clang --target=wasm32-wasip1 clang --target=wasm32-wasip1 -shared",
+    ]);
+  });
+
   it("runs what js2 does not compile", async () => {
     const program = `
 import functools, re

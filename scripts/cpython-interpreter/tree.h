@@ -10,6 +10,8 @@ struct inode {
   uint64_t number, accessed, modified, changed;
   uint32_t links;   // names in the directory table
   uint32_t entries; // also counts removed entries held open
+  uint16_t mode;    // permission bits, shared by hard links
+  bool symlink;     // data holds the target as written, relative to each link's parent
 };
 
 /** One directory entry. A folder has a trailing slash. Implicit package folders have no entry. */

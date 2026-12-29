@@ -72,7 +72,6 @@ __wasi_errno_t __wasi_fd_sync(__wasi_fd_t fd) { return 0; }
   __wasi_errno_t name(__VA_ARGS__) { return error; }
 REFUSED(__wasi_fd_allocate, __WASI_ERRNO_ROFS, __wasi_fd_t f, __wasi_filesize_t o, __wasi_filesize_t s)
 REFUSED(__wasi_fd_fdstat_set_rights, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, __wasi_rights_t b, __wasi_rights_t i)
-REFUSED(__wasi_path_symlink, __WASI_ERRNO_ROFS, const char *p, __wasi_fd_t f, const char *q)
 REFUSED(__wasi_sock_accept, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, __wasi_fdflags_t g, __wasi_fd_t *r)
 REFUSED(__wasi_sock_recv, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, const __wasi_iovec_t *i, size_t n, __wasi_riflags_t g,
         __wasi_size_t *s, __wasi_roflags_t *r)
