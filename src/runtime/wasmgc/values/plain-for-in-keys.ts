@@ -4,9 +4,11 @@
  * enumerable property: its own enumerable names in creation order. Nothing inherited can be listed then, and nothing
  * can be hidden, so no list of seen keys is needed. Every other receiver takes the general walk behind this.
  */
-import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
+  block,
+  objectIs,
   i32Const as n,
   i32Local,
   ifEmpty,
@@ -32,6 +34,7 @@ import {
   type PlainObjectOperands,
   refuseGlobalObject,
   refuseUnlessName,
+  refuseUnlessData,
   SCAN_DEPTH,
   scanSlots,
 } from "./plain-own-entries.js";
@@ -39,11 +42,14 @@ import {
 /** Names come from an array over all numbers the object gave to keys: as many as this per key, beside its table's length. */
 const NUMBERS_PER_KEY = 4;
 
+const receiverSlots = (d: PlainObjectOperands) => ({
+  ...scanSlots(d),
+  parent: { name: "plainParent", type: nullableRef(d.objectTypeIdx) },
+  link: { name: "plainLink", type: nullableRef(d.objectTypeIdx) },
+});
 const slotTable = (d: PlainObjectOperands, first: number) =>
   localSlotTable(first, {
-    ...scanSlots(d),
-    parent: { name: "plainParent", type: nullableRef(d.objectTypeIdx) },
-    link: { name: "plainLink", type: nullableRef(d.objectTypeIdx) },
+    ...receiverSlots(d),
     names: { name: "plainNames", type: nullableRef(d.vectorArrayTypeIdx) },
     span: i32Local("plainSpan"),
     count: i32Local("plainCount"),
@@ -51,7 +57,7 @@ const slotTable = (d: PlainObjectOperands, first: number) =>
 type Slots = ReturnType<typeof slotTable>["at"];
 
 /** Leaves the block around it where the receiver or an object on its chain is not a plain one or would add a key. */
-function admitReceiver(d: PlainObjectOperands, at: Slots): NeutralInstr[] {
+function admitReceiver(d: PlainObjectOperands, at: Omit<Slots, "names" | "span">): NeutralInstr[] {
   const { owner, parent, link } = at;
   const plain = { objectType: d.objectTypeIdx, stringWrapperType: d.stringWrapperType };
   const fail = (depth: number): NeutralInstr => ({ op: "br_if", depth });
@@ -166,6 +172,41 @@ export function plainForInKeys(d: PlainObjectOperands, first: number): { locals:
         blockType: { kind: "empty" },
         body: [...admitReceiver(d, at), ...collectNames(d, at), ...returnNames(d, at)],
       },
+    ],
+  };
+}
+
+/** Order is immaterial when the only action is to count truthy data. On a
+ * miss no accessor or conversion with user effects has run. */
+export function countTruthyEntries(
+  d: PlainObjectOperands,
+  truth: FuncHandle | undefined,
+): { locals: LocalDef[]; body: NeutralInstr[] } {
+  if (truth === undefined) return { locals: [], body: [n(-1)] };
+  const { locals, at } = localSlotTable(1, { ...receiverSlots(d), count: i32Local("plainCount") });
+  const { owner, count } = at;
+  return {
+    locals,
+    body: [
+      block([
+        ...admitReceiver(d, at),
+        ...eachEntry(d, at, owner, [
+          ...refuseUnlessData(d, at, SCAN_DEPTH),
+          ...entryField(d, at, PROP_ENTRY_FIELD.key),
+          objectIs(d.propertySymbolType),
+          { op: "br_if", depth: SCAN_DEPTH },
+          get(count),
+          ...entryValue(d, at, PROP_ENTRY_FIELD.value),
+          { op: "call", funcIdx: truth },
+          { op: "i32.eqz" },
+          { op: "i32.eqz" },
+          { op: "i32.add" },
+          set(count),
+        ]),
+        get(count),
+        { op: "return" },
+      ]),
+      n(-1),
     ],
   };
 }
