@@ -94,7 +94,7 @@ function literalArrayReads(
 /** Record initializers delimit runs. Within a run, isolate single-use literals before grouping adjacent ordinary accesses. */
 export function memberBuffers(
   fn: IrFunction,
-  b: MemberAccessBuilders,
+  b: MemberAccessBuilders & { readonly foldLiteralEdits: boolean },
   lower: (instr: IrInstr) => IrInstr[],
   group: boolean | undefined,
   {
@@ -130,5 +130,6 @@ export function memberBuffers(
       ? fixedMemberPairs(b, choices, loopReads, useCounts, isCallee, slot, ordinary)
       : ordinary;
   const lowerRun = readsLiteral && synchronous ? literalArrayReads(b, choices, useCounts, isCallee, pairs) : pairs;
-  return (buffer) => legalizeFreshOrdinaryRecordWrites(buffer, b.definitions, b.fresh, lowerRun);
+  return (buffer) =>
+    legalizeFreshOrdinaryRecordWrites(buffer, b.definitions, b.fresh, lowerRun, synchronous && b.foldLiteralEdits);
 }
