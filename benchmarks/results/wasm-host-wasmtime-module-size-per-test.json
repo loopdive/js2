@@ -93,8 +93,8 @@
   {
     "name": "Linear memory",
     "path": "string-hash",
-    "value": 10996,
-    "label": "11.0 kB",
+    "value": 11110,
+    "label": "11.1 kB",
     "jsUs": 238
   },
   {
