@@ -1617,10 +1617,7 @@ export interface IrInstrWhileLoop extends IrInstrBase, IrLoopCarried {
 /**
  * Slice 12 (#1280) — `for (init; cond; update) body` loop.
  *
- * The init clause is emitted by the from-ast layer as ordinary IR
- * statements BEFORE the `for.loop` instr (init is just a let-decl or
- * an assignment expression statement, no special encoding needed).
- * The instr carries cond, body, update.
+ * Initialization is ordinary IR before the loop. Each continue runs the update before the next test.
  *
  * Lowering pattern:
  *   block
@@ -1638,6 +1635,8 @@ export interface IrInstrWhileLoop extends IrInstrBase, IrLoopCarried {
  * Result: void (`result: null`).
  */
 export interface IrInstrForLoop extends IrInstrBase, IrLoopCarried {
+  /** Before legalization this loop only joined truthy property names with a one-unit separator. */
+  readonly joinsTruthyKeys?: true;
   readonly kind: "for.loop";
   /** Instructions that compute the condition. Re-evaluated per iteration. */
   readonly cond: readonly IrInstr[];
