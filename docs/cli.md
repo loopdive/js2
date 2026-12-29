@@ -701,6 +701,32 @@ The engine copies UTF-16 code units at the boundary. Internal string layouts
 stay unchanged. The linear adapter uses a temporary packed array and retains
 at most 128 KiB of array data per instance for reuse. Larger arrays are temporary.
 
+### `--direct-intl`
+
+On JS hosts, `directIntl: true` enables direct constructor and method imports for
+`Intl.NumberFormat`, `Intl.DateTimeFormat` and `Intl.Collator`. Each declaration
+creates its own formatter in the host realm. A private Wasm `externref` global
+keeps it alive for repeated calls in that instance. The JS runtime supplies the
+imports through `buildCompiledImports`. Use `instantiateWasm` and
+`wrapCompiledExports` as above. The option enables the JS string adapter on
+specialized modules and needs the same engine support on both targets.
+
+```ts
+const amount = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+export function price(value: number): string {
+  return amount.format(value);
+}
+```
+
+The compiler specializes private top-level `const` declarations in single-file
+programs with literal locales and options. Calls must be `format(number)` or
+`compare(string, string)`. A receiver that escapes, a dynamic configuration,
+a different Intl method, or an unsupported use leaves the internal library in
+place. The optimization also skips programs with exception handlers, source
+maps, restricted clocks or hardened built-ins. Assume stable standard host
+methods. Locale data, defaults, time zones and errors come from the host.
+WASI and native builds ignore the option.
+
 ### `--hide-time`
 
 For code you do not trust, with every target: the program cannot measure how long its own code runs.

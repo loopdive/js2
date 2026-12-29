@@ -811,7 +811,6 @@ export function programObjects(
   let readsDescriptors = readsGlobal("Object") || readsGlobal("Reflect");
   let mathOwnProperties = readsGlobal("Math");
   let foldsObjectStatic = false;
-  let readsObjectValue = readsGlobal("Object");
   let withEnvironment = false;
   const [memberNames, lazyIteratorNames] = [new Set<string>(), new Set<string>()];
   let [storesAccessor, namesArrayIterationKind] = [false, false];
@@ -834,8 +833,7 @@ export function programObjects(
     foldsObjectStatic = true;
   });
   const isFoldedTagName = foldedTagNameTest(globals);
-  // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
-  const staticValues = new Set<string>();
+  const objects = objectUseSurvey(readsGlobal("Object"), wrappers);
   const madeFunctions: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
@@ -891,13 +889,7 @@ export function programObjects(
         iterates ||= iteratesArgument(ctor);
       }
     }
-    if (ctor?.family === "object") {
-      readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier) || isWrittenObject(node as ts.Identifier);
-      objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
-      if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
-    }
-    const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
-    if (objectStatic === "assign" && mayAssignToString(node as ts.CallExpression)) wrappers.add("String");
+    const objectStatic = objects.note(node, read);
     present ||= ts.isObjectLiteralExpression(node) || objectStatic !== undefined;
     if (spreadCall || makesRealmArray(objectStatic)) realmFamilies.add("array");
     rootless ||= objectStatic === "groupBy" || isImportMeta(node);
@@ -950,6 +942,7 @@ export function programObjects(
     forEachPart(node, lane.needs, visit);
   };
   sourceFiles.forEach(visit);
+  const { staticValues, readsObjectValue, fixedDataSites } = objects;
   reserveGlobalNames(readsGlobal, storedGlobals, realmFamilies, wrappers, methodValues);
   const passed = handsOnConstructor ? spelledConstructors(sourceFiles, ({ family }) => realmFamilies.has(family)) : [];
   for (const { name } of [...globalConstructors, ...passed]) methodValues.add(name);
@@ -1064,6 +1057,7 @@ export function programObjects(
     wrappers,
     mayHoldStringObjects,
     staticValues: heldStatics,
+    ...(fixedDataSites >= 2 && { mayFixNestedData: true as const }),
     deletes,
     createsFromPrototype,
     // A key built at run time names it too, where an object that has it can be read by one.
@@ -1443,6 +1437,25 @@ function reserveArrayWrappers(
     for (const name of PRIMITIVE_OBJECT_CONSTRUCTORS)
       if (name !== "String" || methodValues.has("concat") || borrowsForString()) wrappers.add(name);
   }
+}
+
+function objectUseSurvey(readsObjectValue: boolean, wrappers: Set<PrimitiveObjectConstructor>) {
+  // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
+  const survey = { staticValues: new Set<string>(), readsObjectValue, fixedDataSites: 0, note };
+  function note(node: ts.Node, read: RealmRead | undefined) {
+    if (read?.ctor?.family === "object") {
+      const identifier = node as ts.Identifier;
+      survey.readsObjectValue ||= !isInertIntrinsicUse(identifier) || isWrittenObject(identifier);
+      objectWraps(identifier).forEach((kind) => wrappers.add(kind));
+      if (read.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) survey.staticValues.add(read.member);
+    }
+    if (!ts.isCallExpression(node)) return;
+    const name = nativeObjectStaticCall(node, () => true)?.name;
+    if (name === "freeze" || name === "defineProperty" || name === "defineProperties") survey.fixedDataSites++;
+    if (name === "assign" && mayAssignToString(node)) wrappers.add("String");
+    return name;
+  }
+  return survey;
 }
 
 // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.

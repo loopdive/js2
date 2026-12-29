@@ -112,7 +112,7 @@ type LiteralKey = (
 
 /** The access of a computed key the receiver itself holds; the names the realm left out go through the whole one. */
 const ownDataAccess =
-  (literalKey: LiteralKey, access: "read" | "write"): NativeSourceObjectOperation["body"] =>
+  (literalKey: LiteralKey, access: keyof typeof OWN_DATA_MISS): NativeSourceObjectOperation["body"] =>
   (dependencies, tx) => {
     const { kernel, unheld, flatten } = dependencies;
     if (!unheld) return { locals: [], body: [OWN_DATA_MISS[access]] };
@@ -143,6 +143,7 @@ export function guardedDataRows(
   | "js.object.keep-key-hash"
   | "js.object.try-array-has-own"
   | "js.object.try-read-own-data"
+  | "js.object.try-read-fixed-data"
   | "js.object.try-write-own-data"
   | "js.object.try-copy-own-data"
   | "js.object.try-copy-four-own-data"
@@ -200,6 +201,10 @@ export function guardedDataRows(
     "js.object.try-read-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
       body: ownDataAccess(literalKey, "read"),
+    },
+    "js.object.try-read-fixed-data": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ownDataAccess(literalKey, "fixed"),
     },
     "js.object.try-write-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },

@@ -35,8 +35,8 @@ const builtin = (name: string, params: readonly ValType[], result: ValType): Hos
 export const stringLength = builtin("length", [REF], I32);
 export const pageText = { ...EMBEDDER_PAGE_TEXT, provenance: EMBEDDER_PAGE_TEXT, params: [REF], results: [REF] };
 const mailbox = (module: Module) => ensureGlobal(module, B + MAILBOX, REF, { op: "ref.null.extern" });
-const store = (module: Module): Instr => ({ op: "global.set", index: mailbox(module) });
-const take = (module: Module): Instr[] => [
+export const store = (module: Module): Instr => ({ op: "global.set", index: mailbox(module) });
+export const take = (module: Module): Instr[] => [
   { op: "global.get", index: mailbox(module) },
   { op: "ref.null.extern" },
   store(module),
