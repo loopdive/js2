@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** A private for-in snapshot for a literal layout. The snapshot contains only immutable strings, never field values. */
 import { arrayIndexOfKey } from "../../../shared/contracts/array-index.js";
-import { NATIVE_OBJECT_INITIAL_CAPACITY as capacity } from "../../../shared/contracts/ordinary-record-layout.js";
 import {
   block,
   unlessSame,
@@ -22,6 +21,7 @@ import type { PackedCode, PackedFunction, PackedStorage } from "../../../wasm/ph
 import type { LiteralTableSlots } from "./literal-tables.js";
 
 interface Layout {
+  size: number;
   keys: number[];
   places: number[];
 }
@@ -62,7 +62,7 @@ type Site = NonNullable<ReturnType<typeof snapshotSite>>;
 function probe(
   d: LiteralTableSlots,
   owner: number,
-  { keys, places }: Layout,
+  { keys, places, size }: Layout,
   index: number,
   map: number,
 ): NeutralInstr {
@@ -89,7 +89,7 @@ function probe(
     miss,
     get(map),
     { op: "sequence.length" },
-    n(capacity),
+    n(size),
     { op: "i32.ne" },
     miss,
     ...keys.flatMap((key, i): NeutralInstr[] => [
@@ -128,7 +128,7 @@ function snapshot({ vector, names }: Site, keys: number[]) {
 export class LiteralKeyLists {
   readonly #layouts = new Map<number, Layout | null>();
   constructor(readonly plan: NonNullable<LiteralTableSlots["keyLists"]>) {}
-  observe(code: PackedCode, entries: readonly { text: string; key: number }[]) {
+  observe(code: PackedCode, entries: readonly { text: string; key: number }[], size: number) {
     const count = entries.length;
     if (
       count < 2 ||
@@ -140,11 +140,11 @@ export class LiteralKeyLists {
     const keys = entries.map((e) => code.word(e.key, 0));
     const previous = this.#layouts.get(count);
     if (previous) {
-      if (previous.keys.some((k, i) => keys[i] !== k)) this.#layouts.set(count, null);
+      if (previous.size !== size || previous.keys.some((k, i) => keys[i] !== k)) this.#layouts.set(count, null);
       return;
     }
     const places: number[] = [];
-    this.#layouts.set(count, { keys, places });
+    this.#layouts.set(count, { keys, places, size });
     return places;
   }
   install(mod: PackedStorage, d: LiteralTableSlots) {

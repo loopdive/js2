@@ -1330,6 +1330,7 @@ export function requireCompletedNativeRuntimeSlots(
               ...storage,
               literal,
               define,
+              set,
               fields: firstSlot(k.layouts.object),
               element: batchElement,
               boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
