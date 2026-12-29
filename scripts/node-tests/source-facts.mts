@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What one source of a program names and leaves unproven, read from its syntax. */
 import { CreatedRequire } from "../../src/cjs-created-require.ts";
+import { isWrapperName, memberName, requireCall } from "../../src/cjs-wrapper-names.ts";
 import { lexicalVariableDeclarationOf } from "../../src/ir/analysis/ast-scope.ts";
 import { isModuleStatement, type ModuleStatement } from "../../src/node-library/module-statements.ts";
 import { isImportMeta } from "../../src/shared/new-target-reads.ts";
@@ -20,6 +21,8 @@ export interface ModuleReference {
 }
 
 export interface SourceFacts {
+  /** Literal require.resolve requests, which query names without executing files. */
+  readonly lookups: ReadonlySet<string>;
   /** The modules the source names, in source order. */
   readonly references: readonly ModuleReference[];
   readonly unverified: ReadonlySet<string>;
@@ -60,24 +63,42 @@ const runsConditionally = (node: ts.Node): boolean =>
   ts.isSwitchStatement(node) ||
   ts.isIterationStatement(node, false);
 
+function lookupOf(receiver: ts.Node): string | undefined {
+  const access = receiver.parent;
+  if (
+    !(ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) ||
+    access.expression !== receiver ||
+    memberName(access) !== "resolve"
+  )
+    return;
+  const request = requireCall(access);
+  return request?.call.arguments.length === 1 ? request.specifier : undefined;
+}
+
 /** Only the local require made by createRequire gets a binding in an ES module. */
 function createdNames(source: ts.SourceFile) {
   const uses = CreatedRequire.of(source);
   if (!uses) return undefined;
   const calls = new Map(uses.requires.map(({ call, specifier }) => [call, specifier]));
-  const declarations = new Set(
-    [...calls.keys()].flatMap(({ expression }) => {
-      if (!ts.isIdentifier(expression)) return [];
-      const declaration = lexicalVariableDeclarationOf(expression);
-      return declaration ? [declaration] : [];
-    }),
-  );
+  const names = new Set<ts.Node>([...calls.keys()].map(({ expression }) => expression));
+  // A file can re-export the creator. Calls on its result still need a statically resolved target.
+  let escapes = uses.passesRequire;
+  for (const { what, node } of uses.unsupported) {
+    if (what === "createRequire") continue;
+    if (
+      what === "require.resolve" &&
+      (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+      lookupOf(node.expression) !== undefined
+    )
+      names.add(node.expression);
+    else if (what === "require.cache" && ts.isIdentifier(node)) names.add(node);
+    else escapes = true;
+  }
+  const declarations = new Set([...names].filter(ts.isIdentifier).map(lexicalVariableDeclarationOf));
   const bound = (node: ts.Node) =>
     ts.isIdentifier(node) &&
-    ((ts.isCallExpression(node.parent) && node.parent.expression === node && calls.has(node.parent)) ||
-      (ts.isVariableDeclaration(node.parent) && declarations.has(node.parent)));
-  // A file can re-export the creator. Calls on its result still need a statically resolved target.
-  const escapes = uses.passesRequire || uses.unsupported.some(({ what }) => what !== "createRequire");
+    (names.has(node) ||
+      (ts.isVariableDeclaration(node.parent) && node.parent.name === node && declarations.has(node.parent)));
   return { calls, bound, escapes };
 }
 
@@ -86,10 +107,16 @@ export function sourceFacts(fileName: string, text: string): SourceFacts {
   const inModule = isEsModule(source);
   const created = inModule ? createdNames(source) : undefined;
   const references: ModuleReference[] = [];
+  const lookups = new Set<string>();
   const unverified = new Set<string>();
   if (created?.escapes) unverified.add("unresolved use of a created require");
   const withoutLoader = new Set<string>();
   const visit = (node: ts.Node, conditional: boolean): void => {
+    const lookup =
+      ts.isIdentifier(node) && (inModule ? created?.bound(node) : isWrapperName(node, "require", source))
+        ? lookupOf(node)
+        : undefined;
+    if (lookup !== undefined) lookups.add(lookup);
     const byName = ts.isCallExpression(node) ? created?.calls.get(node) : undefined;
     const specifier = byName ?? specifierOf(node);
     const declaration = isModuleStatement(node) ? node : undefined;
@@ -98,6 +125,7 @@ export function sourceFacts(fileName: string, text: string): SourceFacts {
     const reason = unverifiedInProgram(node, inModule);
     if (reason) {
       const provided =
+        lookup !== undefined ||
         declaration ||
         created?.bound(node) ||
         (isImportMeta(node) &&
@@ -109,6 +137,7 @@ export function sourceFacts(fileName: string, text: string): SourceFacts {
   };
   visit(source, false);
   return {
+    lookups,
     references,
     unverified,
     esModule: inModule,
