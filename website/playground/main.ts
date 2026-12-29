@@ -10,7 +10,8 @@ import {
   ModuleResolutionKind as MonacoModuleResolutionKind,
 } from "monaco-editor/esm/vs/language/typescript/monaco.contribution.js";
 import tsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
-import * as ts from "typescript";
+import { ts } from "../../src/frontend/typescript.js";
+import { loadTypescriptPackage } from "../../src/frontend/typescript-package.js";
 import { isPythonFile } from "../../src/compiler/python-files.js";
 import type { CompileResult } from "../../src/index.js";
 import { renderBackendSwitch, selectedBackend } from "./backend-switch.js";
@@ -46,7 +47,7 @@ import { optimizeInWorker } from "./optimizer.js";
 import { EditorProgram } from "./program.js";
 import { linkedProgram } from "./program-link.js";
 import { PythonPrompt } from "./python-prompt.js";
-import { eraseTypesPreservingOffsets } from "./ts-erase-types.js";
+import { javascriptForAst } from "./ts-erase-types.js";
 import DEFAULT_SOURCE from "./examples/dom/calendar.ts?raw";
 
 const rawEquivTestModules = import.meta.glob(
@@ -2216,6 +2217,7 @@ async function loadBenchmarkJsFunctions(
 ): Promise<{ funcs: Record<string, Function>; dispose: () => void }> {
   const { entry } = program;
   const { [entry]: entrySource, ...others } = program.sources();
+  await loadTypescriptPackage();
   const urlOf = (source: string): string => {
     const { outputText } = ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
@@ -2877,7 +2879,7 @@ function queueSidebarRefresh(): void {
 
 // ─── AST explorer (acorn, compiled to Wasm by this compiler) ────────────────
 const astExplorer = new AstExplorer();
-let astLoadStarted = false;
+let astState: "idle" | "loading" | "ready" = "idle";
 let astDecorations: monaco.editor.IEditorDecorationsCollection | null = null;
 
 function astHighlight(range: { start: number; end: number } | null): void {
@@ -2913,37 +2915,9 @@ astExplorer.onNodeSelect = (range) => {
   });
 };
 
-/**
- * The JavaScript the AST panel should parse.
- *
- * acorn parses JavaScript; the editor holds TypeScript. Erase the TS-only
- * syntax by blanking it with spaces, which keeps every remaining character at
- * its ORIGINAL offset — so a node's range still points at the editor text and
- * hover/click keep working. Constructs that need code generation rather than
- * deletion (enum, namespace, parameter properties) can't be blanked; those fall
- * back to a real transpile, which is correct JS at shifted offsets.
- */
-function javascriptForAst(editorSource: string): { code: string; mapsToEditor: boolean } {
-  try {
-    const erased = eraseTypesPreservingOffsets(ts, editorSource, "playground.ts");
-    if (erased && !erased.unsupported) return { code: erased.code, mapsToEditor: true };
-  } catch {
-    // A malformed source can trip the eraser's AST walk; transpile instead.
-  }
-  try {
-    const out = ts.transpileModule(editorSource, {
-      compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, removeComments: false },
-      reportDiagnostics: false,
-    });
-    return { code: out.outputText, mapsToEditor: false };
-  } catch {
-    // Give acorn the raw text and let it report the real syntax error.
-    return { code: editorSource, mapsToEditor: true };
-  }
-}
-
 /** Feed the explorer. Cheap when nothing changed. */
 function updateAstPanel(): void {
+  if (astState !== "ready") return;
   if (isPythonFile(inputFile.path)) return astExplorer.clear("This tab shows JavaScript and TypeScript only.");
   const { code, mapsToEditor } = javascriptForAst(inputFile.model.getValue());
   astExplorer.setSource(code, mapsToEditor);
@@ -3078,13 +3052,19 @@ layout.onMount = (panelId: string, tabId: string, contentEl: HTMLElement) => {
     contentEl.appendChild(def.element);
     if (tabId === "test262") loadTest262();
     if (tabId === "python") pythonPrompt.load();
-    // Lazy-load the compiled acorn parser on first mount — it is a 370 KB
-    // download, so no session that never opens the tab pays for it.
-    if (tabId === "ast" && !astLoadStarted) {
-      astLoadStarted = true;
-      astExplorer.load().then(updateAstPanel, (error) => {
-        astExplorer.clear(`Could not load the compiled parser: ${error instanceof Error ? error.message : error}`);
-      });
+    if (tabId === "ast" && astState === "idle") {
+      astState = "loading";
+      // Edits during loading are rendered from the current model once both parsers are ready.
+      Promise.all([astExplorer.load(), loadTypescriptPackage()]).then(
+        () => {
+          astState = "ready";
+          updateAstPanel();
+        },
+        (error) => {
+          astState = "idle";
+          astExplorer.clear(`Could not load the AST panel: ${error instanceof Error ? error.message : error}`);
+        },
+      );
     }
   }
 };

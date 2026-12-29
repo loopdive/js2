@@ -41,6 +41,7 @@ import {
   emitAsciiWordEntryAt,
 } from "./strings/ascii-prefix-lowering.js";
 import { vectorMethodCall } from "./arrays/vector-methods.js";
+import { lowerProjectedScan, storeWithScan } from "./arrays/projected-scan-lowering.js";
 import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
 import { emitBackwardArrayScan, type BackwardMaskBinding } from "./arrays/backward-array-scan.js";
 import { emitScopeScanGuards } from "./arrays/scope-scan-lowering.js";
@@ -199,6 +200,7 @@ import {
 } from "./arrays/array-prototype-borrow-call.js";
 import { REGEXP_CARRIER_METHODS } from "./regexp/regexp-runtime-contract.js";
 import { makesRealmRegExp, nativeStaticRegExpBuilt, regExpPairOf } from "./regexp/regexp-literal-admission.js";
+import { internFactoryPattern } from "./regexp/regexp-factory.js";
 import { lowerHoleyArrayFilter } from "./array-methods/holey-filter.js";
 import { matchRegExpCarrierCall, type RegExpCarrierCall } from "../shared/regexp-static.js";
 // (#1373b C-1) Leaf-module async helpers (no codegen/index cycle).
@@ -984,6 +986,10 @@ function lowerFrameFunction(
   lowerGeneratorClosureStart((body) => lowerStatementList(statements, body), undefined, self, cx, frameKindOf(fn));
 }
 
+function loweringOracle({ oracle, checker }: Pick<LowerCtx, "oracle" | "checker">) {
+  return oracle ?? (checker && checkerOracleOf(checker));
+}
+
 export function lowerFunctionAstToIr(
   fn:
     | ts.FunctionDeclaration
@@ -1238,7 +1244,6 @@ export function lowerFunctionAstToIr(
   const ownedStringAppendSymbols = collectOwnedStringAppendSymbols(fn.body, options, dynamicStringLocals);
   const i32PureNames = i32PureNamesOf(fn, options.resolver, dynamicStringLocals);
   const i32Slots = answersFrame ? undefined : i32SlotsOf(fn, options.resolver, mutatedLets);
-  const oracle = options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined);
   const cx: LowerCtx = {
     ...sourceScope,
     builder,
@@ -1276,7 +1281,7 @@ export function lowerFunctionAstToIr(
     i32PureNames,
     i32Slots,
     ownedStringAppendSymbols,
-    emptyArrayInference: inferEmptyArrayElementTypes(fn, oracle, plannedExactInt32Proof(i32Slots)),
+    emptyArrayInference: inferEmptyArrayElementTypes(fn, loweringOracle(options), plannedExactInt32Proof(i32Slots)),
     // (#2972) statically-known literal string lengths — proven-in-bounds
     // string element reads (`hex[(n >> 4) & 0xf]`) consult this.
     stringLiteralLens: collectStringLiteralLens(fn),
@@ -3449,6 +3454,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     moduleBinding || content || promoteI32Slot ? undefined : boxedForOtherStores(d, d.initializer, value, cx);
   if (moduleBinding) {
     loweringTrace.typed(d, moduleBinding.type);
+    if (isConst && functionObjects.onPreparedDynamicLane(cx.resolver))
+      value = internFactoryPattern(d, value, cx.builder);
     storeModuleBinding(name, moduleBinding, value, cx, stringEncoding);
     const stored = cx.scope.get(name);
     const closureType = cx.builder.typeOf(closure);
@@ -4003,6 +4010,7 @@ function lowerAwaitExpression(expr: ts.AwaitExpression, cx: LowerCtx, hint: IrTy
 }
 
 function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
+  if (cx.evaluatedKey?.expression === expr) return cx.evaluatedKey.value;
   if (loweringTrace.misses(expr)) return loweringTrace.value(expr, cx.builder, () => lowerExpr(expr, cx, hint));
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExpr(expr, cx, hint));
@@ -4240,12 +4248,9 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (ts.isCallExpression(expr)) {
     const own = lowerHostDateGetterCall(expr, cx) ?? lowerSizedVector(expr, cx, IN_PLACE_HOST);
     if (own !== undefined) return own;
-    const callResult = lowerCall(expr, cx);
-    if (callResult === null) {
-      // Unreachable: expression position (statementPosition=false) throws
-      // before returning null.
+    const callResult = lowerProjectedScan(expr, cx, numberBufferHost, lowerCall) ?? lowerCall(expr, cx);
+    if (callResult === null)
       unsupportedVoidCallExpression(`ir/from-ast: void call in expression position (${cx.funcName})`);
-    }
     return callResult;
   }
   // `lowerNewExpression` asks for a host class (`getExternClassInfo`) before a class of `ctx.classShapes`.
@@ -4619,15 +4624,7 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
   return cx.builder.emitVecNewFixed(storedElementIds, storedElementType, resultType);
 }
 
-/**
- * Slice 10 (#1169i) — lower a static RegExp construction: a `/pattern/flags`
- * literal, or (#7106 lever R, host-free lanes) `new RegExp(p?, f?)` over string
- * literals (`staticRegExpPair`). The flags string is `""` when no flags are
- * present (matches the legacy `compileRegExpLiteral` convention — see
- * `src/codegen/typeof-delete.ts:166-168`); a `null` flags arg would otherwise
- * produce `RegExp("...", null)` at runtime, which JS rejects as
- * `TypeError: Invalid flags 'null'`.
- */
+/** A literal or a static constructor pair. Omitted flags become "" because null converts to the invalid "null". */
 function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, shared = false): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, shared));
@@ -12184,7 +12181,7 @@ function lowerCompoundAssignment(
   }
   const immutable = immutableWriteReference(id, cx);
   if (immutable) {
-    refuseFunctionTextAddition(id, compoundOp, cx.checker && checkerOracleOf(cx.checker), cx.funcName);
+    refuseFunctionTextAddition(id, compoundOp, cx, loweringOracle(cx));
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
   const property = globalPropertyStorage(id, cx);
@@ -13564,7 +13561,8 @@ function lowerAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueI
   const left = peelParensExpr(expr.left);
   if (ts.isIdentifier(left)) return lowerIdentifierAssignment(left, right, cx);
   if (ts.isPropertyAccessExpression(left)) return lowerPropertyAssignment(expr, cx);
-  if (ts.isElementAccessExpression(left)) return lowerElementStore(left, right, cx);
+  if (ts.isElementAccessExpression(left))
+    return storeWithScan(left, right, cx, lowerElementStore, boxDynamicStoreOperand);
   if (isAssignmentPattern(left)) {
     if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return null;
     const source = lowerDynamicStoreOperand(right, cx);
@@ -15042,10 +15040,7 @@ const liftedBodyContext = (cx: LowerCtx, fn: ts.FunctionLikeDeclaration) => ({
   i32PureNames: i32PureNamesOf(fn, cx.resolver),
   ownedStringAppendSymbols:
     fn.body && ts.isBlock(fn.body) ? collectOwnedStringAppendSymbols(fn.body, cx) : new Set<ts.Symbol>(),
-  emptyArrayInference: inferEmptyArrayElementTypes(
-    fn,
-    cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
-  ),
+  emptyArrayInference: inferEmptyArrayElementTypes(fn, loweringOracle(cx)),
   // A generator or async body's context sets its own kind.
   funcKind: "regular" as const,
   checker: cx.checker,

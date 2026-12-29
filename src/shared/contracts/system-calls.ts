@@ -62,6 +62,8 @@ const PARAMETERS = {
   ...(Object.fromEntries(
     Object.entries(HOST_CALL_PARAMETERS).map(([name, parameters]) => [name, parameters.map(() => "number")]),
   ) as Record<SystemHostCall, SystemParameter[]>),
+  // Private to a command with a statically linked C reactor (operation, address, length).
+  reactor: ["number", "number", "number"],
   load: ["number"],
   load_word: ["number"],
   store: ["number", "number"],

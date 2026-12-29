@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { firstAppendedBy } from "./appended.js";
 import { preparedIrTypeKey, preparedIrCallableSignature, preparedIrClassLayoutKey } from "../program/abi-signatures.js";
 export {
   preparedIrTypeKey,
@@ -133,9 +134,10 @@ export function prepareIrProgramAbiEntries(
       });
     }
   }
+  const declared = firstAppendedBy(entries, (entry) => entry.plan.id);
   for (const alias of input.callables) {
     if (alias.kind === "source") continue;
-    const target = entries.find((entry) => entry.plan.id === alias.canonicalBindingId);
+    const target = declared(alias.canonicalBindingId);
     if (!target || target.contract.kind !== "callable")
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",

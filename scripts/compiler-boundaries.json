@@ -221,6 +221,8 @@
         "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/unproven-bounds.ts",
         "src/ir/analysis/counter-conversions.ts",
+        "src/ir/analysis/string-fill.ts",
+        "src/ir/analysis/cyclic-index.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/loop-copies.ts",
@@ -5760,6 +5762,14 @@
       "nextBoundary": "Move the complete constant-fold implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
     },
     {
+      "path": "src/ir/passes/fill-string.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "10358",
+      "nextBoundary": "Separate realm call construction from the program layer before activating the checked string fill in ir-passes."
+    },
+    {
       "path": "src/ir/passes/fold-into-arms.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -6865,6 +6875,22 @@
     },
     {
       "path": "src/ir-option/page-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/direct-dom.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/direct-intl.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -8459,6 +8485,21 @@
       "layer": "foundation"
     },
     {
+      "path": "src/runtime/platform/embedder/direct-dom.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/embedder/direct-intl.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/embedder/js-strings.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
       "path": "src/runtime/platform/embedder/host-services.ts",
       "state": "clean",
       "layer": "standalone-platform"
@@ -9726,6 +9767,22 @@
       "nextBoundary": "Move with src/cli.ts."
     },
     {
+      "path": "src/part-worker.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9580",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/cli-part-threads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9580",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/ir-option/build-store.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9750,6 +9807,14 @@
       "nextBoundary": "Moves with src/ir-option/compile.ts, whose files it reads: holds the TypeScript graph (#10129)."
     },
     {
+      "path": "src/ir-option/file-cut.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10208",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose files it reads: holds the TypeScript graph (#10129)."
+    },
+    {
       "path": "src/ir-option/cut-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9758,7 +9823,31 @@
       "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
     },
     {
+      "path": "src/ir-option/large-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10208",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
+    },
+    {
+      "path": "src/ir-option/file-pieces.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10208",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
+    },
+    {
       "path": "src/ir-option/linked-packages.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls (#10129)."
+    },
+    {
+      "path": "src/ir-option/part-compile.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

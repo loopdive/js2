@@ -59,6 +59,7 @@ export interface NodeImport extends Taking {
 const GLOBALS: readonly { name: string; id: string; member?: string; statement: string }[] = [
   { name: PROCESS, id: PROCESS, statement: `import ${PROCESS} from` },
   { name: "Buffer", id: "buffer", member: "Buffer", statement: "import { Buffer } from" },
+  { name: "URLPattern", id: "url", member: "URLPattern", statement: "import { URLPattern } from" },
 ];
 
 /** What a program takes of one module. */

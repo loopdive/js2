@@ -28,7 +28,9 @@
  *   result contracts and the flow rule answer from the same provenance.
  */
 import type { SealedFacts } from "../classes/sealed-facts.js";
-import { convertedStructs, type SealedIdentity } from "../classes/sealed-units.js";
+import { typedArrayStructs, type TypedArrayStructs } from "../classes/proven-typed-arrays.js";
+import { arrayShapes } from "../classes/sealed-shapes.js";
+import { convertedStructs, type SealedIdentity, unitOfShared } from "../classes/sealed-units.js";
 import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
@@ -513,6 +515,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
    * The throw/catch coverage for admitted payloads and remaining refusals lives in tests/issue-7354-x-dynamic-throw.test.ts.
    */
   readonly resolver: {
+    readonly tableStorage?: TypedArrayStructs;
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
     readonly localNeedsDynamicCarrier?: (declaration: LocalDeclaration) => boolean;
@@ -825,9 +828,10 @@ export function programDynamicContracts(
     realmCode,
     moduleExports,
     sealedFacts,
+    tableMemory,
     keepsStringMethods,
     needs,
-  }: Pick<ProgramObjectFacts, "sealedFacts" | "keepsStringMethods" | "needs"> & {
+  }: Pick<ProgramObjectFacts, "sealedFacts" | "tableMemory" | "keepsStringMethods" | "needs"> & {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
     readonly numberFormatOwner: IrSourceId;
@@ -913,11 +917,12 @@ export function programDynamicContracts(
       })
     : undefined;
   const closureIsDynamic = closureContract(policy);
+  const awaitsTyped = input.asyncFamilyProjection === "standalone-native";
   // (#8537) Asked while the program's facts are gathered: which callbacks are in place decides whether it creates functions.
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      { ...input, sealedFacts, keepsStringMethods, awaitsTyped: input.asyncFamilyProjection === "standalone-native" },
+      { ...input, sealedFacts, tableMemory, keepsStringMethods, awaitsTyped },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
@@ -1034,6 +1039,7 @@ export function programDynamicContracts(
             declaredOnlyByPropertyWrites(checker, id.text, outer),
           unboundGlobalName: unboundProgramGlobal(checker, sourceFiles, literalCallees),
           ...closureContracts(policy, costs),
+          tableStorage: tableMemory && typedArrayStructs(arrayShapes(unitOfShared(identity))),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&
             !costs.closuresBindReceivers &&

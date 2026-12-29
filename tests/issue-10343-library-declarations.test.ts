@@ -18,7 +18,7 @@ it("rejects a declaration error and publishes the corrected type", () => {
   try {
     mkdirSync(join(cwd, "src/test262"), { recursive: true });
     writeFileSync(join(cwd, "tsconfig.json"), JSON.stringify({ include: ["src"], compilerOptions: { strict: true } }));
-    for (const name of ["cli", "runtime", "optimize", "threads", "test262/worker-compiler"]) {
+    for (const name of ["cli", "runtime", "optimize", "threads", "part-worker", "test262/worker-compiler"]) {
       writeFileSync(join(cwd, "src", `${name}.ts`), "export {};");
     }
     const entry = join(cwd, "src/index.ts");

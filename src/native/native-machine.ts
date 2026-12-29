@@ -64,10 +64,10 @@ export function nativeMachine(module: NativeModule, signatureId: (type: number) 
       const at = lines.define(`getelementptr inbounds i8, ptr ${base}, i64 ${wide}`);
       return offset ? lines.define(`getelementptr inbounds i8, ptr ${at}, i64 ${offset}`) : at;
     },
+    byteCountType: "i64",
     range: (lines, memory, at, length) => {
       const first = lines.define(`zext i32 ${at} to i64`);
-      const wide = lines.define(`zext i32 ${length} to i64`);
-      const end = lines.define(`add i64 ${first}, ${wide}`);
+      const end = lines.define(`add i64 ${first}, ${length}`);
       const pages = lines.define(`zext i32 ${lines.define(`load i32, ptr ${pagesOf(memory)}`)} to i64`);
       const size = lines.define(`shl i64 ${pages}, 16`);
       lines.trapIf(lines.define(`icmp ugt i64 ${end}, ${size}`), "memory access out of bounds");

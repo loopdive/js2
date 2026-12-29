@@ -4,7 +4,7 @@ title: "The test262 runners of the merge queue set up only what they use"
 status: done
 sprint: current
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-28
 completed: 2026-12-24
 priority: high
 horizon: s
@@ -49,6 +49,14 @@ playground's editor.
 
 Shard 7 of 400 of the gated scope (49 tests), with the reduced checkout and packages against the full ones: same
 verdicts and same error texts. The time in the queue is measured once a merge group has run with it.
+
+## Interrupted sparse checkout on 2026-12-28
+
+The [checkout of shard 39](https://github.com/loopdive/js2/actions/runs/52321998741/job/161823256112)
+lost the connection fetching a missing blob after the initial fetch succeeded. The shared measurement lost that shard
+before the test runner started. Repeat a failed checkout once with the same revision, submodules and sparse paths.
+A second failure still fails the job. The runner and the completeness checks run unchanged.
+`tests/issue-3522-test262-shard-completion.test.ts` covers the retry boundary.
 
 ## Acceptance criteria
 

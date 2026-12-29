@@ -58,6 +58,7 @@ import { type NumberConsumption, numberConsumers } from "./number-consumers.js";
 import { vectorElements } from "./number-vector-elements.js";
 import type { VectorGroup } from "./vector-uses.js";
 import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
+import { projectedScans } from "./projected-scans.js";
 import { projectedTables, type ColumnOf } from "./projected-tables.js";
 import { moduleNumberBuffers, type ModuleVariables } from "./module-number-buffers.js";
 import {
@@ -70,7 +71,8 @@ import { parameterOwner, vectorMethodCalls } from "./vector-method-calls.js";
 import { elementNameOf, iteratedAs } from "./vector-iteration.js";
 import { sharedVectors, vectorPlaces } from "./vector-places.js";
 
-export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsArguments"> {
+export interface SourceNumberVectors
+  extends Pick<NumberConsumption, "convertsArguments">, ReturnType<typeof projectedScans> {
   /** `expression` is a number vector: what allocates it, or a name every value of which is one. */
   readonly isVector: (expression: ts.Expression) => boolean;
   /** (#9302) The parameter or the result is a number vector. */
@@ -134,6 +136,8 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   isDynamic: () => undefined,
   buffers: NO_NUMBER_BUFFERS,
   columnOf: () => undefined,
+  scanOf: () => undefined,
+  scanWrite: () => undefined,
   equatesMissing: () => false,
   readsNumber: () => false,
   mayReadNumber: () => false,
@@ -422,6 +426,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     },
     buffers,
     columnOf,
+    ...projectedScans(program, isNumber, () => !mayInheritElements(sourceFiles)),
     equatesMissing: (operation) =>
       isEqualityOperator(operation.operatorToken.kind) &&
       [operation.left, operation.right].every((side) => isNumber(side) && mayBeMissing(side)) &&

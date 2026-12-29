@@ -20,10 +20,14 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
     __proto__: null,
     get: () => exitCode,
     set(code) {
-      const isNumeric = typeof code === "string" && code !== "" && !Number.isNaN(Number(code));
-      const value = isNumeric ? Number(code) : (code ?? undefined);
-      if (value !== undefined) requireBuiltin("internal/validators").validateInteger(value, "code");
-      exitCode = value;
+      if (code === null || code === undefined) {
+        exitCode = undefined;
+        return;
+      }
+      const value = typeof code === "string" && code !== "" ? Number(code) : code;
+      const input = typeof code === "string" && Number.isNaN(value) ? code : value;
+      requireBuiltin("internal/validators").validateInteger(input, "code");
+      exitCode = input | 0;
     },
     enumerable: true,
     configurable: false,
@@ -92,7 +96,8 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
     } while (task_queue?.exports.endEntry());
   }
 
-  const isIdle = () => !hasEnded && !library.loadedBindings.timers?.exports.isWaiting();
+  // A callback can return while the entry module is still awaiting its result.
+  const isIdle = () => !hasEnded && !library.evaluatingModules && !library.loadedBindings.timers?.exports.isWaiting();
 
   // Node listens for rejections from its start (`setupTaskQueue`).
   const taskQueues = "internal/process/task_queues";

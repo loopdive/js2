@@ -24,11 +24,9 @@
  * measurement on a `pull_request`, because `merge-report` passes there without one.
  */
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const ROOT = resolve(dirname(new URL(import.meta.url).pathname), "..");
-const WORKFLOW = readFileSync(resolve(ROOT, ".github/workflows/test262-sharded.yml"), "utf8");
+const WORKFLOW = readFileSync(new URL("../.github/workflows/test262-sharded.yml", import.meta.url), "utf8");
 
 /** The `on:` header block — everything above the first top-level `jobs:` key. */
 function headerBlock(text: string): string {

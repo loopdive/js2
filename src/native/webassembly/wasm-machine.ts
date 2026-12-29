@@ -138,6 +138,7 @@ export const wasmMachine = (tailCalls: TailCalls): Machine => ({
     return offset ? lines.define(`getelementptr inbounds i8, ptr ${at}, i32 ${offset}`) : at;
   },
   // The instruction itself tests the range.
+  byteCountType: "i32",
   range: (lines, _memory, at) => lines.define(`inttoptr i32 ${at} to ptr`),
   // So does the call of an entry.
   callee: (lines, _table, index) => lines.define(`inttoptr i32 ${index} to ptr`),

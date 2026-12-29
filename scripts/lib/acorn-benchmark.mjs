@@ -25,13 +25,17 @@ export function parseSource(): number {
 
 export const JAVASCRIPT_LANE = "JavaScript, Node.js";
 
-/** The compiled lanes, in the order the charts show them. */
+/**
+ * The compiled lanes, in the order the charts show them. "trained" is the build for WasmGC compiled again with what js2
+ * learned from sample runs, on other texts than the measured one (tests/dogfood/acorn-profiled-benchmark.mjs).
+ */
 export const COMPILED_LANES = Object.freeze(
   [
     { name: "Native", target: "native", host: "native" },
     { name: "Linear memory, Wasmtime", target: "linear", host: "wasmtime" },
     { name: "Linear memory, Node.js", target: "linear", host: "node" },
     { name: "WasmGC, Node.js", target: "standalone", host: "node" },
+    { name: "WasmGC, Node.js, trained on sample runs", target: "trained", host: "node" },
     { name: "WasmGC, Wasmtime", target: "standalone", host: "wasmtime" },
   ].map(Object.freeze),
 );
@@ -54,6 +58,10 @@ export function laneRows(name, { times, error }, javascriptTimes) {
     ...(error ? { error, label: "failed" } : { wasmUs: times[scenario] * 1000, label: formatMs(times[scenario]) }),
   }));
 }
+
+/** The lanes that `document` holds: a file measured before a lane was added is still published without it. */
+export const lanesIn = (document) =>
+  COMPILED_LANES.filter((lane) => document?.benchmarks?.some(({ name }) => name === lane.name));
 
 /** Throws unless `document` holds each of `compiled` in every scenario, each measured or failed with a message. */
 export function validateAcornBenchmark(document, compiled = COMPILED_LANES) {

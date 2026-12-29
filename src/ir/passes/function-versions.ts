@@ -118,7 +118,7 @@ export function generalBody({ body, general }: Version, registry?: AllocSiteRegi
 }
 
 /** What stands for the function: it tests its arguments and calls one of the versions. */
-export function entryOf(version: Version, isNumeric: boolean): IrFunction {
+export function entryOf(version: Version, isNumeric: boolean, stringIdentity: boolean): IrFunction {
   const { slots: _, ...fn } = version.fn;
   const { captures, guesses, general } = version;
   const place = { site: fn.blocks[0]!.instrs[0]?.site };
@@ -147,10 +147,23 @@ export function entryOf(version: Version, isNumeric: boolean): IrFunction {
   const [whenGuessed, otherwise] = [call(), call()];
   const then: IrInstr[] = [];
   emitGuessedCall(version, whenGuessed, isNumeric, fresh, then);
-  const branch = { cond, then, else: [otherwise], ...place };
+  const fallback: IrInstr[] = [];
+  let fallbackValue = otherwise.result;
+  if (stringIdentity && resultType) {
+    const isText = fresh.intrinsic(KINDS.string.test, args[0]!, place, fallback);
+    const text: IrInstr[] = [];
+    const value = resultType.kind === "string" ? fresh.intrinsic(KINDS.string.unwrap, args[0]!, place, text) : args[0]!;
+    fallbackValue = fresh.define(
+      { kind: "if", cond: isText, then: text, thenValue: value, else: [otherwise], elseValue: otherwise.result! },
+      resultType,
+      place,
+      fallback,
+    );
+  } else fallback.push(otherwise);
+  const branch = { cond, then, else: fallback, ...place };
   const values: IrValueId[] = [];
   if (resultType) {
-    const arms = { thenValue: whenGuessed.result!, elseValue: otherwise.result! };
+    const arms = { thenValue: whenGuessed.result!, elseValue: fallbackValue! };
     values.push(fresh.define({ kind: "if", ...branch, ...arms }, resultType, place, instrs));
   } else instrs.push({ kind: "if.stmt", ...branch, result: null, resultType: null });
   const block: IrBlock = {

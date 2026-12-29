@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9235) Acorn, a real parser as published on npm: plain JavaScript in Node.js against the same file compiled by js2,
- * for WasmGC and for linear memory, in Node.js and in Wasmtime, and as a native program (#10056). What each figure means: `SCENARIOS` in
+ * for WasmGC and for linear memory, in Node.js and in Wasmtime, and as a native program (#10056), and for
+ * WasmGC compiled again after sample runs. What each figure means: `SCENARIOS` in
  * scripts/lib/acorn-benchmark.mjs. Every sample of a first parse is a fresh process; starting Node.js or Wasmtime
  * itself is not in it. Node.js translates the module to machine code while it runs; Wasmtime loads machine code made
  * beforehand, which is how each is used.
@@ -42,6 +43,8 @@ const WARMUP_PARSES = { node: 100, wasmtime: 5, native: 5 };
 const COMPILE = { linear: LINEAR_COMPILE, native: NATIVE_COMPILE };
 
 const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
+
+const firstLine = (error) => String(error?.message ?? error).split("\n")[0];
 
 function run(command, args) {
   return execFileSync(command, args.map(String), { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
@@ -89,13 +92,23 @@ try {
     return { times: { start: cold(oneLine), first: cold(acornFile), warm: median(warmMs) }, statements };
   };
 
+  /** Its own process, because the training needs TypeScript sources that Node.js alone does not load. */
+  const trainedBuild = () => {
+    const directory = join(work, "trained");
+    try {
+      run(process.execPath, ["--import", "tsx", join(ROOT, "tests/dogfood/acorn-profiled-benchmark.mjs"), directory]);
+      return { ok: true, binary: readFileSync(join(directory, "trained.wasm")) };
+    } catch (error) {
+      return { ok: false, error: firstLine(error) };
+    }
+  };
+
   const builds = {};
   for (const target of new Set(COMPILED_LANES.map((lane) => lane.target))) {
-    const build = await compilePreparedBenchmark(acornProgram(acornSource), {
-      target,
-      ...COMPILE[target],
-      optimizeLevel: 3,
-    });
+    const build =
+      target === "trained"
+        ? trainedBuild()
+        : await compilePreparedBenchmark(acornProgram(acornSource), { target, ...COMPILE[target], optimizeLevel: 3 });
     console.log(`[acorn] ${target}: ${build.ok ? `${build.binary.length} bytes` : build.error}`);
     if (build.ok) writeFileSync(join(work, `${target}.wasm`), build.binary);
     builds[target] = build;
@@ -118,7 +131,7 @@ try {
       if (lane.statements === javascript.statements) return lane;
       return { error: `found ${lane.statements} statements instead of ${javascript.statements}` };
     } catch (error) {
-      return { error: String(error?.message ?? error).split("\n")[0] };
+      return { error: firstLine(error) };
     }
   };
 

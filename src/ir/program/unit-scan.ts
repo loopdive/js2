@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10329) Prove a unit-stride loop over a fixed parameter. Only immutable
  * primitive string comparisons and scalar calculations may be duplicated. */
+import { incrementsSlot } from "../analysis/loop-slots.js";
 import { forEachInstrDeep, type IrInstr, type IrInstrForLoop, type IrValueId } from "../core/nodes.js";
 import { asVal } from "../core/types.js";
 
 /** The counter advances by one after each pass. The initializer has already
  * run. Check the starting position at run time before reading a unit. */
 function scanHead(loop: IrInstrForLoop) {
-  if (loop.params?.length || loop.cond.length !== 6 || loop.update.length !== 4) return;
+  if (loop.params?.length || loop.cond.length !== 6) return;
   const [index, name, key, get, size, test] = loop.cond;
   if (
     index?.kind !== "slot.read" ||
@@ -27,24 +28,10 @@ function scanHead(loop: IrInstrForLoop) {
     loop.condValue !== test.result
   )
     return;
-  const [read, step, add, write] = loop.update;
-  if (
-    read?.kind !== "slot.read" ||
-    read.slotIndex !== index.slotIndex ||
-    step?.kind !== "const" ||
-    step.value.kind !== "f64" ||
-    step.value.value !== 1 ||
-    add?.kind !== "binary" ||
-    add.op !== "f64.add" ||
-    add.lhs !== read.result ||
-    add.rhs !== step.result ||
-    write?.kind !== "slot.write" ||
-    write.slotIndex !== index.slotIndex ||
-    write.value !== add.result
-  )
-    return;
+  if (!incrementsSlot(loop, index.slotIndex)) return;
   return { receiver: get.recv, slot: index.slotIndex };
 }
+
 type Head = NonNullable<ReturnType<typeof scanHead>>;
 
 /** Prove every eliminated value is used solely by a strict indexed comparison.
