@@ -1,9 +1,10 @@
 ---
 id: 10442
 title: "Native: translate atomic C operations from CPython and preserve Wasm fences"
-status: in-progress
+status: done
 created: 2026-12-29
 updated: 2026-12-29
+completed: 2026-12-29
 priority: high
 horizon: s
 feasibility: hard
@@ -45,3 +46,28 @@ i64.atomic.rmw.and (45) and i64.atomic.rmw.add (31).
 - This is a prerequisite for native threads. Keep guest thread capability
   reporting unchanged until the runtime can schedule them. Add no host
   imports or test exemptions.
+
+## Result
+
+WASI SDK 29 emits 186 atomic instructions when compiling the original
+Modules/_testcapi/pyatomic.c with -matomics -mbulk-memory and building
+the other 38 files as before. The linker used to stop at atomic.fence.
+The compiler now translates the fence and all 63 integer encodings.
+The tests compare 70 cases with V8, including both outcomes of every
+compare-exchange, and check alignment, bounds and the optional LLVM
+round trip. LLVM now keeps the read-modify-write even when adding zero
+and discarding the result.
+
+The original 63 test.test_capi.test_pyatomic cases passed on Wasm and
+on a native ARM64 executable built with -O3. Separately, four workers
+calling CPython's C atomic helpers agreed on the counter, sum of old
+values, flags and wrapped byte for five runs per target.
+
+In the 492-module integration run with the Python changes in PR #10232,
+each target kept all 32,753 successes. The 63 already passed with the
+ordinary C build, which had no atomic instructions. A separate experiment
+that changed the interpreter exports and built all 39 sources with
+atomics lost test_tracemalloc.test_snapshot on both targets. Neither
+that interpreter nor any build flag change to CPython ships here.
+Creating threads from Python and translating memory.atomic.wait64
+remain open.
