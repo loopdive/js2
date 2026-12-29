@@ -2,7 +2,7 @@
 
 import { stripParens, hasDynamicScope } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { binary, propertyRead, thisRead } from "./property-patterns.js";
+import { binary, propertyRead, singleStatement, thisRead } from "./property-patterns.js";
 
 interface RadixLoop {
   readonly position: string;
@@ -34,12 +34,8 @@ function variable(statement: ts.Statement | undefined, count: number) {
     : undefined;
 }
 
-function single(statement: ts.Statement): ts.Statement | undefined {
-  return ts.isBlock(statement) ? (statement.statements.length === 1 ? statement.statements[0] : undefined) : statement;
-}
-
 function assignment(statement: ts.Statement | undefined): ts.BinaryExpression | undefined {
-  const inner = statement && single(statement);
+  const inner = statement && singleStatement(statement);
   return inner && ts.isExpressionStatement(inner) ? binary(inner.expression, K.EqualsToken) : undefined;
 }
 
@@ -185,7 +181,7 @@ function characterRead(statement: ts.Statement | undefined) {
 /** `if (digit >= radix) break;` */
 function radixStop(statement: ts.Statement | undefined, { isDigit }: Terms): ts.Identifier | undefined {
   if (!statement || !ts.isIfStatement(statement) || statement.elseStatement) return;
-  const exit = single(statement.thenStatement);
+  const exit = singleStatement(statement.thenStatement);
   const threshold = binary(statement.expression, K.GreaterThanEqualsToken);
   if (exit && ts.isBreakStatement(exit) && !exit.label && threshold && isDigit(threshold.left))
     return id(threshold.right);

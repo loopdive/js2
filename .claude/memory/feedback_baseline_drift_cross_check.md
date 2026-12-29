@@ -7,7 +7,7 @@ modified: 2026-07-31T10:36:07.476Z
 ---
 When a PR's CI reports regressions, before assuming they're caused by the PR:
 
-1. Check other recent PR CI feeds in `.claude/ci-status/pr-*.json` and the
+1. Check the merge_group job logs of other recent PRs and the
    merged-report artifacts from other open branches that built against the
    same baseline.
 2. If the same test names appear as regressions in **unrelated** PRs whose
@@ -93,10 +93,6 @@ runs of the same code is measuring the box, not the change.
 showed `SHARDS_RAN: false` with both shard-matrix jobs **skipped**. A green tick
 there is **no evidence at all**, not evidence of a clean baseline. Any control PR
 must be checked for `SHARDS_RAN` before its result is read either way.
-
-See [[reference_ci_status_feed_retired_use_required_checks]] — the
-`.claude/ci-status/pr-*.json` feed referenced above is retired; use the checks API
-and the merge_group job logs.
 
 ### The signature's SCOPE, not just its stability (2026-07-31, same PR)
 

@@ -344,6 +344,11 @@ export interface ProgramObjects {
    */
   readonly mayHoldStringObjects: boolean;
   readonly staticValues: ReadonlySet<string>;
+  /** A function can create fresh records on each call. Ignore module initialization for this cost decision. */
+  readonly localRecords?: true;
+  /** Profitability only. Two sites can fix the outer and inner descriptors.
+   * Each access must still prove both properties permanent at run time. */
+  readonly mayFixNestedData?: true;
   /**
    * (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …), but in the
    * object tag the front end folds (`Object.prototype.toString.call(v)`), which reads no member.

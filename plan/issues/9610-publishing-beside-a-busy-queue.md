@@ -4,6 +4,7 @@ title: "Publishing to the website neither stops the merge queue nor waits twice 
 status: done
 created: 2026-12-26
 completed: 2026-12-26
+updated: 2026-12-28
 priority: high
 feasibility: easy
 task_type: infrastructure
@@ -33,3 +34,17 @@ The other way round, a deployment waits for the queue: run 51859852919 was built
 
 Acceptance: tests for the wait, its limit and an unreadable queue; the next refresh in a busy queue pushes within two
 minutes of a landing.
+
+## 2026-12-28 — rebuilds keep the original commit date
+
+[The refresh](https://github.com/loopdive/js2/actions/runs/52275060602) validated all 21 files, waited 45 minutes
+and deferred publication. On the next rebuild GitHub showed 10:06:42 UTC as both the enqueue and commit time for
+the first entry. Its new head b97cdc0c0 had its first check suite at 12:19:42 UTC. The old clock overstated the
+work at risk by 133 minutes on that entry.
+
+Use the first check suite of each current group head. Entries waiting for a head have no checks to lose.
+A head whose checks are unavailable must keep the wait active. Keep the two-minute window and both age limits.
+
+The revised gate reported 13 minutes at 12:32 UTC against the live queue and deferred the push as intended.
+The same head at 12:20:42 UTC counts as one minute in the regression test. The 48 gate and 50 benchmark
+lifecycle tests passed. The wait now caps the last sleep at the remaining time.

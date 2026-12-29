@@ -1,7 +1,7 @@
 // #9357: every number, vector and memory instruction gives the bits that V8 gives, as a native program and (#10170) as
 // a module whose functions LLVM made.
 import { describe, expect, it } from "vitest";
-import { optimizeModule } from "../src/native/webassembly/optimize-module.js";
+import { llvmTool, optimizeModule } from "../src/native/webassembly/optimize-module.js";
 import { assemble, nativeProgram, writtenInV8 } from "./native-helpers.js";
 
 type Type = "i32" | "i64" | "f32" | "f64" | "v128";
@@ -239,8 +239,16 @@ describe("#9357: native instructions", { timeout: 120_000 }, () => {
     expect(wrong(runs, stdout, binary)).toEqual([]);
   });
 
-  // Apple's clang cannot make WebAssembly.
-  it.skipIf(process.platform === "darwin").each([
+  // Older Xcode releases ship without the wasm32 target.
+  let hasWasm = true;
+  if (process.platform === "darwin") {
+    try {
+      llvmTool();
+    } catch {
+      hasWasm = false;
+    }
+  }
+  it.skipIf(!hasWasm).each([
     ["numbers", NUMBERS],
     ["vectors", VECTOR_CASES],
   ])("%s in WebAssembly", async (_, cases) => {

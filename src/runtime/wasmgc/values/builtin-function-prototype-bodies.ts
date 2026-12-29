@@ -15,12 +15,13 @@ import {
   abortIfUnmodelled,
   branchIfShape,
   buildBuiltinFunctionEntryGet,
+  entryField,
   findInStorage,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
-import { OBJECT_FIELD } from "./object-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   objectFlags,
@@ -379,6 +380,30 @@ export function buildBuiltinFunctionGet(
         ],
       },
       ...buildBuiltinFunctionEntryGet(d, entry, 2, getter, emitStatus),
+    ],
+  };
+}
+/** Inspect the first stored property without doing [[Get]]. An accessor shadows inherited data.
+ * A diagnostic stops at a proxy or an unavailable realm parent without invoking user code. */
+export function buildDataPropertyRead(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
+  const entry = 2;
+  const missing = (): NeutralInstr[] => [...builtinUndefined(d), { op: "return" }];
+  return {
+    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    body: [
+      get(0),
+      get(1),
+      call(d.lookup),
+      set(entry),
+      n(1),
+      { op: "i32.ne" },
+      { op: "if", blockType: empty, then: missing() },
+      ...entryField(d, entry, PROP_ENTRY_FIELD.flags),
+      n(flags.accessor | flags.moduleBinding),
+      { op: "i32.and" },
+      { op: "if", blockType: empty, then: missing() },
+      ...entryField(d, entry, PROP_ENTRY_FIELD.value),
+      { op: "value.from_object" },
     ],
   };
 }

@@ -3,7 +3,7 @@ id: 10375
 title: "Python runtime: support sparse temporary files and ZIP64 offsets"
 status: done
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 completed: 2026-12-28
 priority: high
 horizon: s
@@ -49,3 +49,22 @@ All 64 project tests in 10 related files passed. The four regression
 programs produced identical output on the production Wasm and native
 builds. Recompiling the built-in extensions and relinking the interpreter
 reproduced both checked-in artifacts byte for byte.
+
+## Performance follow-up, 2026-12-29
+
+Review showed that pre-sizing a file sent sequential writes through a
+linked list of sparse pages. Each operation walked the list from its
+start. Sequential writes now grow the contiguous prefix on demand.
+Newly visible bytes stay zero. A sorted page index locates distant data
+by binary search, including when a write fills several holes at once.
+
+In 11 alternating Wasm runs of 2,048 transfers of 4 KiB, median write
+and read times after pre-sizing 8 MiB were 0.476 and 0.239 ms before
+sparse file support, 15.319 and 8.713 ms with the list, and 0.429 and
+0.250 ms with the fix. At an 8 GiB offset the medians went from 18.947
+and 7.830 ms to 0.675 and 0.433 ms.
+
+All six storage tests passed, including interleaved writes, truncation
+and regrowth. The sanitizers checked 45,000 randomized operations and
+116 injected allocation failures. Repeating the 25 official modules on
+both targets preserved the counts and all successful test IDs above.

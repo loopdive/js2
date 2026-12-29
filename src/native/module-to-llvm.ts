@@ -14,7 +14,7 @@ import {
 } from "./decode-module.js";
 import { given, handedFor, handedVariables, received } from "./handed-arguments.js";
 import { functionReference, functionToLlvm, type ModuleNames } from "./function-to-llvm.js";
-import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
+import { escapedBytes, LLVM_TYPES, number, zero } from "./llvm-constants.js";
 import { defineFunction, defineVariable, type LlvmFunction, type LlvmVariable } from "./llvm-definitions.js";
 import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
@@ -36,7 +36,9 @@ const MOST_PAGES = 65536;
 
 /** What C beside the module can call, after `js2_initialize`. */
 export interface NativeEntries {
-  /** Exported functions, each of which becomes `js2_<name>`. */
+  /** Exported functions, each of which becomes `js2_<name>`. With shared memory, requesting
+   * `wasi_thread_start` gives each native thread one instance. Call `js2_initialize` on each
+   * new worker before its first entry. The parent reserves the shared memory once. */
   readonly names: readonly string[];
   /** The exported tag whose exceptions C reads from `js2_thrown`. Without it an exception that leaves an entry ends the program. */
   readonly thrown?: string;
@@ -88,16 +90,7 @@ export function translateModule(
   const functions = module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn));
   return {
     functions: [...host.functions, ...functions],
-    variables: [
-      { name: "@thrown", kind: "global", type: "%exception", value: "zeroinitializer", align: 8 },
-      ...memories(module),
-      ...module.globals.map(({ type, mutable, init }, i): LlvmVariable => {
-        const kind = mutable ? "global" : "constant";
-        return { name: names.globals.of(i), kind, type: LLVM_TYPES[type], value: initial(names, type, init) };
-      }),
-      ...tables(module, names),
-      ...handedVariables(module.types, names.machine.handed),
-    ],
+    variables: instanceVariables(names, entries),
     start: [
       ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
       `@${prefix}memory_count = constant i32 ${module.memories.length}`,
@@ -114,9 +107,9 @@ export function translateModule(
         `%exception = type { i32, [${slots} x i64] }`,
         "declare void @js2_trap(i32) cold noreturn nounwind",
         "declare i32 @js2_memory_grow(ptr, i32) nounwind",
-        "declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)",
-        "declare void @llvm.memmove.p0.p0.i32(ptr, ptr, i32, i1)",
-        "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
+        "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)",
+        "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)",
+        "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)",
         ...host.declarations,
         ...libraryFor(text),
         text,
@@ -199,6 +192,31 @@ function aliasScopes({ memories }: NativeModule): string[] {
   ];
 }
 
+/** Each WASI worker has its own instance, including dropped segments and scratch space for calls.
+ * Only the shared memory descriptors and immutable initializers belong to the whole process. */
+function instanceVariables(names: ModuleNames, entries: NativeEntries): LlvmVariable[] {
+  const { module } = names;
+  const variables: LlvmVariable[] = [
+    { name: "@thrown", kind: "global", type: "%exception", value: "zeroinitializer", align: 8 },
+    ...memories(module),
+    ...module.globals.map(({ type, mutable, init }, i): LlvmVariable => {
+      const kind = mutable ? "global" : "constant";
+      return { name: names.globals.of(i), kind, type: LLVM_TYPES[type], value: initial(names, type, init) };
+    }),
+    ...tables(module, names),
+    ...handedVariables(module.types, names.machine.handed),
+  ];
+  if (!entries.names.includes("wasi_thread_start") || !module.memories.some((memory) => memory.shared))
+    return variables;
+  if (module.memories.some((memory) => !memory.shared))
+    throw new NativeUnsupportedError("a WASI worker with private memories");
+  if (entries.thrown !== undefined)
+    throw new NativeUnsupportedError("a WASI worker with an exception variable shared with C");
+  return variables.map((variable) =>
+    variable.kind === "global" && variable.type !== "%memory" ? { ...variable, kind: "thread_local global" } : variable,
+  );
+}
+
 function memories({ memories, data }: NativeModule): LlvmVariable[] {
   return [
     ...memories.map(
@@ -211,13 +229,12 @@ function memories({ memories, data }: NativeModule): LlvmVariable[] {
       }),
     ),
     ...data.flatMap(({ bytes, offset }, i): LlvmVariable[] => [
-      { name: `@data${i}`, kind: "constant", type: `[${bytes.length} x i8]`, value: `c"${escaped(bytes)}"` },
+      { name: `@data${i}`, kind: "constant", type: `[${bytes.length} x i8]`, value: `c"${escapedBytes(bytes)}"` },
       // The start uses up a segment with an offset.
       { name: `@data${i}_size`, kind: "global", type: "i32", value: String(offset ? 0 : bytes.length) },
     ]),
   ];
 }
-const escaped = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex").replace(/../g, "\\$&");
 
 /** An initial value as a constant. What another global gives is known, because it never changes. */
 function initial(names: ModuleNames, type: ValueType, init: Initializer): string {
@@ -339,7 +356,7 @@ function initialize(module: NativeModule, names: ModuleNames, prefix: string): s
     return [
       `  %base${i} = load ptr, ptr @memory${memory}`,
       `  %at${i} = getelementptr i8, ptr %base${i}, i64 ${at}`,
-      `  call void @llvm.memcpy.p0.p0.i32(ptr %at${i}, ptr @data${i}, i32 ${bytes.length}, i1 false)`,
+      `  call void @llvm.memcpy.p0.p0.i64(ptr %at${i}, ptr @data${i}, i64 ${bytes.length}, i1 false)`,
     ];
   });
   const start =

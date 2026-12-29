@@ -11,6 +11,7 @@
  * and a write calls a setter on it, or fails (§10.1.9.2 step 2.b). A
  * String object's index keys are virtual: the realm's own-property lookup answers them (#7350 B3c).
  */
+import { probeElement, probeRead, type ReadProbe } from "./dynamic-read-probes.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -113,6 +114,7 @@ import { omittedSymbols, unheldOwnersGuard } from "./dynamic-unheld-symbol-owner
 export interface MemberAccessBuilders
   extends PropertyErrorBuilders, Pick<ChainBuilders, "anyKind" | "splitKinds" | "answeringProxies" | "selectorCall"> {
   readonly propertyReadBase?: () => IrFuncRef;
+  readonly describeReceiver: (site: IrInstr, receiver: IrValueId) => Arm;
   /** (#8863) Whether a site calls the shared function of an access by a computed key. */
   readonly sharesComputedAccess: boolean;
   readonly testedKey?: (key: IrValueId) => boolean;
@@ -418,8 +420,6 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   return namedRead(b, member, constant, result);
 }
 
-type ReadProbe = Extract<Parameters<typeof realmCall>[0], `js.object.try-read-${string}`>;
-
 /** The read of a constant key off a receiver of any kind. */
 function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: ConstantKey, result: IrValueId): IrInstr[] {
   const { key, name, prelude } = constant;
@@ -434,18 +434,6 @@ function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: Constan
     return [...prelude, ...ordinary(result)];
   }
   return [...prelude, ...probeRead(b, probe, member.recv, key, ordinary)(result)];
-}
-
-/** Only a non-null hit finishes the read. A miss leaves both evaluated operands available to the full access. */
-function probeRead(b: MemberAccessBuilders, probe: ReadProbe, recv: IrValueId, key: IrValueId, fallback: Arm): Arm {
-  return (r) => {
-    const [value, miss] = [b.fresh(), b.fresh()];
-    return [
-      realmCall(probe, [recv, key], value),
-      { kind: "unary", op: "ref.is_null", rand: value, result: miss, resultType: BOOLEAN },
-      b.branch(miss, fallback, (t) => [carried(value, t)], r, b.carrier),
-    ];
-  };
 }
 
 /** (#9600) The body of the shared function of the read of the property `name`, whose call is `instr`. */
@@ -544,7 +532,12 @@ function constantRead(
   if (element) {
     // (#8552) Only a primitive's realm object reads an element by its key: the primitive is the receiver.
     const read: Arm = (r) => [getBy(instr.recv, element, instr.recv, r)];
-    return [...element.instrs, ...memberAccess(b, site, { ...access, object: read, function: read }, result, kinds)];
+    const indexed = { ...access, object: read, function: read };
+    const dispatch =
+      (held: readonly CarrierKind[]): Arm =>
+      (r) =>
+        memberAccess(b, site, indexed, r, held);
+    return [...element.instrs, ...probeElement(b, instr, name, element.index, kinds, dispatch, result)];
   }
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
   // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys, (#8659) a Symbol's
@@ -712,9 +705,13 @@ function generalAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValu
     const other: Arm = (r) => [sharedCall(instr, helper, [recv, key, ...value], r, b.carrier)];
     // A likely word lookup can avoid dispatching on a numeric index. The
     // normal probe checks the current string and ordinary data property.
-    if (shared === "get" && !site.guarded && b.testedKey?.(key) && b.kindsOf(key).includes("string"))
+    const kinds = b.kindsOf(key);
+    const word =
+      kinds.includes("string") &&
+      (b.testedKey?.(key) || kinds.every((kind) => kind === "string" || kind === "undefined"));
+    if (shared === "get" && !site.guarded && word)
       return probeRead(b, "js.object.try-read-own-data", recv, key, other)(result);
-    return b.kindsOf(key).length === 1 ? elementOr(b, site, other, result) : other(result);
+    return kinds.length === 1 ? elementOr(b, site, other, result) : other(result);
   };
   if (sharesOperands(b, site)) {
     if (mode.kind === "read" && mode.receiver === undefined) return call("get");
@@ -819,7 +816,7 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
   const { name } = constant;
   const { property, instrs } = constantProperty(b, constant);
   const remove = (kind: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError) =>
-    ordinaryMemberDelete(b, site, property, { access: "delete", kind, name }, r, throwTypeError);
+    ordinaryMemberDelete(b, site, property, kind, name, r, throwTypeError);
   const access: Access = {
     operation: `member delete '${name}'`,
     resultType: BOOLEAN,
@@ -843,14 +840,18 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
 
 function ordinaryMemberDelete(
   b: MemberAccessBuilders,
-  { recv, mode: { strict } }: SiteOf<"delete">,
+  { instr, recv, mode: { strict } }: SiteOf<"delete">,
   property: PropertyName,
-  error: AccessError,
+  kind: "object" | "function",
+  name: string | IrValueId | undefined,
   result: IrValueId,
   throwTypeError: ThrowTypeError,
 ): IrInstr[] {
   if (!strict) return [deleteBy(recv, property, result)];
   const deleted = b.fresh();
+  const receiver = kind === "object" ? { value: recv, describe: b.describeReceiver(instr, recv) } : undefined;
+  const error: AccessError =
+    name === undefined ? `Cannot delete property of ${kind}` : { access: "delete", kind, name, receiver };
   return [
     deleteBy(recv, property, deleted),
     b.branch(
@@ -871,13 +872,12 @@ function accessProperty(
   property: PropertyName,
   result: IrValueId,
   throwTypeError: ThrowTypeError,
+  stringKey?: IrValueId,
 ): IrInstr[] {
   const { mode, recv } = site;
   switch (mode.kind) {
-    case "delete": {
-      const error = `Cannot delete property of ${kind}`;
-      return ordinaryMemberDelete(b, { ...site, mode }, property, error, result, throwTypeError);
-    }
+    case "delete":
+      return ordinaryMemberDelete(b, { ...site, mode }, property, kind, stringKey, result, throwTypeError);
     case "write": {
       const error = `Cannot assign to read only property of ${kind}`;
       return putValue(b, { ...site, mode }, property, error, result, throwTypeError);
@@ -919,7 +919,8 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, probed = fals
     throwTypeError: ThrowTypeError,
     abort: Abort,
   ): IrInstr[] => {
-    const access = (property: PropertyName, s: IrValueId) => accessProperty(b, site, kind, property, s, throwTypeError);
+    const access = (property: PropertyName, s: IrValueId, stringKey?: IrValueId) =>
+      accessProperty(b, site, kind, property, s, throwTypeError, stringKey);
     const bySymbol = (key: IrValueId, name?: WellKnownSymbolName) => (s: IrValueId) =>
       accessSymbolKey(b, { ...site, key }, name, s, resultType, (t) => access({ key, known: undefined }, t), abort);
     if (wellKnown !== undefined) return bySymbol(site.key, wellKnown)(r);
@@ -930,8 +931,8 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, probed = fals
     const resolved = (property: OwnPropertyKey, s: IrValueId): IrInstr[] => {
       const { key } = property;
       const ordinarily = (t: IrValueId) => {
-        if (kind !== "function") return access(property, t);
-        const ordinary = (u: IrValueId) => access(property, u);
+        const ordinary = (u: IrValueId) => access(property, u, key);
+        if (kind !== "function") return ordinary(t);
         const functionArguments = (u: IrValueId) =>
           accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType);
         return byLiteral(b, instr, key, [["arguments", functionArguments]], ordinary, resultType)(t);
