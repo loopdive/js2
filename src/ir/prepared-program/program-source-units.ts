@@ -9,6 +9,9 @@ import { importPhase } from "../../shared/import-calls.js";
 import { type DynamicImports, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
 import { liftModuleHelper } from "../modules/import-call-lowering.js";
 import { asyncModuleInit, importCallPlan, sourceIndex } from "./program-module-plans.js";
+import { accessorFamily } from "../classes/shared-accessors.js";
+import { rewriteBlocks } from "../passes/rewriting.js";
+import { shareAccessors } from "../program/shared-accessor-bodies.js";
 import type { SealedProgram } from "../classes/sealed-program.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
@@ -50,7 +53,7 @@ import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.j
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-init.js";
-import { importMetaDeclaration } from "../modules/import-meta.js";
+import { importMetaDeclaration, type ImportMetaHome } from "../modules/import-meta.js";
 import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { bigIntOperandOption, bindingDeclarationCandidates } from "../modules/module-bindings.js";
@@ -86,6 +89,8 @@ export interface SourceUnitLowering {
     readonly policy: RuntimeManifestPolicy;
     readonly sourceFiles: readonly ts.SourceFile[];
     readonly freezesBuiltIns?: boolean;
+    readonly guardsKeys?: boolean;
+    readonly virtualFilenames?: ReadonlyMap<string, string>;
   };
   readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
   readonly allocations: AllocSiteRegistry;
@@ -246,9 +251,11 @@ function lowerUnitOnce(
     const global = lowering.globalByDeclaration.get(declaration);
     return global && unitBinding(global);
   };
-  const importMetaHome = (module: ts.SourceFile): ModuleBindingGlobal | undefined => {
+  const importMetaHome = (module: ts.SourceFile): ImportMetaHome | undefined => {
     const declaration = importMetaDeclaration(module);
-    return declaration && homeOf(declaration);
+    const home = declaration && homeOf(declaration);
+    const filename = input.virtualFilenames?.get(module.fileName);
+    return home && filename ? { ...home, filename } : home;
   };
   const instantiates = (declaration: ts.Declaration): boolean =>
     lowering.instantiatingUnit(declaration.getSourceFile()) === unit.id;
@@ -490,7 +497,27 @@ function lowerUnitOnce(
       isLiteralFunctionSite(lowering.literalCode, call) ||
       (ts.isCallExpression(call) && dynamicContracts.conversions.preparedConversionCall(call)),
   );
-  return { lowered, functions };
+  // Resolve named accesses and calls before any of their literal operands can become captures.
+  const shared =
+    !input.guardsKeys &&
+    !lowering.sourceMap &&
+    nativeDynamicLane(input.policy) &&
+    shareAccessors(lowered.lifted, functions, {
+      familyOf: accessorFamily,
+      allocations: lowering.allocations,
+      readBase: dynamicContracts.readBaseDemand,
+      rewriteBlocks,
+    });
+  if (!shared) return { lowered, functions };
+  return {
+    functions: shared.functions,
+    lowered: {
+      ...lowered,
+      main: shared.functions[0]!,
+      lifted: shared.functions.slice(1),
+      liftedUnitProvenance: lowered.liftedUnitProvenance.filter(({ id }) => shared.retained(id)),
+    },
+  };
 }
 
 /**

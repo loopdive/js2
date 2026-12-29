@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { NPM_COMPAT_ALL_PACKAGE_NAMES } from "./dogfood/npm-compat-catalog.mjs";
 import { downloads, popularNames, declarationsOnly } from "./dogfood/popular/setup.mjs";
+import { packagePerfLimits } from "../scripts/lib/npm-compat-limits.mjs";
+import { packageEntryCompileOptions, PACKAGE_ENTRY_LIMITS } from "./dogfood/package-entry-harness.mjs";
 import { popularSpecs } from "./dogfood/popular/operations.mjs";
 import { compareSamples, sampleEvidence } from "./dogfood/popular/evidence.mjs";
 const json = (name: string) => JSON.parse(readFileSync(new URL("./dogfood/popular/" + name, import.meta.url), "utf8"));
@@ -30,6 +32,13 @@ describe("npm popular packages", () => {
       expect(lock["node_modules/" + name].integrity).toMatch(/^sha512-/);
       if (!declarationsOnly(name)) expect(new Set(popularSpecs[name].samples).size).toBe(3);
     }
+  });
+  it("supplies private storage to the public source-map entry and both drivers", () => {
+    const options = { platform: "node", privateFs: true };
+    expect(popularSpecs["source-map"]).toMatchObject(options);
+    expect(packagePerfLimits("source-map")).toEqual(PACKAGE_ENTRY_LIMITS);
+    expect(packageEntryCompileOptions("source-map")).toMatchObject(options);
+    expect(packageEntryCompileOptions("semver")).not.toHaveProperty("privateFs");
   });
   it("catches mismatches that cancel out and traps without crediting blocked calls", () => {
     const node = (seed: number) => seed;

@@ -12,14 +12,21 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { realmCall } from "../program/dynamic-realm-calls.js";
-import { F64, STRING, numberConst } from "../program/dynamic-value-types.js";
+import { F64, STRING, i32Const, numberConst } from "../program/dynamic-value-types.js";
 import { positions } from "../program/string-positions.js";
+import { definitionsIn } from "../packed/definitions.js";
 import { dropInstruction, replaceInstruction, rewriteInstructions } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { conditionBuffer, placesOf } from "../packed/places.js";
 import { onPacked, readingOf } from "../packed/reading.js";
-import { guardedSearches, projectedText, reuseGuardedSearches } from "./guarded-searches.js";
+import {
+  guardedSearches,
+  projectedText,
+  reuseGuardedSearches,
+  unitSearch,
+  type UnitSearch,
+} from "./guarded-searches.js";
 
 /**
  * (#9133) A loop reads the units of a flat string without a call: a test that it is flat, a test of the index and a
@@ -28,16 +35,33 @@ import { guardedSearches, projectedText, reuseGuardedSearches } from "./guarded-
  */
 export function readFlatStrings(fn: IrFunction): IrFunction {
   const packed = readingOf(fn);
-  if (!packed.inOrder().some((instr) => packed.flagsOf(instr) & Part.isLoop)) return fn;
+  const readsText = packed.inOrder().some((row) => {
+    const name = calledIntrinsic(packed.sources[row]!);
+    return name === "js.object.string-char-code-at" || name === "js.object.string-index-of";
+  });
+  if (!readsText) return fn;
   const places = placesOf(packed);
-  const { reads, searches } = readsInLoops(packed, places);
+  const { reads, searches, units } = stringReads(packed, places);
   const plan = guardedSearches(packed, places, searches);
-  if (!reads.size && !plan) return fn;
+  if (!reads.size && !plan && !units.size) return fn;
   return onPacked(fn, (packed) => {
-    if (plan) reuseGuardedSearches(packed, plan);
-    if (!reads.size) return true;
+    if (plan) {
+      reuseGuardedSearches(packed, plan);
+      for (const row of plan.reads.keys()) units.delete(row);
+    }
+    if (!reads.size && !units.size) return true;
     const fresh = (): IrValueId => asValueId(packed.newValue());
     rewriteInstructions(packed, (instr, out) => {
+      const search = units.get(instr);
+      if (search) {
+        const { result, site } = packed.sources[instr]!;
+        const unit = fresh();
+        out.push({ ...i32Const(search.unit, unit), site });
+        replaceInstruction(packed, instr, {
+          ...realmCall("js.object.string-index-of-unit", [search.text, unit], result),
+          site,
+        });
+      }
       if (reads.has(instr)) {
         for (const object of unitOrNaN(packed.sources[instr] as IrInstrCall, fresh)) out.push(object);
         dropInstruction(packed, instr, undefined);
@@ -47,21 +71,26 @@ export function readFlatStrings(fn: IrFunction): IrFunction {
   });
 }
 
-/** The calls in loops that read a unit of a string. */
-function readsInLoops(packed: PackedFunction, { rows, around }: ReturnType<typeof placesOf>) {
+/** A literal unit can be searched directly even outside loops. Repeated searches in loops still share one result. */
+function stringReads(packed: PackedFunction, { rows, around }: ReturnType<typeof placesOf>) {
   const reads = new Set<number>();
   const searches: number[] = [];
+  const units = new Map<number, UnitSearch>();
+  let definitions: Definitions | undefined;
   const repeats = new Uint8Array(packed.instrCount);
   for (const instr of rows) {
     const outer = around[instr]!;
-    if (outer === NONE) continue;
-    if (repeats[outer] || packed.flagsOf(outer) & Part.isLoop) repeats[instr] = 1;
-    if (!repeats[instr]) continue;
-    const name = calledIntrinsic(packed.sources[instr]!);
-    if (name === "js.object.string-char-code-at") reads.add(instr);
-    if (name === "js.object.string-index-of") searches.push(instr);
+    if (outer !== NONE && (repeats[outer] || packed.flagsOf(outer) & Part.isLoop)) repeats[instr] = 1;
+    const source = packed.sources[instr]!;
+    const name = calledIntrinsic(source);
+    if (name === "js.object.string-char-code-at" && repeats[instr]) reads.add(instr);
+    if (name === "js.object.string-index-of") {
+      if (repeats[instr]) searches.push(instr);
+      const unit = unitSearch(source, (definitions ??= definitionsIn(packed.fn)));
+      if (unit) units.set(instr, unit);
+    }
   }
-  return { reads, searches };
+  return { reads, searches, units };
 }
 
 function unitOrNaN({ args, result, site }: IrInstrCall, fresh: () => IrValueId): readonly IrInstr[] {

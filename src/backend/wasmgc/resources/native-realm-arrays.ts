@@ -49,7 +49,7 @@ import {
   buildBuiltInKeysDefinition,
   buildBuiltInsDefinition,
 } from "../../../runtime/wasmgc/values/frozen-built-ins-body.js";
-import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, GlobalHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   FUNCTION_PROTOTYPE_ID,
@@ -246,8 +246,15 @@ export function fillNativeIndexKeys(
   tx: PhysicalModuleReservations,
   { indexKey, numberKey, indexCache }: NativeIndexKeys,
   kernel: NativeBuiltinFunctionReservations,
+  wholeRuntime: boolean,
 ): void {
-  const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+  const { layout, literals } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+  // A shared image must keep the same formatter body across consumers with different literals.
+  const digits = new Map<number, GlobalHandle>();
+  for (const literal of wholeRuntime ? [] : literals) {
+    if (literal.kind === "global" && /^[0-9]$/.test(literal.text))
+      digits.set(Number(literal.text), tx.physicalIndex(literal.global));
+  }
   const arrayType = indexCache.type.typeIndex;
   tx.fillGlobal(indexCache.global, [
     { op: "i32.const", value: KEPT_INDEX_TEXT_COUNT },
@@ -255,7 +262,7 @@ export function fillNativeIndexKeys(
   ]);
   tx.fillFunction(
     indexKey,
-    buildStringIndexKeyDefinition(layout, { arrayType, global: tx.physicalIndex(indexCache.global) }),
+    buildStringIndexKeyDefinition(layout, { arrayType, global: tx.physicalIndex(indexCache.global), digits }),
   );
   if (numberKey) tx.fillFunction(numberKey, buildNumberIndexKeyDefinition(layout, indexKey.handle));
 }

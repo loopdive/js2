@@ -125,8 +125,8 @@ it("counts a literal's elements in a call of a typed function", async () => {
 it("calls an imported function and a namespace's member", async () => {
   const pkg = "export let z = 1; z = z + 1; export function f(a, b) { return a * 10 + b; }";
   const driver = `import { f } from "./pkg.mjs"; import * as ns from "./pkg.mjs"; let q = 1; q = q + 1;
-    export function run() { const xs = [1, 2]; return f(...xs) + ns.f(...[3, 4]); }`;
-  expect(await run({ "pkg.mjs": pkg }, driver)).toBe(46);
+    export function run() { const xs = [1, 2]; return f(...xs) + ns.f(...[3, 4]) + ns.f(...xs); }`;
+  expect(await run({ "pkg.mjs": pkg }, driver)).toBe(58);
 }, 600000);
 
 it("answers a result of two types, imported or never called", async () => {
@@ -136,35 +136,44 @@ it("answers a result of two types, imported or never called", async () => {
   expect(await run({ "pkg.mjs": pkg }, driver)).toBe(6);
 }, 600000);
 
-it.each([
-  ["a namespace's member", `function all(xs) { return ns.f(...xs); }`],
-  ["an imported function with typed parameters", `function all(xs) { return g(...xs); }`],
-])(
-  "refuses only the function that spreads into %s",
-  async (_name, all) => {
-    const pkg = "export let z = 1; z = z + 1; export function f(a, b) { return a * 10 + b; }";
-    const typed = "export function g(a: number, b: number): number { return a - b; }";
-    const driver = `import * as ns from "./pkg.mjs"; import { g } from "./typed.ts"; let q = 1; q = q + 1;
-    ${all} export function run() { return q < 0 ? all([1, 2]) : ns.f(3, 2) + g(3, 2); }`;
-    await expect(run({ "pkg.mjs": pkg, "typed.ts": typed }, driver)).rejects.toThrow(/^1 abort body\(ies\): all: /);
+it("calls an internal TypeScript declaration by name and through its namespace", async () => {
+  const typed = "export function g(a: number, b: number): number { return 10 * a + b; }";
+  const driver = `import * as ns from "./typed.ts"; import { g } from "./typed.ts";
+    export function run() { const xs = [1, 2]; return ns.g(...xs) + g(...xs) + ns.g(...[3, 4]); }`;
+  expect(await run({ "typed.ts": typed }, driver)).toBe(58);
+}, 600000);
+
+// Internal number annotations are erased. A fixed-width declaration retains its typed calling convention.
+it.each(["ns.g", "g"])(
+  "refuses only the function that spreads into fixed-width parameters of %s",
+  async (callee) => {
+    const typed = "type i32 = number; export function g(a: i32, b: i32): i32 { return a - b; }";
+    const driver = `import * as ns from "./typed.ts"; import { g } from "./typed.ts";
+      function all(xs) { return ${callee}(...xs); }
+      export function run() { return all([1, 2]) + ns.g(...[3, 2]) + g(3, 2); }`;
+    await expect(run({ "typed.ts": typed }, driver)).rejects.toThrow(/^1 abort body\(ies\): all: .*spread argument/);
   },
   600000,
 );
 
-// (#8337) `new` and `super(…)` collect their arguments as a call does. (#8720) Without the realm's caller, which only
-// top-level code installs, the list is a run-time abort, so a class member that spreads refuses no program.
+// (#8855) A program with no top-level statements still installs the realm's caller at startup.
 it.each([
-  ["a call", "return Math.max(...[1, 2]);"],
-  ["`new`", `class A { constructor(...x: any[]) {} } const xs = [1]; return typeof new A(...xs) === "object" ? 1 : 0;`],
+  ["a call", "return Math.max(...[1, 2]);", 2],
+  [
+    "`new`",
+    `class A { constructor(...x: any[]) {} } const xs = [1]; return typeof new A(...xs) === "object" ? 1 : 0;`,
+    1,
+  ],
   [
     "`super(…)`",
     `class A { constructor(...x: any[]) {} } class B extends A { constructor(xs: any[]) { super(...xs); } }
      return typeof new B([1]) === "object" ? 1 : 0;`,
+    1,
   ],
 ])(
-  "aborts where a function spreads in %s in a program without top-level code",
-  async (_name, body) => {
-    await expect(run({ "entry.ts": `export function run(): number { ${body} }` })).rejects.toThrow(/^unreachable$/);
+  "spreads in %s in a program without top-level code",
+  async (_name, body, expected) => {
+    expect(await run({ "entry.ts": `export function run(): number { ${body} }` })).toBe(expected);
   },
   600000,
 );

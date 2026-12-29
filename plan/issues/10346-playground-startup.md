@@ -4,7 +4,7 @@ title: "Measure and reduce the JavaScript needed to start the playground"
 status: in-review
 sprint: current
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 priority: medium
 horizon: m
 feasibility: medium
@@ -29,24 +29,32 @@ The earlier `node:fs/promises` resolution failure was fixed on main. The [d06378
 - Check which functionality can wait for interaction. Prefer lazy loading an unnecessary dependency to changing cache keys or thresholds. Compare the same production entry and verify default editor and compile behavior.
 - Record compressed bytes and, when a real browser is available, cold time to editable input and first compilation separately. Do not infer elapsed time from a size measurement.
 
-## What the editor needs
+## Result on the worker-based playground
 
-The static import chain from `website/playground/program.ts` to `compile-program.ts` brought in the compiler and its built-in Intl data. The editor can take a snapshot of its files before requesting the compiler. Keep the helper for Python's extra declarations with the compiler so the development bundle still discovers its named import. Use the existing syntax parser for symbol navigation and load the TypeScript emitter only for a benchmark or the AST panel.
+Main now compiles in a worker. Keep the current worker, incremental updates, and
+mixed-language declarations intact. Use the existing frontend parser for navigation.
+Load the full TypeScript package for the AST tab or a benchmark. The AST tab waits
+for both parsers before rendering the current model, including edits during loading.
+The eraser now owns the fallback to ES2022, which handles the decorator example
+and disables hover mapping when source offsets change.
 
-The original AST example test also failed on `examples/js/decorators.ts` with the package parser. Erasure correctly refused the decorators, then the panel's ESNext fallback retained `@`, which Acorn rejected at line 50. Lower to ES2022 on the fallback path in `website/playground/ts-erase-types.ts` and check the same panel code for every example. Require original offsets for all other examples and disable position mapping for generated decorator code.
+Built the same playground input twice with the production Vite configuration on
+Node 25.9.0. Compared main at `384236be1552` with this change in three alternating
+cold Chrome 159 sessions per build over loopback. Each size sums individually
+gzipped scripts, counting each requested path once.
 
-## Result
-
-The editor snapshots the inputs before loading `compile-program.ts`. Automatic compilation still runs on page load. Symbol lookup uses the compiler's existing syntax parser. Opening the AST tab or a benchmark loads the TypeScript package used for emission.
-
-Two full production builds on Node 25.9.0, measured at `dist/playground/playground/index.html`, gave the following results for the loading change. Each gzip size is the sum of individually compressed files. The first row includes just the HTML's module script and module preloads. The second row includes the automatic compiler request and its dependencies. The final row measures all distinct JavaScript paths the local server served by three seconds after preview, including workers.
-
-| JavaScript, bytes gzip | Before | After |
+| Scope | Main | This change |
 | --- | ---: | ---: |
-| Static entry and preloads | 6,113,979 | 1,219,775 |
-| Main thread through first compile | 6,113,979 | 5,083,628 |
-| Including background work, median | 14,736,759 | 13,706,412 |
+| Entry and module preloads, bytes | 2,261,557 | 1,232,477 |
+| Main thread through preview, bytes | 4,130,847 | 3,102,506 |
+| All JS including workers three seconds after preview, bytes | 10,909,451 | 9,880,371 |
+| Editable line, median ms | 242 | 206 |
+| Automatic compile complete, median ms | 2,881 | 2,782 |
+| Preview, median ms | 2,919 | 2,818 |
 
-In three fresh Chrome 159 contexts per build over loopback, the first visible editable line moved from 2,595 to 359 ms at the median. The median first compile completion changed from 2,537 to 2,814 ms, the preview from 2,595 to 2,887 ms. The machine was busy, and these small samples do not establish a speedup for first compilation. The compiler chunk still costs 3.86 MB gzip. The split removes the standalone TypeScript emitter from the default page and lets the editor appear earlier.
-
-The static graph test failed on the original `src/index.ts` import and now passes. All 24 browser bundle and type erasure tests passed, including the final decorator fallback. The mixed Python example produced `readings.py.ts` with both expected functions. TypeScript-only and Python-only inputs required no extra declarations.
+The initial download shrank by 1,029,080 bytes (45.5%). Three local runs cannot
+establish a latency improvement. A separate browser session rendered the default
+and decorator ASTs without a script error. The browser bundle and erasure suites
+passed all 24 cases. The playground import check also passed. The unrelated
+indirect-call fixture failed identically on main and is tracked in
+[the LiveCode issue](https://js2wasm.loopdive.com/dashboard/issue.html?slug=10430-livecode-observers).

@@ -56,7 +56,11 @@ export class UpstreamEmbedder {
     this.#document = document;
     this.#hasPage = WebAssembly.Module.imports(module).some(({ name }) => name === EMBEDDER_PAGE.name);
     const startedAt = Date.now() - performance.now();
-    const pageOptions = { domRoot: document, pageGlobals: nodeWebGlobals(document?.defaultView) };
+    const pageOptions = {
+      pageAccess: "trusted",
+      domRoot: document,
+      pageGlobals: nodeWebGlobals(document?.defaultView),
+    };
     const page = this.#hasPage ? new PageHost(pageOptions, () => this.#exports) : undefined;
     const answers = {
       [EMBEDDER_CLOCK.name]: () => Math.floor(startedAt + this.#now()),

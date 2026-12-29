@@ -92,7 +92,8 @@
         "src/frontend/typescript-names.ts",
         "src/frontend/typescript-package.ts",
         "src/frontend/typescript-syntax",
-        "src/frontend/function-export-signature.ts"
+        "src/frontend/function-export-signature.ts",
+        "src/ir/classes/shared-accessors.ts"
       ],
       "required": true,
       "entries": [
@@ -504,6 +505,7 @@
         "src/backend/wasmgc/program/receiver-layout-bodies.ts",
         "src/backend/wasmgc/program/receiver-layout.ts",
         "src/backend/wasmgc/program/nested-receiver-fields.ts",
+        "src/backend/wasmgc/program/nested-value-consumers.ts",
         "src/backend/wasmgc/program/nested-field-proof.ts",
         "src/backend/wasmgc/program/bound-groups.ts",
         "src/backend/wasmgc/program/cursor-method-tags.ts",
@@ -3316,6 +3318,11 @@
       "nextBoundary": "Frontend lowering of the initializers decorators add (#10131); moves with class-values.ts."
     },
     {
+      "path": "src/ir/classes/shared-accessors.ts",
+      "state": "clean",
+      "layer": "frontend-ts"
+    },
+    {
       "path": "src/ir/classes/class-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4095,6 +4102,14 @@
       "destination": "compiler",
       "owner": "9476",
       "nextBoundary": "The performance report on the command line (#9476): moves with src/cli.ts, its only caller."
+    },
+    {
+      "path": "src/cli/llvm-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10100",
+      "nextBoundary": "Move with src/cli-build-store.ts, which keys finished builds by the same clang."
     },
     {
       "path": "src/cli/source-file.ts",
@@ -6731,6 +6746,11 @@
       "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
+      "path": "src/runtime/page-drawing.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-elements.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -6741,7 +6761,17 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/page-grants.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/page-mount.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
     },
@@ -7016,6 +7046,14 @@
       "destination": "frontend-ts",
       "owner": "9227",
       "nextBoundary": "The generated files as a library (#9227); moves with library-text.ts."
+    },
+    {
+      "path": "src/node-library/private-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10253",
+      "nextBoundary": "Keep guest file validation and UTF-8 staging with the standalone Node module loader when module-files.ts moves."
     },
     {
       "path": "src/node-library/shipped-modules.ts",
@@ -7460,6 +7498,14 @@
       "destination": "compiler",
       "owner": "10175",
       "nextBoundary": "The code for other realms in the files of a program (#10175); moves with test262-prepared-entry.ts, its one caller."
+    },
+    {
+      "path": "src/test262/runtime-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10350",
+      "nextBoundary": "Move runtime library selection with the Prepared compiler entry when it separates Script analysis from module assembly."
     },
     {
       "path": "src/test262/test262-prepared-entry.ts",
@@ -9680,6 +9726,22 @@
       "nextBoundary": "Move with src/cli.ts."
     },
     {
+      "path": "src/part-worker.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9580",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/cli-part-threads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9580",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/ir-option/build-store.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9704,6 +9766,14 @@
       "nextBoundary": "Moves with src/ir-option/compile.ts, whose files it reads: holds the TypeScript graph (#10129)."
     },
     {
+      "path": "src/ir-option/file-cut.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10208",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose files it reads: holds the TypeScript graph (#10129)."
+    },
+    {
       "path": "src/ir-option/cut-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9712,7 +9782,31 @@
       "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
     },
     {
+      "path": "src/ir-option/large-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10208",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
+    },
+    {
+      "path": "src/ir-option/file-pieces.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10208",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
+    },
+    {
       "path": "src/ir-option/linked-packages.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls (#10129)."
+    },
+    {
+      "path": "src/ir-option/part-compile.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

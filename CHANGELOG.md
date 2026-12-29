@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`readSync` and `writeSync` of `node:fs` take a `position` in WASI commands**, on WasmGC and on linear memory (#10361).
+
 ## v0.73.0 - 2026-12-28
 
 **This release has breaking changes.** The compiler is new, the older one is removed, and

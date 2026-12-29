@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { createNpmWorkloadHarness, isCli, runWorkloadHarnessCli } from "./npm-workload-harness.mjs";
+import { packageEntryCompileOptions, PACKAGE_ENTRY_LIMITS } from "./package-entry-harness.mjs";
 import { setupNpmCompatCatalogPackage } from "./npm-compat-catalog.mjs";
 
 const DRIVER_SOURCE = `
@@ -47,7 +48,9 @@ export const runHarness = createNpmWorkloadHarness({
   driverPath: (setup) => join(setup.root, ".js2-jsdom-workload.mjs"),
   driverSource: DRIVER_SOURCE,
   oracle: nativeOracle,
-  timeoutMs: Number(process.env.DOGFOOD_JSDOM_WORKLOAD_TIMEOUT_MS ?? 180_000),
+  compile: packageEntryCompileOptions("jsdom"),
+  nodeArgs: PACKAGE_ENTRY_LIMITS.nodeArgs,
+  timeoutMs: Number(process.env.DOGFOOD_JSDOM_WORKLOAD_TIMEOUT_MS ?? PACKAGE_ENTRY_LIMITS.timeoutMs),
 });
 
 if (isCli(import.meta.url, process.argv[1])) runWorkloadHarnessCli(runHarness);
