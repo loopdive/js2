@@ -5,7 +5,7 @@
 // this coordinator writes the complete snapshots and the public twins.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { writeNpmSnapshot } from "./lib/npm-compat-snapshot.mjs";
