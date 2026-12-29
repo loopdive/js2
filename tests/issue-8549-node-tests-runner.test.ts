@@ -356,11 +356,13 @@ describe("#8549 corpus", () => {
   });
 
   it("puts a file out of scope only through a listed prefix, each with a reason", () => {
-    expect(outOfScopeReason("parallel/test-cluster-basic.js")).toContain("cluster");
+    expect(outOfScopeReason("parallel/test-worker-basic.js")).toContain("worker_threads");
+    expect(outOfScopeReason("parallel/test-cluster-basic.js")).toBeUndefined();
+    expect(outOfScopeReason("parallel/test-cluster-disconnect-with-no-workers.js")).toBeUndefined();
     expect(outOfScopeReason("parallel/test-fs-mkdir.js")).toBeUndefined();
     for (const rule of OUT_OF_SCOPE) {
       expect(rule.prefix).toMatch(/^(parallel|es-module)\/test-/);
-      expect(rule.reason).toMatch(/^(cluster|worker_threads|inspector|native addons): \S/);
+      expect(rule.reason).toMatch(/^(worker_threads|inspector|native addons): \S/);
     }
   });
 });
