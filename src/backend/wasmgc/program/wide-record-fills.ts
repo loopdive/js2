@@ -25,7 +25,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardExtensible } from "./record-table-reads.js";
-import { FILL, FIXED, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { comparable, FILL, FIXED, SHAPE, type WideLayout } from "./wide-record-layout.js";
 import { publishShape, setFixed } from "./wide-record-values.js";
 import { loadWideRecord } from "./wide-record-places.js";
 import { type Absence, unchangedPrototypes } from "./wide-record-shapes.js";
@@ -160,7 +160,7 @@ export function wideFillLearner(d: WideLayout, typeIdx: number): WasmFunction<Ne
           { op: "br_if", depth: 1 },
           ...increment(at.slot, -1),
           ...[get(at.keys), get(at.slot), { op: "sequence.get", type: d.values } as const],
-          ...[...of(at.from, "key"), ...unlessShared],
+          ...[comparable, ...of(at.from, "key"), ...unlessShared],
           ...[...of(at.from, "top"), ...of(at.to, "top"), ...unlessShared],
           ...[...of(at.from, "protoSeq"), ...of(at.to, "protoSeq"), ...unlessEqual],
           ...[...of(at.from, "topSeq"), ...of(at.to, "topSeq"), ...unlessEqual],

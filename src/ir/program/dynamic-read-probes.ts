@@ -10,21 +10,24 @@ import { BOOLEAN, carried } from "./dynamic-value-types.js";
 
 export type ReadProbe = Extract<Parameters<typeof realmCall>[0], `js.object.try-read-${string}`>;
 
-/** Only a non-null hit finishes the read. A miss leaves both evaluated operands available to the full access. */
-export function probeRead(
-  b: MemberAccessBuilders,
-  probe: ReadProbe | "js.object.dense-element",
-  recv: IrValueId,
-  key: IrValueId,
-  fallback: Arm,
-): Arm {
+type Probe = ReadProbe | "js.object.dense-element" | "js.object.try-element-field-read";
+
+/** Only a non-null hit finishes the read. Keep the miss test available for a repeated Get. */
+export function readProbe(b: MemberAccessBuilders, probe: Probe, recv: IrValueId, key: IrValueId) {
+  const [value, miss] = [b.fresh(), b.fresh()];
+  const check: IrInstr[] = [
+    realmCall(probe, [recv, key], value),
+    { kind: "unary", op: "ref.is_null", rand: value, result: miss, resultType: BOOLEAN },
+  ];
+  const answer = (fallback: Arm, result: IrValueId) =>
+    b.branch(miss, fallback, (t) => [carried(value, t)], result, b.carrier);
+  return { check, answer };
+}
+
+export function probeRead(b: MemberAccessBuilders, probe: Probe, recv: IrValueId, key: IrValueId, fallback: Arm): Arm {
   return (r) => {
-    const [value, miss] = [b.fresh(), b.fresh()];
-    return [
-      realmCall(probe, [recv, key], value),
-      { kind: "unary", op: "ref.is_null", rand: value, result: miss, resultType: BOOLEAN },
-      b.branch(miss, fallback, (t) => [carried(value, t)], r, b.carrier),
-    ];
+    const { check, answer } = readProbe(b, probe, recv, key);
+    return [...check, answer(fallback, r)];
   };
 }
 
