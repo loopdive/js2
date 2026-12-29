@@ -11,12 +11,14 @@ it("gives cluster a command environment without acquiring the test runner's stre
     expect(shippedModule(specifier, true)).toBe("cluster");
     expect(shippedModule(specifier, false)).toBeUndefined();
   }
-  const uses = new Map([["cluster", new Set<string>()]]);
-  const parts = commandProcess(uses)!.parts;
-  expect(parts).toContain("process/environment");
-  expect(parts).not.toContain("process/output");
-  uses.set("test", new Set());
-  expect(commandProcess(uses)!.parts).toContain("process/output");
+  for (const id of ["cluster", "child_process"]) {
+    const uses = new Map([[id, new Set<string>()]]);
+    const parts = commandProcess(uses)!.parts;
+    expect(parts).toContain("process/environment");
+    expect(parts).not.toContain("process/output");
+    uses.set("test", new Set());
+    expect(commandProcess(uses)!.parts).toContain("process/output");
+  }
 });
 
 // Leave process implicit. Both argv and NODE_CLUSTER_SCHED_POLICY must reach the primary through its own import.

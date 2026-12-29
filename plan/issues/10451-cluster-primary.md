@@ -54,6 +54,13 @@ measured. Its 79 tests passed. At the pinned Node commit the reviewed list
 now admits 4,724 of 5,024 files, up from 4,641. All 83 additions are cluster
 tests. This includes cases needing worker processes and IPC, still unsupported.
 
+The standalone runner on the pre-sync change passed six unmodified Node tests
+on the pinned v24.24.0 checkout. The four setup-primary tests, disconnect with
+no workers and worker construction all produced passes with no unverified
+observations. As a control, the worker-isdead test failed at process.execPath.
+Across the 83 graphs, only the round-robin domain listener lacked a required
+module (domain). The other 76 tests were not run.
+
 The two public benchmark bundles for setup-primary-argv and disconnect with
 no workers exited 0 in a separate build with the pending child_process WASI
 module. Without that dependency the common helper in the latter stopped at
