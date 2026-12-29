@@ -1,9 +1,10 @@
 ---
 id: 10448
 title: "Native: preserve WASI thread state and link atomic waits for C programs"
-status: in-progress
+status: done
 created: 2026-12-29
 updated: 2026-12-29
+completed: 2026-12-29
 priority: high
 horizon: s
 feasibility: hard
@@ -49,3 +50,29 @@ V8 on 400,012 increments, distinct keys and four destructor calls.
 - No new host imports. Starting a thread in the embedded Python runtime
   also needs a threaded CPython build and a scheduler. This change
   covers the native execution contract for C libraries.
+
+## Results on 2026-12-29
+
+The native build links direct atomic waits and notifications separately
+from the JS shared buffer. Each native thread entering a WASI worker
+has its own mutable instance state. Its host calls js2_initialize once
+before entering a fresh worker. The parent reserves shared memory once.
+
+tests/issue-10448-native-wasi-thread-state.test.ts compares stack state,
+segment drops, shared bytes, wait return values and traps with V8.
+A three-waiter test checks the wake limit, exact count and removal on
+timeout. The seven cases pass on macOS ARM64 with Clang -O3. All 21
+cases across this file and the three shared-memory and worker controls
+from issues 10122 and 10123 pass.
+
+A separate integration build includes the atomic instructions from
+issue 10442. The WASI SDK 29 reactor uses the original CPython 3.14.6
+atomic headers and four pthreads supplied by a test driver. All 30
+native ARM64 -O3 runs and five V8 runs produced 400,012 increments,
+four correct thread-specific results and four destructor calls.
+
+The embedded interpreter still needs a scheduler to start its own
+threads. In the 20-module comparison with the Python changes through
+issue 10438, both targets preserved the same 3,468 successes in 4,070
+starts. All 63 test_pyatomic tests passed. test_hmac passed 142 of
+145 tests with three 8 GiB resource skips on each target.
