@@ -31,20 +31,26 @@ export const statementIf = (
   otherwise: readonly IrInstr[] = [],
 ): IrInstr => ({ kind: "if.stmt", cond, then, else: otherwise, ...NOTHING });
 
+/** Each arm assigns its answer before the join, which can then answer a different question. */
+export function assigningArms(choice: IrInstrIf, slotIndex: number, site = choice.site) {
+  const arm = (body: readonly IrInstr[], value: IrValueId) => [...body, { ...writeSlot(slotIndex, value), site }];
+  return {
+    then: arm(choice.then, choice.thenValue),
+    else: arm(choice.else, choice.elseValue),
+  };
+}
+
 /** `choice` as a statement whose arms assign its value to the slot `slotIndex`, and what reads the slot behind it. */
 export function choiceInSlot(choice: IrInstrIf, slotIndex: number): { statement: IrInstrIfStmt; read: IrInstr } {
   const { thenValue, elseValue, result, resultType, ...rest } = choice;
-  const { site } = rest;
-  const arm = (body: readonly IrInstr[], value: IrValueId) => [...body, { ...writeSlot(slotIndex, value), site }];
   return {
     statement: {
       ...rest,
       kind: "if.stmt",
-      then: arm(rest.then, thenValue),
-      else: arm(rest.else, elseValue),
+      ...assigningArms(choice, slotIndex),
       ...NOTHING,
     },
-    read: { ...readSlot(slotIndex, result!, resultType!), site },
+    read: { ...readSlot(slotIndex, result!, resultType!), site: choice.site },
   };
 }
 

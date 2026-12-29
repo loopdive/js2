@@ -4,11 +4,19 @@ import { finalIr } from "../scripts/annotate-ir.mts";
 import { functionContents } from "../src/ir/analysis/function-contents.js";
 import { definitionsOf } from "../src/ir/analysis/value-ranges.js";
 import { asBlockId, asValueId, irVal, type IrFunction } from "../src/ir/nodes.js";
+import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
+import { readSlot, writeSlot } from "../src/ir/core/statements.js";
+import { intrinsicOf } from "../src/ir/passes/new-values.js";
+import { withStringGuards } from "../src/ir/passes/string-identity.js";
 import { fitsValueBudget } from "../src/ir/passes/copy-function.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import { buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
 
-function program(first: string, last: string, step = "", abrupt = false) {
+const accumulate = `
+        const word = text(arguments[i]);
+        hash = hash*17 + word.length + (word === "xy" ? 9 : 0);`;
+
+function program(first: string, last: string, step = "", abrupt = false, body = accumulate) {
   return `
     let calls = 0;
     function text(value) {
@@ -24,8 +32,7 @@ function program(first: string, last: string, step = "", abrupt = false) {
     function fold() {
       let hash = 0;
       for (let i = 0; i < arguments.length; i++) {
-        const word = text(arguments[i]);
-        hash = hash*17 + word.length + (word === "xy" ? 9 : 0);
+        ${body}
       }
       return hash;
     }
@@ -78,6 +85,60 @@ const cases = [
 ] as const;
 
 describe.each(["wasmgc", "linear"] as const)("direct string identities on %s", (backend) => {
+  it.each([
+    ['"x", []', false],
+    ['"x", ""', true],
+    ['"x", 0', false],
+  ] as const)(
+    "reuses the short-circuit test with %s and abrupt conversion %s",
+    async (last, abrupt) => {
+      const source = program(
+        words,
+        last,
+        "",
+        abrupt,
+        `
+        var input, word;
+        if ((input = arguments[i]) && (word = text(input))) hash = hash*17 + word.length;
+    `,
+      );
+      const { ir } = finalIr("truth.js", source, backend);
+      const copy = ir.functions.find((fn) => fn.name === "fold$args2")!;
+      const defs = definitionsOf(copy);
+      expect(
+        functionContents(copy)
+          .ofKind("if.stmt")
+          .some((choice) => {
+            const first = defs.get(choice.cond);
+            return (
+              first?.kind === "intrinsic" &&
+              first.id === "js.value.to_boolean" &&
+              choice.then.some(
+                (i) => i.kind === "intrinsic" && i.id === "js.value.is_string" && i.args[0] === first.args[0],
+              )
+            );
+          }),
+      ).toBe(true);
+      expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
+    },
+    90000,
+  );
+
+  it("preserves a short-circuit result also used as a value", async () => {
+    const source = program(
+      words,
+      '0, ""',
+      "",
+      false,
+      `
+        const value = arguments[i];
+        const selected = value && text(value);
+        hash = hash*17 + (selected ? selected.length : selected === 0 ? 9 : 1);
+    `,
+    );
+    expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
+  }, 90000);
+
   it.each(cases)(
     "%s",
     async (_, source, positive) => {
@@ -115,4 +176,69 @@ it("charges for defined values, including parameters, regardless of id gaps", ()
   expect(fitsValueBudget(fn, 0)).toBe(false);
   expect(fitsValueBudget(fn, 1)).toBe(false);
   expect(fitsValueBudget(fn, 2)).toBe(true);
+});
+
+// A call with a carrier result can return the argument itself on a hit.
+// Keep both uses observable, the converted result and the assigned value.
+it("projects the conversion through the assignment and tests only the miss", () => {
+  const identities = createTestIrFunctionIdentityFactory("issue-10376");
+  const callee = identities.next("text");
+  const type = irVal({ kind: "externref" });
+  const x = asValueId(0),
+    tested = asValueId(1),
+    value = asValueId(2),
+    joined = asValueId(3),
+    answer = asValueId(4),
+    saved = asValueId(5);
+  const first = intrinsicOf("js.value.to_boolean", x, tested, {});
+  const branch = withStringGuards(
+    {
+      ...identities.next("caller"),
+      params: [{ name: "x", value: x, type }],
+      slots: [{ index: 0, name: "saved", type: { kind: "externref" } }],
+      resultTypes: [first.resultType!, type],
+      exported: false,
+      valueCount: 6,
+      blocks: [
+        {
+          id: asBlockId(0),
+          blockArgs: [],
+          blockArgTypes: [],
+          instrs: [
+            writeSlot(0, x),
+            first,
+            {
+              kind: "if",
+              cond: tested,
+              then: [
+                { kind: "call", target: irUnitFuncRef(callee), args: [x], result: value, resultType: type },
+                writeSlot(0, value),
+              ],
+              thenValue: value,
+              else: [],
+              elseValue: x,
+              result: joined,
+              resultType: type,
+            },
+            intrinsicOf("js.value.to_boolean", joined, answer, {}),
+            readSlot(0, saved, type),
+          ],
+          terminator: { kind: "return", values: [answer, saved] },
+        },
+      ],
+    },
+    new Set([callee.unitId]),
+  );
+  const defs = definitionsOf(branch);
+  const outer = defs.get(joined);
+  const inner = defs.get(value);
+  expect(outer).toMatchObject({ kind: "if", cond: tested, thenValue: value, elseValue: tested });
+  expect(inner).toMatchObject({ kind: "if", thenValue: tested, then: [{ kind: "slot.write", value: x }] });
+  if (inner?.kind !== "if") throw new Error("Missing guard");
+  const result = inner.else[0]!.result;
+  expect(inner.else).toMatchObject([
+    { kind: "call", args: [x] },
+    { kind: "slot.write", value: result },
+    { kind: "intrinsic", id: "js.value.to_boolean", args: [result], result: inner.elseValue },
+  ]);
 });
