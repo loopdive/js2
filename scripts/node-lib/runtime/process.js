@@ -15,7 +15,9 @@ function becomeEmitter(object) {
   const EventEmitter = requireBuiltin("events");
   Object.setPrototypeOf(object, EventEmitter.prototype);
   EventEmitter.call(object);
-  if (object === process) process.on("warning", requireBuiltin("internal/process/warning").onWarning);
+  // --no-warnings suppresses the default reporter. User listeners still receive the event.
+  if (object === process && requireBuiltin.library.optionValues?.["--warnings"] !== false)
+    process.on("warning", requireBuiltin("internal/process/warning").onWarning);
 }
 function firstCall(name) {
   return (firstCalls[name] = function (...args) {
@@ -60,6 +62,7 @@ module.exports = {
   },
   env: {},
   noDeprecation: undefined,
+  noProcessWarnings: undefined,
   throwDeprecation: undefined,
   traceDeprecation: undefined,
   traceProcessWarnings: undefined,

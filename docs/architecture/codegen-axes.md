@@ -60,7 +60,18 @@ visible. See [acceptance and emission](../../src/compiler/prepared-emission.ts).
 
 - `pnpm run check:ir-dialect` checks the single point where IR incorporates
   the JavaScript dialect.
-- `pnpm run check:ir-layering` checks that `src/ir/` imports no backend.
+- `pnpm run check:ir-layering` rejects imports from IR into the compiler
+  drivers, CLI and other higher layers. It also compares direct dependencies
+  on `src/backend/` with the change base. Each new pair of source and target
+  files fails, even when another pair disappears. A type-only dependency may
+  replace a runtime import. Introducing a runtime import where only types
+  were used fails. The check scans TypeScript files and rejects computed
+  imports whose destination it cannot establish. The IR's own
+  `src/ir/backend/` contracts stay internal.
+- `pnpm run check:compiler-boundaries:inventory` lists the current dependencies
+  and separates enforced rules from the remaining architecture work. At
+  `ea111ca3a8317f`, IR still directly depended on WasmGC through 27 runtime
+  and 10 type-only file pairs. The goal is to remove these dependencies.
 - `pnpm run check:prepared-closure` checks the modules reachable from the Prepared path.
 - `pnpm run check:import-cycles` checks for new or growing import cycles.
 

@@ -119,10 +119,10 @@ export interface PreparedProfileOptions {
    */
   experimentalCompactRecordParentCache?: boolean;
   /**
-   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, only
-   * its own questions let time pass, and there is no page.
+   * Import the embedder's services where requested. True yields to the host for timers. "random" asks only for
+   * random bits, keeping the program's own clock and synchronous timer drain.
    */
-  hostServices?: boolean;
+  hostServices?: boolean | "random";
   /**
    * (#9503) On the IR path: the program cannot measure how long its own code runs (default: false). Its clocks stand
    * still while it runs, and a program that needs its page or other JavaScript code of its host is an error. This makes

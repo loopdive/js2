@@ -35,7 +35,7 @@ import { endTdz } from "../realm/throw-reference-error.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { type AsyncModuleInit, lowerAsyncModuleInit } from "./async-module-evaluation.js";
-import { emitImportMeta } from "./import-meta.js";
+import { emitImportMeta, type ImportMetaHome } from "./import-meta.js";
 import { emitModuleNamespaceObject, type ModuleNamespaceObject } from "./module-namespace-objects.js";
 import { switchCompletion } from "../eval/switch-completion.js";
 import { isResourceStatement } from "../../shared/var-declaration-lists.js";
@@ -60,9 +60,9 @@ export interface ModuleInitResolver {
   /** (#8894) The namespace home whose TDZ slot tells an `import()` that this module has started, if one runs it. */
   importedNamespace?(): ModuleBindingGlobal | undefined;
   /** (#8990) The home of the module's `import.meta` object, if its code names one. */
-  importMetaHome?(): ModuleBindingGlobal | undefined;
+  importMetaHome?(): ImportMetaHome | undefined;
   /** (#8990) The homes of the `import.meta` objects this init makes, of the same modules as the namespace objects. */
-  moduleInitImportMetas?(): readonly ModuleBindingGlobal[];
+  moduleInitImportMetas?(): readonly ImportMetaHome[];
   /** (#9209) How the module takes part in a graph where modules await, if its program has one. */
   asyncModuleInit?(): AsyncModuleInit | undefined;
   /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */

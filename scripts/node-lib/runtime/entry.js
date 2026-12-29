@@ -92,7 +92,8 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
     } while (task_queue?.exports.endEntry());
   }
 
-  const isIdle = () => !hasEnded && !library.loadedBindings.timers?.exports.isWaiting();
+  // A callback can return while the entry module is still awaiting its result.
+  const isIdle = () => !hasEnded && !library.evaluatingModules && !library.loadedBindings.timers?.exports.isWaiting();
 
   // Node listens for rejections from its start (`setupTaskQueue`).
   const taskQueues = "internal/process/task_queues";

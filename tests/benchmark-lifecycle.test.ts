@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { JAVASCRIPT_LANE, laneRows, COMPILED_LANES } from "../scripts/lib/acorn-benchmark.mjs";
+import { useMeasuredBenchmarks } from "../scripts/benchmark-site-measurements.mjs";
 import { buildHistory } from "../benchmarks/report.js";
 import {
   landingAuxiliaryRuntimeSource,
@@ -203,6 +204,95 @@ function mutateJson(path: string, mutate: (document: any) => void): void {
   mutate(document);
   writeJson(path, document);
 }
+
+describe("benchmark snapshots on Pages", () => {
+  const trigger = "a".repeat(40);
+  const run = {
+    id: 45,
+    run_attempt: 2,
+    path: ".github/workflows/benchmark-refresh.yml",
+    head_repository: { full_name: "loopdive/js2" },
+    head_branch: "main",
+    event: "push",
+    conclusion: "success",
+    head_sha: trigger,
+    updated_at: "2026-07-29T13:00:00Z",
+  };
+  const main = new Set([trigger, SOURCE_SHA]);
+  const manifest = "benchmarks/results/benchmark-manifest.json";
+  const acorn = "benchmarks/results/acorn-benchmark.json";
+
+  function download(snapshot: string) {
+    return (args: string[]) => {
+      if (args[0] === "api") return JSON.stringify({ workflow_runs: [run] });
+      expect(args).toContain("benchmark-candidate-45-2");
+      cpSync(snapshot, resolve(args[args.indexOf("--dir") + 1]!, "candidate-snapshot"), { recursive: true });
+      return "";
+    };
+  }
+
+  it("uses the complete newer snapshot on each deploy and leaves unrelated results alone", () => {
+    const root = fixtureRoot();
+    const snapshot = packageFixture(root);
+    const gh = download(snapshot);
+    writeJson(resolve(root, manifest), { generatedAt: "2026-07-28T00:00:00Z" });
+    write(resolve(root, acorn), "old");
+    write(resolve(root, "benchmarks/results/loadtime/obsolete.wasm"), "old");
+    write(resolve(root, "benchmarks/results/npm-compat.json"), "npm");
+    expect(useMeasuredBenchmarks({ root, main, gh })).toBe(SOURCE_SHA);
+    expect(readFileSync(resolve(root, acorn))).toEqual(readFileSync(resolve(snapshot, acorn)));
+    expect(existsSync(resolve(root, "benchmarks/results/loadtime/obsolete.wasm"))).toBe(false);
+    expect(readFileSync(resolve(root, "benchmarks/results/npm-compat.json"), "utf8")).toBe("npm");
+    expect(useMeasuredBenchmarks({ root, main, gh })).toBeUndefined();
+  });
+
+  it("keeps a newer committed snapshot even if the workflow finished later", () => {
+    const root = fixtureRoot();
+    const gh = download(packageFixture(root));
+    writeJson(resolve(root, manifest), { generatedAt: "2026-07-29T12:15:00Z" });
+    write(resolve(root, acorn), "newer");
+    expect(useMeasuredBenchmarks({ root, main, gh })).toBeUndefined();
+    expect(readFileSync(resolve(root, acorn), "utf8")).toBe("newer");
+  });
+
+  it("ignores failed runs, fork runs and triggers off main", () => {
+    const root = fixtureRoot();
+    const runs = [
+      { ...run, conclusion: "failure" },
+      { ...run, head_repository: { full_name: "elsewhere/js2" } },
+      { ...run, head_sha: "b".repeat(40) },
+      { ...run, event: "pull_request" },
+    ];
+    const gh = (args: string[]) => {
+      if (args[0] !== "api") throw new Error("unexpected download");
+      return JSON.stringify({ workflow_runs: runs });
+    };
+    expect(useMeasuredBenchmarks({ root, main, gh })).toBeUndefined();
+  });
+
+  it("stops a deploy on an interrupted download instead of publishing stale or partial data", () => {
+    const root = fixtureRoot();
+    const gh = (args: string[]) => {
+      if (args[0] === "api") return JSON.stringify({ workflow_runs: [run] });
+      write(resolve(args[args.indexOf("--dir") + 1]!, "candidate-snapshot", acorn), "partial");
+      throw new Error("connection interrupted");
+    };
+    write(resolve(root, acorn), "old");
+    expect(() => useMeasuredBenchmarks({ root, main, gh })).toThrow("connection interrupted");
+    expect(readFileSync(resolve(root, acorn), "utf8")).toBe("old");
+  });
+
+  it("refuses off-main sources and tampering before changing any files", () => {
+    const root = fixtureRoot();
+    const snapshot = packageFixture(root);
+    const gh = download(snapshot);
+    write(resolve(root, acorn), "old");
+    expect(() => useMeasuredBenchmarks({ root, main: new Set([trigger]), gh })).toThrow(/outside/);
+    write(resolve(snapshot, "benchmarks/results/latest.md"), "changed");
+    expect(() => useMeasuredBenchmarks({ root, main, gh })).toThrow(/integrity mismatch/);
+    expect(readFileSync(resolve(root, acorn), "utf8")).toBe("old");
+  });
+});
 
 describe("benchmark artifact lifecycle", () => {
   it("merges sparse timestamp files into history without dropping or duplicating committed points", () => {
@@ -561,6 +651,15 @@ describe("benchmark artifact lifecycle", () => {
       expect.stringContaining("missing candidate row"),
     );
     expect(runCli(["compare", "--baseline", baseline, "--candidate", candidate])).toBe(1);
+  });
+
+  it("accepts an Acorn file measured before its newest lane was added", () => {
+    const root = fixtureRoot();
+    const newest = COMPILED_LANES.at(-1)!.name;
+    mutateJson(resolve(root, "benchmarks/results/acorn-benchmark.json"), (document) => {
+      document.benchmarks = document.benchmarks.filter(({ name }: { name: string }) => name !== newest);
+    });
+    expect(() => packageFixture(root)).not.toThrow();
   });
 
   it("publishes canonical promoted loadtime assets to both Pages destinations", () => {
