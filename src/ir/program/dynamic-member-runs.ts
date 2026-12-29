@@ -6,7 +6,7 @@ import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
-import { repeatedElementReads } from "./repeated-element-reads.js";
+import { loopReadPairs } from "./loop-read-pairs.js";
 import { indexedWord } from "./indexed-word.js";
 import { guardedStringScan } from "./guarded-string-scans.js";
 import { atPlaceOf } from "./expansion-places.js";
@@ -114,7 +114,7 @@ export function memberBuffers(
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const synchronous = !suspendsFunction(fn);
   const inLoops = synchronous && !b.guardsKeys && loopReads.size > 0;
-  const expand = inLoops ? repeatedElementReads(b, isLoopIndex, lower) : lower;
+  const expand = inLoops ? loopReadPairs(b, isLoopIndex, lower) : lower;
   const one = (instr: IrInstr) => {
     const ordinary = expand(instr);
     if (!synchronous || instr.kind !== "for.loop") return ordinary;
