@@ -53,7 +53,7 @@ import { withPythonModules } from "../compiler/python-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
-import { failResult, generateDts } from "../compiler/output.js";
+import { failResult, generateDts, generateImportsHelper } from "../compiler/output.js";
 import { packageOfFile } from "../resolve/module-specifiers.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
@@ -327,10 +327,10 @@ function addBridge(
   { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
   handles?: ReadonlySet<string>,
-): string {
+): { entry: string; scalarSignatures: CompileResult["exportSignatures"] } {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const linear = requestedCompileTarget(options) === "linear";
-  const { bridge, entry } = handleBridge(
+  const { bridge, entry, scalarSignatures } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
     queues,
@@ -339,8 +339,9 @@ function addBridge(
     handles,
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
-  program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
-  return `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
+  const file = `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
+  program.files[file] = entry + more;
+  return { entry: file, scalarSignatures };
 }
 
 /** A warning for each piece of code that throws because this path cannot compile it. */
@@ -643,7 +644,7 @@ async function prepareForIr(
   if (opened) javaScript.files[javaScript.entry] = opened.text;
   const evals = isPython ? undefined : await runTimeCode(ast.sourceFiles, options.runtimeEvalProvider !== false);
   const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
-  const entry = hasBridgeEntry
+  const { entry, scalarSignatures } = hasBridgeEntry
     ? addBridge(
         javaScript,
         targets,
@@ -652,7 +653,7 @@ async function prepareForIr(
         intl ? { ...options, jsStringBuiltins: true } : options,
         component?.handles,
       )
-    : javaScript.entry;
+    : { entry: javaScript.entry, scalarSignatures: undefined };
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
   const fitsNone = !!intl || !fitsImage || isCommand || page !== undefined;
   const image = fitsNone || inLinearMemory ? undefined : imageFor(ast, options.libraryLink);
@@ -683,6 +684,7 @@ async function prepareForIr(
     directPage,
     intlReceivers: intl?.kinds,
     checkedFile: ast.entryFile.fileName,
+    scalarSignatures,
     anchor: getApproxSourceLocation(ast.entryFile),
     lone: isLoneText(program),
     globalNames: opened?.globalNames,
@@ -727,6 +729,19 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (component && options.component === false)
     return componentFailure(given.entry, "WASI 0.2 and 0.3 require a component");
   return compileWithThreads(given, { ...options, component }, compileOne);
+}
+
+/** The API and generated helper both see the original Boolean slots of the bridge's numeric entry. */
+function bridgeMetadata(result: CompileResult, signatures: CompileResult["exportSignatures"]) {
+  if (!signatures || !result.success || !result.adapterManifest) return;
+  const exportSignatures = Object.freeze({ ...result.adapterManifest.exportSignatures, ...signatures });
+  const adapterManifest = Object.freeze({ ...result.adapterManifest, exportSignatures });
+  return {
+    exportSignatures,
+    adapterManifest,
+    importsHelper:
+      result.importsHelper && generateImportsHelper(adapterManifest, !!result.regExpModule, result.libraryModule?.name),
+  };
 }
 
 /**
@@ -855,6 +870,7 @@ async function compileOne(
     options.besideLinear || options.besideNative ? rows.map((row) => ({ ...row })) : rows;
   const present = (result: CompileResult): CompileResult => ({
     ...result,
+    ...bridgeMetadata(result, plan.scalarSignatures),
     ...(linked && { binary: linked.binary, programPart: undefined }),
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [

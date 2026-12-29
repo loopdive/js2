@@ -41,7 +41,7 @@ import {
   unpackModule,
 } from "../wasm/physical/packed-code.js";
 import { toGcModule } from "../wasm/physical/packed-gc-form.js";
-import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
+import { withCopyingConcat } from "./linear-concat.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
 import { emitPart } from "./linked-parts.js";
@@ -72,15 +72,6 @@ function profiledBodies(profile: ColdRegionProfile, raw: FinishedModule): Map<nu
     index++;
   }
   return hashes;
-}
-
-/** The objects of linear memory have no texts that grow in shared data. */
-function withCopyingConcat(program: NeutralProgram): NeutralProgram {
-  if (!program.copyingConcat) return program;
-  const { concat, ...definition } = program.copyingConcat;
-  const place = physicalFunctionIndex(program, concat);
-  const functions = program.functions.map((fn, index) => (index === place ? { ...fn, ...definition } : fn));
-  return { ...program, functions };
 }
 
 const DROPPED: Pick<NeutralProgram["functions"][number], "locals" | "body"> = {
