@@ -7,6 +7,7 @@
  * What the runtime writes on its own account is not listed, because no program can tell: the hash and the cached place of
  * a key, the flat form of a joined string, a realm function that is made when it is first asked for.
  */
+import { perArrayLiteral } from "../../shared/contracts/array-literals.js";
 import { closureInvocationKind, type ClosureInvocationKind } from "../core/closure-invocation-callables.js";
 import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
 import { KIND_QUESTIONS } from "../core/intrinsics.js";
@@ -106,6 +107,7 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.create-raised-error": CREATES,
   // A RangeError for what is no array length.
   "js.object.create-array": { ...CREATES, throws: true },
+  ...perArrayLiteral(() => CREATES),
   "js.object.create-wrapper": CREATES,
   "js.object.intrinsic": NAMES_REALM_OBJECT,
   "js.object.well-known-symbol": NAMES_REALM_OBJECT,
