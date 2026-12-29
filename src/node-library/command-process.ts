@@ -13,9 +13,9 @@ const STREAM_PARTS = {
 /** Of `lib/`: what the parts can load. */
 export const PROCESS_MODULES: readonly string[] = Object.values(STREAM_PARTS).flatMap(({ modules }) => modules);
 
-/** The test runner needs the output streams. Child processes use argv and the environment. */
-const USERS: readonly string[] = ["test", "child_process"];
-export const usesProcess = (id: string): boolean => USERS.includes(id);
+/** The cluster primary and child processes need argv and the environment. The test runner also writes to stdout. */
+export const usesProcess = (modules: ReadonlySet<string> | ModuleUses): boolean =>
+  modules.has("test") || modules.has("cluster") || modules.has("child_process");
 
 /** js2's own parts (`scripts/node-lib/runtime/`) that a library needs for this. */
 export interface CommandProcess {
@@ -33,13 +33,13 @@ const timerSetup: CommandProcess = {
 
 /** For a program with these `uses` of Node's modules, undefined where none is of Node's `process`. */
 export function commandProcess(uses: ModuleUses): CommandProcess | undefined {
-  const isUsed = [...uses.keys()].some(usesProcess);
-  const members = uses.get(PROCESS) ?? (isUsed ? new Set<string>() : undefined);
+  const members = uses.get(PROCESS);
   // Observers need Node's timers without pulling in the command environment and exit machinery.
-  if (members === undefined) return observesPromises(uses) ? timerSetup : undefined;
+  if (members === undefined && !usesProcess(uses)) return observesPromises(uses) ? timerSetup : undefined;
+  const stdout = uses.has("test");
   const streams = Object.entries(STREAM_PARTS).filter(
     ([, { streams }]) =>
-      members === "all" || streams.some((name) => members.has(name) || (uses.has("test") && name === "stdout")),
+      members === "all" || streams.some((name) => members?.has(name) || (stdout && name === "stdout")),
   );
   const makers = streams.map(([part]) => part);
   // The parts say themselves what they take of them.
