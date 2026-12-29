@@ -40,10 +40,12 @@ function contentsOf(file: string, esModule: boolean): [string, string] {
 }
 
 function fileRecord(file: string, targets: ReadonlyMap<string, RequireResolution>, esModule: boolean): string {
+  // Computed keys keep even "__proto__" a specifier. No inherited property can authorize a load.
+  const entries = [...targets].map(([name, target]) => `[${JSON.stringify(name)}]:${JSON.stringify(target)}`);
   return table([
     ["directory", JSON.stringify(dirname(file))],
     contentsOf(file, esModule),
-    ["resolved", JSON.stringify(Object.fromEntries(targets))],
+    ["resolved", `{ __proto__: null, ${entries.join(",")} }`],
   ]);
 }
 

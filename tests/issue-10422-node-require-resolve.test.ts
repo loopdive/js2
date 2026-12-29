@@ -20,6 +20,7 @@ function write(name: string, text: string) {
 for (const [file, text] of Object.entries(ES_LIBRARY)) write(file, text);
 write("test/dir/index.js", "'use strict'; require('never-linked'); throw Error('evaluated');");
 write("test/value.js", "'use strict'; module.exports = 1;");
+write("test/broken.js", "'use strict'; module.loaded = true; throw Error('failed load');");
 write("test/object.js", "'use strict'; exports.n = 1; exports['module.exports'] = 7;");
 write(
   "test/change.js",
@@ -95,6 +96,18 @@ describe("Node reference and compiled loader", () => {
       if (file !== ${JSON.stringify(join(root, "test/dir/index.js"))} || file in require.cache) throw Error('path');
       if (require.resolve('node:fs') !== 'node:fs' || require.resolve('fs') !== 'fs') throw Error('builtin');
       if (require.resolve('./value') !== require['resolve']('./value.js')) throw Error('extension');
+      const path = require.resolve('./value');
+      require('./value');
+      const child = require.cache[path];
+      child.exports = 3;
+      if (require('./value') !== 3 || module.children.length !== 1) throw Error('cached exports');
+      module.children.pop();
+      if (require('./value') !== 3 || module.children[0] !== child) throw Error('removed child');
+      delete require.cache[path];
+      if (require('./value') !== 1 || require.cache[path] === child) throw Error('reload');
+      const size = module.children.length;
+      try { require('./broken'); } catch (error) { if (error.message !== 'failed load') throw error; }
+      if (module.children.length !== size || require.cache[require.resolve('./broken')]) throw Error('failed entry');
     `,
     );
   }, 300_000);

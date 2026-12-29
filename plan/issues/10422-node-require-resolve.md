@@ -1,10 +1,11 @@
 ---
 id: 10422
 title: "Resolve CommonJS filenames and preserve the exports seen by Node ES imports"
-status: in-progress
+status: done
 assignee: ttraenkler/codex
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
+completed: 2026-12-29
 priority: high
 horizon: m
 feasibility: hard
@@ -40,3 +41,14 @@ the module exported when its body finished.
 - Compare cache replacement, mutation, resolution without evaluation,
   built-ins, aliases and unsupported calls with native Node. Rebuild the
   generated library and run the unchanged Node fixture on WasmGC.
+
+## Results
+
+The unmodified snapshot test passed at `8cc448ff7a9756`. Of 18 selected
+Node v24.24.0 tests, 16 passed on WasmGC and all 18 on Node. The two
+outstanding files require `process.report` and `process.memoryUsage`.
+This sample is separate from the runtimes.js.org suite.
+
+The follow-up checks a cached child's identity before reusing its index.
+The five resolver tests passed, including edits to the cache and child
+list, and cleanup when a module throws.
