@@ -3,7 +3,6 @@
  * (#8466) The write to an immutable binding: a `const`, an import, a class's name inside its body, a function
  * expression's own name, (#8660) a constant of the global object.
  */
-import { checkerOracleOf } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { immutableBindingOf } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -51,11 +50,11 @@ export function immutableReference(id: ts.Identifier, host: ImmutableReferenceHo
 export function refuseFunctionTextAddition(
   id: ts.Identifier,
   operator: ts.SyntaxKind,
-  { checker, funcName, functionCodeStrict }: Pick<LowerCtx, "checker" | "funcName" | "functionCodeStrict">,
+  { funcName, functionCodeStrict }: Pick<LowerCtx, "funcName" | "functionCodeStrict">,
+  oracle: LowerCtx["oracle"],
 ): void {
-  if (operator !== ts.SyntaxKind.PlusEqualsToken || !checker) return;
+  if (operator !== ts.SyntaxKind.PlusEqualsToken || !oracle) return;
   if (functionCodeStrict !== false && immutableBindingOf(id) === "function name") return;
-  const oracle = checkerOracleOf(checker);
   // The checker gives the written name itself no type.
   const declaration = oracle.valueDeclarationOf(id);
   if (declaration && (ts.isClassLike(declaration) || oracle.typeFactOf(declaration).kind === "function"))

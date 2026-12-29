@@ -45,7 +45,13 @@ for sloppy code and a function-valued constant, and a Node comparison that recor
 RHS evaluation, the default hint, conversion order and exceptions. The comparison
 also runs with a deliberately incorrect expected value to check its sensitivity.
 
-The call site delegates the checker and strictness decision to the immutable-binding
-helper. Only a strict write to the expression’s own name bypasses the static
+The caller shares its oracle selection with the two empty-array inference sites.
+An explicitly supplied oracle takes precedence. Checker-only contexts still use
+the existing adapter, keeping the refusal checks active without adding a runtime
+import to the immutable-binding helper. Only a strict write to the expression’s own name bypasses the static
 function-text refusal. The ordinary compound operation still runs before the write
 throws. No second compiler path or exception shortcut was added.
+
+Two empty-array inference tests also passed. All 29 tests passed in one run,
+including both explicit refusal controls. The import cycle check passed with
+no increase to its allowances.
