@@ -37,7 +37,7 @@ export const ofCallee = <T>(units: ReadonlyMap<IrUnitId, T>, { target: { binding
   binding.kind === "unit" ? units.get(binding.unitId) : undefined;
 
 /** What `instr` names: a function, which it calls or makes a value of, or a global. */
-function namedBy(instr: IrInstr): IrFuncRef | IrGlobalRef | undefined {
+export function namedBy(instr: IrInstr): IrFuncRef | IrGlobalRef | undefined {
   if (instr.kind === "closure.new") return instr.liftedFunc;
   return "target" in instr && typeof instr.target === "object" ? instr.target : undefined;
 }

@@ -12,6 +12,7 @@ import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
 import { describeCalls } from "../passes/describe-calls.js";
+import { shareDirectEnvironments } from "../passes/direct-environments.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
@@ -183,6 +184,7 @@ export function optimizePreparedIrProgramIr(
     calls = new Map([...callsOfProgram(functions), ...calls]);
   }
   finishFunctions(functions, ranges, reentryAmong(calls), pipeline);
+  if (standalone) replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate));
   return finishOptimization({ ...input, derivedUnits: derived.records }, { ...ir, functions }, allocations, controls);
 }
 
