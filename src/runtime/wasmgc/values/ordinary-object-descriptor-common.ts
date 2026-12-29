@@ -54,12 +54,18 @@ export const FROZEN_OBJECT =
 export const PLAIN_MARKS = ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype | FROZEN_OBJECT | REALM_BRAND.hardened;
 
 /** Descriptor bits that can refuse a verified nonnull own data entry. */
-export function maskOwnDataEntryFlags(entryTypeIdx: TypeHandle, entry: number, writable = false): NeutralInstr[] {
-  const { accessor, tombstone, writable: writableBit } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
+export function maskOwnDataEntryFlags(
+  entryTypeIdx: TypeHandle,
+  entry: number,
+  required: boolean | "fixed" = false,
+): NeutralInstr[] {
+  const { accessor, tombstone, writable, configurable, moduleBinding } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
+  // A fixed entry survives every legal redefinition with the same value.
+  const mask = required === "fixed" ? writable | configurable | moduleBinding : required ? writable : 0;
   return [
     { op: "local.get", index: entry },
     { op: "record.get", type: entryTypeIdx, field: PROP_ENTRY_FIELD.flags },
-    { op: "i32.const", value: accessor | tombstone | (writable ? writableBit : 0) },
+    { op: "i32.const", value: accessor | tombstone | mask },
     { op: "i32.and" },
   ];
 }
