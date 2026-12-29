@@ -2,11 +2,10 @@
   "id": "10473",
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
-  "status": "in-progress",
+  "status": "done",
   "branch": "codex/npm-typescript-runtime-dec29",
-  "reserved_at": "2026-12-29T09:17:34Z",
   "claimed_at": "2026-12-29T09:17:34Z",
-  "updated_at": "2026-12-29T09:17:34Z",
-  "write_id": "5066-wbpvu7jc",
-  "pr_scan": "ok"
+  "updated_at": "2026-12-29T11:17:07Z",
+  "write_id": "37740-btynghe4",
+  "released_at": "2026-12-29T11:17:07Z"
 }
