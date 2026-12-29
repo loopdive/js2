@@ -86,7 +86,13 @@ export function guessParameters(
   // A string version already tests the argument at entry. Reuse its simplified
   // body for the caller proof without adding a second guard to its fallback.
   for (const [id, fn] of made)
-    if (fn.params.length === 1 && fn.params[0]!.type.kind === "string" && returnsInputString(fn)) identities.add(id);
+    if (
+      fn.params.length === 1 &&
+      fn.params[0]!.type.kind === "string" &&
+      directlyCallable(id, versions) &&
+      returnsInputString(fn)
+    )
+      directStringIdentities.add(id);
   const guessed = [...made].map(([id, fn]) => (numeric.has(id) ? tidy([returningNumber(fn)])[0]! : fn));
   return {
     directStringIdentities,

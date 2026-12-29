@@ -130,6 +130,13 @@ describe.each(["wasmgc", "linear"] as const)("direct string identities on %s", (
     90000,
   );
 
+  it("preserves effects in the simplified string version", async () => {
+    const source = `${folding(shortCircuit, "calls++;", "value")}
+      export function run() { return fold(${words}) * 100 + calls; }`;
+    expect(expectedNumber(source)).toBe(3602);
+    expect((await buildNumberProgram(source, backend)).value).toBe(3602);
+  }, 90000);
+
   it("keeps the guard when a second caller passes an object", async () => {
     const source = `${folding(shortCircuit)}
       function convert() { calls++; return "object"; }
