@@ -3,7 +3,8 @@
  * (#9168) How a program and the page it runs on talk to each other. The program's side is `ir-option/page-library.ts`,
  * the page's `runtime/page-host.ts`.
  *
- * All goes through one function of the host that takes and answers a number, so it works on every backend and while the
+ * An optional JS adapter passes whole text payloads through EMBEDDER_PAGE_TEXT. The framing and all other data
+ * go through one function of the host that takes and answers a number, so it works on every backend and while the
  * program starts. The program hands over the numbers of a request one by one, ends it with {@link SEND}, which answers
  * the first number of the reply, and asks with {@link NEXT} for each further one.
  *
@@ -32,6 +33,10 @@ export const CALL_BACK = `${VALUE_BRIDGE_PREFIX}page_call`;
 
 /** Asks for the next number of the reply. */
 export const NEXT = -1;
+
+/** Private instructions of the JS adapter, between NEXT and START. They never enter the numeric stream. */
+export const WRITE_TEXT = -1.25;
+export const READ_TEXT = -1.5;
 
 /** Ends a request. No other number of a request is `NaN`. */
 export const SEND = NaN;
@@ -135,6 +140,9 @@ export const EMBEDDER_PAGE = {
   module: "env",
   name: "__page_exchange",
 } as const;
+
+/** An optional companion to the numeric page import. A null argument reads the next reply string. */
+export const EMBEDDER_PAGE_TEXT = { ...EMBEDDER_PAGE, name: "__page_text" } as const;
 
 /** The objects of the page that are the program's `document` and `window`. */
 export const DOCUMENT = 0;

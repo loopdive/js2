@@ -11,6 +11,8 @@
  * are found when its turn comes, and dropped after it.
  */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { IR_CLOSURE_ARGUMENTS_LENGTH } from "../core/closure-invocation-callables.js";
+import { calledIntrinsic } from "../core/node-questions.js";
 import { type IrFunction, type IrType, type IrValueId } from "../core/nodes.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
 import { asVal } from "../core/types.js";
@@ -136,7 +138,9 @@ export class ProgramRanges {
     return {
       stored: (read) => heldBy(placeReadBy(read, this.known)),
       parameter: (index) => heldBy(parameterPlace(fn.unitId, index)),
-      result: (call) => heldBy(placeReadBy(call, this.known)),
+      // buildArgumentsCountBody widens the signed i32 sum of argc and extras to f64.
+      result: (call) =>
+        calledIntrinsic(call) === IR_CLOSURE_ARGUMENTS_LENGTH ? INT32 : heldBy(placeReadBy(call, this.known)),
       areZerosAlike: this.zeros.of(fn),
     };
   }

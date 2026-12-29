@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { finalIr } from "../scripts/annotate-ir.mts";
-import { irOrdinaryObjectCallableDeclaration } from "../src/ir/runtime/ordinary-object-callables.js";
+import { calledIntrinsic } from "../src/ir/core/node-questions.js";
+import { ARRAY_CREATIONS } from "../src/shared/contracts/array-literals.js";
 import type { IrInstr } from "../src/ir/core/nodes.js";
 import { type Backend, buildNumberProgram } from "./helpers/number-programs.js";
 import { expectedTexts, textProgram } from "./helpers/text-programs.js";
@@ -62,11 +63,10 @@ describe.each<Backend>(["wasmgc", "linear"])("#10308 literal array reads (%s)", 
   it("allocates only on a miss", () => {
     const program = finalIr("input.js", 'export function run(n) { return ["a", "bb", "ccc"][n % 3]; }', backend);
     const fn = program.ir.functions.find(({ name }) => name === "run")!;
-    const creates = (i: IrInstr) =>
-      i.kind === "call" && irOrdinaryObjectCallableDeclaration(i.target)?.feature === "js.object.create-array";
     const top = fn.blocks.flatMap((b) => b.instrs);
-    expect(top.some(creates)).toBe(false);
-    const inMiss = (i: IrInstr): boolean => i.kind === "if" && i.else.some((next) => creates(next) || inMiss(next));
+    expect(top.some((i) => ARRAY_CREATIONS.has(calledIntrinsic(i) ?? ""))).toBe(false);
+    const inMiss = (i: IrInstr): boolean =>
+      i.kind === "if" && i.else.some((next) => calledIntrinsic(next) === "js.object.create-array-3" || inMiss(next));
     expect(top.some(inMiss)).toBe(true);
   });
   const answers = buildNumberProgram(source, backend).then(({ value, run }) => [

@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { planIntl } from "./direct-intl.js";
+import { joinDirectDom } from "./direct-dom.js";
 /**
  * (#8980) The package's way into the Prepared whole-program path, behind `compile`.
  *
@@ -51,7 +53,7 @@ import { withPythonModules } from "../compiler/python-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
-import { failResult, generateDts } from "../compiler/output.js";
+import { failResult, generateDts, generateImportsHelper } from "../compiler/output.js";
 import { packageOfFile } from "../resolve/module-specifiers.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
@@ -125,7 +127,10 @@ function duplicateSource(files: IrPathProgram["files"]): string | undefined {
 function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
-  if (options.jsStringBuiltins && (target === "linear" || options.besideLinear || options.besideNative))
+  if (
+    options.jsStringBuiltins &&
+    (options.besideNative || (isWasiCommand(options) && (options.besideLinear || target === "linear")))
+  )
     reasons.push("'jsStringBuiltins' with linear memory");
   const filesError = privateFileError(options.privateFs);
   if (filesError) reasons.push(filesError);
@@ -322,19 +327,21 @@ function addBridge(
   { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
   handles?: ReadonlySet<string>,
-): string {
+): { entry: string; scalarSignatures: CompileResult["exportSignatures"] } {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
-  const { bridge, entry } = handleBridge(
+  const linear = requestedCompileTarget(options) === "linear";
+  const { bridge, entry, scalarSignatures } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
     queues,
-    requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
+    options.jsStringBuiltins ? (linear ? "linearMailbox" : "mailbox") : linear ? "memory" : "packs",
     callsMain,
     handles,
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
-  program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
-  return `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
+  const file = `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
+  program.files[file] = entry + more;
+  return { entry: file, scalarSignatures };
 }
 
 /** A warning for each piece of code that throws because this path cannot compile it. */
@@ -589,14 +596,45 @@ async function prepareForIr(
     at: lack.at!,
     message: unsupportedInPackage(lack.what, packageOf(lack)!),
   }));
-  const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, {
+  const intl =
+    options.directIntl &&
+    !isCommand &&
+    !usesSes &&
+    !options.component &&
+    !options.wit &&
+    !thread.library &&
+    !thread.isThread &&
+    !isPython &&
+    !options.hideTime &&
+    !options.sourceMap &&
+    !options.freezeBuiltIns &&
+    !options.guardKeys &&
+    !stores.edits.size &&
+    isLoneText(program)
+      ? planIntl(ast)
+      : undefined;
+  const edits = intl ? new Map([[ast.entryFile, intl.edits]]) : stores.edits;
+  const plain = javaScriptProgram(program.files, program.entry, ast, edits, {
     resolutions: program.resolutions,
     olderDecorators,
   });
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
+  intl?.join(javaScript);
   if (webgpu) joinWebgpu(javaScript, webgpu);
-  if (page) joinPage(javaScript, page);
+  const directPage =
+    options.directDom &&
+    page &&
+    !usesSes &&
+    !options.component &&
+    !options.wit &&
+    !options.sourceMap &&
+    !thread.library &&
+    !python.image &&
+    !options.webgpu
+      ? joinDirectDom(javaScript, page, options.domBatching ?? true, options.domCommandBuffer === true)
+      : undefined;
+  if (page && !directPage) joinPage(javaScript, page, !!intl || options.jsStringBuiltins);
   const runsLater = mayRunLater(ast);
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
   // await at its top level, and the top-level bindings of a script that another file runs have no storage.
@@ -606,11 +644,18 @@ async function prepareForIr(
   if (opened) javaScript.files[javaScript.entry] = opened.text;
   const evals = isPython ? undefined : await runTimeCode(ast.sourceFiles, options.runtimeEvalProvider !== false);
   const queues = (word: RegExp): boolean => evals?.engine !== undefined || names(ast, word);
-  const entry = hasBridgeEntry
-    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options, component?.handles)
-    : javaScript.entry;
+  const { entry, scalarSignatures } = hasBridgeEntry
+    ? addBridge(
+        javaScript,
+        targets,
+        queues,
+        { callsMain, more: page && !directPage ? PAGE_ENTRY : "" },
+        intl ? { ...options, jsStringBuiltins: true } : options,
+        component?.handles,
+      )
+    : { entry: javaScript.entry, scalarSignatures: undefined };
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
-  const fitsNone = !fitsImage || isCommand || page !== undefined;
+  const fitsNone = !!intl || !fitsImage || isCommand || page !== undefined;
   const image = fitsNone || inLinearMemory ? undefined : imageFor(ast, options.libraryLink);
   // QuickJS and its library stand beside a whole program, not beside its parts.
   const isLinked = options.packageLink === "static" && !fitsNone && !evals;
@@ -625,16 +670,21 @@ async function prepareForIr(
       ...placeOf(declarationOf(symbol, ast)),
     })),
   ];
-  const laterWarnings = [...packageWarnings, ...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
-    ...entryRow(program.entry, message, "warning"),
-    ...placeOf(at),
-  }));
+  const laterWarnings = [...packageWarnings, ...warnings, ...(intl ? [] : languageWarnings(ast))].map(
+    ({ at, message }) => ({
+      ...entryRow(program.entry, message, "warning"),
+      ...placeOf(at),
+    }),
+  );
   return {
     javaScript,
     entry,
     component: component?.finish,
     originalEntry: program.entry,
+    directPage,
+    intlReceivers: intl?.kinds,
     checkedFile: ast.entryFile.fileName,
+    scalarSignatures,
     anchor: getApproxSourceLocation(ast.entryFile),
     lone: isLoneText(program),
     globalNames: opened?.globalNames,
@@ -679,6 +729,19 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (component && options.component === false)
     return componentFailure(given.entry, "WASI 0.2 and 0.3 require a component");
   return compileWithThreads(given, { ...options, component }, compileOne);
+}
+
+/** The API and generated helper both see the original Boolean slots of the bridge's numeric entry. */
+function bridgeMetadata(result: CompileResult, signatures: CompileResult["exportSignatures"]) {
+  if (!signatures || !result.success || !result.adapterManifest) return;
+  const exportSignatures = Object.freeze({ ...result.adapterManifest.exportSignatures, ...signatures });
+  const adapterManifest = Object.freeze({ ...result.adapterManifest, exportSignatures });
+  return {
+    exportSignatures,
+    adapterManifest,
+    importsHelper:
+      result.importsHelper && generateImportsHelper(adapterManifest, !!result.regExpModule, result.libraryModule?.name),
+  };
 }
 
 /**
@@ -728,6 +791,9 @@ async function compileOne(
     exceptionKindExport: true,
     performanceReport: options.performanceReport ?? true,
     hostServices: true,
+    directPage: plan.directPage,
+    intlReceivers: plan.intlReceivers,
+    jsStringBuiltins: !!plan.intlReceivers || (options.jsStringBuiltins && !isWasiCommand(options)),
     isThread: thread.isThread,
     // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
     besideLinear: (options.besideLinear || options.besideNative) && !(plan.hasBridgeEntry && hasBridge(options)),
@@ -804,6 +870,7 @@ async function compileOne(
     options.besideLinear || options.besideNative ? rows.map((row) => ({ ...row })) : rows;
   const present = (result: CompileResult): CompileResult => ({
     ...result,
+    ...bridgeMetadata(result, plan.scalarSignatures),
     ...(linked && { binary: linked.binary, programPart: undefined }),
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [

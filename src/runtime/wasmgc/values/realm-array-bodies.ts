@@ -20,6 +20,7 @@ import {
   appendToFreshArray,
   denseArrayField,
   type DenseArrayTypes,
+  type InitialElements,
   type FreshArrayAppend,
   denseLocals,
   LARGEST_DENSE_LENGTH,
@@ -115,19 +116,38 @@ function requireArrayLength(d: RealmArrayOperands, local: number): NeutralInstr[
   ];
 }
 
-/**
- * `js.object.create-array(length) -> array`: ArrayCreate (§10.4.2.2) on %Array.prototype%, a `length` that is no array
- * length throwing the RangeError (`new Array(-1)`, `new Array(1.5)`).
- */
-export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
+type ArrayCreation = Pick<
+  RealmArrayOperands,
+  "entryTypeIdx" | "objectTypeIdx" | "mapTypeIdx" | "readPrototype" | "lengthKey" | "boxNumber"
+> & { readonly dense: DenseArrayTypes };
+
+function createArray(d: ArrayCreation, initial: InitialElements, entry: number): Definition {
   return {
     locals: [{ name: "lengthEntry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    body: newArray(
+      { ...d.dense, objectTypeIdx: d.objectTypeIdx, mapTypeIdx: d.mapTypeIdx },
+      { prototype: d.readPrototype, lengthKey: d.lengthKey, boxNumber: d.boxNumber, ...initial, entry },
+    ),
+  };
+}
+
+/** ArrayCreate (§10.4.2.2) with a runtime length, throwing RangeError for invalid lengths. */
+export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
+  const array = createArray(d, { length: 0 }, 1);
+  return { locals: array.locals, body: [...requireArrayLength(d, 0), ...array.body] };
+}
+
+/** Every element is an evaluated value, including explicit undefined. There are no holes or inherited writes. */
+export function buildArrayLiteralDefinition(d: ArrayCreation, length: number): Definition {
+  const array = createArray(d, { filled: length }, length + 1);
+  const type = d.dense.elementsTypeIdx;
+  return {
+    locals: [{ name: "elements", type: { kind: "ref_null", typeIdx: type } }, ...array.locals],
     body: [
-      ...requireArrayLength(d, 0),
-      ...newArray(
-        { ...d.dense, objectTypeIdx: d.objectTypeIdx, mapTypeIdx: d.mapTypeIdx },
-        { prototype: d.readPrototype, lengthKey: d.lengthKey, boxNumber: d.boxNumber, length: 0, entry: 1 },
-      ),
+      ...Array.from({ length }, (_, i) => get(i)),
+      { op: "sequence.new_fixed", type, length },
+      set(length),
+      ...array.body,
     ],
   };
 }
