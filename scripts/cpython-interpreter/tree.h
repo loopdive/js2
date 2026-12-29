@@ -8,7 +8,7 @@ struct inode {
   uint8_t *data;
   uint32_t capacity; // contiguous bytes at the beginning of the file
   uint64_t size;     // logical length, including holes
-  struct page *pages;
+  struct page_index *pages;
   uint64_t number, accessed, modified, changed;
   uint32_t links;   // names in the directory table
   uint32_t entries; // also counts removed entries held open
