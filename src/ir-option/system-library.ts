@@ -80,8 +80,9 @@ export const SYSTEM_MODULES = {
 export type SystemModule = keyof typeof SYSTEM_MODULES;
 
 export const PROCESS = `${VALUE_BRIDGE_PREFIX}process`;
-// Node's bootstrap accessor is enumerable and non-configurable.
-const LOCK_EXIT_CODE = `Object.defineProperty(${PROCESS}, "exitCode", { configurable: false });\n`;
+// The bootstrap accessor is enumerable and non-configurable. The constructor names its receiver on failure.
+const LOCK_EXIT_CODE = `Object.setPrototypeOf(${PROCESS}, (function process() {}).prototype);
+Object.defineProperty(${PROCESS}, "exitCode", { configurable: false });\n`;
 export const systemFile = (module: SystemModule | "system"): string => `${VALUE_BRIDGE_PREFIX}node_${module}.js`;
 
 const listed = (names: Iterable<string>): string => [...names].join(", ");

@@ -15,7 +15,10 @@ const program = `
   if (mode === "negative") process.exit("-2");
   if (mode === "null") process.exit(null);
   if (mode === "wide") process.exit(4294967299);
-  try { delete process.exitCode; } catch {}
+  (function () {
+    "use strict";
+    try { delete process.exitCode; } catch (error) { console.log(error.message); }
+  })();
   console.log("after delete", process.exitCode);
   for (const code of ["", "1 one", "two", {}, [], true, false, 2n, 2.1, Infinity, NaN,
                       "2.1", "can't", "a long string that has more than 28 characters",
@@ -49,6 +52,7 @@ it.each(["wasi", "linear"] as const)(
       );
       expect(stderr).toBe("");
       if (mode === "set" || mode === "exit") {
+        expect(stdout).toContain("Cannot delete property 'exitCode' of #<process>");
         expect(stdout).toContain("after delete 37");
         expect(stdout.match(/ERR_/g)).toHaveLength(21);
         expect(status).toBe(3);

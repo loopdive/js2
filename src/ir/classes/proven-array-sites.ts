@@ -8,7 +8,6 @@ import type { IrValueId } from "../core/nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { isSearching, isVisiting } from "../analysis/object-flow/array-methods.js";
 import { i32LiteralValue } from "../analysis/i32-slots.js";
-import { emitNullishTest } from "../control-flow/logical-select.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { throwIfNullish } from "./present-values.js";
 import { visitArray } from "./proven-array-callbacks.js";
@@ -118,21 +117,6 @@ export class ProvenArrayMember implements MemberSite {
     if (this.#presentIndex !== undefined) array.writePresent(this.#presentIndex, content);
     else array.write(elementKey(builder, key!), content);
   }
-}
-
-/** (#9872) `Array.isArray` of such an array, or of null or undefined. */
-export function lowerArrayTest(
-  call: ts.CallExpression,
-  builder: IrFunctionBuilder,
-  { tests }: SealedArrays,
-  { value }: SealedCallSource,
-): IrValueId | undefined {
-  const known = tests.get(call);
-  if (!known) return undefined;
-  const asked = value(call.arguments[0]!);
-  return known.mayBeNullish
-    ? builder.emitUnary("i32.eqz", emitNullishTest(builder, asked), irBool())
-    : builder.emitConst({ kind: "bool", value: true }, irBool());
 }
 
 /** The call of a method on such an array, or undefined where it is another call. */
