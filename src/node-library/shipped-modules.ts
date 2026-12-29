@@ -41,11 +41,13 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "util",
   "util/types",
   "zlib",
+  // Already in the generated image through net. Append to limit reordering in the generated sources.
+  "cluster",
 ]);
 
 /** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
 const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
-const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, "http", "net", "test"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, "cluster", "http", "net", "test"]);
 
 /** Those that Node knows only by their name with `node:`. */
 const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);

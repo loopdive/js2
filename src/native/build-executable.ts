@@ -11,7 +11,8 @@ import { type LlvmObjects, madeFor, NativeBuildError, run, selectClang } from ".
 import { llvmObjectStore, type NativeObjectStore } from "./llvm-objects.js";
 import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
-import { SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { threadWaitC } from "./thread-wait-c.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
@@ -91,14 +92,17 @@ export function nativeSources(
   { webgpu, library }: Pick<NativeOptions, "webgpu" | "library"> = {},
 ): Record<string, string> {
   const text = moduleToLlvm(binary, main.entries, system, library?.module);
-  const shares = text.includes(`@${SHARED_BYTES_PREFIX}`);
-  if (shares && system.includes("windows"))
+  const threads = text.includes("@js2_ask_threads(") ? nativeThreads(binary, system) : undefined;
+  const modules = { "program.ll": text, ...threads?.modules };
+  const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
+  const shares = threads !== undefined || text.includes(`@${SHARED_BYTES_PREFIX}`);
+  const direct = uses("declare i32 @js2_atomic_");
+  const waits = shares || direct;
+  if (waits && system.includes("windows"))
     throw new NativeBuildError(
       "native programs that share memory between threads can be built on Linux and macOS, not on Windows yet",
     );
-  const threads = text.includes("@js2_ask_threads(") ? nativeThreads(binary, system) : undefined;
-  const modules = { "program.ll": text, ...threads?.modules };
-  if (webgpu === undefined && Object.values(modules).some((module) => module.includes("@js2_webgpu(")))
+  if (webgpu === undefined && uses("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   return {
     ...modules,
@@ -108,6 +112,8 @@ export function nativeSources(
       RUNTIME_C,
       WASI_RUNTIME_C,
       ...(shares ? [SHARED_BYTES_C] : []),
+      ...(direct ? [threadWaitC(shares)] : []),
+      ...(waits ? [ATOMIC_WAIT_C] : []),
       ...(threads ? [threads.host] : []),
       ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
       main.text,
