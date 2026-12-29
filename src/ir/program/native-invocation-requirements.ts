@@ -287,10 +287,10 @@ function calculate(
     const known = definitions.get(unitId);
     if (known) return known;
     const defs = new Map<IrValueId, IrInstr>();
-    for (const occurrence of index.occurrences.get(unitId)!) {
-      const { bufferIndex, instruction } = occurrenceAt(demands, occurrence)!;
-      if (demands.buffers[bufferIndex]!.view === "projection" && instruction.result !== null)
-        defs.set(instruction.result, instruction);
+    const { projection, end } = index.ranges.get(unitId)!;
+    for (let occurrence = projection; occurrence < end; occurrence++) {
+      const { instruction } = occurrenceAt(demands, occurrence)!;
+      if (instruction.result !== null) defs.set(instruction.result, instruction);
     }
     definitions.set(unitId, defs);
     return defs;
