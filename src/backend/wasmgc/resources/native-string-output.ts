@@ -335,7 +335,14 @@ export function copyingConcatSlots(
   const { dependencies, plan } = ownerFor(tx, pack);
   const { layout, flattenIdx } = outputInputs(tx, dependencies);
   const { emptyIdentity } = plan.options;
-  return { concat: pack.concat.handle, ...buildStringConcatDefinition(layout, { flattenIdx, emptyIdentity }) };
+  const { strTypeIdx, anyStrTypeIdx, consStrTypeIdx } = layout;
+  return {
+    concat: pack.concat.handle,
+    strTypeIdx,
+    anyStrTypeIdx,
+    consStrTypeIdx,
+    ...buildStringConcatDefinition(layout, { flattenIdx, emptyIdentity }),
+  };
 }
 
 export function fillNativeStringOutputResources(
