@@ -56,6 +56,11 @@ const cases =
     for (key in o) { s && (s+=":"); s+=s; }
     return s;
   }
+  function doubled(o) {
+    var s="", key;
+    for (key in o) { s+=key; s+=s; }
+    return s;
+  }
   function observe(o) {
     var key, s="A";
     var part={toString(){out += "["+s+"]"; return key;}};
@@ -68,7 +73,8 @@ const cases =
     return s;
   }
   var pair={a:1,b:1};
-  out += alias(pair);
+  out += alias(pair) + doubled(pair).length;
+  out += names("foo") + names({a:1, get b(){return true;}});
   var observed=observe(pair);
   out += observed + replaced(pair);
 `;
