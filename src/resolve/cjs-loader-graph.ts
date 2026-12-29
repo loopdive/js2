@@ -43,7 +43,7 @@ import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
 import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
-import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
+import { hasNoWrapperReturn, type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph, projectGuestFilename } from "./keyed-project-graph.js";
 import { directExportNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
@@ -67,6 +67,14 @@ function readText(filePath: string): string | undefined {
 
 const importedSpecifiers = (source: ts.SourceFile): Set<string> =>
   new Set(source.statements.flatMap((statement) => importSpecifier(statement) ?? []));
+
+/** Only imports added by the require rewrite need CommonJS resolution. */
+function rewrittenRequires(source: ts.SourceFile, written: ts.SourceFile): ReadonlySet<string> {
+  if (source === written) return new Set<string>();
+  const added = importedSpecifiers(written);
+  for (const specifier of importedSpecifiers(source)) added.delete(specifier);
+  return added;
+}
 
 interface LoadedFile extends LoadedModule {
   /** The `require` an ES module creates. */
@@ -356,22 +364,22 @@ class CjsLoaderGraph {
     const source = this.read(filePath);
     if (source === undefined) return undefined;
     const commonJs = this.isCommonJs(filePath, source);
-    const isCommonJs = commonJs && filePath !== this.exportingEntry;
-    const commonJsEntry = commonJs && !isCommonJs && this.linkEntryRequires;
+    // A return exits the wrapper, preserving module.exports and skipping subsequent requires.
+    const entry = commonJs && filePath === this.exportingEntry && hasNoWrapperReturn(source);
+    const isCommonJs = commonJs && !entry;
+    const commonJsEntry = entry && this.linkEntryRequires;
     const createdRequire = isCommonJs ? undefined : CreatedRequire.of(source);
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
     const text =
       isCommonJs || createdRequire ? source.text : rewriteCjsRequire(source.text, { linkMembers: commonJsEntry });
     const written = text === source.text ? source : parseModule(filePath, text);
-    const requires = importedSpecifiers(written);
-    for (const specifier of importedSpecifiers(source)) requires.delete(specifier);
     return {
       source: written,
       isCommonJs,
-      entryPaths: commonJs && !isCommonJs ? this.privatePaths(filePath) : undefined,
+      entryPaths: entry ? this.privatePaths(filePath) : undefined,
       commonJsEntry: commonJsEntry && text.includes("require") && wrapperNames(written).requires.length > 0,
       createdRequire,
-      requires,
+      requires: rewrittenRequires(source, written),
       loads: [],
       isTimeless: false,
       imports: new Map(),
