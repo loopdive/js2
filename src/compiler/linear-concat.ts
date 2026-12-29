@@ -123,15 +123,20 @@ export function withCopyingConcat(program: NeutralProgram): NeutralProgram {
   const slots = program.copyingConcat;
   if (!slots) return program;
   const target = physicalFunctionIndex(program, slots.concat);
-  const place = target - importCount(program, "func");
+  const imports = importCount(program, "func");
+  const bodies = new Map(
+    (slots.batches ?? []).map((batch) => [physicalFunctionIndex(program, batch.handle) - imports, batch]),
+  );
+  bodies.set(target - imports, { handle: slots.concat, locals: slots.locals, body: slots.body });
   const calls = seek([], program, { calls: [target] });
   const signature = physicalFunctionSignatures(
     indexPhysicalTypes(program.types).entries,
     "expected a function in linear string lowering",
   );
-  const concat = signature(program.functions[place]!.typeIdx);
+  const concat = signature(program.functions[target - imports]!.typeIdx);
   const functions = program.functions.map((fn, index) => {
-    if (index === place) return { ...fn, locals: slots.locals, body: slots.body };
+    const replacement = bodies.get(index);
+    if (replacement) return { ...fn, locals: replacement.locals, body: replacement.body };
     if (!fn.ofProgram || !mayContain(fn.body, calls)) return fn;
     const chosen = repeatedJoins(fn.body, calls.callees);
     if (!chosen.size) return fn;

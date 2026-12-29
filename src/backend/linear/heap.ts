@@ -24,6 +24,7 @@ import {
   type SequenceLayout,
   store,
 } from "./record-layout.js";
+import { copyUnits } from "./short-unit-copy.js";
 import { addressOf } from "./weak-records.js";
 
 /** The most fields one function gets: with an address that is 1,000 parameters, above which V8 refuses a module. */
@@ -273,10 +274,9 @@ export class Heap {
         : []),
       ...elementAddress(target, targetStart, layouts.to),
       ...elementAddress(source, sourceStart, layouts.from),
-      get(count),
-      i32(layouts.to.elementSize),
-      op("i32.mul"),
-      op("memory.copy"),
+      ...(layouts.to.elements.storage === "i16"
+        ? copyUnits(targetStart, sourceStart, count)
+        : [get(count), i32(layouts.to.elementSize), op("i32.mul"), op("memory.copy")]),
     ]);
   }
 }
