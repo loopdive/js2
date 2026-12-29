@@ -8,6 +8,7 @@ import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { typeofAnswer, typeofComparison } from "./dynamic-typeof.js";
 import { withSense } from "./dynamic-value-types.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
+import { isLoopRead } from "./loop-read-pairs.js";
 import { memberBuffers } from "./dynamic-member-runs.js";
 import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -375,8 +376,7 @@ function valueUses(
         }
         if (instr.kind === "for.loop") {
           for (const step of instr.update) if (step.kind === "slot.write") updatedSlots.add(step.slotIndex);
-          for (const step of instr.body)
-            if (step.kind === "dyn.member_get" && step.result !== null) loopReads.add(step.result);
+          for (const step of instr.body) if (step.result !== null && isLoopRead(step)) loopReads.add(step.result);
         }
         if (instr.kind !== "global.set" || !guardSourceEntries) return;
         const closure = projectedClosure(instr.value, definitions);

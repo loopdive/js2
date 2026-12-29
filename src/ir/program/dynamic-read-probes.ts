@@ -21,7 +21,7 @@ export function readProbe(b: MemberAccessBuilders, probe: Probe, recv: IrValueId
   ];
   const answer = (fallback: Arm, result: IrValueId) =>
     b.branch(miss, fallback, (t) => [carried(value, t)], result, b.carrier);
-  return { check, answer };
+  return { check, answer, miss };
 }
 
 export function probeRead(b: MemberAccessBuilders, probe: Probe, recv: IrValueId, key: IrValueId, fallback: Arm): Arm {
