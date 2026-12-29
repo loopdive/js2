@@ -7,7 +7,7 @@
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
-import { brandOfKind, constant, undefinedAnswer, type Call } from "./builtin-method-algorithms.js";
+import { brandOfKinds, constant, undefinedAnswer, type Call } from "./builtin-method-algorithms.js";
 import { COLLECTION_ITERATOR_KINDS, ITERATOR_OBJECTS, type IteratorObjectKind } from "./builtin-prototype-keys.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { isPromise } from "./dynamic-promise-jobs.js";
@@ -28,7 +28,7 @@ type SlotTable = Readonly<Record<string, SlotArm>>;
 const branded =
   (brand: RealmBrand): SlotArm =>
   (b, instr, kind) =>
-    brandOfKind(b, instr.args[0]!, kind, brand);
+    brandOfKinds(b, instr.args[0]!, [kind], brand);
 
 /** `found` where the value is a promise, from its state, else `none`. */
 const ofPromise =
