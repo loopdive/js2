@@ -13,6 +13,7 @@
 
 #include "paths.h"
 #include "rust-calls.h"
+#include "storage.h"
 #include "tree.h"
 
 /** The second is for the compiler, which keeps the bytecode of packages (`instance.ts`). */
@@ -43,7 +44,7 @@ void js2_add_file(const char *name, uint32_t length, uint8_t *data, uint32_t siz
   struct file *file = js2_find_file(name, length);
   if (!file) file = js2_new_file(name, length);
   file->inode->data = data;
-  file->inode->size = size;
+  file->inode->size = file->inode->capacity = size;
   file->inode->accessed = file->inode->modified = file->inode->changed = packaged_time;
 }
 
@@ -59,7 +60,9 @@ __attribute__((export_name("js2_file_at"))) const struct file_view *js2_file_at(
   static struct file_view view;
   if (place >= js2_file_count) return NULL;
   const struct file *file = js2_files[place];
-  view = (struct file_view){file->name, file->length, file->inode->data, file->inode->size};
+  // A sparse guest file has no contiguous bytecode image to return to the compiler.
+  if (file->inode->size > file->inode->capacity) view = (struct file_view){0};
+  else view = (struct file_view){file->name, file->length, file->inode->data, (uint32_t)file->inode->size};
   return &view;
 }
 
@@ -211,13 +214,7 @@ static struct file *create(const char *name, uint32_t length) {
 
 /** A file of `size` bytes, with zeros where there were none. */
 static void resize(struct file *file, uint64_t size) {
-  struct inode *inode = file->inode;
-  if (size > inode->capacity) {
-    inode->capacity = size + size / 2;
-    inode->data = realloc(inode->data, inode->capacity);
-  }
-  if (size > inode->size) memset(inode->data + inode->size, 0, size - inode->size);
-  inode->size = size;
+  js2_truncate(file->inode, size);
   touch(file);
 }
 
@@ -371,9 +368,11 @@ __wasi_errno_t __wasi_fd_pread(__wasi_fd_t fd, const __wasi_iovec_t *parts, size
   if (!(open->rights & __WASI_RIGHTS_FD_READ)) return __WASI_ERRNO_BADF;
   struct inode *inode = open->file->inode;
   *read = 0;
-  for (size_t i = 0; i < count && offset < inode->size; i++) {
+  for (size_t i = 0; i < count && offset < inode->size && *read < UINT32_MAX; i++) {
     uint32_t size = parts[i].buf_len < inode->size - offset ? parts[i].buf_len : inode->size - offset;
-    memcpy(parts[i].buf, inode->data + offset, size);
+    // The total returned to WASI is 32-bit even when the file is larger and the buffers overlap.
+    if (size > UINT32_MAX - *read) size = UINT32_MAX - *read;
+    js2_read_bytes(inode, offset, parts[i].buf, size);
     offset += size;
     *read += size;
   }
@@ -396,7 +395,8 @@ __wasi_errno_t __wasi_fd_seek(__wasi_fd_t fd, __wasi_filedelta_t delta, __wasi_w
   __wasi_errno_t error = file_at(fd, &open);
   if (error) return error;
   int64_t start = whence == __WASI_WHENCE_CUR ? open->offset : whence == __WASI_WHENCE_END ? open->file->inode->size : 0;
-  if (start + delta < 0) return __WASI_ERRNO_INVAL;
+  if (delta < -start) return __WASI_ERRNO_INVAL;
+  if (delta > INT64_MAX - start) return __WASI_ERRNO_OVERFLOW;
   *result = open->offset = start + delta;
   return 0;
 }
@@ -416,13 +416,17 @@ __wasi_errno_t __wasi_fd_pwrite(__wasi_fd_t fd, const __wasi_ciovec_t *parts, si
   // The program opened it to read it, and it stays as it is.
   if (!discards && !can_change(file->name, file->length)) return __WASI_ERRNO_BADF;
   *written = 0;
-  for (size_t i = 0; i < count; i++) *written += parts[i].buf_len;
-  if (discards) return 0;
-  if (offset + *written > UINT32_MAX / 2) return __WASI_ERRNO_FBIG;
-  if (offset + *written > file->inode->size) resize(file, offset + *written);
-  else touch(file);
+  for (size_t i = 0; i < count; i++) {
+    if (parts[i].buf_len > UINT32_MAX - *written) return __WASI_ERRNO_FBIG;
+    *written += parts[i].buf_len;
+  }
+  if (discards || !*written) return 0;
+  if (offset > INT64_MAX - *written) return __WASI_ERRNO_FBIG;
+  error = js2_reserve_write(file->inode, offset, *written);
+  if (error) return error;
+  touch(file);
   for (size_t i = 0; i < count; offset += parts[i++].buf_len)
-    memcpy(file->inode->data + offset, parts[i].buf, parts[i].buf_len);
+    js2_write_bytes(file->inode, offset, parts[i].buf, parts[i].buf_len);
   return 0;
 }
 
@@ -433,7 +437,7 @@ __wasi_errno_t __wasi_fd_write(__wasi_fd_t fd, const __wasi_ciovec_t *parts, siz
     bool append = open->file && (open->flags & __WASI_FDFLAGS_APPEND);
     uint64_t offset = append ? open->file->inode->size : open->offset;
     __wasi_errno_t error = __wasi_fd_pwrite(fd, parts, count, offset, written);
-    if (!error) open->offset = offset + *written;
+    if (!error && *written && open->file != null_device) open->offset = offset + *written;
     return error;
   }
   *written = 0;
@@ -458,7 +462,7 @@ __wasi_errno_t __wasi_fd_filestat_set_size(__wasi_fd_t fd, __wasi_filesize_t siz
   __wasi_errno_t error = file_at(fd, &open);
   if (error) return error;
   if (!(open->rights & __WASI_RIGHTS_FD_WRITE) || open->file == null_device) return __WASI_ERRNO_INVAL;
-  if (size > UINT32_MAX / 2) return __WASI_ERRNO_FBIG;
+  if (size > INT64_MAX) return __WASI_ERRNO_FBIG;
   resize(open->file, size);
   return 0;
 }
@@ -659,7 +663,7 @@ __wasi_errno_t __wasi_path_symlink(const char *target, __wasi_fd_t fd, const cha
   struct inode *link = create(found.name, found.length)->inode;
   link->symlink = true;
   link->mode = 0777;
-  link->size = strlen(target);
+  link->size = link->capacity = strlen(target);
   link->data = (uint8_t *)strdup(target);
   return 0;
 }
