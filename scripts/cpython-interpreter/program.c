@@ -9,6 +9,8 @@
 
 PyMODINIT_FUNC PyInit_zlib(void);
 PyMODINIT_FUNC PyInit__bz2(void);
+PyMODINIT_FUNC PyInit__lzma(void);
+PyMODINIT_FUNC PyInit__zstd(void);
 PyMODINIT_FUNC PyInit__ctypes(void);
 PyMODINIT_FUNC PyInit__sqlite3(void);
 
@@ -32,6 +34,8 @@ __attribute__((export_name("js2_start"))) void js2_start(void) {
   js2_add_folders();
   PyImport_AppendInittab("zlib", PyInit_zlib);
   PyImport_AppendInittab("_bz2", PyInit__bz2);
+  PyImport_AppendInittab("_lzma", PyInit__lzma);
+  PyImport_AppendInittab("_zstd", PyInit__zstd);
   PyImport_AppendInittab("_ctypes", PyInit__ctypes);
   PyImport_AppendInittab("_sqlite3", PyInit__sqlite3);
   // Python's default without a language of the system: files are UTF-8, not ASCII.

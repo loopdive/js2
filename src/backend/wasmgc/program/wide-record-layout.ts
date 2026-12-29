@@ -18,7 +18,7 @@ import {
 import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import type { StructTypeDef, TypeDef } from "../../../wasm/model/module-records.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const i32 = { kind: "i32" } as const;
@@ -100,6 +100,12 @@ export const hasRow = (slot: number): NeutralInstr[] => [get(slot), n(FIXED), { 
 export const rowOf = (slot: number): NeutralInstr[] => [get(slot), n(FIXED), { op: "i32.sub" }];
 
 export const hashOf = (d: WideLayout) => recordGet(d.hashedString, HASHED_STRING_HASH_FIELD);
+
+// Keys are strings or symbols, and a record guard proves a receiver comparable.
+// Locals and shared value arrays can still carry anyref. Closed eqref projection removes these casts.
+export const comparable = { op: "object.as", type: COMPARABLE_OBJECT, nullable: true } as const;
+export const matchesReference = (local: number): NeutralInstr[] => [get(local), comparable, { op: "object.same" }];
+
 export const shapeOf = (d: WideLayout, owner: number): NeutralInstr[] => [
   get(owner),
   recordGet(d.record, d.shapeField),
@@ -124,7 +130,7 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
       superTypeIdx: -1,
       fields: [
         field("parent", shape),
-        field("key", anyref),
+        field("key", { kind: "eqref" }),
         field("count", i32),
         field("table", nullableRef(d.shapes), true),
         field("last", shape, true),
@@ -255,6 +261,7 @@ function newShape(
   return [
     own.parent,
     own.key,
+    comparable,
     ...own.count,
     objectNull(d.shapes),
     objectNull(d.shape),
