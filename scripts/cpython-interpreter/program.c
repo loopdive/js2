@@ -29,11 +29,6 @@ static void check(PyStatus status) {
 
 __attribute__((export_name("js2_allocate"))) void *js2_allocate(uint32_t size) { return malloc(size); }
 
-/** A part of a package in C, such as `regex._regex`, before the start. The name stays in use. */
-__attribute__((export_name("js2_add_extension"))) void js2_add_extension(const char *name, PyObject *(*initialize)(void)) {
-  PyImport_AppendInittab(name, initialize);
-}
-
 __attribute__((export_name("js2_start"))) void js2_start(void) {
   js2_add_folders();
   PyImport_AppendInittab("zlib", PyInit_zlib);

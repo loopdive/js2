@@ -30,18 +30,20 @@ import { retireAllocsIn } from "./alloc-discipline.js";
 import { copiedBlocks, fitsValueBudget } from "./copy-function.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 import { F64, NewValues } from "./new-values.js";
+import { joinedKeyText, privateKeyJoin, projectKeyJoin } from "./project-key-joins.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 /** A nullable string would use the concat helper's spelling of undefined. Require actual text on every arm. */
 function knownTexts(defs: IrDefinitions): Set<IrValueId> {
   const texts = new Set<IrValueId>();
   for (const [value, i] of defs) {
-    if (i.kind === "string.const" || calledIntrinsic(i) === IR_ASYNC_NUMBER_TO_STRING_FN) texts.add(value);
-    if (i.kind !== "if" || !texts.has(i.elseValue)) continue;
-    const tested = intrinsic(defs.get(i.cond), "js.value.is_string");
+    // as_string is a checked projection of a primitive string. A known kind
+    // (for example a for-in key) needs no explicit type test around it.
     if (
-      texts.has(i.thenValue) ||
-      (tested !== undefined && intrinsic(defs.get(i.thenValue), "js.value.as_string") === tested)
+      i.kind === "string.const" ||
+      calledIntrinsic(i) === IR_ASYNC_NUMBER_TO_STRING_FN ||
+      intrinsic(i, "js.value.as_string") !== undefined ||
+      (i.kind === "if" && texts.has(i.thenValue) && texts.has(i.elseValue))
     )
       texts.add(value);
   }
@@ -72,11 +74,13 @@ function projection(fn: IrFunction, slot: number, defs: IrDefinitions) {
   const counts = useCountsOf(fn);
   const lengths = new Set<IrValueId>();
   const aliases = new Map<IrValueId, IrValueId>();
+  const joins = new Set<IrValueId>();
   let appends = 0;
   let started = false;
   let safe = true;
   const visit = (i: IrInstr) => {
     if (!safe) return;
+    if (i.kind === "for.loop" && i.joinsTruthyKeys && privateKeyJoin(fn, i, slot)) joins.add(i.condValue);
     if (i.kind === "early.return" || i.kind === "raw.wasm" || stateSlotsOf(i).includes(slot)) {
       safe = false;
       return;
@@ -100,7 +104,7 @@ function projection(fn: IrFunction, slot: number, defs: IrDefinitions) {
       aliases.set(i.result!, aliases.get(from) ?? from);
       return;
     }
-    if (immutableConcat(i) && lengths.has(i.lhs) && texts.has(i.rhs)) {
+    if (immutableConcat(i) && lengths.has(i.lhs) && !lengths.has(i.rhs) && texts.has(i.rhs)) {
       appends++;
       lengths.add(i.result!);
       return;
@@ -123,7 +127,7 @@ function projection(fn: IrFunction, slot: number, defs: IrDefinitions) {
     }
   };
   scan(fn.blocks[0]!.instrs);
-  return safe && started && appends ? { lengths, aliases, unused } : undefined;
+  return safe && started && appends ? { lengths, aliases, unused, joins, counts } : undefined;
 }
 
 /** An append can throw before the next value is produced, even if nobody reads a character. */
@@ -182,6 +186,20 @@ export function lengthVersion(
   returned: IrValueId,
   limit: number,
 ) {
+  const builder = stringBuilder(fn, returned);
+  if (!builder || !fitsValueBudget(fn, limit + builder.plan.aliases.size)) return;
+  return () => emitLengthVersion(fn, unitId, registry, builder.plan, builder.slot);
+}
+
+export function projectKeyText(fn: IrFunction) {
+  const returned = soleResult(fn);
+  if (returned === undefined) return fn;
+  const builder = stringBuilder(fn, returned);
+  if (!builder?.plan.joins.size) return fn;
+  return joinedKeyText(fn, builder.slot, builder.plan);
+}
+
+function stringBuilder(fn: IrFunction, returned: IrValueId) {
   const locals = fn.slots;
   if (!locals?.length) return;
   const defs = definitionsOf(fn);
@@ -200,8 +218,7 @@ export function lengthVersion(
   )
     return;
   const plan = projection(fn, slot, defs);
-  if (!plan || !fitsValueBudget(fn, limit + plan.aliases.size)) return;
-  return () => emitLengthVersion(fn, unitId, registry, plan, slot);
+  if (plan) return { slot, plan };
 }
 
 function emitLengthVersion(
@@ -223,6 +240,13 @@ function emitLengthVersion(
   const rewritten = rewriteBlocks(copy, (original, out) => {
     if (original.result !== null && aliases.has(original.result)) return;
     const i = renameDirectOperands(original, aliases);
+    if (
+      i.kind === "for.loop" &&
+      i.joinsTruthyKeys?.length === 1 &&
+      plan.joins.has(i.condValue) &&
+      projectKeyJoin(plan.counts, i, slot, fresh, out)
+    )
+      return;
     if (i.kind === "if" && unused.has(i.result!)) {
       out.push({
         kind: "if.stmt",

@@ -162,6 +162,11 @@ class FunctionLowering implements FunctionLocals {
 
   /** Lower a sequence that leaves `results`. What follows an instruction that never completes is unreachable. */
   #sequence(body: readonly NeutralInstr[], results: readonly ValType[]): Instr[] {
+    const code = this.#instructions(body, results);
+    return this.#loops ? this.#module.heap.adjacent.combine(code) : code;
+  }
+
+  #instructions(body: readonly NeutralInstr[], results: readonly ValType[]): Instr[] {
     const stack = new OperandStack();
     for (const instr of body)
       if (!this.#instruction(instr, stack)) {

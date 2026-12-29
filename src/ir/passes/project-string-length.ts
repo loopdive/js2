@@ -9,7 +9,7 @@ import { mapArray, type IrFunction, type IrInstr } from "../nodes.js";
 import { fitsValueBudget } from "./copy-function.js";
 import { lengthCall, lengthChoice, type LengthPlan } from "./length-choice.js";
 import { nestedLengths } from "./nested-lengths.js";
-import { lengthVersion, soleResult } from "./length-version.js";
+import { lengthVersion, projectKeyText, soleResult } from "./length-version.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 function lengthVersions(input: readonly IrFunction[], registry: AllocSiteRegistry, limit: number) {
@@ -53,15 +53,21 @@ function lengthVersions(input: readonly IrFunction[], registry: AllocSiteRegistr
 
 export function projectStringLengths(input: readonly IrFunction[], registry: AllocSiteRegistry, limit: number) {
   const { version, made, derivedUnits } = lengthVersions(input, registry, limit);
-  const functions = mapArray(input, (fn) => {
+  const builders = new Set<IrUnitId>();
+  const projected = mapArray(input, (fn) => {
     if (suspendsFunction(fn) || fn.asyncRuntime) return fn;
     let readsLength = false;
+    let joins = false;
     let opaque = false;
-    forEachBodyInstruction(fn, ({ kind }) => {
+    forEachBodyInstruction(fn, (i) => {
+      const { kind } = i;
+      joins ||= kind === "for.loop" && !!i.joinsTruthyKeys;
       readsLength ||= kind === "string.len";
       opaque ||= kind === "raw.wasm";
     });
-    if (!readsLength || opaque) return fn;
+    if (opaque) return fn;
+    if (joins) builders.add(fn.unitId);
+    if (!readsLength) return fn;
     // A call and its cast may have other consumers, including a return or a value carried around a loop.
     let counts: ReturnType<typeof useCountsOf> | undefined;
     function project(len: IrInstr, out: IrInstr[]) {
@@ -108,5 +114,11 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
   });
   const roots = made.length;
   for (let i = 0; i < roots; i++) made[i] = nestedLengths(made[i]!, version, registry);
-  return { functions: made.length ? [...functions, ...made] : input, derivedUnits };
+  // A length clone can leave a cold reference to its original builder in the
+  // function table. Avoid retaining string tables for those builders.
+  for (const { parentId } of derivedUnits) builders.delete(parentId);
+  const functions = builders.size
+    ? mapArray(projected, (fn) => (builders.has(fn.unitId) ? projectKeyText(fn) : fn))
+    : projected;
+  return { functions: made.length ? [...functions, ...made] : functions, derivedUnits };
 }

@@ -40,12 +40,13 @@ void js2_add_folders(void) {
 }
 
 __attribute__((export_name("js2_add_file")))
-void js2_add_file(const char *name, uint32_t length, uint8_t *data, uint32_t size) {
+struct inode *js2_add_file(const char *name, uint32_t length, uint8_t *data, uint32_t size) {
   struct file *file = js2_find_file(name, length);
   if (!file) file = js2_new_file(name, length);
   file->inode->data = data;
   file->inode->size = file->inode->capacity = size;
   file->inode->accessed = file->inode->modified = file->inode->changed = packaged_time;
+  return file->inode;
 }
 
 /** instance.ts copies these four words before asking for the next file. */

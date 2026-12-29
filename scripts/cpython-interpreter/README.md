@@ -69,6 +69,17 @@ python3.14 extension.py <work folder> tokenizers==0.23.3 <folder>
 python3.14 extension.py <work folder> numpy==2.5.5 <folder> -Csetup-args=-Ddisable-optimization=true
 ```
 
+The compiler installs each linked extension as a read-only guest file under `/packages` or `/program`.
+CPython's normal file finder and `ExtensionFileLoader` choose the module and its initializer. The interpreter
+accepts the platform suffix, `.abi3.so` and tagless `.so` files containing Wasm libraries. Each original
+image stays readable at `__file__`, in addition to the code linked into the program. This increases the
+size of programs with extensions. There is no second copy for an alias or another initializer in the same file.
+
+The guest resolves `dlopen` by file identity. Its table contains only the `PyInit_*` and `PyInitU_*` functions
+defined in that library with the Wasm signature `() -> i32`. CPython handles names, Unicode encoding and
+module state. A symlink to a linked file works. Copying bytes into a new file never registers code. Opening
+the program itself still exposes only the guest C API described above.
+
 NumPy takes about 3 minutes; the option leaves out its code for the vector instructions of processors. A part is a
 [shared library](https://github.com/WebAssembly/tool-conventions/blob/main/DynamicLinking.md) under CPython's name for it,
 such as `_regex.cpython-314-wasm32-wasi.so`. Python's functions and the C library come from the interpreter, which exports
