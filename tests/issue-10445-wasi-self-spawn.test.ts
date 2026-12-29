@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, expect, it } from "vitest";
+import { WASI } from "node:wasi";
+import { describe, expect, it, vi } from "vitest";
 import { WASI_LIBRARY } from "../src/node-library/shipped-library.js";
-import { printed } from "./helpers/commands-with-threads.js";
+import { runCommand, type CommandSurroundings } from "../src/threads.js";
 import { assemble } from "./native-helpers.js";
 
 const file = "/bin/js2";
@@ -10,7 +11,7 @@ const command = { args: [entry], selfSpawn: file, env: { PARENT: "private" } };
 const request = { file, args: [file, entry, "child"], envPairs: ["TEST=child", "JS2_WASI_SPAWN_FD=2147483646"] };
 
 // The same bytes run twice. The child prints its actual WASI environment to stdout and a marker to stderr.
-// The parent forwards the three reply frames, separated by newlines. Without a grant fd_write must fail.
+// The parent stores the three frames in its memory. Without a grant fd_write must fail.
 function program(message: string) {
   const bytes = Buffer.from(message);
   const data = bytes.toString("hex").replace(/../g, (pair) => "\\" + pair);
@@ -28,12 +29,10 @@ function program(message: string) {
       (i32.store (i32.const 0) (local.get $at))
       (i32.store (i32.const 4) (local.get $length))
       (call $write (local.get $fd) (i32.const 0) (i32.const 1) (i32.const 8)))
-    (func $forward
-      (i32.store (i32.const 0) (i32.const 512))
+    (func $receive (param $at i32)
+      (i32.store (i32.const 0) (i32.add (local.get $at) (i32.const 4)))
       (i32.store (i32.const 4) (i32.const 4096))
-      (drop (call $read (i32.const 2147483646) (i32.const 0) (i32.const 1) (i32.const 12)))
-      (drop (call $send (i32.const 1) (i32.const 512) (i32.load (i32.const 12))))
-      (drop (call $send (i32.const 1) (i32.const 16) (i32.const 1))))
+      (drop (call $read (i32.const 2147483646) (i32.const 0) (i32.const 1) (local.get $at))))
     (func (export "_start")
       (drop (call $args (i32.const 0) (i32.const 4)))
       (if (i32.eq (i32.load (i32.const 0)) (i32.const 2)) (then
@@ -43,7 +42,20 @@ function program(message: string) {
         (drop (call $send (i32.const 2) (i32.const 17) (i32.const 1)))
         (call $exit (i32.const 19))))
       (if (call $send (i32.const 2147483646) (i32.const 512) (i32.const ${bytes.length})) (then (return)))
-      (call $forward) (call $forward) (call $forward)))`);
+      (call $receive (i32.const 4096)) (call $receive (i32.const 12288)) (call $receive (i32.const 20480))))`);
+}
+
+// Observe the real instance handed to WASI. Only the guest child needs another Node process.
+function frames(binary: Uint8Array, options: CommandSurroundings) {
+  const start = vi.spyOn(WASI.prototype, "start");
+  try {
+    expect(runCommand(binary, options)).toBe(0);
+    const memory = start.mock.calls[0]![0].exports.memory as WebAssembly.Memory;
+    const bytes = Buffer.from(memory.buffer);
+    return [4096, 12288, 20480].map((at) => bytes.toString("utf8", at + 4, at + 4 + bytes.readUInt32LE(at)));
+  } finally {
+    start.mockRestore();
+  }
 }
 
 describe("WASI commands with an explicit selfSpawn grant", () => {
@@ -79,7 +91,7 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
   });
 
   it("returns a real child's status, isolated environment and separate streams", async () => {
-    const [header, output, error] = printed(await program(JSON.stringify(request)), command).split("\n");
+    const [header, output, error] = frames(await program(JSON.stringify(request)), command);
     const reply = JSON.parse(header!);
     expect(reply).toMatchObject({ status: 19, signal: null, out: output!.length, err: 1 });
     expect(reply.pid).toBeGreaterThan(0);
@@ -89,7 +101,7 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
 
   it("has no endpoint by default, even with matching guest variables", async () => {
     const env = { JS2_WASI_EXEC_PATH: file, JS2_WASI_SPAWN_FD: "2147483646" };
-    expect(printed(await program(JSON.stringify(request)), { args: [entry], env })).toBe("");
+    expect(frames(await program(JSON.stringify(request)), { args: [entry], env })).toEqual(["", "", ""]);
   });
 
   it.each([
@@ -99,6 +111,6 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
     JSON.stringify({ ...request, args: [file, "-e", "child"] }),
     JSON.stringify({ ...request, timeout: -1 }),
   ])("rejects a request outside the grant (%s)", async (message) => {
-    expect(JSON.parse(printed(await program(message), command))).toEqual({ denied: true, out: 0, err: 0 });
+    expect(JSON.parse(frames(await program(message), command)[0]!)).toEqual({ denied: true, out: 0, err: 0 });
   });
 });
