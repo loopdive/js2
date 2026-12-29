@@ -31,6 +31,7 @@ import { SHARED_BYTES, SHARED_BYTES_IMPORT } from "../shared/contracts/shared-by
 import { THREAD_HOST_IMPORT } from "../shared/contracts/thread-host.js";
 import { SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { WASI_FUNCTIONS } from "./wasi-c.js";
+import { isWasiSpawn, wasiWorkerEntries, type WasiWorkers } from "./wasi-threads-c.js";
 
 const MOST_PAGES = 65536;
 
@@ -65,6 +66,7 @@ export const wholeModule = ({ functions, variables, start, frame }: TranslatedMo
   ]);
 
 export interface TranslatedModule {
+  readonly workers: WasiWorkers | undefined;
   readonly functions: readonly LlvmFunction[];
   readonly variables: readonly LlvmVariable[];
   /** What C calls and reads. It names functions and variables of the module. */
@@ -75,13 +77,14 @@ export interface TranslatedModule {
 
 export function translateModule(
   bytes: Uint8Array,
-  entries: NativeEntries,
+  requested: NativeEntries,
   system = "",
   library?: string,
 ): TranslatedModule {
   const module = decodeModule(bytes);
+  const { entries, workers } = wasiWorkerEntries(module, requested);
   const names = moduleNames(module, (signatureId, changes) =>
-    nativeMachine(module, signatureId, handedFor(system, changes)),
+    nativeMachine(module, signatureId, handedFor(system, changes), !!workers),
   );
   const prefix = entries.prefix ?? "js2_";
   const host = hostFunctions(module, names, library);
@@ -89,8 +92,9 @@ export function translateModule(
   // Before the globals, which get their names here.
   const functions = module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn));
   return {
+    workers,
     functions: [...host.functions, ...functions],
-    variables: instanceVariables(names, entries),
+    variables: instanceVariables(names, !!workers),
     start: [
       ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
       `@${prefix}memory_count = constant i32 ${module.memories.length}`,
@@ -194,7 +198,7 @@ function aliasScopes({ memories }: NativeModule): string[] {
 
 /** Each WASI worker has its own instance, including dropped segments and scratch space for calls.
  * Only the shared memory descriptors and immutable initializers belong to the whole process. */
-function instanceVariables(names: ModuleNames, entries: NativeEntries): LlvmVariable[] {
+function instanceVariables(names: ModuleNames, threaded: boolean): LlvmVariable[] {
   const { module } = names;
   const variables: LlvmVariable[] = [
     { name: "@thrown", kind: "global", type: "%exception", value: "zeroinitializer", align: 8 },
@@ -206,12 +210,7 @@ function instanceVariables(names: ModuleNames, entries: NativeEntries): LlvmVari
     ...tables(module, names),
     ...handedVariables(module.types, names.machine.handed),
   ];
-  if (!entries.names.includes("wasi_thread_start") || !module.memories.some((memory) => memory.shared))
-    return variables;
-  if (module.memories.some((memory) => !memory.shared))
-    throw new NativeUnsupportedError("a WASI worker with private memories");
-  if (entries.thrown !== undefined)
-    throw new NativeUnsupportedError("a WASI worker with an exception variable shared with C");
+  if (!threaded) return variables;
   return variables.map((variable) =>
     variable.kind === "global" && variable.type !== "%memory" ? { ...variable, kind: "thread_local global" } : variable,
   );
@@ -281,10 +280,13 @@ interface HostFunction {
 }
 
 function hostFunction(
-  { module: from, name }: NativeModule["imports"][number],
+  imported: NativeModule["imports"][number],
   { params: own }: Signature,
   library: string | undefined,
 ): HostFunction | undefined {
+  if (isWasiSpawn(imported))
+    return { symbol: "@js2_wasi_thread_spawn", params: ["i32"], results: ["i32"], takesMemory: false };
+  const { module: from, name } = imported;
   if (from === library) return { symbol: `@js2_${from}_${name}`, params: own, results: [], takesMemory: true };
   if (from === SHARED_BYTES_IMPORT && Object.hasOwn(SHARED_BYTES, name)) {
     const { params, results } = SHARED_BYTES[name as keyof typeof SHARED_BYTES];

@@ -82,10 +82,11 @@ function newCapabilityWith(
   field: "resolve" | "reject",
   argument: IrValueId,
   result: IrValueId,
+  parent?: IrValueId,
 ): IrInstr[] {
   const capability = b.fresh();
   return [
-    ...newPromiseCapability(b, instr, ctor, capability),
+    ...newPromiseCapability(b, instr, ctor, capability, parent),
     ...settledCapability(b, instr, capability, field, argument, result),
   ];
 }
@@ -100,10 +101,11 @@ export function promiseResolve(
   ctor: IrValueId,
   x: IrValueId,
   result: IrValueId,
+  parent?: IrValueId,
 ): IrInstr[] {
   const [state, valid, xCtor, same] = Array.from({ length: 4 }, b.fresh);
   const read = getNamedOf(b, x, "constructor", xCtor);
-  const resolved: Arm = (r) => newCapabilityWith(b, instr, ctor, "resolve", x, r);
+  const resolved: Arm = (r) => newCapabilityWith(b, instr, ctor, "resolve", x, r, parent);
   const promise: Arm = (r) => [
     ...read.instrs,
     read.get,

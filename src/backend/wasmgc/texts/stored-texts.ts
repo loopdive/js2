@@ -34,15 +34,22 @@ const I32_CONST = opNumber("i32.const");
 const STRUCT_GET = opNumber("struct.get");
 const TO_EXTERNAL = opNumber("extern.convert_any");
 
+/** Globals reserved by the startup loader for function sources. */
+export interface SourceGlobals {
+  readonly first: number;
+  readonly texts: readonly LiteralText[];
+}
+
 /** `started`: whether the program's top-level code ran already, and put together the strings it needed. */
-export function withStoredTexts<M extends ProgramModule>(module: M, started: boolean): M {
+export function withStoredTexts<M extends ProgramModule>(module: M, started: boolean, sources?: SourceGlobals): M {
   const useOf = usesOfTexts(module);
-  const literals = literalTexts(module, useOf);
-  const form = [...literals.values()][0]?.form;
+  const kept = sources?.texts ?? [];
+  const literals = literalTexts(module, useOf, kept[0]?.form);
+  const form = kept[0]?.form ?? literals.values().next().value?.form;
   if (!form) return module;
   const oversized = started ? [] : (module.programTexts?.oversized ?? []);
-  const store = storeTexts([...oversized, ...literals.values()].map(({ text }) => text));
-  return new StoredTexts(module, form, store).rewrite(literals, oversized, useOf);
+  const store = storeTexts([...oversized, ...kept, ...literals.values()].map(({ text }) => text));
+  return new StoredTexts(module, form, store).rewrite(literals, oversized, useOf, sources);
 }
 
 /**
@@ -101,17 +108,24 @@ class StoredTexts<M extends ProgramModule> {
     return { kind: "ref", typeIdx: this.#stored };
   }
 
-  rewrite(literals: ReadonlyMap<number, LiteralText>, oversized: ProgramTextSlots["oversized"], useOf: UseOfText): M {
+  rewrite(
+    literals: ReadonlyMap<number, LiteralText>,
+    oversized: ProgramTextSlots["oversized"],
+    useOf: UseOfText,
+    sources?: SourceGlobals,
+  ): M {
     const module = this.#module;
     const first = importCount(module, "global");
     const globals = module.globals.map((global, index) => {
       const literal = literals.get(first + index);
       return literal ? this.#global(global.name, literal.text) : global;
     });
+    if (sources)
+      globals.splice(sources.first, 0, ...sources.texts.map(({ text }, i) => this.#global(`__source_${i}`, text)));
     const makers = new Map(
       oversized.map(({ make, text }, index) => {
-        globals.push(this.#global(`__strtext_${index}`, text));
-        return [physicalFunctionIndex(module, make), this.#added.free.global + index];
+        const global = globals.push(this.#global(`__strtext_${index}`, text)) - 1;
+        return [physicalFunctionIndex(module, make), first + global];
       }),
     );
     this.#rewriteCode(literals, makers, useOf);
