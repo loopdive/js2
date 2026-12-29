@@ -1,4 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { outputStrings, exposeStrings, stringCopies, stringLength, pageText, pageTransfer } from "./js-strings.js";
+import { directDomService } from "./direct-dom.js";
+import type { DirectDom } from "../../../shared/contracts/direct-dom.js";
 /**
  * (#9195, #9168, #9314) What whoever embeds a compiled program answers for it: the clocks, the page, random
  * bits, the copies of strings, and (#9257) when to enter it again. A program that asks for one imports it; any other
@@ -16,13 +19,7 @@ import {
 import { EMBEDDER_RANDOM, HOST_RANDOM } from "../../../shared/contracts/host-random.js";
 import { RUN_JOBS, VALUE_BRIDGE_PREFIX } from "../../../shared/contracts/value-bridge-abi.js";
 import { CALLS_WAITING, EMBEDDER_PAGE, PAGE_EXCHANGE } from "../../../shared/contracts/page-abi.js";
-import {
-  FILL_UNITS,
-  JS_STRING_COPIES,
-  JS_STRING_MODULE,
-  MAILBOX,
-  SEND_UNITS,
-} from "../../../shared/contracts/text-copy-abi.js";
+import { FILL_UNITS, SEND_UNITS } from "../../../shared/contracts/text-copy-abi.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { Import, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -61,8 +58,7 @@ interface Service {
 }
 
 const F64 = { kind: "f64" } as const;
-const I32 = { kind: "i32" } as const;
-const EXTERNREF = { kind: "externref" } as const;
+
 const NOW: LocalDef = { name: "now", type: F64 };
 const [DEADLINE, NOW_LOCAL] = [1, 2];
 
@@ -78,10 +74,6 @@ const RANDOM: Host = { ...EMBEDDER_RANDOM, params: [], results: [F64], provenanc
 const WAKE: Host = { ...EMBEDDER_WAKE, params: [F64], results: [], provenance: EMBEDDER_WAKE };
 
 const bodyOnly = (...body: Instr[]) => ({ locals: [], body });
-
-/** Through this global a string goes to and from JavaScript. */
-const mailboxOf = (module: Module): number =>
-  ensureGlobal(module, VALUE_BRIDGE_PREFIX + MAILBOX, EXTERNREF, { op: "ref.null.extern" }, true);
 
 /** The time of the start. */
 const originOf = (module: Module): number => ensureGlobal(module, "__origin", F64, { op: "f64.const", value: 0 });
@@ -183,59 +175,34 @@ const STILL_TIME: readonly Service[] = [
   },
 ];
 
-const OTHER_SERVICES: readonly Service[] = [
-  {
-    contract: PAGE_EXCHANGE,
-    hosts: () => [PAGE],
-    code: ([exchange], module) => {
-      const { enter, leave } = countingCalls(module);
-      return bodyOnly(...enter, localGet(0), { op: "call", funcIdx: exchange! }, ...leave);
-    },
-  },
-  {
-    contract: HOST_RANDOM,
-    hosts: () => [RANDOM],
-    code: ([random]) => bodyOnly({ op: "call", funcIdx: random! }),
-  },
-  {
-    contract: FILL_UNITS,
-    hosts: ([units]) => [
-      {
-        module: JS_STRING_MODULE,
-        name: JS_STRING_COPIES.fill,
-        params: [EXTERNREF, units!, I32],
-        results: [I32],
+function otherServices(js?: Module, direct?: ReturnType<typeof directDomService>): readonly Service[] {
+  const { fillUnits, sendUnits } = stringCopies(js);
+  return [
+    {
+      contract: PAGE_EXCHANGE,
+      hosts: () => (js ? [PAGE, pageText] : [PAGE]),
+      code: ([exchange, text], module) => {
+        const { enter, leave } = countingCalls(module);
+        return bodyOnly(
+          ...(text === undefined ? [] : pageTransfer(module, text)),
+          ...enter,
+          localGet(0),
+          { op: "call", funcIdx: exchange! },
+          ...leave,
+        );
       },
-    ],
-    // The mailbox keeps no string alive.
-    code: ([fill], module) => {
-      const mailbox = mailboxOf(module);
-      return bodyOnly(
-        { op: "global.get", index: mailbox },
-        localGet(0),
-        { op: "i32.const", value: 0 },
-        { op: "call", funcIdx: fill! },
-        { op: "drop" },
-        { op: "ref.null.extern" },
-        { op: "global.set", index: mailbox },
-      );
+      ...direct,
     },
-  },
-  {
-    contract: SEND_UNITS,
-    hosts: (params) => [
-      { module: JS_STRING_MODULE, name: JS_STRING_COPIES.send, params, results: [{ kind: "ref_extern" }] },
-    ],
-    code: ([send], module) =>
-      bodyOnly(
-        localGet(0),
-        localGet(1),
-        localGet(2),
-        { op: "call", funcIdx: send! },
-        { op: "global.set", index: mailboxOf(module) },
-      ),
-  },
-];
+    {
+      contract: HOST_RANDOM,
+      hosts: () => [RANDOM],
+      code: ([random]) => bodyOnly({ op: "call", funcIdx: random! }),
+    },
+    { contract: FILL_UNITS, ...fillUnits },
+    { contract: SEND_UNITS, ...sendUnits },
+  ];
+}
+const OTHER_SERVICES = otherServices();
 
 interface AskedService extends Omit<Service, "hosts"> {
   /** Where the program's function for it is. */
@@ -272,20 +239,35 @@ function serve(module: Module, asked: readonly AskedService[], hosts: readonly H
 }
 
 /** `program` with the services it asks its embedder for; its instructions belong to the new module afterwards. */
-export function withHostServices<M extends Module>(program: M, hidesTime: boolean, randomOnly = false): M {
+export function withHostServices<M extends Module>(
+  program: M,
+  hidesTime: boolean,
+  randomOnly = false,
+  options: { directPage?: DirectDom; jsStringBuiltins?: boolean } = {},
+): M {
+  const { directPage, jsStringBuiltins: jsStrings } = randomOnly ? {} : options;
+  const direct = directPage && directDomService(directPage);
+  const js = jsStrings ? openModule(program) : undefined;
+  const others = js || direct ? otherServices(js, direct) : OTHER_SERVICES;
   const services = randomOnly
     ? OTHER_SERVICES.filter(({ contract }) => contract === HOST_RANDOM)
-    : [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...OTHER_SERVICES];
+    : [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...others];
   const asked = askedOf(program, services);
-  if (asked.length === 0) return program;
-  const module = openModule(program);
-  const hosts = [...new Set(asked.flatMap((service) => service.hosts))];
+  if (!js && asked.length === 0) return program;
+  const module = js ?? openModule(program);
+  const copies = jsStrings && module.exports.some(({ name }) => name === VALUE_BRIDGE_PREFIX + "text_receive");
+  const hosts = [...new Set([...asked.flatMap((service) => service.hosts), ...(copies ? [stringLength] : [])])];
+  const output = js && outputStrings(js, hosts);
+  if (!output && asked.length === 0) return program;
   serve(module, asked, hosts);
+  output?.();
+  if (copies) exposeStrings(module, hosts.indexOf(stringLength));
   if (hidesTime && hosts.includes(CLOCK)) {
     const time = stillTime(hosts.indexOf(CLOCK), module);
     startBehind(module, time.begin());
     time.connectExports();
   } else if (hosts.includes(MONOTONIC_CLOCK)) startBehind(module, readClock(module, hosts.indexOf(MONOTONIC_CLOCK)));
+  direct?.finish(module);
   return module;
 }
 

@@ -355,7 +355,12 @@ async function startWasm(def: BenchmarkDef, strategy: CompiledStrategy): Promise
     const nonNumeric = nonNumericSourceResult(def.source);
     if (nonNumeric) return failedResult(def.name, strategy, "setup", nonNumeric);
     if (build.optimizeWarning) process.stderr.write(`\n    [${strategy} unoptimized: ${build.optimizeWarning}]\n`);
-    const module = await WebAssembly.compile(build.binary as BufferSource);
+    const module = def.usesPage
+      ? await WebAssembly.compile(build.binary as BufferSource, {
+          builtins: ["js-string"],
+          importedStringConstants: "string_constants",
+        })
+      : await WebAssembly.compile(build.binary as BufferSource);
     instance = def.usesPage ? startOnPage(module) : new WebAssembly.Instance(module, {});
     const exports = instance.exports as Record<string, Function>;
     exports.__module_init?.();

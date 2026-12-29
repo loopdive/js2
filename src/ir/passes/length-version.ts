@@ -8,7 +8,14 @@ import { useCountsOf } from "../analysis/function-uses.js";
 import { stateSlotsOf } from "../analysis/effects.js";
 import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
 import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
-import { calledIntrinsic, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
+import {
+  calledIntrinsic,
+  immutableConcat,
+  intrinsicInput as intrinsic,
+  isEmptyString,
+  isPlainCarrier,
+  suspendsFunction,
+} from "../core/node-questions.js";
 import {
   directUses,
   forEachNestedBuffer,
@@ -20,14 +27,10 @@ import {
 import type { IrUnitId } from "../identity.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
-import { immutableConcat } from "./batch-string-concat.js";
 import { copiedBlocks } from "./copy-function.js";
 import { renameDirectOperands } from "./inline-small.js";
 import { F64, NewValues } from "./new-values.js";
 import { rewriteBlocks } from "./rewriting.js";
-
-const intrinsic = (i: IrInstr | undefined, id: string) =>
-  i?.kind === "intrinsic" && i.id === id && !i.provider && i.args.length === 1 ? i.args[0] : undefined;
 
 /** A nullable string would use the concat helper's spelling of undefined. Require actual text on every arm. */
 function knownTexts(defs: IrDefinitions): Set<IrValueId> {
@@ -45,18 +48,13 @@ function knownTexts(defs: IrDefinitions): Set<IrValueId> {
   return texts;
 }
 
-function empty(i: IrInstr | undefined, defs: IrDefinitions) {
-  const value = i?.kind === "coerce.to_externref" ? defs.get(i.value) : i;
-  return value?.kind === "string.const" && !value.message && value.value === "";
-}
-
 /** Start with a dominating empty string. No implicit state, read or conditional assignment may precede it. */
 function startsEmpty(fn: IrFunction, slot: number, defs: IrDefinitions) {
   for (const root of fn.blocks[0]!.instrs) {
     if (root.kind === "slot.write" && root.slotIndex === slot) {
       const init = defs.get(root.value);
       if (init?.kind === "intrinsic" && !init.provider && init.id === "js.value.undefined") continue;
-      return empty(init, defs);
+      return isEmptyString(init, defs);
     }
     let touches = false;
     forEachInstrDeep(root, (i) => {
@@ -89,10 +87,10 @@ function projection(fn: IrFunction, slot: number, defs: IrDefinitions) {
     }
     if (i.kind === "slot.write" && i.slotIndex === slot) {
       if (!started) {
-        started = empty(defs.get(i.value), defs);
+        started = isEmptyString(defs.get(i.value), defs);
         return;
       }
-      safe = lengths.has(i.value) || empty(defs.get(i.value), defs);
+      safe = lengths.has(i.value) || isEmptyString(defs.get(i.value), defs);
       return;
     }
     if (!directUses(i).some((v) => lengths.has(v))) return;
