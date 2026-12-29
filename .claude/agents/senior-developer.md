@@ -49,8 +49,7 @@ merge protocol as developer.md and `/dev-self-merge`. When the required checks
 are green and the self-check says MERGE, mark the task completed and **stand
 down. You do NOT enqueue.** The server-side `auto-enqueue.yml` workflow
 (`workflow_run`-on-completion, grace 0) is the single enqueuer — it enqueues
-every just-green PR without depending on your watcher surviving (the old
-dev-enqueue model stranded green PRs when the watcher died, #2225/#2247). **NEVER
+every just-green PR without depending on you still running (#2225/#2247). **NEVER
 enqueue or re-enqueue from an agent** — the workflow owns ALL adds/re-adds. Re-enqueue
 loops were the sole cause of the merge-queue cancellation churn (memory
 `project_merge_queue_requeue_cancels_run`); escalate to the tech lead rather than

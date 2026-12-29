@@ -11,7 +11,10 @@ export function someReturnedValue(body: ts.Block, predicate: (value: ts.Expressi
 }
 
 /** True when every `return` of `body` satisfies `predicate`, which is given `undefined` for one without a value. */
-export function everyReturn(body: ts.Block, predicate: (value: ts.Expression | undefined) => boolean): boolean {
+export function everyReturn(
+  body: ts.Block | ts.SourceFile,
+  predicate: (value: ts.Expression | undefined) => boolean,
+): boolean {
   const fails = (node: ts.Node): boolean =>
     ts.isReturnStatement(node)
       ? !predicate(node.expression)

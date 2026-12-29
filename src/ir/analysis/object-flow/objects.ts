@@ -20,8 +20,19 @@ import {
   UNDEFINED,
   wider,
 } from "./known.js";
+import {
+  ANY,
+  type Certainty,
+  INDEX,
+  isIndexName,
+  isPrivate,
+  type Key,
+  NUMBERED,
+  PropertyValues,
+  spells,
+} from "./property-values.js";
 
-import { type Certainty, PropertyValues } from "./property-values.js";
+export { ANY, INDEX, isIndexName, isPrivate, type Key, NUMBERED };
 
 /** An open value can be any object that code outside the file has, so it does not list them. */
 const isListed = (type: Type): boolean => typeof type === "string" || !type.isHandedOut;
@@ -60,13 +71,6 @@ export class Cell extends Fact implements Known {
   }
 }
 
-/** A property the file names, or one it does not: an array index, a name that ends in a digit, or any key at all. */
-export type Key = string | typeof INDEX | typeof NUMBERED | typeof ANY;
-export const INDEX: unique symbol = Symbol("index");
-/** (#10154) What `text + i` spells, where `i` is an int32. The language calls no method of such a name by itself. */
-export const NUMBERED: unique symbol = Symbol("name that ends in a digit");
-/** Taken to be no property that the language gives every object, such as `constructor`. */
-export const ANY: unique symbol = Symbol("any key");
 /** The reasons to `list` an object where the file reads or stores an index, or a key that it does not spell. */
 export const UNSPELLED = {
   read: "property whose name is not spelled",
@@ -78,11 +82,6 @@ export const SYMBOL = "@@symbol";
 /** What code can spell with a key that is any text or any symbol. */
 export const UNKNOWN_KEYS: readonly Key[] = [ANY, SYMBOL];
 
-/** Of all names, few start like a number, `NaN` and `Infinity` among them. */
-const STARTS_AS_NUMBER = /^[-0-9IN]/;
-/** The name of a property that a number spells. */
-export const isIndexName = (name: string): boolean => STARTS_AS_NUMBER.test(name) && String(Number(name)) === name;
-
 /** The object that the value always is, where the analysis stands for no other one by it. */
 export function oneObject({ types, open }: Known): AbstractObject | undefined {
   const [object, ...others] = types;
@@ -90,8 +89,6 @@ export function oneObject({ types, open }: Known): AbstractObject | undefined {
   return isOne ? object : undefined;
 }
 
-/** The key is the private name of a class, which only its own code can spell. */
-export const isPrivate = (key: Key): boolean => typeof key === "string" && key.startsWith("#");
 /** The key of an ordinary property. One that looks like a private name counts as one that the file does not spell. */
 export const ordinaryKey = (key: Key): Key => (isPrivate(key) ? ANY : key);
 
@@ -99,14 +96,6 @@ export const ordinaryKey = (key: Key): Key => (isPrivate(key) ? ANY : key);
 export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !isPrivate(key);
 /** Whether it can be the key of an element. */
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
-/** Whether code that spells `key` can mean the property `name`. */
-function spells(key: Key, name: string): boolean {
-  if (typeof key === "string") return key === name;
-  if (key === INDEX) return isIndexName(name);
-  // `i` can be undefined where the analysis does not say so.
-  return !name.startsWith("@@") && !isPrivate(name) && (key === ANY || /(\d|undefined)$/.test(name));
-}
-
 /** Whether code that spells the one and code that spells the other can mean the same property. */
 export function canMeet(one: Key, other: Key): boolean {
   if (typeof one === "string") return one === other || (typeof other !== "string" && canMeet(other, one));
@@ -692,9 +681,9 @@ export class AbstractObject {
   }
 
   #held(key: Key): readonly Cell[] {
-    if (typeof key !== "string")
-      return this.#properties.names().flatMap((name) => (spells(key, name) ? [this.#properties.get(name)!] : []));
-    return this.#properties.current(key, this.#isSettled(key));
+    return typeof key === "string"
+      ? this.#properties.current(key, this.#isSettled(key))
+      : this.#properties.matching(key);
   }
 
   #cellIn(cells: Map<string, Cell>, name: string): Cell {

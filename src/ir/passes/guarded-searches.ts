@@ -2,7 +2,7 @@
 /** A string test in the same list on the same SSA value always takes the same arm. Keep a search
  * position from that arm for later searches. The other arms may call user code and stay separate. */
 import { isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { readSlot, writeSlot } from "../core/statements.js";
 import type { Definitions } from "../analysis/speculation.js";
 import { definitionsIn } from "../packed/definitions.js";
@@ -25,12 +25,39 @@ export function projectedText(value: IrValueId, defs: Definitions): IrValueId | 
   return isPlainCarrier(defs.get(source)?.resultType) ? source : carrier;
 }
 
+function plainSearch(call: IrInstr): call is IrInstrCall {
+  return (
+    call.kind === "call" &&
+    call.alloc === undefined &&
+    call.result !== null &&
+    call.sharedMethodArity === undefined &&
+    call.args.length === 3
+  );
+}
+
+export interface UnitSearch {
+  readonly text: IrValueId;
+  readonly unit: number;
+}
+
+/** StringIndexOf clamps any nonpositive start to zero. Keep conversions and method guards before the scan. */
+export function unitSearch(call: IrInstr, defs: Definitions): UnitSearch | undefined {
+  if (!plainSearch(call)) return;
+  const [subject, needle, from] = call.args;
+  const start = defs.get(from!);
+  if (start?.kind !== "const" || start.value.kind !== "i32" || start.value.value > 0) return;
+  const literal = defs.get(textOf(defs, needle!));
+  if (literal?.kind !== "string.const" || literal.message || literal.value.length !== 1) return;
+  const text = textOf(defs, subject!);
+  if (defs.get(text)?.resultType?.kind !== "string") return;
+  return { text, unit: literal.value.charCodeAt(0) };
+}
+
 function searchKey(call: IrInstr, branch: IrInstr, defs: Definitions): string | undefined {
-  if (branch.kind !== "if" || call.kind !== "call" || call.alloc !== undefined || call.result === null) return;
+  if (branch.kind !== "if" || !plainSearch(call)) return;
   const guard = defs.get(branch.cond);
   if (guard?.kind !== "intrinsic" || guard.id !== "js.value.is_string" || guard.provider) return;
   const [subject, needle, from] = call.args;
-  if (call.sharedMethodArity !== undefined || call.args.length !== 3) return;
   const receiver = guard.args[0]!;
   if (projectedText(textOf(defs, subject!), defs) !== receiver) return;
   const start = defs.get(from!);

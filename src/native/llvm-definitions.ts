@@ -11,7 +11,7 @@ export interface LlvmFunction {
 
 export interface LlvmVariable {
   readonly name: string;
-  readonly kind: "global" | "constant";
+  readonly kind: "global" | "thread_local global" | "constant";
   readonly type: string;
   readonly value: string;
   readonly align?: number;

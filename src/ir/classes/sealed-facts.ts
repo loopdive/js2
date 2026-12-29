@@ -14,7 +14,7 @@ import { isGlobalObject } from "../analysis/object-flow/built-ins.js";
 import { isNullish, type Known, objectsOf, only, ownObjects, type Type } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import { type ArrayMethod, isVisiting, mostRead } from "../analysis/object-flow/array-methods.js";
-import { askedForArray } from "../analysis/object-flow/array-uses.js";
+import { type ArrayTest, arrayTestAt } from "./proven-array-tests.js";
 import { type ListKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
@@ -104,7 +104,7 @@ export interface SealedArrays {
   readonly accesses: ReadonlyMap<ts.Node, SealedArray>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedArrayCall>;
   /** (#9872) What the calls of `Array.isArray` ask about. */
-  readonly tests: ReadonlyMap<ts.CallExpression, SealedArray>;
+  readonly tests: ReadonlyMap<ts.CallExpression, ArrayTest>;
 }
 
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
@@ -153,6 +153,8 @@ export interface SealedFacts extends SealedView {
    * and (#10261) such programs still gain beside three times as many general ones.
    */
   readonly areWorthStructs: boolean;
+  /** (#10416) Proven numeric tables can keep their storage when general class accesses dominate. */
+  readonly tableMemory?: SealedArrays["memoryOf"];
   /** (#10199) Whether an operator, a key or a template can convert one of the instances. */
   readonly convertsStructs: boolean;
   /**
@@ -331,10 +333,6 @@ function factsWith(
     const read = isVisiting(method) ? mostRead(known.expression(call.arguments[0]!)) : 0;
     return array && { ...array, method, made: arrayMadeAt(call), read };
   };
-  const arrayTestAt = (call: ts.CallExpression) => {
-    const asked = askedForArray(call, known);
-    return asked && arrayAt(asked);
-  };
   const calls = new Map<object, SealedCall | undefined>();
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
     const here = contexts.copy(call, call);
@@ -407,7 +405,10 @@ function factsWith(
           ...found(parts, here(arrayOfPart)),
         ]),
         calls: found(calls, here(arrayCallAt)),
-        tests: found(calls, here(arrayTestAt)),
+        tests: found(
+          calls,
+          here((call) => arrayTestAt(call, known, arrays, arrayOf)),
+        ),
       },
       typeOf,
       typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
@@ -450,6 +451,7 @@ function factsWith(
   const mostGeneral = hasStructs
     ? MOST_GENERAL.besideStructs * all.accesses.size
     : MOST_GENERAL.besideArrays * places.accesses.filter(isOfArray).length;
+  const areWorthStructs = !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral;
   return {
     ...all,
     constructors: constructors.all,
@@ -459,7 +461,8 @@ function factsWith(
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
     },
     receivesObject,
-    areWorthStructs: !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral,
+    areWorthStructs,
+    tableMemory: !uses.areAll && !areWorthStructs && arrays.hasTypedMemory ? all.arrays.memoryOf : undefined,
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };

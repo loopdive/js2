@@ -1,11 +1,11 @@
 ---
 name: test-and-merge
-description: Dev self-merge pipeline — merge main into branch, equiv tests, CI wait, self-merge via /dev-self-merge. Run by devs, not a separate tester agent.
+description: Dev self-merge pipeline — merge main into branch, equiv tests, open the PR, stand down via /dev-self-merge. Run by devs, not a separate tester agent.
 ---
 
 # Test and Merge Pipeline
 
-**Devs run this themselves after implementing a fix.** There is no separate tester agent — CI handles test262, and devs self-merge when CI passes.
+**Devs run this themselves after implementing a fix.** There is no separate tester agent — CI handles test262, and the server enqueues the PR when its checks pass.
 
 ## Step 1: Merge main into branch
 
@@ -33,24 +33,19 @@ git push origin <branch>
 gh pr create --base main --title "fix(#N): <description>" --body "..."
 ```
 
-## Step 4: Wait for CI
+## Step 4: Follow the PR without polling
 
-Use a foreground blocking loop — keeps the agent occupied until CI result lands:
+Subscribe to the PR where `subscribe_pr_activity` is available, and start the next task. The rest is in
+`/dev-self-merge`, "After you open the PR".
 
-```bash
-until [ -f /workspace/.claude/ci-status/pr-<N>.json ] && \
-  [ "$(jq -r '.head_sha' /workspace/.claude/ci-status/pr-<N>.json)" = "$(git rev-parse HEAD)" ]; \
-  do sleep 60; done
-```
-
-## Step 5: Self-merge via /dev-self-merge
+## Step 5: Self-check via /dev-self-merge
 
 Run `/dev-self-merge <N>` — outputs MERGE or ESCALATE.
 
-- **MERGE**: `gh pr merge <N> --merge --admin`
+- **MERGE**: stand down. The server enqueues the PR; agents never enqueue or merge
 - **ESCALATE**: message tech lead with criterion, values, PR number
 
-## Step 6: Post-merge cleanup
+## Step 6: Clean up
 
 1. `git worktree remove /workspace/.claude/worktrees/<branch>`
 2. `TaskUpdate(status: completed)`

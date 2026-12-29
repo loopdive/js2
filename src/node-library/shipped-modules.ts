@@ -41,11 +41,13 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "util",
   "util/types",
   "zlib",
+  // Already in the generated image through net. Append to limit reordering in the generated sources.
+  "cluster",
 ]);
 
 /** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
 const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
-const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, "http", "net", "test"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, "cluster", "http", "net", "test"]);
 
 /** Those that Node knows only by their name with `node:`. */
 const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);
@@ -93,7 +95,7 @@ export const hasNodeGlobals = ({ provided, isForNode }: NodeImportOptions): bool
 
 /** Whether a text of `files` may read a global that only Node has. */
 export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) => /\b(Buffer|process|global)\b/.test(text));
+  Object.values(files).some((text) => /\b(Buffer|process|global|URLPattern)\b/.test(text));
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>

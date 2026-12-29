@@ -53,8 +53,7 @@ describe("#3776 ES5 Object.isFrozen intrinsic objects", () => {
       expect(exports.prototype!()).toBe(0);
     });
 
-    // #8896 gap: Object.freeze of a built-in constructor.
-    it.fails(`refuses the fold after an integrity mutation in ${lane}`, async () => {
+    it(`refuses the fold after an integrity mutation in ${lane}`, async () => {
       const { exports } = await compileAndRun(
         `
           export function probe(): boolean {

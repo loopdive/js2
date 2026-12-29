@@ -2,36 +2,18 @@
 /**
  * (#6742) Budget-aware wasm-opt level for the npm-compat standalone lanes.
  *
- * The lanes request Binaryen `-O4`. Binaryen's npm `wasm-opt` is a
- * single-threaded Emscripten build, and its cost grows with the raw module:
- * axios (9.3 MB raw) needed ~38 min at `-O4` without Flatten, far past the
- * 600 s wasm-opt timeout, and lodash-es (5.8 MB) spent ~75 % of its lane in
- * `-O4` against a 120 s CI child budget. Both lanes then reported an error
- * for a module that was valid all along.
- *
- * The policy here:
- *   1. Plan a level from the raw size ({@link STANDALONE_OPT_SIZE_CEILINGS}).
- *   2. Try it. If wasm-opt fails or times out, step down the ladder
- *      (4 → 2 → 1; `-O3` is skipped because it costs the same as `-O4` minus
- *      Flatten, so it cannot rescue an `-O4` timeout). Every attempt is
- *      recorded.
- *   3. When a lane budget is known (the lane runs in a bounded child), an
- *      attempt gets only the time left before the deadline, and any attempt
- *      but the last rung gets at most {@link NON_FINAL_RUNG_SHARE} of it, so a
- *      timeout still leaves the cheaper rung time to finish.
- *   4. If no level produced an artifact, measure the raw module and say so:
- *      `optimizationLevel: 0`, `optimizationVerified: false`.
- *
- * The level that produced the measured artifact is what the record reports as
- * `optimizationLevel`; the request stays visible as
- * `optimizationLevelRequested`. The dashboard never shows a lower-level
- * artifact under an O4 label.
+ * Start at the highest affordable level. On failure step down 4 → 2 → 1,
+ * reserving time for cheaper attempts. O3 costs about as much as O4
+ * without Flatten. Report the level that produced the measured bytes
+ * separately from the request, including unoptimized O0 if none did.
  */
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { O4_BR_ON_FLATTEN_OMISSION, O4_TRY_TABLE_FLATTEN_OMISSION } from "./npm-compat-perf.mjs";
+
+const O2_MAX_RAW_BYTES = 12_000_000;
 
 /**
  * Highest level planned for a raw module of at most `maxRawBytes` bytes.
@@ -40,19 +22,15 @@ import { O4_BR_ON_FLATTEN_OMISSION, O4_TRY_TABLE_FLATTEN_OMISSION } from "./npm-
  */
 export const STANDALONE_OPT_SIZE_CEILINGS = Object.freeze([
   Object.freeze({ level: 4, maxRawBytes: 7_000_000 }),
-  Object.freeze({ level: 2, maxRawBytes: 12_000_000 }),
+  Object.freeze({ level: 2, maxRawBytes: O2_MAX_RAW_BYTES }),
   Object.freeze({ level: 1, maxRawBytes: Number.POSITIVE_INFINITY }),
 ]);
 
-/**
- * Lower bound on wasm-opt's cost per raw MB, in CPU ms (#6742). Measured with
- * `/usr/bin/time` on Binaryen 132's npm `wasm-opt` over hono, moment,
- * lodash-es and axios (the smallest per-MB figure of the four); `-O4`
- * includes the aborted first run that the #4586 Flatten retry repeats. Wall
- * time on a loaded or slower machine is only ever higher, so a rung whose
- * floor does not fit the time left is skipped instead of started.
- */
-const WASM_OPT_MIN_CPU_MS_PER_MB = Object.freeze({ 4: 25_000, 3: 23_000, 2: 15_000, 1: 6_000 });
+// #6742 measured Binaryen 132's JavaScript build, including the O4 Flatten retry.
+const MIN_MS_PER_MB = Object.freeze({ 4: 25_000, 3: 23_000, 2: 15_000, 1: 6_000 });
+// #10423 measured 36.33 s for 76.55 MB at O1 with the native build on two cores.
+// Allow more than four times that per MB for a slower or busy worker.
+const NATIVE_O1_MS_PER_MB = 2_000;
 
 const DEFAULT_ATTEMPT_TIMEOUT_MS = 600_000;
 /** Below this, an attempt cannot finish on any module the lanes compile. */
@@ -81,6 +59,32 @@ async function optimizeLane(raw, { target, ...step }) {
   const { optimizeBinaryAsync, requestedOptimization } = await import("../../src/optimize.ts");
   const policy = target === "linear" ? {} : requestedOptimization({ target, optimize: step.level });
   return optimizeBinaryAsync(raw, { ...policy, ...step });
+}
+
+// In plain Node the TypeScript resolver or its imports can be unavailable.
+// Only positive identification of the selected executable changes the budget.
+async function usesNativePackage() {
+  try {
+    const { resolveWasmOpt } = await import("../../src/wasm-opt-path.ts");
+    return resolveWasmOpt()?.nativePackage === true;
+  } catch (error) {
+    if (error?.code === "ERR_MODULE_NOT_FOUND" || error?.code === "ERR_UNKNOWN_FILE_EXTENSION") return false;
+    throw error;
+  }
+}
+
+async function attemptBudget(bytes, level, target, optimize, available) {
+  const minimum = (rate) => Math.max(MIN_ATTEMPT_MS, Math.round((bytes / 1_000_000) * rate));
+  const floorMs = minimum(MIN_MS_PER_MB[level] ?? 0);
+  const timeoutMs = available();
+  // Only probe when the faster estimate could change the decision.
+  const eligible = level === 1 && bytes > O2_MAX_RAW_BYTES && target === "standalone" && optimize === optimizeLane;
+  const nativeMs = minimum(NATIVE_O1_MS_PER_MB);
+  if (!eligible || timeoutMs >= floorMs || timeoutMs < nativeMs) return { floorMs, timeoutMs };
+  return {
+    floorMs: (await usesNativePackage()) ? nativeMs : floorMs,
+    timeoutMs: available(), // The executable probe counts against the deadline.
+  };
 }
 
 /**
@@ -112,12 +116,8 @@ export async function optimizeStandaloneLaneBinary(raw, options) {
   let reason = plan.reason;
   for (const level of ladder) {
     const share = level === ladder.at(-1) ? 1 : NON_FINAL_RUNG_SHARE;
-    const timeoutMs = Math.floor(
-      deadline === undefined ? attemptTimeoutMs : Math.min(attemptTimeoutMs, (deadline - now()) * share),
-    );
-    const floorMs = Math.max(
-      MIN_ATTEMPT_MS,
-      Math.round((raw.length / 1_000_000) * (WASM_OPT_MIN_CPU_MS_PER_MB[level] ?? 0)),
+    const { floorMs, timeoutMs } = await attemptBudget(raw.length, level, target, optimize, () =>
+      Math.floor(deadline === undefined ? attemptTimeoutMs : Math.min(attemptTimeoutMs, (deadline - now()) * share)),
     );
     if (timeoutMs < floorMs) {
       const detail = `needs at least ${floorMs} ms, ${Math.max(0, timeoutMs)} ms available`;

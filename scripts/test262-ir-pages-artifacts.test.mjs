@@ -303,6 +303,22 @@ async function planMeasurement(event, day, inputs = {}) {
   return { selected, outputs };
 }
 const artifacts = (outputs) => JSON.parse(outputs.lanes).map(({ artifact }) => artifact);
+test("only full site runs budget for large staging programs and serialized retries (#10394)", async () => {
+  const limits = async (event, inputs) => {
+    const { outputs } = await planMeasurement(event, 1, inputs);
+    return [outputs.worker_heap_mb, outputs.callback_timeout_ms];
+  };
+  const full = ["2048", "660000"];
+  const edition = ["1024", "300000"];
+  assert.deepEqual(await limits("schedule"), full);
+  assert.deepEqual(await limits("workflow_dispatch", { QUEUE_RUN: "42", QUEUE_INPUTS: "true" }), full);
+  assert.deepEqual(await limits("workflow_dispatch", { LINEAR_MEMORY: "true" }), full);
+  assert.deepEqual(await limits("workflow_dispatch", { QUEUE_CHECK: "true" }), edition);
+  assert.deepEqual(await limits("merge_group", { RUN_SHARDS: "true" }), edition);
+  assert.deepEqual(await limits("push", { ACTOR: "a-developer" }), edition);
+  assert.ok(workflow.includes("worker_heap_mb: ${{ steps.plan.outputs.worker_heap_mb }}"));
+  assert.ok(workflow.includes("callback_timeout_ms: ${{ steps.plan.outputs.callback_timeout_ms }}"));
+});
 test("every scheduled (daily) run has exactly the full IR standalone cell and never Host", async () => {
   const full = {
     run: true,
@@ -662,6 +678,14 @@ test("IR shards take their partition from the plan and filter to the editions it
   );
   assert.match(shard, /chunk: \$\{\{ fromJSON\(needs\.compiler-path-measurement-plan\.outputs\.matrix\) \}\}/);
   assert.match(shard, /TEST262_CHUNK_TOTAL: \$\{\{ needs\.compiler-path-measurement-plan\.outputs\.chunks \}\}/);
+  assert.ok(
+    shard.includes(
+      "TEST262_WORKER_MAX_OLD_SPACE_SIZE: ${{ needs.compiler-path-measurement-plan.outputs.worker_heap_mb }}",
+    ),
+  );
+  assert.ok(
+    shard.includes("TEST262_IT_TIMEOUT_MS: ${{ needs.compiler-path-measurement-plan.outputs.callback_timeout_ms }}"),
+  );
   assert.match(
     shard,
     /max-parallel: \$\{\{ fromJSON\(needs\.compiler-path-measurement-plan\.outputs\.max_parallel\) \}\}/,

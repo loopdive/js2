@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 export interface LibraryUses {
-  /** Its programs may ask their host for the time. */
-  readonly asksHost?: boolean;
+  /** Its programs may use all embedder services or just random bits. */
+  readonly asksHost?: boolean | "random";
   /** Its programs can be for linear memory. */
   readonly besideLinear?: boolean;
   /** Its programs are WASI commands. */
