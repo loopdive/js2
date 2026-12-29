@@ -53,10 +53,12 @@ WASI SDK 29 emits 186 atomic instructions when compiling the original
 Modules/_testcapi/pyatomic.c with -matomics -mbulk-memory and building
 the other 38 files as before. The linker used to stop at atomic.fence.
 The compiler now translates the fence and all 63 integer encodings.
-The tests compare 70 cases with V8, including both outcomes of every
-compare-exchange, and check alignment, bounds and the optional LLVM
-round trip. LLVM now keeps the read-modify-write even when adding zero
-and discarding the result.
+tests/issue-10122-shared-native.test.ts compares 70 cases with V8,
+including both outcomes of every compare-exchange. It also checks
+alignment, bounds, linking and the indices following a fence.
+tests/issue-10170-llvm-optimizer.test.ts checks that the optional LLVM
+round trip retains a fence and an exchange. LLVM keeps the access even
+when adding zero and discarding the result.
 
 The original 63 test.test_capi.test_pyatomic cases passed on Wasm and
 on a native ARM64 executable built with -O3. Separately, four workers
