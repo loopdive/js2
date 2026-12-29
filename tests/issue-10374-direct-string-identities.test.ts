@@ -19,6 +19,7 @@ const accumulate = `
 function program(first: string, last: string, step = "", abrupt = false, body = accumulate) {
   return `
     let calls = 0;
+    function readItem(){ calls++; return "x"; }
     function text(value) {
       let result = "";
       if (typeof value === "string" || typeof value === "number") {
@@ -42,6 +43,14 @@ function program(first: string, last: string, step = "", abrupt = false, body = 
       const a = fold(${first});
       let b = 0;
       try { b = fold(["x","y"], obj); } catch (e) { b = +e; }
+      ${
+        abrupt
+          ? `
+        const row = Object.defineProperty([0, [obj]], 0, {get:readItem});
+        try { b += fold(row, 1); } catch (e) { b += 10 * e; }
+      `
+          : ""
+      }
       const c = fold(${last});
       return ((a*1000 + b)*1000 + c)*100 + calls;
     }`;
@@ -59,7 +68,7 @@ function guarded(fn: IrFunction) {
         test?.kind !== "intrinsic" ||
         test.id !== "js.value.is_string" ||
         miss?.kind !== "call" ||
-        !miss.target.name.startsWith("text") ||
+        miss.target.name !== "text" ||
         !op.else.includes(miss) ||
         miss.args[0] !== test.args[0]
       )
@@ -75,13 +84,13 @@ function guarded(fn: IrFunction) {
 const words = '"xy", "🐦"';
 const numbers = "42, -3";
 const cases = [
-  ["text first", program(words, numbers), true],
-  ["text last", program(numbers, words), true],
-  ["empty strings", program('"", ""', "null, undefined"), true],
-  ["abrupt conversion then text", program(numbers, words, "", true), true],
-  ["no text site", program(numbers, "0, false"), false],
-  ["effect", program(words, numbers, 'if (typeof value === "string") calls++;'), false],
-  ["suffix", program(words, numbers, 'result += "!";'), false],
+  ["text first", program(words, numbers), true, true],
+  ["text last", program(numbers, words), true, true],
+  ["empty strings", program('"", ""', "null, undefined"), true, true],
+  ["getter and abrupt conversions at both sites", program(numbers, words, "", true), true, true],
+  ["no text site", program(numbers, "0, false"), false, true],
+  ["effect", program(words, numbers, 'if (typeof value === "string") calls++;'), false, false],
+  ["suffix", program(words, numbers, 'result += "!";'), false, false],
 ] as const;
 
 describe.each(["wasmgc", "linear"] as const)("direct string identities on %s", (backend) => {
@@ -141,11 +150,14 @@ describe.each(["wasmgc", "linear"] as const)("direct string identities on %s", (
 
   it.each(cases)(
     "%s",
-    async (_, source, positive) => {
+    async (_, source, positive, recursive) => {
       const { ir } = finalIr("direct.js", source, backend);
       const versions = ir.functions.filter((fn) => fn.name.startsWith("fold") && fn.name.endsWith("$args2"));
       expect(versions).toHaveLength(1);
-      expect(ir.functions.some((fn) => fn.name === "text$general")).toBe(true);
+      const general = ir.functions.find((fn) => fn.name === "text$general");
+      expect(general).toBeDefined();
+      // Even if fold sees no text site, nested arrays can still contain strings.
+      expect(guarded(general!)).toBe(recursive);
       expect(guarded(versions[0]!)).toBe(positive);
       expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
     },
