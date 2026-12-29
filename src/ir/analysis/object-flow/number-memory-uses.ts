@@ -27,6 +27,8 @@ import type { AbstractObject } from "./objects.js";
 export class NumberMemoryUses {
   /** The two arrays of each `set` statement. */
   readonly copies: (readonly [target: Known, source: Known])[] = [];
+  /** Numeric keys, even out of bounds, never consult a typed array's prototype. */
+  readonly #named = new Set<AbstractObject>();
   /** Arrays of which a missing element is the key of a store, or of a read. It names the property "undefined". */
   readonly #stored = new Set<AbstractObject>();
   readonly #read = new Set<AbstractObject>();
@@ -42,7 +44,6 @@ export class NumberMemoryUses {
     const elements = allocator && TYPED_ARRAYS.get(allocator.text)?.[0];
     if (!elements || !source || isView(source) || this.isVector(allocation)) return undefined;
     if (spelledBuiltIn(allocator, this.known) !== allocator.text) return undefined;
-    if (!keepsTypedArrayMembers(this.known.flow, allocator.text)) return undefined;
     const isMade = isTable(source)
       ? iteratesByIndex && source.elements.length <= MAX_TABLE_LENGTH && source.elements.every(this.#isNumeric)
       : this.#isNumeric(source);
@@ -54,9 +55,12 @@ export class NumberMemoryUses {
     return !open && !api.isSpreadElement(value) && !api.isOmittedExpression(value) && [...types].every(isNumberOrHole);
   };
 
-  /** Arrays that may have that property where it is read. */
-  withProperty(): AbstractObject[] {
-    return [...this.#stored].filter((array) => this.#read.has(array));
+  /** A missing key can read an earlier store or find an inherited property. */
+  needsProperties(array: AbstractObject): boolean {
+    return (
+      (this.#stored.has(array) && this.#read.has(array)) ||
+      (this.#named.has(array) && !keepsTypedArrayMembers(this.known.flow, array.name))
+    );
   }
 
   /** Whether memory answers what is done with `node`, whose value it is: an access, or a `fill` or `set` statement. */
@@ -64,7 +68,10 @@ export class NumberMemoryUses {
     const { parent } = node;
     if (api.isElementAccessExpression(parent))
       return parent.expression === node && isOrdinary(parent) && this.#isElement(parent, value);
-    if (!api.isPropertyAccessExpression(parent)) return copyTarget(node) !== undefined && this.#isWrite(parent);
+    const isAccess = api.isPropertyAccessExpression(parent);
+    if (!isAccess && !copyTarget(node)) return false;
+    for (const object of objectsOf(value)) this.#named.add(object);
+    if (!isAccess) return this.#isWrite(parent);
     if (!isOrdinary(parent)) return false;
     return isCallee(parent) ? this.#isWrite(parent.parent) : parent.name.text === "length" && !isStoreTarget(parent);
   }
@@ -75,10 +82,12 @@ export class NumberMemoryUses {
     const { parent } = outermostParenthesized(access);
     const isStored = isStoreTarget(access);
     if (isStored && !(isPlainStore(access) && this.#storesNumber(parent))) return false;
-    if (!this.known.expression(key).types.has("undefined")) return true;
+    const { types } = this.known.expression(key);
+    if (types.size > 0 && !types.has("undefined")) return true;
     // What an operator reads there goes nowhere but into the same property, unless the assignment is a value.
     const isRead = !isStored || !(isAssignment(parent) || isDiscardedValue(parent));
     for (const object of objectsOf(array)) {
+      this.#named.add(object);
       if (isStored) this.#stored.add(object);
       if (isRead) this.#read.add(object);
     }

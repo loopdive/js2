@@ -1,92 +1,89 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#10122) The atomic instructions (prefix 0xfe) that `AtomicOp` names. `shared-bytes-c.ts` waits and wakes.
+// Wasm threads instructions (0xfe), including those produced by C compilers for narrow integers.
 
 import { OPCODES } from "../emit/opcode-tables.js";
 import type { AtomicOp } from "../wasm/model/instructions.js";
 import { intrinsic } from "./llvm-library.js";
+import type { Lines } from "./machine.js";
 
 type Whole = "i32" | "i64";
 interface AtomicOperation {
-  /** Of the result, where there is one. */
   readonly type?: Whole;
-  /** How many of them it touches, at an address that is a multiple of their bytes. */
   readonly bits: number;
-  /** The operands behind the address. */
-  readonly operands: readonly Whole[];
-  /** The result, or without one the line that does the work, at the address `at`. `define` names the value of a line. */
-  readonly text: (at: string, values: readonly string[], define: (line: string) => string) => string;
+  /** Number of operands after the address. */
+  readonly inputs: number;
+  /** The result, or the statement itself for a store. */
+  readonly text: (at: string, values: readonly string[], define: Lines["define"]) => string;
 }
 
-/** `value` of the type `whole` as `bits` of them, and back. */
-const narrow = (whole: Whole, bits: number, value: string, define: (line: string) => string): string =>
-  `i${bits}` === whole ? value : define(`trunc ${whole} ${value} to i${bits}`);
-const widen = (whole: Whole, bits: number, value: string, define: (line: string) => string): string =>
-  `i${bits}` === whole ? value : define(`zext i${bits} ${value} to ${whole}`);
+// Each group uses the same seven combinations of register and memory width, in binary opcode order.
+const WIDTHS = [
+  ["i32", 32],
+  ["i64", 64],
+  ["i32", 8],
+  ["i32", 16],
+  ["i64", 8],
+  ["i64", 16],
+  ["i64", 32],
+] as const;
+const KINDS = ["load", "store", "add", "sub", "and", "or", "xor", "xchg", "cmpxchg"] as const;
 
-const load = (type: Whole, bits: number): AtomicOperation => ({
-  type,
-  bits,
-  operands: [],
-  text: (at, _, define) =>
-    widen(type, bits, define(`load atomic i${bits}, ptr ${at} seq_cst, align ${bits / 8}`), define),
-});
-const store = (type: Whole, bits: number): AtomicOperation => ({
-  bits,
-  operands: [type],
-  text: (at, [value], define) =>
-    `store atomic i${bits} ${narrow(type, bits, value!, define)}, ptr ${at} seq_cst, align ${bits / 8}`,
-});
-const add: AtomicOperation = {
+function integer(kind: (typeof KINDS)[number], type: Whole, bits: number): AtomicOperation {
+  const part = `i${bits}`;
+  const narrow = (value: string, define: Lines["define"]) =>
+    part === type ? value : define(`trunc ${type} ${value} to ${part}`);
+  const widen = (value: string, define: Lines["define"]) =>
+    part === type ? value : define(`zext ${part} ${value} to ${type}`);
+  return {
+    ...(kind === "store" ? {} : { type }),
+    bits,
+    inputs: kind === "load" ? 0 : kind === "cmpxchg" ? 2 : 1,
+    text(at, values, define) {
+      if (kind === "load") return widen(define(`load atomic ${part}, ptr ${at} seq_cst, align ${bits / 8}`), define);
+      const first = narrow(values[0]!, define);
+      if (kind === "store") return `store atomic ${part} ${first}, ptr ${at} seq_cst, align ${bits / 8}`;
+      if (kind === "cmpxchg") {
+        const second = narrow(values[1]!, define);
+        const both = define(`cmpxchg ptr ${at}, ${part} ${first}, ${part} ${second} seq_cst seq_cst`);
+        return widen(define(`extractvalue { ${part}, i1 } ${both}, 0`), define);
+      }
+      // Even adding zero with an unused result must touch the address and trap if out of bounds.
+      return widen(define(`atomicrmw volatile ${kind} ptr ${at}, ${part} ${first} seq_cst`), define);
+    },
+  };
+}
+
+const opcode = (name: AtomicOp): number => (OPCODES.get(name) as readonly [number, number])[1];
+const operations = new Map<number, AtomicOperation>();
+operations.set(opcode("memory.atomic.notify"), {
   type: "i32",
   bits: 32,
-  operands: ["i32"],
-  text: (at, [value], define) => define(`atomicrmw add ptr ${at}, i32 ${value} seq_cst`),
-};
-const exchange = (type: Whole, bits: number): AtomicOperation => ({
-  type,
-  bits,
-  operands: [type, type],
-  text: (at, [expected, replacement], define) => {
-    const [from, to] = [expected!, replacement!].map((value) => narrow(type, bits, value, define));
-    const both = define(`cmpxchg ptr ${at}, i${bits} ${from}, i${bits} ${to} seq_cst seq_cst`);
-    return widen(type, bits, define(`extractvalue { i${bits}, i1 } ${both}, 0`), define);
-  },
+  inputs: 1,
+  text: (at, [count], define) => define(intrinsic("js2_atomic_notify", "i32", `ptr ${at}`, `i32 ${count}`)),
 });
+operations.set(opcode("memory.atomic.wait32"), {
+  type: "i32",
+  bits: 32,
+  inputs: 2,
+  text: (at, [expected, timeout], define) =>
+    define(intrinsic("js2_atomic_wait", "i32", `ptr ${at}`, `i32 ${expected}`, `i64 ${timeout}`)),
+});
+let next = opcode("i32.atomic.load");
+for (const kind of KINDS) {
+  for (const [type, bits] of WIDTHS) operations.set(next++, integer(kind, type, bits));
+}
+export const ATOMIC_OPERATIONS: ReadonlyMap<number, AtomicOperation> = operations;
 
-const OPERATIONS: Readonly<Record<AtomicOp, AtomicOperation>> = {
-  "i32.atomic.load": load("i32", 32),
-  "i64.atomic.load": load("i64", 64),
-  "i32.atomic.load8_u": load("i32", 8),
-  "i32.atomic.load16_u": load("i32", 16),
-  "i32.atomic.store": store("i32", 32),
-  "i64.atomic.store": store("i64", 64),
-  "i32.atomic.store8": store("i32", 8),
-  "i32.atomic.store16": store("i32", 16),
-  "i32.atomic.rmw.add": add,
-  "i32.atomic.rmw.cmpxchg": exchange("i32", 32),
-  "i64.atomic.rmw.cmpxchg": exchange("i64", 64),
-  "i32.atomic.rmw8.cmpxchg_u": exchange("i32", 8),
-  "i32.atomic.rmw16.cmpxchg_u": exchange("i32", 16),
-  "memory.atomic.notify": {
-    type: "i32",
-    bits: 32,
-    operands: ["i32"],
-    text: (at, [count], define) => define(intrinsic("js2_atomic_notify", "i32", `ptr ${at}`, `i32 ${count}`)),
-  },
-  "memory.atomic.wait32": {
-    type: "i32",
-    bits: 32,
-    operands: ["i32", "i64"],
-    text: (at, [expected, timeout], define) =>
-      define(intrinsic("js2_atomic_wait", "i32", `ptr ${at}`, `i32 ${expected}`, `i64 ${timeout}`)),
-  },
-};
-
-/** By the number behind the prefix. */
-export const ATOMIC_OPERATIONS: ReadonlyMap<number, AtomicOperation> = new Map(
-  Object.entries(OPERATIONS).map(([name, operation]) => {
-    const [, number] = OPCODES.get(name) as readonly [prefix: number, number: number];
-    return [number, operation];
-  }),
-);
+export function atomicAccess(
+  { define, trapIf }: Lines,
+  { bits, text }: AtomicOperation,
+  at: string,
+  values: string[],
+): string {
+  if (bits > 8) {
+    const low = define(`and i64 ${define(`ptrtoint ptr ${at} to i64`)}, ${bits / 8 - 1}`);
+    trapIf(define(`icmp ne i64 ${low}, 0`), "atomic access to an address that is no multiple of its size");
+  }
+  return text(at, values, define);
+}

@@ -602,7 +602,7 @@ export function dynamicStoreOperand(
     | "member-store"
     | "member receiver"
     | "construct argument"
-    | "Object static argument"
+    | "realm static argument"
     | "conversion operand"
     | "array element"
     | "iterable"
@@ -738,6 +738,10 @@ export function dynamicMemberRead(
     : guardedMemberRead(receiver, access.argumentExpression, key, cx);
 }
 
+export function memberCallCandidate(access: ts.PropertyAccessExpression | ts.ElementAccessExpression) {
+  return prototypeMethodCandidate(access) ?? borrowedMethodCandidate(access);
+}
+
 export function lowerFunctionObjectMemberCall(
   expr: ts.CallExpression,
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -800,13 +804,7 @@ export function lowerDynamicMemberCall(
   const receiver = evaluateReceiver();
   const read = () => dynamicMemberRead(access, receiver, cx);
   const ordinary = (method: IrValueId) =>
-    nativeClosureCall(
-      method,
-      receiver,
-      expr.arguments,
-      cx,
-      prototypeMethodCandidate(access) ?? borrowedMethodCandidate(access),
-    );
+    nativeClosureCall(method, receiver, expr.arguments, cx, memberCallCandidate(access));
   // (#10199) A built-in method is told by the read of its name, which is another one for a struct.
   const isStruct = cx.sealedSites?.isStructInCall(expr, cx.builder, receiver);
   if (isStruct !== undefined)

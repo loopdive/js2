@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import ts from "typescript";
+import { ts } from "../src/frontend/typescript.js";
 
-import { eraseTypesPreservingOffsets } from "../website/playground/ts-erase-types.js";
+import { eraseTypesPreservingOffsets, javascriptForAst } from "../website/playground/ts-erase-types.js";
 import { setupAcorn } from "./dogfood/setup-acorn.mjs";
 
 // The playground's AST explorer parses with acorn (JavaScript only) while the
@@ -82,7 +82,7 @@ describe("playground TS type eraser", () => {
     expect(erase(source).unsupported).toBeTruthy();
   });
 
-  it("erases every playground example into parseable JavaScript", () => {
+  it("parses every example and preserves offsets except where decorators require code generation", () => {
     const dir = "website/playground/examples";
     const files = (function walk(d: string): string[] {
       return readdirSync(d).flatMap((n) => {
@@ -96,11 +96,11 @@ describe("playground TS type eraser", () => {
     for (const file of files) {
       const source = readFileSync(file, "utf-8");
       try {
-        const result = erase(source);
-        if (result.unsupported) {
-          failures.push(`${file}: bailed on ${result.unsupported}`);
-          continue;
-        }
+        const result = javascriptForAst(source);
+        const decorated = file === join(dir, "js", "decorators.ts");
+        if (decorated) expect(erase(source).unsupported).toBe("decorators");
+        expect(result.mapsToEditor).toBe(!decorated);
+        if (!decorated) expect(result.code.length).toBe(source.length);
         acorn.parse(result.code, PARSE_OPTIONS);
       } catch (error) {
         failures.push(`${file}: ${error instanceof Error ? error.message : error}`);

@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { INTL_HOST, INTL_IMPORTS } from "./shared/contracts/direct-intl.js";
+import { DIRECT_DOM, DOM_CALLS, DOM_LITERALS } from "./shared/contracts/direct-dom.js";
 /** Says of every import of a module what it is for. On WasmGC, one that has no row here ends the compile. */
 import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
-import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
+import { EMBEDDER_PAGE, EMBEDDER_PAGE_TEXT } from "./shared/contracts/page-abi.js";
 import { SHARED_BYTES_CAPABILITY, SHARED_BYTES_IMPORT } from "./shared/contracts/shared-bytes.js";
 import { JS_STRING_COPIES, JS_STRING_MODULE } from "./shared/contracts/text-copy-abi.js";
 import { THREAD_HOST_IMPORT } from "./shared/contracts/thread-host.js";
@@ -62,6 +64,13 @@ const EMBEDDER_SERVICES: ReadonlyMap<string, EmbedderService> = new Map([
   embedderService(EMBEDDER_CLOCK, "date_now", 4577, "explicit embedder clock"),
   embedderService(EMBEDDER_MONOTONIC_CLOCK, "monotonic_now", 9257, "explicit embedder clock that never goes back"),
   embedderService(EMBEDDER_WAKE, "wake_after", 9257, "explicit embedder timer that enters the program again"),
+  ...Object.keys(INTL_IMPORTS).map((name) =>
+    embedderService({ ...INTL_HOST, name }, "direct_intl", 10358, "host Intl receiver"),
+  ),
+  ...Object.keys(DOM_CALLS).map((name) =>
+    embedderService({ ...DIRECT_DOM, name }, "direct_dom", 10358, "direct document access"),
+  ),
+  embedderService(EMBEDDER_PAGE_TEXT, "page_exchange", 10358, "whole strings of a page request or reply"),
   embedderService(EMBEDDER_PAGE, "page_exchange", 9168, "explicit embedder page capability"),
   embedderService(EMBEDDER_RANDOM, "random_bits", 9387, "explicit embedder source of secure random bits"),
 ]);
@@ -86,7 +95,16 @@ function classifyImport(entry: WasmModule["imports"][number]): HostImportPolicy 
     return policy("instance-lifecycle", "shared-exception-tag", 5226, true, "exception tag that linked modules share");
   const service = embedderServiceOf(entry);
   if (service) return service.policy;
-  if (module === JS_STRING_MODULE && Object.values<string>(JS_STRING_COPIES).includes(name))
+  if (
+    (module === DOM_LITERALS && desc.kind === "global") ||
+    (desc.kind === "func" && module === JS_STRING_MODULE && name === "concat")
+  )
+    return policy("value-adapter", "dom-string", 10358, true, "host string literal or concatenation");
+  if (
+    desc.kind === "func" &&
+    module === JS_STRING_MODULE &&
+    (name === "length" || Object.values<string>(JS_STRING_COPIES).includes(name))
+  )
     return policy("value-adapter", "js-value-bridge", 9314, true, "copies a string between JavaScript and the module");
   if (module === "wasi_snapshot_preview1") {
     const family = WASI_FAMILIES[name];

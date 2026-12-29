@@ -7,11 +7,13 @@
 const { O_WRONLY, O_RDWR, O_CREAT, O_EXCL, O_TRUNC, O_APPEND, O_DIRECTORY, O_NOFOLLOW, O_DSYNC, O_NONBLOCK, O_SYNC } =
   requireBuiltin.library.internalBinding("constants").fs;
 const nodes = requireBuiltin.library.internalBinding("fs/nodes");
-const { SECTOR_SIZE, MOST_LINKS, Refusal, refuse, isDirectory, isLink, textOf, namesIn } = nodes;
-const { RESULT, loadLong, storeLong, loadType, loadNode, takeOpened, operations } =
+const { SECTOR_SIZE, Refusal, refuse, isDirectory, textOf, namesIn } = nodes;
+const { RESULT, loadLong, storeLong, loadType, takeOpened, operations } =
   requireBuiltin.library.internalBinding("fs/descriptors");
 const { close } = operations;
-const { calls, check, locate, storePath, decode, WORDS, BYTES, BYTES_SIZE, loadWord, loadBytes } =
+const { at, atBoth, stat, statOrNothing, readlink, realpath, symlink, unlink } =
+  requireBuiltin.library.internalBinding("fs/links");
+const { calls, check, decode, WORDS, BYTES, BYTES_SIZE, loadWord, loadBytes } =
   requireBuiltin.library.internalBinding("wasi");
 const { CREATE, DIRECTORY_ONLY, EXCLUSIVE, TRUNCATE, APPEND, MAY_READ, MAY_WRITE, MAY_ASK } =
   requireBuiltin.library.internalBinding("wasi");
@@ -25,43 +27,12 @@ const [DATA_SYNC, NO_WAIT, SYNC] = [2, 4, 16];
 /** The rights to read a directory, to set the size, and those that every file has: to have it written, and its times. */
 const [MAY_LIST, MAY_RESIZE, MAY_ALWAYS] = [0x4000, 0x400000, MAY_ASK + 0x10 + 0x800000];
 
-/** What ends with `..` behind a name, or with `.`: only the directory there says what that is. */
-const UP_TO_DOTS = /^.*\/\.$|^.*\/\.\.(?=\/|$)/s;
-/** `path` without `..` behind a link, which the host would take back in the text before it follows the link. */
-function direct(path) {
-  const dotted = UP_TO_DOTS.exec(path)?.[0];
-  return dotted === undefined ? path : `${follow(dotted)}/${path.slice(dotted.length)}`;
-}
-
-/** Calls `call` with where `path` leads. */
-function at(path, call) {
-  const place = locate(direct(textOf(path)), "");
-  check(call(place.directory, place.at, place.length), "");
-}
-/** The same for two paths. */
-function atBoth(path, other, call) {
-  const [source, target] = [direct(textOf(path)), direct(textOf(other))];
-  const from = locate(source, "");
-  const to = locate(target, "", from.at + from.length);
-  check(call(from.directory, from.at, from.length, to.directory, to.at, to.length), "");
-}
-
-function stat(path, isFollowed = true) {
-  at(path, (directory, text, length) => calls.path_filestat_get(directory, isFollowed ? 1 : 0, text, length, WORDS));
-  return loadNode({ path, isFollowed });
-}
-function statOrNothing(path, isFollowed) {
-  try {
-    return stat(path, isFollowed);
-  } catch (error) {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
 function openPath(path, isFollowed, how, rights, flags) {
-  at(path, (directory, text, length) =>
-    calls.path_open(directory, isFollowed ? 1 : 0, text, length, how, rights, rights, flags, RESULT),
+  at(
+    path,
+    (directory, text, length) =>
+      calls.path_open(directory, isFollowed ? 1 : 0, text, length, how, rights, rights, flags, RESULT),
+    isFollowed,
   );
   return takeOpened();
 }
@@ -93,57 +64,6 @@ function entriesOf(path) {
   return entries;
 }
 
-function readlink(path) {
-  let target;
-  at(path, (directory, text, length) => {
-    const into = text + length;
-    const error = calls.path_readlink(directory, text, length, into, BYTES + BYTES_SIZE - into, RESULT);
-    if (error === 0) target = decode(loadBytes(into, loadWord(RESULT)));
-    return error;
-  });
-  return target;
-}
-
-/** Where `path` leads, without a link on its way; WASI does not say it. */
-function follow(path) {
-  let root = path.startsWith("/") ? "/" : "";
-  let trail = [];
-  let names = namesIn(path);
-  let linkCount = 0;
-  while (names.length > 0) {
-    const [name, ...rest] = names;
-    const next = [...trail, name];
-    names = rest;
-    if (name === "..") {
-      // Above the root is the root, and above where the program is only the host can look.
-      if (trail.length > 0 && trail.at(-1) !== "..") trail.pop();
-      else if (root === "") trail = next;
-      continue;
-    }
-    // Above the directories that the host granted nobody can look.
-    const node =
-      rest.length > 0 && rest[0] !== ".."
-        ? statOrNothing(root + next.join("/"), false)
-        : stat(root + next.join("/"), false);
-    if (node !== undefined && isLink(node)) {
-      if (++linkCount > MOST_LINKS) refuse("ELOOP");
-      const target = readlink(root + next.join("/"));
-      if (target.startsWith("/")) [root, trail] = ["/", []];
-      names = [...namesIn(target), ...rest];
-    } else if (rest[0] === ".." && !isDirectory(node)) refuse("ENOTDIR");
-    else trail = next;
-  }
-  return root + trail.join("/") || ".";
-}
-
-function realpath(path) {
-  const text = textOf(path) || refuse("ENOENT");
-  const real = follow(text);
-  // `a/` and `a/.` are directories only.
-  if (/\/\.?$/.test(text)) stat(`${real}/`);
-  return real.startsWith("/") ? real : `/${namesIn(`${requireBuiltin.library.process.cwd()}/${real}`).join("/")}`;
-}
-
 const mkdir = (path) => at(path, calls.path_create_directory);
 
 /** The first of the directories it made, or undefined where all of them were there. */
@@ -159,7 +79,6 @@ function mkdirAll(path) {
   return there < names.length ? pathOf(there + 1) : undefined;
 }
 
-const unlink = (path) => at(path, calls.path_unlink_file);
 const rmdir = (path) => (/(?:^|\/)\.$/.test(textOf(path)) ? refuse("EINVAL") : at(path, calls.path_remove_directory));
 
 /** Removes what is at `path` with all that is in it. */
@@ -198,8 +117,11 @@ function setTimes({ place }, accessed, modified) {
   if (place.descriptor !== undefined)
     check(calls.fd_filestat_set_times(place.descriptor, FIRST_LONG, SECOND_LONG, BOTH), "");
   else
-    at(place.path, (directory, text, length) =>
-      calls.path_filestat_set_times(directory, place.isFollowed ? 1 : 0, text, length, FIRST_LONG, SECOND_LONG, BOTH),
+    at(
+      place.path,
+      (directory, text, length) =>
+        calls.path_filestat_set_times(directory, place.isFollowed ? 1 : 0, text, length, FIRST_LONG, SECOND_LONG, BOTH),
+      place.isFollowed,
     );
 }
 
@@ -218,12 +140,7 @@ const pathOperations = {
   remove,
   rename: (path, newPath) => atBoth(path, newPath, calls.path_rename),
   link: (path, newPath) => atBoth(path, newPath, (directory, ...given) => calls.path_link(directory, 0, ...given)),
-  symlink(target, path) {
-    const text = textOf(target) || refuse("ENOENT");
-    at(path, (directory, name, length) =>
-      calls.path_symlink(name + length, storePath(text, "", name + length), directory, name, length),
-    );
-  },
+  symlink,
   open,
   setTimes,
   /** A mode is only what is told of every file: nothing sets another one. */

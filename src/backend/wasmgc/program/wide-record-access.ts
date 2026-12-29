@@ -24,13 +24,12 @@ import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardLiveRecord } from "./record-table-reads.js";
-import { hashOf, SHAPE, shapeOf, type WideLayout } from "./wide-record-layout.js";
+import { comparable, hashOf, matchesReference, SHAPE, shapeOf, type WideLayout } from "./wide-record-layout.js";
 import { loadWideValue, storeWideValue } from "./wide-record-values.js";
 import { UNCERTAIN } from "./wide-record-shapes.js";
 
 const ret = { op: "return" } as const;
 const isNull = { op: "object.is_null" } as const;
-const same = { op: "object.same" } as const;
 const call = (funcIdx: number) => ({ op: "call", funcIdx }) as const;
 
 /** The functions of the shapes that an access calls. */
@@ -42,13 +41,13 @@ export interface WideCalls {
 }
 
 /**
- * How an operation goes on for a key the record lacks. Get and Set ask the prototype, with the record as the receiver
- * (§10.1.8.1, §10.1.9.2). A probe may answer null for "not read here". A define asks nobody.
+ * Get asks the prototype with the original receiver (§10.1.8.1). Set needs a proven own assignment
+ * (§10.1.9.2). A probe may answer null for "not read here". A define asks nobody.
  */
 export type WideAccess =
   | { readonly kind: "get"; readonly get: number; readonly receiver: number }
   | { readonly kind: "probe" }
-  | { readonly kind: "set"; readonly set: number; readonly receiver: number }
+  | { readonly kind: "set" }
   | { readonly kind: "define" };
 
 /** The parameters of every operation start with the object and the key. The value and the last operand follow. */
@@ -108,37 +107,6 @@ export function readBody(
   ];
 }
 
-/** Goes on where an assignment of a key the record lacks makes an own property. Else the prototype's Set decides. */
-function guardAppend(
-  d: WideLayout,
-  at: Locals,
-  calls: WideCalls,
-  { set: inherited, receiver }: Extract<WideAccess, { kind: "set" }>,
-): NeutralInstr[] {
-  const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
-  return [
-    get(at.owner),
-    get(at.next),
-    get(KEY),
-    get(at.hash),
-    call(calls.appends),
-    ifEmpty<NeutralInstr>(
-      [],
-      [
-        ...proto,
-        isNull,
-        { op: "br_if", depth: 1 },
-        ...proto,
-        get(KEY),
-        get(VALUE),
-        get(receiver),
-        call(inherited),
-        ret,
-      ],
-    ),
-  ];
-}
-
 /** `found` runs before the value of an own key is written, `appended` before the record gets the key. */
 export function writeBody(
   d: WideLayout,
@@ -154,7 +122,10 @@ export function writeBody(
     recordGet(d.shape, SHAPE.last),
     tee(at.next),
     isNull,
-    ifEmpty<NeutralInstr>([], [get(at.next), recordGet(d.shape, SHAPE.key), get(KEY), same, { op: "br_if", depth: 1 }]),
+    ifEmpty<NeutralInstr>(
+      [],
+      [get(at.next), recordGet(d.shape, SHAPE.key), ...matchesReference(KEY), { op: "br_if", depth: 1 }],
+    ),
     ...findSlot(d, at, calls, [...found, ...storeWideValue(d, at.owner, at.slot, VALUE), ...answer], 1),
     ...shapeOf(d, at.owner),
     get(KEY),
@@ -166,7 +137,11 @@ export function writeBody(
   ]);
   return [
     findNext,
-    ...(access.kind === "set" ? guardAppend(d, at, calls, access) : []),
+    // On a miss let the original Set walk from the record. Starting at a TypedArray
+    // prototype would turn an inherited index into a write to the array itself.
+    ...(access.kind === "set"
+      ? [get(at.owner), get(at.next), get(KEY), get(at.hash), call(calls.appends), eqz, miss]
+      : []),
     ...appended,
     get(at.owner),
     get(at.next),
@@ -181,7 +156,7 @@ export function writeBody(
 const LAST_OPERAND = {
   get: () => [],
   probe: () => [],
-  set: (d) => [get(LAST), objectIs(d.record), eqz, miss, get(LAST), get(OBJECT), same, eqz, miss],
+  set: (d) => [get(LAST), objectIs(d.record), eqz, miss, get(LAST), comparable, ...matchesReference(OBJECT), eqz, miss],
   define: () => [get(LAST), { op: "f64.const", value: FULL_DATA_DESCRIPTOR }, { op: "f64.ne" }, miss],
 } satisfies Record<WideAccess["kind"], (d: WideLayout) => NeutralInstr[]>;
 

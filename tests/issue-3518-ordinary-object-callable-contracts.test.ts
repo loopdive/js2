@@ -18,6 +18,7 @@ const CONTRACTS = [
   ["js.object.define-accessor", [REF, REF, REF, REF, FLAGS], []],
   ["js.object.define-attributes", [REF, REF, FLAGS], []],
   ["js.object.get", [REF, REF, REF], [REF]],
+  ["js.object.data-property", [REF, REF], [REF]],
   // (#8552) the same operations on an integer index, a Number
   ["js.object.get-index", [REF, FLAGS], [REF]],
   ["js.object.has-index", [REF, FLAGS], [BOOL]],

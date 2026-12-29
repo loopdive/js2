@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { arrayIndexOfKey } from "../../../shared/contracts/array-index.js";
 import { localGet, localSet, i32Const } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -24,10 +25,10 @@ import {
   type FreshLiteral,
   isFullDescriptor,
   type LiteralReader,
-  MAX_DEFINITIONS,
 } from "./fresh-literal-definitions.js";
 
 export interface LiteralTableSlots {
+  readonly forIn: boolean;
   readonly literal?: number;
   readonly define?: number;
   readonly element?: number;
@@ -48,13 +49,17 @@ const BLOCK: NeutralInstr = { op: "block", blockType: EMPTY, body: [] };
 
 /** `key` is the row that pushes the key. */
 type Entry = { readonly text: string; readonly key: number };
-/** The entries of one new table, and its capacity: the one that defining them one after the other ends with. */
-type Table = { readonly entries: readonly Entry[]; readonly size: number };
 
-function tableOf(entries: readonly Entry[]): Table {
+/** The runtime grows a table when the next insertion reaches 7/10 capacity. */
+const entriesBeforeGrowth = (size: number) => Math.ceil((size * 7) / 10) - 1;
+const MAX_LITERAL_ENTRIES = entriesBeforeGrowth(256);
+// Class fields also emit the original definitions for a guard miss.
+const MAX_FIELDS = 32;
+
+function tableSize(count: number): number {
   let size: number = capacity;
-  for (let count = 1; count <= entries.length; count++) if (count * 10 >= size * 7) size *= 2;
-  return { entries, size };
+  while (count > entriesBeforeGrowth(size)) size *= 2;
+  return size;
 }
 
 /** What stays the same for all functions of a module. */
@@ -93,7 +98,7 @@ function fieldRun(pass: LiteralPass, start: number, to: number) {
   const owner = code.word(start, 0);
   const entries: (Entry & { value: readonly [from: number, to: number] })[] = [];
   let end = start;
-  while (entries.length < MAX_DEFINITIONS && end + 1 < to) {
+  while (entries.length < MAX_FIELDS && end + 1 < to) {
     if (end !== start && !code.is(end, "local.get", owner)) break;
     const key = end + 1;
     const text = reader.keyText(key);
@@ -103,7 +108,7 @@ function fieldRun(pass: LiteralPass, start: number, to: number) {
     entries.push({ text, key, value: [key + 1, word] });
     end = word + 2;
   }
-  if (entries.length >= 4) return { start, end, owner, ...tableOf(entries), entries };
+  if (entries.length >= 4) return { start, end, owner, entries };
 }
 
 type FieldRun = NonNullable<ReturnType<typeof fieldRun>>;
@@ -111,10 +116,10 @@ type FieldRun = NonNullable<ReturnType<typeof fieldRun>>;
 const rowsBetween = (from: number, to: number): number[] => Array.from({ length: to - from }, (_, at) => from + at);
 
 /** The property table of `entries`, whose values are in the locals from `first` on. */
-const literalTable = ({ d, reader: { code } }: LiteralPass, { entries, size }: Table, first: number): NeutralInstr[] =>
+const literalTable = ({ d, reader: { code } }: LiteralPass, entries: readonly Entry[], first: number): NeutralInstr[] =>
   knownPropertyTable(
     { entryTypeIdx: d.propEntry, mapTypeIdx: d.propMap },
-    size,
+    tableSize(entries.length),
     entries.map(
       ({ text, key }, seq): KnownEntry => [
         text,
@@ -122,7 +127,7 @@ const literalTable = ({ d, reader: { code } }: LiteralPass, { entries, size }: T
           d.propEntry,
           [code.instruction(key) as NeutralInstr, { op: "object.as", type: COMPARABLE_OBJECT }],
           [localGet(first + seq)],
-          plain,
+          d.forIn && arrayIndexOfKey(text) === undefined ? plain | flags.literalName : plain,
           seq,
         ),
       ],
@@ -139,7 +144,7 @@ function fillFields(pass: LiteralPass, run: FieldRun, first: number, target: num
   ];
   return [
     ...run.entries.flatMap(({ value }, seq) => [...rowsBetween(...value), localSet(first + seq)]),
-    ...put(OBJECT_FIELD.props, literalTable(pass, run, first)),
+    ...put(OBJECT_FIELD.props, literalTable(pass, run.entries, first)),
     ...put(OBJECT_FIELD.nextSeq, count),
     ...put(OBJECT_FIELD.count, count),
   ];
@@ -237,7 +242,7 @@ function populateBody(pass: LiteralPass, root: number, first: number, fields: bo
     const entries: CodeEntry[] = [
       ...parts.flatMap(({ before, value }, seq) => [...before.entries, ...value.entries, localSet(first + seq)]),
       ...prototype,
-      ...filledStorageFields(literalTable(pass, tableOf(definitions), first), definitions.length, d.fields, 0),
+      ...filledStorageFields(literalTable(pass, definitions, first), definitions.length, d.fields, 0),
       { op: "record.new", type: d.object },
       localSet(owner),
     ];
@@ -255,7 +260,9 @@ function populateBody(pass: LiteralPass, root: number, first: number, fields: bo
     const entries: CodeEntry[] = [];
     let temps = 0;
     for (let row = from; row < to; ) {
-      const literal = allocates(row) ? freshDefinitions(reader, row + 1, to, isGuarded) : undefined;
+      const literal = allocates(row)
+        ? freshDefinitions(reader, row + 1, to, isGuarded, MAX_LITERAL_ENTRIES)
+        : undefined;
       const run = fields && !literal ? fieldRun(pass, row, to) : undefined;
       const part = literal
         ? rewriteLiteral(literal, isGuarded)

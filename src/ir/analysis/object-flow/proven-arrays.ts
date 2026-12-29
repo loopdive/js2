@@ -35,6 +35,8 @@ export type ArrayKind = ListKind | { readonly form: "typed"; readonly elements: 
 export interface ProvenArrays {
   /** Whether the file makes such an array. */
   readonly exist: boolean;
+  /** Whether any typed array remains proven after all uses agree. */
+  readonly hasTypedMemory: boolean;
   /** What the arrays hold, where every value besides null and undefined is such an array of one kind, and there is one. */
   kindOf(value: Known): ArrayKind | undefined;
   /** What a read under some index can give. */
@@ -98,7 +100,7 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
   };
   if (uses.areAll || inheritsIndexes(flow)) accepted.clear();
   uses.others.forEach(refuse);
-  typedArrays.withProperty().forEach(refuse);
+  for (const [array, kind] of accepted) if (kind.form === "typed" && typedArrays.needsProperties(array)) refuse(array);
   // These methods pass a hole over, and nothing tells one from undefined here.
   const mayLack = (array: AbstractObject): boolean =>
     uses.shortened.has(array) || array.indexed().types.has("undefined");
@@ -150,6 +152,7 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
   };
   return {
     exist: accepted.size > 0,
+    hasTypedMemory: [...accepted.values()].some((kind) => kind.form === "typed"),
     kindOf,
     elementOf: (value) => join(UNDEFINED, ...objectsOf(value).map((array) => array.indexed())),
     leastLength: (value) => Math.min(...objectsOf(value).map(leastLengthOf)),

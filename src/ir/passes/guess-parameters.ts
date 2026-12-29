@@ -8,6 +8,7 @@
  * in its loops and not in a call of itself. A call whose arguments are known to have the kinds goes to that version
  * directly, which moves the test further out, to the caller that gets the values from outside.
  */
+import { returnsInputString, withStringGuards } from "./string-identity.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { calledUnit, parameterGuesses, type GuessedKind, type PassedKinds } from "../analysis/parameter-guesses.js";
 import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
@@ -44,6 +45,7 @@ const MAX_INSTRUCTIONS = 600;
 type Versions = ReadonlyMap<IrUnitId, Version>;
 
 export interface GuessedModule {
+  readonly directStringIdentities?: ReadonlySet<IrUnitId>;
   readonly functions: readonly IrFunction[];
   readonly derivedUnits: readonly IrDerivedUnitProvenance[];
 }
@@ -55,6 +57,7 @@ type Tidy = (functions: readonly IrFunction[]) => readonly IrFunction[];
 export function guessParameters(
   functions: readonly IrFunction[],
   tidy: Tidy,
+  guardRecursiveStrings: boolean,
   registry?: AllocSiteRegistry,
 ): GuessedModule {
   const versions = new Map<IrUnitId, Version>();
@@ -64,19 +67,63 @@ export function guessParameters(
   }
   if (versions.size === 0) return { functions, derivedUnits: [] };
 
+  const identities = stringIdentities(versions, tidy, registry);
+  const directStringIdentities = new Set([...identities].filter((id) => directlyCallable(id, versions)));
   const { made, numeric } = guessedVersions(versions, tidy, registry);
   const others = functions.flatMap((fn) => {
     const version = versions.get(fn.unitId);
     if (!version) return [fn];
     const general = generalBody(version, registry);
     retire(fn, registry);
-    return [entryOf(version, numeric.has(fn.unitId)), general];
+    const entry = entryOf(version, numeric.has(fn.unitId), identities.has(fn.unitId));
+    // A recursive string leaf can return its argument without reentering the dispatcher.
+    const body =
+      guardRecursiveStrings && directStringIdentities.has(fn.unitId)
+        ? withStringGuards(general, new Set([fn.unitId]))
+        : general;
+    return [entry, body];
   });
+  // A string version already tests the argument at entry. Reuse its simplified
+  // body for the caller proof without adding a second guard to its fallback.
+  for (const [id, fn] of made)
+    if (
+      fn.params.length === 1 &&
+      fn.params[0]!.type.kind === "string" &&
+      directlyCallable(id, versions) &&
+      returnsInputString(fn)
+    )
+      directStringIdentities.add(id);
   const guessed = [...made].map(([id, fn]) => (numeric.has(id) ? tidy([returningNumber(fn)])[0]! : fn));
   return {
+    directStringIdentities,
     functions: [...withDirectCalls(others, versions, numeric, tidy), ...guessed],
     derivedUnits: [...versions.values()].flatMap((version) => [version.guessed, version.general]),
   };
+}
+
+/** Try only unary numeric versions that already test their input for a
+ * string. The trial is used for proof only and never enters the module. */
+function stringIdentities(versions: Versions, tidy: Tidy, registry?: AllocSiteRegistry) {
+  const identities = new Set<IrUnitId>();
+  for (const [id, version] of versions) {
+    const { body, guesses } = version;
+    const input = body.params[0]?.value;
+    if (
+      body.params.length !== 1 ||
+      guesses.get(0) !== "number" ||
+      body.resultTypes.length !== 1 ||
+      !(body.resultTypes[0]?.kind === "string" || isPlainCarrier(body.resultTypes[0])) ||
+      !body.blocks[0]!.instrs.some(
+        (op) => op.kind === "intrinsic" && op.id === "js.value.is_string" && op.args[0] === input,
+      )
+    )
+      continue;
+    const trial = guessedBody({ ...version, guesses: new Map([[0, "string"]]) }, registry);
+    const simplified = withDirectCalls([trial], new Map(), new Set(), tidy, true)[0]!;
+    if (returnsInputString(simplified)) identities.add(id);
+    retire(simplified, registry);
+  }
+  return identities;
 }
 
 /** What the calls inside pass, as far as they show it: a value of any kind may come from outside, as the guess is about. */

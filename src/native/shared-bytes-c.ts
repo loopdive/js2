@@ -6,8 +6,8 @@
 /** What the names of that module begin with, for the program and for C. */
 export const SHARED_BYTES_PREFIX = "js2_shared_";
 
-export const SHARED_BYTES_C = String.raw`
-/* The bytes of SharedArrayBuffers */
+/** Wait and notify also operate directly on an imported memory, without the JS shared buffer. */
+export const ATOMIC_WAIT_C = String.raw`
 #include <limits.h>
 #ifdef __linux__
 #include <linux/futex.h>
@@ -26,10 +26,15 @@ static void look_after_children(void);
 
 /* 0: woken, or for no reason; 1: another value was there; 2: the time is over. A negative time has no end. */
 u32 js2_atomic_wait(u32 *at, u32 expected, int64_t timeout) {
+#ifdef JS2_THREAD_WAIT
+  if (JS2_THREAD_WAIT(at)) return thread_wait(at, expected, timeout);
+#endif
 #ifdef JS2_THREADS
-  /* A thread that something ended from outside does not say so. */
-  if (child_ended) look_after_children();
-  if (children && (timeout < 0 || timeout > 100000000)) timeout = 100000000;
+  /* Only a JS mailbox polls for a child that something ended from outside. */
+  if (in_shared_bytes(at)) {
+    if (child_ended) look_after_children();
+    if (children && (timeout < 0 || timeout > 100000000)) timeout = 100000000;
+  }
 #endif
   if (__atomic_load_n(at, __ATOMIC_SEQ_CST) != expected) return 1;
 #ifdef __linux__
@@ -52,20 +57,31 @@ u32 js2_atomic_wait(u32 *at, u32 expected, int64_t timeout) {
   return 2;
 #endif
 }
-/* How many were woken, as far as the system says it. */
+/* Touch the word even for notify(0). Waking alone need not read it and trap beyond the memory. */
 u32 js2_atomic_notify(u32 *at, u32 count) {
+  (void)__atomic_load_n((volatile u32 *)at, __ATOMIC_RELAXED);
+  if (!count) return 0;
+#ifdef JS2_THREAD_WAIT
+  if (JS2_THREAD_WAIT(at)) return thread_notify(at, count);
+#endif
 #ifdef __linux__
   long woken = syscall(SYS_futex, at, FUTEX_WAKE, count > INT_MAX ? INT_MAX : (int)count, 0, 0, 0);
   return woken < 0 ? 0 : (u32)woken;
 #elif defined(OS_SYNC)
+  /* The JS mailbox counts its own waiters. It only needs a signal here. */
   if (count > 1) return os_sync_wake_by_address_all(at, 4, OS_SYNC_WAKE_BY_ADDRESS_SHARED) ? 0 : 1;
-  return count && !os_sync_wake_by_address_any(at, 4, OS_SYNC_WAKE_BY_ADDRESS_SHARED);
+  return !os_sync_wake_by_address_any(at, 4, OS_SYNC_WAKE_BY_ADDRESS_SHARED);
 #else
   return 0;
 #endif
 }
+`;
 
+export const SHARED_BYTES_C = String.raw`
 extern memory *const js2_shared_memories[];
+INLINE int in_shared_bytes(const u32 *at) {
+  return (uintptr_t)at - (uintptr_t)js2_shared_memories[0]->base < RESERVED;
+}
 /* The memory has all its pages from the start: only those that are written take room. */
 __attribute__((constructor)) static void shared_reserve(void) {
   memory *shared = js2_shared_memories[0];

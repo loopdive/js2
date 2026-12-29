@@ -4,15 +4,11 @@
 // list of slots with one type each.
 
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { TypeDef } from "../../../wasm/model/module-records.js";
+import type { FieldDef, TypeDef } from "../../../wasm/model/module-records.js";
 import { ANY_OBJECT } from "../../../wasm/model/neutral-instructions.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
-export interface Slot {
-  readonly weakCollectionList?: number;
-  readonly type: ValType;
-  readonly mutable: boolean;
-}
+export type Slot = Readonly<Pick<FieldDef, "type" | "mutable" | "weakCollectionList" | "keepsSourceText">>;
 export interface ObjectType {
   readonly kind: "struct" | "array";
   /** An array has one slot here for all its elements. */

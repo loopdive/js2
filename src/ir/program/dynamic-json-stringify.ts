@@ -10,7 +10,7 @@
 import { REALM_BRAND } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_TO_JSON } from "../../shared/contracts/date-components.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { brandOfKind, type Call } from "./builtin-method-algorithms.js";
+import { brandOfKinds, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import { dateToJson } from "./date-to-json.js";
 import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
@@ -392,7 +392,10 @@ function ofObject(
     const text = getNamed(b, object, "rawJSON", r);
     return [...text.instrs, text.get];
   };
-  return [...brandOfKind(b, object, kind, REALM_BRAND.rawJson)(raw), b.branch(raw, itsText, members, result, CARRIER)];
+  return [
+    ...brandOfKinds(b, object, [kind], REALM_BRAND.rawJson)(raw),
+    b.branch(raw, itsText, members, result, CARRIER),
+  ];
 }
 
 /** The body of `JSON_SERIALIZE_HELPER` and `JSON_FORMAT_HELPER`: Str of its operands ({@link serialize}). */
