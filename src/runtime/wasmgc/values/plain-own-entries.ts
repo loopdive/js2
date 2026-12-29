@@ -133,16 +133,6 @@ export const admitPlainObject = (
   ];
 };
 
-/** In a scan: leaves the block around it for an entry whose key is an array index, which comes before all names. */
-export const refuseArrayIndex = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [
-  ...entryField(d, at, PROP_ENTRY_FIELD.key),
-  { op: "value.from_object" },
-  { op: "call", funcIdx: d.arrayIndex },
-  { op: "i64.const", value: 0n },
-  { op: "i64.ge_s" },
-  { op: "br_if", depth },
-];
-
 /**
  * In a scan: leaves the block around it for a property that is not enumerable, has a flag of `refused` or is a module's
  * binding. That one may have no value yet, and then even a question for its attributes throws.
@@ -163,10 +153,19 @@ export const refuseUnlessEnumerable = (
 export const refuseUnlessData = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] =>
   refuseUnlessEnumerable(d, at, depth, flags.accessor);
 
-/** In a scan: leaves the block around it for a key that is no name. Names alone have the order they were created in. */
-export const refuseUnlessName = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [
+/** Array indices precede names. A list that ignores symbols can skip just the current entry for them. */
+export const refuseUnlessName = (
+  d: PlainObjectOperands,
+  at: EntryScanLocals,
+  depth: number,
+  symbolDepth = depth,
+): NeutralInstr[] => [
   ...entryField(d, at, PROP_ENTRY_FIELD.key),
   objectIs(d.propertySymbolType),
+  { op: "br_if", depth: symbolDepth },
+  ...entryValue(d, at, PROP_ENTRY_FIELD.key),
+  { op: "call", funcIdx: d.arrayIndex },
+  { op: "i64.const", value: 0n },
+  { op: "i64.ge_s" },
   { op: "br_if", depth },
-  ...refuseArrayIndex(d, at, depth),
 ];

@@ -25,6 +25,8 @@ export const ORDINARY_OBJECT_DESCRIPTOR_ENCODING = Object.freeze({
   moduleBinding: 16,
   /** (#9262) A built-in's property that the program's start froze: another object may still have its own of the key. */
   frozenBuiltIn: 32,
+  /** The immutable entry key is a string known at construction to have no array index. */
+  literalName: 64,
   tombstone: 128,
   nonExtensible: 1,
   sealed: 2,
