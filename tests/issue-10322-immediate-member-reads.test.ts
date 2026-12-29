@@ -77,7 +77,7 @@ function closure(backend: Backend, access: string) {
 }
 
 describe.each<Backend>(["wasmgc", "linear"])("#10322 immediate member reads (%s)", (backend) => {
-  it.each(["o.list[s].length", "o[s][0]", 'o["list"][s][1]'])(
+  it.each(["o.list[s].length", "o[s][0]", 'o["list"][s][1]', 'o.read(s)["rows"][0]'])(
     "omits the closure for %s and preserves forced fallback",
     (access) => {
       expect(closure(backend, access)).toBe(false);
