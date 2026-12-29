@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { perArrayLiteral } from "../../shared/contracts/array-literals.js";
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
@@ -702,6 +703,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.key-list-push": declaration("js.object.key-list-push", [EXTERNAL, EXTERNAL], []),
   "js.object.key-list-length": declaration("js.object.key-list-length", [EXTERNAL], [I32]),
   "js.object.key-list-get": declaration("js.object.key-list-get", [EXTERNAL, I32], [EXTERNAL]),
+  ...perArrayLiteral((name, length) =>
+    declaration(
+      name,
+      Array.from({ length }, () => EXTERNAL),
+      [EXTERNAL],
+    ),
+  ),
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.
   "js.object.create-array": declaration("js.object.create-array", [FLAGS], [EXTERNAL]),
   "js.object.create-regexp": declaration("js.object.create-regexp", [I32], [EXTERNAL]),

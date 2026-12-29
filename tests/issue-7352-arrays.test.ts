@@ -2,19 +2,13 @@
 //
 // #7352 (array PR A) — `Array` as a realm value on the Prepared path: `Array` and `Array.prototype` as values,
 // `Array(…)` / `new Array(…)`, `Array.isArray` called and held, `length`, constant index keys, the "Array" tag,
-// `instanceof Array`, `constructor` and `Array.prototype.join`. For-of and Array ToPrimitive still refuse or abort;
-// literals and computed keys are #7579's (tests/issue-7579-array-literals.test.ts).
+// `instanceof Array`, `constructor` and `Array.prototype.join`.
+// See tests/issue-7579-array-literals.test.ts for computed keys and spreads.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
-import { describe, expect, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function(){ return 1; }; k();";
@@ -22,7 +16,6 @@ const CALLS = "\nvar k = function(){ return 1; }; k();";
 /** `body` as a function's statements whose result is `out`. */
 const inFunction = (body: string) => `function run() {\n${body}\nreturn out;\n}\nvar out = run();`;
 const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
-const aborts = (body: string) => abortsAtRunTime(body + CALLS, runnerOptions(), undefined, freshRealmOut);
 
 /** Programs checked at module level and inside a function. */
 const VALUES: readonly (readonly [string, string])[] = [
@@ -148,32 +141,28 @@ describe("#7352 — a call of a value that is not callable", () => {
   );
 });
 
-describe("#7352 — what PR A leaves out refuses or aborts", () => {
-  // The realm still lacks Array.prototype's `toString`: ToPrimitive tests the
-  // brand first and aborts before any read, whatever the array's chain holds.
+describe("#7352 — constructed and literal arrays agree with Node", () => {
   it.each([
-    ["concatenation", 'var a = Array(1, 2); var out = "" + a;'],
-    ["unary plus", "var out = String(+Array(1, 2));"],
-    ["a comparison", "var f = function (x) { return x < 3; }; var out = String(f(Array(1)));"],
-    ["Number()", "var out = String(Number(new Array(2)));"],
-    ["an own toString", 'var a = Array(1); a.toString = function () { return "own"; }; var out = String(a);'],
-    ["a string length value", 'var a = Array(1, 2); a.length = "1"; var out = String(a.length);'],
+    ["concatenation", 'var a = Array(1, 2); var out = "" + a + "|" + [1, 2];'],
+    ["unary plus", 'var out = String(+Array(1, 2)) + "|" + (+[1, 2]);'],
+    ["a comparison", 'var f = function (x) { return x < 3; }; var out = String(f(Array(1))) + "|" + f([3]);'],
+    ["Number()", 'var out = String(Number(new Array(2))) + "|" + Number([2]);'],
+    [
+      "an own toString",
+      `var a = Array(1), b = [1]; a.toString = b.toString = function () { return "own"; };
+      var out = String(a) + "|" + String(b);`,
+    ],
+    [
+      "a string length value",
+      `var a = Array(1, 2), b = [1, 2]; a.length = "1"; b.length = "1";
+      var out = String(a.length) + "|" + b.length + (1 in b);`,
+    ],
     [
       "for-of over an array",
-      "var f = function (a) { var s = 0; for (var v of a) s += v; return s; }; var out = String(f(Array(1, 2)));",
+      `var f = function (a) { var s = 0; for (var v of a) s += v; return s; };
+      var out = String(f(Array(1, 2))) + "|" + f([1, 2]);`,
     ],
-  ])("aborts %s", async (_label, body) => aborts(body), SLOW);
-
-  it.each([["Array.from", "var out = String(Array.from);", "Array.from is not reachable on this path yet"]])(
-    "refuses %s",
-    async (_label, body, reason) => {
-      expect(await refusal(body + CALLS, runnerOptions())).toContain(reason);
-    },
-    SLOW,
-  );
-  it(
-    "returns false for a sloppy delete of Array.prototype",
-    () => agrees("var out = String(delete Array.prototype);"),
-    SLOW,
-  );
+    ["Array.from", 'var out = String(Array.from) + "|" + Array.from([1, 2]).join();'],
+    ["sloppy delete of Array.prototype", "var out = String(delete Array.prototype);"],
+  ])("%s", async (_label, body) => agrees(body), SLOW);
 });
