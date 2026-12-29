@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// js2 starts no process.
+// WASI can opt into synchronous self-spawn. An async handle never starts a process.
 module.exports.constants = {
   kProcessFlagDetached: 1,
   kProcessFlagWindowsHide: 2,

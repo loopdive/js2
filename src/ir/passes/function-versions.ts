@@ -24,6 +24,7 @@ import {
 import { copiedBlocks } from "./copy-function.js";
 import { F64, intrinsicOf, NewValues, type InstrSink } from "./new-values.js";
 import { CARRIER } from "./number-parts.js";
+import { guardedStringCall } from "./string-identity.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 /** The type of a kind, what tells it, and what takes it out of a general value. */
@@ -148,22 +149,12 @@ export function entryOf(version: Version, isNumeric: boolean, stringIdentity: bo
   const then: IrInstr[] = [];
   emitGuessedCall(version, whenGuessed, isNumeric, fresh, then);
   const fallback: IrInstr[] = [];
-  let fallbackValue = otherwise.result;
-  if (stringIdentity && resultType) {
-    const isText = fresh.intrinsic(KINDS.string.test, args[0]!, place, fallback);
-    const text: IrInstr[] = [];
-    const value = resultType.kind === "string" ? fresh.intrinsic(KINDS.string.unwrap, args[0]!, place, text) : args[0]!;
-    fallbackValue = fresh.define(
-      { kind: "if", cond: isText, then: text, thenValue: value, else: [otherwise], elseValue: otherwise.result! },
-      resultType,
-      place,
-      fallback,
-    );
-  } else fallback.push(otherwise);
+  if (stringIdentity) guardedStringCall(otherwise, fresh, fallback);
+  else fallback.push(otherwise);
   const branch = { cond, then, else: fallback, ...place };
   const values: IrValueId[] = [];
   if (resultType) {
-    const arms = { thenValue: whenGuessed.result!, elseValue: fallbackValue! };
+    const arms = { thenValue: whenGuessed.result!, elseValue: otherwise.result! };
     values.push(fresh.define({ kind: "if", ...branch, ...arms }, resultType, place, instrs));
   } else instrs.push({ kind: "if.stmt", ...branch, result: null, resultType: null });
   const block: IrBlock = {
