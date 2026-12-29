@@ -3,6 +3,7 @@
 // (#9445) The object flow comes to an end on what npm packages do, or gives up.
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
+import { AnalysisWork } from "../src/ir/analysis/object-flow/analysis-work.js";
 import { knownTypes, knownTypesWhile } from "../src/ir/analysis/object-flow/known-types.js";
 import { objectsOf } from "../src/ir/analysis/object-flow/known.js";
 
@@ -27,11 +28,16 @@ describe("#9445", () => {
     expect(knownTypes(...analyzed(text), { isScript: true })).toBeDefined();
   });
 
-  it("knows nothing of a program with more calls than it follows", () => {
-    const program = analyzed("function one() { return 1; } one(); one(); one();");
-    const known = (mostCalls: number) => knownTypesWhile(() => () => true, ...program, { isScript: true, mostCalls });
+  it("discards an exhausted round without walking the remaining statements", () => {
+    const program = analyzed("function one() { return 1; } one(); one(); one(); Math.abs(7);");
+    const work = new AnalysisWork();
+    const known = (mostCalls: number) =>
+      knownTypesWhile(() => () => true, ...program, { isScript: true, mostCalls, work });
+    const visitedLast = () => [...work.byExpression.keys()].some((at) => at.getText() === "Math.abs(7)");
     expect(known(2)).toBeUndefined();
+    expect(visitedLast()).toBe(false);
     expect(known(100)).toBeDefined();
+    expect(visitedLast()).toBe(true);
   });
 
   it.each([

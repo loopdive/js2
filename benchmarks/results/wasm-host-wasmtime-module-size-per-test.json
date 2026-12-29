@@ -86,15 +86,15 @@
   {
     "name": "AOT compiled",
     "path": "string-hash",
-    "value": 2487,
-    "label": "2.5 kB",
+    "value": 2628,
+    "label": "2.6 kB",
     "jsUs": 238
   },
   {
     "name": "Linear memory",
     "path": "string-hash",
-    "value": 10118,
-    "label": "10.1 kB",
+    "value": 10996,
+    "label": "11.0 kB",
     "jsUs": 238
   },
   {

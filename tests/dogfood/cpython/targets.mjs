@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { spawnSync } from "node:child_process";
-import { Worker } from "node:worker_threads";
 import { REQUEST_BYTES } from "./snapshot.mjs";
+import { wasmProgram } from "./wasm-workers.mjs";
 
 const check = (name) => {
   if (name.length >= REQUEST_BYTES || (name && !/^test\.test_\w+(?:\.\w+)*$/.test(name)))
@@ -9,26 +9,10 @@ const check = (name) => {
 };
 
 export function wasmRunner({ binary, address }, timeout) {
-  const module = new WebAssembly.Module(binary);
+  const run = wasmProgram(binary);
   return async (name) => {
     check(name);
-    const worker = new Worker(new URL("./wasm-worker.mjs", import.meta.url), {
-      workerData: { module, address, name },
-      // test_ast and test_functools exercise recursion beyond Node's default worker stack.
-      resourceLimits: { stackSizeMb: 16 },
-    });
-    let timer;
-    try {
-      return await new Promise((resolve, reject) => {
-        timer = setTimeout(() => reject(new Error("timeout")), timeout);
-        worker.once("message", resolve);
-        worker.once("error", reject);
-        worker.once("exit", (code) => reject(new Error("Wasm worker stopped, exit " + code)));
-      });
-    } finally {
-      clearTimeout(timer);
-      await worker.terminate();
-    }
+    return run(address, name, timeout);
   };
 }
 

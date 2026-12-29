@@ -37,7 +37,14 @@ export function checkedCallee(lines: Lines, reference: string, signature: number
   return checked(lines, own, lines.define(`extractvalue %function_ref ${reference}, 0`), signature);
 }
 
-export function nativeMachine(module: NativeModule, signatureId: (type: number) => number, handed: Handed): Machine {
+export function nativeMachine(
+  module: NativeModule,
+  signatureId: (type: number) => number,
+  handed: Handed,
+  threaded: boolean,
+): Machine {
+  const pages = (memory: number) =>
+    threaded ? `load atomic i32, ptr ${pagesOf(memory)} seq_cst, align 4` : `load i32, ptr ${pagesOf(memory)}`;
   return {
     refused: new Map(),
     numbers: new Map(),
@@ -51,7 +58,7 @@ export function nativeMachine(module: NativeModule, signatureId: (type: number) 
     },
     read: (cell, type) => `load ${LLVM_TYPES[type]}, ptr ${pointer(cell)}`,
     write: (cell, type, value) => `store ${LLVM_TYPES[type]} ${value}, ptr ${pointer(cell)}`,
-    pages: (memory) => `load i32, ptr ${pagesOf(memory)}`,
+    pages,
     grow: (memory, pages) => `call i32 @js2_memory_grow(ptr @memory${memory}, i32 ${pages})`,
     // `inbounds` holds for every address: a memory reserves whatever 32 bits and an offset can reach.
     address: (lines, memory, offset, address) => {
@@ -68,8 +75,8 @@ export function nativeMachine(module: NativeModule, signatureId: (type: number) 
     range: (lines, memory, at, length) => {
       const first = lines.define(`zext i32 ${at} to i64`);
       const end = lines.define(`add i64 ${first}, ${length}`);
-      const pages = lines.define(`zext i32 ${lines.define(`load i32, ptr ${pagesOf(memory)}`)} to i64`);
-      const size = lines.define(`shl i64 ${pages}, 16`);
+      const count = lines.define(`zext i32 ${lines.define(pages(memory))} to i64`);
+      const size = lines.define(`shl i64 ${count}, 16`);
       lines.trapIf(lines.define(`icmp ugt i64 ${end}, ${size}`), "memory access out of bounds");
       return lines.define(`getelementptr inbounds i8, ptr ${lines.memory(memory)}, i64 ${first}`);
     },
