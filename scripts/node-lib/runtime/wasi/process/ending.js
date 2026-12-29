@@ -17,14 +17,4 @@ module.exports = function watchEnd(requireBuiltin, createEntry) {
   });
   // Behind the script, which is no entry: it is a module that the program loads.
   setImmediate(() => library.enter(() => {}));
-
-  // Node's in place of js2's own, which the binding keeps for itself.
-  library.internalBinding("timers");
-  const timers = requireBuiltin("timers");
-  globalThis.setTimeout = timers.setTimeout;
-  globalThis.setInterval = timers.setInterval;
-  globalThis.setImmediate = timers.setImmediate;
-  globalThis.clearTimeout = timers.clearTimeout;
-  globalThis.clearInterval = timers.clearInterval;
-  globalThis.clearImmediate = timers.clearImmediate;
 };

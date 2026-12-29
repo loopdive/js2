@@ -151,9 +151,13 @@ import {
 import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
 import { exchangeAsyncContext } from "./dynamic-async-context.js";
 import { emulateUndefined } from "./dynamic-undefined-emulation.js";
-import { trackRejections } from "./dynamic-host-callbacks.js";
+import { trackRejections, trackPromiseHooks } from "./dynamic-host-callbacks.js";
 import { EMULATES_UNDEFINED_ENTRY } from "../../shared/contracts/undefined-emulation.js";
-import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import {
+  ASYNC_CONTEXT_ENTRY,
+  PROMISE_HOOKS_ENTRY,
+  TRACK_REJECTIONS_ENTRY,
+} from "../../shared/contracts/promise-members.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -452,6 +456,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
+  [PROMISE_HOOKS_ENTRY, trackPromiseHooks],
   [ASYNC_CONTEXT_ENTRY, exchangeAsyncContext],
   [EMULATES_UNDEFINED_ENTRY, emulateUndefined],
   [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
