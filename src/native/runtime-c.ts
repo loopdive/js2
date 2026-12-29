@@ -6,10 +6,12 @@
 // an error.
 
 import { TRAPS } from "./llvm-library.js";
-import { POSIX_C } from "./system/posix-c.js";
+import { posixC } from "./system/posix-c.js";
 import { WINDOWS_C } from "./system/windows-c.js";
 
-const BEFORE = String.raw`#if __SIZEOF_POINTER__ != 8 || !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+const before = (
+  threaded: boolean,
+) => String.raw`#if __SIZEOF_POINTER__ != 8 || !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "js2: native programs need a 64 bit little endian system"
 #endif
 #ifndef _GNU_SOURCE
@@ -42,7 +44,7 @@ COLD __attribute__((noreturn)) void trap(const char *reason);
 /* Memories */
 #define PAGE 65536u
 #define RESERVED ((u64)2 * UINT32_MAX + PAGE)
-typedef struct { u8 *base; u32 pages, max; } memory;
+typedef struct { u8 *base; ${threaded ? "_Atomic u32 pages; u32 max" : "u32 pages, max"}; } memory;
 extern memory *const js2_memories[];
 extern const u32 js2_memory_count;
 /* Those of the module that runs: a thread runs another one than the program does at first. */
@@ -55,7 +57,7 @@ COLD int is_in_memory(const u8 *at) {
 }
 `;
 
-const COMMON = String.raw`
+const common = (threaded: boolean) => String.raw`
 COLD void write_error(const char *text) {
   size_t length = strlen(text);
   while (length) {
@@ -87,14 +89,14 @@ COLD void memory_reserve(memory *m) {
   if (!m->base) trap("the system gives no address space for a memory");
   if (m->pages && memory_open(m->base, (u64)m->pages * PAGE)) trap("out of memory");
 }
-u32 js2_memory_grow(memory *m, u32 more) {
+${threaded ? "static u32 grow_locked" : "u32 js2_memory_grow"}(memory *m, u32 more) {
   u32 before = m->pages;
   if (more > m->max - before) return UINT32_MAX;
   if (more && memory_open(m->base + (u64)before * PAGE, (u64)more * PAGE)) return UINT32_MAX;
   m->pages = before + more;
   return before;
 }
-#define ACCESS(T)                                                                                \
+${threaded ? SHARED_GROW : ""}#define ACCESS(T)                                                                                \
   INLINE T load_##T(const u8 *at) { T value; memcpy(&value, at, sizeof value); return value; }   \
   INLINE void store_##T(u8 *at, T value) { memcpy(at, &value, sizeof value); }
 ACCESS(u8) ACCESS(u16) ACCESS(u32) ACCESS(u64)
@@ -117,18 +119,33 @@ static __attribute__((noinline)) void js2_prepare(int count, char **list) {
 }
 `;
 
+/* Serialize committing pages and publishing their new count. Readers use atomic loads. */
+const SHARED_GROW = String.raw`#include <pthread.h>
+static pthread_mutex_t grow_lock = PTHREAD_MUTEX_INITIALIZER;
+u32 js2_memory_grow(memory *m, u32 more) {
+  pthread_mutex_lock(&grow_lock);
+  u32 before = grow_locked(m, more);
+  pthread_mutex_unlock(&grow_lock);
+  return before;
+}
+`;
+
 /** One text for every system: clang picks its part. */
-export const RUNTIME_C = [
-  `#define TRAP_REASONS ${TRAPS.map((reason) => JSON.stringify(reason)).join(", ")}`,
-  `#define UNCAUGHT ${TRAPS.indexOf("uncaught exception")}`,
-  BEFORE,
-  "#ifdef _WIN32",
-  WINDOWS_C,
-  "#else",
-  POSIX_C,
-  "#endif",
-  COMMON,
-].join("\n");
+const runtime = (threaded: boolean) =>
+  [
+    `#define TRAP_REASONS ${TRAPS.map((reason) => JSON.stringify(reason)).join(", ")}`,
+    `#define UNCAUGHT ${TRAPS.indexOf("uncaught exception")}`,
+    before(threaded),
+    "#ifdef _WIN32",
+    WINDOWS_C,
+    "#else",
+    posixC(threaded),
+    "#endif",
+    common(threaded),
+  ].join("\n");
+
+export const RUNTIME_C = runtime(false);
+export const THREADED_RUNTIME_C = runtime(true);
 
 export const MAIN_C = String.raw`
 void js2__start(void);

@@ -119,6 +119,34 @@ const startedPrograms: readonly [string, string][] = [
 ];
 
 describe("#8853 — a program with long texts", () => {
+  it.each([false, true])(
+    "keeps an oversized source lazy unless an ordinary reference survives startup (alias %s)",
+    async (alias) => {
+      const marker = "oversizedSourceAfterStartup";
+      const source = `function longBody(x) { /* ${"x".repeat(6000)} ${marker} ${"y".repeat(6000)} é€😀\ud800 */\r\n return x + 7; }`;
+      const binary = await compiled(
+        `${source}
+         const fn = longBody; fn.extra = 3;
+         ${alias ? "const snapshot = String(fn);" : ""}
+         export function run() {
+           const text = String(fn);
+           if (fn(5) !== 12 || fn.extra !== 3 || text.length !== ${source.length}) throw 1;
+           ${alias ? "if (snapshot !== text) throw 2;" : ""}
+           let sum = 0;
+           for (let i = 0; i < text.length; i++) sum = (sum * 31 + text.charCodeAt(i)) % 1000003;
+           if (sum !== ${unitsOf(source)}) throw 3;
+         }`,
+        { fileName: "test.mjs", scriptGoal: false },
+      );
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
+      expect(startsAtRunTime(binary)).toBe(false);
+      for (let calls = 0; calls < 2; calls++) expect(() => (exports.run as () => void)()).not.toThrow();
+      if (!alias) expect(count(binary, marker)).toBe(1);
+      expect(Buffer.from(binary).includes(Buffer.from(marker, "utf16le"))).toBe(alias);
+    },
+    SLOW,
+  );
+
   it("states what JavaScript answers", () => {
     expect(() => new Function(PROGRAM)()).not.toThrow();
   });

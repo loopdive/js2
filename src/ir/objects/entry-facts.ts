@@ -2,7 +2,11 @@
 /** What the names and families of a program say about how its agent runs: whether it waits, blocks or shares bytes. */
 import type { ts } from "../../ts-api.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
-import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import {
+  ASYNC_CONTEXT_ENTRY,
+  PROMISE_HOOKS_ENTRY,
+  TRACK_REJECTIONS_ENTRY,
+} from "../../shared/contracts/promise-members.js";
 import { holdsWaiters, type RealmFamily } from "../program/builtin-prototype-keys.js";
 import { emulatesUndefined } from "../realm/undefined-emulation-entry.js";
 
@@ -40,6 +44,7 @@ export const entryFacts = (
     moduleNamespaces,
     schedulesAgents: identifiers.has(AGENT_ENTRIES.scheduler),
     cannotBlock: identifiers.has(AGENT_ENTRIES.cannotBlock),
+    tracksPromiseHooks: identifiers.has(PROMISE_HOOKS_ENTRY),
     tracksRejections: identifiers.has(TRACK_REJECTIONS_ENTRY),
     carriesAsyncContext: identifiers.has(ASYNC_CONTEXT_ENTRY),
     emulatesUndefined: emulatesUndefined(identifiers, sourceFiles),
