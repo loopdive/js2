@@ -5,6 +5,7 @@ import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { readSlot, writeSlot, statementIf } from "../core/statements.js";
 import { constantKey, constantKeyOf, dynamicMemberRead, type MemberAccessBuilders } from "./dynamic-member-access.js";
+import { denseLiteralValues } from "./dynamic-array-constructors.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried, nullConst, booleanOf, numberConst } from "./dynamic-value-types.js";
@@ -22,19 +23,9 @@ export interface KeyChoice {
 /** The dense, all-string subset of a deferred literal. A hole could read a
  * different key from the prototype every time. */
 export function literalChoice(b: MemberAccessBuilders, literal: IrInstrCall, index: IrValueId): KeyChoice | undefined {
-  const length = (literal.args.length - 1) / 2;
-  if (length < 2) return;
-  for (let i = 0; i < length; i++) {
-    const position = b.definitions.get(literal.args[2 * i + 1]!);
-    if (
-      position?.kind !== "const" ||
-      position.value.kind !== "f64" ||
-      position.value.value !== i ||
-      constantKeyOf(b.definitions, literal.args[2 * i + 2]!) === undefined
-    )
-      return;
-  }
-  return { index, length };
+  const values = denseLiteralValues(b.definitions, literal);
+  if (!values || values.length < 2 || values.some((v) => constantKeyOf(b.definitions, v) === undefined)) return;
+  return { index, length: values.length };
 }
 
 /** readStringChoice emits exact comparisons with successive positions.

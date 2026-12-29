@@ -13,7 +13,7 @@ function becomeEmitter(object) {
   // A program can have put its own function in the place of one, which calls that one.
   for (const name of Object.keys(firstCalls)) if (object[name] === firstCalls[name]) delete object[name];
   const EventEmitter = requireBuiltin("events");
-  Object.setPrototypeOf(object, EventEmitter.prototype);
+  Object.setPrototypeOf(object === process ? Process.prototype : object, EventEmitter.prototype);
   EventEmitter.call(object);
   // --no-warnings suppresses the default reporter. User listeners still receive the event.
   if (object === process && requireBuiltin.library.optionValues?.["--warnings"] !== false)
@@ -125,6 +125,9 @@ module.exports = {
 };
 const process = module.exports;
 
+// Node's process keeps its own constructor above EventEmitter, even after listeners are installed.
+const Process = function process() {};
+Object.setPrototypeOf(process, Process.prototype);
 Object.defineProperty(process, Symbol.toStringTag, { value: "process", configurable: true });
 
 // prettier-ignore

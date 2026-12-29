@@ -1,9 +1,14 @@
 # CPython with its interpreter
 
 `build.sh <work folder>` writes `third_party/cpython/interpreter.wasm` and `interpreter-library.json.br`. It downloads the
-sources of CPython 3.14.6, SQLite, zlib, bzip2 and libffi and the WASI SDK into the work folder. The build needs
+sources of CPython 3.14.6, SQLite, zlib, bzip2, XZ Utils, Zstandard and libffi and the WASI SDK into the work folder. The build needs
 `python3.14` and Node on the PATH. For the interpreter design see
 [ADR-0026](../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md).
+
+CPython's original `Modules/_lzmamodule.c` and `Modules/_zstd` provide the built-in modules for `lzma` and
+`compression.zstd`. The build verifies the SHA-256 digests of the XZ Utils and Zstandard sources and compiles
+the single-threaded libraries for WASI. Zstandard includes dictionary training. Parallel compression and
+the optional decoders for pre-1.0 Zstandard frames are disabled.
 
 The build checks the SQLite archive against its pinned SHA3-256 digest and compiles CPython's original
 `Modules/_sqlite` sources. Databases live in memory or in guest files under `/tmp`. SQLite's Unix VFS coordinates
