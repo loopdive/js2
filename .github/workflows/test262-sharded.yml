@@ -465,6 +465,8 @@ jobs:
       chunks: ${{ steps.plan.outputs.chunks }}
       matrix: ${{ steps.plan.outputs.matrix }}
       max_parallel: ${{ steps.plan.outputs.max_parallel }}
+      worker_heap_mb: ${{ steps.plan.outputs.worker_heap_mb }}
+      callback_timeout_ms: ${{ steps.plan.outputs.callback_timeout_ms }}
       # The editions the shards run (`--editions`), empty for the whole corpus.
       editions: ${{ steps.plan.outputs.editions }}
       # (#9061) The queue run whose edition measurement a full run completes itself with, or empty.
@@ -534,16 +536,22 @@ jobs:
             throw new Error('scripts/test262-current-edition.json needs a site edition, gatedThrough "all" and 1–256 chunks');
           const scope = perMerge ? 'edition' : 'full';
           // The queue measures standalone only.
-          const reuseRun = scope === 'full' && !linear && process.env.QUEUE_INPUTS === 'true' ? process.env.QUEUE_RUN ?? '' : '';
+          const reuseRun = !perMerge && !linear && process.env.QUEUE_INPUTS === 'true' ? process.env.QUEUE_RUN ?? '' : '';
           // A reused measurement now supplies 42,862 of 54,111 files (#10335).
           // Split the remaining 11,249 over one wave. Keep the whole-corpus matrices unchanged.
-          const chunks = scope === 'edition' ? current.chunks : linear ? 256 : reuseRun ? 100 : 240;
-          const editions = scope === 'edition' ? 'gated' : reuseRun ? 'rest' : '';
-          const edition = scope === 'edition' ? current.edition : '';
+          const chunks = perMerge ? current.chunks : linear ? 256 : reuseRun ? 100 : 240;
+          const editions = perMerge ? 'gated' : reuseRun ? 'rest' : '';
+          const edition = perMerge ? current.edition : '';
+          // Full runs include staging tests that generate hundreds of programs.
+          // At 1 GiB even a fresh worker can abort twice and lose a whole measurement (#10394).
+          const workerHeapMb = perMerge ? 1024 : 2048;
+          // A callback can wait for the other workers' serialized retries (tests/test262-shared.ts).
+          // Allow one 120 s compile, four retries across the default pool and 60 s for recording.
+          const callbackTimeoutMs = perMerge ? 300_000 : 660_000;
           const results = 'test262-measurement-ir-standalone';
           const lanes = [
             { target: 'standalone', results, suffix: '',
-              artifact: scope === 'edition' ? 'test262-ir-standalone-edition-measurement' : 'test262-ir-standalone-measurement' },
+              artifact: perMerge ? 'test262-ir-standalone-edition-measurement' : 'test262-ir-standalone-measurement' },
             ...(linear ? [
               { target: 'linear', results: `${results}-linear`, suffix: ', linear memory', artifact: 'test262-ir-linear-measurement' },
               { target: 'native', results: `${results}-native`, suffix: ', native', artifact: 'test262-ir-native-measurement' },
@@ -554,10 +562,14 @@ jobs:
           const matrix = JSON.stringify(Array.from({ length: chunks }, (_, i) => i + 1));
           // A full run costs the queue the same runner-minutes at any width, so it is a short burst (#9061).
           // It leaves 20 of the ~120 runners to the short jobs the queue also waits for.
-          const maxParallel = scope === 'edition' ? chunks : 100;
+          const maxParallel = perMerge ? chunks : 100;
           const { appendFileSync } = await import('node:fs');
-          appendFileSync(process.env.GITHUB_OUTPUT,
-            `run=${run}\nlinear=${linear ? '1' : ''}\nscope=${scope}\nedition=${edition}\nchunks=${chunks}\nmatrix=${matrix}\nmax_parallel=${maxParallel}\neditions=${editions}\nreuse_run=${reuseRun}\nlanes=${JSON.stringify(lanes)}\n`);
+          const outputs = {
+            run, linear: linear ? '1' : '', scope, edition, chunks, matrix, max_parallel: maxParallel,
+            worker_heap_mb: workerHeapMb, callback_timeout_ms: callbackTimeoutMs,
+            editions, reuse_run: reuseRun, lanes: JSON.stringify(lanes),
+          };
+          appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`).join(''));
           // IR_MEASUREMENT_PLAN_END
           NODE
 
@@ -639,7 +651,7 @@ jobs:
     env:
       COMPILER_POOL_SIZE: ${{ inputs.compiler_pool_size || '4' }}
       VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"
-      TEST262_WORKER_MAX_OLD_SPACE_SIZE: "1024"
+      TEST262_WORKER_MAX_OLD_SPACE_SIZE: ${{ needs.compiler-path-measurement-plan.outputs.worker_heap_mb }}
       TEST262_COMPILER_PATH: ir
       TEST262_INCLUDE_PROPOSALS: ${{ github.event_name != 'workflow_dispatch' && '1' || (inputs.include_proposals && '1' || '0') }}
       TEST262_CHUNK_TOTAL: ${{ needs.compiler-path-measurement-plan.outputs.chunks }}
@@ -649,12 +661,16 @@ jobs:
       TEST262_BESIDE_NATIVE: ${{ needs.compiler-path-measurement-plan.outputs.linear }}
       TEST262_RESULT_PREFIX: ${{ matrix.target.result_prefix }}
       TEST262_ORACLE_MODE: honest
-      TEST262_IT_TIMEOUT_MS: "300000"
+      TEST262_IT_TIMEOUT_MS: ${{ needs.compiler-path-measurement-plan.outputs.callback_timeout_ms }}
 
     steps:
+      # Sparse checkout can lose its connection while materializing blobs,
+      # after the initial fetch has succeeded. Retry only the setup step.
       - name: Checkout
+        id: shard_checkout
+        continue-on-error: true
         uses: actions/checkout@v5
-        with:
+        with: &shard-checkout
           submodules: recursive
           fetch-depth: 1
           # (#8931) Everything but the folders no shard reads. The merge job
@@ -669,6 +685,11 @@ jobs:
             !/tests/equivalence/
             /tests/test262-*
           sparse-checkout-cone-mode: false
+
+      - name: Checkout shard again after a failed transfer
+        if: steps.shard_checkout.outcome == 'failure'
+        uses: actions/checkout@v5
+        with: *shard-checkout
 
       - name: Setup Node and pnpm (cached)
         uses: ./.github/actions/setup-node-pnpm

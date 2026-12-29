@@ -24,6 +24,7 @@ import {
 import { copiedBlocks } from "./copy-function.js";
 import { F64, intrinsicOf, NewValues, type InstrSink } from "./new-values.js";
 import { CARRIER } from "./number-parts.js";
+import { guardedStringCall } from "./string-identity.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 /** The type of a kind, what tells it, and what takes it out of a general value. */
@@ -118,7 +119,7 @@ export function generalBody({ body, general }: Version, registry?: AllocSiteRegi
 }
 
 /** What stands for the function: it tests its arguments and calls one of the versions. */
-export function entryOf(version: Version, isNumeric: boolean): IrFunction {
+export function entryOf(version: Version, isNumeric: boolean, stringIdentity: boolean): IrFunction {
   const { slots: _, ...fn } = version.fn;
   const { captures, guesses, general } = version;
   const place = { site: fn.blocks[0]!.instrs[0]?.site };
@@ -147,7 +148,10 @@ export function entryOf(version: Version, isNumeric: boolean): IrFunction {
   const [whenGuessed, otherwise] = [call(), call()];
   const then: IrInstr[] = [];
   emitGuessedCall(version, whenGuessed, isNumeric, fresh, then);
-  const branch = { cond, then, else: [otherwise], ...place };
+  const fallback: IrInstr[] = [];
+  if (stringIdentity) guardedStringCall(otherwise, fresh, fallback);
+  else fallback.push(otherwise);
+  const branch = { cond, then, else: fallback, ...place };
   const values: IrValueId[] = [];
   if (resultType) {
     const arms = { thenValue: whenGuessed.result!, elseValue: otherwise.result! };

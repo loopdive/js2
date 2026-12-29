@@ -5,6 +5,7 @@ import { ALLOC_NAMESPACES, type AllocSiteRegistry } from "../alloc-registry.js";
 import { classifyLiteral } from "../analysis/encoding.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import type { IrAsyncPlan } from "../core/async-plan.js";
+import { immutableConcat } from "../core/node-questions.js";
 import {
   forEachInstrDeep,
   mapArray,
@@ -19,12 +20,6 @@ import { changeFunction, changeInstruction } from "../packed/edits.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { irStringConcatManySymbol } from "../string-runtime.js";
 import { rewriteBuffer } from "./rewriting.js";
-
-export function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConcat {
-  return (
-    instr?.kind === "string.concat" && (instr.concatMode ?? "immutable") === "immutable" && instr.provider === undefined
-  );
-}
 
 /**
  * Fuse maximal, single-use immutable concat trees into one semantic N-ary

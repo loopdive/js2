@@ -4,10 +4,20 @@
 // know, the version and the release, is empty.
 module.exports.getOSInformation = () => ["Linux", "", "", "x86_64"];
 module.exports.isBigEndian = false;
+// A program without a host user has its own root as home. Only consult the program's environment.
+if (requireBuiltin.library.givenFiles) {
+  module.exports.getHomeDirectory = () => requireBuiltin.library.process.env.HOME ?? "/";
+} else {
+  absent(module.exports, ["getHomeDirectory"]);
+}
 // A js2 program has one thread.
 module.exports.getAvailableParallelism = () => 1;
 // `os.cpus()` is then empty, Node's answer where the system does not describe its processors.
 module.exports.getCPUs = () => undefined;
+// The launcher can supply the physical memory of the machine running the program.
+const memory = requireBuiltin.library.totalMemory;
+if (memory === undefined) absent(module.exports, ["getTotalMem"]);
+else module.exports.getTotalMem = () => memory;
 // Of each address its interface, itself, its net, its family, the hardware's address, whether only the machine itself
 // reaches it, and the number of the interface for IPv6.
 module.exports.getInterfaceAddresses = () => [
@@ -16,11 +26,9 @@ module.exports.getInterfaceAddresses = () => [
 ];
 absent(module.exports, [
   "getFreeMem",
-  "getHomeDirectory",
   "getHostname",
   "getLoadAvg",
   "getPriority",
-  "getTotalMem",
   "getUptime",
   "getUserInfo",
   "setPriority",

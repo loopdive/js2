@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8394, #9566) The slots that a loop writes, and which pass of it one has its value from. */
-import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { forEachInstrDeep, type IrFunction, type IrInstrForLoop, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { usersIn } from "../packed/reading.js";
 import { type IrLoop, type SlotDef, type SlotSsa, type SlotValue, unguarded } from "./slot-ssa.js";
 import { definitionsOf } from "./value-ranges.js";
@@ -60,4 +60,53 @@ export function slotsWrittenIn(loop: IrLoop): ReadonlySet<number> {
     if (instr.kind === "slot.write") written.add(instr.slotIndex);
   });
   return written;
+}
+
+/** The first input of a loop header is the definition before the first turn. */
+export function initialLoopValue(read: IrValueId, loop: IrLoop, ssa: SlotSsa) {
+  const reaching = ssa.reaching.get(read);
+  const header = reaching && unguarded(reaching);
+  if (header?.kind !== "merge" || header.loop !== loop) return;
+  const first = unguarded(header.inputs[0]!);
+  if (first.kind === "write") return first.write.value;
+}
+
+/** A single numeric increment without other effects. */
+export function incrementsSlot(loop: IrInstrForLoop, slot: number): boolean {
+  if (loop.update.length !== 4) return false;
+  const [read, step, add, write] = loop.update;
+  return (
+    read?.kind === "slot.read" &&
+    read.slotIndex === slot &&
+    step?.kind === "const" &&
+    step.value.kind === "f64" &&
+    step.value.value === 1 &&
+    add?.kind === "binary" &&
+    add.op === "f64.add" &&
+    add.lhs === read.result &&
+    add.rhs === step.result &&
+    write?.kind === "slot.write" &&
+    write.slotIndex === slot &&
+    write.value === add.result
+  );
+}
+
+/** A constant upper bound and a unit step. The caller checks the initial write and the body. */
+export function unitStrideHead(loop: IrInstrForLoop) {
+  if (loop.params?.length || loop.cond.length !== 3) return;
+  const [i, bound, test] = loop.cond;
+  if (
+    i?.kind !== "slot.read" ||
+    bound?.kind !== "const" ||
+    bound.value.kind !== "f64" ||
+    test?.kind !== "binary" ||
+    test.op !== "f64.lt" ||
+    test.result !== loop.condValue ||
+    test.lhs !== i.result ||
+    test.rhs !== bound.result ||
+    !incrementsSlot(loop, i.slotIndex)
+  )
+    return;
+  const count = bound.value.value;
+  if (Number.isInteger(count)) return { counter: i.slotIndex, read: test.lhs, count };
 }

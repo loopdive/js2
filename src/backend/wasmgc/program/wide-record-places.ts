@@ -31,7 +31,7 @@ import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalKeyRows, literalName } from "./literal-property-key.js";
 import { type KeyRow, setKeyRows } from "./operand-start.js";
 import { accessLocals } from "./wide-record-access.js";
-import { hasRow, PLACE, rowOf, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { comparable, hasRow, matchesReference, PLACE, rowOf, SHAPE, type WideLayout } from "./wide-record-layout.js";
 
 /** The record in parameter 0 and its shape. Leaves the block for anything else, also for a record without a shape. */
 export const loadWideRecord = (d: WideLayout, owner: number, shape: number): NeutralInstr[] => [
@@ -54,7 +54,7 @@ export function placeAccess(d: WideLayout, place: number) {
   const { at, locals } = accessLocals(d, first);
   const { at: own, locals: ownLocals } = localSlotTable(first + locals.length, {
     shape: { name: "shape", type: nullableRef(d.shape) },
-    keys: { name: "keys", type: nullableRef(d.keys) },
+    keys: { name: "keys", type: nullableRef(d.values) },
     row: i32Local("row"),
   });
   const rowIn = (field: number): NeutralInstr[] => [get(place), recordGet(d.place, field)];
@@ -68,9 +68,9 @@ export function placeAccess(d: WideLayout, place: number) {
       miss,
       get(own.keys),
       get(own.row),
-      { op: "sequence.get", type: d.keys },
-      get(1),
-      { op: "object.same" },
+      { op: "sequence.get", type: d.values },
+      comparable,
+      ...matchesReference(1),
       eqz,
       miss,
       ...hit,

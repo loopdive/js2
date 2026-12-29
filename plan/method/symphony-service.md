@@ -78,7 +78,7 @@ the PR head and check rollup:
   the claimable queue.
 
 PR polling errors are logged without changing issue state. The standalone
-`issues:pr-status` poller remains useful for non-Symphony issues, but Symphony
+`issues:pr-status` pass remains useful for non-Symphony issues, but Symphony
 does not depend on it for its own workers.
 
 ## Agent Lanes

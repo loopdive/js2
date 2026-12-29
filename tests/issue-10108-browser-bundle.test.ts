@@ -12,6 +12,37 @@ import websiteConfig from "../website/playground/vite.config.js";
 
 const PAGE_GLOBALS = { TextDecoder, TextEncoder, URL, WebAssembly, crypto, performance, setTimeout };
 
+// Follow static imports only. Vite builds workers separately, and the compiler is needed at first compile.
+it("the editor can start without the compiler, its Intl data or the TypeScript emitter", async () => {
+  const { metafile } = await build({
+    entryPoints: ["website/playground/main.ts"],
+    bundle: true,
+    format: "esm",
+    write: false,
+    metafile: true,
+    packages: "external",
+    external: ["*.css"],
+    plugins: [
+      {
+        name: "editor startup",
+        setup({ onResolve }) {
+          onResolve({ filter: /.*/ }, ({ path, kind }) => {
+            if (kind === "dynamic-import" || path.includes("?")) return { path, external: true };
+          });
+        },
+      },
+    ],
+  });
+  const paths = Object.keys(metafile.inputs);
+  expect(paths).toContain("website/playground/program.ts");
+  expect(paths).not.toContain("src/index.ts");
+  expect(paths).not.toContain("src/stdlib/generated/intl-library.ts");
+  const eager = Object.values(metafile.inputs).flatMap(({ imports }) =>
+    imports.filter(({ kind }) => kind === "import-statement").map(({ path }) => path),
+  );
+  expect(eager).not.toContain("typescript");
+});
+
 it("the compiler's bundle for browsers finds each name that it imports, and loads without Node's globals", async () => {
   const { resolve } = await websiteConfig({ command: "build", mode: "production" });
   const standIns: Record<string, string> = resolve.alias;

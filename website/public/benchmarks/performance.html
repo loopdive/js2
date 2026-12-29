@@ -200,6 +200,10 @@
         The unchanged JavaScript parser from npm reads its own 230 kB of source, in Node.js, in Wasmtime and as a native
         program. Cold starts with opening the parser's file in a new process.
       </p>
+      <p>
+        For WasmGC there is a second build, trained on sample runs: js2 records which functions and branches run most
+        while Acorn parses files of two other packages, esbuild and Axios, and compiles it again with that knowledge.
+      </p>
       <benchmark-table section="acorn" columns="cold warm"></benchmark-table>
     </section>
 
