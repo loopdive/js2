@@ -2,10 +2,13 @@
 /** (#10366) A straight-line body may initialize unused locals, move the
  * input between slots and carriers, and join it to the empty string. */
 import { immutableConcat, isDirectUnitCall, isPlainCarrier } from "../core/node-questions.js";
+import { assigningArms } from "../core/statements.js";
 import type { IrUnitId } from "../identity.js";
-import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
+import type { IrFunction, IrInstr, IrInstrCall, IrInstrIf, IrValueId } from "../nodes.js";
 import { NewValues } from "./new-values.js";
+import { projectConversion } from "./project-conversion.js";
 import { rewriteBlocks } from "./rewriting.js";
+import { plainSlotsToValues } from "./slots-to-values.js";
 
 type Text = "empty" | "input" | undefined;
 
@@ -63,7 +66,7 @@ export function guardedStringCall(call: IrInstrCall, fresh: NewValues, out: IrIn
   const thenValue =
     call.resultType?.kind === "string" ? fresh.intrinsic("js.value.as_string", input, call, then) : input;
   const elseValue = fresh.next();
-  out.push({
+  const guard: IrInstrIf = {
     kind: "if",
     cond,
     then,
@@ -73,13 +76,18 @@ export function guardedStringCall(call: IrInstrCall, fresh: NewValues, out: IrIn
     result: call.result,
     resultType: call.resultType,
     site: call.site,
-  });
+  };
+  out.push(guard);
+  return guard;
 }
 
 /** (#10374) Inline just the string case after fixing the argument count.
  * Earlier expansion could push the body over the scalarization budget. */
-export function withStringGuards(fn: IrFunction, identities: ReadonlySet<IrUnitId>) {
+export function withStringGuards(original: IrFunction, identities: ReadonlySet<IrUnitId>) {
+  // An assignment in a short-circuit test can supply the argument through a local.
+  const fn = plainSlotsToValues(original, true);
   const fresh = new NewValues(fn.valueCount);
+  let guard: IrInstrIf | undefined;
   const blocks = rewriteBlocks(fn, (i, out) => {
     if (
       isDirectUnitCall(i) &&
@@ -88,8 +96,24 @@ export function withStringGuards(fn: IrFunction, identities: ReadonlySet<IrUnitI
       i.result !== null &&
       (i.resultType?.kind === "string" || isPlainCarrier(i.resultType))
     )
-      guardedStringCall(i, fresh, out);
-    else out.push(i);
+      guard = guardedStringCall(i, fresh, out);
+    else if (
+      i.kind === "slot.write" &&
+      i.alloc === undefined &&
+      guard &&
+      out.at(-1) === guard &&
+      i.value === guard.result &&
+      isPlainCarrier(guard.resultType)
+    ) {
+      // For x && (t = f(x)), keep the assignment on each path. The hit can
+      // now reuse the truth of x, while the miss still tests the call result.
+      out[out.length - 1] = {
+        ...guard,
+        ...assigningArms(guard, i.slotIndex, i.site),
+      };
+    } else out.push(i);
   });
-  return blocks === fn.blocks ? fn : { ...fn, blocks, valueCount: fresh.valueCount };
+  return blocks === fn.blocks
+    ? original
+    : projectConversion({ ...fn, blocks, valueCount: fresh.valueCount }, "js.value.to_boolean", true);
 }
