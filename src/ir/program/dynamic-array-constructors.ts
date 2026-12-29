@@ -13,6 +13,7 @@
  * The values of both are already evaluated (the front end, left to right), and defining them after is the same: a
  * fresh array runs no program code on a define (CreateDataProperty, never [[Set]], so no setter of Array.prototype).
  */
+import { ARRAY_LITERALS } from "../../shared/contracts/array-literals.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { createIndex } from "./dynamic-index-operations.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -54,8 +55,28 @@ export function arrayOfArguments(b: ObjectStaticBuilders, call: BuiltinCall, res
   return [list.count, ...emptyArray(b, result), ...list.each((value, index) => [createIndex(result, index, value)])];
 }
 
-/** (#7579) The front end's array literal call (`ARRAY_LITERAL_HELPER`): its length, then index-value pairs. */
-export function dynamicArrayLiteral(instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+/** Literal operands are length, then index-value pairs. Even a trailing hole changes the required length. */
+export function denseLiteralValues(
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  { args }: LiteralCall,
+): IrValueId[] | undefined {
+  const count = (args.length - 1) / 2;
+  const matches = (at: number, expected: number) => {
+    const d = definitions.get(args[at]!);
+    return d?.kind === "const" && d.value.kind === "f64" && d.value.value === expected;
+  };
+  if (count < 1 || count > ARRAY_LITERALS.length || !Number.isInteger(count) || !matches(0, count)) return;
+  const values: IrValueId[] = [];
+  for (let i = 0; i < count; i++) {
+    if (!matches(2 * i + 1, i)) return;
+    values.push(args[2 * i + 2]!);
+  }
+  return values;
+}
+
+export function dynamicArrayLiteral(instr: LiteralCall, definitions: ReadonlyMap<IrValueId, IrInstr>): IrInstr[] {
+  const values = denseLiteralValues(definitions, instr);
+  if (values) return [realmCall(ARRAY_LITERALS[values.length - 1]!, values, instr.result!)];
   const [length, ...pairs] = instr.args as [IrValueId, ...IrValueId[]];
   return [
     realmCall("js.object.create-array", [length], instr.result!),
