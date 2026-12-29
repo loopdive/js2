@@ -2,15 +2,17 @@
 //
 // Runs the machine's own clang on a translated module and the runtime beside it.
 
-import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { sharedBytesModule } from "./shared-bytes-module.js";
 import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
-import { findClang, madeFor, NativeBuildError, run } from "./clang.js";
+import { type LlvmObjects, madeFor, NativeBuildError, run, selectClang } from "./clang.js";
+import { llvmObjectStore, type NativeObjectStore } from "./llvm-objects.js";
 import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
-import { SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { threadWaitC } from "./thread-wait-c.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
@@ -35,6 +37,10 @@ export function linkFlags(system: string): string[] {
 }
 
 export interface NativeOptions {
+  /** Native code defaults to clang -O3. Development builds skip the optimizer. */
+  readonly optimize?: boolean;
+  /** The CLI can keep the objects of the LLVM translation units. C headers and link inputs stay live. */
+  readonly objects?: NativeObjectStore;
   /** clang's name of the processor. Without it the program is made for the one it is built on. */
   readonly cpu?: string;
   readonly compiler?: string;
@@ -86,14 +92,17 @@ export function nativeSources(
   { webgpu, library }: Pick<NativeOptions, "webgpu" | "library"> = {},
 ): Record<string, string> {
   const text = moduleToLlvm(binary, main.entries, system, library?.module);
-  const shares = text.includes(`@${SHARED_BYTES_PREFIX}`);
-  if (shares && system.includes("windows"))
+  const threads = text.includes("@js2_ask_threads(") ? nativeThreads(binary, system) : undefined;
+  const modules = { "program.ll": text, ...threads?.modules };
+  const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
+  const shares = threads !== undefined || text.includes(`@${SHARED_BYTES_PREFIX}`);
+  const direct = uses("declare i32 @js2_atomic_");
+  const waits = shares || direct;
+  if (waits && system.includes("windows"))
     throw new NativeBuildError(
       "native programs that share memory between threads can be built on Linux and macOS, not on Windows yet",
     );
-  const threads = text.includes("@js2_ask_threads(") ? nativeThreads(binary, system) : undefined;
-  const modules = { "program.ll": text, ...threads?.modules };
-  if (webgpu === undefined && Object.values(modules).some((module) => module.includes("@js2_webgpu(")))
+  if (webgpu === undefined && uses("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   return {
     ...modules,
@@ -103,6 +112,8 @@ export function nativeSources(
       RUNTIME_C,
       WASI_RUNTIME_C,
       ...(shares ? [SHARED_BYTES_C] : []),
+      ...(direct ? [threadWaitC(shares)] : []),
+      ...(waits ? [ATOMIC_WAIT_C] : []),
       ...(threads ? [threads.host] : []),
       ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
       main.text,
@@ -117,23 +128,32 @@ export function nativeSources(
 export function buildExecutable(
   binary: Uint8Array,
   output: string,
-  { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu, library }: NativeOptions = {},
+  {
+    cpu = "native",
+    compiler: wanted = process.env.CC?.trim(),
+    webgpu,
+    library,
+    objects,
+    optimize = true,
+  }: NativeOptions = {},
   main: ProgramMain = COMMAND,
 ): { compiler: string } {
   if (existsSync(output) && statSync(output).isDirectory())
     throw new NativeBuildError(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
     );
-  const compiler = findClang(wanted);
+  const chosen = selectClang(wanted);
+  const { compiler } = chosen;
   const system = madeFor(compiler);
   const parts = nativeSources(binary, system, main, { webgpu, library });
   // Beside the result, so that it appears there finished or not at all.
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
   try {
-    for (const [name, part] of Object.entries(parts)) writeFileSync(join(folder, name), part);
-    const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu, system) : [])];
-    const inputs = [...Object.keys(parts).map((name) => join(folder, name)), ...(library?.link ?? [])];
+    const flags = [optimize ? "-O3" : "-O0", ...(webgpu ? webgpuFlags(webgpu, system) : [])];
+    const cache = objects && llvmObjectStore(objects, { ...chosen, flags: [...cpuFlags(cpu), ...flags, "-c"] });
+    const files = Object.entries(parts).map(([name, text]) => nativeInput(join(folder, name), name, text, cache));
+    const inputs = [...files, ...(library?.link ?? [])];
     runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);
     renameSync(unfinished, output);
   } finally {
@@ -143,7 +163,26 @@ export function buildExecutable(
   return { compiler };
 }
 
+/** The runtime depends on system headers. Only LLVM files are self-contained. */
+function nativeInput(source: string, name: string, text: string, cache?: LlvmObjects): string {
+  if (!cache || !name.endsWith(".ll")) {
+    writeFileSync(source, text);
+    return source;
+  }
+  const object = source + ".o";
+  const kept = cache.read(text, name);
+  if (kept) writeFileSync(object, kept);
+  else {
+    writeFileSync(source, text);
+    run(cache.tool.compiler, [...cache.tool.flags, source, "-o", object]);
+    cache.write(text, name, readFileSync(object));
+  }
+  return object;
+}
+
+const cpuFlags = (cpu: string) => [...FLAGS, `${PROCESSOR_FLAG}=${cpu}`];
+
 /** Runs `compiler` for the processor `cpu` with the flags that give the numbers of JavaScript. */
 export function runClang(compiler: string, args: readonly string[], cpu = "native"): void {
-  run(compiler, [...FLAGS, `${PROCESSOR_FLAG}=${cpu}`, ...args]);
+  run(compiler, [...cpuFlags(cpu), ...args]);
 }

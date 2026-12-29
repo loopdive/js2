@@ -2,7 +2,7 @@
 //
 // (#8360) JSON.rawJSON, JSON.isRawJSON and JSON.stringify of a raw JSON object on the Prepared path, against node.
 import { afterAll, describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 afterAll(yieldToRpc);
 
@@ -11,6 +11,8 @@ const ATTEMPT = `var out = "";
   function attempt(run) { try { add(run()); } catch (e) { add(e.name + (e instanceof SyntaxError)); } }`;
 
 const PROGRAMS: Readonly<Record<string, string>> = {
+  "computed rawJSON preserves the exact text": `
+    var key = "raw" + "JSON"; add(JSON.stringify([JSON[key]("1e2")]));`,
   "the texts rawJSON takes and refuses": `
     ["", "\\t1", "1\\n", "1\\r", " 1", "1 ", "[]", "{}", "[", "1]", "nope", "01", "1.5e3", '"a\\\\n"', '"a', "-", "null", "true"]
       .forEach(function (text) { attempt(function () { return JSON.rawJSON(text).rawJSON; }); });`,
@@ -45,13 +47,4 @@ describe("#8360 raw JSON", { timeout: 200_000 }, () => {
     it(name, async () => {
       await agreesWithNode(`${ATTEMPT}\n${program}\nout;`, true, runnerOptions());
     });
-
-  // JSON.stringify looks for a raw object only where the source spells `rawJSON`; no other program can make one.
-  it("aborts at a call of rawJSON by a name the source does not spell", async () => {
-    await abortsAtRunTime(
-      `var key = "raw" + "JSON"; JSON.stringify([JSON[key]("1")]);`,
-      runnerOptions(),
-      "call through a value of a built-in the realm cannot call",
-    );
-  });
 });

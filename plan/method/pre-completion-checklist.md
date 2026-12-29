@@ -33,9 +33,8 @@ Local validation happens AFTER merging main into your branch, but **full test262
 ## Terminate after PR open
 
 12. [ ] Write agent-status file with `state: ci-wait, pr: N` so the dispatch loop sees you as in-flight
-13. [ ] **Terminate** — the monitor watches CI and auto-merges when green. You do not need to wait.
+13. [ ] **Terminate** — the server enqueues the PR when its checks are green. You do not need to wait, and nobody polls.
     - If CI comes back red and needs a fix, the tech lead will respawn you with context from the issue file
-    - Do NOT poll ci-status yourself — the monitor owns that
 
 ## What NOT to do
 

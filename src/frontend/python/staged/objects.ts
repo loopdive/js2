@@ -7,7 +7,17 @@ import type { Evaluator } from "./evaluator.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { descriptorOf } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
-import { type Arguments, bool, type Cells, ClassObject, Instance, NONE, typeName, type Value } from "./values.js";
+import {
+  type Arguments,
+  bool,
+  type Cells,
+  ClassObject,
+  Instance,
+  isSet,
+  NONE,
+  typeName,
+  type Value,
+} from "./values.js";
 
 /** Each takes the object that it is about first. */
 type Methods = Readonly<
@@ -42,7 +52,7 @@ function cellsOf(object: Value, name: string, at: Node): Cells {
 /** Python checks abstractness at allocation, including explicit object.__new__ calls. */
 export function newObject(type: ClassObject, at: Node): Instance {
   const missing = type.cells.get("__abstractmethods__");
-  if (missing && missing.kind !== "set") return refuse("expected a set of abstract methods", at);
+  if (missing && !isSet(missing)) return refuse("expected a set of abstract methods", at);
   if (missing?.cells.size) {
     const names = missing
       .inOrder()

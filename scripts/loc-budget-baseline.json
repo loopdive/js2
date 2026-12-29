@@ -1,21 +1,21 @@
 {
   "generated": "2026-12-28",
   "threshold": 1500,
-  "totalCeiling": 644869,
+  "totalCeiling": 649886,
   "files": {
     "src/compiler/early-errors/node-checks.ts": 1968,
     "src/frontend/python/staged/numpy/generated/sources.ts": 7118,
     "src/ir/builder.ts": 1963,
     "src/ir/core/nodes.ts": 2417,
-    "src/ir/from-ast.ts": 15710,
+    "src/ir/from-ast.ts": 15698,
     "src/ir/modules/module-bindings.ts": 2421,
     "src/ir/prepared-program/program-consumer.ts": 1502,
     "src/ir/prepared-program/program-source.ts": 1608,
     "src/ir/propagate.ts": 1517,
     "src/ir/runtime/manifest.ts": 2252,
-    "src/node-library/generated/node-files.ts": 2068,
+    "src/node-library/generated/node-files.ts": 2110,
     "src/runtime/contracts/native-realm-catalog.ts": 2288,
     "src/stdlib/generated/intl-library.ts": 1589,
-    "src/stdlib/generated/python-library.ts": 4783
+    "src/stdlib/generated/python-library.ts": 5196
   }
 }

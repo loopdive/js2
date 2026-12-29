@@ -1,9 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The body of a function once more, for a second version of it. */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { mapArray, mapNestedBuffers, type IrBlock, type IrFunction, type IrInstr, type IrSiteId } from "../nodes.js";
 import { forkAllocInInstr } from "./alloc-discipline.js";
+
+/** valueCount is the next free id. Earlier passes can leave holes, and
+ * the code size budget counts the definitions left in this body. */
+export function fitsValueBudget(fn: IrFunction, limit: number) {
+  return limit > 0 && (fn.valueCount <= limit || irValueTypes(fn).size <= limit);
+}
 
 /** Preserves the places of the source and gives a generated one its new owner. */
 function siteFor(site: IrSiteId | undefined, ownerUnitId: IrUnitId): IrSiteId | undefined {

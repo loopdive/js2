@@ -148,6 +148,13 @@ edits, not for shipping: Acorn parses about 9 times slower linked than compiled 
 slower for linear memory. `-O0` leaves out Binaryen, which would
 optimize the joined program as a whole and take most of the time that linking saves.
 
+A module of more than about 375,000 characters, such as a bundle, is cut into parts too, unless it uses a direct `eval`,
+`with`, decorators, `import.meta` or a top-level `using`, or changes an exported variable late. A bundle of CommonJS packages
+has its code in a few large functions, which stay whole. After an edit of such a file all its parts are compiled again.
+
+The command compiles parts in several threads at the same time, as many as the computer has processors and free memory
+for. For WasmGC it compiles the last part meanwhile.
+
 This works for WasmGC (the default target) and for linear memory (`--target linear`), where the finished parts are kept
 before their objects get addresses. No library for linear memory is shipped, so the first such build on a computer
 compiles it, which takes about half a minute; it is kept for all later ones. A program for WASI is compiled whole. A program is also compiled whole, with a
@@ -341,15 +348,19 @@ With `--target linear`: LLVM optimizes the finished module, then `wasm-opt` does
 faster and larger, and the build takes longer. Memory, exports and imports stay the same.
 
 It needs `clang` 18 or newer that can make WebAssembly (Debian and Ubuntu: `apt install clang`, macOS:
-`brew install llvm`; Apple's own clang cannot). The variable `CC` names another one. Without such a clang the
+install `llvm` with Homebrew if the installed clang lacks the `wasm32` target). The variable `CC` names another one. Without such a clang the
 build fails, as it does with `-O0`, `--prefer quick-build`, a source map or another target: LLVM is never left
-out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. `--cache-dir`
-keeps no finished program, because it does not know which clang made it. With the `compile()` API it is
+out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. With the `compile()` API it is
 `{ target: "linear", optimizer: "llvm" }`, which also turns `optimize` on.
 
 ```bash
-js2wasm app.js --target linear --optimizer llvm
+js2wasm app.js --target linear --optimizer llvm --prefer fast -O4 --cache-dir .js2-cache
 ```
+
+With `--cache-dir`, js2 checks the selected clang and its effective arguments before reusing a finished build.
+When only the data changes and the LLVM text stays identical, js2 can reuse clang's object and link it with
+the new data. Custom compiler commands that js2 cannot identify skip both caches. A working clang with
+WebAssembly support is still required.
 
 ## Target flags
 
@@ -665,20 +676,56 @@ costs](run-time-code.md).
 
 ### `--js-string-builtins`
 
-With `--target standalone`: a string that JavaScript passes to an export
-or gets from one is copied in one call, by the engine's own `wasm:js-string`
-functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`. Off by default, because the module then has two
-imports and runs only in an engine that has these functions, such as Chrome 130 or
-Node 22.24. The third argument is needed (`instantiateWasm` passes it itself):
+On `standalone` and `linear`, use JavaScript strings at the JS host boundary.
+This option is off by default. It requires a JS engine with `wasm:js-string`
+and WasmGC arrays, including for the linear adapter. Leave it off for native
+and WASI hosts. The default linear target still needs no GC arrays.
 
 ```js
-await WebAssembly.instantiate(bytes, imports, { builtins: ["js-string"] });
+const result = await compile(source, { target: "linear", jsStringBuiltins: true });
+const host = buildCompiledImports(result);
+const { instance } = await instantiateWasm(result.binary, host.env);
+host.setInstance(instance);
+const api = wrapCompiledExports(result, instance);
 ```
 
-It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs in
-Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
-they are. `--target linear` refuses the option: strings are always copied through its
-memory there, which needs no import.
+For fixed, required scalar signatures such as `join(a: string, b: string): string`,
+the Wasm export accepts and returns strings as `externref`. Use the wrapper for
+dynamic values, default arguments, nested strings and exception handling. Page
+calls and callbacks use `env.__page_text` for string payloads alongside the
+numeric protocol for headers and handles. The host still controls page access.
+
+`instantiateWasm` enables the engine builtins. With your own loader, pass
+`{ builtins: ["js-string"] }` to WebAssembly compilation or instantiation.
+The engine copies UTF-16 code units at the boundary. Internal string layouts
+stay unchanged. The linear adapter uses a temporary packed array and retains
+at most 128 KiB of array data per instance for reuse. Larger arrays are temporary.
+
+### `--direct-intl`
+
+On JS hosts, `directIntl: true` enables direct constructor and method imports for
+`Intl.NumberFormat`, `Intl.DateTimeFormat` and `Intl.Collator`. Each declaration
+creates its own formatter in the host realm. A private Wasm `externref` global
+keeps it alive for repeated calls in that instance. The JS runtime supplies the
+imports through `buildCompiledImports`. Use `instantiateWasm` and
+`wrapCompiledExports` as above. The option enables the JS string adapter on
+specialized modules and needs the same engine support on both targets.
+
+```ts
+const amount = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+export function price(value: number): string {
+  return amount.format(value);
+}
+```
+
+The compiler specializes private top-level `const` declarations in single-file
+programs with literal locales and options. Calls must be `format(number)` or
+`compare(string, string)`. A receiver that escapes, a dynamic configuration,
+a different Intl method, or an unsupported use leaves the internal library in
+place. The optimization also skips programs with exception handlers, source
+maps, restricted clocks or hardened built-ins. Assume stable standard host
+methods. Locale data, defaults, time zones and errors come from the host.
+WASI and native builds ignore the option.
 
 ### `--hide-time`
 
@@ -700,6 +747,14 @@ or newer; set `CC` for a certain one. The program needs
 nothing: arguments, environment, standard input, files and timers work as in a WASI command
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
 directories.
+
+For a development build, use `--native -O0` or `--native --prefer quick-build`. Both skip Binaryen and
+use clang `-O0` for the program and runtime. For a production build, `--native --prefer fast -O4` uses
+Binaryen at level 4 and clang at the normal native level of `-O3`.
+
+With `--cache-dir`, js2 can reuse each native object compiled from unchanged LLVM text with the same clang,
+optimization level and processor settings. The C runtime is rebuilt against the current system headers and the executable
+is linked again.
 
 - Linux, macOS and Windows. It is tested on Linux and Windows with an x86-64 processor and on macOS with an ARM one.
 

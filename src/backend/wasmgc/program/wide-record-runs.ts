@@ -4,7 +4,7 @@
 // as one step (`wide-record-fills.ts`). Their values must be free of effects, so that all can be computed first.
 import { globalGet, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { FRESH_RECORD_OPERANDS } from "../../../shared/contracts/ordinary-record-layout.js";
-import type { GlobalDef } from "../../../wasm/model/module-records.js";
+import type { GlobalDef, InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import {
@@ -17,7 +17,7 @@ import {
 } from "../../../wasm/physical/packed-code.js";
 import { rowsBetween, writtenLocal } from "../../../wasm/physical/packed-lists.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { calleeIn } from "../../../wasm/physical/validate-module.js";
+import { calleeIn, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { undefinedRows } from "./predicate-entries.js";
 import { fillerType, fillGlobal, learnerType, wideFiller, wideFillLearner } from "./wide-record-fills.js";
@@ -48,15 +48,7 @@ export interface Run {
   readonly definitions: readonly number[];
 }
 
-const PURE: ReadonlySet<string> = new Set([
-  "local.get",
-  "global.get",
-  "i32.const",
-  "f64.const",
-  "integer.box",
-  "object.null",
-  "value.null",
-]);
+const OPERANDS = new Set(["local.get", "global.get", "i32.const", "f64.const", "object.null", "value.null"]);
 
 /** Whether the rows from `start` to `end` can read what a local of `written` had before them. */
 function mayRead(code: PackedCode, start: number, end: number, written: ReadonlySet<number>): boolean {
@@ -75,7 +67,8 @@ interface RunFacts {
   readonly calls: AssignmentCalls;
   readonly calleeOf: (row: number) => number | undefined;
   readonly isKey: (global: number) => boolean;
-  readonly isPure: (row: number) => boolean;
+  readonly isOperand: (row: number) => boolean;
+  readonly booleanBox: number | undefined;
 }
 
 /**
@@ -89,8 +82,8 @@ class RunReader {
   readonly definitions: number[] = [];
   /** What a local has, in terms of the locals at the start. */
   private readonly known = new Map<number, readonly number[]>();
-  /** The locals that the assignments use for themselves. */
-  readonly scratch = new Set<number>();
+  /** Assignment scratch masks any preceding definition until a new one replaces it. */
+  scratch = new Set<number>();
 
   constructor(private readonly facts: RunFacts) {}
 
@@ -99,26 +92,29 @@ class RunReader {
     return this.group(row, end) ?? this.assignment(row, end) ?? this.definition(row, end);
   }
 
-  /** `rows` as values at the start of the run. */
+  /** One operand at the start of the run, optionally boxed. */
   private atStart(rows: readonly number[]): readonly number[] | undefined {
-    const { code, isPure } = this.facts;
-    const out: number[] = [];
-    for (const row of rows) {
-      const local = code.is(row, "local.get") ? code.word(row, 0) : undefined;
-      if (!isPure(row) || (local !== undefined && this.scratch.has(local))) return;
-      out.push(...((local !== undefined && this.known.get(local)) || [row]));
+    const { code, isOperand, booleanBox, calleeOf } = this.facts;
+    const [row, box] = rows;
+    if (row === undefined || rows.length > 2 || !isOperand(row)) return;
+    if (box !== undefined && !code.is(box, "integer.box")) {
+      // Extend an existing fill only. Starting new ones for leading flags displaces other constructors' fixed keys.
+      if (this.keys.length < MIN_WRITES || booleanBox === undefined || calleeOf(box) !== booleanBox) return;
+      if (!code.is(row, "i32.const", 0) && !code.is(row, "i32.const", 1)) return;
     }
-    return out;
+    if (!code.is(row, "local.get")) return rows;
+    const local = code.word(row, 0);
+    if (this.scratch.has(local)) return;
+    const value = this.known.get(local);
+    return value ? [...value, ...rows.slice(1)] : rows;
   }
 
   private definition(start: number, end: number): number | undefined {
-    const { code, isPure } = this.facts;
-    let write = start;
-    while (write < end && isPure(write)) write++;
-    if (write === end || !code.is(write, "local.set")) return;
-    // Two instructions make one value only as a constant and its box.
-    const single = write === start + 1 || (write === start + 2 && code.is(write - 1, "integer.box"));
-    const value = single ? this.atStart(rowsBetween(start, write)) : undefined;
+    const { code } = this.facts;
+    if (start + 1 >= end) return;
+    const write = code.is(start + 1, "local.set") ? start + 1 : start + 2;
+    if (write >= end || !code.is(write, "local.set")) return;
+    const value = this.atStart(rowsBetween(start, write));
     const local = code.word(write, 0);
     if (!value || local === this.receiver) return;
     this.definitions.push(...rowsBetween(start, write + 1));
@@ -129,7 +125,7 @@ class RunReader {
 
   /** The try of several keys at once, with the single assignments in its other arm. */
   private group(start: number, end: number): number | undefined {
-    const { code, calls, calleeOf, isPure } = this.facts;
+    const { code, calls, calleeOf, isOperand } = this.facts;
     const at = start + FRESH_RECORD_OPERANDS + 2;
     if (at + 1 >= end || !code.is(at + 1, "if")) return;
     const target = calleeOf(at);
@@ -137,10 +133,19 @@ class RunReader {
     const [then, otherwise] = code.nestedIn(at + 1) as Iterable<number>;
     if (!code.isEmpty(then!) || otherwise === undefined) return;
     // Each operand is one instruction, so that nothing else is skipped with the call.
-    if (!rowsBetween(start, at).every((row) => !code.is(row, "integer.box") && isPure(row))) return;
+    if (!rowsBetween(start, at).every(isOperand)) return;
+    // The entire group stays in the original code on a miss, including the locals written in its first assignments.
+    const { receiver, scratch } = this;
+    const count = this.keys.length;
+    this.scratch = new Set(scratch);
     for (let row = code.start(otherwise); row < code.end(otherwise); ) {
       const next = this.assignment(row, code.end(otherwise));
-      if (next === undefined) return;
+      if (next === undefined) {
+        this.keys.length = this.values.length = count;
+        this.receiver = receiver;
+        this.scratch = scratch;
+        return;
+      }
       row = next;
     }
     return at + 2;
@@ -172,7 +177,6 @@ class RunReader {
         const local = writtenLocal(code, row);
         if (local === undefined) return;
         this.scratch.add(local);
-        this.known.delete(local);
       });
     return drop + 1;
   }
@@ -193,8 +197,11 @@ function findRun(facts: RunFacts, { list }: PackedFunction): Run | undefined {
   for (let start = code.start(list); start < last; start++) {
     const run = new RunReader(facts);
     let end = start;
-    let next = run.next(end, last);
-    while (next !== undefined && run.keys.length < FULL) next = run.next((end = next), last);
+    while (end < last && run.keys.length < FULL) {
+      const next = run.next(end, last);
+      if (next === undefined) break;
+      end = next;
+    }
     if (run.receiver === undefined) continue;
     const { keys, values, receiver, definitions } = run;
     if (keys.length < MIN_WRITES || mayRead(code, end, last, run.scratch)) return;
@@ -205,17 +212,19 @@ function findRun(facts: RunFacts, { list }: PackedFunction): Run | undefined {
 
 /** The run of each function that has one. */
 export function assignmentRuns(
-  mod: PackedStorage,
+  mod: PackedStorage & { invocationContext?: InvocationContextSlots },
   d: WideLayout,
   calls: AssignmentCalls,
 ): readonly (Run | undefined)[] {
   if (calls.isOrdinary === undefined) return [];
   const isUndefined = undefinedRows(mod, calls.undefinedGlobal);
+  const boolean = mod.invocationContext?.booleanDemand;
   const { code } = mod;
   const facts: RunFacts = {
     ...{ code, calls, calleeOf: calleeIn(mod) },
     isKey: (global) => literalPropertyKey(mod.globals[global] as GlobalDef<NeutralInstr>, d.hashedString),
-    isPure: (row) => PURE.has(code.name(row)) || isUndefined(row),
+    isOperand: (row) => OPERANDS.has(code.name(row)) || isUndefined(row),
+    booleanBox: boolean && physicalFunctionIndex(mod, boolean.box),
   };
   return mod.functions.map((fn) => findRun(facts, fn));
 }

@@ -30,6 +30,7 @@ import type { ProgramObjects } from "./dynamic-value-kinds.js";
  * and (#9722) whether it makes the object that emulates `undefined`.
  */
 type OwnObjectFacts =
+  | "mayFixNestedData"
   | "namesSymbol"
   | "isCommand"
   | "yieldsToHost"

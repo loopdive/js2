@@ -1,0 +1,65 @@
+name: Alarm when main turns red
+
+# (#10391) Most workflows that run on main only colour a list on GitHub red: native-messaging failed 85 times in a row
+# before anybody looked. When one of them turns from green to red, this writes the link to the run into
+# a standing PR. A Claude session subscribes to that PR, gets the comment as a message and hands it to a subagent.
+# scripts/main-red-alarm.mjs decides what counts as turning red.
+#
+# Not listed: the test262 workflows, which have an alarm and a retry of their own, and what only serves the queue.
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+      - Deploy GitHub Pages
+      - Differential test
+      - Refresh Benchmarks
+      - Refresh npm-compat
+      - Vacuity canary (advisory)
+      - issue-tests
+      - native programs (Linux, macOS, Windows)
+      - native-messaging smoke (real wasmtime)
+      - npm sample calls
+      - npm-compat staleness guard
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "A red run on main to raise the alarm for, whatever came before it"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  alarm:
+    # A fork's pull request can come from a branch named main too.
+    if: >-
+      github.repository == 'loopdive/js2' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (contains(fromJSON('["failure","timed_out","startup_failure"]'), github.event.workflow_run.conclusion) &&
+        github.event.workflow_run.event != 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/main-red-alarm.mjs
+            scripts/lib/gh-api-retry.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Tell the subscribed session if this run turned main red
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: node scripts/main-red-alarm.mjs

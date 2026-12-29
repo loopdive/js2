@@ -47,7 +47,7 @@ describe("the kernels on the benchmark page", () => {
 
   it("show linear memory, or why it has no time", () => {
     const rows = [row("fib", { linearUs: 2 }), row("loop", { linearProblem: "no loop left" })];
-    const [{ programs }] = groupsFor("linear", kernels([rows, rows]));
+    const [{ programs }] = groupsFor({ target: "linear", engine: "v8" }, kernels([rows, rows]));
     const lanes = Object.fromEntries(programs.map(({ name, lanes: [lane] }: any) => [name, lane]));
     expect(lanes["fib(30)"]).toMatchObject({ warm: 4, cold: 4 });
     expect(lanes["Sum of 1 million integers"]).toMatchObject({ warm: null, problem: "no loop left" });

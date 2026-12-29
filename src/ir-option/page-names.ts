@@ -15,7 +15,7 @@ const isOfPage = (type: ts.Type): boolean =>
   partsOf(type).some(({ symbol }) => symbol?.declarations?.some(isDomDeclaration));
 
 /** `node.name` or `node[key]`. */
-const isAccess = (node: ts.Node): node is ts.AccessExpression =>
+export const isAccess = (node: ts.Node): node is ts.AccessExpression =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
 /** Functions of `Object` and `Reflect` that find one member of their first argument, or write it. */
@@ -62,17 +62,16 @@ export function runTimeNames(
   const mayBeOfPage = (type: ts.Type): boolean =>
     isOfPage(type) || partsOf(type).some((part) => part.flags & unnamed || describesPage(part));
 
-  /** Whether `key` may stand for a name. A number does so only where an object of the page takes any name. */
-  const mayBeName = (key: ts.Expression, object: ts.Type): boolean =>
-    !ts.isStringLiteralLike(key) &&
-    (!(typeOf(key).flags & ts.TypeFlags.NumberLike) || (isOfPage(object) && object.getStringIndexType() !== undefined));
-
   /** The type of the object of which `node` finds, writes or deletes one member. */
   const searched = (node: ts.Node): ts.Type | undefined => {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) return typeOf(node.right);
     if (ts.isElementAccessExpression(node)) {
+      // A literal names its member without a type query, which can infer the whole receiver file.
+      if (ts.isStringLiteralLike(node.argumentExpression)) return;
       const object = typeOf(node.expression);
-      return mayBeName(node.argumentExpression, object) ? object : undefined;
+      if (!(typeOf(node.argumentExpression).flags & ts.TypeFlags.NumberLike)) return object;
+      // A number names a member only where the page's object accepts any name.
+      return isOfPage(object) && object.getStringIndexType() !== undefined ? object : undefined;
     }
     if (ts.isBindingElement(node))
       return node.propertyName && ts.isComputedPropertyName(node.propertyName) ? typeOf(node.parent) : undefined;

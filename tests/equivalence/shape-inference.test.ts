@@ -1,13 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  compileToWasm,
-  evaluateAsJs,
-  assertEquivalent,
-  buildImports,
-  compile,
-  readFileSync,
-  resolve,
-} from "./standalone-helpers.js";
+import { assertEquivalent, compileToWasm } from "./standalone-helpers.js";
 
 describe("Shape inference: array-like objects", () => {
   it("Array.prototype.indexOf.call on array-like object", async () => {
@@ -54,9 +46,10 @@ describe("Shape inference: array-like objects", () => {
         return Array.prototype.includes.call(obj, 99);
       }
     `;
-    const exports = await compileToWasm(src);
-    expect(exports.testFound()).toBe(1);
-    expect(exports.testMissing()).toBe(0);
+    await assertEquivalent(src, [
+      { fn: "testFound", args: [] },
+      { fn: "testMissing", args: [] },
+    ]);
   });
 
   it("Array.prototype.indexOf.call with multiple elements", async () => {

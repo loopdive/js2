@@ -134,8 +134,9 @@ export const opensBlock = (op: number) => OPERANDS.get(op)?.[0] === "block";
 /** end, and the delegate that ends a try. */
 export const closesBlock = (op: number) => op === 0x0b || op === 0x18;
 
-/** 0xFB (GC) sub-opcodes 0..30; absent entries have no immediate. */
+/** 0xFB (GC) */
 const GC_OPERANDS = new Map<number, Operand[]>([
+  ...range(0, 30, []),
   [0, ["type"]],
   [1, ["type"]],
   ...range(2, 5, ["type", "u32"]),
@@ -152,8 +153,9 @@ const GC_OPERANDS = new Map<number, Operand[]>([
   [25, ["byte", "u32", "heap", "heap"]],
 ]);
 
-/** 0xFC (misc) sub-opcodes 0..17; absent entries have no immediate. */
+/** 0xFC (misc) */
 const MISC_OPERANDS = new Map<number, Operand[]>([
+  ...range(0, 17, []),
   [8, ["u32", "u32"]],
   [9, ["u32"]],
   [10, ["u32", "u32"]],
@@ -164,8 +166,9 @@ const MISC_OPERANDS = new Map<number, Operand[]>([
   ...range(15, 17, ["u32"]),
 ]);
 
-/** 0xFD (vector) sub-opcodes 0..0x113, the relaxed ones included; absent entries have no immediate. */
+/** 0xFD (vector), including relaxed SIMD */
 const SIMD_OPERANDS = new Map<number, Operand[]>([
+  ...range(0, 0x113, []),
   ...range(0x00, 0x0b, ["memarg"]), // whole vectors, halves, splats
   ...range(0x0c, 0x0d, Array<Operand>(16).fill("byte")), // v128.const, i8x16.shuffle
   ...range(0x15, 0x22, ["byte"]), // extract_lane, replace_lane
@@ -173,16 +176,22 @@ const SIMD_OPERANDS = new Map<number, Operand[]>([
   ...range(0x5c, 0x5d, ["memarg"]), // v128.load32_zero, v128.load64_zero
 ]);
 
-/** By the prefix: the last sub-opcode, and what stands behind each. */
-const PREFIXED: ReadonlyMap<number, { readonly last: number; readonly operands: ReadonlyMap<number, Operand[]> }> =
-  new Map([
-    [0xfb, { last: 30, operands: GC_OPERANDS }],
-    [0xfc, { last: 17, operands: MISC_OPERANDS }],
-    [0xfd, { last: 0x113, operands: SIMD_OPERANDS }],
-  ]);
+/** 0xFE (threads). The fence has one reserved byte and the integer loads start at 16. */
+const ATOMIC_OPERANDS = new Map<number, Operand[]>([
+  ...range(0, 2, ["memarg"]),
+  [3, ["byte"]],
+  ...range(16, 78, ["memarg"]),
+]);
+
+const PREFIXED: ReadonlyMap<number, ReadonlyMap<number, Operand[]>> = new Map([
+  [0xfb, GC_OPERANDS],
+  [0xfc, MISC_OPERANDS],
+  [0xfd, SIMD_OPERANDS],
+  [0xfe, ATOMIC_OPERANDS],
+]);
 
 export const isDecodedPrefixedOpcode = (prefix: number, sub: number): boolean =>
-  sub <= (PREFIXED.get(prefix)?.last ?? -1);
+  PREFIXED.get(prefix)?.has(sub) ?? false;
 
 type InstructionVisitor = (offset: number, opcode: number, subopcode: number | undefined, fn: number) => void;
 
@@ -266,12 +275,8 @@ export function instructionReader(payload: Uint8Array, visit: InstructionVisitor
     const prefixed = PREFIXED.get(op);
     if (prefixed) {
       const sub = r.u32();
-      if (sub > prefixed.last) throw new Error(`the opcode 0x${op.toString(16)} ${sub} is not decoded`);
-      operands = prefixed.operands.get(sub);
-      visit?.(offset, op, sub, fn);
-    } else if (op === 0xfe) {
-      const sub = r.u32();
-      operands = ["memarg"]; // Every atomic operation but `atomic.fence`, which js2 does not write.
+      operands = prefixed.get(sub);
+      if (!operands) throw new Error(`the opcode 0x${op.toString(16)} ${sub} is not decoded`);
       visit?.(offset, op, sub, fn);
     } else if (op > 0xd6) throw new Error(`opcode 0x${op.toString(16)} is not decoded`);
     else {

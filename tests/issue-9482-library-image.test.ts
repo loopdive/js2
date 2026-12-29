@@ -46,6 +46,7 @@ describe("a build of a program that prints objects", { timeout: 120_000 }, () =>
   });
 
   it.each([
+    [`console.log({ found: [1].hasOwnProperty("7") });`, "{ found: false }\n"],
     [`console.log([new TextEncoder().encode("é").length]);`, "[ 2 ]\n"],
     [`const f = new Function("return typeof TextEncoder"); console.log({ a: 1 }, f());`, "{ a: 1 } function\n"],
     [`setTimeout((...a) => console.log(a), 2, 1); setTimeout(() => console.log("first"), 1);`, "first\n[ 1 ]\n"],
