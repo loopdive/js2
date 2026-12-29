@@ -31,7 +31,7 @@ import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalKeyRows, literalName } from "./literal-property-key.js";
 import { type KeyRow, setKeyRows } from "./operand-start.js";
 import { accessLocals } from "./wide-record-access.js";
-import { hasRow, PLACE, rowOf, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { comparable, hasRow, matchesReference, PLACE, rowOf, SHAPE, type WideLayout } from "./wide-record-layout.js";
 
 /** The record in parameter 0 and its shape. Leaves the block for anything else, also for a record without a shape. */
 export const loadWideRecord = (d: WideLayout, owner: number, shape: number): NeutralInstr[] => [
@@ -69,8 +69,8 @@ export function placeAccess(d: WideLayout, place: number) {
       get(own.keys),
       get(own.row),
       { op: "sequence.get", type: d.values },
-      get(1),
-      { op: "object.same" },
+      comparable,
+      ...matchesReference(1),
       eqz,
       miss,
       ...hit,
