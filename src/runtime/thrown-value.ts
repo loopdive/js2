@@ -30,6 +30,8 @@ export function readThrownValue(payload: unknown, exports: Exports): unknown {
   const read = (slot: number): string | undefined => {
     const length = open(payload, slot) as number;
     if (length < 0) return undefined;
+    const read = exports.__js2b_exception_text;
+    if (typeof read === "function") return read(0, length);
     let text = "";
     for (let index = 0; index < length; index++) text += String.fromCharCode(unit(index));
     return text;

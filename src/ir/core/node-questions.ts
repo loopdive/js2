@@ -13,7 +13,9 @@ import {
   type IrInstrCoerceToExternref,
   type IrInstrIf,
   type IrInstrIfStmt,
+  type IrInstrStringConcat,
   type IrTerminator,
+  type IrValueId,
 } from "./nodes.js";
 import {
   closureSignatureEquals,
@@ -48,6 +50,23 @@ export function matchesLiftedSignature(target: IrFunction, signature: IrClosureS
 /** The symbol of an intrinsic-bound call. */
 export function calledIntrinsic(instr: IrInstr): string | undefined {
   return instr.kind === "call" && instr.target.binding.kind === "intrinsic" ? instr.target.binding.symbol : undefined;
+}
+
+/** A concatenation that may be replaced before a backend takes ownership of it. */
+export function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConcat {
+  return (
+    instr?.kind === "string.concat" && (instr.concatMode ?? "immutable") === "immutable" && instr.provider === undefined
+  );
+}
+
+/** The single operand of an intrinsic that has no provider yet. */
+export const intrinsicInput = (i: IrInstr | undefined, id: string) =>
+  i?.kind === "intrinsic" && i.id === id && !i.provider && i.args.length === 1 ? i.args[0] : undefined;
+
+/** An empty string literal, possibly held in a carrier. */
+export function isEmptyString(i: IrInstr | undefined, defs: Pick<ReadonlyMap<IrValueId, IrInstr>, "get">) {
+  const value = i?.kind === "coerce.to_externref" ? defs.get(i.value) : i;
+  return value?.kind === "string.const" && !value.message && value.value === "";
 }
 
 /** Whether it asks of what kind a value is, which is no for an ordinary object. */
