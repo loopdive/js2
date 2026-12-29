@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of strings and regular expressions give and call.
+import { RE_FLAGS } from "../../../../runtime/contracts/regexp-bytecode.js";
 import { From, join, type Known, NUMBER, only, open, STRING, UNDEFINED } from "../known.js";
 import { argument, argumentsFrom, SYMBOL } from "../objects.js";
 import { type Call, callAdded, first, type Row } from "./calls.js";
@@ -19,6 +20,12 @@ const unlessDelegated =
   };
 
 const matches = ({ at, in: builtIns }: Call): Known => join(builtIns.match(at), only("null"));
+
+/** (§22.2.6.4) Each flag is an ordinary read on the receiver, even when the getter came from a descriptor. */
+export function regExpFlags({ self, at, in: { machine } }: Call): Known {
+  for (const [name] of RE_FLAGS) machine.read(self, name, at);
+  return STRING;
+}
 
 const replace = ({ args, at, in: { machine } }: Call): Known => {
   const more = join(only("string", "number", "undefined"), open("groups of a match", at, From.given));

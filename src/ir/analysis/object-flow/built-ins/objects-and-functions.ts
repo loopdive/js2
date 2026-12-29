@@ -151,12 +151,20 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
       more
         ? { listed, more: join(more, argumentsFrom(later, 0)) }
         : { listed: [...listed, ...later.listed], more: later.more };
-    // A function can be bound to itself.
-    const run = (role: string, later: Arguments, go: (args: Arguments) => Known): Known =>
-      builtIns.runs.run(role, { self: NONE, args: later, at, in: builtIns }, (call) => go(joined(call.args)));
+    // Two calls of a helper can make different wrappers at the same bind site. Only a wrapper can reenter itself.
+    const run = (role: string, go: (args: Arguments, from: ts.Node) => Known) => {
+      const result = machine.cellAt(at, role);
+      return (_: Known, later: Arguments, from: ts.Node) =>
+        builtIns.runs.runAt(result, { self: NONE, args: later, at, in: builtIns }, (call) =>
+          go(joined(call.args), from),
+        );
+    };
     const made = builtIns.function(at, "bound", {
-      call: (_, later, from) => run("bound", later, (args) => machine.call(target, own, args, from)),
-      construct: (_, later, from) => run("new bound", later, (args) => machine.construct(target, args, from)),
+      call: run("bound call", (args, from) => machine.call(target, own, args, from)),
+      construct: run("bound construction", (args, from) => {
+        machine.list(target, "construction through a bound function", from);
+        return machine.construct(target, args, from);
+      }),
     });
     machine.conversions.answersAs(made, target);
     return made;

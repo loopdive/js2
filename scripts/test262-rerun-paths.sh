@@ -18,6 +18,11 @@ if [ ! -f scripts/compiler-bundle.mjs ]; then
   git sparse-checkout disable
   bash scripts/build-test262-bundles.sh
 fi
+# The queue now checks Temporal too. Match the shard's library and source fallback
+# only after building this checkout's bundle, which determines the cache key.
+if [ -d .test262-cache/realm-library ] && node scripts/check-test262-realm-library.mjs; then
+  export TEST262_REALM_LIBRARY=compiled
+fi
 # The runner appends to its results file; start from an empty one.
 rm -f "benchmarks/results/$prefix-results-$label.jsonl"
 status=0

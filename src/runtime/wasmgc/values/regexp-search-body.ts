@@ -283,22 +283,14 @@ function searchStarts(type: TypeHandle): X {
   ]);
 }
 
-/** Stop before reading the end. The VM still decides whether an empty tail matches. */
-function skipUntil(type: TypeHandle, enabled: X, accepts: (unit: X) => X): X {
+/** Both search masks require every arm to consume a unit within a bounded
+ * prefix. With either mask active there is no match at the end of a slice. */
+function skipUntil(type: TypeHandle, enabled: X, proof: "mask" | "literal", accepts: (unit: X) => X): X {
   const unit: X = [get(SDATA), get(SOFF), get(I), { op: "i32.add" }, { op: "sequence.get_unsigned", type }];
+  const end = ge(read(I), read(SLEN));
+  const exhausted = proof === "mask" ? if_(end, [...c(0), { op: "return" }]) : brIf("try", end);
   return resolveLabels(
-    if_(
-      enabled,
-      block(
-        "try",
-        loop("skip", [
-          ...brIf("try", ge(read(I), read(SLEN))),
-          ...brIf("try", accepts(unit)),
-          ...inc(I),
-          ...br("skip"),
-        ]),
-      ),
-    ),
+    if_(enabled, block("try", loop("skip", [...exhausted, ...brIf("try", accepts(unit)), ...inc(I), ...br("skip")]))),
   );
 }
 
@@ -452,12 +444,14 @@ function scanPositions(operands: Operands, runResult: number): NeutralInstr[] {
             { op: "i32.gt_s" },
             { op: "br_if", depth: 1 },
             // Sticky searches must try the requested position, even on a mismatch.
-            ...skipUntil(strDataIdx, and(eqz(read(STICKY)), ge(read(LEADCH), c(0))), (unit) => eq(unit, read(LEADCH))),
+            ...skipUntil(strDataIdx, and(eqz(read(STICKY)), ge(read(LEADCH), c(0))), "literal", (unit) =>
+              eq(unit, read(LEADCH)),
+            ),
             ...(operands.filterAlternatives
-              ? skipUntil(strDataIdx, read(ALT_MATCH), (unit) => and(read(ALT_MATCH), shl(c(1), unit)))
+              ? skipUntil(strDataIdx, read(ALT_MATCH), "mask", (unit) => and(read(ALT_MATCH), shl(c(1), unit)))
               : []),
             ...(operands.filterAlternatives
-              ? skipUntil(strDataIdx, read(EXCLUDED), (unit) =>
+              ? skipUntil(strDataIdx, read(EXCLUDED), "mask", (unit) =>
                   eqz(andThen(ge(c(127), unit), and(read(EXCLUDED), shl(c(1), shrU(unit, c(2)))))),
                 )
               : []),

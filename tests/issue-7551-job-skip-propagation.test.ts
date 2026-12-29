@@ -240,6 +240,7 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
     expect(jobs.find((j) => j.name === "merge-ir-measurement")!.needs).toEqual([
       "compiler-path-measurement-plan",
       "test262-ir-measurement-shard",
+      "compile-realm-library",
     ]);
   });
 
@@ -260,10 +261,13 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
     expect(ancestors(jobs, "test262-ir-measurement-shard")).not.toContain("gate");
   });
 
-  it("the queue's IR shards do not wait for the Temporal library (#9413)", () => {
-    for (const event of ["merge_group", "push"] as const)
-      expect(runStates(jobs, event).get("compile-realm-library"), event).toBe("skipped");
-    expect(runStates(jobs, "schedule").get("compile-realm-library")).toBe("run");
+  it("queue and daily shards can use Temporal and still run if its build fails (#9413, #10335)", () => {
+    for (const event of ["merge_group", "push", "schedule"] as const) {
+      expect(runStates(jobs, event).get("compile-realm-library"), event).not.toBe("skipped");
+      const failed = runStates(jobs, event, new Set(["compile-realm-library"]));
+      expect(failed.get("test262-ir-measurement-shard"), event).not.toBe("skipped");
+      expect(failed.get("merge-ir-measurement"), event).not.toBe("skipped");
+    }
   });
 
   it("the model has teeth: the pre-fix IR conditions are flagged on schedule", () => {

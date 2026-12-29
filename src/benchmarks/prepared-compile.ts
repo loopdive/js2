@@ -40,10 +40,13 @@ export type PreparedBenchmarkTarget = "standalone" | "linear" | "wasi";
 
 /** A source graph and its entry file, as `compileMulti` takes them. */
 export interface PreparedBenchmarkProgram {
+  /** The source graph has already installed its private files. Give its modules guest URLs. */
+  readonly privateFs?: boolean;
   readonly files: Readonly<Record<string, string>>;
   readonly entry: string;
   /** A package graph resolved on disk keeps its import edges (`keyedProjectGraph`): bare specifiers need them. */
   readonly projectResolutions?: ProjectModuleResolutions;
+  readonly guestFiles?: Readonly<Record<string, string>>;
   /** Argument strings observed in a training run, never the result of a call. */
   readonly observedFunctionTexts?: readonly (readonly string[])[];
 }
@@ -71,6 +74,8 @@ export interface PreparedBenchmarkOptions extends BenchmarkProfiles {
    * and does not refuse the program. For a harness that checks the program's answers.
    */
   readonly unsupportedCode?: "throw";
+  /** A standalone comparison reads the guest error while the instance still owns its payload. */
+  readonly exceptionKindExport?: boolean;
   /** wasm-opt level; omitted, wasm-opt does not run. */
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
@@ -215,6 +220,7 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     target,
     prefer,
     laneWidth,
+    ...(program.privateFs ? { privateFs: true, guestFiles: program.guestFiles } : {}),
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     ...(forcedMisses ? { forcedMisses } : {}),
     ...(performanceReport ? { performanceReport } : {}),
@@ -228,6 +234,7 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     ...(options.truthinessProfiling ? { truthinessProfiling: options.truthinessProfiling } : {}),
     ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
     ...(options.unsupportedCode ? { unsupportedCode: options.unsupportedCode } : {}),
+    ...(options.exceptionKindExport ? { exceptionKindExport: true } : {}),
   });
 }
 

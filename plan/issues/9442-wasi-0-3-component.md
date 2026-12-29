@@ -80,3 +80,12 @@ The official Rust poll_oneoff_stdio test exposed a missing dependency. Polling s
 needs the stdin interface even when a command never imports fd_read. A small WAT
 regression test exercises this independently of the external suite. See
 [the measurement instructions](../../docs/wasi-compatibility.md).
+
+## December 28 follow-up on input and timers
+
+On [d06378f37a](https://github.com/loopdive/js2/actions/runs/52258426469/job/161606094592),
+input could arrive before the first timer and the pipe could close before the second.
+The driver now waits for the program to print `early` before writing the input and
+`late` before closing stdin. This preserves the asserted output with a slow startup.
+The [Wasmtime 52 smoke job on ea111ca3](https://github.com/loopdive/js2/actions/runs/52262320400/job/161618993044)
+passed, including the component test.

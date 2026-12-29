@@ -120,7 +120,8 @@ The IR path, the default, has these members itself. A program that takes more of
 - Texts are read and written as UTF-8, Latin-1 or `hex`. Bytes arrive as a `Uint8Array` whose
   `toString()` decodes them, without the other methods of Node's `Buffer`.
 - Errors have Node's `code` and message, such as `ENOENT: no such file or directory, open 'x'`.
-- `readSync` and `writeSync` go on from where the file is: they take no `position`.
+- `readSync` and `writeSync` take a `position`. Without one they go on from where the file is, and `readSync` may
+  then answer fewer bytes than the buffer holds before the end of the file.
 - `process.stdin` has `on`, `once`, `off` and their long names, `read`, `pause`, `resume`,
   `isPaused`, `destroy`, `setEncoding`, `fd`, `readableEnded` and `for await`; the events are `data`, `readable`,
   `end` and `close`. `stdout` and `stderr` have `write` and `fd`. There is no `pipe`.

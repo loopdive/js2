@@ -5,9 +5,10 @@
 // this coordinator writes the complete snapshots and the public twins.
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
+import { writeNpmSnapshot } from "./lib/npm-compat-snapshot.mjs";
 import { mergeNpmCompatPartials } from "./lib/npm-compat-partials.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -45,21 +46,7 @@ const { summary, perfRows, perfHistory } = mergeNpmCompatPartials(partials, {
   allowStaleFallback: true,
 });
 
-const outputs = [
-  ["benchmarks/results/npm-compat.json", JSON.stringify(summary, null, 2) + "\n"],
-  ["benchmarks/results/npm-compat-perf.json", JSON.stringify(perfRows, null, 2) + "\n"],
-  ["benchmarks/results/npm-compat-history.json", JSON.stringify(perfHistory, null, 2) + "\n"],
-];
-for (const [relativePath, contents] of outputs) {
-  const outputPath = resolve(ROOT, relativePath);
-  mkdirSync(dirname(outputPath), { recursive: true });
-  writeFileSync(outputPath, contents);
-  const publicPath = resolve(ROOT, "website/public", relativePath);
-  mkdirSync(dirname(publicPath), { recursive: true });
-  copyFileSync(outputPath, publicPath);
-  console.log(`[npm-compat] wrote ${outputPath}`);
-  console.log(`[npm-compat] wrote ${publicPath}`);
-}
+writeNpmSnapshot(ROOT, { summary, perfRows, perfHistory });
 
 console.log(
   `[npm-compat] assembled ${summary.packages.length} packages from ${partialPaths.length} worker reports at ${sourceRevision}`,

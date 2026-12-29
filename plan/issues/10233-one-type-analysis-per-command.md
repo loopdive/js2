@@ -57,6 +57,17 @@ like Acorn (a test counts the runs); no new module and no second way to ask for 
   one). It also checks that a module keeps its types beside one with `caller`: without that exception marked's module was
   37 % larger (found in review).
 
+### Repair on the same day: texts ask the flow again
+
+With this change main could not build its package any more: `pnpm run build:compiled-libraries` ended at the library of
+Node's modules for commands with `assignment to "msg" (f64) got dynamic`. In a function that no code calls the flow knows
+nothing, so a variable without a start value and the sum that it takes were both unknown and fitted. Since literals showed
+their type, the texts in such a sum were known, but not the variable, which stayed a number.
+
+- `src/checker/value-types.ts`: only numbers and `void` answer without the flow. That is what `code === 32` and
+  `conf === void 0` need, so there is still one flow for a module like Acorn.
+- The test file has such a function; it fails without the repair.
+
 ### Threads for one build, measured on the same day
 
 The question behind this issue was how to build one program on several threads. The final Wasm steps are the largest

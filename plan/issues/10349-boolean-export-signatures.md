@@ -4,7 +4,7 @@ title: "Preserve Boolean results in JavaScript wrappers of scalar Wasm exports"
 status: in-review
 sprint: current
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 priority: high
 horizon: m
 feasibility: medium
@@ -37,3 +37,21 @@ The numeric bridge declares its inputs and outputs as numbers. The original Bool
 On standalone, linear and standalone with `hostBridge: "off"`, the Wasm bytes matched the original binaries exactly. Direct calls returned `[0, 0, 1]` throughout. The public wrapper and generated helper both changed from those numbers to `[false, false, true]`. Numeric zero and one, overloaded identity, mixed results and a possibly absent number kept their values and types.
 
 For a single numeric argument and Boolean result, median local time per call was 138 ns on standalone and 79 ns on linear with the original argument mapping. Forwarding unchanged arguments brought that to 20 ns and 26 ns. Each measurement used 17 batches of 10,000 calls on a shared machine with varying load.
+
+## Merge queue follow-up, December 29
+
+[Shard 4](https://github.com/loopdive/js2/actions/runs/52320055708/job/161812530103)
+reported five RegExp and five Symbol cases. [Shard 5](https://github.com/loopdive/js2/actions/runs/52320055708/job/161812530059)
+reported the pair of array-like `includes` calls. Those tests call the JavaScript wrapper
+in `tests/equivalence/standalone-helpers.ts`. Check their return values and types against
+the same programs in Node using `assertEquivalent`. Keep the separate raw 0/1 assertions
+in the Boolean presentation suite.
+
+For static package linking, the last part supplies the adapter manifest. Apply its
+Boolean signatures there and publish the linked binary with the intermediate
+`programPart` cleared. Using the last part's binary alone would drop earlier parts.
+
+On December 29, all 56 tests in the three affected files and the Boolean presentation
+suite passed together. The incremental link test also passed for both standalone and
+linear. These focused runs cover the eleven reported failures. The full equivalence
+shards remain a merge queue check.

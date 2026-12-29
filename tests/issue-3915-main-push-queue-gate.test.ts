@@ -231,6 +231,15 @@ describe("#3915 queue-length reading", () => {
 
 describe("#9610 a push past the floor waits for a cheap moment", () => {
   const minute = 60_000;
+  const group = (createdAt: string) => ({
+    headCommit: { committedDate: "2026-12-28T10:06:42Z", checkSuites: { nodes: [{ createdAt }] } },
+  });
+  const ageOf = (...entries: unknown[]) =>
+    oldestGroupAge({
+      repo: "o/r",
+      nowMs: Date.parse("2026-12-28T12:20:42Z"),
+      exec: () => JSON.stringify(entries),
+    });
   /** Runs the wait against the ages the queue has at each poll. */
   function wait(ages: (number | Error)[], limitMs = 45 * minute) {
     let clock = 0;
@@ -269,7 +278,8 @@ describe("#9610 a push past the floor waits for a cheap moment", () => {
     const bin = mkdtempSync(join(tmpdir(), "gate-gh-"));
     const gate = (groupAge: number, artifactAge: number) => {
       const at = (ms: number) => new Date(Date.now() - ms).toISOString();
-      const gh = `#!/bin/sh\ncase "$*" in *committedDate*) echo ${at(groupAge)};; *) echo 6;; esac\n`;
+      const groups = JSON.stringify([group(at(groupAge))]);
+      const gh = `#!/bin/sh\ncase "$*" in *checkSuites*"createdAt"*) echo '${groups}';; *) echo 6;; esac\n`;
       writeFileSync(join(bin, "gh"), gh, { mode: 0o755 });
       const args = ["--repo", "o/r", "--last-refresh", at(artifactAge), "--wait-minutes", "0.00001"];
       return spawnSync(process.execPath, [resolve(ROOT, "scripts/main-push-queue-gate.mjs"), ...args], {
@@ -281,11 +291,18 @@ describe("#9610 a push past the floor waits for a cheap moment", () => {
     expect(gate(minute, 6.3 * 60 * minute)).toBe(0);
   });
 
-  it("takes the oldest group's age, and 0 when none is built", () => {
-    const at = Date.parse("2026-12-25T22:49:00Z");
-    const age = (answer: string) => oldestGroupAge({ repo: "o/r", nowMs: at, exec: (() => answer) as never });
-    expect(age("2026-12-25T22:35:00Z\n2026-12-25T22:34:00Z\n")).toBe(15 * minute);
-    expect(age("")).toBe(0);
+  it("recognizes fresh checks on a rebuilt group with a two-hour-old commit date", () => {
+    const rebuilt = group("2026-12-28T12:19:42Z");
+    const waiting = { headCommit: null };
+    expect(ageOf(rebuilt, waiting)).toBe(minute);
+    expect(ageOf(rebuilt, waiting, group("2026-12-28T12:05:42Z"))).toBe(15 * minute);
+    expect(ageOf(waiting)).toBe(0);
+    expect(ageOf()).toBe(0);
+  });
+
+  it("cannot declare the queue safe when a current head has no readable check time", () => {
+    expect(() => ageOf({ headCommit: { checkSuites: { nodes: [] } } })).toThrow();
+    expect(() => ageOf(group("bad date"), group("2026-12-28T12:19:42Z"))).toThrow();
   });
 
   it("only a push that costs a rebuild waits", () => {
@@ -293,6 +310,7 @@ describe("#9610 a push past the floor waits for a cheap moment", () => {
     expect(decide({ ...base, queueLen: 21, ageHours: 6 }).costsRebuild).toBe(true);
     expect(decide({ ...base, queueLen: 0, ageHours: 6 }).costsRebuild).toBeUndefined();
     const job = readFileSync(".github/workflows/benchmark-refresh.yml", "utf8");
+    expect(job).toMatch(/promote-benchmarks:[\s\S]*?checks: read/);
     expect(job).toContain("--wait-minutes 45");
     expect(job).toMatch(/promote-benchmarks:[\s\S]*?timeout-minutes: 65/);
   });
