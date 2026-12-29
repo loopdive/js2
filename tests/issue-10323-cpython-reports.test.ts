@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { measure, selection, summary } from "./dogfood/cpython/report.mjs";
-import { readLibrary, VERSION } from "./dogfood/cpython/snapshot.mjs";
+import { readLibrary, testRuntime, VERSION } from "./dogfood/cpython/snapshot.mjs";
 
 const name = "test.test_example";
 const report = (changes = {}) =>
@@ -22,6 +22,16 @@ const report = (changes = {}) =>
 const measured = (changes = {}) => measure(() => report(changes), name);
 
 describe("#10323 CPython coverage", () => {
+  it("#10334 keeps the standard runtime free of C test extensions and their extra exports", () => {
+    const { binary, extensions } = testRuntime();
+    expect(extensions.size).toBe(0);
+    const names = WebAssembly.Module.exports(new WebAssembly.Module(binary as BufferSource)).map((item) => item.name);
+    expect(names).not.toContain("__assert_fail");
+    expect(names).not.toContain("raise");
+  });
+  it("#10334 refuses an incomplete test build before attempting discovery", () => {
+    expect(() => testRuntime("tests/dogfood/cpython")).toThrow("_testcapi.so");
+  });
   it("rejects incomplete source trees and incomplete discovery", () => {
     expect(() => readLibrary("tests/dogfood/cpython")).toThrow("Expected CPython");
     expect(() => selection(report({ module: "", modules: [name] }), [])).toThrow("inventory");

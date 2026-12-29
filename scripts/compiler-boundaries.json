@@ -4104,6 +4104,14 @@
       "nextBoundary": "The performance report on the command line (#9476): moves with src/cli.ts, its only caller."
     },
     {
+      "path": "src/cli/llvm-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10100",
+      "nextBoundary": "Move with src/cli-build-store.ts, which keys finished builds by the same clang."
+    },
+    {
       "path": "src/cli/source-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7040,6 +7048,14 @@
       "nextBoundary": "The generated files as a library (#9227); moves with library-text.ts."
     },
     {
+      "path": "src/node-library/private-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10253",
+      "nextBoundary": "Keep guest file validation and UTF-8 staging with the standalone Node module loader when module-files.ts moves."
+    },
+    {
       "path": "src/node-library/shipped-modules.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7482,6 +7498,14 @@
       "destination": "compiler",
       "owner": "10175",
       "nextBoundary": "The code for other realms in the files of a program (#10175); moves with test262-prepared-entry.ts, its one caller."
+    },
+    {
+      "path": "src/test262/runtime-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10350",
+      "nextBoundary": "Move runtime library selection with the Prepared compiler entry when it separates Script analysis from module assembly."
     },
     {
       "path": "src/test262/test262-prepared-entry.ts",
@@ -9702,6 +9726,22 @@
       "nextBoundary": "Move with src/cli.ts."
     },
     {
+      "path": "src/part-worker.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9580",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/cli-part-threads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9580",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/ir-option/build-store.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9726,6 +9766,14 @@
       "nextBoundary": "Moves with src/ir-option/compile.ts, whose files it reads: holds the TypeScript graph (#10129)."
     },
     {
+      "path": "src/ir-option/file-cut.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10208",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose files it reads: holds the TypeScript graph (#10129)."
+    },
+    {
       "path": "src/ir-option/cut-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9734,7 +9782,31 @@
       "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
     },
     {
+      "path": "src/ir-option/large-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10208",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
+    },
+    {
+      "path": "src/ir-option/file-pieces.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10208",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose program it cuts (#10129)."
+    },
+    {
       "path": "src/ir-option/linked-packages.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls (#10129)."
+    },
+    {
+      "path": "src/ir-option/part-compile.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

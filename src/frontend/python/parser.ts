@@ -316,15 +316,20 @@ class StatementParser extends ExpressionParser {
 
   private classDefinition(at: Node): ClassDefinition {
     const binding = this.definitionName();
-    let metaclass: Expression | undefined;
+    const classKeywords: { name: string; value: Expression }[] = [];
     const bases = !this.accept("(")
       ? []
       : this.listUntil(")", () => {
+          const first = this.token;
           const base = this.expression();
-          if (!this.accept("=")) return [base];
-          if (base.kind !== "name" || base.name !== "metaclass")
-            refuse("only the keyword 'metaclass' is supported here", base);
-          metaclass = this.expression();
+          if (!this.accept("=")) {
+            if (classKeywords.length) refuse("a positional argument follows a keyword argument", base);
+            return [base];
+          }
+          if (base.kind !== "name" || first.kind !== "name") return refuse("a class keyword needs a name", base);
+          if (classKeywords.some(({ name }) => first.text === name))
+            refuse(`keyword argument repeated: ${first.text}`, base);
+          classKeywords.push({ name: first.text, value: this.expression() });
           return [];
         }).flat();
     // Bases and decorators belong to the outer scope. Nested functions in the suite inherit its class.
@@ -338,7 +343,16 @@ class StatementParser extends ExpressionParser {
         : [],
     );
     const methods = body.filter((statement): statement is FunctionDefinition => statement.kind === "function");
-    return { kind: "class", ...binding, bases, ...(metaclass && { metaclass }), fields, methods, body, ...at };
+    return {
+      kind: "class",
+      ...binding,
+      bases,
+      ...(classKeywords.length && { classKeywords }),
+      fields,
+      methods,
+      body,
+      ...at,
+    };
   }
 
   protected override annotation(): Annotation {

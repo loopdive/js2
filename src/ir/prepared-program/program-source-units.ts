@@ -53,7 +53,7 @@ import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.j
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-init.js";
-import { importMetaDeclaration } from "../modules/import-meta.js";
+import { importMetaDeclaration, type ImportMetaHome } from "../modules/import-meta.js";
 import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { bigIntOperandOption, bindingDeclarationCandidates } from "../modules/module-bindings.js";
@@ -90,6 +90,7 @@ export interface SourceUnitLowering {
     readonly sourceFiles: readonly ts.SourceFile[];
     readonly freezesBuiltIns?: boolean;
     readonly guardsKeys?: boolean;
+    readonly virtualFilenames?: ReadonlyMap<string, string>;
   };
   readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
   readonly allocations: AllocSiteRegistry;
@@ -250,9 +251,11 @@ function lowerUnitOnce(
     const global = lowering.globalByDeclaration.get(declaration);
     return global && unitBinding(global);
   };
-  const importMetaHome = (module: ts.SourceFile): ModuleBindingGlobal | undefined => {
+  const importMetaHome = (module: ts.SourceFile): ImportMetaHome | undefined => {
     const declaration = importMetaDeclaration(module);
-    return declaration && homeOf(declaration);
+    const home = declaration && homeOf(declaration);
+    const filename = input.virtualFilenames?.get(module.fileName);
+    return home && filename ? { ...home, filename } : home;
   };
   const instantiates = (declaration: ts.Declaration): boolean =>
     lowering.instantiatingUnit(declaration.getSourceFile()) === unit.id;

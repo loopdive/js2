@@ -16,13 +16,14 @@ import { Ended, raise, Raised } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { importByName } from "./imports.js";
+import { descriptorOf } from "./descriptors.js";
 import { indexOf } from "./items.js";
-import { counting, gathered, iteratorOf, membersOf, iterValue, nextValue, valuesOf } from "./iteration.js";
+import { counting, gathered, iteratorOf, iterValue, nextValue, valuesOf } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
 import { calledLater, repeated } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
-import { keyBy, sorted } from "./sorting.js";
+import { hasKeyFunction, keyBy, sorted } from "./sorting.js";
 import { fixed, formatted, joined, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
@@ -37,6 +38,8 @@ import {
   isConstant,
   isNumber,
   isScalar,
+  isSet,
+  isType,
   type IteratorObject,
   ListObject,
   NONE,
@@ -76,7 +79,7 @@ const extreme = (name: string, operator: "<" | ">"): Signature<Call> =>
   takes(
     [1, Infinity],
     (run, args, at, keywords) => {
-      const all = args.length === 1 ? gathered(run, args[0]!, at) : tuple(args);
+      const all = args.length === 1 ? gathered(run, args[0]!, at, hasKeyFunction(keywords)) : tuple(args);
       if (!knownItems(all) && !keywords.size) return reducedLater(run, name, all, at);
       const values = itemsOf(all, at);
       if (!values.length)
@@ -125,7 +128,14 @@ const hasLaterFloat = (values: Sequence): boolean =>
   commonType(knownItems(values)!) === "float" && knownItems(values)!.some(({ kind }) => kind === "dynamic");
 
 const descriptor = (role: Descriptor["role"]): Signature<Call> =>
-  takes(1, (_, [callee]) => ({ kind: "descriptor", role, callee: callee! }));
+  takes(role === "property" ? [0, 4] : 1, (_, [callee = NONE, setter, deleter, doc]) => ({
+    kind: "descriptor",
+    role,
+    callee,
+    setter,
+    deleter,
+    doc,
+  }));
 
 const quantified = (stopsAt: boolean): Signature<Call> =>
   takes(1, (run, [values], at) => {
@@ -209,6 +219,17 @@ const textWith = (run: Evaluator, text: string, value: Value, at: Node): Scalar 
   joined(run, [str(text), reprOf(run, value, at)]);
 
 const FLOAT = /^[-+]?([0-9]+(_[0-9]+)*\.?([0-9]+(_[0-9]+)*)?|\.[0-9]+(_[0-9]+)*)(e[-+]?[0-9]+(_[0-9]+)*)?$/;
+
+const setConstructor = (kind: "set" | "frozenset"): Signature<Call> =>
+  takes([0, 1], (run, [values], at) => {
+    if (kind === "frozenset" && values?.kind === "frozenset") return values;
+    const set = new DictObject(kind);
+    if (!values) return set;
+    // An unhashable element leaves the rest of the iterator for the caller.
+    const items = isSet(values) ? values.inOrder() : valuesOf(iteratorOf(run, values, at), at);
+    for (const value of items) enter(set, value, NONE, at);
+    return set;
+  });
 
 const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   print: takes(
@@ -351,7 +372,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   __import__: takes(1, importByName, "fromlist", "level"),
   sorted: takes(
     1,
-    (run, [values], at, keywords) => sorted(run, gathered(run, values!, at), keywords, at),
+    (run, [values], at, keywords) => sorted(run, gathered(run, values!, at, hasKeyFunction(keywords)), keywords, at),
     "key",
     "reverse",
   ),
@@ -403,11 +424,8 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     },
     "**",
   ),
-  set: takes([0, 1], (run, [values], at) => {
-    const set = new DictObject("set");
-    for (const value of values ? membersOf(run, values, at) : []) enter(set, value, NONE, at);
-    return set;
-  }),
+  set: setConstructor("set"),
+  frozenset: setConstructor("frozenset"),
   slice: takes([1, 3], (_, args) => {
     const [start = NONE, stop = NONE, step = NONE] = args.length === 1 ? [NONE, args[0]!] : args;
     return { kind: "slice", start, stop, step };
@@ -431,16 +449,20 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   }),
   callable: takes(1, (_, [value]) =>
     bool(
-      value?.kind === "instance"
-        ? value.type.find("__call__") !== undefined
-        : ["function", "method", "builtin", "class"].includes(value!.kind),
+      descriptorOf(value)?.role === "staticmethod" ||
+        (value?.kind === "instance"
+          ? value.type.find("__call__") !== undefined
+          : ["function", "method", "builtin", "class"].includes(value!.kind)),
     ),
   ),
   type: takes(1, (run, [value], at) =>
     value?.kind === "instance"
       ? value.type
-      : (run.builtins.get(value!.kind === "class" ? "type" : typeName(value!)) ??
-        refuse(`type() of a ${typeName(value!)} is not supported`, at)),
+      : value?.kind === "class" && value.metaclass
+        ? value.metaclass
+        : (run.builtins.get(
+            value!.kind === "class" || (value!.kind === "builtin" && isType(value!)) ? "type" : typeName(value!),
+          ) ?? refuse(`type() of a ${typeName(value!)} is not supported`, at)),
   ),
   NoneType: takes(0, () => NONE),
   bytes: takes(
@@ -468,7 +490,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     "errors",
   ),
   bytearray: takes(0, (_, __, at) => refuse("bytearray() is not supported", at)),
-  issubclass: takes(2, (_, [type, wanted], at) => bool(isSubclassOf(type!, wanted!, at))),
+  issubclass: takes(2, (run, [type, wanted], at) => bool(isSubclassOf(run, type!, wanted!, at))),
   divmod: takes(2, (run, [left, right], at) =>
     tuple([operated(run, "//", left!, right!, at), operated(run, "%", left!, right!, at)]),
   ),

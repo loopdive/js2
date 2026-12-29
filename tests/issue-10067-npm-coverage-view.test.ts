@@ -198,6 +198,109 @@ it("does not count the same native failures twice on older React cards", () => {
   expect(text(".package-groups")).not.toContain("skipped (unavailable infra)");
 });
 
+it("shows a scored case without an execution result and names the failed file", () => {
+  const { text } = page([
+    {
+      tests: {
+        kind: "upstream-suite",
+        passed: 355,
+        total: 356,
+        executed: 355,
+        admitted: 358,
+        registrationSites: 3288,
+        unavailableInfra: 2930,
+        harnessIncompatible: 2,
+      },
+      correctness: { status: "divergent", reason: "1 of 356 operations diverged from native node" },
+      playground: {
+        files: [
+          {
+            path: "packages/test/errorWithStack.test.ts",
+            status: "compile_error",
+            tests: [{ name: "calls captureStackTrace", status: "failed" }],
+          },
+        ],
+      },
+    },
+  ]);
+  expect(text(".rows")).toContain("358 selected · 356 scored · 355 executed");
+  expect(text(".rows")).toContain("1 of 356 scored cases without an execution result");
+  expect(text(".rows")).toContain("2930 of 3288 test definitions not run");
+  expect(text(".rows")).toContain("2 native failures excluded");
+  expect(text(".rows")).toContain("errorWithStack.test.ts · calls captureStackTrace");
+  expect(text(".rows")).not.toContain("operations diverged");
+});
+
+it("shows selection and missing setup even when a suite has no score", () => {
+  const { text } = page([
+    {
+      tests: {
+        kind: "upstream-suite",
+        status: "blocked",
+        admitted: 6,
+        executed: 0,
+        registrationSites: 318,
+        unavailableInfra: 312,
+      },
+    },
+  ]);
+  expect(text(".rows")).toContain("6 selected · 0 executed · 312 of 318 test definitions not run");
+  expect(text(".rows")).not.toContain("0/0");
+});
+
+it("separates sampled APIs from suites and shows the first failed input without leaking guest stacks", () => {
+  const workload = { kind: "api-workload", status: "measured", ...ok };
+  const { root, text } = page([
+    { tests: workload, correctness: { status: "verified" } },
+    {
+      tests: {
+        ...workload,
+        passed: 1,
+        cases: [
+          { seed: 0, match: true },
+          { seed: 1, expected: 1, actual: 0, match: false },
+        ],
+      },
+    },
+    {
+      tests: {
+        ...workload,
+        passed: 0,
+        cases: [{ seed: 0, expected: 0, error: "TypeError: /private/root/<img src=x>", match: false }],
+      },
+    },
+    {
+      tests: {
+        kind: "upstream-suite",
+        passed: 6,
+        total: 6,
+        executed: 6,
+        admitted: 6,
+        registrationSites: 318,
+        unavailableInfra: 312,
+      },
+    },
+  ]);
+  expect(text(".coverage")).toContain("1/3 all sampled inputs matched");
+  expect(text(".coverage")).toContain("1/1 all selected tests pass");
+  const cards = root.querySelectorAll(".card");
+  expect(cards[0].textContent).toContain("sample inputs matched Node");
+  expect(text(".package-groups")).toContain("Input 1 · Node returned 1 · Wasm returned 0");
+  expect(text(".package-groups")).toContain("Input 0 · Node returned 0 · Wasm threw (TypeError)");
+  expect(text(".package-groups")).not.toContain("/private/root");
+  expect(root.querySelector(".card img")).toBeNull();
+});
+
+it("labels an old exception without inventing a payload or a comparison", () => {
+  const reason = "[object WebAssembly.Exception]";
+  const { text } = page([
+    { tests: { kind: "api-workload", status: "blocked", reason }, correctness: { status: "unverified", reason } },
+  ]);
+  expect(text(".rows")).toContain("Guest exception (payload unavailable)");
+  expect(text(".rows")).not.toContain(reason);
+  expect(text(".coverage")).toContain("0/1 all sampled inputs matched");
+});
+
 it("pairs cold Wasm and Node times with the right measured input and freshness", () => {
   const lanes = {
     standaloneDynamic: { ...measured, coldWasmUs: 1500, coldNodeUs: 300 },

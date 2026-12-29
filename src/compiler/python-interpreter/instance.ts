@@ -27,7 +27,7 @@ interface InterpreterExports {
 /** A writable cache for the compiler's disposable instance only. */
 const BYTECODE = "bytecode";
 
-/** The start of `struct file` in `tree.h`: the address and length of the name, and of the data. */
+/** The four words returned by js2_file_at until its next call, for the name and the file contents. */
 type FileInMemory = readonly [name: number, length: number, data: number, size: number];
 
 const utf8 = new TextEncoder();

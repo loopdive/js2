@@ -199,6 +199,7 @@ import {
 } from "./arrays/array-prototype-borrow-call.js";
 import { REGEXP_CARRIER_METHODS } from "./regexp/regexp-runtime-contract.js";
 import { makesRealmRegExp, nativeStaticRegExpBuilt, regExpPairOf } from "./regexp/regexp-literal-admission.js";
+import { internFactoryPattern } from "./regexp/regexp-factory.js";
 import { lowerHoleyArrayFilter } from "./array-methods/holey-filter.js";
 import { matchRegExpCarrierCall, type RegExpCarrierCall } from "../shared/regexp-static.js";
 // (#1373b C-1) Leaf-module async helpers (no codegen/index cycle).
@@ -690,7 +691,7 @@ import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.
 import { lowerImmediateRead } from "./functions/immediate-member-reads.js";
 import { constantTarget } from "./functions/constant-callees.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
-import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
+import { directCallArityPlan, publishDirectArguments, refuseUncountedSpread } from "./functions/direct-call-arity.js";
 import {
   bindEntryThis,
   callArgs,
@@ -3449,6 +3450,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     moduleBinding || content || promoteI32Slot ? undefined : boxedForOtherStores(d, d.initializer, value, cx);
   if (moduleBinding) {
     loweringTrace.typed(d, moduleBinding.type);
+    if (isConst && functionObjects.onPreparedDynamicLane(cx.resolver))
+      value = internFactoryPattern(d, value, cx.builder);
     storeModuleBinding(name, moduleBinding, value, cx, stringEncoding);
     const stored = cx.scope.get(name);
     const closureType = cx.builder.typeOf(closure);
@@ -4619,15 +4622,7 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
   return cx.builder.emitVecNewFixed(storedElementIds, storedElementType, resultType);
 }
 
-/**
- * Slice 10 (#1169i) — lower a static RegExp construction: a `/pattern/flags`
- * literal, or (#7106 lever R, host-free lanes) `new RegExp(p?, f?)` over string
- * literals (`staticRegExpPair`). The flags string is `""` when no flags are
- * present (matches the legacy `compileRegExpLiteral` convention — see
- * `src/codegen/typeof-delete.ts:166-168`); a `null` flags arg would otherwise
- * produce `RegExp("...", null)` at runtime, which JS rejects as
- * `TypeError: Invalid flags 'null'`.
- */
+/** A literal or a static constructor pair. Omitted flags become "" because null converts to the invalid "null". */
 function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, shared = false): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, shared));
@@ -6629,11 +6624,13 @@ function lowerDirectCall(
       `ir/from-ast: exact fnctor native-string boundary disagrees with its direct-call plan (${cx.funcName})`,
     );
   }
-  // Slice 8a (#1169g): spread args with statically-known sources
-  // (ArrayLiteralExpression with no nested spread). Expand at compile
-  // time to one IR arg per literal element. The pre-expansion arity
-  // check below counts spread elements as their literal element count.
-  const expandedArgExprs = expandStaticSpreadArgs(expr.arguments, cx.funcName);
+  const expandedArgExprs = countedArguments(expr.arguments);
+  if (!expandedArgExprs) {
+    // (#8620) A direct namespace plan excludes rewritten bindings and callees that observe the receiver (#8879).
+    if (ts.isPropertyAccessExpression(expr.expression) && cx.resolver?.resolveNamespaceExport?.(expr.expression))
+      return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
+    return refuseUncountedSpread(cx.funcName);
+  }
   const arity = directCallArityPlan(direct, expandedArgExprs.length, cx);
   if (expandedArgExprs.length !== calleeSig.params.length && arity === null) {
     demoteToLegacy(
@@ -6754,7 +6751,7 @@ function lowerClosureCall(
   if (signature.returnType === null && !statementPosition) {
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
   }
-  const expandedArgExprs = expandStaticSpreadArgs(argExprs, cx.funcName);
+  const expandedArgExprs = countedArguments(argExprs) ?? refuseUncountedSpread(cx.funcName);
   // (#7926) The all-dynamic contract pads a missing argument with `undefined`, from which the callee's entry takes
   // its default; only a typed signature's f64 default suffix bounds the count from below.
   const dynamicContract = isDynamicClosureSignature(signature);
@@ -7719,16 +7716,11 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
   });
 }
 
-/**
- * A method call whose result is discarded. Statement calls enter
- * `lowerMethodCallWithSourcePlan` directly rather than through `lowerExpr`,
- * so a certified native-buffer call (a DataView setter) is matched here.
- */
+/** Statement calls bypass `lowerExpr`, so match namespace and native-buffer calls here too. */
 function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAccessExpression, cx: LowerCtx): void {
   if (lowerPreparedOptionalChain(expr, cx) !== undefined) return;
   // (#9173) No dispatcher knows the functions that such a call reaches.
   if (cx.resolver?.knownCallSignature?.(expr)) return void lowerCall(expr, cx, /* statementPosition */ true);
-  // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
   if (lowerNumberBufferWrite(expr, numberBufferHost(cx))) return;
