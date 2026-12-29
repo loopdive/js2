@@ -148,7 +148,8 @@ function lowerOnBodies(
   const neutral = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
   const module = lowerToLinear(neutral, { keepsPositions, nestedCalls, library });
   if (!hostServices) return { module, started: false };
-  return { module: withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library)), started: false };
+  const hosted = withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library), hostServices === "random");
+  return { module: hosted, started: false };
 }
 
 /** The program on a library that is finished already: the passes are for a closed module. */
@@ -292,7 +293,7 @@ export function lowerPreparedProgram(
   if (!services && !separate && !usesSharedBytes(module)) return { module, started };
   // All three renumber functions, and read the numbers from GC instructions.
   const lowered = gcProgram(unpacked(module));
-  const finished = connectSharedBytes(services ? withHostServices(lowered, hidesTime) : lowered);
+  const finished = connectSharedBytes(services ? withHostServices(lowered, hidesTime, services === "random") : lowered);
   if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
   return { module: finished, started };
 }

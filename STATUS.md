@@ -14,7 +14,7 @@ A new commit can have a different result.
 
 <!-- AUTO:conformance-standalone-start -->
 
-**standalone (host-free) test262 conformance**: 48,620 / 48,621 (100.0 %)
+**standalone (host-free) test262 conformance**: 48,621 / 48,621 (100.0 %)
 
 <!-- AUTO:conformance-standalone-end -->
 

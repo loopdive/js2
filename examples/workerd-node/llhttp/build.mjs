@@ -27,12 +27,15 @@ async function source([name, digest]) {
 }
 const [header, ...units] = await Promise.all(Object.entries(files).map(source));
 const text = readFileSync(new URL("./callbacks.c", import.meta.url), "utf8");
+const joined = args.includes("--joined");
+if (!joined && args.includes("--scalar")) throw new Error("--scalar requires --joined");
 const binary = compileC(
   { name: "callbacks.c", text },
   {
     units,
     include: (name) => (name === "llhttp.h" ? header : undefined),
-    exports: ["buffer", "events", "reset", "parse", "finish"],
+    defines: joined ? { JOINED: "1" } : {},
+    exports: joined ? ["reactor"] : ["buffer", "events", "reset", "parse", "finish"],
   },
 );
 const module = new WebAssembly.Module(binary);
@@ -40,5 +43,27 @@ if (args.includes("--check")) {
   const { compare } = await import("./compare.mjs");
   compare(module, [header, ...units]);
 }
-writeFileSync(new URL("./llhttp.wasm", import.meta.url), binary);
-console.log(`llhttp.wasm (${binary.length} bytes) from Node ${commit}`);
+if (joined) {
+  const { install } = await import("./install.mjs");
+  install("direct");
+  const { compileOnIrPath } = await import("../../../src/ir-option/compile.ts");
+  const simd = !args.includes("--scalar");
+  const files = Object.fromEntries(
+    ["original.js", "command.js", "server.js"].map((file) => [
+      file,
+      readFileSync(new URL("../" + file, import.meta.url), "utf8"),
+    ]),
+  );
+  const result = await compileOnIrPath(
+    { files, entry: "original.js", wasiReactor: { binary, simd } },
+    { target: "wasi", optimize: false, emulateNode: true, libraryLink: "whole-program" },
+  );
+  if (!result.success) throw new Error(result.errors.map((e) => e.message).join("\n"));
+  new WebAssembly.Module(result.binary);
+  const name = simd ? "joined.wasm" : "scalar.wasm";
+  writeFileSync(new URL(name, import.meta.url), result.binary);
+  console.log(name, result.binary.length, "bytes with llhttp from Node", commit);
+} else {
+  writeFileSync(new URL("./llhttp.wasm", import.meta.url), binary);
+  console.log(`llhttp.wasm (${binary.length} bytes) from Node ${commit}`);
+}

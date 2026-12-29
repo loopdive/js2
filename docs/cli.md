@@ -148,6 +148,13 @@ edits, not for shipping: Acorn parses about 9 times slower linked than compiled 
 slower for linear memory. `-O0` leaves out Binaryen, which would
 optimize the joined program as a whole and take most of the time that linking saves.
 
+A module of more than about 375,000 characters, such as a bundle, is cut into parts too, unless it uses a direct `eval`,
+`with`, decorators, `import.meta` or a top-level `using`, or changes an exported variable late. A bundle of CommonJS packages
+has its code in a few large functions, which stay whole. After an edit of such a file all its parts are compiled again.
+
+The command compiles parts in several threads at the same time, as many as the computer has processors and free memory
+for. For WasmGC it compiles the last part meanwhile.
+
 This works for WasmGC (the default target) and for linear memory (`--target linear`), where the finished parts are kept
 before their objects get addresses. No library for linear memory is shipped, so the first such build on a computer
 compiles it, which takes about half a minute; it is kept for all later ones. A program for WASI is compiled whole. A program is also compiled whole, with a

@@ -1,5 +1,5 @@
 {
-  "largestSccSize": 96,
+  "largestSccSize": 88,
   "sccCountOver1": 3,
   "twoWayDirEdges": {
     "backend->ir": 107,

@@ -653,6 +653,15 @@ describe("benchmark artifact lifecycle", () => {
     expect(runCli(["compare", "--baseline", baseline, "--candidate", candidate])).toBe(1);
   });
 
+  it("accepts an Acorn file measured before its newest lane was added", () => {
+    const root = fixtureRoot();
+    const newest = COMPILED_LANES.at(-1)!.name;
+    mutateJson(resolve(root, "benchmarks/results/acorn-benchmark.json"), (document) => {
+      document.benchmarks = document.benchmarks.filter(({ name }: { name: string }) => name !== newest);
+    });
+    expect(() => packageFixture(root)).not.toThrow();
+  });
+
   it("publishes canonical promoted loadtime assets to both Pages destinations", () => {
     const buildPages = readFileSync(resolve(import.meta.dirname, "../scripts/build-pages.js"), "utf8");
     expect(buildPages).toContain(
