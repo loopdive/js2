@@ -602,7 +602,7 @@ export function dynamicStoreOperand(
     | "member-store"
     | "member receiver"
     | "construct argument"
-    | "Object static argument"
+    | "realm static argument"
     | "conversion operand"
     | "array element"
     | "iterable"
