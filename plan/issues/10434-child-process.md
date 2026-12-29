@@ -1,7 +1,8 @@
 ---
 id: 10434
 title: "Link the original Node child_process module in WASI commands"
-status: in-progress
+status: done
+completed: 2026-12-29
 assignee: ttraenkler/codex
 created: 2026-12-29
 updated: 2026-12-29
@@ -13,8 +14,8 @@ area: host-interop
 language_feature: node-builtins
 goal: node-compatibility
 sprint: current
-related: [9318, 10263, 10429, 10432]
-# 2026-12-29: regenerating the pinned library adds 13 lines for child_process and spawn_sync.
+related: [9318, 10263, 10429, 10432, 10445]
+# The generated inventory mirrors the child_process bindings.
 loc-budget-allow:
   - src/node-library/generated/node-files.ts
 ---
@@ -37,15 +38,28 @@ needed for this test.
   Rerun the bundled test with both prerequisite fixes and report the
   actual result. Measure the effect on unrelated commands.
 
-## Integration results on 2026-12-29
+## Result
 
-The generated library check passed. Only Node's two child process files
-changed content. The new entries are the exports and the existing
-`spawn_sync` binding. The library texts for path, buffer, fs, http and
-process were byte-identical with and without the change at `f05b051120`.
+WASI and explicit standalone Node graphs share Node v24.24.0's
+`child_process` and the same permission error. The WASI command can
+use its existing selfSpawn grant. It cannot grant it to a child.
+The host still selects the executable bytes and validates the entry.
+Other standalone graphs, including those with private files, keep
+their previous module set.
 
-With #10429 and #10432, the bundled Node v24.24.0 test compiled to
-12,020,023 bytes and got through the three imports. It then failed
-on the CommonJS wrapper's `__dirname`. There is no host spawn support.
-The separate standalone policy in #10263 must preserve the WASI import
-when the two changes are combined.
+The generator check passed. Against the standalone dependency at
+`2190ec81157c`, every Node file, stand-in and public export is
+unchanged. Only process setup, the process object from main and the
+WASI spawn binding differ. The command image uses the module set
+directly. The denial path uses the shared process_wrap implementation.
+
+In the public Node run on 2026-12-28, 667 bundles stopped at an fs
+import. All 667 also load child_process in the temporary-directory
+helper. On `8a85a4a9` they contain an unresolved child_process call.
+On `fca2beaa` all 667 resolve it. These are dependency graph checks.
+
+All 14 tests in the three focused suites passed, including
+`tests/issue-10434-child-process.test.ts`. The same compiled WASI
+program observes denial without a grant and receives the child's real
+status with a grant. The child checks its environment and the refusal
+of a further spawn.
