@@ -44,7 +44,7 @@ describe("#9775 escaping data literals", () => {
     expect(errors.filter((e) => e.severity !== "warning")).toEqual([]);
     for (const name of ["single", "make"]) {
       const body = watFunction(wat!, name);
-      expect(body.match(/\barray\.new_fixed \d+ 8\b/g), name).toHaveLength(1);
+      expect(body.match(/\barray\.new_fixed \d+ 4\b/g), name).toHaveLength(1);
       expect(watCallTargets(wat!, body), name).not.toContain("__ordinary_object_define_data");
     }
   });

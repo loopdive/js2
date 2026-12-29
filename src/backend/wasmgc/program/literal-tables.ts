@@ -15,7 +15,7 @@ import {
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { CodeEntry, Packed, PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import type { CodeEntry, Packed, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { stackEffects } from "../../../wasm/physical/stack-effect.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -29,6 +29,7 @@ import {
 } from "./fresh-literal-definitions.js";
 
 export interface LiteralTableSlots {
+  readonly set?: number;
   readonly literal?: number;
   readonly define?: number;
   readonly element?: number;
@@ -57,8 +58,7 @@ const MAX_LITERAL_ENTRIES = entriesBeforeGrowth(256);
 // Class fields also emit the original definitions for a guard miss.
 const MAX_FIELDS = 32;
 
-function tableSize(count: number): number {
-  let size: number = capacity;
+function tableSize(count: number, size: number): number {
   while (count > entriesBeforeGrowth(size)) size *= 2;
   return size;
 }
@@ -118,14 +118,16 @@ type FieldRun = NonNullable<ReturnType<typeof fieldRun>>;
 const rowsBetween = (from: number, to: number): number[] => Array.from({ length: to - from }, (_, at) => from + at);
 
 /** The property table of `entries`, whose values are in the locals from `first` on. */
-const literalTable = (
+function literalTable(
   { d, lists, reader: { code } }: LiteralPass,
   entries: readonly Entry[],
   first: number,
-): NeutralInstr[] =>
-  knownPropertyTable(
+  minimum: number = capacity,
+): NeutralInstr[] {
+  const size = tableSize(entries.length, minimum);
+  return knownPropertyTable(
     { entryTypeIdx: d.propEntry, mapTypeIdx: d.propMap },
-    tableSize(entries.length),
+    size,
     entries.map(
       ({ text, key }, seq): KnownEntry => [
         text,
@@ -138,8 +140,9 @@ const literalTable = (
         ),
       ],
     ),
-    lists?.observe(code, entries),
+    lists?.observe(code, entries, size),
   );
+}
 
 /** Evaluates the values in source order, then gives the empty object in the local `target` its table. */
 function fillFields(pass: LiteralPass, run: FieldRun, first: number, target: number): CodeEntry[] {
@@ -195,13 +198,26 @@ function initializeFields(pass: LiteralPass, run: FieldRun, first: number): Code
   return [...(code.is(start, "local.tee") ? [localSet(owner)] : []), { of: BLOCK, nested: [both] }];
 }
 
-/** The lists of the function `root` whose exceptions a handler of it can catch. */
-function guardedLists(code: PackedCode, root: number): ReadonlySet<number> {
+/** Collect the lists covered by handlers and the storage hints in the same walk.
+ * Count definitions between literal allocations, including a trailing computed key.
+ * Calls and aliases can still add keys and trigger ordinary growth. */
+function bodyFacts({ reader, calls, d, allocates }: LiteralPass, root: number) {
+  const { code } = reader;
   const guarded = new Set<number>();
+  const small = capacity / 2;
+  const limit = entriesBeforeGrowth(small);
+  let fields = false;
+  let minimum = small;
+  let definitions = 0;
   code.walk(root, (row) => {
     if (code.is(row, "try_table")) for (const list of code.nestedIn(row)) code.innerFirst(list, guarded);
+    if (!code.is(row, "call")) return;
+    if (calls(row, d.element)) fields = true;
+    if (minimum === capacity) return;
+    if (allocates(row)) definitions = 0;
+    else if (calls(row, d.set) || (reader.defines(row) && ++definitions > limit)) minimum = capacity;
   });
-  return guarded;
+  return { guarded, fields, minimum };
 }
 
 function literalReader(mod: PackedStorage, d: LiteralTableSlots, calls: LiteralPass["calls"]): LiteralReader {
@@ -230,11 +246,15 @@ type Rewritten = { readonly entries: readonly CodeEntry[]; readonly temps: numbe
  * The list `root` with its tables built in one step, as a new list if there are any. The new locals begin at `first`:
  * `target` for the object with the fields, where the function defines some, and `temps` ones for values.
  */
-function populateBody(pass: LiteralPass, root: number, first: number, fields: boolean) {
+function populateBody(
+  pass: LiteralPass,
+  root: number,
+  first: number,
+  { guarded, fields, minimum }: ReturnType<typeof bodyFacts>,
+) {
   const { d, reader, allocates, isSought, prototype } = pass;
   const { code } = reader;
   const values = fields ? first + 1 : first;
-  const guarded = guardedLists(code, root);
   // How many locals for values each list uses, those inside it included. A literal around it uses the next ones.
   const rewritten = new Map<number, { readonly list: number; readonly temps: number }>();
 
@@ -249,7 +269,7 @@ function populateBody(pass: LiteralPass, root: number, first: number, fields: bo
     const entries: CodeEntry[] = [
       ...parts.flatMap(({ before, value }, seq) => [...before.entries, ...value.entries, localSet(first + seq)]),
       ...prototype,
-      ...filledStorageFields(literalTable(pass, definitions, first), definitions.length, d.fields, 0),
+      ...filledStorageFields(literalTable(pass, definitions, first, minimum), definitions.length, d.fields, 0),
       { op: "record.new", type: d.object },
       localSet(owner),
     ];
@@ -320,13 +340,12 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
     isSought: code.holding((row) => calls(row, d.element) || calls(row, literal)),
     prototype: maker.slice(0, 2),
   };
-  const setsElements = code.holding((row) => calls(row, d.element));
   const functions = mod.functions.map((fn, index) => {
     if (!program.has(index) || !pass.isSought(fn.list)) return fn;
     const sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return fn;
-    const fields = setsElements(fn.list);
-    const populated = populateBody(pass, fn.list, sig.params.length + fn.locals.length, fields);
+    const facts = bodyFacts(pass, fn.list);
+    const populated = populateBody(pass, fn.list, sig.params.length + fn.locals.length, facts);
     if (!populated) return fn;
     const locals = Array.from({ length: populated.temps }, (_, i) => ({
       name: "literalValue" + i,
@@ -337,7 +356,7 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
       list: populated.list,
       locals: [
         ...fn.locals,
-        ...(fields ? [{ name: "fieldTarget", type: { kind: "ref_null" as const, typeIdx: d.object } }] : []),
+        ...(facts.fields ? [{ name: "fieldTarget", type: { kind: "ref_null" as const, typeIdx: d.object } }] : []),
         ...locals,
       ],
     };
