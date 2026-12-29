@@ -49,9 +49,11 @@ literal with a proven unchanged prototype and names needs no lookup.
 Both process implementations keep their own constructor. Registering
 event listeners retains that prototype.
 
-The property tests cover literals, custom constructors, shadowing,
-computed keys, arrays and getters on both backends. The process tests
-compare the message and exit behaviour with Node. In a separate build
+`tests/issue-8853-property-error-messages.test.ts` covers literals, custom
+constructors, shadowing, computed keys, arrays and getters on both backends.
+`tests/issue-10440-node-exit-code.test.ts` and
+`tests/issue-9626-node-process-wasi.test.ts` compare the message, prototype
+and exit behaviour with Node. In a separate build
 with child_process, CommonJS returns and the WASI self-spawn grant,
 the original Node v24.24.0 test completed with status 0. All 34 argument
 tails and exit codes matched the native run.
