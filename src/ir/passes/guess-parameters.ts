@@ -45,6 +45,7 @@ const MAX_INSTRUCTIONS = 600;
 type Versions = ReadonlyMap<IrUnitId, Version>;
 
 export interface GuessedModule {
+  readonly directStringIdentities?: ReadonlySet<IrUnitId>;
   readonly functions: readonly IrFunction[];
   readonly derivedUnits: readonly IrDerivedUnitProvenance[];
 }
@@ -76,6 +77,7 @@ export function guessParameters(
   });
   const guessed = [...made].map(([id, fn]) => (numeric.has(id) ? tidy([returningNumber(fn)])[0]! : fn));
   return {
+    directStringIdentities: new Set([...identities].filter((id) => directlyCallable(id, versions))),
     functions: [...withDirectCalls(others, versions, numeric, tidy), ...guessed],
     derivedUnits: [...versions.values()].flatMap((version) => [version.guessed, version.general]),
   };
