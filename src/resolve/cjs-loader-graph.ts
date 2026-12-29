@@ -24,10 +24,12 @@ import {
   jsonLoader,
   linkRequireCalls,
   loadedCommonJs,
+  type MainModule,
   PROCESS_IMPORT,
   type RequireUses,
   requireFunction,
   requiredSpecifiers,
+  withMainAnswered,
   wrapperEdits,
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
@@ -79,6 +81,8 @@ function rewrittenRequires(source: ts.SourceFile, written: ts.SourceFile): Reado
 interface LoadedFile extends LoadedModule {
   /** The `require` an ES module creates. */
   readonly createdRequire: CreatedRequire | undefined;
+  /** Node runs this file as CommonJS, also where it is an ES module here. */
+  readonly startsAsCommonJs: boolean;
   /** This file exports as an ES module but still has its own CommonJS require. */
   readonly commonJsEntry: boolean;
   /** A CommonJS entry may read its guest filename even without any static require calls. */
@@ -144,7 +148,7 @@ class CjsLoaderGraph {
 
   private emitCommonJs(entry: string): void {
     const inOrder = modulesLoadedInOrder(entry, this.visited);
-    const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
+    const { isCommonJs: entryIsWrapped, startsAsCommonJs } = this.visited.get(entry)!;
     for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
       if (!isCommonJs || isJson(filePath)) continue;
       // Only a sole eager CommonJS file (possibly imported by an ES entry)
@@ -152,14 +156,28 @@ class CjsLoaderGraph {
       const freshModule =
         inOrder.has(filePath) &&
         this.visited.size === (filePath === entry ? 1 : 2) &&
-        (filePath === entry || (entryIsEsModule && this.visited.get(entry)!.loads[0]?.target === filePath)) &&
+        (filePath === entry || (!entryIsWrapped && this.visited.get(entry)!.loads[0]?.target === filePath)) &&
         this.visited.get(filePath)!.loads.length === 0;
-      const links = { linked, entryIsEsModule, freshModule, paths: this.guestPaths?.(filePath, source.text) };
+      const links = {
+        linked,
+        main: startsAsCommonJs ? this.mainModule(entry, filePath) : undefined,
+        freshModule,
+        paths: this.guestPaths?.(filePath, source.text),
+      };
       const text = inOrder.has(filePath)
         ? evaluatedCommonJs(source, links)
         : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
       this.files.set(filePath, text);
     }
+  }
+
+  /**
+   * What `require.main` is in the file, where `entry` is CommonJS. A command runs its entry; the exports of any other
+   * program are for its host, which loads the entry as a library.
+   */
+  private mainModule(entry: string, filePath: string): MainModule | undefined {
+    if (this.exportingEntry !== undefined && !this.kind.hasSystem) return undefined;
+    return { isThisFile: filePath === entry, filename: this.guestPaths?.(entry)?.filename };
   }
 
   /** The module that `import … from` the file reaches. */
@@ -355,13 +373,16 @@ class CjsLoaderGraph {
     const isCommonJs = commonJs && !entry;
     const commonJsEntry = entry && this.linkEntryRequires;
     const createdRequire = isCommonJs ? undefined : CreatedRequire.of(source);
+    // The rewrite exports no names of a file that uses `module` as a value, as `require.main === module` does.
+    const answered = entry ? withMainAnswered(source, this.mainModule(filePath, filePath)) : source.text;
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
     const text =
-      isCommonJs || createdRequire ? source.text : rewriteCjsRequire(source.text, { linkMembers: commonJsEntry });
+      isCommonJs || createdRequire ? source.text : rewriteCjsRequire(answered, { linkMembers: commonJsEntry });
     const written = text === source.text ? source : parseModule(filePath, text);
     return {
       source: written,
       isCommonJs,
+      startsAsCommonJs: commonJs,
       entryPaths: entry ? this.guestPaths?.(filePath, text) : undefined,
       commonJsEntry: commonJsEntry && text.includes("require") && wrapperNames(written).requires.length > 0,
       createdRequire,

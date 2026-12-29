@@ -33,7 +33,7 @@ it.each([false, true])("defers only the unsupported operations in the CommonJS l
     ts.ScriptTarget.Latest,
     true,
   );
-  const links = { linked: new Set(["./dep"]), entryIsEsModule: true };
+  const links = { linked: new Set(["./dep"]) };
   const text = lazy ? loadedCommonJs(source, links, undefined) : evaluatedCommonJs(source, links);
   expect(text).toContain(unsupportedCall("require of a computed name"));
   const api = await load(text, { dep: "export function __cjs_load() { return 42; }" });
@@ -70,7 +70,7 @@ it.each(["__js2_cold_Error", "__js2_cold_Err\\u006fr", "__js2_cold_Err\\u{6f}r"]
       ts.ScriptTarget.Latest,
       true,
     );
-    const text = evaluatedCommonJs(source, { linked: new Set(["./change"]), entryIsEsModule: true });
+    const text = evaluatedCommonJs(source, { linked: new Set(["./change"]) });
     const api = await load(text, {
       change: `const original = Error;
       let calls = 0;
