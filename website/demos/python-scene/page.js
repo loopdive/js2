@@ -12,17 +12,12 @@ const editor = byId("editor");
 
 /** A text that is wrong for a moment, while somebody types, is no news. */
 const CALM = 700;
-/** A tab that was away goes on where it was. */
-const LONGEST_STEP = 1 / 20;
 const FRAMES_PER_REPORT = 30;
 
 let scene;
-let texts = new Map();
-let look = {};
 /** The version that has started and is not on the screen yet. */
 let arriving;
 let errorTimer;
-let time = 0;
 
 const milliseconds = (value) => `${value < 10 ? value.toFixed(1) : Math.round(value)} ms`;
 const kilobytes = (bytes) => `${Math.round(bytes / 1000)} kB`;
@@ -42,17 +37,13 @@ const program = new LiveProgram({
   onError: showError,
   onSwap(version) {
     showError();
-    texts = new Map();
-    look = { isBox: version.box, isLitFromMiddle: version.middle };
     byId("printed").textContent = "";
     arriving = version;
     take(version);
   },
 });
 
-/** The texts of labels that changed, and what the program printed by itself. */
-function take({ texts: changed, output }) {
-  for (const [place, text] of changed ?? []) texts.set(place, text);
+function take({ output }) {
   if (output) byId("printed").textContent = (byId("printed").textContent + output).slice(-2000);
   byId("printed").hidden = !byId("printed").textContent;
 }
@@ -70,6 +61,8 @@ function edit(options) {
 
 function choose(chosen) {
   scene = chosen;
+  byId("play-python").href = `../../playground/?example=python/3d/${scene.id}.py`;
+  byId("play-js").href = `../../playground/?example=js/3d/${scene.id}.js`;
   Object.assign(view.camera, { distance: scene.distance, pitch: scene.pitch });
   editor.value = scene.source;
   byId("edits").replaceChildren(
@@ -89,40 +82,29 @@ function showEdits() {
   });
 }
 
-/** Asks the program for a frame, draws it, and starts again. */
-async function run() {
-  let buffer = new ArrayBuffer(0);
-  let before = performance.now();
-  let sums = { update: 0, read: 0, frames: 0, since: before };
-  for (;;) {
-    const now = await new Promise(requestAnimationFrame);
-    const step = Math.min(Math.max(now - before, 0) / 1000, LONGEST_STEP);
-    before = now;
-    time += step;
-    const frame = await program.frame({ time, step, pointer: view.pointerIn(scene.isGround) }, buffer);
-    // Without an answer the buffer is gone with the worker that had it.
-    buffer = frame?.buffer ?? new ArrayBuffer(0);
-    if (!frame) continue;
-    take(frame);
-    if (frame.error) {
-      showError({ message: frame.error });
-      continue;
-    }
-    view.show(frame, texts, look, step);
-    if (arriving) {
-      reportSwap(arriving);
-      arriving = undefined;
+function run() {
+  let sums;
+  return program.play(
+    view,
+    () => scene.isGround,
+    (frame, now) => {
+      take(frame);
+      if (frame.error) return showError({ message: frame.error });
+      if (arriving) {
+        reportSwap(arriving);
+        arriving = undefined;
+        sums = { update: 0, read: 0, frames: 0, since: now };
+      }
+      sums.update += frame.updateTime;
+      sums.read += frame.readTime;
+      if (++sums.frames < FRAMES_PER_REPORT) return;
+      const { update, read, frames, since } = sums;
+      byId("speed").textContent =
+        `${frame.count.toLocaleString("en-US")} things, ${Math.round((frames * 1000) / (now - since))} frames per second. ` +
+        `For each frame Python calculates ${(update / frames).toFixed(2)} ms, and the page reads the result in ${(read / frames).toFixed(2)} ms.`;
       sums = { update: 0, read: 0, frames: 0, since: now };
-    }
-    sums.update += frame.updateTime;
-    sums.read += frame.readTime;
-    if (++sums.frames < FRAMES_PER_REPORT) continue;
-    const { update, read, frames, since } = sums;
-    byId("speed").textContent =
-      `${frame.count.toLocaleString("en-US")} things, ${Math.round((frames * 1000) / (now - since))} frames per second. ` +
-      `For each frame Python calculates ${(update / frames).toFixed(2)} ms, and the page reads the result in ${(read / frames).toFixed(2)} ms.`;
-    sums = { update: 0, read: 0, frames: 0, since: now };
-  }
+    },
+  );
 }
 
 async function main() {

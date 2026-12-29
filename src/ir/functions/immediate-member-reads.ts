@@ -7,13 +7,39 @@ import type { IrValueId } from "../core/nodes.js";
 import { hasSpreadArgument } from "./counted-arguments.js";
 import {
   type FunctionObjectLoweringHost,
+  callFunctionObject,
   functionObjectDynamicValue,
   dynamicMemberRead,
+  memberCallCandidate,
 } from "./function-object-lowering.js";
 
 interface Step {
   readonly access: ts.PropertyAccessExpression | ts.ElementAccessExpression;
   readonly argument?: number;
+}
+
+function parameter(expr: ts.Expression, parameters: ReadonlyMap<string, number>) {
+  const name = skipOuterExpressions(expr);
+  return ts.isIdentifier(name) ? parameters.get(name.text) : undefined;
+}
+
+/** Only parameter references can be forwarded without further evaluation after GetValue. */
+function methodCall(call: ts.CallExpression, parameters: ReadonlyMap<string, number>) {
+  const access = skipOuterExpressions(call.expression);
+  if (
+    call.questionDotToken ||
+    !ts.isPropertyAccessExpression(access) ||
+    access.questionDotToken ||
+    !ts.isIdentifier(access.name)
+  )
+    return;
+  const args: number[] = [];
+  for (const arg of call.arguments) {
+    const index = parameter(arg, parameters);
+    if (index === undefined) return;
+    args.push(index);
+  }
+  return { access, args };
 }
 
 /** A fresh arrow which cannot observe its call frame. Every reference in the expression
@@ -41,14 +67,16 @@ function immediateMemberRead(call: ts.CallExpression, arrow: ts.ArrowFunction) {
       steps.push({ access: value });
     } else {
       const key = skipOuterExpressions(value.argumentExpression);
-      const argument = ts.isIdentifier(key) ? parameters.get(key.text) : undefined;
+      const argument = parameter(key, parameters);
       if (argument === undefined && !ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return;
       steps.push({ access: value, argument });
     }
     value = skipOuterExpressions(value.expression);
   }
-  const root = ts.isIdentifier(value) ? parameters.get(value.text) : undefined;
-  if (root !== undefined && steps.length) return { root, steps: steps.reverse() };
+  const method = ts.isCallExpression(value) ? methodCall(value, parameters) : undefined;
+  if (method) steps.push({ access: method.access });
+  const root = parameter(method?.access.expression ?? value, parameters);
+  if (root !== undefined && steps.length) return { root, steps: steps.reverse(), method };
 }
 
 /** Arguments, even unused ones, run before any Get. A later argument can reassign an
@@ -63,15 +91,24 @@ export function lowerImmediateRead(
   const read = immediateMemberRead(call, arrow);
   if (!read || forcesMiss()) return;
   const cx = host();
+  // Sealed calls have their own lowering. A proven array's dot reader, for instance,
+  // only knows about length, so it cannot load a method like join.
+  if (read.method && cx.sealedSites?.member(read.method.access)) return;
   const args = call.arguments.map((arg) => functionObjectDynamicValue(cx.lowerExpression(arg), arg, cx));
   const expression = skipOuterExpressions(call.arguments[read.root]!);
-  let value = args[read.root]!;
+  const receiver = args[read.root]!;
+  let value = receiver;
   for (const { access, argument } of read.steps) {
+    const first = access === read.steps[0]!.access;
     const live =
-      access === read.steps[0]!.access && ts.isPropertyAccessExpression(access) && ts.isIdentifier(expression)
+      first && ts.isPropertyAccessExpression(access) && ts.isIdentifier(expression)
         ? namespace({ expression, name: access.name })
         : undefined;
     value = live ?? dynamicMemberRead(access, value, cx, argument === undefined ? undefined : args[argument]);
+    if (first && read.method) {
+      const operands = read.method.args.map((index) => cx.builder.emitCoerceToExternref(args[index]!));
+      value = callFunctionObject(cx.builder, value, receiver, operands, memberCallCandidate(read.method.access));
+    }
   }
   return value;
 }

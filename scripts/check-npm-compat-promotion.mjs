@@ -8,20 +8,14 @@ import { fileURLToPath } from "node:url";
 
 import { npmPerfHistoryPoint } from "./lib/npm-compat-perf.mjs";
 
-export const NPM_COMPAT_PROMOTION_ARTIFACTS = Object.freeze([
+const CANONICAL = [
   "benchmarks/results/npm-compat.json",
   "benchmarks/results/npm-compat-perf.json",
   "benchmarks/results/npm-compat-history.json",
-  "website/public/benchmarks/results/npm-compat.json",
-  "website/public/benchmarks/results/npm-compat-perf.json",
-  "website/public/benchmarks/results/npm-compat-history.json",
-]);
-
-const MIRROR_PAIRS = Object.freeze([
-  ["benchmarks/results/npm-compat.json", "website/public/benchmarks/results/npm-compat.json"],
-  ["benchmarks/results/npm-compat-perf.json", "website/public/benchmarks/results/npm-compat-perf.json"],
-  ["benchmarks/results/npm-compat-history.json", "website/public/benchmarks/results/npm-compat-history.json"],
-]);
+];
+const PUBLIC = CANONICAL.map((path) => "website/public/" + path);
+export const NPM_COMPAT_PROMOTION_ARTIFACTS = Object.freeze([...CANONICAL, ...PUBLIC]);
+export const MIRROR_PAIRS = Object.freeze(CANONICAL.map((path, i) => Object.freeze([path, PUBLIC[i]])));
 
 const ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
 
@@ -81,13 +75,14 @@ export function validateNpmCompatPromotion(root = ROOT) {
     }
   }
 
-  const reportPath = NPM_COMPAT_PROMOTION_ARTIFACTS[0];
-  const perfPath = NPM_COMPAT_PROMOTION_ARTIFACTS[1];
-  const historyPath = NPM_COMPAT_PROMOTION_ARTIFACTS[2];
-  const report = parseJson(reportPath, readFileSync(resolve(root, reportPath), "utf8"));
-  const perf = parseJson(perfPath, readFileSync(resolve(root, perfPath), "utf8"));
-  const history = parseJson(historyPath, readFileSync(resolve(root, historyPath), "utf8"));
+  const [report, perf, history] = MIRROR_PAIRS.map(([path]) =>
+    parseJson(path, readFileSync(resolve(root, path), "utf8")),
+  );
+  return validateNpmCompatData(report, perf, history);
+}
 
+export function validateNpmCompatData(report, perf, history) {
+  const [reportPath, perfPath, historyPath] = CANONICAL;
   requireIsoTimestamp(report.generatedAt, `${reportPath}.generatedAt`);
   if (!Array.isArray(report.packages) || report.packages.length < 20) {
     throw new Error(`${reportPath} must contain at least 20 packages`);

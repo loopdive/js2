@@ -342,6 +342,7 @@ jobs:
     environment: baseline-promote
     permissions:
       actions: write
+      checks: read # Creation time of the checks on each current merge group.
       contents: write
 
     steps:

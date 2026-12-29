@@ -252,18 +252,6 @@
           }
         ]
       }
-    ],
-    "FileChanged": [
-      {
-        "matcher": ".claude/ci-status/",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PROJECT_DIR:-/workspace}\"/.claude/hooks/ci-status-watcher.sh",
-            "timeout": 10
-          }
-        ]
-      }
     ]
   },
   "worktree": {

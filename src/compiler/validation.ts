@@ -201,11 +201,6 @@ function validateSafeMode(sourceFile: ts.SourceFile, checker: ts.TypeChecker, op
 // monolith was decomposed into per-concern rule modules sharing one AST walk.
 // Re-exported below for the existing import sites (compiler.ts).
 
-function hasExportModifier(node: ts.Node): boolean {
-  const modifiers = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
-  return modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
-}
-
 /**
  * Hardened mode: walk AST and reject dangerous patterns.
  * Inspired by Endo/SES — compile-time rejection of insecure features.
@@ -276,7 +271,6 @@ export {
   detectEarlyErrors,
   gateEmittedModule,
   getApproxSourceLocation,
-  hasExportModifier,
   pushSourceAnchoredDiagnostic,
   validateHardenedMode,
   validateSafeMode,

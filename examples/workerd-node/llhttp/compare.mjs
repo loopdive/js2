@@ -70,18 +70,21 @@ export function compare(module, sources) {
   const instance = new WebAssembly.Instance(module, wasi.getImportObject());
   wasi.start(instance);
   const p = instance.exports;
-  const input = new Uint8Array(p.memory.buffer, p.buffer(), 65536);
-  const events = Buffer.from(p.memory.buffer, p.events(), 65536);
+  // Use an unaligned address in the command's reserved input area for the direct ABI.
+  const at = p.reactor ? 4501 : p.buffer();
+  const input = new Uint8Array(p.memory.buffer, at, 65536);
+  const events = Buffer.from(p.memory.buffer, p.reactor ? p.reactor(0, 0, 0) : p.events(), 65536);
   const requests = cases.flatMap(chunks);
   const expected = reference(sources, requests);
   let offset = 0,
     invalid = 0;
   for (const [index, parts] of requests.entries()) {
-    p.reset();
+    if (p.reactor) p.reactor(0, 0, 0);
+    else p.reset();
     let failed = false;
     for (const part of parts) {
       input.set(part);
-      const n = p.parse(part.length);
+      const n = p.reactor ? p.reactor(1, at, part.length) : p.parse(part.length);
       assert.equal(n, expected.readInt32LE(offset), "parse " + index);
       offset += 4;
       if (n < 0) failed = true;
@@ -90,7 +93,7 @@ export function compare(module, sources) {
         offset += n;
       }
     }
-    const eof = p.finish();
+    const eof = p.reactor ? p.reactor(2, 0, 0) : p.finish();
     assert.equal(-eof || 0, expected.readInt32LE(offset), "finish " + index);
     if (failed || eof) invalid++;
     offset += 4;

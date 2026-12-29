@@ -115,5 +115,11 @@ export function setupNpmCompatCatalogPackage(name, options = {}) {
   const hoistedNodeModulesPath = wirePnpmHoistFallback(setup.dependencyNodeModulesPath);
   // Our compiler's TypeScript installation would otherwise supply cosmiconfig's optional peer.
   const entry = name === "stylelint" ? isolatedPackage(setup) : setup;
+  if (name === "stylelint") {
+    // FileCache reads the manifest relative to its own module. Use only the verified payload.
+    entry.privateFs = {
+      "/node_modules/stylelint/package.json": readFileSync(join(entry.pinnedRoot, "package.json"), "utf8"),
+    };
+  }
   return { ...entry, hoistedNodeModulesPath };
 }

@@ -68,3 +68,18 @@ written for string and array builtins.
       artifacts of another run (same file).
 - [x] The plausibility check still refuses a collapsed matrix-multiply (`tests/issue-3898.test.ts`).
 - [x] `refresh:benchmarks`, `refresh:benchmarks:wasmtime`, `package` and `validate` pass in a cloud box.
+
+## Pages when the queue defers a benchmark commit (2026-12-28)
+
+The [09:04 UTC refresh](https://github.com/loopdive/js2/actions/runs/52262320328) measured Native Acorn
+successfully and validated 21 artifacts. The queue gate deferred its commit after 45 minutes. The resulting
+Pages deploy still copied the 00:39 snapshot from the checkout, including the old Native failure.
+
+On each Pages build, compare the last successful main refresh with the committed manifest. Use a newer complete
+snapshot in the build checkout only. Require a same-repository main run, a measured revision on the deployed
+first-parent history, and the lifecycle's full file and hash validation. Keep the queue gate for writes to main.
+
+Verified locally with the artifact of run 52262320328. All 21 artifacts validated. Native Acorn measured
+23 ms cold and 16 ms warm, which the chart reads as 2.55× and 0.54× relative to Node. A second snapshot from
+run 52275060602 independently validated with 27 ms and 19 ms. The latter was still waiting for the queue gate.
+All 120 tests in the lifecycle, promotion, queue gate, redeploy and runboxed suites passed.

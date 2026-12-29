@@ -33,6 +33,7 @@ export function wideKeyReader(
     { op: "call", funcIdx },
   ];
   const table = tableKeyRead(d, 3 + locals.length);
+  const access = { kind: "get", get: calls.get, receiver: OBJECT } as const;
   return {
     name: "__read_wide_key",
     typeIdx,
@@ -44,7 +45,7 @@ export function wideKeyReader(
         block([
           ...guardLiveRecord(d, OBJECT, at.owner),
           ...hashedKey(d, at),
-          ...readBody(d, at, calls, { kind: "get", get: calls.get, receiver: OBJECT }, remember),
+          ...readBody(d, at, calls, access, { found: remember, ...table.inherited }),
         ]),
       ],
       ask(general.index),

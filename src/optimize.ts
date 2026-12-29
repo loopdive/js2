@@ -15,6 +15,7 @@
  * @module
  */
 
+import { FLATTEN_OMITTED } from "./shared/contracts/optimizer-warning.js";
 import { inlineHintArgs } from "./inline-hints.js";
 import { buildLimits, type BuildPreference, type ModuleOptimizer } from "./shared/contracts/build-preference.js";
 import {
@@ -707,11 +708,14 @@ const WASM_OPT_DEFAULT_TIMEOUT_MS = 600_000;
  * up to which V8 inlines a function, and most comparisons end before it.
  * (#10125) The write to an element that an array does not hold yet does the same
  * to every write by an index, most of which replace an element.
+ * (#10382) Each shared built-in has one caller, the realm dispatcher. Folding
+ * their algorithms back into it undoes #8455: even a bound call on Zod then
+ * enters a 425 KB function with 1,558 locals. Keep the dispatcher eligible.
  *
  * Each run of the pass takes ONE pattern. Must precede `-O<level>` — these are
  * passes, run in command order. A module without such a function matches nothing.
  */
-const NO_FULL_INLINE = ["__module_*_chunk_*", "__same_bytes", "native-realm:arrays:dense:fill"];
+const NO_FULL_INLINE = ["__module_*_chunk_*", "__same_bytes", "native-realm:arrays:dense:fill", "__realm_builtin:*"];
 const NO_FULL_INLINE_ARGS = NO_FULL_INLINE.flatMap((pattern) => [
   "--no-full-inline",
   `--pass-arg=no-full-inline@${pattern}`,
@@ -730,13 +734,12 @@ function wasmOptFailure(err: unknown, timeoutMs: number) {
   if (e.code === "ETIMEDOUT") {
     return { text: `wasm-opt timed out after ${timeoutMs} ms`, timedOut: true, brOnOnly: false };
   }
-  // Several Binaryen workers can report the same failure. Check every
-  // line before filtering noise, so a second diagnostic cannot disappear.
-  const lines = String(e.stderr ?? e.message ?? "unknown error").split(/\r?\n/);
-  if (lines.at(-1) === "") lines.pop();
-  const brOnOnly =
-    lines.length > 0 && lines.every((line) => line === "Fatal: Unsupported instruction for Flatten: BrOn");
-  const text = lines
+  // Workers can write both diagnostics before either newline. Require
+  // whole copies in the unfiltered output so a second error stays visible.
+  const raw = String(e.stderr ?? e.message ?? "unknown error");
+  const brOnOnly = /^(?:Fatal: Unsupported instruction for Flatten: BrOn(?:\r?\n)*)+$/.test(raw);
+  const text = raw
+    .split(/\r?\n/)
     .filter((line) => line.length <= 240 && !/^\s*(\^|at )/.test(line) && !/bin\/wasm-opt:\d+$/.test(line))
     .join("\n")
     .trim();
@@ -969,11 +972,7 @@ function optimizeWithSystemBinary(
         try {
           const retryTimeout = timeoutCoversRetry ? Math.max(1, timeoutMs - (Date.now() - firstRunStarted)) : timeoutMs;
           n.execFileSync(wasmOptPath, [...args, "--skip-pass=flatten"], { ...execOptions, timeout: retryTimeout });
-          return reshape(
-            failure.brOnOnly
-              ? "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for br_on_non_null output; all remaining O4 passes completed."
-              : "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for standardized try_table output; all remaining O4 passes completed.",
-          );
+          return reshape(failure.brOnOnly ? FLATTEN_OMITTED.brOn : FLATTEN_OMITTED.tryTable);
         } catch (retryError) {
           // (#6732) The retry's failure is the actionable one: put it first
           // so the 800-char cut below cannot drop it.

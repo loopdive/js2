@@ -8,6 +8,12 @@ import { type Backend, buildNumberProgram } from "./helpers/number-programs.js";
 import { expectedTexts, textProgram } from "./helpers/text-programs.js";
 
 const cases = {
+  "a method and literal keys share one receiver and one argument evaluation": `
+    let log="";
+    const obj={tag:"ok", get read(){log+="G";return function(i){log+=this.tag;return {rows:[i]};};}};
+    function arg(){log+="A";return 42;}
+    const v=((o,i)=>o.read(i)["rows"][0])(obj,arg());
+    return log+v;`,
   "all arguments before the first getter and key conversion": `
     let s="";
     const table={get prop(){s+="G";return {x:"abc"};}};

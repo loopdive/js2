@@ -7,52 +7,69 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <wasi/api.h>
 
+#include "paths.h"
 #include "rust-calls.h"
 #include "tree.h"
 
 /** The second is for the compiler, which keeps the bytecode of packages (`instance.ts`). */
 static const char temporary[] = "tmp/", bytecode[] = "bytecode/", discarding[] = "dev/null";
+static struct file *null_device;
+
+/** Packaged files have no host metadata. Use a reproducible date representable in ZIP (2000-01-01 UTC). */
+static const uint64_t packaged_time = UINT64_C(946684800) * 1000000000;
 
 static bool lies_in(const char *folder, const char *name, uint32_t length) {
-  return length > strlen(folder) && !memcmp(name, folder, strlen(folder));
+  return length >= strlen(folder) && !memcmp(name, folder, strlen(folder));
 }
 
+bool js2_temporary_path(const char *name, uint32_t length) { return lies_in(temporary, name, length); }
+
 static bool can_change(const char *name, uint32_t length) {
-  return lies_in(temporary, name, length) || lies_in(bytecode, name, length);
+  return js2_temporary_path(name, length) || lies_in(bytecode, name, length);
 }
 
 void js2_add_folders(void) {
   js2_new_file(temporary, strlen(temporary));
   js2_new_file(bytecode, strlen(bytecode));
-  js2_new_file(discarding, strlen(discarding));
+  null_device = js2_new_file(discarding, strlen(discarding));
 }
 
 __attribute__((export_name("js2_add_file")))
 void js2_add_file(const char *name, uint32_t length, uint8_t *data, uint32_t size) {
   struct file *file = js2_find_file(name, length);
   if (!file) file = js2_new_file(name, length);
-  file->data = data;
-  file->size = size;
+  file->inode->data = data;
+  file->inode->size = size;
+  file->inode->accessed = file->inode->modified = file->inode->changed = packaged_time;
 }
 
-/** Each file by its number, for the compiler, and NULL after the last. */
-__attribute__((export_name("js2_file_at"))) const struct file *js2_file_at(uint32_t place) {
-  return place < js2_file_count ? js2_files[place] : NULL;
+/** instance.ts copies these four words before asking for the next file. */
+struct file_view {
+  const char *name;
+  uint32_t length;
+  const uint8_t *data;
+  uint32_t size;
+};
+
+__attribute__((export_name("js2_file_at"))) const struct file_view *js2_file_at(uint32_t place) {
+  static struct file_view view;
+  if (place >= js2_file_count) return NULL;
+  const struct file *file = js2_files[place];
+  view = (struct file_view){file->name, file->length, file->inode->data, file->inode->size};
+  return &view;
 }
 
 // Names
 
-/** What a path means. */
-struct path {
-  char name[4096]; // without slashes around it, and empty for the root
-  uint32_t length;
-  struct file *file;
-  bool is_folder;
-};
+static __wasi_errno_t find(__wasi_fd_t fd, const char *path, enum lookup lookup, struct path *found);
 
-static __wasi_errno_t find(__wasi_fd_t fd, const char *path, struct path *found);
+static enum lookup lookup_of(__wasi_lookupflags_t flags) {
+  return flags & __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW ? FOLLOW : NOFOLLOW;
+}
 
 /** With a slash behind it, as the names of all in the folder start. */
 static uint32_t as_folder(struct path *path) {
@@ -66,27 +83,55 @@ static struct file *entry_of(struct path *path) {
   return path->is_folder ? js2_find_file(path->name, as_folder(path)) : path->file;
 }
 
-/** Whether the program can add, change or remove what the path means. */
-static __wasi_errno_t find_to_change(__wasi_fd_t fd, const char *path, struct path *found) {
-  __wasi_errno_t error = find(fd, path, found);
-  if (error) return error;
+/** Whether the program can change this directory entry, including creating a new one. */
+static __wasi_errno_t may_change(const struct path *found) {
   if (!can_change(found->name, found->length)) return __WASI_ERRNO_ROFS;
   uint32_t parent = found->length;
   while (found->name[parent - 1] != '/') parent--;
-  return js2_find_file(found->name, parent) ? 0 : __WASI_ERRNO_NOENT;
+  struct file *folder = js2_find_file(found->name, parent);
+  if (folder) return folder->inode->mode & S_IWUSR ? 0 : __WASI_ERRNO_ACCES;
+  return js2_find_file(found->name, parent - 1) ? __WASI_ERRNO_NOTDIR : __WASI_ERRNO_NOENT;
+}
+
+/** Python's import cleanup relies on ENOENT even in a read-only package. */
+static __wasi_errno_t find_existing(__wasi_fd_t fd, const char *path, enum lookup lookup, struct path *found) {
+  __wasi_errno_t error = find(fd, path, lookup, found);
+  if (error) return error;
+  return found->file || found->is_folder ? 0 : __WASI_ERRNO_NOENT;
+}
+
+static __wasi_errno_t find_to_change(__wasi_fd_t fd, const char *path, struct path *found) {
+  __wasi_errno_t error = find_existing(fd, path, ENTRY, found);
+  return error ? error : may_change(found);
+}
+
+/** wasi-libc tests only the preopened directory's rights. The guest has one user, the owner. */
+int __wasilibc_nocwd_faccessat(int fd, const char *path, int mode, int flags) {
+  struct path found;
+  int error = flags || (mode & ~(R_OK | W_OK | X_OK)) ? EINVAL : find_existing(fd, path, FOLLOW, &found);
+  if (!error) {
+    struct file *file = entry_of(&found);
+    if ((mode & W_OK) && file != null_device && (!file || !can_change(file->name, file->length))) error = EROFS;
+    else if (file && ((file->inode->mode >> 6) & mode) != mode) error = EACCES;
+  }
+  if (!error) return 0;
+  errno = error;
+  return -1;
 }
 
 // Open files
 
 enum { ROOT = 3, MOST_OPEN = 256 };
 
-/** One of `output`, `file` and `folder` is there, and none for the program's input, which is empty. */
+/** Keep an open entry alive across renames and unlinks. Only implicit folders lack an entry. */
 struct open {
   uint32_t numbers; // that stand for it
-  bool appends;
+  __wasi_fdflags_t flags;
+  __wasi_rights_t rights; // fixed at open time, even if chmod changes the inode afterwards
   struct output *output;
   struct file *file;
-  char *folder; // its name as `as_folder` gives it
+  struct file *directory;
+  char *implicit_folder;
   uint64_t offset;
   struct output entries; // of the folder, as they were when the program began to read them
 };
@@ -97,97 +142,104 @@ static struct open first[] = {
     {.numbers = 2},
     {.numbers = 2, .output = &js2_outputs[0]},
     {.numbers = 2, .output = &js2_outputs[1]},
-    {.numbers = 2, .folder = ""},
+    {.numbers = 2, .implicit_folder = ""},
 };
 static struct open *opened[MOST_OPEN] = {&first[0], &first[1], &first[2], &first[ROOT]};
 
 static struct open *open_at(__wasi_fd_t fd) { return fd < MOST_OPEN ? opened[fd] : NULL; }
 
-static __wasi_errno_t find(__wasi_fd_t fd, const char *path, struct path *found) {
-  const struct open *start = open_at(fd);
-  if (!start || !start->folder) return __WASI_ERRNO_BADF;
-  uint32_t length = strlen(start->folder);
-  if (length + strlen(path) + 2 > sizeof(found->name)) return __WASI_ERRNO_NAMETOOLONG;
-  char *name = memcpy(found->name, start->folder, length);
-  while (*path) {
-    uint32_t part = strcspn(path, "/");
-    if (part == 2 && !memcmp(path, "..", 2)) {
-      if (length) length--;
-      while (length && name[length - 1] != '/') length--;
-    } else if (part && !(part == 1 && *path == '.')) {
-      memcpy(name + length, path, part);
-      name[length + part] = '/';
-      length += part + 1;
-    }
-    path += part;
-    path += *path == '/';
-  }
-  found->is_folder = !length || js2_starts_with(js2_place_of(name, length), name, length);
-  found->length = length ? length - 1 : 0;
-  found->file = found->is_folder ? NULL : js2_find_file(name, found->length);
-  return 0;
+static const char *folder_of(const struct open *open) {
+  return open->directory ? open->directory->name : open->implicit_folder;
 }
 
-static uint64_t number_of(const char *name, uint32_t length) {
+static __wasi_errno_t find(__wasi_fd_t fd, const char *path, enum lookup lookup, struct path *found) {
+  const struct open *start = open_at(fd);
+  if (!start || !folder_of(start)) return __WASI_ERRNO_BADF;
+  if (start->directory && start->directory->removed) return __WASI_ERRNO_NOENT;
+  return js2_resolve(folder_of(start), path, lookup, found);
+}
+
+/** Implicit folders lack a directory entry. Keep their numbers apart from regular files. */
+static uint64_t folder_number(const char *name, uint32_t length) {
   uint64_t hash = 14695981039346656037u;
   for (uint32_t i = 0; i < length; i++) hash = (hash ^ (uint8_t)name[i]) * 1099511628211u;
-  return hash;
+  return hash | (UINT64_C(1) << 63);
+}
+
+static __wasi_filetype_t file_type(const struct file *file) {
+  if (file->inode->symlink) return __WASI_FILETYPE_SYMBOLIC_LINK;
+  return file == null_device ? __WASI_FILETYPE_CHARACTER_DEVICE : __WASI_FILETYPE_REGULAR_FILE;
 }
 
 /** `file` is NULL for a folder that the compiler made. */
 static void describe(__wasi_filestat_t *stat, bool is_folder, const struct file *file, const char *name,
                      uint32_t length) {
+  const struct inode *inode = file ? file->inode : NULL;
   *stat = (__wasi_filestat_t){
       .dev = 1,
-      .ino = number_of(name, length),
-      .filetype = is_folder ? __WASI_FILETYPE_DIRECTORY : __WASI_FILETYPE_REGULAR_FILE,
-      .nlink = 1,
+      .ino = inode ? inode->number : folder_number(name, length),
+      .filetype = is_folder ? __WASI_FILETYPE_DIRECTORY : file_type(file),
+      .nlink = inode ? inode->links : 1,
+      .size = inode ? inode->size : 0,
+      .atim = inode ? inode->accessed : packaged_time,
+      .mtim = inode ? inode->modified : packaged_time,
+      .ctim = inode ? inode->changed : packaged_time,
   };
-  if (!file) return;
-  stat->size = file->size;
-  stat->atim = stat->mtim = stat->ctim = file->changed;
 }
 
 __wasi_errno_t __wasi_path_filestat_get(__wasi_fd_t fd, __wasi_lookupflags_t flags, const char *path,
                                         __wasi_filestat_t *stat) {
   struct path found;
-  __wasi_errno_t error = find(fd, path, &found);
+  __wasi_errno_t error = find_existing(fd, path, lookup_of(flags), &found);
   if (error) return error;
-  if (!found.file && !found.is_folder) return __WASI_ERRNO_NOENT;
   describe(stat, found.is_folder, entry_of(&found), found.name, found.length);
   return 0;
 }
 
-/** Bytecode has no time: to ask for it would make what the compiler loads depend on when it does. */
+/** The compiler installs cached bytecode directly with js2_add_file, without a clock.
+ * Files the program writes, including py_compile's output, have its current time. */
 static void touch(struct file *file) {
-  if (lies_in(temporary, file->name, file->length)) file->changed = js2_now();
+  file->inode->modified = file->inode->changed = js2_now();
+}
+
+static struct file *create(const char *name, uint32_t length) {
+  struct file *file = js2_new_file(name, length);
+  touch(file);
+  file->inode->accessed = file->inode->modified;
+  return file;
 }
 
 /** A file of `size` bytes, with zeros where there were none. */
 static void resize(struct file *file, uint64_t size) {
-  if (size > file->capacity) {
-    file->capacity = size + size / 2;
-    file->data = realloc(file->data, file->capacity);
+  struct inode *inode = file->inode;
+  if (size > inode->capacity) {
+    inode->capacity = size + size / 2;
+    inode->data = realloc(inode->data, inode->capacity);
   }
-  if (size > file->size) memset(file->data + file->size, 0, size - file->size);
-  file->size = size;
+  if (size > inode->size) memset(inode->data + inode->size, 0, size - inode->size);
+  inode->size = size;
   touch(file);
 }
 
 /** The file that a path means, made or emptied if it is opened so. */
-static __wasi_errno_t file_to_open(__wasi_fd_t fd, const char *path, struct path *found, __wasi_oflags_t how,
-                                   bool writes) {
-  if (found->file && !strcmp(found->name, discarding)) return 0;
-  if (found->file && (how & __WASI_OFLAGS_EXCL)) return __WASI_ERRNO_EXIST;
-  if (!found->file && !(how & __WASI_OFLAGS_CREAT)) return __WASI_ERRNO_NOENT;
-  if (found->file && !writes) return 0;
-  __wasi_errno_t error = find_to_change(fd, path, found);
-  if (error) return error;
-  if (!found->file) {
-    found->file = js2_new_file(found->name, found->length);
-    touch(found->file);
+static __wasi_errno_t file_to_open(struct path *found, __wasi_oflags_t how, bool reads, bool writes) {
+  if ((found->file || found->is_folder) && (how & __WASI_OFLAGS_EXCL)) return __WASI_ERRNO_EXIST;
+  if (found->file && found->file->inode->symlink) return __WASI_ERRNO_LOOP;
+  if (found->is_folder && (writes || (how & __WASI_OFLAGS_CREAT))) return __WASI_ERRNO_ISDIR;
+  struct file *file = entry_of(found);
+  if (reads && file && !(file->inode->mode & S_IRUSR)) return __WASI_ERRNO_ACCES;
+  if (found->is_folder) return 0;
+  if (!found->file && (!(how & __WASI_OFLAGS_CREAT) || found->trailing_slash)) return __WASI_ERRNO_NOENT;
+  if (how & __WASI_OFLAGS_DIRECTORY) return __WASI_ERRNO_NOTDIR;
+  if (!file) {
+    __wasi_errno_t error = may_change(found);
+    if (error) return error;
+    found->file = create(found->name, found->length);
+  } else if (writes && file != null_device) {
+    if (!can_change(file->name, file->length)) return __WASI_ERRNO_ROFS;
+    if (!(file->inode->mode & S_IWUSR)) return __WASI_ERRNO_ACCES;
+    if (how & __WASI_OFLAGS_TRUNC) resize(file, 0);
   }
-  if (how & __WASI_OFLAGS_TRUNC) resize(found->file, 0);
   return 0;
 }
 
@@ -201,25 +253,24 @@ __wasi_errno_t __wasi_path_open(__wasi_fd_t fd, __wasi_lookupflags_t lookup, con
                                 __wasi_rights_t rights, __wasi_rights_t inherited, __wasi_fdflags_t flags,
                                 __wasi_fd_t *result) {
   struct path found;
-  __wasi_errno_t error = find(fd, path, &found);
+  enum lookup mode = how & __WASI_OFLAGS_EXCL ? ENTRY : lookup_of(lookup);
+  __wasi_errno_t error = find(fd, path, mode, &found);
   if (error) return error;
   bool writes = (how & __WASI_OFLAGS_TRUNC) || (rights & __WASI_RIGHTS_FD_WRITE);
-  if (!found.is_folder) {
-    if (found.length) found.name[found.length] = 0;
-    error = file_to_open(fd, path, &found, how, writes);
-    if (error) return error;
-    if (how & __WASI_OFLAGS_DIRECTORY) return __WASI_ERRNO_NOTDIR;
-  } else if (how & (__WASI_OFLAGS_CREAT | __WASI_OFLAGS_TRUNC)) {
-    return __WASI_ERRNO_ISDIR;
-  }
   __wasi_fd_t number = free_number();
   if (number == MOST_OPEN) return __WASI_ERRNO_MFILE;
+  error = file_to_open(&found, how, rights & __WASI_RIGHTS_FD_READ, writes);
+  if (error) return error;
   struct open *open = opened[number] = calloc(1, sizeof(*open));
   open->numbers = 1;
-  open->appends = flags & __WASI_FDFLAGS_APPEND;
+  open->flags = flags;
+  open->rights = rights;
   open->file = found.file;
-  if (found.file) found.file->opened++;
-  else open->folder = strndup(found.name, as_folder(&found));
+  struct file *entry = entry_of(&found);
+  if (entry) {
+    entry->opened++;
+    if (found.is_folder) open->directory = entry;
+  } else open->implicit_folder = strndup(found.name, as_folder(&found));
   *result = number;
   return 0;
 }
@@ -228,11 +279,12 @@ static void let_go(__wasi_fd_t fd) {
   struct open *open = open_at(fd);
   opened[fd] = NULL;
   if (!open || --open->numbers) return;
-  if (open->file) {
-    open->file->opened--;
-    js2_release_file(open->file);
+  struct file *entry = open->file ? open->file : open->directory;
+  if (entry) {
+    entry->opened--;
+    js2_release_file(entry);
   }
-  free(open->folder);
+  free(open->implicit_folder);
   free(open->entries.data);
   free(open);
 }
@@ -278,11 +330,11 @@ __wasi_errno_t __wasi_fd_fdstat_get(__wasi_fd_t fd, __wasi_fdstat_t *stat) {
   if (!open) return __WASI_ERRNO_BADF;
   *stat = (__wasi_fdstat_t){
       // Not a terminal: that one would have a right to seek neither.
-      .fs_filetype = open->file     ? __WASI_FILETYPE_REGULAR_FILE
-                     : open->folder ? __WASI_FILETYPE_DIRECTORY
+      .fs_filetype = open->file     ? file_type(open->file)
+                     : folder_of(open) ? __WASI_FILETYPE_DIRECTORY
                                     : __WASI_FILETYPE_UNKNOWN,
-      .fs_flags = open->appends ? __WASI_FDFLAGS_APPEND : 0,
-      .fs_rights_base = ~(__wasi_rights_t)0,
+      .fs_flags = open->flags,
+      .fs_rights_base = open->file ? open->rights : ~(__wasi_rights_t)0,
       .fs_rights_inheriting = ~(__wasi_rights_t)0,
   };
   return 0;
@@ -291,15 +343,16 @@ __wasi_errno_t __wasi_fd_fdstat_get(__wasi_fd_t fd, __wasi_fdstat_t *stat) {
 __wasi_errno_t __wasi_fd_fdstat_set_flags(__wasi_fd_t fd, __wasi_fdflags_t flags) {
   struct open *open = open_at(fd);
   if (!open) return __WASI_ERRNO_BADF;
-  open->appends = flags & __WASI_FDFLAGS_APPEND;
+  open->flags = flags;
   return 0;
 }
 
 __wasi_errno_t __wasi_fd_filestat_get(__wasi_fd_t fd, __wasi_filestat_t *stat) {
   const struct open *open = open_at(fd);
   if (!open) return __WASI_ERRNO_BADF;
-  if (open->folder) return __wasi_path_filestat_get(fd, 0, ".", stat);
-  if (open->file) describe(stat, false, open->file, open->file->name, open->file->length);
+  if (open->implicit_folder) return __wasi_path_filestat_get(fd, 0, ".", stat);
+  const struct file *entry = open->file ? open->file : open->directory;
+  if (entry) describe(stat, open->directory != NULL, entry, entry->name, entry->length);
   else *stat = (__wasi_filestat_t){.dev = 2, .ino = fd, .filetype = __WASI_FILETYPE_UNKNOWN, .nlink = 1};
   return 0;
 }
@@ -307,7 +360,7 @@ __wasi_errno_t __wasi_fd_filestat_get(__wasi_fd_t fd, __wasi_filestat_t *stat) {
 /** The open file, or why there is none. */
 static __wasi_errno_t file_at(__wasi_fd_t fd, struct open **open) {
   *open = open_at(fd);
-  return !*open ? __WASI_ERRNO_BADF : (*open)->file ? 0 : (*open)->folder ? __WASI_ERRNO_ISDIR : __WASI_ERRNO_SPIPE;
+  return !*open ? __WASI_ERRNO_BADF : (*open)->file ? 0 : folder_of(*open) ? __WASI_ERRNO_ISDIR : __WASI_ERRNO_SPIPE;
 }
 
 __wasi_errno_t __wasi_fd_pread(__wasi_fd_t fd, const __wasi_iovec_t *parts, size_t count, __wasi_filesize_t offset,
@@ -315,21 +368,23 @@ __wasi_errno_t __wasi_fd_pread(__wasi_fd_t fd, const __wasi_iovec_t *parts, size
   struct open *open;
   __wasi_errno_t error = file_at(fd, &open);
   if (error) return error;
-  const struct file *file = open->file;
+  if (!(open->rights & __WASI_RIGHTS_FD_READ)) return __WASI_ERRNO_BADF;
+  struct inode *inode = open->file->inode;
   *read = 0;
-  for (size_t i = 0; i < count && offset < file->size; i++) {
-    uint32_t size = parts[i].buf_len < file->size - offset ? parts[i].buf_len : file->size - offset;
-    memcpy(parts[i].buf, file->data + offset, size);
+  for (size_t i = 0; i < count && offset < inode->size; i++) {
+    uint32_t size = parts[i].buf_len < inode->size - offset ? parts[i].buf_len : inode->size - offset;
+    memcpy(parts[i].buf, inode->data + offset, size);
     offset += size;
     *read += size;
   }
+  if (*read && can_change(open->file->name, open->file->length)) inode->accessed = js2_now();
   return 0;
 }
 
 __wasi_errno_t __wasi_fd_read(__wasi_fd_t fd, const __wasi_iovec_t *parts, size_t count, __wasi_size_t *read) {
   struct open *open = open_at(fd);
   *read = 0;
-  if (open && !open->file && !open->folder) return open->output ? __WASI_ERRNO_BADF : 0;
+  if (open && !open->file && !folder_of(open)) return open->output ? __WASI_ERRNO_BADF : 0;
   __wasi_errno_t error = __wasi_fd_pread(fd, parts, count, open ? open->offset : 0, read);
   if (!error) open->offset += *read;
   return error;
@@ -340,7 +395,7 @@ __wasi_errno_t __wasi_fd_seek(__wasi_fd_t fd, __wasi_filedelta_t delta, __wasi_w
   struct open *open;
   __wasi_errno_t error = file_at(fd, &open);
   if (error) return error;
-  int64_t start = whence == __WASI_WHENCE_CUR ? open->offset : whence == __WASI_WHENCE_END ? open->file->size : 0;
+  int64_t start = whence == __WASI_WHENCE_CUR ? open->offset : whence == __WASI_WHENCE_END ? open->file->inode->size : 0;
   if (start + delta < 0) return __WASI_ERRNO_INVAL;
   *result = open->offset = start + delta;
   return 0;
@@ -355,18 +410,19 @@ __wasi_errno_t __wasi_fd_pwrite(__wasi_fd_t fd, const __wasi_ciovec_t *parts, si
   struct open *open;
   __wasi_errno_t error = file_at(fd, &open);
   if (error) return error;
+  if (!(open->rights & __WASI_RIGHTS_FD_WRITE)) return __WASI_ERRNO_BADF;
   struct file *file = open->file;
-  bool discards = !strcmp(file->name, discarding);
+  bool discards = file == null_device;
   // The program opened it to read it, and it stays as it is.
   if (!discards && !can_change(file->name, file->length)) return __WASI_ERRNO_BADF;
   *written = 0;
   for (size_t i = 0; i < count; i++) *written += parts[i].buf_len;
   if (discards) return 0;
   if (offset + *written > UINT32_MAX / 2) return __WASI_ERRNO_FBIG;
-  if (offset + *written > file->size) resize(file, offset + *written);
+  if (offset + *written > file->inode->size) resize(file, offset + *written);
   else touch(file);
   for (size_t i = 0; i < count; offset += parts[i++].buf_len)
-    memcpy(file->data + offset, parts[i].buf, parts[i].buf_len);
+    memcpy(file->inode->data + offset, parts[i].buf, parts[i].buf_len);
   return 0;
 }
 
@@ -374,7 +430,8 @@ __wasi_errno_t __wasi_fd_write(__wasi_fd_t fd, const __wasi_ciovec_t *parts, siz
   struct open *open = open_at(fd);
   if (!open) return __WASI_ERRNO_BADF;
   if (!open->output) {
-    uint64_t offset = open->appends && open->file ? open->file->size : open->offset;
+    bool append = open->file && (open->flags & __WASI_FDFLAGS_APPEND);
+    uint64_t offset = append ? open->file->inode->size : open->offset;
     __wasi_errno_t error = __wasi_fd_pwrite(fd, parts, count, offset, written);
     if (!error) open->offset = offset + *written;
     return error;
@@ -400,43 +457,69 @@ __wasi_errno_t __wasi_fd_filestat_set_size(__wasi_fd_t fd, __wasi_filesize_t siz
   struct open *open;
   __wasi_errno_t error = file_at(fd, &open);
   if (error) return error;
-  if (!can_change(open->file->name, open->file->length)) return __WASI_ERRNO_INVAL;
+  if (!(open->rights & __WASI_RIGHTS_FD_WRITE) || open->file == null_device) return __WASI_ERRNO_INVAL;
   if (size > UINT32_MAX / 2) return __WASI_ERRNO_FBIG;
   resize(open->file, size);
   return 0;
 }
 
-static __wasi_errno_t set_time(struct file *file, __wasi_timestamp_t time, __wasi_fstflags_t flags) {
-  if (!can_change(file->name, file->length)) return __WASI_ERRNO_ROFS;
-  if (flags & __WASI_FSTFLAGS_MTIM) file->changed = time;
-  if (flags & __WASI_FSTFLAGS_MTIM_NOW) touch(file);
+/** Changing metadata does not require write permission on the parent. /tmp can be touched but never renamed. */
+static int metadata(struct file *file, struct inode **inode) {
+  if (!file || !can_change(file->name, file->length)) return __WASI_ERRNO_ROFS;
+  *inode = file->inode;
+  return 0;
+}
+
+int js2_path_metadata(int fd, const char *path, bool follow, struct inode **inode) {
+  struct path found;
+  __wasi_errno_t error = find_existing(fd, path, follow ? FOLLOW : NOFOLLOW, &found);
+  return error ? error : metadata(entry_of(&found), inode);
+}
+
+int js2_fd_metadata(int fd, struct inode **inode) {
+  struct open *open = open_at(fd);
+  if (!open) return __WASI_ERRNO_BADF;
+  if (folder_of(open)) return metadata(open->directory, inode);
+  return open->file ? metadata(open->file, inode) : __WASI_ERRNO_SPIPE;
+}
+
+static __wasi_errno_t set_times(struct inode *inode, __wasi_timestamp_t read, __wasi_timestamp_t modified,
+                                __wasi_fstflags_t flags) {
+  if (!flags) return 0;
+  inode->changed = js2_now();
+  if (flags & __WASI_FSTFLAGS_ATIM) inode->accessed = read;
+  if (flags & __WASI_FSTFLAGS_ATIM_NOW) inode->accessed = inode->changed;
+  if (flags & __WASI_FSTFLAGS_MTIM) inode->modified = modified;
+  if (flags & __WASI_FSTFLAGS_MTIM_NOW) inode->modified = inode->changed;
   return 0;
 }
 
 __wasi_errno_t __wasi_fd_filestat_set_times(__wasi_fd_t fd, __wasi_timestamp_t read, __wasi_timestamp_t changed,
                                             __wasi_fstflags_t flags) {
-  struct open *open;
-  __wasi_errno_t error = file_at(fd, &open);
-  return error ? error : set_time(open->file, changed, flags);
+  struct inode *inode;
+  int error = js2_fd_metadata(fd, &inode);
+  return error ? error : set_times(inode, read, changed, flags);
 }
 
 __wasi_errno_t __wasi_path_filestat_set_times(__wasi_fd_t fd, __wasi_lookupflags_t lookup, const char *path,
                                               __wasi_timestamp_t read, __wasi_timestamp_t changed,
                                               __wasi_fstflags_t flags) {
-  struct path found;
-  __wasi_errno_t error = find_to_change(fd, path, &found);
-  if (error) return error;
-  return entry_of(&found) ? set_time(entry_of(&found), changed, flags) : __WASI_ERRNO_NOENT;
+  struct inode *inode;
+  int error = js2_path_metadata(fd, path, lookup_of(lookup) == FOLLOW, &inode);
+  return error ? error : set_times(inode, read, changed, flags);
 }
 
 // Folders
 
 /** The entries are read once: the program may remove each file as it gets its name. */
 static void list(struct open *open) {
-  uint32_t length = strlen(open->folder);
+  const char *folder = folder_of(open);
+  uint32_t length = strlen(folder);
   open->entries.size = 0;
-  for (uint32_t place = js2_place_of(open->folder, length); js2_starts_with(place, open->folder, length);) {
-    const char *name = js2_files[place]->name;
+  if (open->directory && open->directory->removed) return;
+  for (uint32_t place = js2_place_of(folder, length); js2_starts_with(place, folder, length);) {
+    const struct file *file = js2_files[place];
+    const char *name = file->name;
     uint32_t end = length + strcspn(name + length, "/");
     bool is_folder = name[end];
     if (end == length) {
@@ -447,9 +530,9 @@ static void list(struct open *open) {
     while (is_folder && js2_starts_with(place, name, end + 1));
     __wasi_dirent_t entry = {
         .d_next = open->entries.size + sizeof(entry) + end - length,
-        .d_ino = number_of(name, end),
+        .d_ino = is_folder && file->length > end + 1 ? folder_number(name, end) : file->inode->number,
         .d_namlen = end - length,
-        .d_type = is_folder ? __WASI_FILETYPE_DIRECTORY : __WASI_FILETYPE_REGULAR_FILE,
+        .d_type = is_folder ? __WASI_FILETYPE_DIRECTORY : file_type(file),
     };
     js2_append(&open->entries, &entry, sizeof(entry));
     js2_append(&open->entries, name + length, end - length);
@@ -460,7 +543,7 @@ static void list(struct open *open) {
 __wasi_errno_t __wasi_fd_readdir(__wasi_fd_t fd, uint8_t *buffer, __wasi_size_t size, __wasi_dircookie_t cookie,
                                  __wasi_size_t *used) {
   struct open *open = open_at(fd);
-  if (!open || !open->folder) return __WASI_ERRNO_NOTDIR;
+  if (!open || !folder_of(open)) return __WASI_ERRNO_NOTDIR;
   if (!cookie) list(open);
   uint32_t rest = cookie < open->entries.size ? open->entries.size - cookie : 0;
   *used = rest < size ? rest : size;
@@ -470,12 +553,12 @@ __wasi_errno_t __wasi_fd_readdir(__wasi_fd_t fd, uint8_t *buffer, __wasi_size_t 
 
 __wasi_errno_t __wasi_path_create_directory(__wasi_fd_t fd, const char *path) {
   struct path found;
-  __wasi_errno_t error = find(fd, path, &found);
+  __wasi_errno_t error = find(fd, path, ENTRY, &found);
   if (error) return error;
   if (found.file || found.is_folder) return __WASI_ERRNO_EXIST;
-  error = find_to_change(fd, path, &found);
+  error = may_change(&found);
   if (error) return error;
-  touch(js2_new_file(found.name, as_folder(&found)));
+  create(found.name, as_folder(&found));
   return 0;
 }
 
@@ -484,11 +567,23 @@ static bool is_empty(struct path *folder) {
   return !js2_starts_with(js2_place_of(folder->name, length) + 1, folder->name, length);
 }
 
+/** A final "." or ".." refers to a directory, never to an entry the caller may replace.
+ * In particular, rmdir("link/.") must not remove the link's target. */
+static bool dot_name(const char *path) {
+  const char *end = path + strlen(path);
+  while (end > path && end[-1] == '/') end--;
+  if (end == path || end[-1] != '.') return false;
+  end--;
+  if (end > path && end[-1] == '.') end--;
+  return end == path || end[-1] == '/';
+}
+
 __wasi_errno_t __wasi_path_remove_directory(__wasi_fd_t fd, const char *path) {
+  if (dot_name(path)) return __WASI_ERRNO_INVAL;
   struct path found;
   __wasi_errno_t error = find_to_change(fd, path, &found);
   if (error) return error;
-  if (!found.is_folder) return found.file ? __WASI_ERRNO_NOTDIR : __WASI_ERRNO_NOENT;
+  if (!found.is_folder) return __WASI_ERRNO_NOTDIR;
   if (!is_empty(&found)) return __WASI_ERRNO_NOTEMPTY;
   js2_remove_file(entry_of(&found));
   return 0;
@@ -498,21 +593,47 @@ __wasi_errno_t __wasi_path_unlink_file(__wasi_fd_t fd, const char *path) {
   struct path found;
   __wasi_errno_t error = find_to_change(fd, path, &found);
   if (error) return error;
-  if (!found.file) return found.is_folder ? __WASI_ERRNO_ISDIR : __WASI_ERRNO_NOENT;
+  if (!found.file) return __WASI_ERRNO_ISDIR;
+  found.file->inode->changed = js2_now();
   js2_remove_file(found.file);
   return 0;
 }
 
+__wasi_errno_t __wasi_path_link(__wasi_fd_t fd, __wasi_lookupflags_t lookup, const char *path,
+                                __wasi_fd_t new_fd, const char *new_path) {
+  struct path from, to;
+  // A writable alias must never expose the compiler's read-only data.
+  __wasi_errno_t error = find_existing(fd, path, lookup_of(lookup), &from);
+  if (error) return error;
+  if (!can_change(from.name, from.length)) return __WASI_ERRNO_ROFS;
+  if (from.is_folder) return __WASI_ERRNO_PERM;
+  error = find(new_fd, new_path, ENTRY, &to);
+  if (!error) error = may_change(&to);
+  if (error) return error;
+  if (to.file || to.is_folder) return __WASI_ERRNO_EXIST;
+  if (to.trailing_slash) return __WASI_ERRNO_NOENT;
+  js2_link_file(to.name, to.length, from.file->inode);
+  from.file->inode->changed = js2_now();
+  return 0;
+}
+
 __wasi_errno_t __wasi_path_rename(__wasi_fd_t fd, const char *path, __wasi_fd_t new_fd, const char *new_path) {
+  if (dot_name(path) || dot_name(new_path)) return __WASI_ERRNO_BUSY;
   struct path from, to;
   __wasi_errno_t error = find_to_change(fd, path, &from);
-  if (!error) error = find_to_change(new_fd, new_path, &to);
+  if (!error) error = find(new_fd, new_path, ENTRY, &to);
+  if (!error) error = may_change(&to);
   if (error) return error;
-  if (!from.file && !from.is_folder) return __WASI_ERRNO_NOENT;
   if (from.length == to.length && !memcmp(from.name, to.name, to.length)) return 0;
   if (from.file) {
     if (to.is_folder) return __WASI_ERRNO_ISDIR;
-    if (to.file) js2_remove_file(to.file);
+    if (to.trailing_slash) return __WASI_ERRNO_NOTDIR;
+    if (to.file && from.file->inode == to.file->inode) return 0;
+    from.file->inode->changed = js2_now();
+    if (to.file) {
+      to.file->inode->changed = from.file->inode->changed;
+      js2_remove_file(to.file);
+    }
     js2_rename(from.name, from.length, to.name, to.length);
     return 0;
   }
@@ -527,10 +648,33 @@ __wasi_errno_t __wasi_path_rename(__wasi_fd_t fd, const char *path, __wasi_fd_t 
   return 0;
 }
 
-__wasi_errno_t __wasi_path_readlink(__wasi_fd_t fd, const char *path, uint8_t *b, __wasi_size_t s, __wasi_size_t *u) {
-  __wasi_filestat_t stat;
-  __wasi_errno_t error = __wasi_path_filestat_get(fd, 0, path, &stat);
-  return error ? error : __WASI_ERRNO_INVAL;
+__wasi_errno_t __wasi_path_symlink(const char *target, __wasi_fd_t fd, const char *path) {
+  __wasi_errno_t error = js2_check_path(target);
+  struct path found;
+  if (!error) error = find(fd, path, ENTRY, &found);
+  if (!error) error = may_change(&found);
+  if (error) return error;
+  if (found.file || found.is_folder) return __WASI_ERRNO_EXIST;
+  if (found.trailing_slash) return __WASI_ERRNO_NOENT;
+  struct inode *link = create(found.name, found.length)->inode;
+  link->symlink = true;
+  link->mode = 0777;
+  link->size = strlen(target);
+  link->data = (uint8_t *)strdup(target);
+  return 0;
+}
+
+__wasi_errno_t __wasi_path_readlink(__wasi_fd_t fd, const char *path, uint8_t *buffer, __wasi_size_t size,
+                                    __wasi_size_t *used) {
+  struct path found;
+  __wasi_errno_t error = find_existing(fd, path, NOFOLLOW, &found);
+  if (error) return error;
+  if (!found.file || !found.file->inode->symlink) return __WASI_ERRNO_INVAL;
+  struct inode *link = found.file->inode;
+  *used = size < link->size ? size : link->size;
+  memcpy(buffer, link->data, *used);
+  link->accessed = js2_now();
+  return 0;
 }
 
 __wasi_errno_t __wasi_fd_prestat_get(__wasi_fd_t fd, __wasi_prestat_t *stat) {

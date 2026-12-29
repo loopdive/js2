@@ -3,6 +3,7 @@
 // (#10170) `CompileOptions.optimizer: "llvm"`: a finished module for linear memory goes through the LLVM of the machine
 // before Binaryen. Whoever asks for it gets it or an error, never a module without it.
 
+import type { LlvmObjects } from "../native/clang.js";
 import type { CompileResult } from "../index.js";
 import type { LlvmLevel } from "../native/webassembly/optimize-module.js";
 import type { OptimizeOptions } from "../optimize.js";
@@ -18,11 +19,12 @@ function llvmLevel({ level, prefer }: Pick<OptimizeOptions, "level" | "prefer">)
 export async function throughLlvm(
   result: CompileResult,
   requested: Pick<OptimizeOptions, "level" | "prefer">,
+  objects?: LlvmObjects,
 ): Promise<CompileResult> {
   // Loaded only here: a browser, which cannot run a clang, never needs it.
   const { optimizeModule } = await import("../native/webassembly/optimize-module.js");
   try {
-    const binary = optimizeModule(result.binary, llvmLevel(requested));
+    const binary = optimizeModule(result.binary, llvmLevel(requested), objects);
     return { ...result, binary };
   } catch (error) {
     const message = `LLVM did not optimize the module: ${(error as Error).message}`;

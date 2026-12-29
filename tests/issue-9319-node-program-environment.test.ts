@@ -3,6 +3,7 @@
 // #9319: how a CommonJS program in js2 ends, and Node's globals in it. Neither a checkout of Node nor a compile:
 // js2's own files run in the Node that runs the tests.
 import { EventEmitter } from "node:events";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -211,7 +212,7 @@ describe("#9319 Node's globals", () => {
 
 describe("#9319 a program on a compiled library", () => {
   it("ends as the program that brings Node's modules itself, and finds no other global", () => {
-    const main = new URL("fixtures/node-programs/greeting.js", import.meta.url).pathname;
+    const main = fileURLToPath(new URL("fixtures/node-programs/greeting.js", import.meta.url));
     const library = new NodeLibrary("/none");
     const graph = new Map([[main, new Map()]]);
     const parts = nodePartsOf(library, graph);

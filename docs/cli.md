@@ -148,6 +148,13 @@ edits, not for shipping: Acorn parses about 9 times slower linked than compiled 
 slower for linear memory. `-O0` leaves out Binaryen, which would
 optimize the joined program as a whole and take most of the time that linking saves.
 
+A module of more than about 375,000 characters, such as a bundle, is cut into parts too, unless it uses a direct `eval`,
+`with`, decorators, `import.meta` or a top-level `using`, or changes an exported variable late. A bundle of CommonJS packages
+has its code in a few large functions, which stay whole. After an edit of such a file all its parts are compiled again.
+
+The command compiles parts in several threads at the same time, as many as the computer has processors and free memory
+for. For WasmGC it compiles the last part meanwhile.
+
 This works for WasmGC (the default target) and for linear memory (`--target linear`), where the finished parts are kept
 before their objects get addresses. No library for linear memory is shipped, so the first such build on a computer
 compiles it, which takes about half a minute; it is kept for all later ones. A program for WASI is compiled whole. A program is also compiled whole, with a
@@ -341,15 +348,19 @@ With `--target linear`: LLVM optimizes the finished module, then `wasm-opt` does
 faster and larger, and the build takes longer. Memory, exports and imports stay the same.
 
 It needs `clang` 18 or newer that can make WebAssembly (Debian and Ubuntu: `apt install clang`, macOS:
-`brew install llvm`; Apple's own clang cannot). The variable `CC` names another one. Without such a clang the
+install `llvm` with Homebrew if the installed clang lacks the `wasm32` target). The variable `CC` names another one. Without such a clang the
 build fails, as it does with `-O0`, `--prefer quick-build`, a source map or another target: LLVM is never left
-out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. `--cache-dir`
-keeps no finished program, because it does not know which clang made it. With the `compile()` API it is
+out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. With the `compile()` API it is
 `{ target: "linear", optimizer: "llvm" }`, which also turns `optimize` on.
 
 ```bash
-js2wasm app.js --target linear --optimizer llvm
+js2wasm app.js --target linear --optimizer llvm --prefer fast -O4 --cache-dir .js2-cache
 ```
+
+With `--cache-dir`, js2 checks the selected clang and its effective arguments before reusing a finished build.
+When only the data changes and the LLVM text stays identical, js2 can reuse clang's object and link it with
+the new data. Custom compiler commands that js2 cannot identify skip both caches. A working clang with
+WebAssembly support is still required.
 
 ## Target flags
 
@@ -700,6 +711,14 @@ or newer; set `CC` for a certain one. The program needs
 nothing: arguments, environment, standard input, files and timers work as in a WASI command
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
 directories.
+
+For a development build, use `--native -O0` or `--native --prefer quick-build`. Both skip Binaryen and
+use clang `-O0` for the program and runtime. For a production build, `--native --prefer fast -O4` uses
+Binaryen at level 4 and clang at the normal native level of `-O3`.
+
+With `--cache-dir`, js2 can reuse each native object compiled from unchanged LLVM text with the same clang,
+optimization level and processor settings. The C runtime is rebuilt against the current system headers and the executable
+is linked again.
 
 - Linux, macOS and Windows. It is tested on Linux and Windows with an x86-64 processor and on macOS with an ARM one.
 

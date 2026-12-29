@@ -116,3 +116,10 @@ exceptions and forced misses. Five loop variants that install a
 descriptor method with `{get(){...}}` also trap on the unchanged
 parent under WasmGC. The redefinition tests use named getter
 functions. The separate object getter and proxy tests use method syntax.
+
+## Integration follow-up, 2026-12-29
+
+Keep the immediate method call introduced on main. Preserve its original
+receiver and argument evaluation order before applying literal or indexed
+reads to the result. Add a combined getter, method and literal-tail case
+to the existing immediate read suite.

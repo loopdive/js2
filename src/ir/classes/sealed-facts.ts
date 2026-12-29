@@ -153,6 +153,8 @@ export interface SealedFacts extends SealedView {
    * and (#10261) such programs still gain beside three times as many general ones.
    */
   readonly areWorthStructs: boolean;
+  /** (#10416) Proven numeric tables can keep their storage when general class accesses dominate. */
+  readonly tableMemory?: SealedArrays["memoryOf"];
   /** (#10199) Whether an operator, a key or a template can convert one of the instances. */
   readonly convertsStructs: boolean;
   /**
@@ -450,6 +452,7 @@ function factsWith(
   const mostGeneral = hasStructs
     ? MOST_GENERAL.besideStructs * all.accesses.size
     : MOST_GENERAL.besideArrays * places.accesses.filter(isOfArray).length;
+  const areWorthStructs = !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral;
   return {
     ...all,
     constructors: constructors.all,
@@ -459,7 +462,8 @@ function factsWith(
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
     },
     receivesObject,
-    areWorthStructs: !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral,
+    areWorthStructs,
+    tableMemory: !uses.areAll && !areWorthStructs && arrays.hasTypedMemory ? all.arrays.memoryOf : undefined,
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };

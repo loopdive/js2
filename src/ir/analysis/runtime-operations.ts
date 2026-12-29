@@ -81,6 +81,7 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.string-flatten": CONSTANT,
   "js.object.flat-string-unit": CONSTANT,
   "js.object.string-index-of": CONSTANT,
+  "js.object.string-index-of-unit": CONSTANT,
   "js.object.string-last-index-of": CONSTANT,
   "js.object.string-primitive-index": CONSTANT,
   "js.object.string-starts-with": CONSTANT,
