@@ -16,6 +16,7 @@ import {
   type NodeParts,
   nodePartsOf,
   programOnNodeLibrary,
+  type RequireResolution,
   type RequireTarget,
 } from "../node-lib/commonjs.mts";
 import { importedFile, importsCreator, type ImportLink, modulesOnNodeLibrary } from "../node-lib/es-modules.mts";
@@ -59,12 +60,13 @@ export interface TestGraph {
   readonly sources: readonly string[];
 }
 
-/** Whether Node's `require(specifier)` in `file` loads `target`: the compiler's resolver tries more extensions. */
-function nodeRequires(specifier: string, file: string, target: string): boolean {
+/** Node tries fewer extensions than the compiler. Keep lookup-only results inside the same checkout. */
+function nodeFilename(specifier: string, file: string, root: string): string | undefined {
   try {
-    return realpathSync(createRequire(file).resolve(specifier)) === target;
+    const name = realpathSync(createRequire(file).resolve(specifier));
+    if (name.startsWith(root + sep)) return name;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -108,7 +110,7 @@ function collectRequests(
   const conditional: Absent = new Map();
   const unverified = new Set<string>();
   /** The files of the graph, each with what its specifiers name. */
-  const files = new Map<string, Map<string, RequireTarget>>();
+  const files = new Map<string, Map<string, RequireResolution>>();
   /** Conditional references, followed only once everything the program always loads is known. */
   const deferred: { readonly reference: ModuleReference; readonly file: string }[] = [];
   const modules = new Map<string, ImportLink[]>();
@@ -129,7 +131,7 @@ function collectRequests(
         ? null
         : resolver.resolve(specifier, file);
     if (!declaration && !required) unverified.add(`dynamic import: ${specifier}`);
-    if (target?.startsWith(root + sep) && (!required || nodeRequires(specifier, file, target))) {
+    if (target?.startsWith(root + sep) && (!required || nodeFilename(specifier, file, root) === target)) {
       if (declaration && (target.endsWith(".json") || declaration.attributes))
         unverified.add(`unverified ES request: ${specifier}`);
       link({ file: target });
@@ -155,9 +157,17 @@ function collectRequests(
   };
   const visit = (file: string, absent: Absent): void => {
     if (files.has(file)) return;
-    files.set(file, new Map());
+    const resolved = new Map<string, RequireResolution>();
+    files.set(file, resolved);
     if (file.endsWith(".json")) return;
     const facts = sourceFacts(file, readFileSync(file, "utf8"));
+    // Fill these first. A real require of the same name replaces the path with a loadable target.
+    for (const name of facts.lookups) {
+      const builtin = isNodeModule(name) || (isBuiltin(name) && library.ids().includes(name));
+      const pathOnly = builtin ? name : nodeFilename(name, file, root);
+      if (pathOnly === undefined) unverified.add(`${lacksName("require.resolve")} for ${JSON.stringify(name)}`);
+      else resolved.set(name, { pathOnly });
+    }
     if (facts.esModule) modules.set(file, []);
     else if (!facts.strict) sloppy.add(file);
     for (const reason of facts.withoutLoader) withoutLoader.add(reason);
@@ -172,6 +182,9 @@ function collectRequests(
   const nodeEntry = modules.has(start) && usesNode && provides(library, "process");
   if (nodeEntry) {
     imports.add("process");
+    // ES evaluation can reject even if the source never reads a global. As for Node globals,
+    // the timers module selects Node's own task queues and installs its rejection listener.
+    if (provides(library, "timers") && library.file(TASK_QUEUES, true)) imports.add("timers");
     // The ES start module wraps these functions in strict code.
     for (const file of sloppy) unverified.add(`CommonJS file without a strict directive: ${file}`);
   }

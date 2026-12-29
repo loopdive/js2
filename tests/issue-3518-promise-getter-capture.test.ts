@@ -90,8 +90,7 @@ describe("ordinary Promise then is captured once", () => {
     ).toMatchObject({ getter: 1, replacement: 0, value: 42 });
   });
 
-  // #8896 gap: the object is another one (`!==`) once a function has been stored under its `then`
-  it.fails("fulfills with the original object when the first getter result is not callable", async () => {
+  it("fulfills with the original object when the first getter result is not callable", async () => {
     expect(
       await run(`
       const o: any = {};

@@ -84,8 +84,7 @@ describe("#1164 — dynamic eval via Wasm-module compilation", () => {
     expect(pass).toBe(true);
   });
 
-  // #8896 gap: an eval of a text known only at run time is refused
-  it.fails("dynamic eval syntax error propagates as catchable exception", async () => {
+  it("dynamic eval syntax error propagates as catchable exception", async () => {
     const src = `
       export function test(): number {
         try {
