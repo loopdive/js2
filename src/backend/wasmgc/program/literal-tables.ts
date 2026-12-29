@@ -28,13 +28,13 @@ import {
 } from "./fresh-literal-definitions.js";
 
 export interface LiteralTableSlots {
-  readonly forIn?: number;
   readonly literal?: number;
   readonly define?: number;
   readonly element?: number;
   readonly boxNumber?: number;
   readonly undefinedValue?: number;
   readonly stringWrapper?: number;
+  readonly keyLists?: { readonly target: number; readonly deleted: ReadonlySet<string> };
   readonly createWithPrototype: number;
   readonly object: number;
   readonly fields: number;
@@ -311,7 +311,7 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
   if (literal === undefined && d.element === undefined) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
   const pass: LiteralPass = {
-    lists: d.forIn === undefined ? undefined : new LiteralKeyLists(d.forIn),
+    lists: d.keyLists && new LiteralKeyLists(d.keyLists),
     d,
     calls,
     reader: literalReader(mod, d, calls),

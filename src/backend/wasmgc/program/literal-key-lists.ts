@@ -123,14 +123,14 @@ function snapshot({ vector, names }: Site, keys: number[]) {
 /** At most one unambiguous layout per small arity, observed during ordinary table placement. */
 export class LiteralKeyLists {
   readonly #layouts = new Map<number, Layout | null>();
-  constructor(readonly target: number) {}
+  constructor(readonly plan: NonNullable<LiteralTableSlots["keyLists"]>) {}
   observe(code: PackedCode, entries: readonly { text: string; key: number }[]) {
     const count = entries.length;
     if (
       count < 2 ||
       count > 4 ||
       this.#layouts.get(count) === null ||
-      entries.some((e) => arrayIndexOfKey(e.text) !== undefined)
+      entries.some((e) => this.plan.deleted.has(e.text) || arrayIndexOfKey(e.text) !== undefined)
     )
       return;
     const keys = entries.map((e) => code.word(e.key, 0));
@@ -145,7 +145,7 @@ export class LiteralKeyLists {
   }
   install(mod: PackedStorage, d: LiteralTableSlots) {
     const { functions, code } = mod;
-    const fn = functions[this.target]!;
+    const fn = functions[this.plan.target]!;
     const layouts = [...this.#layouts.values()].filter((x) => x !== null);
     if (!layouts.length) return;
     const site = snapshotSite(code, fn, d.object);
@@ -158,7 +158,7 @@ export class LiteralKeyLists {
     );
     const body = code.add([...rows.slice(0, at), ...probes, ...rows.slice(at)]);
     const [first, ...rest] = code.rowsOf(fn.list);
-    functions[this.target] = {
+    functions[this.plan.target] = {
       ...fn,
       list: code.add([{ of: first!, nested: [body] }, ...rest]),
       locals: [

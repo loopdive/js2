@@ -1150,13 +1150,20 @@ export function requireCompletedNativeRealmBootstrap(
 // Counting lowered Set instructions overstates the opportunity because each source
 // write can have several dispatch arms. Use distinct keys from the existing IR analysis.
 // A large prototype populated with computed keys alone deliberately stays generic.
-function hasLayoutOpportunity(realm: NativeRealmRequirements): boolean {
+function layoutOpportunities(realm: NativeRealmRequirements, target: number | undefined) {
   const keys = new Set<string>();
+  const keyLists = target === undefined ? undefined : { target, deleted: new Set<string>() };
+  let methods = false;
   for (const { feature, constantKey } of realm.access.uses) {
-    if (feature === "js.object.set" && constantKey !== undefined && keys.add(constantKey).size >= MIN_PROTOTYPE_SIZE)
-      return true;
+    if (constantKey === undefined) continue;
+    // A deleted name makes a stable key list unlikely. Computed keys still need the live guards.
+    if (feature === "js.object.delete") keyLists?.deleted.add(constantKey);
+    if (!methods && feature === "js.object.set" && keys.add(constantKey).size >= MIN_PROTOTYPE_SIZE) {
+      methods = true;
+      if (!keyLists) break;
+    }
   }
-  return false;
+  return { methods, keyLists };
 }
 
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
@@ -1281,7 +1288,8 @@ export function requireCompletedNativeRuntimeSlots(
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
         }
       : undefined;
-  const methods = pack && hasLayoutOpportunity(pack.requirements);
+  const layouts = pack && layoutOpportunities(pack.requirements, intrinsicIndex("js.object.for-in-keys"));
+  const methods = layouts?.methods;
   const cursors = intrinsicIndices(cursorFeatures);
   const hintedLookups = intrinsicIndices(hintedLookupFeatures);
   const receiver = invocation?.receiver;
@@ -1322,12 +1330,12 @@ export function requireCompletedNativeRuntimeSlots(
               ...storage,
               literal,
               define,
-              forIn: intrinsicIndex("js.object.for-in-keys"),
               fields: firstSlot(k.layouts.object),
               element: batchElement,
               boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
               undefinedValue: dynamic?.undefinedValue && tx.physicalIndex(dynamic.undefinedValue),
               stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
+              keyLists: layouts?.keyLists,
             },
           }),
         state: tx.physicalIndex(k.kernel.globals.state),

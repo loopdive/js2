@@ -5,6 +5,7 @@ import { buildNumberProgram, expectedNumber, numberProgramSource, seen } from ".
 // a, i and q collide at capacity eight. A key list can be shared, but never its corresponding values.
 const helpers = `
 function make(n) { return {a:n, i:n+1, q:n+2}; }
+function drop(o,k) { delete o[k]; }
 function list(o) { let text=""; for(const k in o) text+=k+o[k]; return text; }
 `;
 const cases = {
@@ -13,8 +14,13 @@ const cases = {
     out.push(list(o)); o.i=8; out.push(list(o));
     Object.defineProperty(o,"a",{get(){return list(other);}});
     for(const k in o) out.push(k, o[k], list(other));
-    for(const k in other) { out.push(k); delete other.i; }
+    for(const k in other) { out.push(k); drop(other, "i"); }
     out.push(list(Object.freeze(make(3))));
+  `,
+  "deletion of a known name": `
+    const o=make(5);
+    delete o.i; o.y=4;
+    out.push(list(o));
   `,
   "numeric keys and competing layouts": `
     out.push(list(make(2)),list({z:1, 2:2, a:3, 1:4}));
@@ -24,9 +30,9 @@ const cases = {
     const o=make(2);
     Object.defineProperty(o,"i",{enumerable:false}); out.push(list(o));
     Object.defineProperty(o,"i",{enumerable:true}); out.push(list(o));
-    delete o.a; o.a=9; out.push(list(o));
-    delete o.i; o.y=7; out.push(list(o));
-    delete o.q; o[1]=5; out.push(list(o));
+    drop(o,"a"); o.a=9; out.push(list(o));
+    drop(o,"i"); o.y=7; out.push(list(o));
+    drop(o,"q"); o[1]=5; out.push(list(o));
     delete o[1]; o[Symbol("q")]=4; out.push(list(o));
     o.more=8; out.push(list(o));
   `,
@@ -46,7 +52,7 @@ describe.each(["wasmgc", "linear"] as const)("#10467 guarded literal key lists (
       const { value, wat } = await buildNumberProgram(source, backend, false, { emitWat: true });
       expect(value).toBe(expectedNumber(source));
       if (backend === "wasmgc") {
-        expect(wat).toContain("literalKeyList3");
+        expect(wat?.includes("literalKeyList3")).toBe(name !== "deletion of a known name");
         // No vector for the numeric keys or either of the two competing layouts.
         if (name === "numeric keys and competing layouts") expect(wat?.match(/literalKeyList[24]/)).toBeNull();
       }

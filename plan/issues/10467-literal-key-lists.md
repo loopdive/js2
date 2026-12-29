@@ -43,8 +43,14 @@ of the same size. Share the existing enumerable-entry check with scans.
 The key vector remains internal to enumeration. Per-visit presence checks
 and property reads still operate on the live receiver.
 
-The eight focused cases agree with Node across WasmGC and Linear.
+The ten focused cases agree with Node across WasmGC and Linear.
 The WasmGC checks require the three-name list and exclude both the
 competing two-key layouts and the four-key layout containing indices.
 The first native comparison found extra work after replacing a property.
 Check the creation counter before looking at buckets to reject that case.
+The counter alone left a measurable penalty on repeated misses. Exclude
+layouts with a name the IR sees deleted, using the existing pass over
+named writes. A deletion on an unrelated object can therefore forgo a
+profitable specialization. Computed deletions still exercise the live
+guards. The separate replacement driver now produces the same native
+text as its base.
