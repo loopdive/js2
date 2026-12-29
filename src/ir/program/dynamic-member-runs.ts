@@ -6,6 +6,7 @@ import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
+import { indexedWord } from "./indexed-word.js";
 import { guardedStringScan } from "./guarded-string-scans.js";
 import { atPlaceOf } from "./expansion-places.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
@@ -113,7 +114,9 @@ export function memberBuffers(
   const one = (instr: IrInstr) => {
     const ordinary = lower(instr);
     if (!synchronous || instr.kind !== "for.loop") return ordinary;
-    return guardedStringScan(instr, b, parameters, useCounts, ordinary) ?? ordinary;
+    return (
+      indexedWord(fn, instr, b, ordinary) ?? guardedStringScan(instr, b, parameters, useCounts, ordinary) ?? ordinary
+    );
   };
   const ordinary: Lower = (run) =>
     group ? lowerOwnDataGroups(run, b, one, useCounts, parameters, isLoopIndex, isCallee) : run.flatMap(one);
