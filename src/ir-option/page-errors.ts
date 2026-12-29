@@ -22,7 +22,9 @@ function errorToPage(error) {
   return new Tagged(${TAG.error}, [String(error.name), String(error.message), false, number]);
 }
 
-function errorOf([name, message, dom, number]) {
+// WireError has four fixed slots. An array pattern would load the iterator runtime.
+function errorOf(packet) {
+  const name = packet[0], message = packet[1], dom = packet[2], number = packet[3];
   const slot = number % ${ERROR_SLOTS};
   const known = errorNumbers[slot] === number ? keptErrors[slot] : undefined;
   if (known !== undefined && String(known.name) === name && String(known.message) === message) return known;

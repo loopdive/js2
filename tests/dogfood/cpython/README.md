@@ -34,6 +34,28 @@ for one. Native compilation needs Clang and can take several minutes.
 `--timeout-ms` sets the limit for each guest invocation, including discovery.
 The default is 60,000 ms. Compilation is outside that limit.
 
+## Prelinked interpreters
+
+To exercise a separate build with its C extensions linked into the
+reactor, pass the directory with its `interpreter.wasm` and matching
+`interpreter-library.json.br`.
+
+```sh
+pnpm -s run test:cpython "$lib" --interpreter "$buildDirectory" --target wasm test.test_hmac test.test__interpchannels
+```
+
+Use a reactor built for the same CPython version and js2 Python ABI.
+The `prelinked` field identifies both files by their SHA-256 digests.
+The `testModules` array lists only dynamically loaded extensions.
+A prelinked interpreter loads no side modules.
+
+For WASI threads, the Wasm runner gives each invocation a fresh shared
+memory and starts each pthread in another instance with the same heap.
+The timeout covers all these workers. A worker trap fails the invocation
+even if Python is blocked in a join. CPython's own WASI skips still
+apply. Native execution additionally needs a backend that supports
+`wasi.thread-spawn`. The bundled interpreter is unchanged.
+
 ## CPython's C test modules
 
 The normal build excludes CPython's test extensions. To run cases that
