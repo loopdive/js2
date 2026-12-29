@@ -220,7 +220,7 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   const truthTells = !functions.some(makesUndefinedEmulation);
   if (nativeNumbers && limits.guessesParameters && truthTells) {
     const tidy = (made: readonly IrFunction[]) => passes.withKnownNumbers(made, unboxesBooleans);
-    const guessed = guessParameters(functions, tidy, allocations);
+    const guessed = guessParameters(functions, tidy, allowsDirectSpecialization(pipeline), allocations);
     replaceFunctions(functions, guessed.functions);
     for (const unit of guessed.derivedUnits) derived.add(unit);
     return { truthTells, directStringIdentities: guessed.directStringIdentities };
@@ -332,15 +332,16 @@ function finishFunctions(
   });
 }
 
+const allowsDirectSpecialization = ({ standalone, nativeBoolean, limits }: Pipeline) =>
+  standalone && nativeBoolean && !limits.shrinks;
+
 /**
  * Folded kind tests expose length-only uses before append batching. Specialize the resulting calls
  * too, so counting a string need not allocate an arguments vector. Recompute reentry once for both.
  */
-function specializeDirectCalls(
-  functions: IrFunction[],
-  { derived, allocations, limits, standalone, nativeBoolean, directStringIdentities }: Pipeline,
-): boolean {
-  if (!standalone || !nativeBoolean || limits.shrinks) return false;
+function specializeDirectCalls(functions: IrFunction[], pipeline: Pipeline): boolean {
+  if (!allowsDirectSpecialization(pipeline)) return false;
+  const { derived, allocations, limits, directStringIdentities } = pipeline;
   const projected = projectStringLengths(functions, allocations, limits.lengthVersionValues);
   const scalar = scalarArguments(projected.functions, allocations, directStringIdentities);
   if (scalar.functions === functions) return false;
