@@ -275,6 +275,7 @@ const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonl
 
 const OPTIONAL_BINDINGS = new Map([
   ["fs/copy", "internal/fs/cp/cp-sync"],
+  ["fs/requests", "internal/async_hooks"],
   ["async_wrap/hooks", "internal/promise_hooks"],
 ]);
 
