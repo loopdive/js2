@@ -9729,6 +9729,14 @@
       "nextBoundary": "Moves with src/run/run-program.ts; it is the host of that program's threads."
     },
     {
+      "path": "src/run/command-port.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/wasi-command.ts as the Node host of its optional child process descriptor."
+    },
+    {
       "path": "src/run/wasi-command.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
