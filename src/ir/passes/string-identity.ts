@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10366) A straight-line body may initialize unused locals, move the
  * input between slots and carriers, and join it to the empty string. */
+import { immutableConcat } from "../core/node-questions.js";
 import type { IrFunction, IrValueId } from "../nodes.js";
-import { immutableConcat } from "./batch-string-concat.js";
 
 type Text = "empty" | "input" | undefined;
 
