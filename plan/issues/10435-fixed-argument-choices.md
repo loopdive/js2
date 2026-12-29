@@ -103,3 +103,16 @@ two different callers sharing a private version, exactly one observable
 object conversion, throwing conversions, empty strings, out-of-range
 indices and the difference between undefined and the empty text
 returned by the conversion. No full local Test262 run.
+
+## Integration follow-up
+
+When static brand calls fold, text can already have a string version.
+In src/ir/passes/guess-parameters.ts apply the existing identity proof to
+the simplified string body for direct callers. Keep entry fallback guards
+limited to numeric versions. Check both choices on their original
+sources and in the integrated program with the brand and array changes.
+
+The separate regression uses the truth of an object before a recursive
+walk. The same test on 32804bec29 left one call on both backends. Both
+now remove it and return the same result as Node. The numeric fallback
+and closure filter are unchanged. Independent review found no blocker.

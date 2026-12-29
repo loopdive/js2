@@ -16,7 +16,7 @@ const accumulate = `
         const word = text(arguments[i]);
         hash = hash*17 + word.length + (word === "xy" ? 9 : 0);`;
 
-function folding(body: string, step = "") {
+function folding(body: string, step = "", arrayTest = "Array.isArray(value)") {
   return `
     let calls = 0;
     function text(value) {
@@ -24,7 +24,7 @@ function folding(body: string, step = "") {
       if (typeof value === "string" || typeof value === "number") {
         result += value;
         ${step}
-      } else if (typeof value === "object" && Array.isArray(value)) {
+      } else if (typeof value === "object" && ${arrayTest}) {
         for (let i=0; i<value.length; i++) result += text(value[i]);
       } else if (value) result += value;
       return result;
@@ -93,16 +93,21 @@ const cases = [
 
 describe.each(["wasmgc", "linear"] as const)("direct string identities on %s", (backend) => {
   it.each([
-    ["same argument", "input", true],
-    ["different and sometimes missing argument", "arguments[i+1]", false],
+    ["same argument", "input", true, undefined],
+    ["same argument with a string version", "input", true, "value"],
+    ["different and sometimes missing argument", "arguments[i+1]", false, undefined],
   ] as const)(
     "uses the truth of a string choice only for the %s",
-    async (_, arg, eliminated) => {
-      const source = `${folding(`
+    async (_, arg, eliminated, arrayTest) => {
+      const source = `${folding(
+        `
           var input, word;
           if ((input = arguments[i]) && (word = text(${arg}))) hash = hash*17 + word.length;
           if (input && word === "") hash += 7;
-        `)}
+        `,
+        "",
+        arrayTest,
+      )}
         export function run() { return fold(${words}) * 1000 + fold("", "end"); }`;
       const { ir } = finalIr("choices.js", source, backend);
       const copy = ir.functions.find((fn) => fn.name === "fold$args2")!;
