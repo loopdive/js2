@@ -28,10 +28,10 @@ for fn, args in [(os.chmod, (source, 0o600)), (os.open, (alias, os.O_WRONLY))]:
     try: fn(*args)
     except OSError as exc: print(exc.errno == errno.EROFS)
 target = p / "module.pyc"
-py_compile.compile(pathlib.Path(__file__), target, doraise=True)
+py_compile.compile(source, target, doraise=True)
 print(oct(stat.S_IMODE(target.stat().st_mode)))
 code = importlib.util.spec_from_file_location("check", target).loader.get_code("check")
-print(code.co_filename == __file__)`;
+print(code.co_filename == str(source))`;
     expect(await linesOf(program)).toEqual([
       "0o444 0o444 True False",
       "0o555 0o555 True False",

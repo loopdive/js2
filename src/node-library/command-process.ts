@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What Node's `process` has in a WASI command beside that of every program: arguments, an environment, an end and the standard streams. */
 import type { LibraryFiles } from "./library-file.js";
-import { own } from "./library-text.js";
+import { observesPromises, own } from "./library-text.js";
 import { PROCESS } from "./module-names.js";
 import type { ModuleUses } from "./outline.js";
 
@@ -25,10 +25,17 @@ export interface CommandProcess {
   setUp(library: LibraryFiles, load: string): string;
 }
 
+const timerSetup: CommandProcess = {
+  parts: ["process/timers"],
+  modules: new Map([["timers", new Set<string>()]]),
+  setUp: (library, load) => `${own(library, "process/timers")}(${load});`,
+};
+
 /** For a program with these `uses` of Node's modules, undefined where none is of Node's `process`. */
 export function commandProcess(uses: ModuleUses): CommandProcess | undefined {
   const members = uses.get(PROCESS);
-  if (members === undefined && !usesProcess(uses)) return undefined;
+  // Observers need Node's timers without pulling in the command environment and exit machinery.
+  if (members === undefined && !usesProcess(uses)) return observesPromises(uses) ? timerSetup : undefined;
   const stdout = uses.has("test");
   const streams = Object.entries(STREAM_PARTS).filter(
     ([, { streams }]) =>
@@ -36,14 +43,15 @@ export function commandProcess(uses: ModuleUses): CommandProcess | undefined {
   );
   const makers = streams.map(([part]) => part);
   // The parts say themselves what they take of them.
-  const modules = ["timers", ...streams.flatMap(([, { modules }]) => modules)];
+  const modules = streams.flatMap(([, { modules }]) => modules);
   return {
-    parts: ["entry", "process/environment", "process/ending", "process/streams", ...makers],
-    modules: new Map(modules.map((id) => [id, new Set<string>()])),
+    parts: ["entry", "process/environment", "process/ending", ...timerSetup.parts, "process/streams", ...makers],
+    modules: new Map([...timerSetup.modules, ...modules.map((id) => [id, new Set<string>()] as const)]),
     setUp: (library, load) => {
       const made = makers.map((part) => `...${own(library, part)}(${load})`).join(", ");
       return `${own(library, "process/environment")}(${load});
 ${own(library, "process/ending")}(${load}, ${own(library, "entry")});
+${timerSetup.setUp(library, load)}
 ${own(library, "process/streams")}(${load}, { ${made} });
 `;
     },

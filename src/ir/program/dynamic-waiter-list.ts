@@ -10,6 +10,7 @@ import { holdsWaiters } from "./builtin-prototype-keys.js";
 import { HEAD, agentHead } from "./dynamic-agent-head.js";
 import { carriedText } from "./dynamic-atomic-content.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { pendingPromise } from "./dynamic-host-callbacks.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { settlePromise } from "./dynamic-promise-jobs.js";
 import { numberElement } from "./dynamic-promise-statics.js";
@@ -204,7 +205,7 @@ export function addWaiter(
     sum(now!, timeout, deadline!),
     b.intrinsic(instr, "js.number.box", [position], boxedPosition),
     b.intrinsic(instr, "js.number.box", [deadline!], boxedDeadline),
-    realmCall("js.object.create-promise", [], promise),
+    ...pendingPromise(b, instr, promise),
     nullConst(none!),
     ...vectorOf(b, [none!, buffer, boxedPosition, boxedDeadline, promise], waiter!),
     ...walkWaiters(b, head!, () => ({ instrs: [] }), last!),
