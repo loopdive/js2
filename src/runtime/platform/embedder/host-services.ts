@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { intlService } from "./direct-intl.js";
+import { INTL_EXCHANGE, type IntlKind } from "../../../shared/contracts/direct-intl.js";
 import { outputStrings, exposeStrings, stringCopies, stringLength, pageText, pageTransfer } from "./js-strings.js";
 import { directDomService } from "./direct-dom.js";
 import type { DirectDom } from "../../../shared/contracts/direct-dom.js";
@@ -175,7 +177,11 @@ const STILL_TIME: readonly Service[] = [
   },
 ];
 
-function otherServices(js?: Module, direct?: ReturnType<typeof directDomService>): readonly Service[] {
+function otherServices(
+  js?: Module,
+  direct?: ReturnType<typeof directDomService>,
+  intl?: readonly IntlKind[],
+): readonly Service[] {
   const { fillUnits, sendUnits } = stringCopies(js);
   return [
     {
@@ -198,6 +204,7 @@ function otherServices(js?: Module, direct?: ReturnType<typeof directDomService>
       hosts: () => [RANDOM],
       code: ([random]) => bodyOnly({ op: "call", funcIdx: random! }),
     },
+    { contract: INTL_EXCHANGE, ...intlService(intl ?? []) },
     { contract: FILL_UNITS, ...fillUnits },
     { contract: SEND_UNITS, ...sendUnits },
   ];
@@ -243,12 +250,12 @@ export function withHostServices<M extends Module>(
   program: M,
   hidesTime: boolean,
   randomOnly = false,
-  options: { directPage?: DirectDom; jsStringBuiltins?: boolean } = {},
+  options: { directPage?: DirectDom; jsStringBuiltins?: boolean; intlReceivers?: readonly IntlKind[] } = {},
 ): M {
   const { directPage, jsStringBuiltins: jsStrings } = randomOnly ? {} : options;
   const direct = directPage && directDomService(directPage);
   const js = jsStrings ? openModule(program) : undefined;
-  const others = js || direct ? otherServices(js, direct) : OTHER_SERVICES;
+  const others = js || direct ? otherServices(js, direct, options.intlReceivers) : OTHER_SERVICES;
   const services = randomOnly
     ? OTHER_SERVICES.filter(({ contract }) => contract === HOST_RANDOM)
     : [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...others];

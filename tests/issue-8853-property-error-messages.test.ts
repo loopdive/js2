@@ -44,7 +44,7 @@ const FAILURES: readonly (readonly [access: string, message: string])[] = [
   ["text.extra = 2", "Cannot create property 'extra' on string"],
   ["number.extra = 2", "Cannot create property 'extra' on number"],
   ["truth.extra = 2", "Cannot create property 'extra' on boolean"],
-  ["delete frozen.fixed", "Cannot delete property 'fixed' of object"],
+  ["delete frozen.fixed", "Cannot delete property 'fixed' of #<Object>"],
 ];
 
 /** What the accesses are made on: parameters, so that the compiler does not know what each holds. */
@@ -52,6 +52,57 @@ const PARAMETERS = "absent, none, key, frozen, callable, text, number, truth";
 const ARGUMENTS = `void 0, null, "computed", Object.freeze({ fixed: 1 }), function () {}, "text", 7, true`;
 
 describe("#8853 — the messages of a failed property access", () => {
+  it.each(["wasmgc", "linear"] as const)(
+    "describes a locked property on a plain literal (%s)",
+    async (backend) => {
+      const { binary } = await compiled(
+        `"use strict";
+      const object = {};
+      object.fixed = 1;
+      Object.freeze(object);
+      let message;
+      try { delete object.fixed; } catch (error) { message = error.message; }
+      if (message !== "Cannot delete property 'fixed' of #<Object>") throw new Error(message);`,
+        backend,
+      );
+      expect(() => new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource))).not.toThrow();
+    },
+    SLOW,
+  );
+
+  it.each(["wasmgc", "linear"] as const)(
+    "names constructors without evaluating user code in strict delete errors (%s)",
+    async (backend) => {
+      const { binary } = await compiled(
+        `"use strict";
+        let calls = 0;
+        function Thing() {}
+        function check(receiver, label, key = "locked") {
+          Object.defineProperty(receiver, "locked", { value: 1 });
+          let message;
+          try { delete receiver.locked; } catch (e) { message = e.message; }
+          if (message !== "Cannot delete property 'locked' of " + label) throw new Error(message);
+          message = "computed delete did not throw";
+          try { delete receiver[key]; } catch (e) { message = e.message; }
+          if (message !== "Cannot delete property 'locked' of " + label) throw new Error(message);
+        }
+        check(new Thing(), "#<Thing>");
+        check(Object.create(Thing.prototype), "#<Thing>");
+        check({ constructor: Thing }, "#<Thing>");
+        check({ get constructor() { calls++; return Thing; } }, "[object Object]");
+        check({ toString() { calls++; return "ignored"; } }, "[object Object]");
+        check({ get toString() { calls++; }, get [Symbol.toStringTag]() { calls++; } }, "[object Object]");
+        check({ toString: null, [Symbol.toStringTag]: "label" }, "[object label]");
+        check({ [Symbol.toStringTag]: "label" }, "#<Object>");
+        check(Object.create(null), "[object Object]");
+        check([], "[object Array]");
+        if (calls) throw new Error("observable formatting");`,
+        backend,
+      );
+      expect(() => new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource))).not.toThrow();
+    },
+    SLOW,
+  );
   it.each(["wasmgc", "linear"] as const)(
     "say what they said (%s)",
     async (backend) => {

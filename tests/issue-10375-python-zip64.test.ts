@@ -28,6 +28,44 @@ with TemporaryFile("w+b", buffering=0) as f:
     ]);
   });
 
+  it("fills a pre-sized file sequentially and keeps the unwritten prefix and tail zero", async () => {
+    const program = `from tempfile import TemporaryFile
+with TemporaryFile("w+b", buffering=0) as f:
+    block = bytes(range(256)) * 16
+    f.truncate(8 * 1024 * 1024 + 17)
+    f.seek(9)
+    for i in range(2048):
+        f.write(block)
+    f.seek(0)
+    print(f.read(9) == bytes(9), all(f.read(4096) == block for _ in range(2048)), f.read() == bytes(8))
+    f.truncate(4104)
+    f.truncate(2 ** 34)
+    f.seek(4103)
+    print(f.read(8193) == block[-2:-1] + bytes(8192))`;
+    expect(await linesOf(program)).toEqual(["True True True", "True"]);
+  });
+
+  it("merges interleaved sparse pages and discards truncated slots before regrowing", async () => {
+    const program = `from tempfile import TemporaryFile
+with TemporaryFile("w+b", buffering=0) as f:
+    base, block = 2 ** 33, 4096
+    f.truncate(base + 512 * block)
+    for i in reversed(range(1, 512, 2)):
+        f.seek(base + i * block)
+        f.write(bytes([i % 251]) * block)
+    f.seek(base + 2 * block)
+    f.write(b"x" * (507 * block))
+    f.seek(base)
+    print(f.read(2 * block) == bytes(block) + bytes([1]) * block)
+    print(f.read(507 * block) == b"x" * (507 * block))
+    print(f.read() == bytes([509 % 251]) * block + bytes(block) + bytes([511 % 251]) * block)
+    f.truncate(base + 33 * block + 123)
+    f.truncate(base + 512 * block)
+    f.seek(base + 33 * block)
+    print(f.read() == b"x" * 123 + bytes(479 * block - 123))`;
+    expect(await linesOf(program)).toEqual(["True", "True", "True", "True"]);
+  });
+
   it("clears truncated tails and preserves sparse contents across hard links, append and unlink", async () => {
     const program = `import os
 from pathlib import Path

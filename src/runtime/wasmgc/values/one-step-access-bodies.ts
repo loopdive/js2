@@ -22,7 +22,7 @@ import {
   requireDense,
   writeDenseLength,
 } from "./dense-array-bodies.js";
-import { f64Const, i32Const, ifEmpty, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
+import { f64Const, i32Const, ifEmpty, localGet as get, localSet as set, localTee as tee, miss } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
 
@@ -32,7 +32,6 @@ export type ObjectOperands = Pick<
   "state" | "objectTypeIdx" | "entryTypeIdx" | "findOrdinary"
 >;
 
-const miss: NeutralInstr = { op: "br_if", depth: 0 };
 export const orNull = (body: NeutralInstr[]): NeutralInstr[] => [
   { op: "block", blockType: { kind: "empty" }, body: [...body, { op: "return" }] },
   { op: "value.null" },
@@ -223,19 +222,28 @@ export function buildDenseElements(d: DenseArrayTypes): Definition {
 /** (#9598) `(value, index: f64) -> element`: that of a dense array; null for a hole and an index past the end. */
 export function buildDenseElement(d: DenseArrayTypes): Definition {
   const { at, locals } = denseLocals(d, 2);
-  const index: NeutralInstr[] = [get(1), { op: "i32.trunc_sat_f64_u" }];
-  const element: NeutralInstr[] = [
-    ...requireDense(d, receiver, at),
-    ...index,
-    get(at.elements),
-    { op: "sequence.length" },
-    { op: "i32.ge_u" },
-    { op: "br_if", depth: 0 },
-    get(at.elements),
-    ...index,
-    { op: "sequence.get", type: d.elementsTypeIdx },
-  ];
-  return { locals, body: orNull(element) };
+  const index = at.elements + 1;
+  return {
+    locals: [...locals, { name: "index", type: { kind: "i32" } }],
+    body: orNull([
+      ...requireDense(d, receiver, at),
+      get(1),
+      { op: "i32.trunc_sat_f64_u" },
+      tee(index),
+      { op: "f64.convert_i32_u" },
+      get(1),
+      { op: "f64.ne" },
+      miss,
+      get(index),
+      get(at.array),
+      denseArrayField(d, "size"),
+      { op: "i32.ge_u" },
+      miss,
+      get(at.elements),
+      get(index),
+      { op: "sequence.get", type: d.elementsTypeIdx },
+    ]),
+  };
 }
 
 /** (#9074) `(value) -> length: i32`: the length of a dense array, -1 for anything else. */

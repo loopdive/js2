@@ -32,7 +32,7 @@ import type { WasiVersion } from "./shared/contracts/wasi-version.js";
 
 /** What a module asks of its embedder: the time, an alarm clock, random bits or its page. */
 export interface ImportIntent {
-  type: "date_now" | "monotonic_now" | "wake_after" | "random_bits" | "page_exchange" | "direct_dom";
+  type: "date_now" | "monotonic_now" | "wake_after" | "random_bits" | "page_exchange" | "direct_dom" | "direct_intl";
 }
 
 /** One import of the compiled module that {@link buildImports} supplies. */
@@ -263,8 +263,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   sourceMapUrl?: string;
   /** Compilation target: "standalone" (default since #8089; pure WasmGC, no JS
    *  host and no WASI runtime — #1470), "wasi" (WASI-compatible GC) or "linear"
-   *  (linear memory). Standalone implies `nativeStrings: true` and refuses any
-   *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
+   *  (linear memory). Standalone keeps its internal string layout even with
+   *  the optional JS boundary adapters. "gc" (the JS host mode) left main with #8057 and is
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
@@ -288,6 +288,9 @@ export interface CompileOptions extends PreparedProfileOptions {
    * full document without page observers and stable standard DOM methods. The JS embedder
    * binds individual method imports at instantiation. Leave off for dynamic overrides or scoped pages. */
   directDom?: boolean;
+  /** Use host Intl for statically configured, private formatters in a JS engine.
+   * Implies JS string builtins for specialized modules. Native and WASI keep the internal library. */
+  directIntl?: boolean;
   /** With directDom, combine consecutive operations synchronously (default true).
    * Set false to emit one method import call per DOM operation. */
   domBatching?: boolean;

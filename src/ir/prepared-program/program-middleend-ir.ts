@@ -12,6 +12,7 @@ import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
 import { describeCalls } from "../passes/describe-calls.js";
+import { shareDirectEnvironments } from "../passes/direct-environments.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
@@ -24,7 +25,7 @@ import { specializePreparedKindTests } from "../program/dynamic-value-chains.js"
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { scalarArguments } from "../passes/scalar-arguments.js";
 import { projectStringLengths } from "../passes/project-string-length.js";
-import { guessParameters } from "../passes/guess-parameters.js";
+import { guessParameters, type GuessedModule } from "../passes/guess-parameters.js";
 import { localCallbacks } from "../passes/inline-callbacks.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
@@ -61,6 +62,7 @@ export interface IrProgramOptimizationResult {
 
 /** What the stages below know beside the functions. */
 interface Pipeline {
+  readonly directStringIdentities?: GuessedModule["directStringIdentities"];
   readonly input: PreparedIrProgramProducerInput;
   readonly derived: DerivedUnits;
   readonly allocations: AllocSiteRegistry;
@@ -154,7 +156,7 @@ export function optimizePreparedIrProgramIr(
   // hold all versions of the program until the last one is done, which was more than half of a large compile's memory.
   const functions = [...input.ir.functions];
   adoptFunctions?.(functions);
-  const truthTells = specializeFunctions(functions, pipeline);
+  const { truthTells, directStringIdentities } = specializeFunctions(functions, pipeline);
   if (standalone)
     replaceFunctions(
       functions,
@@ -182,7 +184,8 @@ export function optimizePreparedIrProgramIr(
     // The earlier answer about a function counts, so that new functions change none about the others.
     calls = new Map([...callsOfProgram(functions), ...calls]);
   }
-  finishFunctions(functions, ranges, reentryAmong(calls), pipeline);
+  finishFunctions(functions, ranges, reentryAmong(calls), { ...pipeline, directStringIdentities });
+  if (standalone) replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate));
   return finishOptimization({ ...input, derivedUnits: derived.records }, { ...ir, functions }, allocations, controls);
 }
 
@@ -196,7 +199,7 @@ function replaceFunctions(functions: IrFunction[], next: readonly IrFunction[]):
  * Copies functions into their callers and gives them versions for what they are called with. Answers whether a truth
  * test tells the kind of a value.
  */
-function specializeFunctions(functions: IrFunction[], pipeline: Pipeline): boolean {
+function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   const { input, derived, allocations, limits, passes, nativeNumbers, unboxesBooleans, exported } = pipeline;
   replaceFunctions(functions, foldProgramConstants(functions.map(passes.beforeInlining), exported, passes.foldAnswers));
   for (const fn of functions) analyzeEncoding(fn, allocations);
@@ -217,11 +220,12 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline): boole
   const truthTells = !functions.some(makesUndefinedEmulation);
   if (nativeNumbers && limits.guessesParameters && truthTells) {
     const tidy = (made: readonly IrFunction[]) => passes.withKnownNumbers(made, unboxesBooleans);
-    const guessed = guessParameters(functions, tidy, allocations);
+    const guessed = guessParameters(functions, tidy, allowsDirectSpecialization(pipeline), allocations);
     replaceFunctions(functions, guessed.functions);
     for (const unit of guessed.derivedUnits) derived.add(unit);
+    return { truthTells, directStringIdentities: guessed.directStringIdentities };
   }
-  return truthTells;
+  return { truthTells };
 }
 
 /** `functions` with small ones copied into their callers, without the records and boxes that nobody needs then. */
@@ -328,17 +332,18 @@ function finishFunctions(
   });
 }
 
+const allowsDirectSpecialization = ({ standalone, nativeBoolean, limits }: Pipeline) =>
+  standalone && nativeBoolean && !limits.shrinks;
+
 /**
  * Folded kind tests expose length-only uses before append batching. Specialize the resulting calls
  * too, so counting a string need not allocate an arguments vector. Recompute reentry once for both.
  */
-function specializeDirectCalls(
-  functions: IrFunction[],
-  { derived, allocations, limits, standalone, nativeBoolean }: Pipeline,
-): boolean {
-  if (!standalone || !nativeBoolean || limits.shrinks) return false;
+function specializeDirectCalls(functions: IrFunction[], pipeline: Pipeline): boolean {
+  if (!allowsDirectSpecialization(pipeline)) return false;
+  const { derived, allocations, limits, directStringIdentities } = pipeline;
   const projected = projectStringLengths(functions, allocations, limits.lengthVersionValues);
-  const scalar = scalarArguments(projected.functions, allocations);
+  const scalar = scalarArguments(projected.functions, allocations, directStringIdentities);
   if (scalar.functions === functions) return false;
   replaceFunctions(functions, scalar.functions);
   for (const unit of projected.derivedUnits) derived.add(unit);

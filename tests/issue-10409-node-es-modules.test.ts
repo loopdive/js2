@@ -7,14 +7,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { NodeLibrary } from "../scripts/node-lib/lib-source.mts";
 import { loadTestGraph } from "../scripts/node-tests/graph.mts";
-import { LIBRARY, nodeTestRunner } from "./helpers/node-test-files.js";
+import { ES_LIBRARY, nodeTestRunner } from "./helpers/node-test-files.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "js2 node modules ")));
 const library = new NodeLibrary(root);
 const builtins = ["process", "path", "os", "timers", "internal/process/task_queues"];
 const files = {
-  ...LIBRARY,
-  "lib/internal/process/task_queues.js": "exports.setupTaskQueue = () => {};",
+  ...ES_LIBRARY,
   "lib/os.js": "exports.totalmem = internalBinding('os').getTotalMem;",
   "lib/timers.js": "exports.setImmediate = cb => internalBinding('timers').completer()(cb);",
   "test/values.mjs": "export let x = 1; export function inc() { x++; }",
@@ -69,7 +68,7 @@ describe("ES module resolution", () => {
       expect(graph("import 'node:path';" + code).unverified).not.toEqual([]);
     expect(graph("import 'node:path'; import './sloppy.cjs';").unverified.join()).toContain("strict directive");
     const alias = "import { createRequire } from 'module'; const load = createRequire(import.meta.url);";
-    for (const use of ["load.resolve('path');", "load(name);", "export default load;"])
+    for (const use of ["load.resolve(name);", "load(name);", "export default load;"])
       expect(graph(alias + use).unverified.join()).toContain("created require");
   });
 });
