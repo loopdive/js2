@@ -9,40 +9,69 @@
  * beside it reads (#8477).
  */
 function makeRequire(program, module, resolved) {
+  const missing = (name) => {
+    // Another program in the same build can have brought in a module this file cannot load.
+    if (program.requireBuiltin.library) program.requireBuiltin.library.missing(`the module '${name}'`);
+    return program.requireBuiltin(name);
+  };
   const require = (specifier) => {
-    const target = Object.hasOwn(resolved, specifier) ? resolved[specifier] : undefined;
-    if (target === undefined) {
-      // Another program in the same build can have brought in a module this file cannot load.
-      if (program.requireBuiltin.library) program.requireBuiltin.library.missing(`the module '${specifier}'`);
-      return program.requireBuiltin(specifier);
-    }
-    return target.file === undefined ? program.requireBuiltin(target.builtin) : load(program, target.file, module);
+    const target = typeof specifier === "string" && resolved[specifier];
+    if (!target) return missing(specifier);
+    const filename = target.file;
+    if (filename === undefined)
+      return target.builtin === undefined ? missing(specifier) : program.requireBuiltin(target.builtin);
+    // Both the cache and children are mutable. A remembered index is useful only while they agree.
+    const cached = program.cache[filename];
+    if (cached && target.slot !== undefined && module.children?.[target.slot] === cached) return cached.exports;
+    return load(program, filename, module, target).exports;
+  };
+  require.resolve = function resolve(request, options) {
+    const target = typeof request === "string" && resolved[request];
+    if (!target || options != null) return missing(request);
+    return target.file ?? target.pathOnly ?? request;
   };
   require.main = program.main;
   require.cache = program.cache;
   return require;
 }
 
-function load(program, filename, parent) {
+function moduleRecord(filename, file) {
+  return { id: filename, path: file.directory, exports: {}, filename, loaded: false, children: [] };
+}
+
+function load(program, filename, parent, target) {
   const cached = program.cache[filename];
-  if (cached !== undefined) return cached.exports;
   const file = program.files[filename];
-  const module = { id: filename, path: file.directory, exports: {}, filename, loaded: false, children: [] };
+  const module = cached ?? moduleRecord(filename, file);
+  if (parent?.children) {
+    const index = parent.children.indexOf(module);
+    target.slot = index === -1 ? parent.children.push(module) - 1 : index;
+  }
+  // An ES import can reserve a cache entry before its body runs. A cycle sees the same partial exports.
+  if (cached !== undefined && (cached !== file.pending || cached.loaded)) return cached;
+  file.pending = undefined;
   program.cache[filename] = module;
   if (filename === program.entry) {
     module.id = ".";
     program.main = module;
-  } else parent?.children.push(module);
+  }
   try {
     if (file.json === undefined) {
       const require = makeRequire(program, module, file.resolved);
       file.compiled.call(module.exports, module.exports, require, module, filename, file.directory);
     } else module.exports = JSON.parse(file.json);
     module.loaded = true;
-  } finally {
-    if (!module.loaded) delete program.cache[filename];
+    // Node's Module.prototype.load saves the value, without cloning an exported object.
+    if (file.linked === module) file.snapshot = module.exports;
+  } catch (error) {
+    delete program.cache[filename];
+    if (parent && Array.isArray(parent.children)) {
+      const index = parent.children.indexOf(module);
+      if (index !== -1) parent.children.splice(index, 1);
+    }
+    throw error;
   }
-  return module.exports;
+  return module;
 }
 
 // ES imports and createRequire share CommonJS's cache. An ES entry is never require.main.
@@ -52,7 +81,22 @@ function modulesOf(program) {
   library.evaluatingModules = true;
   return {
     builtin: (id) => requireBuiltin(id),
-    commonJS: (file) => load(program, file),
+    link: (names) => {
+      for (const name of names) {
+        const file = files[name];
+        const module = moduleRecord(name, file);
+        file.linked = module;
+        file.pending = module;
+        program.cache[name] = module;
+      }
+    },
+    commonJS: (name) => {
+      const file = files[name];
+      const module = file.linked?.loaded ? file.linked : load(program, name);
+      const exported = file.snapshot;
+      file.snapshot = undefined;
+      return exported === undefined ? module.exports : exported;
+    },
     createRequire: (address) => {
       const location = typeof address === "string" ? address : address?.href;
       const filename =

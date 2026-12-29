@@ -66,8 +66,7 @@ describe("#4295 runtime user-class method dispatch", () => {
     ).toBe(42);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves a dynamic spread argument vector for the selected class method", async () => {
+  it("preserves a dynamic spread argument vector for the selected class method", async () => {
     expect(
       await run(`
         class WrongRouter {

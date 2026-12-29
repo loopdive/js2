@@ -76,7 +76,7 @@ function moduleSource(file: string, main: string): string {
 }
 
 /** Follow a CommonJS re-export only along the require edge that the program itself will use. */
-function commonNames(graph: RequireGraph, file: string, seen = new Set<string>()): Set<string> {
+function commonNames(graph: RequireGraph, file: string, seen: Set<string>): Set<string> {
   if (seen.has(file) || file.endsWith(".json")) return new Set();
   seen.add(file);
   const { names, reexports } = cjsExportNames(parse(file));
@@ -135,17 +135,21 @@ export function modulesOnNodeLibrary(
     }
     projectResolutions[key] = links;
   }
+  const linked = new Set<string>();
   for (const [id, { key, builtin, requests }] of facades) {
     if (builtin && id === "module") {
       files[key] = NODE + "export const createRequire = runtime.createRequire;";
     } else {
-      const names = builtin ? builtinNames(library, id, requests) : commonNames(graph, id);
+      const seen = new Set<string>();
+      const names = builtin ? builtinNames(library, id, requests) : commonNames(graph, id, seen);
+      for (const file of seen) linked.add(file);
       const load = key.replace("imports", "load");
       files[load] =
         NODE +
         `export function __cjs_load(){ return runtime.${builtin ? "builtin" : "commonJS"}(${JSON.stringify(id)}); }`;
-      files[key] = commonJsFacade(load, names);
+      files[key] = commonJsFacade(load, names, !builtin);
     }
   }
+  if (linked.size) files[START] += `runtime.link(${JSON.stringify([...linked])});\n`;
   return { files, entryKey: ENTRY, projectResolutions };
 }

@@ -986,6 +986,10 @@ function lowerFrameFunction(
   lowerGeneratorClosureStart((body) => lowerStatementList(statements, body), undefined, self, cx, frameKindOf(fn));
 }
 
+function loweringOracle({ oracle, checker }: Pick<LowerCtx, "oracle" | "checker">) {
+  return oracle ?? (checker && checkerOracleOf(checker));
+}
+
 export function lowerFunctionAstToIr(
   fn:
     | ts.FunctionDeclaration
@@ -1240,7 +1244,6 @@ export function lowerFunctionAstToIr(
   const ownedStringAppendSymbols = collectOwnedStringAppendSymbols(fn.body, options, dynamicStringLocals);
   const i32PureNames = i32PureNamesOf(fn, options.resolver, dynamicStringLocals);
   const i32Slots = answersFrame ? undefined : i32SlotsOf(fn, options.resolver, mutatedLets);
-  const oracle = options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined);
   const cx: LowerCtx = {
     ...sourceScope,
     builder,
@@ -1278,7 +1281,7 @@ export function lowerFunctionAstToIr(
     i32PureNames,
     i32Slots,
     ownedStringAppendSymbols,
-    emptyArrayInference: inferEmptyArrayElementTypes(fn, oracle, plannedExactInt32Proof(i32Slots)),
+    emptyArrayInference: inferEmptyArrayElementTypes(fn, loweringOracle(options), plannedExactInt32Proof(i32Slots)),
     // (#2972) statically-known literal string lengths — proven-in-bounds
     // string element reads (`hex[(n >> 4) & 0xf]`) consult this.
     stringLiteralLens: collectStringLiteralLens(fn),
@@ -12178,7 +12181,7 @@ function lowerCompoundAssignment(
   }
   const immutable = immutableWriteReference(id, cx);
   if (immutable) {
-    refuseFunctionTextAddition(id, compoundOp, cx.checker && checkerOracleOf(cx.checker), cx.funcName);
+    refuseFunctionTextAddition(id, compoundOp, cx, loweringOracle(cx));
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
   const property = globalPropertyStorage(id, cx);
@@ -15037,10 +15040,7 @@ const liftedBodyContext = (cx: LowerCtx, fn: ts.FunctionLikeDeclaration) => ({
   i32PureNames: i32PureNamesOf(fn, cx.resolver),
   ownedStringAppendSymbols:
     fn.body && ts.isBlock(fn.body) ? collectOwnedStringAppendSymbols(fn.body, cx) : new Set<ts.Symbol>(),
-  emptyArrayInference: inferEmptyArrayElementTypes(
-    fn,
-    cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
-  ),
+  emptyArrayInference: inferEmptyArrayElementTypes(fn, loweringOracle(cx)),
   // A generator or async body's context sets its own kind.
   funcKind: "regular" as const,
   checker: cx.checker,

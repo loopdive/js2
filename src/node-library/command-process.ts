@@ -13,8 +13,8 @@ const STREAM_PARTS = {
 /** Of `lib/`: what the parts can load. */
 export const PROCESS_MODULES: readonly string[] = Object.values(STREAM_PARTS).flatMap(({ modules }) => modules);
 
-/** Node's modules that use its `process` as a program does: `node:test` ends with it and writes to its streams. */
-const USERS: readonly string[] = ["test"];
+/** The test runner needs the output streams. Child processes use argv and the environment. */
+const USERS: readonly string[] = ["test", "child_process"];
 export const usesProcess = (id: string): boolean => USERS.includes(id);
 
 /** js2's own parts (`scripts/node-lib/runtime/`) that a library needs for this. */
@@ -32,7 +32,7 @@ export function commandProcess(uses: ModuleUses): CommandProcess | undefined {
   if (members === undefined) return undefined;
   const streams = Object.entries(STREAM_PARTS).filter(
     ([, { streams }]) =>
-      members === "all" || streams.some((name) => members.has(name) || (isUsed && name === "stdout")),
+      members === "all" || streams.some((name) => members.has(name) || (uses.has("test") && name === "stdout")),
   );
   const makers = streams.map(([part]) => part);
   // The parts say themselves what they take of them.

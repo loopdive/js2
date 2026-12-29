@@ -11,7 +11,8 @@ import type { IrFunction, IrInstr, IrInstrForLoop, IrValueId } from "../core/nod
 import { useCountsOf } from "./function-uses.js";
 import { indexStepOf } from "./index-variables.js";
 import { literalNumber } from "./number-pairs.js";
-import { unguarded, type IrLoop, type SlotSsa } from "./slot-ssa.js";
+import { initialLoopValue } from "./loop-slots.js";
+import type { IrLoop, SlotSsa } from "./slot-ssa.js";
 import { neverFails } from "./speculation.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
@@ -21,15 +22,6 @@ export interface StringFill {
   readonly slot: number;
   readonly counter: IrValueId;
   readonly units: ReadonlyMap<IrInstr, Unit>;
-}
-
-/** The first input of a loop header is the definition before the first turn. */
-function initial(read: IrValueId, loop: IrLoop, ssa: SlotSsa) {
-  const reaching = ssa.reaching.get(read);
-  const header = reaching && unguarded(reaching);
-  if (header?.kind !== "merge" || header.loop !== loop) return;
-  const first = unguarded(header.inputs[0]!);
-  if (first.kind === "write") return first.write.value;
 }
 
 /** The two instructions of i < bound and the single i++ on the back edge. */
@@ -46,7 +38,7 @@ function countFromZero(loop: IrInstrForLoop, bound: IrValueId, ranges: IntegerRa
     loop.condValue !== test.result
   )
     return;
-  const start = initial(test.lhs, loop, ssa);
+  const start = initialLoopValue(test.lhs, loop, ssa);
   if (start === undefined || literalNumber(defs, start)?.value !== 0) return;
   const write = loop.update.at(-1);
   if (write?.kind !== "slot.write" || write.slotIndex !== read.slotIndex) return;
@@ -123,7 +115,7 @@ export function stringFillOf(
       if (read !== undefined || i.result === null || counts[i.result] !== 1) return;
       read = i.result;
       if (!units.size) {
-        const start = initial(read, loop, ssa);
+        const start = initialLoopValue(read, loop, ssa);
         if (start === undefined || !isEmptyString(defs.get(start), defs)) return;
       }
     } else if (i.kind === "slot.write") {

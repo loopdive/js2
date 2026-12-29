@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Operations the loop pass can reuse when their inputs do not change. */
-import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
+import { remainderFallback } from "../analysis/integer-divisions.js";
 import { mayTrap } from "../analysis/speculation.js";
-import { calledIntrinsic } from "../core/node-questions.js";
 import { collectUses, directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { isWordOperator } from "../core/number-operators.js";
 
@@ -34,18 +33,10 @@ export function isCheap(instr: IrInstr, nativeStrings: boolean): boolean {
   }
 }
 
-export function isRemainderCall(instr: IrInstr): boolean {
-  if (instr.kind !== "call") return false;
-  const symbol = calledIntrinsic(instr);
-  return symbol === FMOD_FN || symbol === FMOD_EARLY_MAGNITUDE_FN;
-}
-
 /** Keep the potentially trapping conversions and remainder under their original guard.
  * Only the exact native fallback and the arithmetic emitted by emitNumberRemainder qualify. */
 export function isGuardedRemainder(instr: IrInstr): boolean {
-  if (instr.kind !== "if" || instr.else.length !== 1) return false;
-  const fallback = instr.else[0]!;
-  if (fallback.result !== instr.elseValue || !isRemainderCall(fallback)) return false;
+  if (instr.kind !== "if" || !remainderFallback(instr)) return false;
   return instr.then.every(
     (step) =>
       step.kind === "const" ||

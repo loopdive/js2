@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { ARRAY_LITERALS } from "../../../shared/contracts/array-literals.js";
 import { SYSTEM_CONTRACTS, type SystemContract } from "../../../shared/contracts/system-calls.js";
 import type {
   RuntimeBackend,
@@ -678,6 +679,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.key-list-length",
   "js.object.key-list-get",
   "js.object.create-array",
+  ...ARRAY_LITERALS,
   "js.object.create-range-error",
   "js.object.unheld",
   "js.object.finds-built-in",
@@ -806,6 +808,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.agent-wait",
   "js.object.agent-rest",
   "js.object.page-exchange",
+  "js.object.intl",
   "js.object.engine",
   "js.object.host-random",
   "js.object.text-address",
@@ -1055,6 +1058,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.key-list-length",
   "native.js.object.key-list-get",
   "native.js.object.create-array",
+  ...ARRAY_LITERALS.map((name) => `native.${name}` as const),
   "native.js.object.create-range-error",
   "native.js.object.unheld",
   "native.js.object.finds-built-in",
@@ -1183,6 +1187,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.agent-wait",
   "native.js.object.agent-rest",
   "native.js.object.page-exchange",
+  "native.js.object.intl",
   "native.js.object.engine",
   "native.js.object.host-random",
   "native.js.object.text-address",
