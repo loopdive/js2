@@ -43,11 +43,14 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "zlib",
   // Already in the generated image through net. Append to limit reordering in the generated sources.
   "cluster",
+  "domain",
 ]);
 
 /** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
 const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
-const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, "cluster", "http", "net", "test"]);
+/** Modules that need the command process even without an explicit process import. */
+export const COMMAND_PROCESS_USERS = ["child_process", "cluster", "domain", "test"] as const;
+const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, ...COMMAND_PROCESS_USERS, "http", "net"]);
 
 /** Those that Node knows only by their name with `node:`. */
 const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);

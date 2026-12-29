@@ -34,6 +34,9 @@ class FSReqBase {
       async.emitBefore(id, request.#trigger, request);
       try {
         finish();
+      } catch (error) {
+        // Exception capture must see the current request before the after hook exits its domain.
+        library.internalBinding("errors").triggerUncaughtException(error, false);
       } finally {
         async.emitAfter(id);
         async.emitDestroy(id);
