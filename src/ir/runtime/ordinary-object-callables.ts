@@ -704,6 +704,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // A negative result leaves the entire enumeration to the ordinary loop.
   "js.object.try-count-truthy": declaration("js.object.try-count-truthy", [EXTERNAL], [I32]),
   "js.object.try-joined-key-length": declaration("js.object.try-joined-key-length", [EXTERNAL, I32], [I32]),
+  "js.object.try-joined-keys": declaration("js.object.try-joined-keys", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.key-list-length": declaration("js.object.key-list-length", [EXTERNAL], [I32]),
   "js.object.key-list-get": declaration("js.object.key-list-get", [EXTERNAL, I32], [EXTERNAL]),
   ...perArrayLiteral((name, length) =>

@@ -10,6 +10,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   block,
   objectAs,
+  objectIs,
   recordGet,
   i32Const as n,
   i32Local,
@@ -60,7 +61,7 @@ const slotTable = (d: PlainObjectOperands, first: number) =>
 type Slots = ReturnType<typeof slotTable>["at"];
 
 /** Leaves the block around it where the receiver or an object on its chain is not a plain one or would add a key. */
-function admitReceiver(d: PlainObjectOperands, at: Omit<Slots, "names" | "span">): NeutralInstr[] {
+function admitReceiver(d: PlainObjectOperands, at: Omit<Slots, "names" | "span" | "count">): NeutralInstr[] {
   const { owner, parent, link } = at;
   const plain = { objectType: d.objectTypeIdx, stringWrapperType: d.stringWrapperType };
   const fail = (depth: number): NeutralInstr => ({ op: "br_if", depth });
@@ -180,6 +181,33 @@ export function plainForInKeys(d: PlainObjectOperands, first: number): { locals:
       },
     ],
   };
+}
+
+/** Literal tables add their answers at the end of this block. Only the original
+ * empty prefix is covered. No installed answer means a miss for every input. */
+export function joinedKeyGuard(d: PlainObjectOperands, string: number) {
+  const { locals, at } = localSlotTable(3, receiverSlots(d));
+  const body: NeutralInstr[] = [
+    block([
+      get(1),
+      { op: "value.to_object" },
+      objectIs(string),
+      { op: "i32.eqz" },
+      { op: "br_if", depth: 0 },
+      get(1),
+      { op: "value.to_object" },
+      objectAs(string),
+      recordGet(string, 0),
+      { op: "br_if", depth: 0 },
+      ...admitReceiver(d, at),
+      ...objectField(d, at.owner, OBJECT_FIELD.count),
+      n(2),
+      { op: "i32.lt_u" },
+      { op: "br_if", depth: 0 },
+    ]),
+    { op: "value.null" },
+  ];
+  return { locals, body };
 }
 
 /** With nonempty names every selected entry after the first costs one

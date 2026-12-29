@@ -27,7 +27,7 @@ import {
   type NamedOwnKeyReceiver,
   type PartialOwnKeyReceiver,
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
-import { countTruthyEntries } from "../../../runtime/wasmgc/values/plain-for-in-keys.js";
+import { countTruthyEntries, joinedKeyGuard } from "../../../runtime/wasmgc/values/plain-for-in-keys.js";
 import { buildPlainOwnAssign } from "../../../runtime/wasmgc/values/plain-own-assign.js";
 import { buildPlainOwnCopy } from "../../../runtime/wasmgc/values/plain-own-copy.js";
 import {
@@ -593,6 +593,7 @@ export const KEY_LIST_ROWS: Record<
   | "js.object.built-in-keys"
   | "js.object.for-in-keys"
   | "js.object.try-count-truthy"
+  | "js.object.try-joined-keys"
   | "js.object.try-joined-key-length"
   | "js.object.key-list-length"
   | "js.object.key-list-get",
@@ -623,6 +624,14 @@ export const KEY_LIST_ROWS: Record<
         ownDescriptor: kernel.functions.ownDescriptor.handle,
         anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
       }),
+  },
+  "js.object.try-joined-keys": {
+    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      joinedKeyGuard(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+      ),
   },
   "js.object.try-joined-key-length": {
     signature: { params: [EXTERNREF, I32], results: [I32] },

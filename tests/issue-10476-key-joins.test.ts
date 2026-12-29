@@ -38,6 +38,7 @@ describe.each(["standalone", "linear"] as const)("joined keys on %s", (target) =
     });
     expect(values).toEqual([expected(source)]);
     expect(binary.includes(probe)).toBe(active);
+    if (active) expect(binary.includes("js.object.try-joined-keys")).toBe(false);
   }
   for (const [name, body] of Object.entries(examples)) it(name, () => check(body, true), 60000);
   // A symbol on the receiver does not change the type of the keys yielded by for-in.

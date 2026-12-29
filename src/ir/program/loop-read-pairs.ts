@@ -69,6 +69,13 @@ type LoopRead = Extract<IrInstr, { kind: "call" | "dyn.member_get" }>;
 export const isLoopRead = (instr: IrInstr): instr is LoopRead =>
   instr.kind === "dyn.member_get" || calledIntrinsic(instr) === "js.object.has";
 
+/** The object used for Has may be the for-in wrapper of the receiver used for Get. */
+export function readsListedReceiver(defs: MemberAccessBuilders["definitions"], object: IrValueId, receiver: IrValueId) {
+  if (receiver === object) return true;
+  const conversion = defs.get(object);
+  return isRuntimeCall(conversion, PREPARED_FOR_IN_OBJECT) && conversion.args[0] === receiver;
+}
+
 /** (#10457) The for-in key belongs to a snapshot. Check the live receiver at
  * each visit. An own data hit proves presence and supplies the immediate Get.
  * A primitive's wrapper is only used for Has, so probe the unwrapped value. */
@@ -84,10 +91,7 @@ function listedRead(b: MemberAccessBuilders, has: Extract<LoopRead, { kind: "cal
   const read = firstRead(branch.then, key.result);
   if (!read) return;
   const object = has.args[0]!;
-  if (read.recv !== object) {
-    const conversion = b.definitions.get(object);
-    if (!isRuntimeCall(conversion, PREPARED_FOR_IN_OBJECT) || conversion.args[0] !== read.recv) return;
-  }
+  if (!readsListedReceiver(b.definitions, object, read.recv)) return;
   return { first: has, next: read, key: key.result, probe: "js.object.try-read-own-data" as const };
 }
 

@@ -30,7 +30,7 @@ import { retireAllocsIn } from "./alloc-discipline.js";
 import { copiedBlocks, fitsValueBudget } from "./copy-function.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 import { F64, NewValues } from "./new-values.js";
-import { privateKeyJoin, projectKeyJoin } from "./project-key-joins.js";
+import { joinedKeyText, privateKeyJoin, projectKeyJoin } from "./project-key-joins.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 /** A nullable string would use the concat helper's spelling of undefined. Require actual text on every arm. */
@@ -186,6 +186,20 @@ export function lengthVersion(
   returned: IrValueId,
   limit: number,
 ) {
+  const builder = stringBuilder(fn, returned);
+  if (!builder || !fitsValueBudget(fn, limit + builder.plan.aliases.size)) return;
+  return () => emitLengthVersion(fn, unitId, registry, builder.plan, builder.slot);
+}
+
+export function projectKeyText(fn: IrFunction) {
+  const returned = soleResult(fn);
+  if (returned === undefined) return fn;
+  const builder = stringBuilder(fn, returned);
+  if (!builder?.plan.joins.size) return fn;
+  return joinedKeyText(fn, builder.slot, builder.plan);
+}
+
+function stringBuilder(fn: IrFunction, returned: IrValueId) {
   const locals = fn.slots;
   if (!locals?.length) return;
   const defs = definitionsOf(fn);
@@ -204,8 +218,7 @@ export function lengthVersion(
   )
     return;
   const plan = projection(fn, slot, defs);
-  if (!plan || !fitsValueBudget(fn, limit + plan.aliases.size)) return;
-  return () => emitLengthVersion(fn, unitId, registry, plan, slot);
+  if (plan) return { slot, plan };
 }
 
 function emitLengthVersion(
@@ -227,7 +240,12 @@ function emitLengthVersion(
   const rewritten = rewriteBlocks(copy, (original, out) => {
     if (original.result !== null && aliases.has(original.result)) return;
     const i = renameDirectOperands(original, aliases);
-    if (i.kind === "for.loop" && plan.joins.has(i.condValue) && projectKeyJoin(plan.counts, i, slot, fresh, out))
+    if (
+      i.kind === "for.loop" &&
+      i.joinsTruthyKeys?.length === 1 &&
+      plan.joins.has(i.condValue) &&
+      projectKeyJoin(plan.counts, i, slot, fresh, out)
+    )
       return;
     if (i.kind === "if" && unused.has(i.result!)) {
       out.push({

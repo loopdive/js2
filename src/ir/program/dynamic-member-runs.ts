@@ -119,14 +119,10 @@ export function memberBuffers(
   const one = (instr: IrInstr): IrInstr[] => {
     const ordinary = expand(instr);
     if (!synchronous || instr.kind !== "for.loop") return ordinary;
-    if (
-      inLoops &&
-      ordinary.length === 1 &&
-      ordinary[0]?.kind === "for.loop" &&
-      joinsTruthyKeys(instr, b.definitions) &&
-      !forcesMiss()
-    )
-      return [{ ...ordinary[0], joinsTruthyKeys: true }];
+    if (inLoops && ordinary.length === 1 && ordinary[0]?.kind === "for.loop") {
+      const separator = joinsTruthyKeys(instr, b.definitions);
+      if (separator !== undefined && !forcesMiss()) return [{ ...ordinary[0], joinsTruthyKeys: separator }];
+    }
     return (
       indexedWord(fn, instr, b, ordinary) ?? guardedStringScan(instr, b, parameters, useCounts, ordinary) ?? ordinary
     );
