@@ -39,6 +39,7 @@ import { getDefaultEnvironment } from "../env.js";
 import { type NodeImportOptions, shippedModule } from "../node-library/shipped-modules.js";
 import { linksVm } from "../node-library/vm-methods.js";
 import type { ModuleResolver } from "../resolve.js";
+import { isWorkerThreadsModule } from "../shared/contracts/thread-host.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
 import { leadingCode } from "./cjs-leading-code.js";
@@ -260,6 +261,7 @@ class CjsLoaderGraph {
   }
 
   private supplies(specifier: string): boolean {
+    if (this.kind.hasSystem && isWorkerThreadsModule(specifier)) return true;
     return shippedModule(specifier, this.kind.hasSystem === true, this.kind.privateFs) !== undefined;
   }
 
