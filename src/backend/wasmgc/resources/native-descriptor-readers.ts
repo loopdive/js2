@@ -7,6 +7,7 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
 import { keepHashOfKey } from "../../../runtime/wasmgc/values/ordinary-set-absent-chain.js";
 import { buildClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
+import { buildDataPropertyRead } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
 import { buildArrayOwnKeyTest } from "../../../runtime/wasmgc/values/array-own-key-test.js";
 import { buildSymbolMethodRead } from "../../../runtime/wasmgc/values/symbol-method-read.js";
@@ -143,6 +144,7 @@ export function guardedDataRows(
   | "js.object.keep-key-hash"
   | "js.object.try-array-has-own"
   | "js.object.try-read-own-data"
+  | "js.object.data-property"
   | "js.object.try-read-fixed-data"
   | "js.object.try-write-own-data"
   | "js.object.try-copy-own-data"
@@ -197,6 +199,10 @@ export function guardedDataRows(
       signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
       body: ({ kernel, flatten }, tx) =>
         buildArrayOwnKeyTest(nativeBuiltinFunctionOperands(tx, kernel), flatten.stringPack.layout),
+    },
+    "js.object.data-property": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) => buildDataPropertyRead(nativeBuiltinFunctionOperands(tx, kernel)),
     },
     "js.object.try-read-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },

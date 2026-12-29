@@ -96,6 +96,7 @@ import {
   type MemberAccessBuilders,
 } from "./dynamic-member-access.js";
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
+import { describeReceiver } from "./error-receiver.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { atPlaceOf } from "./expansion-places.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
@@ -610,6 +611,7 @@ export function legalizeDynamicValues(
     guardsKeys: program.guardsKeys === true,
     freezesBuiltIns: program.freezesBuiltIns === true,
     sharedPropertyErrors: program.sharedToPrimitive === true,
+    describeReceiver: (site: IrInstr, receiver: IrValueId) => describeReceiver(objectStatics, site, receiver),
     errors,
     objects: program.objects,
     stringOf,
@@ -756,8 +758,11 @@ export function legalizeDynamicValues(
         const builtin = symbol === undefined ? undefined : builtinOfHelper(symbol);
         if (builtin !== undefined) return dynamicBuiltinFunction(objectStatics, instr, builtin);
         const sentence = symbol === undefined ? undefined : propertyErrorOfHelper(symbol);
-        if (sentence !== undefined)
-          return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
+        if (sentence !== undefined) {
+          const [name, receiver] = instr.args;
+          const describe = receiver === undefined ? undefined : describeReceiver(objectStatics, instr, receiver);
+          return propertyErrorValue(memberAccess, instr, sentence, name!, instr.result!, describe);
+        }
         const named = symbol === undefined ? undefined : namedAccessOfHelper(symbol);
         if (named?.access === "read") return namedReadFunction(memberAccess, instr, named.name);
         if (named !== undefined) return sharedMethodCall(objectStatics, instr, definitions, named);

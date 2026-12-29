@@ -114,6 +114,7 @@ import { omittedSymbols, unheldOwnersGuard } from "./dynamic-unheld-symbol-owner
 export interface MemberAccessBuilders
   extends PropertyErrorBuilders, Pick<ChainBuilders, "anyKind" | "splitKinds" | "answeringProxies" | "selectorCall"> {
   readonly propertyReadBase?: () => IrFuncRef;
+  readonly describeReceiver: (site: IrInstr, receiver: IrValueId) => Arm;
   /** (#8863) Whether a site calls the shared function of an access by a computed key. */
   readonly sharesComputedAccess: boolean;
   readonly testedKey?: (key: IrValueId) => boolean;
@@ -815,7 +816,7 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
   const { name } = constant;
   const { property, instrs } = constantProperty(b, constant);
   const remove = (kind: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError) =>
-    ordinaryMemberDelete(b, site, property, { access: "delete", kind, name }, r, throwTypeError);
+    ordinaryMemberDelete(b, site, property, kind, name, r, throwTypeError);
   const access: Access = {
     operation: `member delete '${name}'`,
     resultType: BOOLEAN,
@@ -839,14 +840,18 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
 
 function ordinaryMemberDelete(
   b: MemberAccessBuilders,
-  { recv, mode: { strict } }: SiteOf<"delete">,
+  { instr, recv, mode: { strict } }: SiteOf<"delete">,
   property: PropertyName,
-  error: AccessError,
+  kind: "object" | "function",
+  name: string | IrValueId | undefined,
   result: IrValueId,
   throwTypeError: ThrowTypeError,
 ): IrInstr[] {
   if (!strict) return [deleteBy(recv, property, result)];
   const deleted = b.fresh();
+  const receiver = kind === "object" ? { value: recv, describe: b.describeReceiver(instr, recv) } : undefined;
+  const error: AccessError =
+    name === undefined ? `Cannot delete property of ${kind}` : { access: "delete", kind, name, receiver };
   return [
     deleteBy(recv, property, deleted),
     b.branch(
@@ -867,13 +872,12 @@ function accessProperty(
   property: PropertyName,
   result: IrValueId,
   throwTypeError: ThrowTypeError,
+  stringKey?: IrValueId,
 ): IrInstr[] {
   const { mode, recv } = site;
   switch (mode.kind) {
-    case "delete": {
-      const error = `Cannot delete property of ${kind}`;
-      return ordinaryMemberDelete(b, { ...site, mode }, property, error, result, throwTypeError);
-    }
+    case "delete":
+      return ordinaryMemberDelete(b, { ...site, mode }, property, kind, stringKey, result, throwTypeError);
     case "write": {
       const error = `Cannot assign to read only property of ${kind}`;
       return putValue(b, { ...site, mode }, property, error, result, throwTypeError);
@@ -915,7 +919,8 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, probed = fals
     throwTypeError: ThrowTypeError,
     abort: Abort,
   ): IrInstr[] => {
-    const access = (property: PropertyName, s: IrValueId) => accessProperty(b, site, kind, property, s, throwTypeError);
+    const access = (property: PropertyName, s: IrValueId, stringKey?: IrValueId) =>
+      accessProperty(b, site, kind, property, s, throwTypeError, stringKey);
     const bySymbol = (key: IrValueId, name?: WellKnownSymbolName) => (s: IrValueId) =>
       accessSymbolKey(b, { ...site, key }, name, s, resultType, (t) => access({ key, known: undefined }, t), abort);
     if (wellKnown !== undefined) return bySymbol(site.key, wellKnown)(r);
@@ -926,8 +931,8 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, probed = fals
     const resolved = (property: OwnPropertyKey, s: IrValueId): IrInstr[] => {
       const { key } = property;
       const ordinarily = (t: IrValueId) => {
-        if (kind !== "function") return access(property, t);
-        const ordinary = (u: IrValueId) => access(property, u);
+        const ordinary = (u: IrValueId) => access(property, u, key);
+        if (kind !== "function") return ordinary(t);
         const functionArguments = (u: IrValueId) =>
           accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType);
         return byLiteral(b, instr, key, [["arguments", functionArguments]], ordinary, resultType)(t);
