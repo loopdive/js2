@@ -20,7 +20,9 @@ class Result(RegressionTestResult):
 
     def addSuccess(self, test):
         super().addSuccess(test)
-        self.passed.append(test.id())
+        # A test can store data in self.id, shadowing its class's unittest method.
+        identify = test.id
+        self.passed.append(identify() if callable(identify) else type(test).id(test))
 
 
 def details(events):

@@ -16,6 +16,7 @@ const {
 } = parseArgs({
   allowPositionals: true,
   options: {
+    interpreter: { type: "string" },
     target: { type: "string", default: "both" },
     "timeout-ms": { type: "string", default: "60000" },
     "test-modules": { type: "string" },
@@ -26,6 +27,7 @@ const {
 const timeout = Number(values["timeout-ms"]);
 if (
   !root ||
+  values.interpreter === "" ||
   values["test-modules"] === "" ||
   values["hashlib-data"] === "" ||
   !["native", "wasm", "both"].includes(values.target) ||
@@ -35,10 +37,10 @@ if (
   timeout > 2147483647
 )
   throw new Error(
-    "Usage: node --import tsx scripts/check-cpython.mjs <Lib> [--test-modules DIR] [--hashlib-data DIR] " +
+    "Usage: node --import tsx scripts/check-cpython.mjs <Lib> [--test-modules DIR | --interpreter DIR] [--hashlib-data DIR] " +
       "[--target wasm|native|both] [--timeout-ms N] (--all | test.test_bool ...)",
   );
-const program = await snapshot(readLibrary(root, values["hashlib-data"]), values["test-modules"]);
+const program = await snapshot(readLibrary(root, values["hashlib-data"]), values["test-modules"], values.interpreter);
 const folder = mkdtempSync(join(tmpdir(), "js2-cpython-"));
 try {
   for (const target of values.target === "both" ? ["wasm", "native"] : [values.target]) {
@@ -53,7 +55,7 @@ try {
       console.error(target, name, row.status);
     }
     const result = summary(selected, rows);
-    const { testModules } = program;
+    const { testModules, prelinked } = program;
     console.log(
       JSON.stringify({
         version: VERSION,
@@ -61,6 +63,7 @@ try {
         target,
         testModules,
         hashlibData: values["hashlib-data"] !== undefined,
+        prelinked,
         timeout,
         ...result,
         rows,

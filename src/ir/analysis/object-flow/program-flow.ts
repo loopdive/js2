@@ -252,6 +252,8 @@ export class ProgramFlow implements Machine {
   }
 
   #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known): Known {
+    // A built-in can still be iterating receivers after a getter has spent the remaining calls.
+    if (this.limit.left <= 0) return NONE;
     const found = new Cell();
     const runOn =
       (receiver: Known): Run =>
