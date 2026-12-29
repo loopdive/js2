@@ -4,8 +4,7 @@
 // verdicts, the reviewed out-of-scope list, the seeded sample, the figures, the pinned checkout and the resumed run.
 // Small fixtures and no network; "against Node" compiles them and compares with the installed Node's exit code.
 
-import { type ChildProcess, fork, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -19,6 +18,7 @@ import { claimOutput, treeIdentity } from "../scripts/node-tests/identity.mts";
 import { renderSummary, type Row, summarize } from "../scripts/node-tests/summary.mts";
 import { isMeasured, lostVerdict, verdictOf } from "../scripts/node-tests/verdict.mts";
 import { REPO_ROOT } from "./helpers/repo-paths.js";
+import { LIBRARY, nodeTestRunner } from "./helpers/node-test-files.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -62,30 +62,6 @@ function graphOf(files: Record<string, string>) {
   const root = checkout(files);
   return loadTestGraph(join(root, "main.js"), root, new NodeLibrary(root));
 }
-
-/** Node's `lib/` in a few lines, so that the runner takes these modules for ones it can provide. */
-const LIBRARY = {
-  "lib/internal/per_context/primordials.js": `'use strict';
-const { apply, bind, call } = Function.prototype;
-const uncurryThis = bind.bind(call);
-primordials.uncurryThis = uncurryThis;
-const applyBind = bind.bind(apply);
-primordials.applyBind = applyBind;
-const varargsMethods = [];`,
-  "lib/process.js": "module.exports = process;",
-  "lib/path.js": "exports.sep = '/';",
-  "lib/test.js": "exports.test = () => {};",
-  "lib/internal/events/symbols.js": "",
-  "lib/events.js": "exports.once = async (emitter) => { emitter.once(); };",
-  "lib/timers.js": "exports.later = () => queueMicrotask(() => internalBinding('timers'));",
-  "lib/internal/process/per_thread.js": "",
-  "lib/cluster.js": "module.exports = require(`internal/cluster/${process.env.NODE_UNIQUE_ID}`);",
-  "lib/punycode.js": "process.binding('deprecated');",
-  "lib/wasi.js": "if (process.title !== undefined) exports.WASI = class {};",
-  "lib/util.js": "exports.inspector = () => process.features.inspector;",
-  "lib/internal/util/comparisons.js": "",
-  "lib/internal/process/warning.js": "",
-};
 
 const observed = { missingModules: [], conditionalModules: [], unverified: [] };
 
@@ -233,22 +209,15 @@ describe("#8549 what a clean finish cannot show", () => {
 });
 
 describe("#8549 against Node", () => {
-  let measuring: ChildProcess;
+  let measuring: Awaited<ReturnType<typeof nodeTestRunner>>;
   beforeAll(async () => {
-    const execArgv = ["--max-old-space-size=6144", "--import", "tsx"];
-    measuring = fork(join(REPO_ROOT, "tests/helpers/measure-node-test.ts"), { cwd: REPO_ROOT, execArgv });
-    await once(measuring, "message");
+    measuring = await nodeTestRunner();
   }, 300_000);
-  afterAll(() => {
-    measuring.kill();
-  });
+  afterAll(() => measuring?.close());
 
   /** The row of `files["test/<name>"]`, and the exit code Node gives it. */
   async function compare(name: string, files: Record<string, string>) {
-    const root = checkout(files);
-    measuring.send({ root, name });
-    const [{ row, phases }] = (await once(measuring, "message")) as [{ row: Row; phases: string[] }];
-    return { row, phases, exitCode: spawnSync(process.execPath, [join(root, "test", name)]).status };
+    return measuring.compare(checkout(files), name);
   }
 
   it.each([

@@ -96,19 +96,20 @@ export function moduleMembers(library: LibraryFiles, id: string): string[] | und
   }
 }
 
-const provided = new WeakMap<LibraryFiles, Map<string, boolean>>();
+const provided = new WeakMap<LibraryFiles, Map<string, readonly string[] | undefined>>();
 
 /**
  * Whether a program's own files get the module `id` from here: all that it loads is known and there, and it does load.
  */
-export function provides(library: LibraryFiles, id: string): boolean {
+export function providedMembers(library: LibraryFiles, id: string): readonly string[] | undefined {
   let known = provided.get(library);
   if (!known) provided.set(library, (known = new Map()));
-  const before = known.get(id);
-  if (before !== undefined) return before;
+  if (known.has(id)) return known.get(id);
   const isComplete = missingParts(library, id).length === 0;
   if (isComplete) checkMembers(library, libraryFiles(library, [id]));
-  const answer = isComplete && moduleMembers(library, id) !== undefined;
+  const answer = isComplete ? moduleMembers(library, id) : undefined;
   known.set(id, answer);
   return answer;
 }
+
+export const provides = (library: LibraryFiles, id: string): boolean => providedMembers(library, id) !== undefined;
