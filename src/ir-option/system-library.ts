@@ -7,6 +7,7 @@ import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import {
   ENDING,
   ENVIRONMENT,
+  EXIT_COMMAND,
   FILES,
   INPUT,
   MEMORY,
@@ -25,15 +26,16 @@ interface Member {
 
 /** What the parts that talk to the system share. */
 const CORE = [MEMORY, TEXT];
+const STATUS = [MEMORY, EXIT_COMMAND, ENDING];
 /** Every part, behind those it uses while it starts. */
-const PARTS = [...CORE, STREAMS, PLACES, FILES, ENVIRONMENT, ENDING, OUTPUT, INPUT];
+const PARTS = [...CORE, STREAMS, PLACES, FILES, ENVIRONMENT, EXIT_COMMAND, ENDING, OUTPUT, INPUT];
 
 const PROCESS_MEMBERS: Readonly<Record<string, Member>> = {
   argv: { parts: [...CORE, ENVIRONMENT], code: "get argv() { return programArguments(); }" },
   env: { parts: [...CORE, ENVIRONMENT], code: "get env() { return programEnvironment(); }" },
-  exit: { parts: [ENDING], code: "exit" },
+  exit: { parts: STATUS, code: "exit" },
   exitCode: {
-    parts: [ENDING],
+    parts: STATUS,
     code: "get exitCode() { return exitCode(); }, set exitCode(code) { setExitCode(code); }",
   },
   stdin: { parts: [...CORE, STREAMS, INPUT], code: "stdin: new Input()" },
@@ -78,6 +80,8 @@ export const SYSTEM_MODULES = {
 export type SystemModule = keyof typeof SYSTEM_MODULES;
 
 export const PROCESS = `${VALUE_BRIDGE_PREFIX}process`;
+// Node's bootstrap accessor is enumerable and non-configurable.
+const LOCK_EXIT_CODE = `Object.defineProperty(${PROCESS}, "exitCode", { configurable: false });\n`;
 export const systemFile = (module: SystemModule | "system"): string => `${VALUE_BRIDGE_PREFIX}node_${module}.js`;
 
 const listed = (names: Iterable<string>): string => [...names].join(", ");
@@ -98,7 +102,7 @@ export function systemTexts(
     system: `const [SHARED, SHARED_SIZE] = [${HOST_AREA.system.start}, ${HOST_AREA.system.size}];
 ${PARTS.filter((part) => needed.has(part)).join("")}
 const ${PROCESS} = { ${listed(members.map(({ code }) => code))} };
-export { ${listed([PROCESS, ...used.fs])} };
+${used.process.has("exitCode") ? LOCK_EXIT_CODE : ""}export { ${listed([PROCESS, ...used.fs])} };
 `,
     process: `import { ${PROCESS} } ${from}export { ${PROCESS} as default };
 ${[...used.process].map((name) => `export const ${name} = ${PROCESS}.${name};\n`).join("")}${loader("process", PROCESS)}`,
