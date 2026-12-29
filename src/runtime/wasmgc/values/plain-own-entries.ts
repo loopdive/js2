@@ -58,11 +58,13 @@ export const objectField = (d: PlainObjectOperands, object: number, index: numbe
   get(object),
   recordGet(d.objectTypeIdx, index),
 ];
-export const entryField = (d: PlainObjectOperands, { entry }: EntryScanLocals, index: number): NeutralInstr[] => [
+type EntryType = Pick<PlainObjectOperands, "entryTypeIdx">;
+type EntryLocal = Pick<EntryScanLocals, "entry">;
+export const entryField = (d: EntryType, { entry }: EntryLocal, index: number): NeutralInstr[] => [
   get(entry),
   recordGet(d.entryTypeIdx, index),
 ];
-export const entryFlag = (d: PlainObjectOperands, at: EntryScanLocals, flag: number): NeutralInstr[] => [
+export const entryFlag = (d: EntryType, at: EntryLocal, flag: number): NeutralInstr[] => [
   ...entryField(d, at, PROP_ENTRY_FIELD.flags),
   n(flag),
   { op: "i32.and" },
@@ -147,12 +149,7 @@ export const refuseArrayIndex = (d: PlainObjectOperands, at: EntryScanLocals, de
  * In a scan: leaves the block around it for a property that is not enumerable, has a flag of `refused` or is a module's
  * binding. That one may have no value yet, and then even a question for its attributes throws.
  */
-export const refuseUnlessEnumerable = (
-  d: PlainObjectOperands,
-  at: EntryScanLocals,
-  depth: number,
-  refused = 0,
-): NeutralInstr[] => [
+export const refuseUnlessEnumerable = (d: EntryType, at: EntryLocal, depth: number, refused = 0): NeutralInstr[] => [
   ...entryFlag(d, at, flags.enumerable | flags.moduleBinding | refused),
   n(flags.enumerable),
   { op: "i32.ne" },
