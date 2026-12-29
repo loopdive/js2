@@ -264,12 +264,15 @@ function replaceEach(functions: IrFunction[], next: (fn: IrFunction) => IrFuncti
 }
 
 /** Copies the loops that gain integers by a check of their bounds. Answers the ranges, if any that still hold. */
-function checkBounds(functions: IrFunction[], { allocations, exported, limits }: Pipeline): ProgramRanges | undefined {
+function checkBounds(
+  functions: IrFunction[],
+  { allocations, exported, limits, standalone }: Pipeline,
+): ProgramRanges | undefined {
   if (!limits.checksLoopBounds) return undefined;
   const ranges = new ProgramRanges(functions, exported);
   let holds = true;
   replaceEach(functions, (fn) => {
-    const next = checkLoopBounds(fn, (copied) => ranges.rangesOf(copied), allocations);
+    const next = checkLoopBounds(fn, (copied) => ranges.rangesOf(copied), allocations, standalone);
     holds &&= next === fn;
     return next;
   });

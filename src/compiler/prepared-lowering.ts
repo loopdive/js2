@@ -13,6 +13,7 @@ import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";
+import { DOM_BUFFER } from "../shared/contracts/direct-dom.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
 import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
@@ -264,7 +265,10 @@ export function lowerPreparedProgram(
     const shared = optimizes ? shareLocals(whole) : whole;
     if (backend === "linear") {
       const neutral = counted(unpackModule(shared));
-      const reserved = command ? hostAreaEnd(neutral) : undefined;
+      const buffered = options.directPage?.dynamic?.buffered;
+      if (buffered && (neutral.memories.length || usesSharedBytes(neutral)))
+        throw new Error("DOM buffer requires private memory");
+      const reserved = command ? hostAreaEnd(neutral) : buffered ? DOM_BUFFER.end : undefined;
       return lowerToLinear(neutral, { start, keepsPositions, reserved, nestedCalls });
     }
     const framed = environment === "none" ? compactReferenceFrames(shared) : shared;
@@ -293,7 +297,9 @@ export function lowerPreparedProgram(
   if (!services && !separate && !usesSharedBytes(module)) return { module, started };
   // All three renumber functions, and read the numbers from GC instructions.
   const lowered = gcProgram(unpacked(module));
-  const finished = connectSharedBytes(services ? withHostServices(lowered, hidesTime, services === "random") : lowered);
+  const finished = connectSharedBytes(
+    services ? withHostServices(lowered, hidesTime, services === "random", options) : lowered,
+  );
   if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
   return { module: finished, started };
 }

@@ -32,7 +32,7 @@ import type { WasiVersion } from "./shared/contracts/wasi-version.js";
 
 /** What a module asks of its embedder: the time, an alarm clock, random bits or its page. */
 export interface ImportIntent {
-  type: "date_now" | "monotonic_now" | "wake_after" | "random_bits" | "page_exchange";
+  type: "date_now" | "monotonic_now" | "wake_after" | "random_bits" | "page_exchange" | "direct_dom";
 }
 
 /** One import of the compiled module that {@link buildImports} supplies. */
@@ -284,13 +284,16 @@ export interface CompileOptions extends PreparedProfileOptions {
    * the reason when it is reached. `false` asked for the older compiler and is an error (#8896). See docs/cli.md.
    */
   ir?: boolean;
-  /**
-   * (#9314) On the IR path with target `standalone`: copy each string that JavaScript passes or gets in one call, through
-   * the engine's `wasm:js-string` functions (default: false). It pays for long strings. The module then runs only in an
-   * engine that has them, instantiated with `{ builtins: ["js-string"] }` as the third argument; `instantiateWasm` passes
-   * it.
-   */
-  jsStringBuiltins?: boolean;
+  /** Opt into direct DOM imports for local operations on fresh elements. Requires a
+   * full document without page observers and stable standard DOM methods. The JS embedder
+   * binds individual method imports at instantiation. Leave off for dynamic overrides or scoped pages. */
+  directDom?: boolean;
+  /** With directDom, combine consecutive operations synchronously (default true).
+   * Set false to emit one method import call per DOM operation. */
+  domBatching?: boolean;
+  /** Use byte-coded, synchronous batches for supported dynamic writes (requires directDom and domBatching).
+   * Call the import object's setInstance before running exports. */
+  domCommandBuffer?: boolean;
   /** Experimental Context-owned Script var storage. Requires standalone,
    * scriptGoal and an ownership-aware shared realm provider/exception tag.
    * Typed private slots are refused
