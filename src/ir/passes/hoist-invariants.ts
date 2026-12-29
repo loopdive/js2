@@ -12,6 +12,7 @@
  * own, and in front of the loop each result would need a local.
  */
 import { writesMemory, type IrEffects } from "../analysis/effects.js";
+import { isRemainderCall } from "../analysis/integer-divisions.js";
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import { neverFails, receiverOf, type Definitions } from "../analysis/speculation.js";
@@ -27,7 +28,7 @@ import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { conditionBuffer } from "../packed/places.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { RowEffects } from "../packed/row-effects.js";
-import { invariantInputs, isCheap, isGuardedRemainder, isRemainderCall } from "./invariant-operations.js";
+import { invariantInputs, isCheap, isGuardedRemainder } from "./invariant-operations.js";
 import { renameDirectOperands, renameInstrOperands } from "./inline-small.js";
 import { flattenChoice, reuseStringBounds } from "./read-flat-strings.js";
 
