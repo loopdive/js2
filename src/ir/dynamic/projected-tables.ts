@@ -18,7 +18,7 @@ interface ColumnRead {
 
 export type ColumnOf = (member: ts.Expression) => ColumnRead | undefined;
 
-type Row = readonly ts.Expression[] | string;
+export type Row = readonly ts.Expression[] | string;
 
 function cells(row: ts.Expression): Row | undefined {
   if (ts.isStringLiteral(row)) return row.text;
@@ -61,7 +61,7 @@ function projection(row: ts.ElementAccessExpression) {
 
 /** No alias may see the table or a row. Check even shorthand properties and export specifiers.
  * A second binding of the same spelling conservatively keeps ordinary access. */
-function columnsOf(declaration: ts.VariableDeclaration, program: ModuleVariables) {
+export function privateTable(declaration: ts.VariableDeclaration, program: ModuleVariables) {
   const { name, initializer, parent } = declaration;
   if (
     !ts.isIdentifier(name) ||
@@ -76,8 +76,7 @@ function columnsOf(declaration: ts.VariableDeclaration, program: ModuleVariables
   const rows = initializer.elements.map(cells);
   if (!rows.every((r) => r !== undefined)) return undefined;
   const file = declaration.getSourceFile();
-  const columns = new Map<string, ColumnRead["column"]>();
-  const reads = new Map<ts.Expression, ColumnRead>();
+  const accesses: ts.ElementAccessExpression[] = [];
   const identifiers = identifierIndex(file);
   if (identifiers.has("eval")) return undefined;
   for (const ref of identifiers.get(name.text) ?? []) {
@@ -90,6 +89,30 @@ function columnsOf(declaration: ts.VariableDeclaration, program: ModuleVariables
       program.oracle.variableDeclarationOf(ref) !== declaration
     )
       return undefined;
+    accesses.push(row);
+  }
+  return { rows, accesses };
+}
+
+export function numericColumn(declaration: ts.VariableDeclaration, key: string, values: number[], writable = false) {
+  return !writable && values.every((v) => Object.is(v, values[0]))
+    ? values[0]!
+    : {
+        id: `${declaration.getSourceFile().fileName}:${declaration.pos}:column:${key}`,
+        name: (declaration.name as ts.Identifier).text,
+        element: "float64" as const,
+        contents: values,
+        length: values.length,
+      };
+}
+
+function columnsOf(declaration: ts.VariableDeclaration, program: ModuleVariables) {
+  const table = privateTable(declaration, program);
+  if (!table) return;
+  const { rows, accesses } = table;
+  const columns = new Map<string, ColumnRead["column"]>();
+  const reads = new Map<ts.Expression, ColumnRead>();
+  for (const row of accesses) {
     const field = projection(row);
     if (!field) return undefined;
     const range = staticIntegerRange(program, row.argumentExpression);
@@ -101,15 +124,7 @@ function columnsOf(declaration: ts.VariableDeclaration, program: ModuleVariables
       if ((columns.size + 1) * rows.length > MAX_TABLE_LENGTH) return undefined;
       const values = rows.map((r) => columnValue(r, index, length));
       if (!values.every((v) => v !== undefined)) return undefined;
-      column = values.every((v) => Object.is(v, values[0]))
-        ? values[0]!
-        : {
-            id: `${file.fileName}:${declaration.pos}:column:${key}`,
-            name: name.text,
-            element: "float64",
-            contents: values,
-            length: rows.length,
-          };
+      column = numericColumn(declaration, key, values);
       columns.set(key, column);
     }
     reads.set(member, { row, column });
