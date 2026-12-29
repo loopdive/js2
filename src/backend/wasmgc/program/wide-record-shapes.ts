@@ -25,7 +25,16 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { LEVELS } from "./record-shadowing.js";
-import { childShape, FIXED, hashKeys, rootShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import {
+  childShape,
+  comparable,
+  FIXED,
+  hashKeys,
+  matchesReference,
+  rootShape,
+  SHAPE,
+  type WideLayout,
+} from "./wide-record-layout.js";
 
 /** A miss and a hash collision. The latter requires the ordinary string or symbol equality check. */
 export const ABSENT = -1;
@@ -128,8 +137,7 @@ export function wideSlot(d: WideLayout, typeIdx: number, table: number): WasmFun
         isNull,
         ifEmpty<NeutralInstr>([n(ABSENT), ret]),
         ...shapeField(d, at.found, "key"),
-        get(key),
-        same,
+        ...matchesReference(key),
         ifEmpty<NeutralInstr>([...shapeField(d, at.found, "slot"), ret]),
         ...shapeField(d, at.found, "hash"),
         get(hash),
@@ -154,7 +162,8 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
   const chooseSlot: NeutralInstr[] = whileLoopInstrs<NeutralInstr>([
     ...[get(at.slot), globalGet(globals.fixedKeys), { op: "sequence.length" } as const, { op: "i32.ge_u" } as const],
     ifEmpty<NeutralInstr>([...shapeField(d, 0, "rows"), n(FIXED), { op: "i32.add" }, set(at.slot), brOut(2)]),
-    ...[globalGet(globals.fixedKeys), get(at.slot), { op: "sequence.get", type: d.values } as const, get(1), same],
+    ...[globalGet(globals.fixedKeys), get(at.slot), { op: "sequence.get", type: d.values } as const, comparable],
+    ...matchesReference(1),
     brIf(1),
     ...increment(at.slot),
   ]);
@@ -176,8 +185,7 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
         isNull,
         brIf(1),
         ...shapeField(d, at.child, "key"),
-        get(1),
-        same,
+        ...matchesReference(1),
         ifEmpty<NeutralInstr>([...remember("last"), get(at.child), ret]),
         ...increment(at.count),
         ...shapeField(d, at.child, "sibling"),

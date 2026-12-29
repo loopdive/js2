@@ -11,13 +11,15 @@ import {
   recordGet,
   recordSet,
   block,
+  eqz,
+  miss,
   unlessSame,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardExtensible, guardLiveRecord } from "./record-table-reads.js";
 import { hashedKey, type WideCalls, writeBody } from "./wide-record-access.js";
-import { PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { matchesReference, PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
 import { storeRow } from "./wide-record-values.js";
 import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
 import { provenAbsent } from "./wide-record-shapes.js";
@@ -47,7 +49,7 @@ export function wideKeyWriter(
       { op: "object.is_null" },
       { op: "br_if", depth: 0 },
       ...follows,
-      ...[...next("key"), get(KEY), ...unlessSame],
+      ...[...next("key"), ...matchesReference(KEY), eqz, miss],
       ...guardExtensible(d, at.owner),
       ...provenAbsent(d, at.owner, at.next),
       ...[get(at.owner), get(at.next), get(VALUE), { op: "call", funcIdx: calls.append } as const],
@@ -77,7 +79,7 @@ export function wideKeyWriter(
             d,
             at,
             calls,
-            { kind: "set", set: general.index, receiver: OBJECT },
+            { kind: "set" },
             {
               found: remember,
               appended: [get(KEY_PLACE), get(at.next), recordSet(d.place, PLACE.next)],
