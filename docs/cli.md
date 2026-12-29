@@ -676,20 +676,30 @@ costs](run-time-code.md).
 
 ### `--js-string-builtins`
 
-With `--target standalone`: a string that JavaScript passes to an export
-or gets from one is copied in one call, by the engine's own `wasm:js-string`
-functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`. Off by default, because the module then has two
-imports and runs only in an engine that has these functions, such as Chrome 130 or
-Node 22.24. The third argument is needed (`instantiateWasm` passes it itself):
+On `standalone` and `linear`, use JavaScript strings at the JS host boundary.
+This option is off by default. It requires a JS engine with `wasm:js-string`
+and WasmGC arrays, including for the linear adapter. Leave it off for native
+and WASI hosts. The default linear target still needs no GC arrays.
 
 ```js
-await WebAssembly.instantiate(bytes, imports, { builtins: ["js-string"] });
+const result = await compile(source, { target: "linear", jsStringBuiltins: true });
+const host = buildCompiledImports(result);
+const { instance } = await instantiateWasm(result.binary, host.env);
+host.setInstance(instance);
+const api = wrapCompiledExports(result, instance);
 ```
 
-It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs in
-Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
-they are. `--target linear` refuses the option: strings are always copied through its
-memory there, which needs no import.
+For fixed, required scalar signatures such as `join(a: string, b: string): string`,
+the Wasm export accepts and returns strings as `externref`. Use the wrapper for
+dynamic values, default arguments, nested strings and exception handling. Page
+calls and callbacks use `env.__page_text` for string payloads alongside the
+numeric protocol for headers and handles. The host still controls page access.
+
+`instantiateWasm` enables the engine builtins. With your own loader, pass
+`{ builtins: ["js-string"] }` to WebAssembly compilation or instantiation.
+The engine copies UTF-16 code units at the boundary. Internal string layouts
+stay unchanged. The linear adapter uses a temporary packed array and retains
+at most 128 KiB of array data per instance for reuse. Larger arrays are temporary.
 
 ### `--hide-time`
 

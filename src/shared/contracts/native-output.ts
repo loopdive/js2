@@ -35,6 +35,9 @@ export function printedText(exports: Exports | undefined, from = 0): string {
   } catch {
     return "";
   }
+  if (from >= length) return "";
+  const read = exports?.__js2b_stdout_text;
+  if (typeof read === "function" && from >= 0) return read(from, length - from);
   return textOf(unitAt, length, from);
 }
 
