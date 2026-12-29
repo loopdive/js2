@@ -1617,6 +1617,7 @@ export interface IrInstrWhileLoop extends IrInstrBase, IrLoopCarried {
 /**
  * Slice 12 (#1280) — `for (init; cond; update) body` loop.
  *
+ * The instr carries cond, body, update.
  * Initialization is ordinary IR before the loop. Each continue runs the update before the next test.
  *
  * Lowering pattern:
