@@ -31,7 +31,8 @@ function readFrom(
   const choice = literalChoice(b, literal, index);
   if (choice) choices.set(read.result!, choice);
   const element = (at: number, result: IrValueId): IrInstr[] => {
-    if (at >= literal.args.length) return [...dynamicArrayLiteral(literal), ...dynamicMemberRead(b, read, result)];
+    if (at >= literal.args.length)
+      return [...dynamicArrayLiteral(literal, b.definitions), ...dynamicMemberRead(b, read, result)];
     const matches = b.fresh();
     return [
       booleanOf("f64.eq", index, literal.args[at]!, matches),
