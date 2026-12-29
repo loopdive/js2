@@ -12179,7 +12179,7 @@ function lowerCompoundAssignment(
   }
   const immutable = immutableWriteReference(id, cx);
   if (immutable) {
-    refuseFunctionTextAddition(id, compoundOp, cx.checker && checkerOracleOf(cx.checker), cx.funcName);
+    refuseFunctionTextAddition(id, compoundOp, cx);
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
   const property = globalPropertyStorage(id, cx);

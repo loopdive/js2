@@ -3,13 +3,14 @@
  * (#8466) The write to an immutable binding: a `const`, an import, a class's name inside its body, a function
  * expression's own name, (#8660) a constant of the global object.
  */
-import type { TypeOracle } from "../../checker/oracle.js";
+import { checkerOracleOf } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { immutableBindingOf } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { emitThrowTypeErrorAlways, type TypeErrorMaker } from "../realm/throw-type-error.js";
+import type { LowerCtx } from "./ast-context.js";
 import type { CarrierReference } from "./reference-forms.js";
 
 /** What an immutable binding's reference lowers through; `read` is the ordinary read, as a dynamic value. */
@@ -45,17 +46,16 @@ export function immutableReference(id: ts.Identifier, host: ImmutableReferenceHo
   };
 }
 
-/**
- * Refuses `id += …` where the binding holds a function or a class: the addition reads its source text
- * (§20.2.3.5 Function.prototype.toString), which no closure carries, and would trap without a name.
- */
+/** A strict write to the function's own name throws after addition. Its sum cannot escape,
+ * but the RHS and both primitive conversions can have effects or throw before the write. */
 export function refuseFunctionTextAddition(
   id: ts.Identifier,
   operator: ts.SyntaxKind,
-  oracle: TypeOracle | undefined,
-  funcName: string,
+  { checker, funcName, functionCodeStrict }: Pick<LowerCtx, "checker" | "funcName" | "functionCodeStrict">,
 ): void {
-  if (operator !== ts.SyntaxKind.PlusEqualsToken || !oracle) return;
+  if (operator !== ts.SyntaxKind.PlusEqualsToken || !checker) return;
+  if (functionCodeStrict !== false && immutableBindingOf(id) === "function name") return;
+  const oracle = checkerOracleOf(checker);
   // The checker gives the written name itself no type.
   const declaration = oracle.valueDeclarationOf(id);
   if (declaration && (ts.isClassLike(declaration) || oracle.typeFactOf(declaration).kind === "function"))
