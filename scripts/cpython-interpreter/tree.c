@@ -51,6 +51,7 @@ struct file *js2_new_file(const char *name, uint32_t length) {
   static uint64_t last_number;
   struct inode *inode = calloc(1, sizeof(*inode));
   inode->number = ++last_number;
+  inode->mode = length && name[length - 1] == '/' ? 0777 : 0666;
   return js2_link_file(name, length, inode);
 }
 

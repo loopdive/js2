@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
+import { createServer } from "../../examples/workerd-node/socket.js";
 import { ask, checkCalls, modes, withServer } from "../../examples/workerd-node/local.mjs";
 
 const example = new URL("../../examples/workerd-node/", import.meta.url);
@@ -22,6 +23,40 @@ function checkModule(name) {
       WebAssembly.Module.exports(module).some((e) => e.name === entry && e.kind === "function"),
       `Missing ${entry}`,
     );
+  }
+  return module;
+}
+
+// Run the actual command with the ordinary socket host. Observe llhttp's
+// message-begin and URL records through the WASI read buffer, with no fd 5.
+async function checkJoined(mode) {
+  const module = checkModule("llhttp/" + mode + ".wasm");
+  const server = createServer(module);
+  let address;
+  for (const path of ["/", "/headers"]) {
+    const bytes = Buffer.from(`GET ${path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
+    let memory;
+    const replies = [];
+    await server({
+      read(target) {
+        if (memory) return 0;
+        memory = Buffer.from(target.buffer);
+        target.set(bytes);
+        return bytes.length;
+      },
+      write(part) {
+        replies.push(part);
+      },
+    });
+    assert.match(Buffer.concat(replies).toString(), /^HTTP\/1\.1 200 /);
+    const records = Buffer.alloc(36);
+    [1, 0, 0, 2, 4, 4 + path.length, 3, 15 + path.length, 19 + path.length].forEach((word, i) =>
+      records.writeInt32LE(word, i * 4),
+    );
+    const at = memory.indexOf(records);
+    assert.ok(at >= 0, "missing C callback records for " + path);
+    if (address !== undefined) assert.equal(at, address);
+    address = at;
   }
 }
 
@@ -150,6 +185,30 @@ if (modes.includes("llhttp")) {
   const names = WebAssembly.Module.exports(parser).map((entry) => entry.name);
   for (const name of ["reset", "parse", "finish", "buffer", "events"]) assert.ok(names.includes(name), name);
 }
+for (const mode of ["scalar", "joined"]) {
+  if (modes.includes(mode)) await checkJoined(mode);
+}
 await withServer("node", async (local) => {
   for (const mode of modes) await withServer(mode, (port) => compare(mode, port, local));
 });
+
+if (modes.includes("joined")) {
+  await withServer(
+    "joined",
+    async (port) => {
+      for (let n = 0; n < 3; n++) {
+        const lengths = [7, 8, 15, 16, 17, 4095, 4097, 65536];
+        await Promise.all(
+          lengths.map(async (length, i) => {
+            const bytes = Uint8Array.from({ length }, (_, j) => (j * 33 + i + 8 * n) & 255);
+            const { answer } = await ask(port, "POST", "/echo", bytes);
+            assert.equal(answer.status, 200);
+            assert.deepEqual(answer.bytes, bytes);
+          }),
+        );
+      }
+      console.log("joined: concurrent SIMD boundary cases across workerd threads OK");
+    },
+    { multithreaded: true },
+  );
+}

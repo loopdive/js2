@@ -165,6 +165,7 @@ function wasmtime([rows, sizes]) {
     note,
     lanes: RUNTIMES.map(([build, key, sizeName]) => ({
       build,
+      anyEngine: true,
       cold: relative(time(id, "cold").jsUs, time(id, "cold")[key]),
       warm: relative(time(id, "warm").jsUs, time(id, "warm")[key]),
       size: sizes.find(({ path, name: runtime }) => path === id && runtime === sizeName)?.label,
@@ -231,20 +232,20 @@ async function load({ files, groups }) {
   return groups(await Promise.all(responses.map((response) => response.json())));
 }
 
-/** The groups with the lanes of one target (`lanesFor`), without the programs and groups that have none. */
-export const groupsFor = (target, groups) =>
+/** The groups with the lanes of one choice (`lanesFor`), without the programs and groups that have none. */
+export const groupsFor = (choice, groups) =>
   groups
     .map((group) => ({
       ...group,
       programs: group.programs
-        .map((program) => ({ ...program, lanes: lanesFor(target, program.lanes) }))
+        .map((program) => ({ ...program, lanes: lanesFor(choice, program.lanes) }))
         .filter(({ lanes }) => lanes.length > 0),
     }))
     .filter(({ programs }) => programs.length > 0);
 
 /** The median program of a section, one lane per build. */
-export async function medianLanes(name, target) {
-  const groups = groupsFor(target, (await loadSection(name)) ?? []);
+export async function medianLanes(name, choice) {
+  const groups = groupsFor(choice, (await loadSection(name)) ?? []);
   const lanes = comparable(groups.flatMap(({ programs }) => programs.map((program) => program.lanes)));
   return medians(lanes).map((lane) => ({
     ...lane,
