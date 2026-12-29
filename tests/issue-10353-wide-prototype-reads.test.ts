@@ -11,7 +11,8 @@ import { counter } from "./helpers/prepared-wasm-counter.js";
 afterEach(() => vi.restoreAllMocks());
 
 // The constructor crosses the wide record threshold. The method is read at the same site throughout.
-const fields = Array.from({ length: 16 }, (_, i) => `this.f${i} = n + ${i};`).join(" ");
+const fieldCount = 16;
+const fields = Array.from({ length: fieldCount }, (_, i) => `this.f${i} = n + ${i};`).join(" ");
 const setup = `"use strict";
 var out = "", calls = 0;
 class Row {
@@ -63,31 +64,67 @@ parent.extra = 71;
 Object.setPrototypeOf(c, parent);
 out += c.extra;`;
 
-it("reads live inherited data and keeps the receiver on misses", async () => {
-  const expected = freshRealmOut(program);
+async function measuredReads(source: string, counters: Record<string, RegExp>) {
+  const expected = freshRealmOut(source);
   const emission = vi.spyOn(emitter, "emitBinary");
-  const result = await compileAfterRpc(
-    `${program}\nif (out !== ${JSON.stringify(expected)}) throw 1;`,
-    runnerOptions(),
-  );
+  const result = await compileAfterRpc(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, runnerOptions());
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const { instance } = instantiatePreparedArtifact(result);
   (instance.exports.__module_init as () => void)();
 
-  // Count both literal readers and both copies of Get on a separate module.
+  // Count all copies on a separate module after checking the original artifact.
   const mod = structuredClone(lastEmitted(emission)!);
-  for (const suffix of ["__read_wide_key", ":js.object.get"]) {
-    const increment = counter(mod, suffix);
-    const targets = mod.functions.filter((fn) => fn.name.endsWith(suffix));
-    expect(targets.length).toBeGreaterThan(0);
-    for (const fn of targets) fn.body.unshift(...increment);
+  for (const [name, pattern] of Object.entries(counters)) {
+    const increment = counter(mod, name);
+    for (const fn of mod.functions) if (pattern.test(fn.name)) fn.body.unshift(...increment);
   }
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
   (exports.__module_init as () => void)();
   const count = (name: string) => (exports[name] as WebAssembly.Global).value as number;
-  expect(count("__read_wide_key")).toBeGreaterThanOrEqual(reads);
-  expect(count(":js.object.get")).toBeGreaterThan(0);
-  expect(count(":js.object.get")).toBeLessThan(reads);
+  return { count, names: mod.functions.map((fn) => fn.name) };
+}
+
+it("reads live inherited data and keeps the receiver on misses", async () => {
+  const { count } = await measuredReads(program, { literal: /__read_wide_key$/, general: /:js\.object\.get$/ });
+  expect(count("literal")).toBeGreaterThanOrEqual(reads);
+  expect(count("general")).toBeGreaterThan(0);
+  expect(count("general")).toBeLessThan(reads);
+}, 180_000);
+
+it("#10443 keeps direct fields across ordinary reads and checks each changed receiver", async () => {
+  const body =
+    setup +
+    `
+function edit(row) { row.f1 = row.f0 + 1; out += row.f1 + ";"; }
+for (var i = 0; i < ${reads}; i++) edit(i % 2 ? a : b);
+var traps = new Proxy({}, {
+  get(target, key, receiver) { calls++; out += key + ":" + (receiver === a); return 90; },
+  set(target, key, value, receiver) { calls++; out += key + ":" + value + ":" + (receiver === a); return true; }
+});
+Object.setPrototypeOf(a, traps);
+edit(a);
+var inherited = a.inherited;
+out += inherited;
+a.extra = 41;
+Object.defineProperty(b, "f0", { get() { calls++; out += this === b; return 42; } });
+edit(b);
+var held = Proxy.revocable(a, {});
+edit(held.proxy); held.revoke();
+try { edit(held.proxy); } catch (e) { out += e.name; }
+out += calls;
+var child = make(Row, 1), parent = new Uint8Array([5]);
+Object.setPrototypeOf(child, parent); child[0] = 9;
+out += parent[0] + ":" + child[0] + ":" + Object.hasOwn(child, "0");`;
+  const { count, names } = await measuredReads(body, {
+    append: /^__wide_append$/,
+    fixed: /^__read_fixed_field_/,
+    wide: /^__read_wide_key$/,
+  });
+  expect(names).not.toContain("__get_with_property_read_base");
+  expect(count("append")).toBeGreaterThanOrEqual(fieldCount);
+  expect(count("wide")).toBeGreaterThan(0);
+  // Every failed fixed read calls the wide reader. Subtracting all wide reads gives a lower bound on hits.
+  expect(count("fixed") - count("wide")).toBeGreaterThanOrEqual(reads);
 }, 180_000);
 
 it("runs a proxy prototype trap once with the original receiver", async () => {

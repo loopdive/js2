@@ -1,0 +1,118 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// Regenerate the narrow DOM ABI from the TypeScript version used by js2.
+// Adding a DOM capability requires both an entry here and a lowering proof.
+import { readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import ts from "typescript";
+import { format, resolveConfig } from "prettier";
+
+const file = createRequire(import.meta.url).resolve("typescript/lib/lib.dom.d.ts");
+const source = ts.createSourceFile(file, await readFile(file, "utf8"), ts.ScriptTarget.Latest, true);
+const requested = [
+  ["Document", "createElement", "call", "string", "HTMLElement"],
+  ["Element", "setAttribute", "call", "string,string", "void"],
+  ["Element", "getAttribute", "call", "string", "string | null"],
+  ["Node", "appendChild", "discard", "T", "T"],
+  ["Element", "textContent", "get", "", "string"],
+  ["Node", "textContent", "set", "string | null", "void"],
+];
+const rows = [],
+  bindings = [],
+  wrappers = [];
+const text = (n) => n?.getText(source);
+for (const [owner, key, op, types, result] of requested) {
+  const matches = source.statements
+    .filter((d) => ts.isInterfaceDeclaration(d) && d.name.text === owner)
+    .flatMap((d) => [...d.members])
+    .filter((m) => text(m.name) === key);
+  const params = (m) => m.parameters.filter((p) => !p.questionToken);
+  const declaration = matches.find((m) =>
+    op === "get"
+      ? ts.isGetAccessorDeclaration(m) && text(m.type) === result
+      : op === "set"
+        ? ts.isPropertySignature(m) &&
+          text(m.type) === types &&
+          !m.modifiers?.some((t) => t.kind === ts.SyntaxKind.ReadonlyKeyword)
+        : ts.isMethodSignature(m) &&
+          text(m.type) === result &&
+          params(m)
+            .map((p) => text(p.type))
+            .join(",") === types &&
+          (!m.typeParameters || m.typeParameters.every((p) => text(p.constraint) === "Node")),
+  );
+  if (!declaration) throw Error("Unsupported DOM declaration for " + owner + "." + key);
+  const name = owner + "_" + (op === "set" || op === "get" ? op + "_" : "") + key;
+  const receiver = owner === "Document" ? "document" : "self";
+  const args = op === "set" ? ["value"] : params(declaration).map((p) => text(p.name));
+  const signature = owner === "Document" ? [] : ["self:" + owner];
+  signature.push(...args.map((name, i) => name + ":" + (types.split(",")[i] === "T" ? "Node" : "string")));
+  const expr = receiver + "." + key + (op === "get" ? "" : op === "set" ? " = value" : "(" + args.join(",") + ")");
+  const returns = op === "get" || (op === "call" && result !== "void");
+  rows.push(
+    name + ":" + JSON.stringify({ params: signature.map(() => "externref"), results: returns ? ["externref"] : [] }),
+  );
+  // Bind once in the document's own realm. A synthetic document may have
+  // neither a window nor DOM prototypes. In that case use receiver dispatch.
+  if (owner === "Document") {
+    bindings.push("const " + name + "=document." + key + ".bind(document);");
+  } else {
+    const method = op === "get" || op === "set" ? "textContent?." + op : "view?." + owner + "?.prototype." + key;
+    const fallback = "(" + signature.join(",") + ")=>" + (returns ? expr : "{" + expr + ";}");
+    bindings.push("const " + name + "=receiver(" + method + "," + fallback + ");");
+  }
+  wrappers.push(name);
+}
+// Compose only operations checked above. Fixed arity keeps the hot path free of
+// arrays and dispatch tables. Execute each effect immediately in source order.
+function compound(name, signature, body, returns = false) {
+  const params = signature.map(() => "externref");
+  if (!returns) {
+    signature = [...signature, "count: number"];
+    params.push("i32");
+    body = "for(let i=0;i<count;++i){" + body + "}";
+  }
+  rows.push(name + ":" + JSON.stringify({ params, results: returns ? ["externref"] : [] }));
+  wrappers.push(name + ":(" + signature.join(",") + ")=>{" + body + "}");
+}
+// A compound import is already inside JS. Native member calls let the
+// engine inline its normal DOM dispatch and observe each effect in order.
+const create = "const el=document.createElement(tag);";
+compound("Document_appendNew", ["parent: Node", "tag: string"], create + "parent.appendChild(el);");
+compound("Document_createWithText", ["tag: string", "value: string"], create + "el.textContent=value;");
+const signature = ["tag: string"];
+let body = create;
+for (let n = 0; n <= 6; n++) {
+  if (n > 0) {
+    signature.push("key" + n + ": string", "value" + n + ": string");
+    body += "el.setAttribute(key" + n + ",value" + n + ");";
+    compound("Document_createAttributes" + n, signature, body);
+  }
+  if (n <= 1)
+    compound(
+      "Document_createAttributes" + n + "_getAttribute",
+      [...signature, "read: string"],
+      body + "return el.getAttribute(read);",
+      true,
+    );
+}
+const header =
+  "// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.\n// Generated by scripts/generate-direct-dom.mjs from lib.dom.d.ts.\n";
+async function emit(path, body) {
+  const code = await format(header + body, { ...(await resolveConfig(path)), filepath: path });
+  if (process.argv.includes("--check")) {
+    if ((await readFile(path, "utf8")) !== code) throw Error("Stale generated file " + path);
+  } else await writeFile(path, code);
+}
+await emit("src/shared/contracts/direct-dom.generated.ts", "export const DOM_CALLS={" + rows.join(",") + "} as const;");
+await emit(
+  "src/runtime/direct-dom.generated.ts",
+  `function receiver<Self, Args extends unknown[], Result>(method:Function|undefined, fallback:(self:Self,...args:Args)=>Result):(self:Self,...args:Args)=>Result{
+    return method ? Function.prototype.call.bind(method) : fallback;
+  }
+  export function bindDom(document:Document){
+    const view=document.defaultView;
+    const textContent=view?.Node && Object.getOwnPropertyDescriptor(view.Node.prototype,"textContent");
+    ${bindings.join("\n")}
+    return {${wrappers.join(",")}};
+  }`,
+);

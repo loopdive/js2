@@ -27,6 +27,20 @@ function job(workflow: string, name: string): string {
 const shard = job(sharded, "test262-ir-measurement-shard");
 
 describe("#3522 Test262 shard completion evidence", () => {
+  it("#8931 retries only a failed sparse checkout and requires the second attempt to succeed", () => {
+    const steps = shard.split("\n      - name: ").slice(1);
+    const checkouts = steps.filter((step) => step.includes("uses: actions/checkout@"));
+    expect(checkouts).toHaveLength(2);
+    expect(steps.slice(0, 2)).toEqual(checkouts);
+    expect(checkouts[0]).toContain("id: shard_checkout");
+    expect(checkouts[0]).toContain("continue-on-error: true");
+    expect(checkouts[0]).toContain("with: &shard-checkout");
+    expect(checkouts[1]).toContain("if: steps.shard_checkout.outcome == 'failure'");
+    expect(checkouts[1]).toContain("with: *shard-checkout");
+    expect(checkouts[1]).not.toContain("continue-on-error");
+    expect(steps.filter((step) => step.includes(RUN_SHARD))).toHaveLength(1);
+  });
+
   it("gives the shard's Vitest parent a 1 GiB heap", () => {
     expect(shard).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
   });

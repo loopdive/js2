@@ -164,6 +164,13 @@ class ParameterUses {
   }
 
   #noteTest({ id, args, result }: IrInstrIntrinsic): void {
+    // A numeric version takes an f64. Count the unboxes it saves as well as the kind tests.
+    // Unboxing a proven number alone is no reason to guess its kind.
+    if (id === "js.number.unbox") {
+      const parameter = this.#origins[args[0]!]!;
+      if (this.tests.get(parameter)?.has("number")) add(this.tests, parameter, "number", this.#weight);
+      return;
+    }
     const kind = TESTS.get(id);
     const parameter = kind ? this.#origins[args[0]!]! : NONE;
     if (parameter === NONE) return;

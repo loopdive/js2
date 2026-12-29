@@ -49,3 +49,18 @@ export function doubleBits(value: number): string {
   view.setFloat64(0, value);
   return `0x${view.getBigUint64(0).toString(16).toUpperCase().padStart(16, "0")}`;
 }
+
+const HEX = "0123456789abcdef";
+
+/** LLVM byte escapes for a data segment. Building one regexp match per byte exhausts V8's
+ * replacement array for a single CPython snapshot containing the standard library. */
+export function escapedBytes(bytes: Uint8Array): string {
+  const text = Buffer.alloc(3 * bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i]!;
+    text[3 * i] = 0x5c;
+    text[3 * i + 1] = HEX.charCodeAt(byte >> 4);
+    text[3 * i + 2] = HEX.charCodeAt(byte & 15);
+  }
+  return text.toString("latin1");
+}

@@ -1,5 +1,4 @@
 [
-  { "prefix": "parallel/test-cluster-", "reason": "cluster: needs forked worker processes" },
   { "prefix": "parallel/test-worker-", "reason": "worker_threads: needs threads with their own heap" },
   { "prefix": "parallel/test-worker.", "reason": "worker_threads: needs threads with their own heap" },
   { "prefix": "parallel/test-inspector-", "reason": "inspector: tests V8's debugging protocol" },

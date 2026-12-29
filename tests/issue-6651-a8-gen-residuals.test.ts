@@ -55,8 +55,7 @@ describe("#6651 A8 · top-level `g.prototype = v` on a generator declaration (5b
     expect(await run(body, prelude)).toBe(1);
   });
 
-  // #8896 gap: what a generator function makes does not inherit from an assigned `prototype` (wrong answer).
-  it.fails("`g.prototype = obj` lands, and g() inherits from obj", async () => {
+  it("`g.prototype = obj` lands, and g() inherits from obj", async () => {
     const prelude = "function* g() {}\nvar o: any = {};\n(g as any).prototype = o;";
     expect(await run(`return Object.getPrototypeOf(g()) === o ? 1 : 0;`, prelude)).toBe(1);
   });

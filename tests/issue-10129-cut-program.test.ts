@@ -14,7 +14,7 @@ const resolutions = {
 const A = "node_modules/a/index.js";
 const B = "node_modules/b/index.js";
 
-const cut = (files: Record<string, string>) => cutProgram({ files, entry: "main.js", resolutions });
+const cut = (files: Record<string, string>) => cutProgram({ files, entry: "main.js", resolutions }).parts;
 
 /** The program's files that each part has the code of, but for the first part, which has none. */
 function codeOf(files: Record<string, string>): string[][] {

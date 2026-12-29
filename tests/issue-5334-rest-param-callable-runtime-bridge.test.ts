@@ -214,8 +214,7 @@ describe("#5334 rest-param function value through a typed callable slot", () => 
     expect(await call("top0")).toBe("#0");
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps the fixed reading for a genuine array parameter sharing the funcref (anti-vacuity)", async () => {
+  it("keeps the fixed reading for a genuine array parameter sharing the funcref (anti-vacuity)", async () => {
     // `g(xs: any[])` receives the real `["ab", "c"]`: 2 * 100 + "ab".length.
     expect(await call("controlGStr")).toBe(202);
   });

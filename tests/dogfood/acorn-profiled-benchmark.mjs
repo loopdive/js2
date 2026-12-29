@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// Build the two inputs to scripts/acorn-bench-child.mjs without touching any published result.
+// Build Acorn for WasmGC with and without training. scripts/generate-acorn-benchmark.mjs publishes the trained one.
 // node --import tsx tests/dogfood/acorn-profiled-benchmark.mjs <new output directory>
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";

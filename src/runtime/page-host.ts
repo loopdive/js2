@@ -13,7 +13,7 @@ import {
 } from "../shared/contracts/page-abi.js";
 import { type ElementDescription, ProgramElements } from "./page-elements.js";
 import { PageErrors } from "./page-errors.js";
-import { pageExchange } from "./page-line.js";
+import { pageExchange, type PageStrings } from "./page-line.js";
 import {
   bytesAfter,
   bytesOf,
@@ -136,7 +136,9 @@ export class PageHost {
   constructor(
     options: PageOptions,
     private readonly exports: ProgramExports,
+    strings?: PageStrings,
   ) {
+    this.exchange = pageExchange((request) => this.answer(request), strings);
     const root = Object.hasOwn(options, "domRoot") ? options.domRoot : undefined;
     const globals = Object.hasOwn(options, "pageGlobals") ? (options.pageGlobals ?? {}) : {};
     this.onRequest = Object.hasOwn(options, "onRequest") ? options.onRequest : undefined;
@@ -175,7 +177,7 @@ export class PageHost {
   }
 
   /** The import. */
-  readonly exchange = pageExchange((request) => this.answer(request));
+  readonly exchange: ReturnType<typeof pageExchange>;
 
   private answer(request: PageRequest): PageReply {
     this.answering++;
