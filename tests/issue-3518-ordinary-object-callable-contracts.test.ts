@@ -59,6 +59,7 @@ const CONTRACTS = [
     [REF, { kind: "val", val: { kind: "i32" } }],
     [{ kind: "val", val: { kind: "i32" } }],
   ],
+  ["js.object.try-joined-keys", [REF, REF, { kind: "val", val: { kind: "i32" } }], [REF]],
   ["js.object.key-list-create", [], [REF]],
   ["js.object.key-list-push", [REF, REF], []],
   ["js.object.key-list-length", [REF], [{ kind: "val", val: { kind: "i32" } }]],

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { arrayIndexOfKey } from "../../../shared/contracts/array-index.js";
 import { localGet, localSet, i32Const } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
@@ -36,7 +37,16 @@ export interface LiteralTableSlots {
   readonly boxNumber?: number;
   readonly undefinedValue?: number;
   readonly stringWrapper?: number;
-  readonly keyLists?: { readonly target: number; readonly deleted: ReadonlySet<string> };
+  readonly keyLists?: {
+    readonly target: number;
+    readonly deleted: ReadonlySet<string>;
+    readonly text?: {
+      readonly target: number;
+      readonly separator: number;
+      readonly truth: number;
+      readonly strings: NativeStringLayout;
+    };
+  };
   readonly createWithPrototype: number;
   readonly object: number;
   readonly fields: number;

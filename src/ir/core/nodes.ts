@@ -1636,8 +1636,8 @@ export interface IrInstrWhileLoop extends IrInstrBase, IrLoopCarried {
  * Result: void (`result: null`).
  */
 export interface IrInstrForLoop extends IrInstrBase, IrLoopCarried {
-  /** Before legalization this loop only joined truthy property names with a one-unit separator. */
-  readonly joinsTruthyKeys?: true;
+  /** Before legalization this loop only joined truthy property names with this constant separator. */
+  readonly joinsTruthyKeys?: string;
   readonly kind: "for.loop";
   /** Instructions that compute the condition. Re-evaluated per iteration. */
   readonly cond: readonly IrInstr[];
