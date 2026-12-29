@@ -54,3 +54,14 @@ named writes. A deletion on an unrelated object can therefore forgo a
 profitable specialization. Computed deletions still exercise the live
 guards. The separate replacement driver now produces the same native
 text as its base.
+
+## Merge queue correction
+
+Equivalence shard 7 reported two traps in the self-recursive and mutually
+recursive for-in cases of #7199. Compact records have no property table
+until their first ordinary table read. The snapshot probe is installed
+after those reads have been rewritten, so it must miss on a null table
+before checking capacity. Reuse the existing walk to materialize it.
+The two tests failed locally before the fix and all 45 cases passed after.
+The review also identified a second lookup of the for-in intrinsic after
+integration. Use the existing key list plan to mark known names.

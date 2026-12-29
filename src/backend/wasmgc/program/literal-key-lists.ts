@@ -84,6 +84,10 @@ function probe(
     get(owner),
     recordGet(d.object, O.props),
     tee(map),
+    // A compact record has no table yet. The ordinary walk below can materialize it.
+    { op: "object.is_null" },
+    miss,
+    get(map),
     { op: "sequence.length" },
     n(capacity),
     { op: "i32.ne" },

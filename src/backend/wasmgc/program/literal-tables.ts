@@ -29,7 +29,6 @@ import {
 } from "./fresh-literal-definitions.js";
 
 export interface LiteralTableSlots {
-  readonly forIn: boolean;
   readonly literal?: number;
   readonly define?: number;
   readonly element?: number;
@@ -134,7 +133,7 @@ const literalTable = (
           d.propEntry,
           [code.instruction(key) as NeutralInstr, { op: "object.as", type: COMPARABLE_OBJECT }],
           [localGet(first + seq)],
-          d.forIn && arrayIndexOfKey(text) === undefined ? plain | flags.literalName : plain,
+          lists && arrayIndexOfKey(text) === undefined ? plain | flags.literalName : plain,
           seq,
         ),
       ],
