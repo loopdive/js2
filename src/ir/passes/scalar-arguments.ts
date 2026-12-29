@@ -28,7 +28,7 @@ import { hasCountedStringAppend } from "../strings/counted-string-append-provena
 import { copiedBlocks, fitsValueBudget } from "./copy-function.js";
 import { F64, NewValues } from "./new-values.js";
 import { rewriteBlocks } from "./rewriting.js";
-import { withStringGuards } from "./string-identity.js";
+import { textSource, withStringGuards } from "./string-identity.js";
 
 const carrier = irVal({ kind: "externref" });
 
@@ -196,21 +196,15 @@ function replacePair(call: IrInstr, publish: IrInstrCall, copy: IrFunction, fres
   return args;
 }
 
-/** A string-typed source is only a cost hint. Other sites of the same
- * arity share this version and can pass arbitrary values. */
-function textSource(value: IrValueId, defs: IrDefinitions) {
-  let op = defs.get(value);
-  while (op?.kind === "coerce.to_externref") op = defs.get(op.value);
-  return op?.resultType?.kind === "string";
-}
-
 /** Bound code growth to one small private version per callee. All other entry points keep the vector ABI. */
 export function scalarArguments(
   input: readonly IrFunction[],
   registry: AllocSiteRegistry,
   identities?: ReadonlySet<IrUnitId>,
 ) {
+  // A single text site justifies a guard. Every site must agree to remove it.
   const takesText = new Set<IrFunction>();
+  const otherSites = new Set<IrFunction>();
   const sources = new Map(input.map((fn) => [fn.unitId, fn]));
   const made: IrFunction[] = [];
   const derivedUnits: IrDerivedUnitProvenance[] = [];
@@ -245,12 +239,17 @@ export function scalarArguments(
       const copy = pair && version(pair.parentId, pair.arity);
       if (pair && copy) {
         const args = replacePair(i, pair.publish, copy, fresh, out);
-        if (identities?.size && args.every((v) => textSource(v, defs))) takesText.add(copy);
+        if (identities?.size) {
+          if (args.every((v) => textSource(v, defs))) takesText.add(copy);
+          else otherSites.add(copy);
+        }
       } else out.push(i);
     });
     return blocks === fn.blocks ? fn : { ...fn, blocks, valueCount: fresh.valueCount };
   });
   if (!made.length) return { functions: input, derivedUnits };
-  const copies = made.map((fn) => (identities && takesText.has(fn) ? withStringGuards(fn, identities) : fn));
+  const copies = made.map((fn) =>
+    identities && takesText.has(fn) ? withStringGuards(fn, identities, !otherSites.has(fn)) : fn,
+  );
   return { functions: [...functions, ...copies], derivedUnits };
 }
