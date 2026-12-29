@@ -1,11 +1,10 @@
 {
   "id": "10539",
-  "assignee": "",
+  "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
-  "status": "reserved",
-  "branch": "",
-  "reserved_at": "2026-12-29T23:15:30Z",
-  "updated_at": "2026-12-29T23:15:30Z",
-  "write_id": "23913-yrjpuxvu",
-  "pr_scan": "ok"
+  "status": "in-progress",
+  "branch": "codex/10539-enumeration",
+  "claimed_at": "2026-12-29T23:20:56Z",
+  "updated_at": "2026-12-29T23:20:56Z",
+  "write_id": "29107-imoctjm5"
 }
