@@ -11,6 +11,10 @@ export const THREAD_PROGRAM_SECTION = "js2:program";
 /** The custom section of such a module with the module of `shared-bytes.ts`. */
 export const SHARED_BYTES_SECTION = "js2:shared-bytes";
 
+/** The two built-in spellings that the command resolver and worker pass share. */
+export const isWorkerThreadsModule = (name: string): boolean =>
+  name === "worker_threads" || name === "node:worker_threads";
+
 /** The global of a program that holds what `node:worker_threads` exports, and its members. */
 export const WORKER_THREADS_GLOBAL = "__js2wasm_worker_threads";
 export const WORKER_THREADS_NAMES: readonly string[] = [

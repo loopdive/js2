@@ -154,8 +154,7 @@ describe("#2967 behavior — flipped single-await shapes on the frame engine", (
     await expect(settled(exports.main())).rejects.toBeTruthy();
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("a wasm-side throw AFTER resume settles the reason with full fidelity (improvement over CPS)", async () => {
+  it("a wasm-side throw AFTER resume settles the reason with full fidelity (improvement over CPS)", async () => {
     const exports = await compileToWasm(`
       async function f(): Promise<number> {
         const a = await Promise.resolve(1).then((x: number) => x + 1);

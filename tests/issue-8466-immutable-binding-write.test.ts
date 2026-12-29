@@ -200,6 +200,34 @@ check(function nm() { "use strict"; nm++; });`,
   SLOW,
 );
 
+it(
+  "strict += to the function name evaluates the RHS and both conversions before the write",
+  async () =>
+    agreesWithNode(
+      `var out = "";
+function check(f) { try { f(); } catch (e) { out += e.name + ";"; } }
+check(function t() { "use strict"; t += 1; });
+check(function t() {
+  "use strict";
+  t[Symbol.toPrimitive] = hint => { out += hint; return 2; };
+  t += (out += "rhs", { valueOf() { out += "right"; return 3; } });
+});
+check(function t() {
+  "use strict";
+  t[Symbol.toPrimitive] = () => { throw new RangeError("conversion"); };
+  t += 1;
+});
+check(function t() {
+  "use strict";
+  t[Symbol.toPrimitive] = () => { out += "too soon"; return 1; };
+  t += (() => { throw new RangeError("operand"); })();
+});`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
 it.each([
   ["a function's own name", "(function g() { g += 1; });", 'on the function "g" reads its source text'],
   ["a const that holds a function", "const h = () => 1; function f() { h += 1; }", 'on the function "h" reads'],

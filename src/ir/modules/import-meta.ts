@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8990) `import.meta` (§13.3.12.1): a module's one ordinary object without a prototype. The module-init makes it before
- * the module's first statement and keeps it in the module's `*import.meta*` home. A program compiled ahead of time has no
+ * the module's first statement and keeps it in the module's `*import.meta*` home. Only a program with a private filesystem has a module path. Otherwise there is no
  * file or URL of its own (HostGetImportMetaProperties adds nothing), so code that asks it for a member Node defines is
  * refused where it stands (#9384): a function that is never called does not cost the program.
  */
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
 import { outermostTransparent } from "../../shared/transparent-expressions.js";
@@ -52,8 +54,11 @@ type AskedKey = string | undefined;
  * member access, a pattern, `in`, a spread, a `for-in` head and the statics below count. A value that may be
  * the object (`const meta = import.meta`, an argument of the program's own function, `import.meta ?? {}`) is not followed.
  */
-function hostImportMetaMember(meta: ts.MetaProperty): string | undefined {
-  const asked = askedKeys(outermostTransparent(meta)).filter((key) => key === undefined || HOST_MEMBERS.has(key));
+function hostImportMetaMember(meta: ts.MetaProperty, hasFile: boolean): string | undefined {
+  const asked = askedKeys(outermostTransparent(meta)).filter(
+    (key) => key === undefined || (HOST_MEMBERS.has(key) && !(hasFile && FILE_MEMBERS.has(key))),
+  );
+
   return asked.length === 0 ? undefined : asked[0] === undefined ? "[computed]" : `.${asked[0]}`;
 }
 
@@ -97,9 +102,23 @@ function patternKey(element: ts.BindingElement | ts.ObjectLiteralElementLike): A
 const staticKey = (key: ts.Node): AskedKey =>
   ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key.text : undefined;
 
+const FILE_MEMBERS = new Set(["url", "filename", "dirname"]);
+
+export interface ImportMetaHome extends ModuleBindingGlobal {
+  readonly filename?: string;
+}
+
 /** Make the module's object and store it in `home`. */
-export function emitImportMeta(builder: IrFunctionBuilder, home: ModuleBindingGlobal): void {
+export function emitImportMeta(builder: IrFunctionBuilder, home: ImportMetaHome): void {
   const object = builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!;
+  if (home.filename) {
+    const filename = home.filename;
+    const dirname = filename.slice(0, filename.lastIndexOf("/")) || "/";
+    const url = "file://" + encodeURI(filename).replaceAll("#", "%23").replaceAll("?", "%3F");
+    const string = (text: string) => builder.emitCoerceToExternref(builder.emitStringConst(text));
+    for (const [key, value] of Object.entries({ dirname, filename, url }))
+      emitDefineDataProperty(builder, object, string(key), string(value), FULL_DATA_DESCRIPTOR);
+  }
   builder.emitGlobalSet(home.globalRef, builder.emitBox(object, irDynamic()));
 }
 
@@ -107,16 +126,16 @@ export function emitImportMeta(builder: IrFunctionBuilder, home: ModuleBindingGl
 export function lowerImportMeta(
   expr: ts.Expression,
   builder: IrFunctionBuilder,
-  homeOf: (() => ModuleBindingGlobal | undefined) | undefined,
+  homeOf: (() => ImportMetaHome | undefined) | undefined,
 ): IrValueId | undefined {
   if (!isImportMeta(expr)) return undefined;
-  const member = hostImportMetaMember(expr);
+  const home = homeOf?.();
+  const member = hostImportMetaMember(expr, home?.filename !== undefined);
   if (member !== undefined)
     throw new IrUnsupportedError(
       "type-resolution-unsupported",
       "build",
       `import.meta${member}: a compiled module has no file`,
     );
-  const home = homeOf?.();
   return home && builder.emitGlobalGet(home.globalRef, home.type);
 }

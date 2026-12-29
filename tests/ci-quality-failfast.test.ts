@@ -9,12 +9,50 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { workflowStep, workflowStepScript } from "./helpers/workflow-step.js";
 
 const ROOT = resolve(import.meta.dirname ?? ".", "..");
 const workflow = readFileSync(resolve(ROOT, ".github/workflows/ci.yml"), "utf8");
 const jobStart = workflow.indexOf("  cancel-test262-on-quality-failure:");
 const jobEnd = workflow.indexOf("\n  linear-tests:", jobStart);
 const job = workflow.slice(jobStart, jobEnd);
+
+describe("quality history fetch", () => {
+  const script = workflowStepScript(workflowStep(workflow, "Fetch main history without blobs"));
+  const main = "fetch --no-tags --filter=blob:none --depth=200 origin +refs/heads/main:refs/remotes/origin/main";
+  const head = "fetch --no-tags --filter=blob:none --deepen=200 origin abc123";
+
+  function run(failAt: string, message: string, persistent = false) {
+    const mock = `
+      exec 3>&1
+      retried=no
+      sleep() { retried=yes; }
+      git() {
+        echo "$*" >&3
+        [ "$*" = "$FAIL_AT" ] || return 0
+        if [ "$retried" = yes ] && [ "$PERSIST" = false ]; then return 0; fi
+        echo "$MESSAGE" >&2
+        return 128
+      }
+    `;
+    const result = spawnSync("bash", ["-e", "-c", mock + script], {
+      encoding: "utf8",
+      env: { GITHUB_SHA: "abc123", FAIL_AT: failAt, MESSAGE: message, PERSIST: String(persistent) },
+    });
+    return { status: result.status, calls: result.stdout.split("\n").filter((line) => line.startsWith("fetch ")) };
+  }
+
+  it("retries only the interrupted transfer with the same depth and ref", () => {
+    expect(run(main, "fatal: protocol error: bad pack header")).toEqual({ status: 0, calls: [main, main, head] });
+    expect(run(head, "fatal: early EOF")).toEqual({ status: 0, calls: [main, head, head] });
+  });
+
+  it("stops on a missing ref or another broken pack", () => {
+    expect(run(main, "fatal: couldn't find remote ref main")).toEqual({ status: 128, calls: [main] });
+    expect(run(main, "fatal: bad pack header", true)).toEqual({ status: 128, calls: [main, main] });
+    expect(run(head, "fatal: early EOF", true)).toEqual({ status: 128, calls: [main, head, head] });
+  });
+});
 
 describe("quality-failure Test262 cancellation", () => {
   it("runs only after merge-group quality has actually failed", () => {

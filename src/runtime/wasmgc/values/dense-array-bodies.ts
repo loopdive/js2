@@ -606,7 +606,7 @@ export interface FirstProperty {
 }
 
 /** Either an array length in an f64 local, or a fresh, fully initialized sequence of dense length in a local. */
-type InitialElements = { readonly length: number } | { readonly filled: number };
+export type InitialElements = { readonly length: number } | { readonly filled: number };
 
 /** Push the storage and its occupied size. Only a sequence supplied in full starts without holes. */
 function initialArrayElements(d: DenseArrayTypes, initial: InitialElements): NeutralInstr[] {

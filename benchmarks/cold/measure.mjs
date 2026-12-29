@@ -16,8 +16,8 @@ const TIMEOUT_MS = 60_000;
 export const COLD_ROUNDS = 9;
 
 /**
- * @typedef {{ kind: "wasm" | "js" | "native", file: string }} ColdLane one build of the program, on disk
- * @typedef {Uint8Array | { native: string }} ColdBuild a module, or the file of a program of `buildNativeBenchmark`
+ * @typedef {{ kind: "wasm" | "js" | "native", file: string, textFile?: string }} ColdLane one build of the program, on disk
+ * @typedef {Uint8Array | { native: string, textFile?: string }} ColdBuild a module, or the file of a program of `buildNativeBenchmark`
  * @typedef {{ entry: string, args?: number[], input?: string, page?: string }} ColdCall the first call; `input` names
  *   a text file that the program gets before it (`loadRuntimeInput`), `page` a module like `benchmarks/page.ts`
  */
@@ -41,7 +41,7 @@ export async function measureColdFiles(lanes, { entry, args = [], input, page },
     for (const [index, lane] of lanes.entries()) {
       const command =
         lane.kind === "native"
-          ? [lane.file, args.map(String)]
+          ? [lane.file, lane.textFile ? [String(args[0] ?? 0), lane.textFile] : args.map(String)]
           : [process.execPath, [CHILD, JSON.stringify({ ...lane, entry, args, input, page })]];
       const { stdout } = await run(...command, { timeout: TIMEOUT_MS });
       const { us, result: told } = JSON.parse(stdout.trim().split("\n").at(-1));
@@ -73,7 +73,7 @@ export async function measureCold(program, builds, { input, usesPage, ...call },
       { kind: "js", file: store("program.js", await programScript(program)) },
       ...builds.map((build, index) =>
         build.native
-          ? { kind: "native", file: build.native }
+          ? { kind: "native", file: build.native, textFile: build.textFile }
           : { kind: "wasm", file: store(`program-${index}.wasm`, build) },
       ),
     ];

@@ -110,8 +110,7 @@ describe("#3146 standalone Iterator static helpers", () => {
     ).toBe(1 + 10 + 2 + 20);
   });
 
-  // #8896 gap: Iterator.zip with options and Iterator.zipKeyed in a function that returns a number.
-  it.fails("Iterator.zip (strict) throws TypeError on length mismatch", async () => {
+  it("Iterator.zip (strict) throws TypeError on length mismatch", async () => {
     expect(
       await runStandalone(`
         export function f(): number {
@@ -124,8 +123,7 @@ describe("#3146 standalone Iterator static helpers", () => {
     ).toBe(1);
   });
 
-  // #8896 gap: Iterator.zip with options and Iterator.zipKeyed in a function that returns a number.
-  it.fails("Iterator.zip return() closes sources in reverse order", async () => {
+  it("Iterator.zip return() closes sources in reverse order", async () => {
     expect(
       await runStandalone(`
         export function f(): number {
@@ -142,8 +140,7 @@ describe("#3146 standalone Iterator static helpers", () => {
     ).toBe(321);
   });
 
-  // #8896 gap: Iterator.zip with options and Iterator.zipKeyed in a function that returns a number.
-  it.fails("Iterator.zipKeyed yields keyed objects", async () => {
+  it("Iterator.zipKeyed yields keyed objects", async () => {
     expect(
       await runStandalone(`
         export function f(): number {

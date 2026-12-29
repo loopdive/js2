@@ -359,3 +359,69 @@ describe("#9357: native programs", { timeout: 120_000 }, () => {
     expect({ status, errors }).toEqual({ status: 134, errors: expect.stringContaining("--native-cpu") });
   });
 });
+
+const packedActions = [
+  ["copy", "(memory.copy (i32.const 66) (local.get $high) (local.get $count))", "ababcdeh"],
+  [
+    "init",
+    "(memory.init $data (i32.const 66) (i32.sub (local.get $high) (i32.const 64)) (local.get $count))",
+    "abABCDEh",
+  ],
+  ["fill", "(memory.fill (i32.const 66) (local.get $high) (local.get $count))", "ab@@@@@h"],
+] as const;
+
+// Both halves of the i64 stay live. The upper half is a source address or a byte, never part of the length.
+function packed(action: string) {
+  return assemble(String.raw`(module
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (memory (export "memory") 1)
+    (data (i32.const 0) "\40\00\00\00\08\00\00\00")
+    (data (i32.const 16) "\05\00\00\00\40\00\00\00")
+    (data (i32.const 64) "abcdefgh")
+    (data $data "ABCDEFGH")
+    (func (export "_start") (local $pair i64) (local $high i32) (local $count i32)
+      (local.set $pair (i64.load (i32.const 16)))
+      (local.set $count (i32.wrap_i64 (local.get $pair)))
+      (local.set $high (i32.wrap_i64 (i64.shr_u (local.get $pair) (i64.const 32))))
+      ${action}
+      (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 12)))))`);
+}
+
+describe("#10408 byte counts at the native memory boundary", { timeout: 120_000 }, () => {
+  for (const [name, action, expected] of packedActions) {
+    it(`keeps only the low word for memory.${name} at -O3`, async () => {
+      const binary = await packed(action);
+      expect(writtenInV8(binary).toString()).toBe(expected);
+      const program = nativeProgram(binary, { optimize: true });
+      try {
+        expect(program.run()).toEqual({ status: 0, stdout: Buffer.from(expected), stderr: "" });
+      } finally {
+        program.remove();
+      }
+    });
+  }
+
+  it("uses the native count width for all three intrinsics on every architecture", async () => {
+    const binary = await packed(packedActions.map(([, action]) => action).join("\n"));
+    const text = moduleToLlvm(binary, { names: ["_start"] });
+    for (const op of ["memcpy.p0.p0", "memmove.p0.p0", "memset.p0"]) {
+      expect(text).toContain(`declare void @llvm.${op}.i64(`);
+      expect(
+        text.split("\n").some((line) => line.includes(`call void @llvm.${op}.i64(`) && line.includes("i64 %")),
+      ).toBe(true);
+      expect(text).not.toContain(`@llvm.${op}.i32(`);
+    }
+  });
+
+  it("traps when the unsigned count would wrap the end of a range", async () => {
+    const binary = await assemble(`(module (memory (export "memory") 1)
+      (func (export "_start") (memory.copy (i32.const 1) (i32.const 1) (i32.const -1))))`);
+    expect(() => writtenInV8(binary)).toThrow(WebAssembly.RuntimeError);
+    const program = nativeProgram(binary);
+    try {
+      expect(program.run().stderr).toContain("memory access out of bounds");
+    } finally {
+      program.remove();
+    }
+  });
+});

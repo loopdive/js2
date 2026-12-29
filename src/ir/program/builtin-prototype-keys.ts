@@ -162,7 +162,7 @@ const CATALOG_CONSTRUCTORS: ReadonlySet<string> = new Set(
 /** Whether the catalog marks the built-in `id` constructible. */
 export const isCatalogConstructor = (id: string): boolean => CATALOG_CONSTRUCTORS.has(id);
 /** The catalog `length` of `parent.name` when the catalog marks it native. */
-const nativeLength = (parent: string, name: string): number | undefined =>
+export const nativeLength = (parent: string, name: string): number | undefined =>
   NATIVE_LENGTHS.get(realmMethodId(parent, name));
 
 /**

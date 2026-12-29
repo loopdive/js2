@@ -10,12 +10,13 @@ import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { groupsFor } from "../website/components/benchmark-programs.js";
 import {
+  CHOICES,
+  choiceIn,
   comparable,
+  lacksChosen,
   lanesFor,
   SERIES,
-  targetIn,
-  TARGETS,
-  withTarget,
+  withChoice,
 } from "../website/components/benchmark-speed-data.js";
 import { runtimeInputDriver } from "./dogfood/acorn-runtime-input.mjs";
 
@@ -35,6 +36,21 @@ describe("native benchmark programs", () => {
     folder = mkdtempSync(join(tmpdir(), "js2-native-benchmark-"));
   });
   afterAll(() => rmSync(folder, { recursive: true }));
+
+  it("passes the iteration count and a runtime seed to a native batch, including cold runs", async () => {
+    const program = typedEntryProgram(
+      "export function batch(count, seed) { let total = 0; for(let i = 0; i < count; i++) total += i + seed; return total; }",
+      [{ name: "batch", arity: 2 }],
+    );
+    const native = join(folder, "seeded");
+    buildNativeBenchmark(await compiled(program, 4), native, { entry: "batch", takesSeed: true });
+    const run = runNativeBenchmark(native, { argument: 3, seed: 11, samples: 1 });
+    expect(run).toMatchObject({ result: "36", sampleResult: "36" });
+    expect(runNativeBenchmark(native, { argument: 3, seed: 0 }).result).toBe("3");
+    const cold = await measureCold(program, [{ native }], { entry: "batch", args: [3, 5] }, 1);
+    expect(cold.wasmUs[0]).toBeGreaterThan(0);
+    expect(cold.jsUs).toBeGreaterThan(0);
+  });
 
   it("time their export, warm and cold, and tell its result", async () => {
     const program = typedEntryProgram("export function run(n) { return n / 8; }", [{ name: "run", arity: 1 }]);
@@ -64,37 +80,71 @@ export function check(): number { if (calls !== 3) throw new Error("not three ca
   });
 });
 
-describe("the filter of the website", () => {
+describe("the choice on the website (#10425)", () => {
   const lane = (build: string, warm: number | null = 1) => ({ build, warm, cold: 1 });
   const all = ["WasmGC", "Linear memory, Node.js", "Linear memory, Wasmtime", "Native"].map((build) => lane(build));
   const builds = (lanes: { build: string }[]) => lanes.map(({ build }) => build);
+  const choice = (target: string, engine = "v8") => ({ target, engine });
 
-  it("shows every target, or one of them in all places it runs in", () => {
-    expect(Object.keys(TARGETS)).toEqual(["wasmgc", "linear", "native"]);
-    expect(lanesFor(null, all)).toEqual(all);
-    expect(builds(lanesFor("native", all))).toEqual(["Native"]);
-    expect(builds(lanesFor("linear", all))).toEqual(["Linear memory, Node.js", "Linear memory, Wasmtime"]);
+  it("shows Native beside the chosen WebAssembly", () => {
+    expect(builds(lanesFor(choice("linear"), all))).toEqual(["Linear memory, Node.js", "Native"]);
+    expect(builds(lanesFor(choice("linear", "wasmtime"), all))).toEqual(["Linear memory, Wasmtime", "Native"]);
+    expect(builds(lanesFor(choice("wasmgc"), all))).toEqual(["WasmGC", "Native"]);
+    expect(builds(lanesFor(choice("wasmgc", "wasmtime"), all))).toEqual(["Native"]);
   });
 
-  it("starts with linear memory, and the address keeps any other choice (#10176)", () => {
+  it("says when only the chosen WebAssembly is missing", () => {
+    expect(lacksChosen(choice("wasmgc", "wasmtime"), all)).toBe(true);
+    expect(lacksChosen(choice("wasmgc"), all)).toBe(false);
+    expect(lacksChosen(choice("linear"), [lane("QuickJS")])).toBe(false);
+  });
+
+  it("starts with linear memory in V8, and the address keeps any other choice", () => {
     const page = "https://example.org/performance.html";
-    expect(targetIn(page)).toBe("linear");
-    expect(targetIn(`${page}?target=unknown`)).toBe("linear");
-    for (const target of [null, ...Object.keys(TARGETS)]) expect(targetIn(withTarget(page, target))).toBe(target);
-    expect(withTarget(`${page}?target=native#octane`, "linear")).toBe(`${page}#octane`);
+    expect(choiceIn(page)).toEqual(choice("linear"));
+    // "all" and "native" stand in older addresses.
+    for (const old of ["all", "native"]) expect(choiceIn(`${page}?target=${old}`)).toEqual(choice("linear"));
+    for (const target of Object.keys(CHOICES.target)) {
+      for (const engine of Object.keys(CHOICES.engine)) {
+        expect(choiceIn(withChoice(page, choice(target, engine)))).toEqual(choice(target, engine));
+      }
+    }
+    expect(withChoice(`${page}?target=wasmgc#octane`, choice("linear"))).toBe(`${page}#octane`);
   });
 
-  it("keeps other runtimes beside the chosen target, but not alone", () => {
+  it("keeps other runtimes beside the chosen build, but not alone", () => {
     const runtimes = [lane("WasmGC"), lane("Interpreter")];
-    expect(lanesFor("wasmgc", runtimes)).toEqual(runtimes);
-    expect(lanesFor("native", runtimes)).toEqual([]);
-    expect(lanesFor("native", [lane("QuickJS")])).toHaveLength(1);
-    expect(groupsFor("native", [{ title: "Strings", programs: [{ name: "a", lanes: runtimes }] }])).toEqual([]);
+    expect(lanesFor(choice("wasmgc"), runtimes)).toEqual(runtimes);
+    expect(lanesFor(choice("linear"), runtimes)).toEqual([]);
+    expect(lanesFor(choice("linear"), [lane("QuickJS")])).toHaveLength(1);
+    const groups = [{ title: "Strings", programs: [{ name: "a", lanes: runtimes }] }];
+    expect(groupsFor(choice("linear"), groups)).toEqual([]);
+  });
+
+  it("keeps the serverless benchmark in Wasmtime", () => {
+    const row = { name: "fib", wasmUs: 4, linearUs: 2, jsUs: 4 };
+    const rows = SERIES.wasmtime.rows(["cold", "warm"].map((scenario) => ({ ...row, scenario })));
+    for (const engine of Object.keys(CHOICES.engine)) {
+      expect(builds(lanesFor(choice("linear", engine), rows))).toEqual(["Linear memory"]);
+    }
   });
 
   it("takes the medians of all targets over the same programs", () => {
     const everywhere = [lane("WasmGC"), lane("Native")];
     expect(comparable([everywhere, [lane("WasmGC"), lane("Native", null)], [lane("WasmGC")]])).toEqual(everywhere);
+  });
+
+  it("shows genuine native npm measurements as Native", () => {
+    const row = { inputMode: "runtime-dynamic", jsUs: 4, wasmUs: 2, coldJsUs: 6, coldWasmUs: 2 };
+    const rows = SERIES.npm.rows([
+      { ...row, name: "ms · native", harnessPlacement: "native" },
+      { ...row, name: "ms · standalone", harnessPlacement: "standalone" },
+      { ...row, name: "ms · linear", harnessPlacement: "linear" },
+      { ...row, name: "static", inputMode: "compile-time-static", harnessPlacement: "native" },
+    ]);
+    const lanes = lanesFor(choice("wasmgc"), rows);
+    expect(lanes[0]).toMatchObject({ program: "ms", build: "Native", warm: 2, cold: 3 });
+    expect(builds(lanes)).toEqual(["Native", "WasmGC"]);
   });
 
   it("reads the native lane of the micro benchmarks and of Octane", () => {

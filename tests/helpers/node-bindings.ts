@@ -6,6 +6,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import buffer from "node:buffer";
 import fs from "node:fs";
+import { posix } from "node:path";
 
 import { NodeLibrary } from "../../scripts/node-lib/lib-source.mts";
 
@@ -37,6 +38,7 @@ export function nodeBindings() {
   };
   const modules: Record<string, unknown> = {
     buffer,
+    path: posix,
     "internal/errors": { UVException },
     "internal/validators": { validateInteger() {} },
   };

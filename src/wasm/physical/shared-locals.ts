@@ -96,7 +96,8 @@ function localLifetimes(code: PackedCode, body: number, parameters: number): Lif
   return { sharable: [...lifetimes.values()], unsharable };
 }
 
-const slotKind = (type: ValType): string => ("typeIdx" in type ? `${type.kind}:${type.typeIdx}` : type.kind);
+/** Storage identity includes the exact heap type and its nullability. */
+export const slotKind = (type: ValType): string => ("typeIdx" in type ? `${type.kind}:${type.typeIdx}` : type.kind);
 
 interface Slots {
   readonly locals: LocalDef[];

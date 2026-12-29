@@ -173,6 +173,8 @@ export interface NamedByCode {
   global?(index: number, by?: number): void;
   /** An `i32.const` or an `i64.const`. */
   integer?(value: number | bigint): void;
+  /** Any instruction, by its row. */
+  instruction?(row: number): void;
 }
 
 /** The functions that can still run, found from the ones that something outside the code names. */
@@ -220,6 +222,7 @@ export class LiveCode {
   look(list: number, by?: number): void {
     const { code } = this.#module;
     code.walk(list, (row) => {
+      this.#named.instruction?.(row);
       const [op, operand] = [code.op[row]!, code.first[row]!];
       if (op === THROW) this.#throws = true;
       else if (op === CALL || op === RETURN_CALL || op === FUNCTION) this.reach(operand);

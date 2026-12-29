@@ -376,8 +376,11 @@ class NpmCompatChart extends HTMLElement {
     if (ratio == null) return row(prefix, this._speedReason(lane));
 
     const us = (n) => n.toLocaleString("en-US", { maximumSignificantDigits: 4 });
-    const pair = (wasm, node) =>
-      [wasm, node].every((n) => Number.isFinite(n) && n > 0) ? `Wasm ${us(wasm)} µs · Node ${us(node)} µs` : null;
+    const target = lane.placement === "native" ? "Native" : "Wasm";
+    const pair = (compiled, node) =>
+      [compiled, node].every((n) => Number.isFinite(n) && n > 0)
+        ? `${target} ${us(compiled)} µs · Node ${us(node)} µs`
+        : null;
     const warm = pair(lane.wasmUs, lane.nodeUs);
     const cold = !lane.coldDiagnostic && pair(lane.coldWasmUs, lane.coldNodeUs);
     return row(`${prefix} · warm`, warm ?? this._speedFactor(ratio).text) + (cold ? row(`${prefix} · cold`, cold) : "");
@@ -394,13 +397,16 @@ class NpmCompatChart extends HTMLElement {
     const standaloneStatic = this._laneRatio(lanes.standalone);
     const standaloneDynamic = this._laneRatio(lanes.standaloneDynamic);
     const linearDynamic = this._laneRatio(lanes.linearDynamic);
-    if ([standaloneStatic, standaloneDynamic, linearDynamic].every((ratio) => ratio == null)) return null;
+    const nativeDynamic = this._laneRatio(lanes.nativeDynamic);
+    if ([standaloneStatic, standaloneDynamic, linearDynamic, nativeDynamic].every((ratio) => ratio == null))
+      return null;
     return {
       standalone: {
         ...(standaloneStatic == null ? {} : { static: standaloneStatic }),
         ...(standaloneDynamic == null ? {} : { dynamic: standaloneDynamic }),
       },
       ...(linearDynamic == null ? {} : { linear: { dynamic: linearDynamic } }),
+      ...(nativeDynamic == null ? {} : { native: { dynamic: nativeDynamic } }),
     };
   }
 
@@ -463,11 +469,13 @@ class NpmCompatChart extends HTMLElement {
     // A previous static workload cannot represent one that now requires runtime input.
     // Keep the reason in the details, but exclude the incompatible series from the axis and legend.
     const showStatic = includePrecompiled && !this._requiresRuntimeInput(lanes?.standalone);
-    // Only a package measured on linear memory too shows that series, and then the two backends name the lines.
-    const comparesBackends = lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear);
+    const hasLinear = lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear);
+    const hasNative = lanes?.nativeDynamic || historyPoints.some((point) => point.snapshot.native);
+    const comparesBackends = hasLinear || hasNative;
     const definitions = [
       ...(showStatic ? [{ target: "standalone", key: "static", label: "Static", color: "#4ade80" }] : []),
-      ...(comparesBackends ? [{ target: "linear", key: "dynamic", label: "Linear memory", color: "#fbbf24" }] : []),
+      ...(hasLinear ? [{ target: "linear", key: "dynamic", label: "Linear memory", color: "#fbbf24" }] : []),
+      ...(hasNative ? [{ target: "native", key: "dynamic", label: "Native", color: "#4dd5cb" }] : []),
       {
         target: "standalone",
         key: "dynamic",
@@ -489,7 +497,8 @@ class NpmCompatChart extends HTMLElement {
     const stale = pkg.refresh?.status === "stale";
     const details = [
       this._laneDetails(comparesBackends ? "WasmGC" : "Dynamic", lanes?.standaloneDynamic, stale),
-      ...(comparesBackends ? [this._laneDetails("Linear memory", lanes?.linearDynamic, stale)] : []),
+      ...(hasLinear ? [this._laneDetails("Linear memory", lanes?.linearDynamic, stale)] : []),
+      ...(hasNative ? [this._laneDetails("Native", lanes?.nativeDynamic, stale)] : []),
       ...(includePrecompiled ? [this._laneDetails("Static", lanes?.standalone, stale)] : []),
     ].join("");
     if (measuredSeries.length === 0) return `<div class="chart-empty">${details}</div>`;
@@ -592,8 +601,7 @@ class NpmCompatChart extends HTMLElement {
     const legend = series
       .map((item) => {
         const latest = item.points.at(-1);
-        const key =
-          item.target === "linear" ? "linearDynamic" : item.key === "static" ? "standalone" : "standaloneDynamic";
+        const key = item.key === "static" ? "standalone" : `${item.target}Dynamic`;
         const historical = latest && (stale || this._laneRatio(lanes?.[key]) == null);
         const result = latest ? this._perfLabel(latest.ratio) : { text: "not measured", cls: "muted" };
         const date = historical ? ` · history at ${this._esc(this._fmtDate(latest.generatedAt))}` : "";
@@ -609,7 +617,7 @@ class NpmCompatChart extends HTMLElement {
       <div class="speed-chart">
         <svg viewBox="0 0 ${W} ${H}" role="img"
           aria-label="${this._esc(`${pkg.name} relative speed versus Node over time`)}">
-          <title>${this._esc(`${pkg.name}: relative Wasm speed, with native Node fixed at 1×`)}</title>
+          <title>${this._esc(`${pkg.name}: compiled speed relative to Node.js at 1×`)}</title>
           <defs>
             <linearGradient id="primary-speed-fill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stop-color="#8ba4ff" stop-opacity="0.22"/>
