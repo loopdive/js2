@@ -2104,6 +2104,8 @@ export interface IrParam {
 }
 
 export interface IrFunction extends IrFunctionIdentity {
+  /** (#10470) For a plain literal this unary reduction counts its own truthy fields. The realm root stays pristine. */
+  readonly countsLiteralFields?: true;
   readonly params: readonly IrParam[];
   readonly resultTypes: readonly IrType[];
   /** Entry block is always `blocks[0]`. */
@@ -2111,14 +2113,7 @@ export interface IrFunction extends IrFunctionIdentity {
   readonly exported: boolean;
   /** Highest IrValueId allocated + 1 (useful for re-entering the builder). */
   readonly valueCount: number;
-  /**
-   * Slice 3 (#1169c): for closure-lifted bodies only, identifies the
-   * subtype struct that captures live on. Set by `liftClosureBody` in
-   * `from-ast.ts`. The lowerer reads this when emitting `closure.cap`
-   * to compute the correct ref.cast target. Absent for nested function
-   * declarations (which don't take a __self param) and for outer
-   * functions.
-   */
+  /** (#1169c) The closure shape used by closure.cap to read a capture. Absent for functions without a lifted body. */
   readonly closureSubtype?: {
     readonly signature: IrClosureSignature;
     readonly captureFieldTypes: readonly IrType[];
