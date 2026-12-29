@@ -69,8 +69,12 @@ import {
 } from "./dynamic-realm-calls.js";
 import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
-import { SHARED_MEMBER_ACCESS, sharedMemberSite, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
-import { sharedCall } from "./shared-function-family.js";
+import {
+  SHARED_MEMBER_ACCESS,
+  sharedMemberCall,
+  sharedMemberSite,
+  type OrdinaryMemberAccess,
+} from "./dynamic-shared-member-access.js";
 import { UNPINNED_KEY, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
 import {
   constantIndex,
@@ -688,9 +692,8 @@ export const computedMemberAccess = (b: MemberAccessBuilders, site: MemberSite, 
 
 function generalAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] {
   const { instr, recv, key, mode } = site;
-  const call = (shared: SharedMemberAccess, ...value: IrValueId[]) => {
-    const helper = SHARED_MEMBER_ACCESS.helperOf(shared);
-    const other: Arm = (r) => [sharedCall(instr, helper, [recv, key, ...value], r, b.carrier)];
+  const call = (shared: OrdinaryMemberAccess, ...value: IrValueId[]) => {
+    const other: Arm = (r) => [sharedMemberCall(instr, shared, [recv, key, ...value], r)];
     // A likely word lookup can avoid dispatching on a numeric index. The
     // normal probe checks the current string and ordinary data property.
     const kinds = b.kindsOf(key);

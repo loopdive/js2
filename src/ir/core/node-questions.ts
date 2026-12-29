@@ -137,3 +137,18 @@ export const isBranch = (instr: IrInstr): instr is IrInstrIf | IrInstrIfStmt =>
 
 export const isComparison = (instr: IrInstr): instr is IrInstrBinary =>
   instr.kind === "binary" && /\.(eq|ne|[lg][te])(_[su])?$/.test(instr.op);
+
+/** The value projected as a string after its type test, with only a literal on the other arm. */
+export function guardedStringInput(test: IrInstr, cast: IrInstrIf) {
+  const input = intrinsicInput(test, "js.value.is_string");
+  if (input === undefined || cast.cond !== test.result || cast.then.length !== 1 || cast.else.length !== 1) return;
+  const [yes] = cast.then;
+  const [no] = cast.else;
+  if (
+    intrinsicInput(yes, "js.value.as_string") === input &&
+    yes?.result === cast.thenValue &&
+    no?.kind === "string.const" &&
+    no.result === cast.elseValue
+  )
+    return input;
+}

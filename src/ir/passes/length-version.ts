@@ -37,12 +37,13 @@ import { rewriteBlocks } from "./rewriting.js";
 function knownTexts(defs: IrDefinitions): Set<IrValueId> {
   const texts = new Set<IrValueId>();
   for (const [value, i] of defs) {
-    if (i.kind === "string.const" || calledIntrinsic(i) === IR_ASYNC_NUMBER_TO_STRING_FN) texts.add(value);
-    if (i.kind !== "if" || !texts.has(i.elseValue)) continue;
-    const tested = intrinsic(defs.get(i.cond), "js.value.is_string");
+    // as_string is a checked projection of a primitive string. A known kind
+    // (for example a for-in key) needs no explicit type test around it.
     if (
-      texts.has(i.thenValue) ||
-      (tested !== undefined && intrinsic(defs.get(i.thenValue), "js.value.as_string") === tested)
+      i.kind === "string.const" ||
+      calledIntrinsic(i) === IR_ASYNC_NUMBER_TO_STRING_FN ||
+      intrinsic(i, "js.value.as_string") !== undefined ||
+      (i.kind === "if" && texts.has(i.thenValue) && texts.has(i.elseValue))
     )
       texts.add(value);
   }
@@ -103,7 +104,7 @@ function projection(fn: IrFunction, slot: number, defs: IrDefinitions) {
       aliases.set(i.result!, aliases.get(from) ?? from);
       return;
     }
-    if (immutableConcat(i) && lengths.has(i.lhs) && texts.has(i.rhs)) {
+    if (immutableConcat(i) && lengths.has(i.lhs) && !lengths.has(i.rhs) && texts.has(i.rhs)) {
       appends++;
       lengths.add(i.result!);
       return;

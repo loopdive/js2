@@ -150,6 +150,12 @@ export const refuseUnlessEnumerable = (d: EntryType, at: EntryLocal, depth: numb
 export const refuseUnlessData = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] =>
   refuseUnlessEnumerable(d, at, depth, flags.accessor);
 
+export const refuseSymbol = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [
+  ...entryField(d, at, PROP_ENTRY_FIELD.key),
+  objectIs(d.propertySymbolType),
+  { op: "br_if", depth },
+];
+
 /** Array indices precede names. A list that ignores symbols can skip just the current entry for them. */
 export const refuseUnlessName = (
   d: PlainObjectOperands,
@@ -157,9 +163,7 @@ export const refuseUnlessName = (
   depth: number,
   symbolDepth = depth,
 ): NeutralInstr[] => [
-  ...entryField(d, at, PROP_ENTRY_FIELD.key),
-  objectIs(d.propertySymbolType),
-  { op: "br_if", depth: symbolDepth },
+  ...refuseSymbol(d, at, symbolDepth),
   ...entryValue(d, at, PROP_ENTRY_FIELD.key),
   { op: "call", funcIdx: d.arrayIndex },
   { op: "i64.const", value: 0n },

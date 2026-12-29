@@ -7,7 +7,7 @@ import { slotAccesses } from "../analysis/number-homes.js";
 import { readingOf } from "../packed/reading.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
-import { intrinsicInput, isDirectUnitCall } from "../core/node-questions.js";
+import { guardedStringInput, intrinsicInput, isDirectUnitCall } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrIf, IrValueId } from "../nodes.js";
 import { booleanOf } from "../program/dynamic-value-types.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
@@ -69,15 +69,8 @@ function appendUse(body: readonly IrInstr[], read: IrInstr | undefined, uses: Ui
   const [test, cast, len, add] = body.slice(at + 1, at + 5);
   if (
     !test ||
-    intrinsicInput(test, "js.value.is_string") !== read.result ||
     cast?.kind !== "if" ||
-    cast.cond !== test.result ||
-    cast.then.length !== 1 ||
-    cast.else.length !== 1 ||
-    intrinsicInput(cast.then[0], "js.value.as_string") !== read.result ||
-    cast.thenValue !== cast.then[0]!.result ||
-    cast.else[0]?.kind !== "string.const" ||
-    cast.elseValue !== cast.else[0].result ||
+    guardedStringInput(test, cast) !== read.result ||
     len?.kind !== "string.len" ||
     len.provider ||
     len.inputEncoding ||
