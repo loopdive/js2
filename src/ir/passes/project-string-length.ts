@@ -3,32 +3,56 @@
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { useCountsOf } from "../analysis/function-uses.js";
-import { irUnitFuncRef } from "../callable-bindings.js";
-import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
+import { forEachBodyInstruction, isDirectUnitCall, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { mapArray, type IrFunction, type IrInstr } from "../nodes.js";
-import { lengthVersion } from "./length-version.js";
+import { fitsValueBudget } from "./copy-function.js";
+import { lengthCall, lengthChoice, type LengthPlan } from "./length-choice.js";
+import { nestedLengths } from "./nested-lengths.js";
+import { lengthVersion, soleResult } from "./length-version.js";
 import { rewriteBlocks } from "./rewriting.js";
 
-export function projectStringLengths(input: readonly IrFunction[], registry: AllocSiteRegistry, limit: number) {
+function lengthVersions(input: readonly IrFunction[], registry: AllocSiteRegistry, limit: number) {
   const sources = new Map(input.map((fn) => [fn.unitId, fn]));
-  const versions = new Map<IrUnitId, IrFunction | undefined>();
+  const versions = new Map<IrUnitId, LengthPlan | undefined>();
   const made: IrFunction[] = [];
   const derivedUnits: IrDerivedUnitProvenance[] = [];
-  function version(parentId: IrUnitId) {
+  function version(parentId: IrUnitId): LengthPlan | undefined {
     if (versions.has(parentId)) return versions.get(parentId);
     const fn = sources.get(parentId);
-    if (!fn || fn.valueCount > limit) return;
+    if (!fn) return;
+    // Typed builders drop carrier conversions. Bound the analysis before
+    // counting just the source values that survive in the copy.
+    const typed = fn.slots?.length && fn.resultTypes[0]?.kind === "string";
+    if (!fitsValueBudget(fn, typed ? 2 * limit : limit)) return;
+    const returned = soleResult(fn);
+    if (returned === undefined) return;
     const origin = { parentId, role: "string-length", ordinal: 0 } as const;
     const id = createDerivedIrUnitId(origin);
-    const copy = lengthVersion(fn, id, registry);
-    if (copy) {
-      made.push(copy);
-      derivedUnits.push({ ...origin, id });
-    }
-    versions.set(parentId, copy);
-    return copy;
+    // A forwarding entry may call builders, never another forwarding entry.
+    const build = fn.slots?.length
+      ? lengthVersion(fn, id, registry, returned, limit)
+      : lengthChoice(fn, id, registry, returned, (callee) =>
+          sources.get(callee)?.slots?.length ? version(callee) : undefined,
+        );
+    let copy: IrFunction | undefined;
+    const emit =
+      build &&
+      (() => {
+        if (copy) return copy;
+        copy = build();
+        made.push(copy);
+        derivedUnits.push({ ...origin, id });
+        return copy;
+      });
+    versions.set(parentId, emit);
+    return emit;
   }
+  return { version, made, derivedUnits };
+}
+
+export function projectStringLengths(input: readonly IrFunction[], registry: AllocSiteRegistry, limit: number) {
+  const { version, made, derivedUnits } = lengthVersions(input, registry, limit);
   const functions = mapArray(input, (fn) => {
     if (suspendsFunction(fn) || fn.asyncRuntime) return fn;
     let readsLength = false;
@@ -63,10 +87,7 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
         cast.resultType?.kind !== "string" ||
         cast.result !== len.value ||
         cast.alloc !== undefined ||
-        call?.kind !== "call" ||
-        call.target.binding.kind !== "unit" ||
-        call.sharedMethodArity !== undefined ||
-        call.prototypeMethod !== undefined ||
+        !isDirectUnitCall(call) ||
         call.result !== cast.args[0] ||
         !isPlainCarrier(call.resultType) ||
         call.alloc !== undefined
@@ -74,17 +95,10 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
         return false;
       counts ??= useCountsOf(fn);
       if (counts[cast.result] !== 1 || counts[call.result] !== 1) return false;
-      const copy = version(call.target.binding.unitId);
+      const copy = version(call.target.binding.unitId)?.();
       if (!copy) return false;
       out.pop();
-      out[position] = {
-        kind: "call",
-        target: irUnitFuncRef(copy),
-        args: call.args,
-        result: len.result,
-        resultType: len.resultType,
-        site: call.site,
-      };
+      out[position] = lengthCall(call, copy, len.result);
       return true;
     }
     const blocks = rewriteBlocks(fn, (i, out) => {
@@ -92,5 +106,7 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
     });
     return blocks === fn.blocks ? fn : { ...fn, blocks };
   });
+  const roots = made.length;
+  for (let i = 0; i < roots; i++) made[i] = nestedLengths(made[i]!, version, registry);
   return { functions: made.length ? [...functions, ...made] : input, derivedUnits };
 }

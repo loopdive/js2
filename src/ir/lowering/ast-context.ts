@@ -31,7 +31,7 @@ import type { ScopeBinding } from "../from-ast.js";
 import type { ArgumentsFrame } from "../functions/arguments-object.js";
 import type { FunctionValueLoweringPlans } from "../functions/function-object-lowering.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
-import type { IrClassShape, IrFunction, IrLabelId, IrType } from "../nodes.js";
+import type { IrClassShape, IrFunction, IrLabelId, IrType, IrValueId } from "../nodes.js";
 import type { I32PureNames } from "../numeric/i32-pure-bitwise.js";
 import type { LatticeParamFacts } from "../numeric/lattice-param-facts.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
@@ -289,6 +289,8 @@ export interface LowerCtx
       | "hostDynamicClassMethodNames"
       | "allocRegistry"
     > {
+  /** The key already evaluated by the guard of a projected row. */
+  readonly evaluatedKey?: { expression: ts.Expression; value: IrValueId };
   readonly evalValues?: { slot: number; values: ReadonlySet<ts.ExpressionStatement> };
   /** Builder identity prevents a main-body proof leaking into lifted/nested bodies. */
   readonly booleanReturnBuilder?: IrFunctionBuilder;

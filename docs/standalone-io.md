@@ -135,6 +135,32 @@ directories, links, streams, callbacks and promises. The program is larger and t
 one with the members above alone. The host has to grant the directories. Missing are what WASI lacks: `watch`, and the
 owner and mode of a file.
 
+### Starting the same WASI command again in Node
+
+The Node runner can grant a command permission to start a fresh copy of its own Wasm
+bytes. Both names below are absolute paths in the guest. The runner never reads a
+program from either path.
+
+```js
+import { runCommand } from "@loopdive/js2/threads";
+
+process.exitCode = runCommand(binary, {
+  args: ["/app.js"],
+  selfSpawn: "/bin/js2",
+});
+```
+
+With the WASI Node library this sets `process.execPath` and `process.argv[0]` to
+`/bin/js2`. When the build includes Node's `child_process`, the synchronous binding
+accepts `spawnSync(process.execPath, [process.argv[1], ...args])` with three pipes
+and no input. This grant does not add modules to a build.
+
+The child receives its own arguments and guest environment, empty stdin, no
+preopened directories and no permission to start another copy. The runner limits
+each call to 30 seconds and 1 MiB of captured output. It reserves descriptor
+2147483646 and the variables `JS2_WASI_EXEC_PATH` and `JS2_WASI_SPAWN_FD` for
+this exchange over WASI. Omit `selfSpawn` to leave the descriptor unavailable.
+
 ## Running the output across runtimes
 
 A `--target wasi` build is a **WasmGC** module. Any runtime that runs it must

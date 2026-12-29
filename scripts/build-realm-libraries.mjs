@@ -121,6 +121,7 @@ const LIBRARIES = {
     PLACES: ["places"],
     FILES: ["files"],
     ENVIRONMENT: ["environment"],
+    EXIT_COMMAND: ["exit-command"],
     ENDING: ["ending"],
     OUTPUT: ["output"],
     INPUT: ["input"],

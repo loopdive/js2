@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CONSOLE_IMAGE } from "../src/compiler/library-image.js";
 import { type CompileOptions, type CompileResult, compileProject } from "../src/index.js";
 import { libraryQuestion, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
+import { answerJob, type PartJob, usePartThreads } from "../src/ir-option/part-compile.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { instantiateProject } from "./helpers/instantiate-project.js";
@@ -32,8 +33,10 @@ beforeAll(async () => {
 }, 400_000);
 beforeEach(() => {
   made = 0;
+  parts.clear();
 });
 afterAll(() => {
+  usePartThreads(undefined);
   useLibraryStore(undefined);
   setPreparedValidation(checksItself);
   rmSync(directory, { recursive: true });
@@ -118,7 +121,6 @@ job of shapes true
 describe.each(["standalone", "linear"] as const)("packageLink for %s", { timeout: 240_000 }, (name) => {
   beforeAll(() => {
     target = name;
-    parts.clear();
   });
 
   it("gives the same program, and compiles only the part that changed", async () => {
@@ -151,7 +153,7 @@ describe.each(["standalone", "linear"] as const)("packageLink for %s", { timeout
 
   it("keeps the warnings of a part that it does not compile again, and runs with a frozen global object", async () => {
     write({
-      "node_modules/words/index.js": `${LARGE}export const load = (name) => new Function("a", "return " + name)(1);\nObject.freeze(globalThis);\n`,
+      "node_modules/words/index.js": `${LARGE}export const load = () => /a{10001}/;\nObject.freeze(globalThis);\n`,
       "main.js": `import { load } from "words"; console.log([typeof load]);\n`,
     });
     const first = await build();
@@ -188,6 +190,64 @@ console.log([n, k, new Map().is, isNaN(1), parseInt("1"), typeof WeakRef, typeof
     const linked = await build();
     expect(linked.errors.map(({ message }) => message)).toEqual([]);
     expect(stdoutOf((await start(linked)).exports)).toBe("1,2,replaced,replaced,by another name,undefined,undefined\n");
+  });
+
+  it("#10212 gives the same bytes and warnings when threads compile the parts, also when one fails", async () => {
+    write({
+      "node_modules/words/index.js": `${LARGE}export const at = [PLACE, () => /a{10001}/];\n`,
+      "node_modules/shapes/index.js": `${LARGE}export function area({ width, height }) { return width * height; }\n`,
+      "main.js": `import { at } from "words"; import { area } from "shapes"; console.log(at[0], area({ width: 2, height: 3 }));
+try { at[1](); } catch ({ message }) { console.log(message.slice(-15)); }\n`,
+    });
+    // The compiled text is longer than that of the user, whose places the warnings and the thrown errors name.
+    const options = { define: { PLACE: JSON.stringify("a place") } };
+    const alone = await build(options);
+    expect(alone.errors).not.toEqual([]);
+    expect(made).toBe(3);
+    parts.clear();
+    const jobs: PartJob[] = [];
+    let stopped = 0;
+    usePartThreads(() => ({
+      // As a message to a thread does, copies only data.
+      compile: async (job) => (jobs.push(structuredClone(job)) === 3 ? undefined : answerJob(jobs.at(-1)!)),
+      begun: async () => {},
+      stop: () => void stopped++,
+    }));
+    const together = await build(options).finally(() => usePartThreads(undefined));
+    expect([jobs.length, made, stopped]).toEqual([3, 6, 1]);
+    expect(together.errors).toEqual(alone.errors);
+    expect(Buffer.compare(together.binary, alone.binary)).toBe(0);
+    expect(stdoutOf((await start(together)).exports)).toBe("a place 6\n/index.js:2:27)\n");
+  });
+
+  it("#10208 cuts a large file, and reports of all its pieces and the last part name the places in it", async () => {
+    const filler = `"${"x".repeat(200_000)}";\n`;
+    write({
+      "big.js": `${filler}export const seen = [twice(2)];
+function twice(n) { return add(n, n); }
+${filler}function add(a, b) { return a + b; }
+export let last = add(1, 2);
+export const early = () => /a{10001}/;
+${filler}last++;
+export const late = () => [/a{10001}/, last];
+`,
+      "main.js": `import { early, last, late, seen } from "./big.js";
+const own = () => /a{10001}/;
+const place = (run) => { try { return run(); } catch ({ message }) { return message.split("/").at(-1); } };
+console.log(seen, last, place(early), place(late), place(own));
+`,
+    });
+    const linked = await build();
+    // The start of the parts and two pieces. The third one is in the last part.
+    expect(made).toBe(3);
+    const places = linked.errors.map(({ file, line, column }) => [file!.split("/").at(-1), line, column]);
+    expect(places).toEqual([
+      ["big.js", 7, 22],
+      ["big.js", 10, 21],
+      ["main.js", 2, 13],
+    ]);
+    expect(linked.performanceReport).toBeDefined();
+    expect(stdoutOf((await start(linked)).exports)).toBe("[ 4 ] 4 big.js:7:22) big.js:10:21) main.js:2:13)\n");
   });
 
   it("compiles whole what cannot be cut, and says why", async () => {

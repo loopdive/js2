@@ -75,7 +75,7 @@ function staticNamedProperties(literal: ts.Expression): readonly DataDescriptorF
  * object nor callable, so ToPropertyDescriptor of it throws (§6.2.5.5 step 1)
  * and, as a `get` / `set`, it is undefined or not callable.
  */
-function isPrimitiveValue(expr: ts.Expression): boolean {
+export function isPrimitiveValue(expr: ts.Expression): boolean {
   const e = stripParens(expr);
   if (isPrimitiveLiteral(e) || e.kind === ts.SyntaxKind.NullKeyword || isUnshadowedUndefined(e)) return true;
   return (

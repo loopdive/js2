@@ -3,7 +3,7 @@ id: 10377
 title: "Python runtime: build CPython's LZMA and Zstandard modules"
 status: done
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 completed: 2026-12-28
 priority: high
 horizon: s
@@ -49,4 +49,10 @@ IDs with the same multiplicities. Each ran 6,990 tests with 5,749 passes,
 no failures or errors and 1,247 skip events including subtests. The runner
 correctly reports an incomplete selection. A separate Darwin toolchain
 build matched the results for the five compression and archive modules
-and test_sqlite3. All 67 project tests in 11 related files passed.
+and test_sqlite3. After integrating the revised ZIP64 storage on
+2026-12-29 all 69 tests in 11 project suites passed, including
+tests/issue-10377-python-compression.test.ts and
+tests/issue-10375-python-zip64.test.ts. Repeating the 27 official
+modules on both targets reproduced every reported row. A separate
+relink with both compress.c objects reproduced the production and
+test binaries byte for byte.

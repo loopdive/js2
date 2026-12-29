@@ -15,6 +15,7 @@ const largeGraphs = new Set([
   "lodash",
   "readable-stream", // Both drivers still in Prepared codegen at 120 s (#10278).
   "stylelint",
+  "source-map", // Including the private fs graph reached 119.45 s before timing (#10279).
   "tailwindcss",
   "three",
   "typescript",

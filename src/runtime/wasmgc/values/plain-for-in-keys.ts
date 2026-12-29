@@ -16,7 +16,6 @@ import {
   localSlotTable,
   localTee as tee,
   nullableRef,
-  objectIs,
   whileLoopInstrs,
 } from "./emit-idioms.js";
 import { eachOrdinaryParent } from "./fresh-ordinary-record-body.js";
@@ -27,12 +26,14 @@ import {
   eachEntry,
   entryField,
   entryFlag,
+  entryValue,
   isObject,
   objectField,
   type PlainObjectOperands,
-  refuseArrayIndex,
   refuseGlobalObject,
+  refuseUnlessName,
   SCAN_DEPTH,
+  scanSlots,
 } from "./plain-own-entries.js";
 
 /** Names come from an array over all numbers the object gave to keys: as many as this per key, beside its table's length. */
@@ -40,14 +41,10 @@ const NUMBERS_PER_KEY = 4;
 
 const slotTable = (d: PlainObjectOperands, first: number) =>
   localSlotTable(first, {
-    owner: { name: "plainOwner", type: nullableRef(d.objectTypeIdx) },
+    ...scanSlots(d),
     parent: { name: "plainParent", type: nullableRef(d.objectTypeIdx) },
     link: { name: "plainLink", type: nullableRef(d.objectTypeIdx) },
-    map: { name: "plainMap", type: nullableRef(d.mapTypeIdx) },
-    entry: { name: "plainEntry", type: nullableRef(d.entryTypeIdx) },
     names: { name: "plainNames", type: nullableRef(d.vectorArrayTypeIdx) },
-    cursor: i32Local("plainCursor"),
-    capacity: i32Local("plainCapacity"),
     span: i32Local("plainSpan"),
     count: i32Local("plainCount"),
   });
@@ -85,8 +82,7 @@ function admitReceiver(d: PlainObjectOperands, at: Slots): NeutralInstr[] {
  * own, for a module's binding, whose read may throw, and for few keys among many numbers.
  */
 function collectNames(d: PlainObjectOperands, at: Slots): NeutralInstr[] {
-  const { owner, names, span } = at;
-  const key: NeutralInstr[] = entryField(d, at, PROP_ENTRY_FIELD.key);
+  const { owner, names, span, count } = at;
   return [
     ...objectField(d, owner, OBJECT_FIELD.nextSeq),
     tee(span),
@@ -104,28 +100,25 @@ function collectNames(d: PlainObjectOperands, at: Slots): NeutralInstr[] {
     ...eachEntry(d, at, owner, [
       ...entryFlag(d, at, flags.moduleBinding),
       { op: "br_if", depth: SCAN_DEPTH },
-      ...key,
-      objectIs(d.propertySymbolType),
-      { op: "i32.eqz" },
+      ...entryFlag(d, at, flags.enumerable),
       ifEmpty<NeutralInstr>([
-        ...refuseArrayIndex(d, at, SCAN_DEPTH + 1),
-        ...entryFlag(d, at, flags.enumerable),
-        ifEmpty<NeutralInstr>([
-          get(names),
-          ...entryField(d, at, PROP_ENTRY_FIELD.seq),
-          ...key,
-          { op: "value.from_object" },
-          { op: "sequence.set", type: d.vectorArrayTypeIdx },
-        ]),
+        ...entryFlag(d, at, flags.literalName),
+        { op: "i32.eqz" },
+        ifEmpty<NeutralInstr>(refuseUnlessName(d, at, SCAN_DEPTH + 2, 1)),
+        get(names),
+        ...entryField(d, at, PROP_ENTRY_FIELD.seq),
+        ...entryValue(d, at, PROP_ENTRY_FIELD.key),
+        { op: "sequence.set", type: d.vectorArrayTypeIdx },
+        ...increment(count),
       ]),
     ]),
   ];
 }
 
-/** Closes the gaps numbers without a listed name leave, and returns the list. */
+/** Each live entry has a distinct creation number below span. A full snapshot has no gaps to close. */
 function returnNames(d: PlainObjectOperands, { names, cursor, span, count }: Slots): NeutralInstr[] {
   const name: NeutralInstr[] = [get(names), get(cursor), { op: "sequence.get", type: d.vectorArrayTypeIdx }];
-  return [
+  const compact: NeutralInstr[] = [
     n(0),
     set(count),
     n(0),
@@ -147,6 +140,12 @@ function returnNames(d: PlainObjectOperands, { names, cursor, span, count }: Slo
       ]),
       ...increment(cursor),
     ]),
+  ];
+  return [
+    get(count),
+    get(span),
+    { op: "i32.ne" },
+    ifEmpty<NeutralInstr>(compact),
     get(count),
     get(names),
     { op: "object.non_null" },

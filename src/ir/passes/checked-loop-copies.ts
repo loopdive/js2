@@ -3,6 +3,7 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { LabelRanges, LoopCopy, OwnSlots, type CopyLabels, withoutInstructions } from "../analysis/loop-copies.js";
 import type { IrLoop } from "../analysis/slot-ssa.js";
+import type { StringFill } from "../analysis/string-fill.js";
 import type { UnprovenBounds } from "../analysis/unproven-bounds.js";
 import { labelOf } from "../core/labels.js";
 import {
@@ -17,6 +18,7 @@ import {
 import { statementIf } from "../core/statements.js";
 import { forkAllocInInstr } from "./alloc-discipline.js";
 import type { EmitCheck } from "./bound-checks.js";
+import { fillString } from "./fill-string.js";
 import { renameInstrOperands } from "./inline-small.js";
 import { F64, NewValues } from "./new-values.js";
 import { rewriteBuffer } from "./rewriting.js";
@@ -33,6 +35,7 @@ export interface UnprovenLoop {
 
 export interface CheckedLoop extends UnprovenLoop {
   readonly check: EmitCheck;
+  readonly fill?: StringFill;
 }
 
 /** `fn` with each of `loops` in two copies. Without `allocations` it is only good for a look at its ranges. */
@@ -56,7 +59,7 @@ export function withChecks(fn: IrFunction, loops: readonly CheckedLoop[], alloca
 
 /** The check, and the copies behind it. The first one keeps the values of the loop. */
 function inTwoCopies(
-  { loop, unproven: { bounds, computations }, variables, labels, check }: CheckedLoop,
+  { loop, unproven: { bounds, computations }, variables, labels, check, fill }: CheckedLoop,
   second: SecondCopy,
   slots: IrSlotDef[],
   values: NewValues,
@@ -66,7 +69,8 @@ function inTwoCopies(
   const { cond, replaced } = check(bounds, loop, values, out);
   const own = new OwnSlots(slots, "checked", () => values.next(), loop);
   for (const [slot, isHandedBack] of variables) own.add(slot, F64, isHandedBack);
-  const first = onOwnSlots(renameInstrOperands(kept, replaced), own, labels);
+  const run = (body: IrInstr) => onOwnSlots(renameInstrOperands(body, replaced), own, labels);
+  const first = fill ? fillString(fill, loop, bounds[0]!, values, run) : run(kept);
   out.push({ ...statementIf(cond, first, second.of(kept)), site: loop.site });
   return out;
 }

@@ -59,6 +59,7 @@ export interface NodeImport extends Taking {
 const GLOBALS: readonly { name: string; id: string; member?: string; statement: string }[] = [
   { name: PROCESS, id: PROCESS, statement: `import ${PROCESS} from` },
   { name: "Buffer", id: "buffer", member: "Buffer", statement: "import { Buffer } from" },
+  { name: "URLPattern", id: "url", member: "URLPattern", statement: "import { URLPattern } from" },
 ];
 
 /** What a program takes of one module. */
@@ -179,7 +180,7 @@ function notProvided<Import extends NodeImport>(
     return own === undefined || ofGlobalObject || !suffices(own, members, source);
   });
   const ids = new Set(beyond.map(({ id }) => id));
-  if ([...ids].some(usesProcess)) ids.add(PROCESS);
+  if (usesProcess(ids)) ids.add(PROCESS);
   return imports.filter(({ id }) => ids.has(id));
 }
 
