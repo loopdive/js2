@@ -9,6 +9,7 @@ import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-prog
 import { CALLED_BY_PAGE, type LibraryPart, pageGlobal, pageLibrary, type PageNames } from "./page-library.js";
 import type { MemberKind } from "./page-objects.js";
 import { isAccess, partsOf, runTimeNames } from "./page-names.js";
+import { sendsOnlyLiterals } from "./page-scalars.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
 
 /** The methods that answer an iterator. */
@@ -261,17 +262,24 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   return { warnings, joined: { files, globals, members, realm, statics, probed, mirrored, replaced, parts } };
 }
 
-/** Joins the page library to the program. */
-export function joinPage({ files, nameOf }: JavaScriptProgram, use: JoinedPage, jsStrings = false): void {
+/** Joins the page library and returns the entry it needs for host callbacks. */
+export function joinPage(
+  { files, nameOf }: JavaScriptProgram,
+  use: JoinedPage,
+  jsStrings = false,
+  source?: ts.SourceFile,
+): string {
   for (const [file, globals] of use.files) {
     const names = [...globals].map((name) => `${pageGlobal(name)} as ${name}`).join(", ");
     // Behind the program's own text, whose lines stay where they are.
     files[nameOf(file)] += `\nimport { ${names} } from "${PAGE_LIBRARY}";\n`;
   }
-  files[PAGE_LIBRARY] = pageLibrary(use, jsStrings);
+  const scalar = !!source && sendsOnlyLiterals(source, use);
+  files[PAGE_LIBRARY] = pageLibrary(use, jsStrings, scalar);
+  return scalar ? "" : PAGE_ENTRY;
 }
 
 /** The typed export through which the page calls a function of the program. */
-export const PAGE_ENTRY = `import { ${CALLED_BY_PAGE} } from "${PAGE_LIBRARY}";
+const PAGE_ENTRY = `import { ${CALLED_BY_PAGE} } from "${PAGE_LIBRARY}";
 export function ${CALL_BACK}(number: number): void { ${CALLED_BY_PAGE}(number); }
 `;
