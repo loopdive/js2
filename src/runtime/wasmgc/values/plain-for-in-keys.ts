@@ -4,11 +4,14 @@
  * enumerable property: its own enumerable names in creation order. Nothing inherited can be listed then, and nothing
  * can be hidden, so no list of seen keys is needed. Every other receiver takes the general walk behind this.
  */
+import { NATIVE_STRING_MAX_LENGTH } from "../../../shared/contracts/longest-string.js";
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   block,
   objectIs,
+  objectAs,
+  recordGet,
   i32Const as n,
   i32Local,
   ifEmpty,
@@ -176,32 +179,66 @@ export function plainForInKeys(d: PlainObjectOperands, first: number): { locals:
   };
 }
 
+/** With nonempty names every selected entry after the first costs one
+ * separator, independent of order. An empty name or overflow needs the
+ * original order and its original exception site. Both addends are at
+ * most the string limit, so the sum fits in a signed word. */
+function addName(d: PlainObjectOperands, at: Omit<Slots, "names" | "span">, string: number): NeutralInstr[] {
+  return [
+    ...entryField(d, at, PROP_ENTRY_FIELD.key),
+    objectAs(string),
+    recordGet(string, 0),
+    // The incoming length is already in count, so its parameter can hold the current key length.
+    tee(1),
+    { op: "i32.eqz" },
+    { op: "br_if", depth: SCAN_DEPTH + 1 },
+    get(at.count),
+    get(at.count),
+    { op: "i32.eqz" },
+    { op: "i32.eqz" },
+    { op: "i32.add" },
+    get(1),
+    { op: "i32.add" },
+    tee(at.count),
+    n(NATIVE_STRING_MAX_LENGTH),
+    { op: "i32.gt_u" },
+    { op: "br_if", depth: SCAN_DEPTH + 1 },
+  ];
+}
+
 /** Order is immaterial when the only action is to count truthy data. On a
  * miss no accessor or conversion with user effects has run. */
 export function countTruthyEntries(
   d: PlainObjectOperands,
   truth: FuncHandle | undefined,
+  string?: number,
 ): { locals: LocalDef[]; body: NeutralInstr[] } {
   if (truth === undefined) return { locals: [], body: [n(-1)] };
-  const { locals, at } = localSlotTable(1, { ...receiverSlots(d), count: i32Local("plainCount") });
+  const { locals, at } = localSlotTable(string === undefined ? 1 : 2, {
+    ...receiverSlots(d),
+    count: i32Local("plainCount"),
+  });
   const { owner, count } = at;
+  const test: NeutralInstr[] = [...entryValue(d, at, PROP_ENTRY_FIELD.value), { op: "call", funcIdx: truth }];
+  const step: NeutralInstr[] =
+    string === undefined
+      ? [get(count), ...test, { op: "i32.eqz" }, { op: "i32.eqz" }, { op: "i32.add" }, set(count)]
+      : [...test, ifEmpty<NeutralInstr>(addName(d, at, string))];
   return {
     locals,
     body: [
       block([
         ...admitReceiver(d, at),
+        ...objectField(d, owner, OBJECT_FIELD.props),
+        { op: "object.is_null" },
+        { op: "br_if", depth: 0 },
+        ...(string === undefined ? [] : [get(1), set(count)]),
         ...eachEntry(d, at, owner, [
           ...refuseUnlessData(d, at, SCAN_DEPTH),
           ...entryField(d, at, PROP_ENTRY_FIELD.key),
           objectIs(d.propertySymbolType),
           { op: "br_if", depth: SCAN_DEPTH },
-          get(count),
-          ...entryValue(d, at, PROP_ENTRY_FIELD.value),
-          { op: "call", funcIdx: truth },
-          { op: "i32.eqz" },
-          { op: "i32.eqz" },
-          { op: "i32.add" },
-          set(count),
+          ...step,
         ]),
         get(count),
         { op: "return" },

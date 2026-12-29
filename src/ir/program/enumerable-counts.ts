@@ -12,9 +12,11 @@ import { booleanOf, F64, i32Const } from "./dynamic-value-types.js";
 
 type Lower = (run: readonly IrInstr[]) => IrInstr[];
 
-function walksList(loop: IrInstrForLoop, slot: number, length: IrValueId) {
+/** The condition, lookup and increment all use the same local cursor. */
+export function walksList(loop: IrInstrForLoop, slot: number, length: IrValueId, keys: IrValueId) {
   if (loop.params?.length || loop.cond.length !== 2) return false;
   const [index, test] = loop.cond;
+  const [read, key] = loop.body;
   return (
     index?.kind === "slot.read" &&
     index.slotIndex === slot &&
@@ -23,36 +25,41 @@ function walksList(loop: IrInstrForLoop, slot: number, length: IrValueId) {
     test.lhs === index.result &&
     test.rhs === length &&
     test.result === loop.condValue &&
+    read?.kind === "slot.read" &&
+    read.slotIndex === slot &&
+    key?.kind === "call" &&
+    calledIntrinsic(key) === "js.object.key-list-get" &&
+    key.args[0] === keys &&
+    key.args[1] === read.result &&
     unitIncrement(loop.update, slot, "i32")
   );
 }
 
-/** Only a lexical iteration key, immediately read on the same receiver on presence. */
-function countsEntry(loop: IrInstrForLoop, index: number, keys: IrValueId, owner: IrValueId, count: number) {
-  const [read, key, has, visit] = loop.body;
+export function listedEntry(loop: IrInstrForLoop, owner: IrValueId) {
+  const [, key, has, visit] = loop.body;
   if (
     loop.body.length !== 4 ||
-    read?.kind !== "slot.read" ||
-    read.slotIndex !== index ||
-    key?.kind !== "call" ||
-    calledIntrinsic(key) !== "js.object.key-list-get" ||
-    key.args[0] !== keys ||
-    key.args[1] !== read.result ||
     has?.kind !== "call" ||
     calledIntrinsic(has) !== "js.object.has" ||
     has.args[0] !== owner ||
-    has.args[1] !== key.result ||
+    has.args[1] !== key!.result ||
     visit?.kind !== "if.stmt" ||
     visit.cond !== has.result ||
-    visit.else.length ||
-    visit.then.length !== 3
+    visit.else.length
   )
-    return false;
-  const [get, truth, hit] = visit.then;
+    return;
+  return { key: key!.result, body: visit.then };
+}
+
+/** Only a lexical iteration key, immediately read on the same receiver on presence. */
+function countsEntry(loop: IrInstrForLoop, owner: IrValueId, count: number) {
+  const entry = listedEntry(loop, owner);
+  if (!entry || entry.body.length !== 3) return false;
+  const [get, truth, hit] = entry.body;
   if (
     get?.kind !== "dyn.member_get" ||
     get.recv !== owner ||
-    get.key !== key.result ||
+    get.key !== entry.key ||
     truth?.kind !== "dyn.truthy" ||
     truth.value !== get.result ||
     hit?.kind !== "if.stmt" ||
@@ -103,8 +110,8 @@ function reduction(fn: IrFunction) {
   const owner = keys.args[0]!;
   if (
     !fn.params.some((p) => p.value === owner) ||
-    !walksList(loop, index.slotIndex, len.result) ||
-    !countsEntry(loop, index.slotIndex, keys.result, owner, init.slotIndex)
+    !walksList(loop, index.slotIndex, len.result, keys.result) ||
+    !countsEntry(loop, owner, init.slotIndex)
   )
     return;
   return { owner, loop, slot: init.slotIndex, end: instrs.indexOf(read) };

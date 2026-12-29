@@ -7,6 +7,7 @@ import { suspendsFunction } from "../core/node-questions.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { loopReadPairs } from "./loop-read-pairs.js";
+import { joinsTruthyKeys } from "./joined-keys.js";
 import { indexedWord } from "./indexed-word.js";
 import { guardedStringScan } from "./guarded-string-scans.js";
 import { atPlaceOf } from "./expansion-places.js";
@@ -115,9 +116,17 @@ export function memberBuffers(
   const synchronous = !suspendsFunction(fn);
   const inLoops = synchronous && !b.guardsKeys && loopReads.size > 0;
   const expand = inLoops ? loopReadPairs(b, isLoopIndex, lower) : lower;
-  const one = (instr: IrInstr) => {
+  const one = (instr: IrInstr): IrInstr[] => {
     const ordinary = expand(instr);
     if (!synchronous || instr.kind !== "for.loop") return ordinary;
+    if (
+      inLoops &&
+      ordinary.length === 1 &&
+      ordinary[0]?.kind === "for.loop" &&
+      joinsTruthyKeys(instr, b.definitions) &&
+      !forcesMiss()
+    )
+      return [{ ...ordinary[0], joinsTruthyKeys: true }];
     return (
       indexedWord(fn, instr, b, ordinary) ?? guardedStringScan(instr, b, parameters, useCounts, ordinary) ?? ordinary
     );
