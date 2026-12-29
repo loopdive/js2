@@ -57,6 +57,7 @@ const processParts = (mentions: Mentions): readonly string[] =>
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["util", ["internal/util/comparisons", ...WARNINGS]],
   ["assert", ["internal/util/comparisons"]],
+  ["domain", ["internal/promise_hooks"]],
   ["internal/fs/glob", ["internal/deps/minimatch/index"]],
   // The files of the algorithms whose keys js2 can make.
   ["internal/crypto/webcrypto", ["webidl", "mac", "aes", "hkdf", "pbkdf2"].map((name) => `internal/crypto/${name}`)],
@@ -265,17 +266,26 @@ const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonl
   process: library.runtime("process")!,
   bindingNames: library.bindingNames(),
   binding(name) {
-    // The three lazy cpSync methods share the fs binding with every file
-    // operation. Only Node's synchronous copier and direct binding users
-    // can call them. Test the actual module graph, including namespace uses.
-    if (name === "fs/copy" && !files.some(({ id }) => id === "internal/fs/cp/cp-sync" || id === BINDINGS_MODULE))
-      return undefined;
+    // Keep optional binding code only with its Node caller or direct binding access.
+    const caller = OPTIONAL_BINDINGS.get(name);
+    if (caller && !files.some(({ id }) => id === caller || id === BINDINGS_MODULE)) return undefined;
     return bindingSource(library, name);
   },
 });
 
+const OPTIONAL_BINDINGS = new Map([
+  ["fs/copy", "internal/fs/cp/cp-sync"],
+  ["async_wrap/hooks", "internal/promise_hooks"],
+]);
+
 /** Every member of the modules `ids`. */
 export const wholeModules = (ids: Iterable<string>): ModuleUses => new Map([...ids].map((id) => [id, "all"]));
+
+/** Only createHook installs Promise observers. AsyncLocalStorage uses the continuation frame. */
+export function observesPromises(modules: ModuleUses): boolean {
+  const hooks = modules.get("async_hooks");
+  return hooks === "all" || !!hooks?.has("createHook");
+}
 
 /** What a program that takes `modules` holds of the library. */
 export const shippedFiles = (
@@ -287,6 +297,7 @@ export const shippedFiles = (
   // Copying buffer's enumerable properties reads File even when the program
   // never mentions its name. Keep the providers recorded by defineLazyProperties.
   const roots = new Set(modules.keys());
+  if (observesPromises(modules)) roots.add("internal/promise_hooks");
   if (modules.get("buffer") === "all") {
     for (const { name } of library.file("buffer")?.lazyExports ?? []) {
       if (loadsHere(library, name)) roots.add(name);

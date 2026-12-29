@@ -19,6 +19,7 @@ import {
 const OWN_FUNCTIONS = {
   __js2wasm_async_context: (): undefined => undefined,
   __js2wasm_has_slot: (): boolean => false,
+  __js2wasm_promise_hooks: (): void => {},
   __js2wasm_run_jobs: (): void => {},
   __js2wasm_slot: (): undefined => undefined,
   __js2wasm_track_rejections: (): void => {},
