@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { arrayIndexOfKey } from "../../../shared/contracts/array-index.js";
 import { localGet, localSet, i32Const } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -28,6 +29,7 @@ import {
 } from "./fresh-literal-definitions.js";
 
 export interface LiteralTableSlots {
+  readonly forIn: boolean;
   readonly literal?: number;
   readonly define?: number;
   readonly element?: number;
@@ -132,7 +134,7 @@ const literalTable = (
           d.propEntry,
           [code.instruction(key) as NeutralInstr, { op: "object.as", type: COMPARABLE_OBJECT }],
           [localGet(first + seq)],
-          plain,
+          d.forIn && arrayIndexOfKey(text) === undefined ? plain | flags.literalName : plain,
           seq,
         ),
       ],

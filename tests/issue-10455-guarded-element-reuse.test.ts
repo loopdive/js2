@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, expect, it } from "vitest";
-import { finalIr } from "../scripts/annotate-ir.mts";
-import { functionContents } from "../src/ir/analysis/function-contents.js";
-import { irOrdinaryObjectCallableDeclaration } from "../src/ir/runtime/ordinary-object-callables.js";
-import { withForcedMisses } from "../src/shared/contracts/forced-misses.js";
-import { type Backend, buildNumberProgram } from "./helpers/number-programs.js";
-import { expectedTexts, textProgram } from "./helpers/text-programs.js";
+import { describe } from "vitest";
+import type { Backend } from "./helpers/number-programs.js";
+import { testSharedProbe } from "./helpers/shared-read-probes.js";
 
 const scan = `
 function pick(a, start) {
@@ -58,38 +54,6 @@ const cases = {
     for(let i=0;i<2;i++) if(a[i]) n=+a[++i];
     return ""+n;`,
 };
-const names = Object.keys(cases);
-const source = textProgram(scan, Object.values(cases));
-const expected = expectedTexts(source, names.length);
-function probes(backend: Backend) {
-  const { ir } = finalIr("input.js", source, backend);
-  return ir.functions
-    .filter((fn) => fn.name.startsWith("pick"))
-    .flatMap((fn) => {
-      const ops = functionContents(fn);
-      const checks = ops
-        .ofKind("call")
-        .filter((c) => irOrdinaryObjectCallableDeclaration(c.target)?.feature === "js.object.dense-element");
-      expect(checks.length).toBeLessThanOrEqual(1);
-      return checks.map((c) => {
-        const miss = ops.ofKind("unary").find((op) => op.op === "ref.is_null" && op.rand === c.result);
-        return ops.ofKind("if").filter((branch) => branch.cond === miss?.result).length;
-      });
-    });
-}
 describe.each<Backend>(["wasmgc", "linear"])("#10455 repeated elements (%s)", (backend) => {
-  it("uses one dense check across both reads", () => {
-    const reads = probes(backend);
-    expect(reads.length).toBeGreaterThan(0);
-    expect(new Set(reads)).toEqual(new Set([2]));
-    expect(withForcedMisses({ every: 1, first: 0 }, () => probes(backend))).toEqual([]);
-  });
-  const answers = buildNumberProgram(source, backend).then(({ value, run }) => [
-    value,
-    ...names.slice(1).map(() => run()),
-  ]);
-  it.each(names)("%s", async (name) => {
-    const i = names.indexOf(name);
-    expect((await answers)[i]).toBe(expected[i]);
-  });
+  testSharedProbe(backend, scan, cases, ["pick"], "js.object.dense-element");
 });

@@ -1330,6 +1330,7 @@ export function requireCompletedNativeRuntimeSlots(
               ...storage,
               literal,
               define,
+              forIn: intrinsicIndex("js.object.for-in-keys") !== undefined,
               fields: firstSlot(k.layouts.object),
               element: batchElement,
               boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
