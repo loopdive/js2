@@ -35,7 +35,7 @@ export interface CommonJsLinks {
   readonly entryIsEsModule: boolean;
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
-  /** Only a private node graph can supply names inside its virtual root. */
+  /** Guest filenames in a WASI command or a project with an instance-local filesystem. */
   readonly paths?: { readonly filename: string; readonly resolve: (relative: string) => string | undefined };
 }
 
