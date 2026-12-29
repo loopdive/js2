@@ -176,7 +176,7 @@ function readBytes(tag, length) {
 `;
 
 /** How the program's side of `page-abi.ts` sends values and reads them. Nothing here runs code of the program. */
-const LINE = (parts: ReadonlySet<LibraryPart>, prototyped: boolean, jsStrings: boolean): string => `
+const LINE = (parts: ReadonlySet<LibraryPart>, prototyped: boolean, jsStrings: boolean, scalar: boolean): string => `
 /** The compiler puts the import in place of a call of this, whose argument it must see to be a number. */
 function ${EXCHANGE_CALL}(number) { return number; }
 ${TEXT_CALL_TYPES}
@@ -231,12 +231,16 @@ function write(value) {
   else if (value === undefined) writeHead(${TAG.undefined}, 0);
   else if (value === null) writeHead(${TAG.null}, 0);
   else if (typeof value === "boolean") writeHead(value ? ${TAG.true} : ${TAG.false}, 0);
-  else if (value instanceof PageObject) writeHead(${TAG.object}, value.${B}id);
+${
+  scalar
+    ? ""
+    : `  else if (value instanceof PageObject) writeHead(${TAG.object}, value.${B}id);
   else if (typeof value === "function") writeHead(${TAG.function}, numberOf(value));
 ${parts.has("bytes") ? BYTES.send : ""}  else if (value instanceof Tagged) {
     writeHead(value.tag, 0);
     write(value.content);
-  } else writeList(value);
+  } else writeList(value);`
+}
 }
 
 function readText(length) {
@@ -311,7 +315,7 @@ const replaceable = (name: string): string => `Object.defineProperty(globalThis,
 const windowGlobal = (name: string): string =>
   `Object.defineProperty(objectOf(${WINDOW}), "${name}", { configurable: true, get: () => ${name} });`;
 
-export function pageLibrary(names: PageNames, jsStrings = false): string {
+export function pageLibrary(names: PageNames, jsStrings = false, scalar = false): string {
   const { globals, members: used, realm, statics, probed, mirrored, replaced, parts } = names;
   const when = (part: LibraryPart, text: string, otherwise = ""): string => (parts.has(part) ? text : otherwise);
   const isExtended = parts.has("subclasses");
@@ -335,10 +339,10 @@ export function pageLibrary(names: PageNames, jsStrings = false): string {
   return `
 ${pageObjects({ members, accessors: prototype, symbols, hasNames: parts.has("names"), hasPrototypes })}
 
-${LINE(parts, hasPrototypes, jsStrings)}
+${LINE(parts, hasPrototypes, jsStrings, scalar)}
 const objects = ${when("names", "slots()", "[]")};
 const functions = [];
-const numbers = new Map();
+${scalar ? "" : "const numbers = new Map();"}
 
 function run(operation, object, name, args${owner}) {
 ${when("listeners", LISTENERS.options)}${members.has("forEach") ? BOUND_CALLBACK : ""}  const id = object.${B}id;
@@ -373,7 +377,10 @@ function objectOf(id) {
   return (objects[id] ??= ${hasPrototypes ? 'pageObject(id, prototypeOf(id, ""))' : "pageObject(id)"});
 }
 
-function numberOf(value) {
+${
+  scalar
+    ? "function toPage(value) { return value; }"
+    : `function numberOf(value) {
   let number = numbers.get(value);
   if (number === undefined) {
     number = functions.push(value) - 1;
@@ -390,6 +397,7 @@ ${hasPrototypes ? PROTOTYPES.toPage : ""}  if (typeof value !== "object" || valu
   if (value instanceof Error) return errorToPage(value);
 ${when("listeners", LISTENERS.toPage)}${when("bytes", BYTES.toPage)}${when("iterators", ITERATORS.toPage)}  const entries = Object.keys(value).flatMap((key) => [key, toPage(value[key])]);
   return new Tagged(${TAG.record}, ${when("conversions", "addConversions(entries, value)", "entries")});
+}`
 }
 
 function recordOf(entries) {
@@ -515,7 +523,10 @@ function ${RUN_REALM_JOBS}() {}
 /** A call of the page ends with the promise jobs it queued, unless code of the program waits for the page. */
 export function ${CALLED_BY_PAGE}(number) {
   try {
-    const [self, ...args] = askEmpty(${operation("arguments")}, 0, "");
+    const packet = askEmpty(${operation("arguments")}, 0, "");
+    // The host sends a dense list starting with the receiver. Keep JS iteration out of this protocol.
+    const self = packet[0], args = [];
+    for (let i = 1; i < packet.length; i++) args[i - 1] = packet[i];
     const called = functions[number];
     const answer = ${when("listeners", LISTENERS.called, "called.apply(self, args)")};
     // The page takes no object of the program as an answer.

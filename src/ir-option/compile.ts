@@ -52,7 +52,7 @@ import { defineText, type FileOrigin, type FileOrigins, type Locate, placeToThro
 import { withPythonModules } from "../compiler/python-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
-import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
+import { joinPage, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts, generateImportsHelper } from "../compiler/output.js";
 import { packageOfFile } from "../resolve/module-specifiers.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
@@ -634,7 +634,8 @@ async function prepareForIr(
     !options.webgpu
       ? joinDirectDom(javaScript, page, options.domBatching ?? true, options.domCommandBuffer === true)
       : undefined;
-  if (page && !directPage) joinPage(javaScript, page, !!intl || options.jsStringBuiltins);
+  const script = isLoneText(program) && !isPython ? ast.entryFile : undefined;
+  const more = page && !directPage ? joinPage(javaScript, page, !!intl || options.jsStringBuiltins, script) : "";
   const runsLater = mayRunLater(ast);
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
   // await at its top level, and the top-level bindings of a script that another file runs have no storage.
@@ -649,7 +650,7 @@ async function prepareForIr(
         javaScript,
         targets,
         queues,
-        { callsMain, more: page && !directPage ? PAGE_ENTRY : "" },
+        { callsMain, more },
         intl ? { ...options, jsStringBuiltins: true } : options,
         component?.handles,
       )

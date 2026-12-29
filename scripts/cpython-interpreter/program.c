@@ -7,6 +7,10 @@
 
 #include "files.h"
 
+#ifdef Py_CAN_START_THREADS
+#error "Python.h advertises threads but the guest's pthread_create returns ENOSYS"
+#endif
+
 PyMODINIT_FUNC PyInit_zlib(void);
 PyMODINIT_FUNC PyInit__bz2(void);
 PyMODINIT_FUNC PyInit__lzma(void);

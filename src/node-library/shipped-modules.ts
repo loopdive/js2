@@ -10,6 +10,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "assert/strict",
   "async_hooks",
   "buffer",
+  "child_process",
   "constants",
   "crypto",
   "diagnostics_channel",
@@ -60,9 +61,11 @@ export function shippedModule(
   specifier: string,
   hasSystem: boolean,
   privateFs: NodeImportOptions["privateFs"] = false,
+  forNode = false,
 ): string | undefined {
   const id = specifier.replace(/^node:/, "");
   if (id === specifier && WITH_SCHEME.has(id)) return undefined;
+  if (id === "child_process") return forNode && !hasSystem ? id : undefined;
   if (privateFs && FILE_MODULES.has(id)) return id;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
