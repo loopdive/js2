@@ -1,58 +1,68 @@
 // <benchmark-targets></benchmark-targets>
 //
-// (#10056) Chooses what the benchmarks of a page show: every target side by side, or one of them. The choice is in the
-// URL (`?target=native`, `?target=all`), so a link keeps it; without one it is linear memory, js2's main target. The
-// targets and their names are those of the conformance pages.
+// (#10056) Chooses which WebAssembly the benchmarks of a page show beside the native program: linear memory or WasmGC, in
+// V8 or in Wasmtime. The choice is in the URL (`?target=wasmgc&engine=wasmtime`), so a link keeps it.
 import { element } from "./benchmark-bar.js";
-import { TARGETS, targetIn, withTarget } from "./benchmark-speed-data.js";
+import { CHOICES, choiceIn, withChoice } from "./benchmark-speed-data.js";
 
-const CHANGED = "benchmark-target-changed";
+const CHANGED = "benchmark-choice-changed";
 
-/** The key of the chosen target, or null for all of them. */
-export const chosenTarget = () => targetIn(location.href);
-
-/** Calls `show` with the chosen target, now and after every change. */
-export function whenTargetChosen(show) {
-  addEventListener(CHANGED, () => show(chosenTarget()));
-  show(chosenTarget());
+/** Calls `show` with what is chosen, now and after every change. */
+export function whenChosen(show) {
+  addEventListener(CHANGED, () => show(choiceIn(location.href)));
+  show(choiceIn(location.href));
 }
 
 const STYLE = `
-  :host { display: block; }
+  :host { display: flex; flex-wrap: wrap; gap: 12px; }
   div {
     display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px;
     border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.2)); border-radius: 10px; background: var(--bg);
   }
+  span { align-self: center; padding: 0 4px 0 10px; font: 12px var(--mono, monospace); color: var(--fg-faint); }
   button {
     padding: 8px 16px; border: 0; border-radius: 7px; background: none; cursor: pointer;
     font: 12px var(--mono, monospace); color: var(--fg-faint);
   }
   button:hover, button[aria-pressed="true"] { color: var(--fg); }
   button[aria-pressed="true"] { background: var(--surface-hover, rgba(255, 255, 255, 0.1)); }
-  @media (max-width: 640px) { button { padding: 8px 10px; } }
+  @media (max-width: 640px) {
+    :host { gap: 6px; }
+    button { padding: 8px; font-size: 11px; }
+    span { display: none; }
+  }
 `;
+
+/** The visible name of each part. */
+const NAMES = { target: "WebAssembly", engine: "in" };
+
+/** A button for each value of one part of the choice. */
+function buttonGroup([part, values]) {
+  const buttons = Object.entries(values).map(([value, { label }]) => {
+    const button = element("button", "", label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      const choice = { ...choiceIn(location.href), [part]: value };
+      history.replaceState(history.state, "", withChoice(location.href, choice));
+      dispatchEvent(new Event(CHANGED));
+    });
+    whenChosen((choice) => (button.ariaPressed = String(choice[part] === value)));
+    return button;
+  });
+  const group = element("div", "", element("span", "", NAMES[part]), ...buttons);
+  group.role = "group";
+  group.ariaLabel = part === "engine" ? "WebAssembly engine" : "WebAssembly memory";
+  return group;
+}
 
 class BenchmarkTargets extends HTMLElement {
   connectedCallback() {
     if (this.shadowRoot) return;
-    const choices = [[null, "All"], ...Object.entries(TARGETS).map(([target, { label }]) => [target, label])];
-    const buttons = choices.map(([target, label]) => {
-      const button = element("button", "", label);
-      button.type = "button";
-      button.addEventListener("click", () => {
-        history.replaceState(history.state, "", withTarget(location.href, target));
-        dispatchEvent(new Event(CHANGED));
-      });
-      return button;
-    });
-    const group = element("div", "", ...buttons);
-    group.role = "group";
-    group.ariaLabel = "Compiled to";
-    this.attachShadow({ mode: "open" }).append(element("style", "", STYLE), group);
-    whenTargetChosen((chosen) => {
-      for (const [index, [target]] of choices.entries()) buttons[index].ariaPressed = String(target === chosen);
+    const groups = Object.entries(CHOICES).map(buttonGroup);
+    this.attachShadow({ mode: "open" }).append(element("style", "", STYLE), ...groups);
+    whenChosen((choice) => {
       for (const link of document.querySelectorAll('a[href*="benchmarks/performance.html"]'))
-        link.href = withTarget(link.href, chosen);
+        link.href = withChoice(link.href, choice);
     });
   }
 }

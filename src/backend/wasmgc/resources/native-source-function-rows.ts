@@ -8,7 +8,7 @@ import {
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import {
   buildBuiltInNameDefinition,
-  hasSourceClosureLayout,
+  buildSourceClosureLayoutDefinition,
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildLinkConstructorHeritageDefinition,
@@ -87,10 +87,7 @@ export function sourceFunctionRows(
     },
     "js.object.has-source-closure-layout": {
       signature: { params: [EXTERNREF], results: [I32] },
-      body: ({ kernel }, tx) => ({
-        locals: [],
-        body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(nativeBuiltinFunctionOperands(tx, kernel))],
-      }),
+      body: ({ kernel }, tx) => buildSourceClosureLayoutDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
     },
     "js.object.is-constructor": {
       signature: { params: [EXTERNREF], results: [I32] },

@@ -132,6 +132,8 @@ export const PROMISE_STATE = Object.freeze({ pending: 0, fulfilled: 1, rejected:
  * `unhandledRejection` needs it. A name no program binds.
  */
 export const TRACK_REJECTIONS_ENTRY = "__js2wasm_track_rejections";
+/** The realm's init, before, after and settled functions, in that order. */
+export const PROMISE_HOOKS_ENTRY = "__js2wasm_promise_hooks";
 
 /**
  * (#9540) js2's own function that sets the async context of the running code and answers the one before: Node's

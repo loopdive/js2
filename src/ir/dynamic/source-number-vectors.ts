@@ -58,6 +58,8 @@ import { type NumberConsumption, numberConsumers } from "./number-consumers.js";
 import { vectorElements } from "./number-vector-elements.js";
 import type { VectorGroup } from "./vector-uses.js";
 import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
+import { projectedScans } from "./projected-scans.js";
+import { projectedTables, type ColumnOf } from "./projected-tables.js";
 import { moduleNumberBuffers, type ModuleVariables } from "./module-number-buffers.js";
 import {
   NO_NUMBER_BUFFERS,
@@ -69,7 +71,8 @@ import { parameterOwner, vectorMethodCalls } from "./vector-method-calls.js";
 import { elementNameOf, iteratedAs } from "./vector-iteration.js";
 import { sharedVectors, vectorPlaces } from "./vector-places.js";
 
-export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsArguments"> {
+export interface SourceNumberVectors
+  extends Pick<NumberConsumption, "convertsArguments">, ReturnType<typeof projectedScans> {
   /** `expression` is a number vector: what allocates it, or a name every value of which is one. */
   readonly isVector: (expression: ts.Expression) => boolean;
   /** (#9302) The parameter or the result is a number vector. */
@@ -83,6 +86,7 @@ export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsAr
   readonly isDynamic: (expression: ts.Expression) => boolean | undefined;
   /** (#8886) The arrays that are memory of numbers. */
   readonly buffers: SourceNumberBuffers;
+  readonly columnOf: ColumnOf;
   /**
    * (#8993) Both operands are numbers that may stand for missing elements: then they are equal if both are NaN. They
    * are numbers only because {@link areComparable} said that neither is NaN for another reason.
@@ -131,6 +135,9 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   holdsNumbers: () => false,
   isDynamic: () => undefined,
   buffers: NO_NUMBER_BUFFERS,
+  columnOf: () => undefined,
+  scanOf: () => undefined,
+  scanWrite: () => undefined,
   equatesMissing: () => false,
   readsNumber: () => false,
   mayReadNumber: () => false,
@@ -245,6 +252,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       !prototypesArePristine("Array", files, (key) => isTypedNumber(key) || isNumberOrMissing(key)),
   );
   const bufferIn = moduleNumberBuffers(program);
+  const columnOf = projectedTables(program);
   const buffers = sourceNumberBuffers({
     sourceFiles,
     oracle,
@@ -390,12 +398,13 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
         const place = owner && inPlaceCall(owner);
         return place !== undefined && isArray(place.receiver);
       }
-      return isMemberRead(node) && isArray(node.expression);
+      return isMemberRead(node) && (columnOf(node) !== undefined || isArray(node.expression));
     };
   const readsArrayNumber = reads(holdsNumbers, (call) => isNumberCall(call));
   const readsNumber = (expression: ts.Expression): boolean => {
-    if (!readsArrayNumber(expression)) return false;
     const node = skipOuterExpressions(expression);
+    if (columnOf(node)) return true;
+    if (!readsArrayNumber(expression)) return false;
     return !ts.isElementAccessExpression(node) || isVector(node.expression) || !buffers.answersUndefined(node);
   };
   const mayAnswerNumber = (call: ts.CallExpression): boolean =>
@@ -416,6 +425,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       return ts.isElementAccessExpression(expression) && buffers.memoryOf(expression.expression) ? true : undefined;
     },
     buffers,
+    columnOf,
+    ...projectedScans(program, isNumber, () => !mayInheritElements(sourceFiles)),
     equatesMissing: (operation) =>
       isEqualityOperator(operation.operatorToken.kind) &&
       [operation.left, operation.right].every((side) => isNumber(side) && mayBeMissing(side)) &&

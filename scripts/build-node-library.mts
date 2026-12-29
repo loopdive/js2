@@ -29,7 +29,9 @@ function generated(): string {
   const library = new NodeLibrary(CHECKOUT);
   const missing = [...SHIPPED_MODULES].filter((id) => !provides(library, id));
   if (missing.length > 0) throw new Error(`js2 does not provide ${missing.join(", ")}`);
-  const whole = shippedFiles(library, wholeModules([...SHIPPED_MODULES, ...PROCESS_MODULES]), () => true);
+  // CommonJS globals need the Web Crypto and Web Streams constructors and internal/util's lazy getter.
+  const modules = wholeModules([...SHIPPED_MODULES, ...PROCESS_MODULES, "internal/crypto/webcrypto", "stream/web"]);
+  const whole = shippedFiles(library, modules, () => true, ["globals"]);
   // Where a program asks for less than all, a stand-in is there for Node's file.
   const standIns = whole.files.map(({ id }) => library.file(id)!).filter(({ standIn }) => standIn);
   const alone = [...SHIPPED_MODULES].map((id) => shippedFiles(library, wholeModules([id]), () => false));

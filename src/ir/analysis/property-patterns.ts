@@ -26,3 +26,8 @@ export function binary(raw: ts.Expression | undefined, operator: ts.SyntaxKind):
   const node = raw && stripParens(raw);
   return node && ts.isBinaryExpression(node) && node.operatorToken.kind === operator ? node : undefined;
 }
+
+/** Match the same statement with or without a surrounding pair of braces. */
+export function singleStatement(statement: ts.Statement): ts.Statement | undefined {
+  return ts.isBlock(statement) ? (statement.statements.length === 1 ? statement.statements[0] : undefined) : statement;
+}

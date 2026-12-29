@@ -24,6 +24,7 @@ import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embe
 import { COMMAND_SLOTS, onCommandSlots, withCommandSlots } from "../runtime/platform/wasi/command-module.js";
 import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
+import type { PreparedProfileOptions } from "./ir-program-presentation.js";
 import { LibraryBodies, type NeutralProgram } from "./library-bodies.js";
 import type { CompileEnvironment } from "../target-profile.js";
 import { widenNonDefaultableTypes } from "./output.js";
@@ -65,11 +66,17 @@ const SECTION_NAME = "js2.library";
 /** Changes with the meaning of the section. */
 const FORMAT = 6;
 
-/** Whom its programs may ask: whoever embeds them for the time, or the system of a WASI command. */
-export type LibraryHost = "none" | "embedder" | "system";
+/** A library and its callers need the same services and must agree on who delivers a timer. */
+export type LibraryHost = "none" | "embedder" | "random" | "system";
 
-export const hostFor = (environment: CompileEnvironment, { hostServices }: { hostServices?: boolean }): LibraryHost =>
-  environment === "wasi" ? "system" : hostServices ? "embedder" : "none";
+export function hostFor(
+  environment: CompileEnvironment,
+  { hostServices }: Pick<PreparedProfileOptions, "hostServices">,
+): LibraryHost {
+  if (environment === "wasi") return "system";
+  if (hostServices === "random") return hostServices;
+  return hostServices ? "embedder" : "none";
+}
 
 interface LibraryUses {
   readonly host: LibraryHost;
@@ -92,13 +99,18 @@ export function presentLibrary(
   const { module: slotted, slots } =
     host === "system"
       ? { module: withCommandSlots(finished), slots: undefined }
-      : withHostSlots(finished, new Set(links.functions.flat()));
+      : withHostSlots(finished, new Set(links.functions.flat()), host === "random");
   const shifted = withEntriesOf(slotted, FIRST[host], prefix);
   return { prefix: shifted, module: emitBinary(slotted), links, host, slots, bodies };
 }
 
 /** How many functions of a library's module are slots, before its own. */
-const FIRST: Readonly<Record<LibraryHost, number>> = { none: 0, embedder: HOST_SLOTS, system: COMMAND_SLOTS };
+const FIRST: Readonly<Record<LibraryHost, number>> = {
+  none: 0,
+  embedder: HOST_SLOTS,
+  random: 1,
+  system: COMMAND_SLOTS,
+};
 
 const countOf = ({ resources }: PhysicalModulePrefix, kind: PrefixResource["kind"]): number =>
   resources.filter((resource) => resource.kind === kind).length;
@@ -143,11 +155,18 @@ export function putOnLibrary(program: WasmModule, library: CompiledLibrary, host
   const reached = onlyReached ? reachedFunctions(program, links) : undefined;
   if (host === "none") return { module: program, library, reached };
   const module =
-    host === "system" ? onCommandSlots(program) : onHostSlots(program, askedSlots(library), part?.isFirst !== false);
+    host === "system"
+      ? onCommandSlots(program)
+      : onHostSlots(program, askedSlots(library), part?.isFirst !== false, host === "random");
   return { module, library, reached };
 }
 
-const ASKED = { none: "no host", embedder: "its embedder for the time", system: "the system" } as const;
+const ASKED = {
+  none: "no host",
+  embedder: "its embedder for the time",
+  random: "its embedder for random bits only",
+  system: "the system",
+} as const;
 
 /** How many hosts a program on the library imports. */
 export const askedSlots = ({ slots = 0, neededSlots = HOST_SLOTS }: CompiledLibrary): number =>

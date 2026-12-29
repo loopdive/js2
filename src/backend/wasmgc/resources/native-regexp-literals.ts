@@ -54,6 +54,27 @@ function storedProgram(program: NativeRegExpLiteralProgram, index: number): Nati
     : { ...program, prog: named, classTable: [0] };
 }
 
+/**
+ * A chain of conditional returns lets wasm-opt build every preceding matcher as a br_if
+ * operand. Branch before constructing the selected matcher. Limit block nesting for large
+ * literal tables; the default continues at the next group or traps past the last one.
+ */
+function literalDispatch(arms: readonly NeutralInstr[][]): NeutralInstr[] {
+  const width = 64;
+  const empty = { kind: "empty" } as const;
+  const body: NeutralInstr[] = [];
+  for (let first = 0; first < arms.length; first += width) {
+    const group = arms.slice(first, first + width);
+    let select: NeutralInstr[] = [{ op: "local.get", index: 0 }];
+    if (first) select.push({ op: "i32.const", value: first }, { op: "i32.sub" });
+    select.push({ op: "br_table", targets: group.map((_, i) => i), defaultDepth: group.length });
+    for (const arm of group) select = [{ op: "block", blockType: empty, body: select }, ...arm, { op: "return" }];
+    body.push({ op: "block", blockType: empty, body: select });
+  }
+  body.push({ op: "unreachable" });
+  return body;
+}
+
 /** (#8640) The constructor takes the number of a literal in this table, so its key says which literals, in order. */
 const matcherKey = (key: string, programs: readonly NativeRegExpLiteralProgram[]) =>
   `${key}:matcher:${JSON.stringify(programs.map(literalPattern))}`;
@@ -170,8 +191,7 @@ export function reserveNativeRegExpLiteralResources(
 
   function fill(emitSource: (source: string) => readonly NeutralInstr[]) {
     fillSlots();
-    const body: NeutralInstr[] = [];
-    for (const [index, program] of stored.entries()) {
+    const arms = stored.map((program) => {
       const names = program.captureNames ?? [0];
       const arm: NeutralInstr[] = [];
       emitNativeRegExpCreation(carrier.typeIndex, program, {
@@ -186,16 +206,9 @@ export function reserveNativeRegExpLiteralResources(
           return true;
         },
       });
-      arm.push({ op: "return" });
-      body.push(
-        { op: "local.get", index: 0 },
-        { op: "i32.const", value: index },
-        { op: "i32.eq" },
-        { op: "if", blockType: { kind: "empty" }, then: arm, else: [] },
-      );
-    }
-    body.push({ op: "unreachable" });
-    tx.fillFunction(matcher, { locals: [], body });
+      return arm;
+    });
+    tx.fillFunction(matcher, { locals: [], body: literalDispatch(arms) });
   }
 
   return Object.freeze({

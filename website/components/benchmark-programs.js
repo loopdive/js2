@@ -81,7 +81,7 @@ const NPM_CALLS = {
   redux: "Creates a store and changes it",
   uuid: "Checks an id",
 };
-const NPM_LANES = { WasmGC: "standalone", "Linear memory": "linear" };
+const NPM_LANES = { WasmGC: "standalone", "Linear memory": "linear", Native: "native" };
 
 function npm([rows, { runs }]) {
   const trend = ({ program, build }) =>
@@ -165,6 +165,7 @@ function wasmtime([rows, sizes]) {
     note,
     lanes: RUNTIMES.map(([build, key, sizeName]) => ({
       build,
+      anyEngine: true,
       cold: relative(time(id, "cold").jsUs, time(id, "cold")[key]),
       warm: relative(time(id, "warm").jsUs, time(id, "warm")[key]),
       size: sizes.find(({ path, name: runtime }) => path === id && runtime === sizeName)?.label,
@@ -174,15 +175,24 @@ function wasmtime([rows, sizes]) {
   return [{ programs }];
 }
 
+/** `compile` stands where compiling the text costs no time while the program runs. */
 const EVAL_TEXTS = {
-  known: ["A text js2 can work out", "Compiled with the program, without QuickJS"],
-  "run-time": ["A text that only exists at run time", "Runs in QuickJS, which js2 links for it"],
+  known: { name: "Text known at compile time", note: "js2 compiles it with the program", compile: "in the build" },
+  "run-time": { name: "Text known only at run time: QuickJS", note: "js2 links the interpreter", compile: "none" },
+  "side-module": {
+    name: "Text known only at run time: side module",
+    note: "The host compiles it with js2 and links the module",
+  },
 };
 
 function evalTexts([data]) {
   const programs = programsOf(SERIES.eval.rows(data)).map(({ name: id, lanes }) => {
-    const [name, note] = EVAL_TEXTS[id];
-    return { name, note, lanes, source: async () => data.programs.find((program) => program.id === id).source.trim() };
+    const { compile, ...labels } = EVAL_TEXTS[id];
+    return {
+      ...labels,
+      lanes: lanes.map((lane) => ({ ...lane, compile: lane.compile ?? compile })),
+      source: async () => data.programs.find((program) => program.id === id).source.trim(),
+    };
   });
   return [{ programs }];
 }
@@ -222,20 +232,20 @@ async function load({ files, groups }) {
   return groups(await Promise.all(responses.map((response) => response.json())));
 }
 
-/** The groups with the lanes of one target (`lanesFor`), without the programs and groups that have none. */
-export const groupsFor = (target, groups) =>
+/** The groups with the lanes of one choice (`lanesFor`), without the programs and groups that have none. */
+export const groupsFor = (choice, groups) =>
   groups
     .map((group) => ({
       ...group,
       programs: group.programs
-        .map((program) => ({ ...program, lanes: lanesFor(target, program.lanes) }))
+        .map((program) => ({ ...program, lanes: lanesFor(choice, program.lanes) }))
         .filter(({ lanes }) => lanes.length > 0),
     }))
     .filter(({ programs }) => programs.length > 0);
 
 /** The median program of a section, one lane per build. */
-export async function medianLanes(name, target) {
-  const groups = groupsFor(target, (await loadSection(name)) ?? []);
+export async function medianLanes(name, choice) {
+  const groups = groupsFor(choice, (await loadSection(name)) ?? []);
   const lanes = comparable(groups.flatMap(({ programs }) => programs.map((program) => program.lanes)));
   return medians(lanes).map((lane) => ({
     ...lane,

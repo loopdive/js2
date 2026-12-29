@@ -17,7 +17,8 @@ import { literalPrototype } from "../objects/literal-descriptors.js";
 import { joinArrays, joinsLists } from "./proven-array-copies.js";
 import { iteratedArray, provenElements } from "./proven-array-iteration.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
-import { lowerArrayCall, lowerArrayTest, ProvenArrayMember } from "./proven-array-sites.js";
+import { lowerArrayTest } from "./proven-array-tests.js";
+import { lowerArrayCall, ProvenArrayMember, readStringChoice } from "./proven-array-sites.js";
 import { type TypedArrayStructs, typedArrayStructs } from "./proven-typed-arrays.js";
 import type { ElementsByIndex } from "../arrays/place-loops.js";
 import { IndexedInstance } from "./indexed-instances.js";
@@ -160,7 +161,7 @@ export interface SealedSites {
   member(access: ts.Node): MemberSite | undefined;
   /** (#10199) Whether `receiver` is a struct, where the call also reaches values with a built-in method. */
   isStructInCall(call: ts.CallExpression, builder: IrFunctionBuilder, receiver: IrValueId): IrValueId | undefined;
-  /** (#9115) The array that `expr` makes, where it is a proven one. */
+  /** (#9115) A proven array or an immediate selection from its literal elements. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
   /** (#9848) The elements that the loop reads of `iterated`, where that is a proven array. */
   elementsInTurn(loop: ts.ForOfStatement, builder: IrFunctionBuilder, iterated: IrValueId): ElementsByIndex | undefined;
@@ -238,6 +239,7 @@ export function sealedSites(
     isStructInCall: (call, builder, receiver) =>
       facts.mixedCalls.has(call) ? isInstance(builder, receiver, shapes.header) : undefined,
     array(expr, builder, source) {
+      if (ts.isElementAccessExpression(expr)) return readStringChoice(expr, builder, facts, source);
       const array = arrays.madeAt(expr);
       if (!array) return undefined;
       return joinsLists(expr)

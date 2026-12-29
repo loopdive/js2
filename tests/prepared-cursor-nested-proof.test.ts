@@ -3,10 +3,10 @@
 import { expect, it } from "vitest";
 import { nestedCursorSites, type NestedReceiverPlan } from "../src/backend/wasmgc/program/nested-receiver-fields.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { cursorChecks, type CursorOperands } from "../src/runtime/wasmgc/values/ascii-cursor-checks.js";
+import { checkFalsy, cursorChecks, type CursorOperands } from "../src/runtime/wasmgc/values/ascii-cursor-checks.js";
 import { localGet as get, localSet as set, recordGet } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { asciiTokenRegionOperand as operand } from "../src/shared/contracts/ascii-token-region.js";
-import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { SMALL_INTEGER, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { neutralModule } from "./helpers/neutral-programs.js";
 
 function fixture(change = "") {
@@ -48,16 +48,53 @@ function fixture(change = "") {
     } as CursorOperands,
     { raw, receiver: 0, parent: 50, property: cell, originalMethods: undefined },
   );
-  const ops: NeutralInstr[] = [
-    get(cell),
-    recordGet(3, 1),
-    ...probe.ordinaryOperand(owner),
-    ...probe.readData(owner, operand("locations")),
-    set(change === "liveRaw" ? 54 : raw),
-  ];
+  const ops: NeutralInstr[] = [get(cell), recordGet(3, 1), ...probe.ordinaryOperand(owner)];
+  const checked = ["integer", "extraExit", "wrongTarget", "liveCell"].includes(change);
+  if (checked) {
+    // Match the projected helper where the value-to-object conversion is already gone.
+    const falsy = (base: number, key: number) => {
+      const row = checkFalsy(
+        { boxedBoolean: 6, falseGlobal: 7, undefinedGlobal: 8, toBoolean: 5 },
+        raw,
+        probe,
+        base,
+        key,
+      );
+      const block = row.at(-1);
+      if (block?.op !== "block") throw Error("missing falsy check");
+      block.body = block.body.filter((o) => o.op !== "value.from_object");
+      return row;
+    };
+    ops.push(...falsy(owner, operand("locations")));
+    if (change === "extraExit")
+      ops.push(
+        { op: "i32.const", value: 1 },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            { op: "i32.const", value: 77 },
+            { op: "br", depth: 2 },
+          ],
+        },
+      );
+    ops.push(
+      get(operand("context")),
+      ...probe.ordinaryOperand(54, change === "wrongTarget" ? 1 : 0),
+      ...falsy(54, operand("override")),
+    );
+  } else {
+    ops.push(...probe.readData(owner, operand("locations")), set(change === "liveRaw" ? 54 : raw));
+  }
   if (change === "call") ops.push({ op: "call", funcIdx: 8 });
   if (change === "rebind") ops.push(get(0), set(owner));
   ops.push(...probe.readData(owner, operand("version")));
+  if (checked) {
+    ops.push({ op: "object.is", type: SMALL_INTEGER }, { op: "i32.eqz" }, { op: "br_if", depth: 0 });
+    if (change === "liveCell")
+      ops.push({ op: "block", blockType: { kind: "empty" }, body: [get(cell), { op: "drop" }] });
+    ops.push(get(55), set(cell));
+  }
   if (change === "liveOwner")
     ops.push({ op: "block", blockType: { kind: "empty" }, body: [get(owner), { op: "drop" }] });
   const source = {
@@ -100,4 +137,16 @@ it("retains the original owner when provenance, private scratch space or effect 
     if (change === "call" || change === "rebind") expect(result, change).toBeUndefined();
     else expect(result?.sites.has(11), change).toBe(true);
   }
+});
+
+it("shares the integer only across the original context check and dead scratch values", () => {
+  expect(fixture("integer").plan.proof?.integer?.key).toBe(12);
+  for (const change of ["extraExit", "wrongTarget"]) {
+    const { plan, result } = fixture(change);
+    expect(result, change).toBeUndefined();
+    expect(plan.proof, change).toBeUndefined();
+  }
+  const { plan, result } = fixture("liveCell");
+  expect(result?.sites.has(0)).toBe(true);
+  expect(plan.proof?.integer).toBeUndefined();
 });

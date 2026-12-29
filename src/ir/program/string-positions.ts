@@ -7,8 +7,7 @@
  */
 import type { IrBinop, IrInstr, IrUnop, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { I32 } from "./dynamic-value-chains.js";
-import { BOOLEAN, F64 } from "./dynamic-value-types.js";
+import { BOOLEAN, F64, I32 } from "./dynamic-value-types.js";
 
 /** +∞ as a position: past the end of every string. */
 export const PAST_THE_END = 2 ** 31 - 1;

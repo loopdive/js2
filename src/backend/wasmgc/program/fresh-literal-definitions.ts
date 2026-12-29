@@ -40,9 +40,6 @@ export interface FreshLiteral {
   readonly next: number;
 }
 
-/** Bounds the size of the code that makes one table. */
-export const MAX_DEFINITIONS = 32;
-
 /** Whether `row` is the descriptor word of an ordinary data property. */
 export const isFullDescriptor = (code: PackedCode, row: number): boolean =>
   code.is(row, "f64.const") && code.operand(row, 0) === FULL_DATA_DESCRIPTOR;
@@ -81,25 +78,31 @@ export function freshDefinitions(
   start: number,
   end: number,
   guarded: boolean,
+  limit: number,
 ): FreshLiteral | undefined {
   const { code } = reader;
   const isKept = start < end && code.is(start, "local.tee");
   if (!isKept && !(start < end && code.is(start, "local.set"))) return undefined;
   const owner = code.word(start, 0);
-  const names = (row: number) =>
-    code.is(row, "local.get", owner) || code.is(row, "local.set", owner) || code.is(row, "local.tee", owner);
+  const names = (row: number) => code.isLocalAccess(row) && code.word(row, 0) === owner;
   const usable = (row: number) =>
     (!guarded || reader.inert(row)) && !names(row) && !code.nestedIn(row).some((list) => code.some(list, names));
   const definitions: FreshDefinition[] = [];
+  let keys: Set<string> | undefined;
   let from = isKept ? start : start + 1;
-  while (definitions.length < MAX_DEFINITIONS) {
+  while (definitions.length < limit) {
     let receiver = from;
     if (from !== start) {
       while (receiver < end && usable(receiver)) receiver++;
       if (receiver === end || !code.is(receiver, "local.get", owner)) break;
     }
     const next = definitionAt(reader, from, receiver, end, usable);
-    if (!next || definitions.some(({ text }) => text === next.text) || escapes(code, from, next.end)) break;
+    if (!next) break;
+    // Only index long prefixes, where repeated scans for a duplicate become quadratic.
+    if (definitions.length === 32) keys = new Set(definitions.map(({ text }) => text));
+    if (keys ? keys.has(next.text) : definitions.some(({ text }) => text === next.text)) break;
+    if (escapes(code, from, next.end)) break;
+    keys?.add(next.text);
     definitions.push(next);
     from = next.next;
   }

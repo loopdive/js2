@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The files in the memory of the module, by name. */
 #include "tree.h"
+#include "storage.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -48,22 +49,38 @@ static void take_out(uint32_t place) {
 }
 
 struct file *js2_new_file(const char *name, uint32_t length) {
+  static uint64_t last_number;
+  struct inode *inode = calloc(1, sizeof(*inode));
+  inode->number = ++last_number;
+  inode->mode = length && name[length - 1] == '/' ? 0777 : 0666;
+  return js2_link_file(name, length, inode);
+}
+
+struct file *js2_link_file(const char *name, uint32_t length, struct inode *inode) {
   struct file *file = calloc(1, sizeof(*file));
   file->name = strndup(name, length);
   file->length = length;
+  file->inode = inode;
+  inode->links++;
+  inode->entries++;
   insert(file);
   return file;
 }
 
 void js2_release_file(struct file *file) {
   if (!file->removed || file->opened) return;
-  free(file->data);
+  if (!--file->inode->entries) {
+    js2_truncate(file->inode, 0);
+    free(file->inode->data);
+    free(file->inode);
+  }
   free(file->name);
   free(file);
 }
 
 void js2_remove_file(struct file *file) {
   take_out(js2_place_of(file->name, file->length));
+  file->inode->links--;
   file->removed = true;
   js2_release_file(file);
 }

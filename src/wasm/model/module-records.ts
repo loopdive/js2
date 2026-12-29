@@ -101,6 +101,14 @@ export interface LiteralStringEqualitySlots {
 
 /** The concatenation of a Prepared program for a backend whose texts do not grow in shared data. */
 export interface CopyingConcatSlots {
+  readonly batches?: readonly {
+    readonly handle: FuncHandle;
+    readonly locals: LocalDef[];
+    readonly body: NeutralInstr[];
+  }[];
+  readonly strTypeIdx: TypeHandle;
+  readonly anyStrTypeIdx: TypeHandle;
+  readonly consStrTypeIdx: TypeHandle;
   readonly concat: FuncHandle;
   readonly locals: LocalDef[];
   readonly body: NeutralInstr[];
@@ -112,6 +120,8 @@ export interface ProgramTextSlots {
   readonly oversized: readonly { readonly make: FuncHandle; readonly text: string }[];
   /** The function whose last argument is the source text that a new function object keeps. */
   readonly keepSourceText?: FuncHandle;
+  /** (#10258) The functions that make an error of the message that is their first argument. */
+  readonly makeError: readonly FuncHandle[];
 }
 
 /** Physical slots owned by Prepared native invocation. Scoped adapters save and restore

@@ -611,6 +611,59 @@ function expectShapeGuard(mod: WasmModule, body: Instr[]) {
   ).toBe(false);
 }
 
+it("proves a literal predicate miss by identity and still observes inherited getters and spilled values", async () => {
+  expect(nativeStringLiteralHash("1fuolpc")).toBe(nativeStringLiteralHash("0egfk4u"));
+  const { captured } = await run(
+    `
+    function check(o) { if (o["0egfk4u"]) return 1; return 0; }
+    var obj = createEntry(42), calls = 0;
+    obj["1fuolpc"] = true;
+    note(check(obj));
+    Object.defineProperty(Entry.prototype, "0egfk4u", { configurable: true, get: function () {
+      note(this.amount); calls++; delete Entry.prototype["0egfk4u"]; return true;
+    }});
+    note(check(obj)); note(check(obj)); note(calls);
+    obj = createEntry(43);
+    obj.other = 0; obj.extra = 1; obj.more = 2; obj["0egfk4u"] = true; note(check(obj));
+    obj.tail = 3; note(check(obj)); obj["0egfk4u"] = false; note(check(obj));
+    delete obj["0egfk4u"]; note(check(obj));
+    Object.defineProperty(obj, "0egfk4u", {get: function () { calls++; return true; }});
+    note(check(obj)); note(calls);
+  `,
+    undefined,
+    withWrapper + withLayout,
+    true,
+  );
+  const mod = structuredClone(captured);
+  const predicate = mod.functions.find((fn) => fn.name === "__test_literal_field");
+  const types = indexPhysicalTypes(mod.types).entries;
+  const shape = types.find((t) => t.definition.name === "$RecordShape");
+  const tail = types.find((t) => t.definition.name === "$CompactRecordTail");
+  if (!predicate || !shape || !tail) throw new Error("Missing compact predicate");
+  let probes = 0;
+  walkInstructionDag(predicate.body, (op) => {
+    if (op.op === "struct.get" && op.typeIdx === shape.typeIndex) probes++;
+  });
+  expect(probes).toBe(RECORD_WIDTH);
+  const parents = mod.functions.findIndex((fn) => fn.name === "__record_absent_on_parents");
+  expect(callsFrom(mod, predicate.name).has(parents)).toBe(true);
+  const fast = predicate.body[0];
+  if (fast?.op !== "block") throw new Error("Missing guarded predicate");
+  const spill = counter(mod, "spill"),
+    inline = counter(mod, "inline");
+  walkInstructionDag(fast.body, (op) => {
+    if (
+      op.op !== "if" ||
+      !op.then.some((s) => s.op === "struct.get" && s.typeIdx === tail.typeIndex && s.fieldIdx === 0)
+    )
+      return;
+    op.then.unshift(...spill.increment);
+    op.else?.unshift(...inline.increment);
+  });
+  const { count } = runInstrumented(mod);
+  expect([count("inline"), count("spill")]).toEqual([1, 2]);
+}, 180_000);
+
 it("localizes a repeated literal slot read and rechecks the live receiver and key", async () => {
   const { captured } = await run(`
     ${withLayout}

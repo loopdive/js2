@@ -25,6 +25,12 @@ it("denies execution and imports only clock services", { timeout: 300000 }, asyn
         else if(mode === 4) execFileSync(null);
         else if(mode === 5) cp.execFile("example", {shell:true});
         else if(mode === 6) cp.execFileSync("example", {maxBuffer:-1});
+        else if(mode === 8) {
+          const child = new cp.ChildProcess();
+          if (child.kill(0) !== false) return 0;
+          child[Symbol.dispose]();
+          return child.killed === false ? 1 : 0;
+        }
         else asyncFile("example", ["a\\0"]);
       } catch (e) {
         if (mode === 6) return e.code === "ERR_OUT_OF_RANGE" ? 1 : 0;
@@ -44,15 +50,15 @@ it("denies execution and imports only clock services", { timeout: 300000 }, asyn
   }
   const imports = buildCompiledImports(built, { dateNow: Date.now }) as WebAssembly.Imports;
   const run = new WebAssembly.Instance(module, imports).exports.run as (mode: number) => number;
-  expect([0, 1, 2, 3, 4, 5, 6, 7].map((mode) => run(mode))).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+  expect([0, 1, 2, 3, 4, 5, 6, 7, 8].map((mode) => run(mode))).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1]);
 });
 
-it("keeps a Node permission decision out of other platforms", async () => {
+it("links child_process in a Node command but leaves ordinary graphs unchanged", async () => {
   const files = { "app.js": 'import { execFile } from "child_process";' };
   const normal = await withNodeModules({ files });
   expect(normal.files).toEqual(files);
   const wasi = await withNodeModules({ files }, { isForNode: true, provided: () => undefined });
-  expect(wasi.files).toEqual(files);
+  expect(wasi.files[moduleFile("child_process")]).toContain("execFile");
 });
 
 it("resolves CommonJS child_process before a similarly named package", async () => {

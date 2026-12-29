@@ -46,7 +46,7 @@ const isKept = () => isAwaited || activeHandles.size > 0;
 function wait() {
   clearTimeout(timer);
   if (expiry === Infinity) return;
-  timer = setTimeout(expire, Math.max(expiry - now(), 1));
+  timer = requireBuiltin.library.internalJob(() => setTimeout(expire, Math.max(expiry - now(), 1)));
   // It still becomes due while a timer of js2's own keeps the program going.
   if (!isKept()) timer.unref();
 }
@@ -65,7 +65,7 @@ const completions = [];
 let immediate;
 function awaitImmediates() {
   // Not a timeout of 0, for which a host waits a whole millisecond.
-  immediate ??= setImmediate(runImmediates);
+  immediate ??= requireBuiltin.library.internalJob(() => setImmediate(runImmediates));
 }
 /** The number of immediates that the program waits for lies there, `kRefCount` of a file that not every program has. */
 const REF_COUNT = 1;
@@ -122,7 +122,8 @@ Object.assign(module.exports, {
     callback(activeHandles.size > 0);
   },
   /** A timer that is none of the program's; `callback` runs as an entry into it. */
-  setSystemTimer: (callback, milliseconds) => setTimeout(() => enterIn(undefined, callback), milliseconds),
+  setSystemTimer: (callback, milliseconds) =>
+    requireBuiltin.library.internalJob(() => setTimeout(() => enterIn(undefined, callback), milliseconds)),
   clearSystemTimer: clearTimeout,
   scheduleTimer(milliseconds) {
     expiry = now() + milliseconds;

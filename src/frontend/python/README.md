@@ -473,6 +473,32 @@ to compare four unmodified functions from CPython's `quopri.py` with the host's
 Python 3.14 on every byte. It imports the entire file on WasmGC and linear
 memory and exercises the four helpers. Other functions may need more imports.
 
+For known strings and bytes the staged compiler runs CPython 3.13.18's
+`codecs.py`, `encodings/__init__.py`, aliases and codec files. It supplies
+the low-level `_codecs` operations for UTF-8, ASCII, Latin-1 and character
+maps. The bundle includes UTF-8 with and without a signature, ASCII, Latin-1
+and Windows-1252. Pass the original CPython Lib directory to use other
+supported character maps. Each evaluation gets a separate registry.
+The compiler handles strict, ignore and replace for these codecs. It refuses
+unsupported conversions, including missing standard codecs, before a custom
+search function could silently override them. The residual program still
+cannot print text containing characters beyond U+FFFF.
+
+For abstract base classes the staged compiler runs CPython 3.13.18's
+`abc.py` and `_py_abc.py`. A supplied module takes precedence over the
+bundled file. The original Python metaclass finds abstract methods,
+registers virtual subclasses and invalidates caches. The evaluator runs
+`type.__new__` and the inherited `__init_subclass__` hook with class
+keywords. It enforces abstractness at allocation, including direct calls
+to `object.__new__`.
+
+The class registries use a subset of `_weakrefset`. Classes stay alive
+throughout evaluation. Subclasses of `int` and `str` support inheritance
+queries only. The compiler refuses their construction, nonempty slots,
+and metaclasses with a custom `__call__`. A context manager can handle
+an exception known at compile time. It can pass the traceback along but
+cannot inspect its frames.
+
 The staged compiler also loads CPython's original `heapq.py` when the caller
 supplies no module. Its Python implementation handles a missing C accelerator,
 including at the interactive prompt. To measure other original sources, run

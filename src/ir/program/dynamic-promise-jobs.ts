@@ -24,7 +24,7 @@ import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { anonymousBuiltin } from "./dynamic-function-methods.js";
-import { reportHandled, reportUnhandled } from "./dynamic-host-callbacks.js";
+import { promiseHook, reportHandled, reportUnhandled } from "./dynamic-host-callbacks.js";
 import {
   argumentCount,
   argumentOf,
@@ -148,6 +148,7 @@ export function settlePromise(
 ): IrInstr[] {
   const [settled, reactions, zero, count] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   return [
+    ...promiseHook(b, instr, "settled", promise),
     numberConst(state, settled),
     realmCall("js.object.promise-settle", [promise, settled, value], reactions),
     numberConst(0, zero),
@@ -253,7 +254,7 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
       ? [...withoutCapability.instrs, statementIf(withoutCapability.cond, [], settle.call)]
       : settle.call),
   ];
-  return [...reaction.instrs, ...inContextOf(b, instr, reaction.value, body)];
+  return [...reaction.instrs, ...inContextOf(b, instr, reaction.value, body, "reaction")];
 }
 
 /** NewPromiseResolveThenableJob's job (§27.2.2.2): `then` called on the thenable with fresh resolving functions. */
@@ -272,7 +273,7 @@ function thenableJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId): I
       (error) => callWith(b, instr, resolving.reject, error),
     ),
   ];
-  return inContextOf(b, instr, job, body);
+  return inContextOf(b, instr, job, body, "thenable");
 }
 
 /** The job `job`, by its kind. */

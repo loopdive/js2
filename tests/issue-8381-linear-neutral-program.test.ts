@@ -519,6 +519,7 @@ describe("#8381 the neutral ledger", () => {
   const fill = (body: Instr[] | NeutralInstr[]) => {
     const tx = new PhysicalModuleReservations(createEmptyModule(), "neutral");
     const point = tx.reserveType("point", { kind: "struct", name: "point", fields: [] });
+    tx.reserveType("items", { kind: "array", name: "items", element: I32, mutable: true });
     const reader = tx.reserveFunction("reader", "reader", { params: [], results: [] });
     tx.freezeReservations();
     tx.fillFunction(reader, { locals: [], body });
@@ -551,6 +552,13 @@ describe("#8381 the neutral ledger", () => {
       [{ op: "sequence.new_fixed", type: 0, length: 0 }],
       /wrong resource kind for sequence\.new_fixed/,
     ],
+    [
+      "a nested copy from a record into a sequence",
+      [{ op: "block", blockType: EMPTY, body: [{ op: "sequence.copy", to: 1, from: 0 }] }],
+      /wrong resource kind for sequence\.copy/,
+    ],
+    ["a record read on a sequence", [{ op: "record.get", type: 1, field: 0 }], /wrong resource kind for record\.get/],
+    ["a call through a sequence", [{ op: "function.call", type: 1 }], /wrong resource kind for function\.call/],
   ])("refuses %s", (_name, body, reason) => {
     expect(() => fill(body)).toThrow(reason);
   });
