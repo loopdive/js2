@@ -68,7 +68,15 @@ export function pairRepeatedRecords(
     if (pair.uses < MIN_PAIRS) continue;
     pair.helper ??= constructorOf(pair, sink, heap);
     while (next < at) out.push(body[next++]!);
-    out.push(atPosition(call(pair.helper), body[at]![SOURCE_POS]), atPosition(set(local), body[at + 1]![SOURCE_POS]));
+    // One source position per instruction. Mark the beginning even without a
+    // source map, then attribute the shared call to the enclosing construction.
+    // A trap in the inner constructor shares that same caller location.
+    const inner = body[at]![SOURCE_POS];
+    out.push(
+      atPosition(op("nop"), inner),
+      atPosition(call(pair.helper), body[at + 2]![SOURCE_POS] ?? inner),
+      atPosition(set(local), body[at + 1]![SOURCE_POS]),
+    );
     next = at + 3;
   }
   if (!next) return body;

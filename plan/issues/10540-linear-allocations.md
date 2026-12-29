@@ -17,11 +17,14 @@ area: compiler
 
 ## Implementation Plan
 
-A saved linear module for TypeScript's createTypeChecker contains 3,329
-ordinary constructor calls outside loops. In its final instruction stream
-508 groups contain at least two adjacent constructors, including 340 pairs.
-At most 870 space checks in those groups could be shared. This is a static
-count. It does not show how often those instructions run.
+The archived TypeScript linear module (`flat.wasm`, SHA-256 prefix
+`6517359ef0dbb032`) contains 3,322 fixed-record constructor calls in
+`createTypeChecker`. An earlier count of 3,329 included seven calls to a
+sequence constructor. The corrected scan requires a constant payload and
+a direct call to `__alloc`. It excludes code nested in loops, of which
+this particular function has none. It finds 505 groups containing at least
+two constructors, including 337 pairs. At most 867 space checks in these
+groups could be shared. Execution frequency was not measured by this scan.
 
 Extend the existing adjacent-block pass from #10490 to straight-line code
 that repeatedly allocates fixed records. Keep small sequences unchanged.
@@ -45,22 +48,30 @@ It initializes the same headers and fields in the same order. If either
 record might need memory growth, run the two original constructors so the
 first write survives even when the second allocation traps.
 
+A Wasm instruction carries one source position. A one-byte `nop` marks
+the inner construction. The shared call points to the enclosing construction
+and the actual local assignment keeps the tee position. This layout is
+identical with or without a source map. A trap in the inner constructor
+shares the same caller location as a trap in the outer one.
+
 The existing registry now computes fixed block sizes once. The allocator
 shares the available-space test with reserve. Function lowering finishes
 each sequence in one place. Loops keep the existing grouping rule.
 
 Replaying the matching rule over the saved TypeScript module's final
 instruction stream found 73 sites in five constructor pairs inside
-`createTypeChecker`. This is a conservative slice of the 870 potential
-checks. There is no end-to-end TypeScript timing for this change in isolation.
+`createTypeChecker`. This replay models the pattern on final Wasm. There
+is no end-to-end TypeScript timing for this change in isolation.
 
 ## Verification
 
-62 tests passed with `IR_VERIFY_ALLOC=1` across #8381, #9205, #10490 and
-#10540. New cases cover writes through aliases, nested branches, overlapping
-triples, a call barrier, short runs, memory growth and the bytes left after
-a failed second allocation. Scoped TypeScript 7, Prettier and Biome lint
-passed. No Test262 run.
+After the source-map change, 29 tests passed with `IR_VERIFY_ALLOC=1`
+across #3525, #8381, #10490 and #10540. The previous revision passed 62
+tests including #9205. Cases cover distinct source positions after lowering
+and emission, earlier records kept live, the 32/33 argument boundary, alias
+writes, nested branches, overlapping triples, a call barrier, short runs,
+growth and the bytes left after a failed second allocation. Scoped TypeScript
+7, Prettier and Biome lint passed. No Test262 run.
 
 ## Measurements
 
@@ -74,23 +85,27 @@ produced identical Wasm.
 
 | 96 closures | Before | After |
 | --- | ---: | ---: |
-| Raw Wasm bytes | 125,445 | 125,384 |
+| Raw Wasm bytes | 125,445 | 125,480 |
 | ARM64 executable text bytes | 182,020 | 165,832 |
-| Native warm call, first series | 2.082 µs | 1.855 µs |
-| Native warm call, reverse series | 1.357 µs | 1.174 µs |
-| Linear Wasm warm call on Node 25.9.0 | 2.019 µs | 1.759 µs |
+| Native warm call, first series | 1.760 µs | 1.634 µs |
+| Native warm call, reverse series | 2.103 µs | 2.027 µs |
+| Linear Wasm warm call on Node 25.9.0 | 2.828 µs | 1.775 µs |
 
 For native execution the same process loaded both LLVM builds as libraries
 and alternated their calls in batches of 1,200 after 4,800 warm-up calls.
 Each batch checked its checksum. Reversing library order gave two series
-of 96 pairs each. The new code won 131 of 192 pairs with a median time
-reduction of 11.51%. The host was shared and absolute times varied.
-Linear Wasm won 21 of 24 process pairs with a median time reduction of 12.74%.
+of 96 pairs each. The new code won 110 of 192 pairs with a paired median
+time reduction of 8.43%. Absolute times varied on the shared machine.
+Linear Wasm won 19 of 24 process pairs with a paired median time reduction of 14.60%.
 That run used 5,000 warm-up calls followed by eleven batches of 500 calls.
 
 A broader attempt to apply the loop rule added 1,120 Wasm bytes in the
-same factory. The shared constructor avoids that increase and preserves
-partial writes on allocation failure. Single build times under varying
-load were inconclusive. The Prepared compile took 1.83 then 3.76 seconds,
-and the native build 2.96 then 4.18 seconds. The identical small control
-also varied from 1.32 to 2.85 seconds for the Prepared compile.
+same factory. The shared constructor in `e660f023c6` produced 125,384
+bytes. Keeping all three source positions adds 96 bytes, a net increase
+of 35 bytes over the base. Both the LLVM module and the executable's ARM64
+text section are byte-identical to `e660f023c6`.
+
+Single build times under varying load were inconclusive. The Prepared
+compile took 1.83 then 5.00 seconds, and the native build 2.96 then
+4.48 seconds. The identical small control also varied from 1.32 to 3.36
+seconds for the Prepared compile.
