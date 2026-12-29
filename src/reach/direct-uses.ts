@@ -3,7 +3,7 @@
  * (#9859) What a file asks for by a name that it spells: global names and modules. This reads the text as it stands, also
  * code that may never run, and follows no value.
  */
-import { isWrapperName, memberName, type WrapperNames } from "../cjs-wrapper-names.js";
+import { isEqualityTest, isWrapperName, memberName, type WrapperNames } from "../cjs-wrapper-names.js";
 import { isTested } from "../compiler/typed-operations.js";
 import { isGlobalObjectName } from "../ir/analysis/object-flow/audit.js";
 import { nameBoundBelow } from "../ir/analysis/ast-scope.js";
@@ -74,7 +74,7 @@ function noteModule(specifier: string, { file, source }: LinkedFile, notes: Note
 function noteLoaderUses({ passesRequire, unsupported, mainReads }: WrapperNames, source: ts.SourceFile, notes: Notes) {
   if (passesRequire) notes.unknown("requires a module whose name is made at run time", source);
   for (const { node, what } of unsupported) if (!HARMLESS.test(what)) notes.unknown(`uses ${what}`, node);
-  for (const node of mainReads) if (!isCompared(node)) notes.unknown("uses require.main", node);
+  for (const node of mainReads) if (!isEqualityTest(node.parent)) notes.unknown("uses require.main", node);
 }
 
 /** Its class loads any module, and `module.parent` and `module.children` lead to those that are loaded. */
@@ -91,9 +91,6 @@ function isOnlyTested(node: ts.Expression): boolean {
   const isAlternative = ts.isBinaryExpression(parent) && ALTERNATIVES.has(parent.operatorToken.kind);
   return isTested(isAlternative ? parent : node);
 }
-
-const isCompared = ({ parent }: ts.Node): boolean =>
-  ts.isBinaryExpression(parent) && /^[!=]==?$/.test(parent.operatorToken.getText());
 
 /** `a` in `const { a: b } = …`, `import { a as b }` and `new.target`. */
 function isKeyOfPattern(name: ts.Identifier): boolean {

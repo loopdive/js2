@@ -54,6 +54,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   exceptionKindExport: refused(undefined, false),
   hostServices: refused(INTERNAL),
   directPage: refused(INTERNAL),
+  jsHost: "read",
   directDom: "read",
   directIntl: "read",
   intlReceivers: refused(INTERNAL),

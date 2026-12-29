@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { JS_IMPORTS } from "./shared/contracts/js-host.js";
+import { jsHostImports } from "./runtime/js-host.js";
 import { intlImports } from "./runtime/direct-intl.js";
 import { JS_SCALAR } from "./shared/contracts/text-copy-abi.js";
 import { PageStrings } from "./runtime/page-line.js";
@@ -7,8 +9,8 @@ import { domImports, domStrings } from "./runtime/direct-dom.js";
 /**
  * Instantiation helpers for `@loopdive/js2` (the `/runtime` entry point).
  *
- * A compiled module brings its own strings, objects and standard library. From its host it imports at most services
- * that only a host has: the time, an alarm clock, random bits and a page. {@link buildImports} and
+ * Portable modules bring their own strings, objects and standard library. With explicit JS hosting, the compiler
+ * can import console output, mounted DOM operations and direct throws. {@link buildImports} and
  * {@link buildCompiledImports} supply them, {@link instantiateWasm} and its siblings start the module, and
  * {@link wrapExports} copies arguments and results between JavaScript and the module.
  *
@@ -47,8 +49,8 @@ export function moduleExceptionToHost(error: unknown, exports: Exports): unknown
   return trapReason(error, exports) ?? error;
 }
 
-/** The page that a program may use. */
-export type BuildImportsOptions = PageOptions;
+/** The page a program may use and the destination for direct console calls. */
+export type BuildImportsOptions = PageOptions & PrintOptions;
 
 /** Functions of the embedder: `dateNow` tells the time in milliseconds, as `Date.now` does. */
 export type EmbedderFunctions = Readonly<Record<string, unknown>>;
@@ -92,13 +94,24 @@ export function buildImports(
     exports: () => exports,
     toHostError: moduleExceptionToHost,
   };
+  const js = manifest.some(({ intent }) => intent.type === "js_host")
+    ? jsHostImports(
+        options ?? {},
+        manifest.some(
+          ({ intent, name }) => intent.type === "js_host" && Object.hasOwn(JS_IMPORTS["mounted-dom"], name),
+        ),
+      )
+    : undefined;
   const intl = manifest.some(({ intent }) => intent.type === "direct_intl") ? intlImports() : undefined;
   const direct = manifest.some(({ intent }) => intent.type === "direct_dom")
     ? domImports(options ?? {}, embedder.exports)
     : undefined;
   for (const { module, name, intent } of manifest)
     if (module === "env") {
-      if (intent.type === "direct_intl") {
+      if (intent.type === "js_host") {
+        if (!js || !Object.hasOwn(js, name)) throw new TypeError("Unknown JS host operation");
+        env[name] = js[name as keyof typeof js]!;
+      } else if (intent.type === "direct_intl") {
         if (!intl || !Object.hasOwn(intl, name)) throw new TypeError("Unknown Intl operation");
         env[name] = intl[name as keyof typeof intl];
       } else if (intent.type === "direct_dom") {
@@ -117,7 +130,7 @@ export function buildImports(
   // Even the lifecycle hooks can be named as modules, so keep their prototypes out too.
   const imports: BuildImportsResult = Object.create(null);
   imports.env = env;
-  if (direct) Object.assign(imports, domStrings());
+  if (direct || js) Object.assign(imports, domStrings());
   imports.setExports = Object.setPrototypeOf(setExports, null);
   imports.setInstance = Object.setPrototypeOf(setInstance, null);
   return imports;

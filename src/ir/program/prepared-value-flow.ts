@@ -14,7 +14,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../core/nodes.js";
-import { isPlainCarrier } from "../core/node-questions.js";
+import { calledIntrinsic, isPlainCarrier } from "../core/node-questions.js";
 import type { IrType } from "../core/types.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
 import { Part } from "../packed/fixed-parts.js";
@@ -178,6 +178,11 @@ function slotNodes(graph: KindGraph, offset: number, fresh: () => number) {
 
 /** What the definition alone says about a value. */
 function definedFact({ types, definitions, prepared, made }: FlowBody, i: IrInstr): Fact | undefined {
+  // Only the for-in snapshot excludes symbols and spells array indices as strings.
+  if (i.kind === "call" && calledIntrinsic(i) === "js.object.key-list-get") {
+    const keys = definitions.get(i.args[0]!);
+    if (keys && calledIntrinsic(keys) === "js.object.for-in-keys") return onlyKind.string;
+  }
   if (prepared) return preparedValueFact(i, definitions);
   const projected = functionValueOperand(i);
   const kind =

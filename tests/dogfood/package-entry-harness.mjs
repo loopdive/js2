@@ -92,7 +92,21 @@ export const PACKAGE_ENTRY_LIMITS = Object.freeze({
   nodeArgs: Object.freeze(["--max-old-space-size=12288", "--stack-size=4000"]),
 });
 
-export function createPackageEntryHarness({ name, setup, issue = null, timeoutMs = PACKAGE_ENTRY_LIMITS.timeoutMs }) {
+/**
+ * (#10484) V8 collects garbage only as the heap nears its limit, and the compiler keeps up to 4 GB outside of that heap:
+ * for the largest package that is more than a CI runner of 16 GB has. This holds garbage at 15% of what is alive, and
+ * the compile takes about a sixth longer.
+ */
+const TIGHT_HEAP = "--heap-growing-percent=15";
+
+/** The limits of a package, whose catalog entry may ask for more time or for a tight heap. */
+export function packageEntryLimits({ timeoutMs = PACKAGE_ENTRY_LIMITS.timeoutMs, tightHeap = false } = {}) {
+  const { nodeArgs } = PACKAGE_ENTRY_LIMITS;
+  return { timeoutMs, nodeArgs: tightHeap ? [...nodeArgs, TIGHT_HEAP] : nodeArgs };
+}
+
+export function createPackageEntryHarness({ name, setup, issue = null, limits = PACKAGE_ENTRY_LIMITS }) {
+  const { timeoutMs, nodeArgs } = limits;
   return async function runHarness({ quiet = false } = {}) {
     const log = quiet ? () => {} : (...values) => console.log(...values);
     const { entryModulePath, entryExists = true, version, pin, privateFs } = setup();
@@ -103,7 +117,7 @@ export function createPackageEntryHarness({ name, setup, issue = null, timeoutMs
       ? spawnSync(
           process.execPath,
           [
-            ...PACKAGE_ENTRY_LIMITS.nodeArgs,
+            ...nodeArgs,
             "--import",
             "tsx",
             COMPILE_PROJECT_PROBE,
