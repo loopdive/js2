@@ -861,6 +861,12 @@ class FunctionTranslation {
     const operation = ATOMIC_OPERATIONS.get(op);
     if (!operation) throw new NativeUnsupportedError(`the instruction 0xfe ${op}`);
     const place = this.#place();
+    // memory.atomic.wait32 traps on a private memory even when the expected value differs.
+    if (op === 0x01 && !this.#names.module.memories[place.memory]!.shared) {
+      this.#stop("atomic wait on unshared memory");
+      this.#unreachable();
+      return;
+    }
     const [address, ...values] = this.#popMany(1 + operation.inputs);
     const result = atomicAccess(this.#writer, operation, this.#address(place, address!), values);
     if (operation.type) this.#push(operation.type, result);
