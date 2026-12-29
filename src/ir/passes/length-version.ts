@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9835) A private version of a string builder for a caller that only reads the result's length. */
-import { NATIVE_STRING_MAX_LENGTH, STRING_TOO_LONG } from "../../shared/contracts/longest-string.js";
-import { rangeError } from "../program/dynamic-realm-calls.js";
-import { CARRIER, STRING, booleanOf } from "../program/dynamic-value-types.js";
+import { appendSize } from "./append-size.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { useCountsOf } from "../analysis/function-uses.js";
+import { builderUses } from "./builder-call.js";
 import { stateSlotsOf } from "../analysis/effects.js";
 import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
 import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
@@ -26,7 +24,6 @@ import {
 } from "../nodes.js";
 import type { IrUnitId } from "../identity.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
-import { retireAllocsIn } from "./alloc-discipline.js";
 import { copiedBlocks, fitsValueBudget } from "./copy-function.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 import { F64, NewValues } from "./new-values.js";
@@ -71,7 +68,7 @@ function startsEmpty(fn: IrFunction, slot: number, defs: IrDefinitions) {
 function projection(fn: IrFunction, slot: number, defs: IrDefinitions) {
   const texts = knownTexts(defs);
   const unused = new Set<IrValueId>();
-  const counts = useCountsOf(fn);
+  const counts = builderUses(fn);
   const lengths = new Set<IrValueId>();
   const aliases = new Map<IrValueId, IrValueId>();
   const joins = new Set<IrValueId>();
@@ -130,37 +127,6 @@ function projection(fn: IrFunction, slot: number, defs: IrDefinitions) {
   return safe && started && appends ? { lengths, aliases, unused, joins, counts } : undefined;
 }
 
-/** An append can throw before the next value is produced, even if nobody reads a character. */
-function checkLength(size: IrValueId, fresh: NewValues, registry: AllocSiteRegistry, siteOf: IrInstr, out: IrInstr[]) {
-  const limit = fresh.constantNumber(NATIVE_STRING_MAX_LENGTH, siteOf, out);
-  const cond = fresh.next();
-  const then = rangeError(
-    {
-      fresh: () => fresh.next(),
-      carrier: CARRIER,
-      text: (value, result, message) => ({
-        kind: "string.const",
-        value,
-        result,
-        message,
-        resultType: STRING,
-        alloc: registry.fresh("string", STRING),
-      }),
-    },
-    STRING_TOO_LONG,
-  );
-  out.push(booleanOf("f64.lt", limit, size, cond), {
-    kind: "if.stmt",
-    cond,
-    then,
-    else: [],
-    rare: "then",
-    site: siteOf.site,
-    result: null,
-    resultType: null,
-  });
-}
-
 /** Both plans require one return value. Each also checks for early exits while walking the body. */
 export function soleResult(fn: IrFunction) {
   const term = fn.blocks[0]?.terminator;
@@ -199,7 +165,7 @@ export function projectKeyText(fn: IrFunction) {
   return joinedKeyText(fn, builder.slot, builder.plan);
 }
 
-function stringBuilder(fn: IrFunction, returned: IrValueId) {
+export function stringBuilder(fn: IrFunction, returned: IrValueId) {
   const locals = fn.slots;
   if (!locals?.length) return;
   const defs = definitionsOf(fn);
@@ -282,13 +248,7 @@ function emitLengthVersion(
       return;
     }
     if (i.kind === "string.concat") {
-      retireAllocsIn(i, registry);
-      const rhs = fresh.next();
-      out.push(
-        { kind: "string.len", value: i.rhs, result: rhs, resultType: F64, site: i.site },
-        { kind: "binary", op: "f64.add", lhs: i.lhs, rhs, result: i.result, resultType: F64, site: i.site },
-      );
-      checkLength(i.result, fresh, registry, i, out);
+      appendSize(i, i.lhs, i.result, fresh, registry, out);
     } else out.push({ ...i, resultType: F64 });
   });
   const blocks = rewritten.map((block) => ({

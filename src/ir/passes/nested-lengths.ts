@@ -5,13 +5,13 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { slotAccesses } from "../analysis/number-homes.js";
 import { readingOf } from "../packed/reading.js";
-import { useCountsOf } from "../analysis/function-uses.js";
+import { builderCall, builderUses } from "./builder-call.js";
 import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
 import { guardedStringInput, intrinsicInput, isDirectUnitCall } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrIf, IrValueId } from "../nodes.js";
 import { booleanOf } from "../program/dynamic-value-types.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
-import { lengthCall, type LengthOf } from "./length-choice.js";
+import { type LengthOf } from "./length-choice.js";
 import { F64, NewValues } from "./new-values.js";
 import { rewriteBlocks } from "./rewriting.js";
 
@@ -91,7 +91,7 @@ function appendUse(body: readonly IrInstr[], read: IrInstr | undefined, uses: Ui
 
 export function nestedLengths(fn: IrFunction, version: LengthOf, registry: AllocSiteRegistry) {
   const defs = definitionsOf(fn);
-  const uses = useCountsOf(fn);
+  const uses = builderUses(fn);
   const fresh = new NewValues(fn.valueCount);
   let reads: ReturnType<typeof soleReads> | undefined;
   function project(i: IrInstr, out: IrInstr[]) {
@@ -122,7 +122,7 @@ export function nestedLengths(fn: IrFunction, version: LengthOf, registry: Alloc
     const zero = fresh.constantNumber(0, choice, out);
     const size = choice.result!;
     const then = choice.then.slice(0, -4);
-    then.push(lengthCall(call, target, call.result!));
+    then.push(builderCall(call, target, call.result!));
     out.push(
       { ...choice, then, thenValue: call.result!, elseValue: zero, resultType: F64 },
       booleanOf("f64.ne", size, zero, i.cond),
