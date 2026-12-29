@@ -44,8 +44,6 @@ import {
   IS_OBJECT,
   article,
   isSymbolKind,
-  objectKinds,
-  propertyKeyKinds,
   type CarrierKind,
   type ProgramObjects,
   type SharedNames,
@@ -71,7 +69,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
-import { SHARED_MEMBER_ACCESS, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
+import { SHARED_MEMBER_ACCESS, sharedMemberSite, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
 import { UNPINNED_KEY, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
 import {
@@ -646,15 +644,6 @@ function primitivePinnedGet(
 const wellKnownKeyOf = (b: MemberAccessBuilders, { key, wellKnown }: MemberSite): WellKnownSymbolName | undefined =>
   wellKnown ?? wellKnownSymbolOf(key, b.definitions, (name) => constantKeyOf(b.definitions, name));
 
-/** (#8863) The access each shared function makes, by its operands after the object and the key. */
-const SHARED_MODES: Readonly<Record<SharedMemberAccess, (...operands: IrValueId[]) => AccessMode>> = {
-  get: () => ({ kind: "read" }),
-  set_throw: (value) => ({ kind: "write", value, failure: "throw" }),
-  set_ignore: (value) => ({ kind: "write", value, failure: "ignore" }),
-  get_from: (receiver) => ({ kind: "read", receiver }),
-  set_from: (value, receiver) => ({ kind: "write", value, failure: "answer", receiver }),
-};
-
 /**
  * Whether the shared functions take the operands of `site`. The site itself writes the access with a well-known symbol,
  * which only it knows, by its definition, and the short one that a receiver or a key of a known kind leaves, whose kinds
@@ -732,19 +721,31 @@ export const MEMBER_ACCESS_ALGORITHMS = SHARED_MEMBER_ACCESS.members.map(
     [
       SHARED_MEMBER_ACCESS.helperOf(shared),
       ({ memberAccess: b }: { readonly memberAccess: MemberAccessBuilders }, instr: Call): IrInstr[] => {
-        const [recv, key, ...operands] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
-        const mode = SHARED_MODES[shared](...operands);
-        const site = { instr, recv, key, guarded: b.guardsKeys, mode };
-        // Of `super[key]`, whose [[Prototype]] is known to be no null here and whose key is converted.
-        if (mode.kind !== "delete" && mode.receiver !== undefined) {
-          b.kinds.learn(recv, objectKinds(b.admitted));
-          b.kinds.learn(key, propertyKeyKinds(b.admitted));
-        }
-        const read = writtenMemberAccess(b, site, shared === "get" && !site.guarded);
-        return elementOr(b, site, read, instr.result!);
+        const site = sharedMemberSite(b, shared, instr);
+        const access = writtenMemberAccess(b, site, shared === "get" && !site.guarded);
+        const byName: Arm =
+          !site.guarded && (shared === "set_throw" || shared === "set_ignore")
+            ? (r) => stringWriteOr(b, site, access, r)
+            : access;
+        return elementOr(b, site, byName, instr.result!);
       },
     ] as const,
 );
+
+/** A string is already a property key. Preserve the existing own-data probe and all checks on a miss. */
+function stringWriteOr(b: MemberAccessBuilders, site: MemberSite, full: Arm, result: IrValueId): IrInstr[] {
+  const match = b.fresh();
+  const text: Arm = (r) => [b.intrinsic(site.instr, "js.value.is_string", [site.key], r)];
+  const write: Arm = (r) => {
+    const [copy, key] = narrowedTo(b, site.key, "string");
+    const known = { ...site, key };
+    return [copy, ...memberAccess(b, known, computedAccess(b, known), r, ["object"])];
+  };
+  return [
+    ...ordinaryOr(b, site, text, (r) => [booleanConst(false, r)], match, BOOLEAN),
+    b.branch(match, write, full, result, b.carrier),
+  ];
+}
 
 /**
  * (#7354 F1b, O1) PutValue of the site's value to `property` through OrdinarySet, into the unread `result`.
