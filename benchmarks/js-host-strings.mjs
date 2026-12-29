@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // node --import tsx benchmarks/js-host-strings.mjs
+// Add --intl to compare the compiled host imports with the internal library, including module sizes.
 // Measure the existing page protocol and an isolated direct Wasm import.
 // The direct probe keeps strings on the JS side, so it is only a best case.
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import wabt from "wabt";
 import { buildCompiledImports, instantiateWasm, wrapCompiledExports } from "../src/runtime.ts";
 
@@ -42,22 +44,33 @@ function program(name, page, js = false) {
     ${js ? "return {run,one};" : ""}`;
 }
 
+const intl = process.argv[2] === "--intl";
 async function build(name) {
   const { compile } = await import("../src/index.ts");
   const lanes = {};
   for (const target of ["standalone", "linear"])
-    for (const page of [false, true]) {
+    for (const alternate of [false, true]) {
+      const page = alternate && !intl;
+      const directIntl = alternate && intl;
       const r = await compile(program(name, page), {
         target,
         fileName: "cost.ts",
         ir: true,
         jsStringBuiltins: true,
+        directIntl,
         platform: "web",
         optimize: 3,
       });
       assert.ok(r.success, JSON.stringify(r.errors));
       const { imports, adapterManifest, exportSignatures } = r;
-      lanes[target + (page ? "Page" : "Internal")] = {
+      const key = target + (directIntl ? "Direct" : page ? "Page" : "Internal");
+      if (intl) {
+        const env = WebAssembly.Module.imports(new WebAssembly.Module(r.binary)).filter((i) => i.module === "env");
+        assert.equal(env.filter((i) => i.name.startsWith("Intl_")).length, directIntl ? 2 : 0, key);
+        assert.ok(!env.some((i) => i.name.startsWith("__page")));
+        console.log(name, key, "Wasm bytes", r.binary.length, "gzip", gzipSync(r.binary).length);
+      }
+      lanes[key] = {
         success: true,
         imports,
         adapterManifest,
@@ -97,7 +110,8 @@ async function measure(name, modules) {
   const [setup, , expr] = cases[name];
   const host = Function(setup + "return a=>" + expr)();
   const js = Function(program(name, false, true))();
-  const lanes = { js: js.run, direct: await direct(name, host) };
+  const lanes = { js: js.run };
+  if (!modules.standaloneDirect) lanes.direct = await direct(name, host);
   for (const [key, r] of Object.entries(modules)) {
     const h = buildCompiledImports(
       r,
@@ -125,7 +139,7 @@ async function measure(name, modules) {
   for (let round = 0; round < 27; round++) {
     rows.push(rows.shift());
     for (const [key, fn] of rows) {
-      const reps = key === "js" || key === "direct" ? 100 : 5;
+      const reps = key === "js" || key === "direct" ? 100 : key.endsWith("Direct") ? 30 : 5;
       let sum = 0;
       const start = performance.now();
       for (let i = 0; i < reps; i++) sum += fn(n);
@@ -182,7 +196,7 @@ if (process.argv[2] === "--roundtrip") {
   console.log(JSON.stringify(await measure(name, modules)));
 } else {
   console.log(process.version, "median ns/operation, 5 processes, cached receivers");
-  for (const name of Object.keys(cases)) {
+  for (const name of intl ? ["number", "date", "collator"] : Object.keys(cases)) {
     const input = JSON.stringify({ name, modules: await build(name) });
     const samples = Array.from({ length: 5 }, () => {
       const child = spawnSync(process.execPath, [...process.execArgv, process.argv[1], "--sample"], {

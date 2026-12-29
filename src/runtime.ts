@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { intlImports } from "./runtime/direct-intl.js";
 import { JS_SCALAR } from "./shared/contracts/text-copy-abi.js";
 import { PageStrings } from "./runtime/page-line.js";
 import { EMBEDDER_PAGE_TEXT } from "./shared/contracts/page-abi.js";
@@ -91,12 +92,16 @@ export function buildImports(
     exports: () => exports,
     toHostError: moduleExceptionToHost,
   };
+  const intl = manifest.some(({ intent }) => intent.type === "direct_intl") ? intlImports() : undefined;
   const direct = manifest.some(({ intent }) => intent.type === "direct_dom")
     ? domImports(options ?? {}, embedder.exports)
     : undefined;
   for (const { module, name, intent } of manifest)
     if (module === "env") {
-      if (intent.type === "direct_dom") {
+      if (intent.type === "direct_intl") {
+        if (!intl || !Object.hasOwn(intl, name)) throw new TypeError("Unknown Intl operation");
+        env[name] = intl[name as keyof typeof intl];
+      } else if (intent.type === "direct_dom") {
         if (!direct || !Object.hasOwn(direct, name)) throw new TypeError("Unknown direct DOM operation");
         env[name] = direct[name as keyof typeof direct];
       } else if (strings && name === EMBEDDER_PAGE_TEXT.name && intent.type === "page_exchange")
