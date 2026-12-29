@@ -5,6 +5,7 @@
  * before the descriptor pack, whose boundary defines call the latter, and filled once the kernel they read exists. A
  * realm that holds no Array family reserves neither, and its pack's defines are what they were.
  */
+import { perArrayLiteral, type ArrayLiteralContract } from "../../../shared/contracts/array-literals.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
 import { denseArrayFieldIndex, nullable } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
@@ -62,6 +63,7 @@ import { OWN_KEY_LISTS, STRING_KEY_LISTS, type OwnKeyListContract } from "../../
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildArrayCreateDefinition,
+  buildArrayLiteralDefinition,
   buildArrayDefineDefinition,
   buildOwnKeyListDefinition,
   type RealmArrayOperands,
@@ -449,6 +451,7 @@ const arrayOperation = (
 const ELEMENT_FIELD_READ = arrayOperation([EXTERNREF, EXTERNREF], (_, operands) => buildFieldRead(operands()));
 
 export const ARRAY_ACCESS_ROWS: Record<
+  | ArrayLiteralContract
   | "js.object.try-array-push-one"
   | "js.object.try-array-pop"
   | "js.object.try-array-shift"
@@ -464,6 +467,20 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.try-element-field-read",
   Row
 > = {
+  ...perArrayLiteral<Row>((name, length) => ({
+    signature: { params: Array.from({ length }, () => EXTERNREF), results: [EXTERNREF] },
+    body: ({ kernel, arrays }, tx) => {
+      const d = nativeBuiltinFunctionOperands(tx, kernel);
+      return buildArrayLiteralDefinition(
+        {
+          ...d,
+          dense: arraysFor(name, arrays).dense.types,
+          readPrototype: readBuiltinRealmGlobal(d, heldPrototype(d.objects, "%Array.prototype%")),
+        },
+        length,
+      );
+    },
+  })),
   "js.object.try-array-push-one": arrayOperation([EXTERNREF, EXTERNREF], (dense) =>
     buildPush(denseArrayOperations(dense)),
   ),
