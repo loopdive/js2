@@ -16,7 +16,7 @@ const accumulate = `
         const word = text(arguments[i]);
         hash = hash*17 + word.length + (word === "xy" ? 9 : 0);`;
 
-function program(first: string, last: string, step = "", abrupt = false, body = accumulate) {
+function folding(body: string, step = "", arrayTest = "Array.isArray(value)") {
   return `
     let calls = 0;
     function readItem(){ calls++; return "x"; }
@@ -25,7 +25,7 @@ function program(first: string, last: string, step = "", abrupt = false, body = 
       if (typeof value === "string" || typeof value === "number") {
         result += value;
         ${step}
-      } else if (typeof value === "object" && Array.isArray(value)) {
+      } else if (typeof value === "object" && ${arrayTest}) {
         for (let i=0; i<value.length; i++) result += text(value[i]);
       } else if (value) result += value;
       return result;
@@ -36,7 +36,11 @@ function program(first: string, last: string, step = "", abrupt = false, body = 
         ${body}
       }
       return hash;
-    }
+    }`;
+}
+
+function program(first: string, last: string, step = "", abrupt = false, body = accumulate) {
+  return `${folding(body, step)}
     function convert() { calls++; ${abrupt ? "throw 9;" : 'return "object";'} }
     export function run() {
       const obj = {valueOf:convert};
@@ -81,6 +85,9 @@ function guarded(fn: IrFunction) {
     });
 }
 
+const shortCircuit = `
+        var input, word;
+        if ((input = arguments[i]) && (word = text(input))) hash = hash*17 + word.length;`;
 const words = '"xy", "🐦"';
 const numbers = "42, -3";
 const cases = [
@@ -95,22 +102,70 @@ const cases = [
 
 describe.each(["wasmgc", "linear"] as const)("direct string identities on %s", (backend) => {
   it.each([
+    ["same argument", "input", true, undefined],
+    ["same argument with a string version", "input", true, "value"],
+    ["different and sometimes missing argument", "arguments[i+1]", false, undefined],
+  ] as const)(
+    "uses the truth of a string choice only for the %s",
+    async (_, arg, eliminated, arrayTest) => {
+      const source = `${folding(
+        `
+          var input, word;
+          if ((input = arguments[i]) && (word = text(${arg}))) hash = hash*17 + word.length;
+          if (input && word === "") hash += 7;
+        `,
+        "",
+        arrayTest,
+      )}
+        export function run() { return fold(${words}) * 1000 + fold("", "end"); }`;
+      const { ir } = finalIr("choices.js", source, backend);
+      const copy = ir.functions.find((fn) => fn.name === "fold$args2")!;
+      const calls = functionContents(copy)
+        .ofKind("call")
+        .filter((op) => op.target.name.startsWith("text"));
+      expect(calls.length).toBe(eliminated ? 0 : 1);
+      expect(guarded(copy)).toBe(!eliminated);
+      expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
+    },
+    90000,
+  );
+
+  it("preserves effects in the simplified string version", async () => {
+    const source = `${folding(shortCircuit, "calls++;", "value")}
+      export function run() { return fold(${words}) * 100 + calls; }`;
+    expect(expectedNumber(source)).toBe(3602);
+    expect((await buildNumberProgram(source, backend)).value).toBe(3602);
+  }, 90000);
+
+  it("keeps the guard when a second caller passes an object", async () => {
+    const source = `${folding(shortCircuit)}
+      function convert() { calls++; return "object"; }
+      function other(obj) { return fold("x", obj); }
+      export function run() {
+        const a = fold(${words});
+        return a*10000 + other({valueOf:convert})*100 + calls;
+      }`;
+    const { ir } = finalIr("callers.js", source, backend);
+    const copy = ir.functions.find((fn) => fn.name === "fold$args2")!;
+    const callers = ir.functions.filter((fn) =>
+      functionContents(fn)
+        .ofKind("call")
+        .some((op) => op.target.name === copy.name),
+    );
+    expect(callers.length).toBeGreaterThanOrEqual(2);
+    expect(guarded(copy)).toBe(true);
+    expect(expectedNumber(source)).toBe(362301);
+    expect((await buildNumberProgram(source, backend)).value).toBe(362301);
+  }, 90000);
+
+  it.each([
     ['"x", []', false],
     ['"x", ""', true],
     ['"x", 0', false],
   ] as const)(
     "reuses the short-circuit test with %s and abrupt conversion %s",
     async (last, abrupt) => {
-      const source = program(
-        words,
-        last,
-        "",
-        abrupt,
-        `
-        var input, word;
-        if ((input = arguments[i]) && (word = text(input))) hash = hash*17 + word.length;
-    `,
-      );
+      const source = program(words, last, "", abrupt, shortCircuit);
       const { ir } = finalIr("truth.js", source, backend);
       const copy = ir.functions.find((fn) => fn.name === "fold$args2")!;
       const defs = definitionsOf(copy);

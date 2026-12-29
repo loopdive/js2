@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** CPython running inside of the compiler (`scripts/cpython-interpreter/`), up to the point where a program goes on. */
+import { interpreterMemory, type SharedImport } from "../../link/shared-snapshot.js";
 import { SharedLibraries } from "../../link/shared-libraries.js";
 import { withStoredMemory } from "../../link/stored-memory.js";
 import { EMBEDDER_RANDOM } from "../../shared/contracts/host-random.js";
@@ -9,7 +10,7 @@ import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../../shared/contracts
 const STACK_SIZE = 16 * 1024 * 1024;
 
 /** The other exports are for the parts of packages in C. */
-const EXPORTS_OF_A_PROGRAM = /^(?:memory$|_initialize$|js2_|__module_init$|__std(?:out|err)_)/;
+const EXPORTS_OF_A_PROGRAM = /^(?:memory$|wasi_thread_start$|_initialize$|js2_|__module_init$|__std(?:out|err)_)/;
 
 interface InterpreterExports {
   readonly memory: WebAssembly.Memory;
@@ -35,11 +36,13 @@ const decoder = new TextDecoder();
 
 export class RunningInterpreter {
   private libraries?: SharedLibraries;
+  private guard?: number;
 
   private constructor(
     private readonly module: Uint8Array,
     private readonly exports: InterpreterExports,
     private readonly asked: { times: number },
+    private readonly shared?: SharedImport,
   ) {}
 
   /** `module`: the interpreter as it was built, or what {@link stored} answered. */
@@ -50,10 +53,19 @@ export class RunningInterpreter {
       return 0;
     };
     const names = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_RANDOM].map(({ name }) => name);
-    const { instance } = await WebAssembly.instantiate(module as BufferSource, {
-      [EMBEDDER_RANDOM.module]: Object.fromEntries(names.map((name) => [name, answer])),
-    });
-    return new RunningInterpreter(module, instance.exports as unknown as InterpreterExports, asked);
+    const env: WebAssembly.ModuleImports = Object.fromEntries(names.map((name) => [name, answer]));
+    const imports: WebAssembly.Imports = { [EMBEDDER_RANDOM.module]: env };
+    const shared = interpreterMemory(module);
+    if (shared) {
+      env.memory = new WebAssembly.Memory(shared);
+      imports.wasi = {
+        "thread-spawn": () => {
+          throw new Error("Cannot spawn a thread while preparing a Python snapshot");
+        },
+      };
+    }
+    const { instance } = await WebAssembly.instantiate(module as BufferSource, imports);
+    return new RunningInterpreter(module, instance.exports as unknown as InterpreterExports, asked, shared);
   }
 
   /**
@@ -61,8 +73,15 @@ export class RunningInterpreter {
    * the name of their module.
    */
   start(extensions: ReadonlyMap<string, Uint8Array>): void {
-    const { memory, __indirect_function_table: table, js2_allocate: allocate } = this.exports;
+    if (extensions.size && this.shared)
+      throw new Error("Threaded Python does not support dynamically linked C extensions");
     this.exports._initialize();
+    if (extensions.size) this.loadExtensions(extensions);
+    this.exports.js2_start();
+  }
+
+  private loadExtensions(extensions: ReadonlyMap<string, Uint8Array>): void {
+    const { memory, __indirect_function_table: table, js2_allocate: allocate } = this.exports;
     this.libraries = new SharedLibraries({
       exports: this.exports as unknown as WebAssembly.Exports,
       memory,
@@ -73,7 +92,6 @@ export class RunningInterpreter {
       const place = this.libraries.load(name, library, `PyInit_${name.slice(name.lastIndexOf(".") + 1)}`);
       this.exports.js2_add_extension(this.bytes(utf8.encode(name)), place);
     }
-    this.exports.js2_start();
   }
 
   /** The address of the file's contents, also in a snapshot taken before the program runs. */
@@ -126,11 +144,17 @@ export class RunningInterpreter {
 
   /** A module that goes on from here. */
   stored(): Uint8Array {
+    // Allocating the permanent word may grow memory. Take the view afterwards.
+    const shared = this.shared && {
+      ...this.shared,
+      guard: (this.guard ??= this.shared.previous?.guard ?? this.exports.js2_allocate(4) >>> 0),
+    };
     return withStoredMemory(
       this.libraries?.joinedTo(this.module) ?? this.module,
       new Uint8Array(this.exports.memory.buffer),
       STACK_SIZE,
       (name) => EXPORTS_OF_A_PROGRAM.test(name),
+      shared,
     );
   }
 

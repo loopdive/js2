@@ -12,7 +12,7 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
 
   // Until the program listens for its first event or replaces this function, no listener is there to be told.
   const { emit: untouchedEmit } = process;
-  const emit = (event, ...args) => process.emit !== untouchedEmit && process.emit(event, ...args);
+  const emit = (event, code) => process.emit !== untouchedEmit && process.emit(event, code);
 
   /** As Node's own (`lib/internal/bootstrap/node.js`): a code is a whole number, or the text of one. */
   let exitCode;
@@ -47,12 +47,18 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
     end(exitCode);
   }
 
-  /** An `error` that the program did not catch ends it, unless a listener takes it. */
+  /** An error that neither capture nor a listener takes ends the program. */
   function fail(error, origin) {
     if (hasEnded) return;
     try {
-      emit("uncaughtExceptionMonitor", error, origin);
-      if (emit("uncaughtException", error, origin)) return;
+      if (process.emit !== untouchedEmit) process.emit("uncaughtExceptionMonitor", error, origin);
+      // The monitor may have installed or removed the callback.
+      const state = library.exceptionHandlerState;
+      if (state !== undefined && state.captureFn !== null) {
+        state.captureFn(error);
+        return;
+      }
+      if (process.emit !== untouchedEmit && process.emit("uncaughtException", error, origin)) return;
     } catch (listenerError) {
       const { kExceptionInFatalExceptionHandler } = library.internalBinding("errors").exitCodes;
       end(kExceptionInFatalExceptionHandler, listenerError);
