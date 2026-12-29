@@ -9,6 +9,7 @@ import {
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
+  type IrInstrCall,
   type IrInstrCoerceFromExternref,
   type IrInstrCoerceToExternref,
   type IrInstrIf,
@@ -44,6 +45,18 @@ export function matchesLiftedSignature(target: IrFunction, signature: IrClosureS
     target.resultTypes.length === 1 &&
     signature.returnType !== null &&
     irTypeEquals(target.resultTypes[0]!, signature.returnType)
+  );
+}
+
+/** A unit call whose arguments and target need no method dispatch. */
+export function isDirectUnitCall(
+  op: IrInstr | undefined,
+): op is IrInstrCall & { readonly target: { readonly binding: { readonly kind: "unit" } } } {
+  return (
+    op?.kind === "call" &&
+    op.target.binding.kind === "unit" &&
+    op.sharedMethodArity === undefined &&
+    op.prototypeMethod === undefined
   );
 }
 

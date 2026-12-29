@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ARRAY_CREATIONS } from "../../shared/contracts/array-literals.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { occurrencesOfKind } from "./native-string-value-demands.js";
 import {
@@ -411,7 +412,7 @@ const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp",
 /** Uses that create an array or need its prototype (arguments objects hold the intrinsic Array.prototype.values). */
 const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.create-arguments",
-  "js.object.create-array",
+  ...ARRAY_CREATIONS,
   "js.object.try-own-values",
   "js.object.try-own-entries",
   ...OWN_KEY_LIST_CONTRACTS,

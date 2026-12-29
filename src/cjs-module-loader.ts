@@ -35,7 +35,7 @@ export interface CommonJsLinks {
   readonly entryIsEsModule: boolean;
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
-  /** Only a private node graph can supply names inside its virtual root. */
+  /** Guest filenames in a WASI command or a project with an instance-local filesystem. */
   readonly paths?: { readonly filename: string; readonly resolve: (relative: string) => string | undefined };
 }
 
@@ -323,11 +323,13 @@ export function __cjs_load() {
  * What an ES module imports of a CommonJS file: `module.exports` as the default, and the names Node finds in it. As in
  * Node, each is read once, when the file has run, and is undefined if it is no own property or its getter throws.
  */
-export function commonJsFacade(loaderSpecifier: string, names: Iterable<string>): string {
+export function commonJsFacade(loaderSpecifier: string, names: Iterable<string>, nodeMarker = false): string {
   const reads: string[] = [];
   const exported = ["__cjs_exports as default"];
+  // Node 23+ also names the snapshot itself, even if the object has an own property by this name.
+  if (nodeMarker) exported.push('__cjs_exports as "module.exports"');
   for (const name of names) {
-    if (name === "default") continue;
+    if (name === "default" || (nodeMarker && name === "module.exports")) continue;
     const isIdentifier = /^[A-Za-z_$][\w$]*$/.test(name);
     const quoted = JSON.stringify(name);
     const variable = `__cjs_export${reads.length}`;

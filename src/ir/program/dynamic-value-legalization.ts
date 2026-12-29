@@ -98,7 +98,7 @@ import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-er
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { atPlaceOf } from "./expansion-places.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
-import { REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
+import { IS_ARRAY_HELPER, isArray, REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
 import { dynamicCurrentThis, sloppyThis } from "./dynamic-this-binding.js";
 import {
   dynamicEvaluatedKey,
@@ -351,7 +351,8 @@ function valueUses(
   };
   let readsLiteral = false;
   let keyUses: Map<IrValueId, number> | undefined;
-  const updatedSlots = new Set<number>();
+  const updatedSlots = new Set<number>(),
+    loopReads = new Set<IrValueId>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
   for (const block of fn.blocks) {
     for (const root of block.instrs)
@@ -371,8 +372,11 @@ function valueUses(
           keyUses ??= new Map();
           keyUses.set(instr.key, (keyUses.get(instr.key) ?? 0) + 1);
         }
-        if (instr.kind === "for.loop")
+        if (instr.kind === "for.loop") {
           for (const step of instr.update) if (step.kind === "slot.write") updatedSlots.add(step.slotIndex);
+          for (const step of instr.body)
+            if (step.kind === "dyn.member_get" && step.result !== null) loopReads.add(step.result);
+        }
         if (instr.kind !== "global.set" || !guardSourceEntries) return;
         const closure = projectedClosure(instr.value, definitions);
         if (closure === undefined) return;
@@ -395,7 +399,7 @@ function valueUses(
     const count = keyUses?.get(id);
     return count !== undefined && count > 1 && count === useCounts.get(id);
   };
-  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey, readsLiteral };
+  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey, readsLiteral, loopReads };
 }
 
 /**
@@ -443,6 +447,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_ARRAY_HELPER, realmArray],
+  [IS_ARRAY_HELPER, (b, instr) => isArray(b, { instr, args: instr.args }, instr.result!)],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
@@ -767,7 +772,7 @@ export function legalizeDynamicValues(
         if (conversion) return conversion;
         const selector = symbol === undefined ? undefined : sourceRealmSelector(symbol, program.objects);
         if (selector !== undefined) return builders.selectorCall("js.object.intrinsic", [], selector, instr.result!);
-        if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(instr);
+        if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(instr, definitions);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
@@ -838,7 +843,7 @@ export function legalizeDynamicValues(
   );
   const lower = (instr: IrInstr): IrInstr[] =>
     atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
-  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, strings.isCallee);
+  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, strings.isCallee, slot);
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, mapBuffer),
     valueCount: builders.valueCount(),

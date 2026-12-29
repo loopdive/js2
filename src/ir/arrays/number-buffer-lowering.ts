@@ -31,7 +31,10 @@ import { asVal, irDynamic, type IrType, irVal, type IrValueId } from "../nodes.j
 
 /** The resolver's number buffers, on the lane that has them. */
 export interface NumberBufferResolver extends NonNullable<NumberMemoryHost["resolver"]> {
-  readonly numberVectors?: Pick<SourceNumberVectors, "buffers" | "columnOf" | "equatesMissing" | "isDynamic">;
+  readonly numberVectors?: Pick<
+    SourceNumberVectors,
+    "buffers" | "columnOf" | "scanOf" | "scanWrite" | "equatesMissing" | "isDynamic"
+  >;
 }
 
 /** A read of an integer out of a buffer, whose ToInt32 needs no conversion: a missing element is 0. */

@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10308) With a single use like [a, b, c][key], keep the evaluated elements
  * and make the array only if the read may need a receiver or its prototype. */
+import { fixedMemberPairs, literalChoice, type KeyChoice, type AllocateReadSlot } from "./fixed-member-pairs.js";
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
+import { indexedWord } from "./indexed-word.js";
 import { guardedStringScan } from "./guarded-string-scans.js";
 import { atPlaceOf } from "./expansion-places.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
@@ -19,10 +21,18 @@ type Lower = (run: readonly IrInstr[]) => IrInstr[];
 
 /** A literal's arguments after its length are the (index, value) pairs of the present elements only.
  * A hole misses just like an out-of-range key. Limit the number of comparisons on a miss. */
-function readFrom(b: MemberAccessBuilders, literal: IrInstrCall, read: Read): IrInstr[] {
+function readFrom(
+  b: MemberAccessBuilders,
+  literal: IrInstrCall,
+  read: Read,
+  choices: Map<IrValueId, KeyChoice>,
+): IrInstr[] {
   const index = b.fresh();
+  const choice = literalChoice(b, literal, index);
+  if (choice) choices.set(read.result!, choice);
   const element = (at: number, result: IrValueId): IrInstr[] => {
-    if (at >= literal.args.length) return [...dynamicArrayLiteral(literal), ...dynamicMemberRead(b, read, result)];
+    if (at >= literal.args.length)
+      return [...dynamicArrayLiteral(literal, b.definitions), ...dynamicMemberRead(b, read, result)];
     const matches = b.fresh();
     return [
       booleanOf("f64.eq", index, literal.args[at]!, matches),
@@ -40,6 +50,7 @@ function readFrom(b: MemberAccessBuilders, literal: IrInstrCall, read: Read): Ir
 
 function literalArrayReads(
   b: MemberAccessBuilders,
+  choices: Map<IrValueId, KeyChoice>,
   uses: ReadonlyMap<IrValueId, number>,
   isCallee: (value: IrValueId) => boolean,
   lower: Lower,
@@ -63,7 +74,11 @@ function literalArrayReads(
         if (read.result === null || isCallee(read.result) || !b.kindsOf(read.key).includes("number") || forcesMiss())
           break;
         parts ??= [];
-        parts.push(lower(run.slice(start, i)), lower(run.slice(i + 1, j)), atPlaceOf(read, readFrom(b, literal, read)));
+        parts.push(
+          lower(run.slice(start, i)),
+          lower(run.slice(i + 1, j)),
+          atPlaceOf(read, readFrom(b, literal, read, choices)),
+        );
         start = j + 1;
         i = j;
         break;
@@ -85,22 +100,32 @@ export function memberBuffers(
     useCounts,
     isLoopIndex,
     readsLiteral,
+    loopReads,
   }: {
     readonly useCounts: ReadonlyMap<IrValueId, number>;
     readonly isLoopIndex: (key: IrValueId) => boolean;
     readonly readsLiteral: boolean;
+    readonly loopReads: ReadonlySet<IrValueId>;
   },
   isCallee: (value: IrValueId) => boolean,
+  slot: AllocateReadSlot,
 ): Lower {
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const synchronous = !suspendsFunction(fn);
   const one = (instr: IrInstr) => {
     const ordinary = lower(instr);
     if (!synchronous || instr.kind !== "for.loop") return ordinary;
-    return guardedStringScan(instr, b, parameters, useCounts, ordinary) ?? ordinary;
+    return (
+      indexedWord(fn, instr, b, ordinary) ?? guardedStringScan(instr, b, parameters, useCounts, ordinary) ?? ordinary
+    );
   };
   const ordinary: Lower = (run) =>
     group ? lowerOwnDataGroups(run, b, one, useCounts, parameters, isLoopIndex, isCallee) : run.flatMap(one);
-  const lowerRun = readsLiteral && synchronous ? literalArrayReads(b, useCounts, isCallee, ordinary) : ordinary;
+  const choices = new Map<IrValueId, KeyChoice>();
+  const pairs =
+    synchronous && !b.guardsKeys && b.objects.mayFixNestedData && loopReads.size
+      ? fixedMemberPairs(b, choices, loopReads, useCounts, isCallee, slot, ordinary)
+      : ordinary;
+  const lowerRun = readsLiteral && synchronous ? literalArrayReads(b, choices, useCounts, isCallee, pairs) : pairs;
   return (buffer) => legalizeFreshOrdinaryRecordWrites(buffer, b.definitions, b.fresh, lowerRun);
 }

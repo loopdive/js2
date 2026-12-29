@@ -50,18 +50,24 @@ function admitOrdinaryReceiver(
   ];
 }
 
-const ownFlags = (d: BuiltinFunctionPrototypeOperands, entry: number, writable: boolean, depth = 0): NeutralInstr[] => [
-  ...maskOwnDataEntryFlags(d.entryTypeIdx, entry, writable),
-  i32(writable ? flags.writable : 0),
+const ownFlags = (
+  d: BuiltinFunctionPrototypeOperands,
+  entry: number,
+  required: boolean | "fixed",
+  depth = 0,
+): NeutralInstr[] => [
+  ...maskOwnDataEntryFlags(d.entryTypeIdx, entry, required),
+  i32(required === true ? flags.writable : 0),
   { op: "i32.ne" },
   { op: "br_if", depth },
 ];
 
 /** What an own data access answers where the ordinary one is to be made. */
-export const OWN_DATA_MISS = { read: { op: "value.null" }, write: i32(0) } as const satisfies Record<
-  "read" | "write",
-  NeutralInstr
->;
+export const OWN_DATA_MISS = {
+  read: { op: "value.null" },
+  fixed: { op: "value.null" },
+  write: i32(0),
+} as const satisfies Record<string, NeutralInstr>;
 
 /** Resolve only existing data. The ordinary access owns every miss, including realm-wide excluded names, a read's data
  * payload of JS null and (#9153) a write to data that is read only. */
@@ -69,7 +75,7 @@ export function buildOrdinaryOwnDataAccess(
   d: BuiltinFunctionPrototypeOperands,
   string: number,
   excluded: ReadonlyMap<number, readonly (readonly NeutralInstr[])[]>,
-  access: "read" | "write",
+  access: keyof typeof OWN_DATA_MISS,
 ): { locals: LocalDef[]; body: NeutralInstr[] } {
   const writing = access === "write";
   const writtenValue = 2;
@@ -123,7 +129,7 @@ export function buildOrdinaryOwnDataAccess(
           tee(entry),
           { op: "object.is_null" },
           miss,
-          ...ownFlags(d, entry, writing),
+          ...ownFlags(d, entry, access === "fixed" ? "fixed" : writing),
           ...answer,
           { op: "return" },
         ],

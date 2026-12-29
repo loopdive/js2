@@ -4,16 +4,17 @@
  * map, (#8070) slice).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
+import { arrayBrand, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { whereConstructor, whereSourceClosure } from "./dynamic-function-operations.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructShared, constructSpecies, liveProxyBase } from "./dynamic-proxy-invocation.js";
+import { mayBeProxy } from "./proxy-target-checks.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { mayDefineUnder, readProxySpecies, readsSpecies } from "./dynamic-symbol.js";
 import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
-import { crossesRealms, objectKinds, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
+import { crossesRealms, objectKinds, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
 import { BOOLEAN, CARRIER, booleanConst } from "./dynamic-value-types.js";
 
@@ -26,16 +27,20 @@ const STRING_ID = "%String%";
  * (#8254) a revoked proxy on the way there throws.
  */
 export function isArrayValue(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId): IrInstr[] {
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind !== "proxy") return arrayBrandOfKind(b, value, kind)(r);
-    const { base, instrs } = liveProxyBase(b, instr, value, "IsArray");
-    return [...instrs, ...isArrayValue(b, instr, base, r)];
-  };
-  return b.answeringProxies.kindChain(instr, value, answer, arm, b.kinds.kindsOf(value), BOOLEAN);
+  const { base, instrs } = mayBeProxy(b, value)
+    ? liveProxyBase(b, instr, value, "IsArray")
+    : { base: value, instrs: [] };
+  return [...instrs, ...arrayBrand(b, base, b.kinds.kindsOf(base))(answer)];
 }
 
+export const IS_ARRAY_HELPER = "__ir_is_array";
+
 /** (#7352) §23.1.2.2 Array.isArray: IsArray of the call's first argument. */
-export const isArray = (b: ObjectStaticBuilders, { instr, args: [value] }: BuiltinCall, result: IrValueId) =>
+export const isArray = (
+  b: ObjectStaticBuilders,
+  { instr, args: [value] }: Pick<BuiltinCall, "instr" | "args">,
+  result: IrValueId,
+) =>
   boxedBoolean(
     b,
     instr,

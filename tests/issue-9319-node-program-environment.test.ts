@@ -138,6 +138,7 @@ describe("#9319 how a program ends", () => {
 
   it("takes the texts of whole numbers as exit codes, and nothing else", () => {
     expect(run(({ process }) => process.exit("0"))).toEqual(["end 0 "]);
+    expect(run(({ process }) => process.exit("4294967295"))).toEqual(["end -1 "]);
     const log = run(({ process, log }) => {
       process.exitCode = 3;
       for (const code of ["x", 1.5])

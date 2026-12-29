@@ -7,7 +7,7 @@
  * result marshalling as part of the package workload.
  */
 
-import { popularSpecs } from "./popular/operations.mjs";
+import { popularSpecs, privateNodeSpec } from "./popular/operations.mjs";
 
 const valueOf = (namespace) => namespace?.default ?? namespace;
 
@@ -183,9 +183,7 @@ function __npmCompatPackageOperation(input) {
     operation: "(version === undefined ? input.length : input.length + 1)",
     nativeOperation: (namespace, input) => (namespace.version === undefined ? input.length : input.length + 1),
   }),
-  jsdom: SPEC({
-    privateFs: true,
-    platform: "node",
+  jsdom: privateNodeSpec({
     sampleOp: "JSDOM(html).querySelectorAll('p').length",
     importPath: "package/lib/api.js",
     staticInput: "<!doctype html><body><p>hello</p></body>",
@@ -221,7 +219,7 @@ function __npmCompatPackageOperation(input) {
     operation: "(validate(input) ? 1 : 0) + version(input)",
     nativeOperation: (namespace, input) => (namespace.validate(input) ? 1 : 0) + namespace.version(input),
   }),
-  typescript: SPEC({
+  typescript: privateNodeSpec({
     sampleOp: "transpileModule(source).outputText.length",
     importPath: "package/lib/typescript.js",
     staticInput: "const answer: number = 42;",
@@ -286,9 +284,7 @@ function __npmCompatPackageOperation(input) {
     operation: '__pkg(input).format("YYYY-MM-DD").length',
     nativeOperation: (namespace, input) => valueOf(namespace)(input).format("YYYY-MM-DD").length,
   }),
-  stylelint: SPEC({
-    privateFs: true,
-    platform: "node",
+  stylelint: privateNodeSpec({
     sampleOp: "typeof stylelint.lint + source.length",
     importPath: "package/lib/index.mjs",
     staticInput: "a { color: red; }",

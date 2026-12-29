@@ -2,64 +2,49 @@
 
 import { expect, it } from "vitest";
 import { literalTexts } from "../src/backend/wasmgc/texts/literal-texts.js";
-import type { Instr } from "../src/wasm/model/instructions.js";
+import { buildNativeWtf16LiteralInitializer } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 import type { FieldDef, GlobalDef } from "../src/wasm/model/module-records.js";
-import type { PhysicalModuleStorage } from "../src/wasm/physical/module-reservations.js";
-import { packModule } from "../src/wasm/physical/packed-code.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { inColumns } from "./helpers/gc-module.js";
+import { constant, neutralModule } from "./helpers/neutral-programs.js";
+import { literalFixtureTypes } from "./helpers/prepared-scope-scan-guard-witness.js";
 
-const integer = (value: number): Instr => ({ op: "i32.const", value });
-const read: Instr = { op: "global.get", index: 0 };
+const read: NeutralInstr = { op: "global.get", index: 0 };
 
 function fixture() {
+  const layout = {
+    nativeStrDataTypeIdx: 0,
+    anyStrTypeIdx: 1,
+    nativeStrTypeIdx: 2,
+    hashedStrTypeIdx: 3,
+    consStrTypeIdx: -1,
+    utf8StrDataTypeIdx: -1,
+    utf8StrTypeIdx: -1,
+  };
   const name: FieldDef = { name: "name", type: { kind: "i32" }, mutable: false };
   const source: FieldDef = { name: "source", type: { kind: "eqref" }, mutable: false, keepsSourceText: true };
-  const pending: GlobalDef = {
+  const pending: GlobalDef<NeutralInstr> = {
     name: "metadata",
-    type: { kind: "ref", typeIdx: 2 },
+    type: { kind: "ref", typeIdx: 4 },
     mutable: false,
-    init: [integer(5), read, { op: "struct.new", typeIdx: 2 }],
+    init: [constant(5), read, { op: "record.new", type: 4 }],
   };
-  const module: PhysicalModuleStorage = {
-    // The pending descriptor is type 2 even though it is the second entry in the type section.
-    types: [
-      {
-        kind: "rec",
-        types: [
-          { kind: "array", name: "Units", element: { kind: "i16" }, mutable: false },
-          { kind: "struct", name: "Text", fields: [] },
-        ],
-      },
-      { kind: "struct", name: "Pending", fields: [name, source] },
-    ],
-    globals: [
-      {
-        name: "text",
-        type: { kind: "ref", typeIdx: 1 },
-        mutable: false,
-        init: [
-          integer(640),
-          integer(0),
-          ...Array.from({ length: 640 }, () => integer(88)),
-          { op: "array.new_fixed", typeIdx: 0, length: 640 },
-          integer(12),
-          { op: "struct.new", typeIdx: 1 },
-        ],
-      },
-      pending,
-    ],
-    imports: [],
-    functions: [],
-    exports: [],
-    tags: [],
-    tables: [],
-    elements: [],
-    stringPool: [],
-    memories: [],
-    dataSegments: [],
-    declaredFuncRefs: [],
-    funcOrdinalToPosition: [],
-  };
-  const stored = () => literalTexts(packModule(module, false), () => false).has(0);
+  const module = neutralModule();
+  // The pending descriptor is type 4 even though it is the second entry in the type section.
+  module.types.push(
+    { kind: "rec", types: literalFixtureTypes(layout) },
+    { kind: "struct", name: "Pending", fields: [name, source] },
+  );
+  module.globals.push(
+    {
+      name: "text",
+      type: { kind: "ref", typeIdx: 3 },
+      mutable: false,
+      init: buildNativeWtf16LiteralInitializer(layout, "X".repeat(640)),
+    },
+    pending,
+  );
+  const stored = () => literalTexts(inColumns(module), () => "kept").has(0);
   return { module, pending, name, source, stored };
 }
 
@@ -93,6 +78,6 @@ it("requires a marked immutable field that can hold the deferred representation"
   source.mutable = true;
   expect(stored()).toBe(false);
   source.mutable = false;
-  source.type = { kind: "ref", typeIdx: 1 };
+  source.type = { kind: "ref", typeIdx: 3 };
   expect(stored()).toBe(false);
 });
