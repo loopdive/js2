@@ -6,6 +6,7 @@ import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
+import { loopReadPairs } from "./loop-read-pairs.js";
 import { indexedWord } from "./indexed-word.js";
 import { guardedStringScan } from "./guarded-string-scans.js";
 import { atPlaceOf } from "./expansion-places.js";
@@ -112,8 +113,10 @@ export function memberBuffers(
 ): Lower {
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const synchronous = !suspendsFunction(fn);
+  const inLoops = synchronous && !b.guardsKeys && loopReads.size > 0;
+  const expand = inLoops ? loopReadPairs(b, isLoopIndex, lower) : lower;
   const one = (instr: IrInstr) => {
-    const ordinary = lower(instr);
+    const ordinary = expand(instr);
     if (!synchronous || instr.kind !== "for.loop") return ordinary;
     return (
       indexedWord(fn, instr, b, ordinary) ?? guardedStringScan(instr, b, parameters, useCounts, ordinary) ?? ordinary
@@ -123,7 +126,7 @@ export function memberBuffers(
     group ? lowerOwnDataGroups(run, b, one, useCounts, parameters, isLoopIndex, isCallee) : run.flatMap(one);
   const choices = new Map<IrValueId, KeyChoice>();
   const pairs =
-    synchronous && !b.guardsKeys && b.objects.mayFixNestedData && loopReads.size
+    inLoops && b.objects.mayFixNestedData
       ? fixedMemberPairs(b, choices, loopReads, useCounts, isCallee, slot, ordinary)
       : ordinary;
   const lowerRun = readsLiteral && synchronous ? literalArrayReads(b, choices, useCounts, isCallee, pairs) : pairs;

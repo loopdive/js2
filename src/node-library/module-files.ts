@@ -180,7 +180,7 @@ function notProvided<Import extends NodeImport>(
     return own === undefined || ofGlobalObject || !suffices(own, members, source);
   });
   const ids = new Set(beyond.map(({ id }) => id));
-  if ([...ids].some(usesProcess)) ids.add(PROCESS);
+  if (usesProcess(ids)) ids.add(PROCESS);
   return imports.filter(({ id }) => ids.has(id));
 }
 

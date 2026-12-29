@@ -24,7 +24,6 @@ import {
   type IrInstr,
   type IrInstrIfStmt,
   type IrInstrLoopParam,
-  type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
 import { asVal, irTypeEquals, isNumberVal, type IrType } from "../core/types.js";
@@ -51,12 +50,12 @@ export function slotsToValues(fn: IrFunction): IrFunction {
 }
 
 /** Leaves the slots whose reads see a merge, such as the counter of a loop. */
-export function plainSlotsToValues(fn: IrFunction): IrFunction {
-  return withoutSlots(fn, ({ merges }) => merges.size === 0);
+export function plainSlotsToValues(fn: IrFunction, includeCarriers = false): IrFunction {
+  return withoutSlots(fn, ({ merges }) => merges.size === 0, includeCarriers);
 }
 
-function withoutSlots(fn: IrFunction, takes: (slot: NumberSlot) => boolean): IrFunction {
-  const candidates = numberSlots(fn);
+function withoutSlots(fn: IrFunction, takes: (slot: SlotCandidate) => boolean, includeCarriers = false): IrFunction {
+  const candidates = slotCandidates(fn, includeCarriers);
   const ssa = candidates.size > 0 ? slotSsaOf(fn) : undefined;
   if (!ssa) return fn;
   const taken = new Set<IrInstr>();
@@ -72,11 +71,15 @@ function withoutSlots(fn: IrFunction, takes: (slot: NumberSlot) => boolean): IrF
   });
 }
 
-/** The slots of `fn` that hold numbers, and that nothing but `slot.read` and `slot.write` uses. */
-function numberSlots(fn: IrFunction): Map<number, NumberSlot> {
-  const found = new Map<number, NumberSlot>();
+/** Eligible slots of `fn` that nothing but `slot.read` and `slot.write` uses. */
+function slotCandidates(fn: IrFunction, includeCarriers: boolean): Map<number, SlotCandidate> {
+  const found = new Map<number, SlotCandidate>();
   const slots = fn.slots ?? [];
-  for (const slot of slots) if (isNumberSlot(slot)) found.set(slot.index, new NumberSlot(slot.name));
+  for (const { index, name, type, typeRef, stringBuilder } of slots) {
+    if (stringBuilder) continue;
+    if (isNumberVal(type) || (includeCarriers && type.kind === "externref" && !typeRef))
+      found.set(index, new SlotCandidate(name));
+  }
   if (found.size === 0) return found;
   for (const { stringBuilder } of slots) if (stringBuilder?.presize) found.delete(stringBuilder.presize.boundSlot);
   const types = irValueTypes(fn);
@@ -90,9 +93,7 @@ function numberSlots(fn: IrFunction): Map<number, NumberSlot> {
   return found;
 }
 
-const isNumberSlot = ({ type, stringBuilder }: IrSlotDef): boolean => !stringBuilder && isNumberVal(type);
-
-class NumberSlot {
+class SlotCandidate {
   readonly reads: IrValueId[] = [];
   /** The merges that its reads see, directly or through another one. */
   readonly merges = new Set<SlotMerge>();
@@ -154,7 +155,7 @@ class SlotRewrite {
 
   constructor(
     private readonly packed: PackedFunction,
-    private readonly slots: ReadonlyMap<number, NumberSlot>,
+    private readonly slots: ReadonlyMap<number, SlotCandidate>,
     private readonly ssa: SlotSsa,
   ) {
     this.reads = new Set([...slots.values()].flatMap(({ reads }) => reads));

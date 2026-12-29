@@ -75,6 +75,27 @@ for header in "$source"/Include/internal/pycore_{emscripten_trampoline,object}.h
   fi
 done
 
+# wasi-libc has pthread.h and working thread-local storage, but system.c cannot create a thread.
+# Keep the SDK's ABI for extensions. CPython's own pthread_stubs.h would replace its TLS implementation.
+python3.14 - "$source" <<'PY'
+from pathlib import Path
+import sys
+
+def adapt(path, original, replacement):
+    file = Path(sys.argv[1]) / path
+    text = file.read_text()
+    if text.count(replacement) == 1:
+        return
+    if text.count(original) != 1:
+        raise SystemExit(f"Unexpected CPython thread configuration in {path}")
+    file.write_text(text.replace(original, replacement))
+
+adapt("Include/pyport.h", "#if (!defined(HAVE_PTHREAD_STUBS) &&",
+      "#if (!defined(HAVE_PTHREAD_STUBS) && !defined(JS2_WASI_PTHREAD_STUBS) &&")
+adapt("Python/thread.c", "#   if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)",
+      "#   if !defined(Py_CAN_START_THREADS)")
+PY
+
 mkdir -p "$build" "$compiled"
 clang="$sdk/bin/clang --target=wasm32-wasip1"
 if [ ! -e "$build/Makefile" ]; then
@@ -91,6 +112,10 @@ fi
 if ! grep -q '^#define HAVE_UMASK 1$' "$build/pyconfig.h"; then
   printf '#define HAVE_CHMOD 1\n#define HAVE_FCHMOD 1\n#define HAVE_FCHMODAT 1\n#define HAVE_UMASK 1\n' >>"$build/pyconfig.h"
   printf 'unsigned umask(unsigned);\n' >>"$build/pyconfig.h"
+fi
+# Keep the capability in the interpreter's configuration, including when rebuilding a cached SDK.
+if ! grep -q '^#define JS2_WASI_PTHREAD_STUBS 1$' "$build/pyconfig.h"; then
+  printf '#define JS2_WASI_PTHREAD_STUBS 1\n' >>"$build/pyconfig.h"
 fi
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
 make -C "$build" -j "$jobs" OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
@@ -137,25 +162,38 @@ verified_source "$sqlite" "https://www.sqlite.org/2026/sqlite-autoconf-3550000.t
 compile "$here/sqlite.c" -- -I"$sqlite" -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_GETPID
 compile_as sqlite- "$source"/Modules/_sqlite/*.c -- "${python[@]}" -I"$sqlite" -DPY_SQLITE_HAVE_SERIALIZE=1
 
-# Only libffi's types: foreign-calls.c says why.
+# The libffi Wasm backend needs Emscripten. Use its types with the guest's own call bridge.
 types=$work/interpreter-libffi
 mkdir -p "$types"
 sed 's/@TARGET@/WASM32/; s/@HAVE_LONG_DOUBLE@/1/; s/@FFI_EXEC_TRAMPOLINE_TABLE@/0/; s/@[A-Z_]*@/0/' \
   "$work/libffi/include/ffi.h.in" >"$types/ffi.h"
 cp "$work/libffi/src/wasm/ffitarget.h" "$types"
 printf '#define HAVE_LONG_DOUBLE 1\n#define FFI_HIDDEN\n' >"$types/fficonfig.h"
-ffi=(-I"$types" -I"$work/libffi/include" -DHAVE_FFI_PREP_CIF_VAR=0 -DHAVE_FFI_PREP_CLOSURE_LOC=1)
-compile "$work/libffi/src/types.c" "$source"/Modules/_ctypes/{_ctypes,callbacks,callproc,cfield,stgdict}.c \
-  "$here/foreign-calls.c" -- "${python[@]}" "${ffi[@]}"
+ctypes="$source/Modules/_ctypes"
+# Only Python and its helpers are callable. Keep the GIL and check guest errors even for CDLL(None).
+awk '/^    cc = FFI_DEFAULT_ABI;/ {print "    flags |= FUNCFLAG_PYTHONAPI;"; n++} {print} END {exit n != 1}' \
+  "$ctypes/callproc.c" >"$stage/callproc.c"
+ffi=(-I"$types" -I"$work/libffi/include" -I"$ctypes" -DHAVE_FFI_PREP_CIF_VAR=0 -DHAVE_FFI_PREP_CLOSURE_LOC=1)
+compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.c "$stage/callproc.c" \
+  "$here"/{ffi-closures,foreign-calls}.c -- "${python[@]}" "${ffi[@]}"
 compile "$here"/{files,modes,paths,program,rust-calls,storage,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
 nm() { "$sdk/bin/llvm-nm" --extern-only "$@" 2>/dev/null; }
+# Inspect the archive's signatures without linking the rest of the guest. The final link still resolves all dependencies.
+nm --defined-only "$build/libpython3.14.a" | awk '$2 ~ /[TDBRS]/ && $3 ~ /^_?Py/ {print $3}' | sort -u >"$stage/api.txt"
+sed 's/^/--export=/' "$stage/api.txt" >"$stage/api-exports.txt"
+"$sdk/bin/wasm-ld" --no-entry --allow-undefined "@$stage/api-exports.txt" "$build/libpython3.14.a" -o "$stage/api.wasm"
+# Wasm types alone cannot distinguish a variadic argument block from an ordinary pointer.
+echo '#include <Python.h>' | $clang "${python[@]}" -fsyntax-only -Xclang -ast-dump=json -x c - >"$stage/api.json"
+node --experimental-wasm-type-reflection "$here/api.mjs" "$stage"
+$clang -mreference-types -c "$stage/ffi-calls.s" -o "$compiled/ffi-calls.o"
+compile "$here/symbols.c" -- -I"$stage" -Wall
 libraries=$sdk/share/wasi-sysroot/lib/wasm32-wasip1
 c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 {
-  nm --defined-only "$build/libpython3.14.a" | awk '$2 ~ /[TDBRS]/ && $3 ~ /^_?Py/ {print $3}'
+  cat "$stage/api.txt"
   nm --defined-only "${c[@]}" | awk '$2 ~ /[TWDBR]/ && ($3 !~ /^_/ || $3 ~ /^(_CLOCK|__wasilibc)_/) {print $3}'
   nm --defined-only "$compiled"/{files,rust-calls,system}.o | awk '$3 ~ /^wasi_snapshot/ {print $3}'
   # Names with an underscore are the C library's own, but its headers bring some into the library of C++.

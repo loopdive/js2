@@ -8,6 +8,7 @@ import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { typeofAnswer, typeofComparison } from "./dynamic-typeof.js";
 import { withSense } from "./dynamic-value-types.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
+import { isLoopRead } from "./loop-read-pairs.js";
 import { memberBuffers } from "./dynamic-member-runs.js";
 import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -150,9 +151,13 @@ import {
 import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
 import { exchangeAsyncContext } from "./dynamic-async-context.js";
 import { emulateUndefined } from "./dynamic-undefined-emulation.js";
-import { trackRejections } from "./dynamic-host-callbacks.js";
+import { trackRejections, trackPromiseHooks } from "./dynamic-host-callbacks.js";
 import { EMULATES_UNDEFINED_ENTRY } from "../../shared/contracts/undefined-emulation.js";
-import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import {
+  ASYNC_CONTEXT_ENTRY,
+  PROMISE_HOOKS_ENTRY,
+  TRACK_REJECTIONS_ENTRY,
+} from "../../shared/contracts/promise-members.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -375,8 +380,7 @@ function valueUses(
         }
         if (instr.kind === "for.loop") {
           for (const step of instr.update) if (step.kind === "slot.write") updatedSlots.add(step.slotIndex);
-          for (const step of instr.body)
-            if (step.kind === "dyn.member_get" && step.result !== null) loopReads.add(step.result);
+          for (const step of instr.body) if (step.result !== null && isLoopRead(step)) loopReads.add(step.result);
         }
         if (instr.kind !== "global.set" || !guardSourceEntries) return;
         const closure = projectedClosure(instr.value, definitions);
@@ -452,6 +456,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
+  [PROMISE_HOOKS_ENTRY, trackPromiseHooks],
   [ASYNC_CONTEXT_ENTRY, exchangeAsyncContext],
   [EMULATES_UNDEFINED_ENTRY, emulateUndefined],
   [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],

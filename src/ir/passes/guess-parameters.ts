@@ -8,7 +8,7 @@
  * in its loops and not in a call of itself. A call whose arguments are known to have the kinds goes to that version
  * directly, which moves the test further out, to the caller that gets the values from outside.
  */
-import { returnsInputString } from "./string-identity.js";
+import { returnsInputString, withStringGuards } from "./string-identity.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { calledUnit, parameterGuesses, type GuessedKind, type PassedKinds } from "../analysis/parameter-guesses.js";
 import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
@@ -57,6 +57,7 @@ type Tidy = (functions: readonly IrFunction[]) => readonly IrFunction[];
 export function guessParameters(
   functions: readonly IrFunction[],
   tidy: Tidy,
+  guardRecursiveStrings: boolean,
   registry?: AllocSiteRegistry,
 ): GuessedModule {
   const versions = new Map<IrUnitId, Version>();
@@ -67,17 +68,34 @@ export function guessParameters(
   if (versions.size === 0) return { functions, derivedUnits: [] };
 
   const identities = stringIdentities(versions, tidy, registry);
+  const directStringIdentities = new Set([...identities].filter((id) => directlyCallable(id, versions)));
   const { made, numeric } = guessedVersions(versions, tidy, registry);
   const others = functions.flatMap((fn) => {
     const version = versions.get(fn.unitId);
     if (!version) return [fn];
     const general = generalBody(version, registry);
     retire(fn, registry);
-    return [entryOf(version, numeric.has(fn.unitId), identities.has(fn.unitId)), general];
+    const entry = entryOf(version, numeric.has(fn.unitId), identities.has(fn.unitId));
+    // A recursive string leaf can return its argument without reentering the dispatcher.
+    const body =
+      guardRecursiveStrings && directStringIdentities.has(fn.unitId)
+        ? withStringGuards(general, new Set([fn.unitId]))
+        : general;
+    return [entry, body];
   });
+  // A string version already tests the argument at entry. Reuse its simplified
+  // body for the caller proof without adding a second guard to its fallback.
+  for (const [id, fn] of made)
+    if (
+      fn.params.length === 1 &&
+      fn.params[0]!.type.kind === "string" &&
+      directlyCallable(id, versions) &&
+      returnsInputString(fn)
+    )
+      directStringIdentities.add(id);
   const guessed = [...made].map(([id, fn]) => (numeric.has(id) ? tidy([returningNumber(fn)])[0]! : fn));
   return {
-    directStringIdentities: new Set([...identities].filter((id) => directlyCallable(id, versions))),
+    directStringIdentities,
     functions: [...withDirectCalls(others, versions, numeric, tidy), ...guessed],
     derivedUnits: [...versions.values()].flatMap((version) => [version.guessed, version.general]),
   };

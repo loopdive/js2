@@ -5,10 +5,27 @@ sources of CPython 3.14.6, SQLite, zlib, bzip2, XZ Utils, Zstandard and libffi a
 `python3.14` and Node on the PATH. For the interpreter design see
 [ADR-0026](../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md).
 
+The build reads the signatures of the C API from a temporary Wasm link of libpython using Node's
+`--experimental-wasm-type-reflection`. It never executes that module. The final interpreter has a sorted index of
+the guest's CPython functions and data for `ctypes.pythonapi`. No host libraries are available. Declare argument
+and return types as on CPython, using the guest's 32-bit pointer and long sizes. The bridge handles scalar signatures
+from the archive. Clang identifies variadic functions declared by `Python.h` so they receive an argument block even
+when it is empty. The build sets `FUNCFLAG_PYTHONAPI` in a temporary copy of CPython's `callproc.c` to keep the GIL
+and propagate Python exceptions through `CDLL(None)` too. The original source tree and tests stay unchanged by this step.
+Guest C can hold up to 16 simultaneous Python destructor callbacks with signature `void (void *)`. Keep the Python
+objects alive while C needs them. Other C-to-Python callback signatures and passing aggregates by value remain
+unsupported. As in CPython, using invalid addresses is unsafe even when the Wasm value types agree.
+
 CPython's original `Modules/_lzmamodule.c` and `Modules/_zstd` provide the built-in modules for `lzma` and
 `compression.zstd`. The build verifies the SHA-256 digests of the XZ Utils and Zstandard sources and compiles
 the single-threaded libraries for WASI. Zstandard includes dictionary training. Parallel compression and
 the optional decoders for pre-1.0 Zstandard frames are disabled.
+
+WASI SDK 29 supplies pthread headers, locks and thread-local storage even in a single-threaded build.
+The guest's `pthread_create` always returns `ENOSYS`. The build adjusts CPython's `Include/pyport.h`
+and `Python/thread.c` in the work folder so extensions see no `Py_CAN_START_THREADS` and Python reports
+`sys.thread_info.name == "pthread-stubs"`. The SDK still handles thread-local keys for C, C++ and Rust.
+Rebuild extensions with the configured headers after updating an existing work folder.
 
 The build checks the SQLite archive against its pinned SHA3-256 digest and compiles CPython's original
 `Modules/_sqlite` sources. Databases live in memory or in guest files under `/tmp`. SQLite's Unix VFS coordinates
@@ -25,7 +42,8 @@ rollback journals, serialization, FTS4, FTS5 and RTree. WAL and loadable SQLite 
 | `sqlite.c` | SQLite build options and the Unix VFS record locks for the private filesystem |
 | `system.c` | the rest of WASI: the time and random bits from the host, and what does not exist here |
 | `rust-calls.c` | WASI under the names by which Rust calls it |
-| `foreign-calls.c` | what `_ctypes` asks of the system and of libffi |
+| `api.mjs`, `symbols.c` | derive the indirect calls and resolve C API addresses inside the guest |
+| `foreign-calls.c`, `ffi-closures.c` | convert libffi values for `_ctypes` and manage Python callbacks |
 | `calls.s` | calls a function of a package with as many arguments as it takes |
 | `library.mjs` | packs `Lib/` and the guest's `_sysconfigdata` module |
 | `build_settings.py` | reads the WASI Makefile and `pyconfig.h` for packages and the interpreter |

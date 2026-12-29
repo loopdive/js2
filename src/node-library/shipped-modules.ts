@@ -6,7 +6,14 @@ import type { ProvidedModule } from "./provided-modules.js";
 
 /** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
 const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
-const SYSTEM_MODULES: ReadonlySet<string> = new Set(["child_process", ...FILE_MODULES, "http", "net", "test"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set([
+  "child_process",
+  ...FILE_MODULES,
+  "cluster",
+  "http",
+  "net",
+  "test",
+]);
 
 /** Node's modules that a program can import, by the names their import has without `node:`. */
 export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
@@ -45,6 +52,8 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "util",
   "util/types",
   "zlib",
+  // Already in the generated image through net. Append to limit reordering in the generated sources.
+  "cluster",
 ]);
 
 /** Those that Node knows only by their name with `node:`. */

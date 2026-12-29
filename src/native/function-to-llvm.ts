@@ -57,6 +57,8 @@ export interface ModuleNames {
   readonly aliases: (memory: number) => string;
 }
 
+type Place = { memory: number; offset: number };
+
 /** An operand: an LLVM value or constant, or an `i1` that stands for the `i32` 0 or 1. */
 interface Operand {
   readonly type: ValueType;
@@ -765,24 +767,26 @@ class FunctionTranslation {
     this.#pushNew(type, `select i1 ${condition}, ${llvm} ${whenTrue}, ${llvm} ${whenFalse}`);
   }
   /** The memory and the constant offset behind a memory instruction. */
-  #place(): { memory: number; offset: number } {
+  #place(): Place {
     const flags = this.#code.u32();
     const memory = flags & EXPLICIT_MEMORY ? this.#code.u32() : 0;
     return { memory, offset: this.#code.u32() };
   }
-  #address({ memory, offset }: { memory: number; offset: number }, address: string): string {
+  #address({ memory, offset }: Place, address: string): string {
     return this.#machine.address(this.#writer, memory, offset, address);
   }
-  /** LLVM leaves a load out whose value nobody uses, and with it the trap of a bad address. */
-  #load(type: string, place: { memory: number; offset: number }, address: string): string {
-    return this.#define(
-      `load ${type}, ptr ${this.#address(place, address)}, align 1${this.#names.aliases(place.memory)}`,
-    );
+  /** A shared load can be a polling loop (e.g. wasi-libc's allocator). Preserve each access
+   * even when it is unaligned and the Wasm instruction does not request atomic ordering. */
+  #memoryOperand(place: Place, address: string, value: string): string {
+    const qualifier = this.#names.module.memories[place.memory]!.shared ? "volatile " : "";
+    const at = this.#address(place, address);
+    return `${qualifier}${value}, ptr ${at}, align 1${this.#names.aliases(place.memory)}`;
   }
-  #store(type: string, value: string, place: { memory: number; offset: number }, address: string): void {
-    this.#emit(
-      `store ${type} ${value}, ptr ${this.#address(place, address)}, align 1${this.#names.aliases(place.memory)}`,
-    );
+  #load(type: string, place: Place, address: string): string {
+    return this.#define(`load ${this.#memoryOperand(place, address, type)}`);
+  }
+  #store(type: string, value: string, place: Place, address: string): void {
+    this.#emit(`store ${this.#memoryOperand(place, address, `${type} ${value}`)}`);
   }
   #access({ type, stored, extend, store }: MemoryOperation): void {
     const place = this.#place();
@@ -861,6 +865,12 @@ class FunctionTranslation {
     const operation = ATOMIC_OPERATIONS.get(op);
     if (!operation) throw new NativeUnsupportedError(`the instruction 0xfe ${op}`);
     const place = this.#place();
+    // memory.atomic.wait32 traps on a private memory even when the expected value differs.
+    if (op === 0x01 && !this.#names.module.memories[place.memory]!.shared) {
+      this.#stop("atomic wait on unshared memory");
+      this.#unreachable();
+      return;
+    }
     const [address, ...values] = this.#popMany(1 + operation.inputs);
     const result = atomicAccess(this.#writer, operation, this.#address(place, address!), values);
     if (operation.type) this.#push(operation.type, result);
