@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What several passes ask about an instruction or a function. */
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { bufferFields } from "./instruction-fields.js";
 import { KIND_QUESTIONS } from "./intrinsics.js";
@@ -75,6 +76,11 @@ export function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStr
 /** The single operand of an intrinsic that has no provider yet. */
 export const intrinsicInput = (i: IrInstr | undefined, id: string) =>
   i?.kind === "intrinsic" && i.id === id && !i.provider && i.args.length === 1 ? i.args[0] : undefined;
+
+/** An ordinary data descriptor with every attribute present and enabled. */
+export function isFullDataWord(source: IrInstr | undefined): boolean {
+  return source?.kind === "const" && source.value.kind === "f64" && source.value.value === FULL_DATA_DESCRIPTOR;
+}
 
 /** A literal, possibly held in a carrier. Diagnostic text can change independently of the function (#9555). */
 export function literalStringText(i: IrInstr | undefined, defs?: Pick<ReadonlyMap<IrValueId, IrInstr>, "get">) {

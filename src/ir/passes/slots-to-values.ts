@@ -38,6 +38,7 @@ import {
   rewriteInstructions,
 } from "../packed/edits.js";
 import type { PackedFunction } from "../packed/packed-function.js";
+import { NUMBER_UNBOX } from "../packed/operations.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { headOf } from "../packed/unpack-function.js";
 
@@ -54,8 +55,31 @@ export function plainSlotsToValues(fn: IrFunction, includeCarriers = false): IrF
   return withoutSlots(fn, ({ merges }) => merges.size === 0, includeCarriers);
 }
 
-function withoutSlots(fn: IrFunction, takes: (slot: SlotCandidate) => boolean, includeCarriers = false): IrFunction {
-  const candidates = slotCandidates(fn, includeCarriers);
+/** (#10474) Expose a freshly scalarized field to number forwarding when its reads see individual writes.
+ * A merge still needs its slot. Restrict this extra step to the fields introduced by scalar replacement. */
+export function numberFieldsToValues(fn: IrFunction, first: number): IrFunction {
+  if ((fn.slots?.length ?? 0) <= first) return fn;
+  const packed = readingOf(fn);
+  const numbers = new Set<number>();
+  for (const i of packed.inOrder()) {
+    if (packed.operationOf(i) === NUMBER_UNBOX) numbers.add(packed.operandOf(i, 0));
+  }
+  if (!numbers.size) return fn;
+  return withoutSlots(
+    fn,
+    ({ merges, reads }) => merges.size === 0 && reads.some((read) => numbers.has(read)),
+    true,
+    first,
+  );
+}
+
+function withoutSlots(
+  fn: IrFunction,
+  takes: (slot: SlotCandidate) => boolean,
+  includeCarriers = false,
+  first = 0,
+): IrFunction {
+  const candidates = slotCandidates(fn, includeCarriers, first);
   const ssa = candidates.size > 0 ? slotSsaOf(fn) : undefined;
   if (!ssa) return fn;
   const taken = new Set<IrInstr>();
@@ -72,11 +96,11 @@ function withoutSlots(fn: IrFunction, takes: (slot: SlotCandidate) => boolean, i
 }
 
 /** Eligible slots of `fn` that nothing but `slot.read` and `slot.write` uses. */
-function slotCandidates(fn: IrFunction, includeCarriers: boolean): Map<number, SlotCandidate> {
+function slotCandidates(fn: IrFunction, includeCarriers: boolean, first: number): Map<number, SlotCandidate> {
   const found = new Map<number, SlotCandidate>();
   const slots = fn.slots ?? [];
   for (const { index, name, type, typeRef, stringBuilder } of slots) {
-    if (stringBuilder) continue;
+    if (index < first || stringBuilder) continue;
     if (isNumberVal(type) || (includeCarriers && type.kind === "externref" && !typeRef))
       found.set(index, new SlotCandidate(name));
   }

@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10474) Fold a fresh literal's unobserved deletes and field additions into its definitions. */
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
   IR_DYN_DELETE_SLOPPY_HELPER,
   IR_DYN_DELETE_STRICT_HELPER,
 } from "../../shared/contracts/dynamic-delete-helper.js";
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
-import { calledIntrinsic, literalStringText } from "../core/node-questions.js";
+import { calledIntrinsic, isFullDataWord, literalStringText } from "../core/node-questions.js";
 import type { IrDefinitions as Definitions } from "../analysis/value-ranges.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-keys.js";
@@ -40,8 +39,7 @@ function field(i: IrInstr, owner: IrValueId, defs: Definitions) {
     i.result !== null
   )
     return;
-  const word = defs.get(i.args[3]!);
-  if (word?.kind !== "const" || word.value.kind !== "f64" || word.value.value !== FULL_DATA_DESCRIPTOR) return;
+  if (!isFullDataWord(defs.get(i.args[3]!))) return;
   const key = literalStringText(defs.get(i.args[1]!), defs);
   if (key !== undefined) return { key, word: i.args[3]! };
 }

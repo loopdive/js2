@@ -23,6 +23,15 @@ const replace = numberProgramSource([
 ]);
 
 const examples = {
+  "different writes on successive iterations": `
+    const a={x:1, y:7}; delete a.x; a.z=4;
+    let sum=0; for(let i=0;i<17;i++){ if(i&1)a.z=i; sum+=a.y+a.z; } return sum;`,
+  "a numeric snapshot survives a later string write without a delete": `
+    const a={x:1,y:0}; a.y=started+5; const n=+a.y; a.y="abc"; return 10*n+a.y.length;`,
+  "negative zero and overwriting a field after its read": `
+    const a={x:1,y:0}; delete a.x; a.z=0;
+    a.z=-started*0; const snapshot=a.z; a.z=3;
+    return +(1/snapshot === -Infinity)+10*a.z;`,
   "duplicates and absent keys": `
     const a={x:1,y:2,x:3}; delete a.x; a.w=4; delete a.w;
     return +(delete a.z) + 10*("x" in a) + 100*("w" in a) + a.y;`,
@@ -61,9 +70,12 @@ describe.each(BACKENDS)("literal edits on %s", (backend) => {
     expect(result.value).toBe(expectedNumber(replace));
     const wat = result.wat!,
       body = watFunction(wat, "body");
-    if (backend === "wasmgc") expect(body).toContain("slot_green");
+    if (backend === "wasmgc") {
+      expect(body).not.toContain("slot_green");
+      expect(body).not.toContain("literalValue");
+    }
     const calls = watCallTargets(wat, body);
-    expect(calls.filter((name) => /js\.object\.(delete|create-default)$/.test(name))).toEqual([]);
+    expect(calls.filter((name) => /js\.(object\.(delete|create-default)|number\.unbox)$/.test(name))).toEqual([]);
   });
 
   it("keeps the normal path when every optimization misses", async () => {

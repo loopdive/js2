@@ -53,3 +53,23 @@ revised order test and prepared deletes. The direct loop took 2.391 ms
 instead of 16.612 ms per million iterations in the 42-pair native run.
 Counting with #10470 took 0.755 ms instead of 23.137 ms. Direct reads
 remain slower than Bun. See the pull request for all controls.
+
+## Follow-up within this change
+
+The direct three-field sum still calls number unbox for every iteration
+after scalarization. For newly introduced fields read as numbers, use
+the existing slots-to-values SSA proof before forwarding boxes. Restrict
+it to independent reads of a single write. Keep merge cases in slots.
+Check the machine code and add tests for branch and loop state. Repeat
+the measurements on the final revision with the same workloads.
+
+## Final verification
+
+The 140 tests across seven files passed with allocation checks, including
+the mixed snapshot and loop merge cases. The review led to filtering old
+slots before candidate construction and sharing the descriptor predicate.
+On c06e1598ca the direct sum took 0.738 ms per million iterations against
+2.192 ms before forwarding, Bun 1.323 ms and Node 10.743 ms. The combined
+count with #10470 took 0.689 ms against 11.432 ms and 89.857 ms. Both
+won all 48 pairs against each comparison engine on their respective loops.
+The count without #10470 still trails Bun at 46.179 ms.
