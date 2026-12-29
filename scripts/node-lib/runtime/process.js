@@ -70,6 +70,9 @@ module.exports = {
   // js2 has no process id: that of the first process of a system stands for it.
   pid: 1,
   argv0: "node",
+  // The guest Linux installation has its own prefix. Never expose the compiler's executable.
+  execPath: "/usr/bin/node",
+  _eval: undefined,
   // No other process started this one, and no option limits it.
   channel: undefined,
   connected: undefined,
@@ -149,7 +152,7 @@ Object.defineProperty(process, Symbol.toStringTag, { value: "process", configura
 
 // prettier-ignore
 absentValues(process, [
-  "_eval", "_preload_modules", "allowedNodeEnvironmentFlags", "debugPort", "execPath",
+  "_preload_modules", "allowedNodeEnvironmentFlags", "debugPort",
   "finalization", "moduleLoadList", "ppid", "report", "sourceMapsEnabled", "stdin", "title",
 ]);
 // prettier-ignore

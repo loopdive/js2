@@ -138,9 +138,10 @@ export class Evaluation {
 
   /** One round over the code that is reached so far: over all of it, or where something it has read has changed. */
   round(functions: readonly ts.Node[], isFull: boolean): void {
-    const { contexts, functions: reached, growth } = this.flow;
+    const { contexts, functions: reached, growth, limit } = this.flow;
     const walkIfDue = (walk: Walk, run: () => void): void => {
-      if (isFull || walk.isDue) growth.during(walk, run);
+      // An exhausted round contributes no facts. Finish the current walk, but start no further ones.
+      if (limit.left > 0 && (isFull || walk.isDue)) growth.during(walk, run);
     };
     this.place = {};
     for (const { statements } of this.modules.sources)

@@ -14,7 +14,7 @@ import type { StartedHeap, StartedValue } from "./started-heap.js";
 /** An object inside another one inside another one: engines limit how deep this goes. */
 const MAX_DEPTH = 16;
 /** Engines take no longer list of operands. */
-const MAX_LENGTH = 10_000;
+export const MAX_FIXED_LENGTH = 10_000;
 
 /** The code for a reference to an object: its global, or the object itself where there is one user. */
 interface Reference {
@@ -31,6 +31,11 @@ export class ConstantObjects {
   readonly #program: readonly GlobalDef<unknown>[];
   readonly #types: ObjectTypes;
   readonly #references = new Map<number, Reference>();
+
+  /** The loader can also take a source descriptor from the text store. */
+  fromGlobal(object: number, global: number): void {
+    this.#references.set(object, { code: [{ op: "global.get", index: global }], depth: 0, global });
+  }
 
   constructor(heap: StartedHeap, program: readonly GlobalDef<unknown>[], types: ObjectTypes) {
     this.#heap = heap;
@@ -88,7 +93,7 @@ export class ConstantObjects {
   #object(object: number): Reference | undefined {
     const { type: typeIdx, values } = this.#heap.objects[object]!;
     const definition = this.#types.get(typeIdx)!;
-    if (values.length > MAX_LENGTH) {
+    if (values.length > MAX_FIXED_LENGTH) {
       if (nullOf(slotAt(definition, 0).type) || !slotAt(definition, 0).mutable) return undefined;
       this.unfilled.add(object);
       return { code: [i32(values.length), { op: "array.new_default", typeIdx }], depth: 0 };
