@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "",
-  "reserved_at": "2026-12-29T04:58:27Z",
-  "claimed_at": "2026-12-29T04:58:27Z",
-  "updated_at": "2026-12-29T04:58:27Z",
-  "write_id": "28598-0dl3mjmz",
-  "pr_scan": "ok"
+  "branch": "codex/10442-cpython-atomics",
+  "claimed_at": "2026-12-29T04:58:54Z",
+  "updated_at": "2026-12-29T04:58:54Z",
+  "write_id": "29047-xue8g6g5"
 }
