@@ -40,6 +40,11 @@ describe("#9287 process under WASI", () => {
     });
   });
 
+  it("exposes a signed exit code and passes its low byte to WASI", async () => {
+    const source = `process.exitCode = 4294967295; console.log(process.exitCode);`;
+    expect(await run(source)).toEqual({ out: "-1\n", err: "", status: 255 });
+  });
+
   it("ends at process.exit, whatever still waits", async () => {
     const source = `import { exit } from "node:process";
       setTimeout(() => console.log("bad"), 1);
@@ -152,9 +157,9 @@ async function lacks(source: string, target?: "wasi"): Promise<string[]> {
 }
 
 describe("#9287 what a command does not have", () => {
-  it("refuses the program and names it", async () => {
+  it("names the unsupported vm method", async () => {
     const source = `import { runInThisContext } from "node:vm"; runInThisContext("");`;
-    expect(await lacks(source, "wasi")).toEqual([`the module "node:vm"`]);
+    expect(await lacks(source, "wasi")).toEqual(["vm.runInThisContext"]);
   });
 
   it("is nothing of what it uses here", async () => {

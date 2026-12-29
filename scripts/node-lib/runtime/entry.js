@@ -20,10 +20,14 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
     __proto__: null,
     get: () => exitCode,
     set(code) {
-      const isNumeric = typeof code === "string" && code !== "" && !Number.isNaN(Number(code));
-      const value = isNumeric ? Number(code) : (code ?? undefined);
-      if (value !== undefined) requireBuiltin("internal/validators").validateInteger(value, "code");
-      exitCode = value;
+      if (code === null || code === undefined) {
+        exitCode = undefined;
+        return;
+      }
+      const value = typeof code === "string" && code !== "" ? Number(code) : code;
+      const input = typeof code === "string" && Number.isNaN(value) ? code : value;
+      requireBuiltin("internal/validators").validateInteger(input, "code");
+      exitCode = input | 0;
     },
     enumerable: true,
     configurable: false,
