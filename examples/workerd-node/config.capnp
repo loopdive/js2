@@ -19,6 +19,7 @@ const worker :Workerd.Worker = (
 
 const modules :List(Workerd.Worker.Module) = [
   (name = "worker.js", esModule = embed "worker.js"),
+  (name = "headers.js", esModule = embed "headers.js"),
   (name = "socket.js", esModule = embed "socket.js"),
   (name = "command.wasm", wasm = embed "command.wasm"),
 ];

@@ -13,9 +13,11 @@ function becomeEmitter(object) {
   // A program can have put its own function in the place of one, which calls that one.
   for (const name of Object.keys(firstCalls)) if (object[name] === firstCalls[name]) delete object[name];
   const EventEmitter = requireBuiltin("events");
-  Object.setPrototypeOf(object, EventEmitter.prototype);
+  Object.setPrototypeOf(object === process ? Process.prototype : object, EventEmitter.prototype);
   EventEmitter.call(object);
-  if (object === process) process.on("warning", requireBuiltin("internal/process/warning").onWarning);
+  // --no-warnings suppresses the default reporter. User listeners still receive the event.
+  if (object === process && requireBuiltin.library.optionValues?.["--warnings"] !== false)
+    process.on("warning", requireBuiltin("internal/process/warning").onWarning);
 }
 function firstCall(name) {
   return (firstCalls[name] = function (...args) {
@@ -60,6 +62,7 @@ module.exports = {
   },
   env: {},
   noDeprecation: undefined,
+  noProcessWarnings: undefined,
   throwDeprecation: undefined,
   traceDeprecation: undefined,
   traceProcessWarnings: undefined,
@@ -96,6 +99,23 @@ module.exports = {
     return hrtime;
   },
   uptime: () => requireBuiltin.library.internalBinding("process_methods").uptime(),
+  hasUncaughtExceptionCaptureCallback() {
+    const state = requireBuiltin.library.exceptionHandlerState;
+    return state !== undefined && state.captureFn !== null;
+  },
+  setUncaughtExceptionCaptureCallback(fn) {
+    if (fn !== null && typeof fn !== "function") {
+      const { ERR_INVALID_ARG_TYPE } = requireBuiltin("internal/errors").codes;
+      throw new ERR_INVALID_ARG_TYPE("fn", ["Function", "null"], fn);
+    }
+    // Node calls the callback on this private receiver. js2 has no diagnostic reports.
+    const state = (requireBuiltin.library.exceptionHandlerState ??= { captureFn: null, reportFlag: false });
+    if (fn !== null && state.captureFn !== null) {
+      const { ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET } = requireBuiltin("internal/errors").codes;
+      throw new ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET();
+    }
+    state.captureFn = fn;
+  },
   nextTick(...args) {
     nextTick ??= requireBuiltin("internal/process/task_queues").setupTaskQueue().nextTick;
     nextTick(...args);
@@ -125,6 +145,9 @@ module.exports = {
 };
 const process = module.exports;
 
+// Node's process keeps its own constructor above EventEmitter, even after listeners are installed.
+const Process = function process() {};
+Object.setPrototypeOf(process, Process.prototype);
 Object.defineProperty(process, Symbol.toStringTag, { value: "process", configurable: true });
 
 // prettier-ignore
@@ -145,8 +168,8 @@ absent(process, [
   "_linkedBinding", "_rawDebug", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback", "abort",
   "availableMemory", "binding", "chdir", "constrainedMemory", "cpuUsage", "dlopen", "execve", "exit",
   "getActiveResourcesInfo", "getBuiltinModule",
-  "hasUncaughtExceptionCaptureCallback", "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
-  "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setUncaughtExceptionCaptureCallback", "setegid",
+  "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
+  "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setegid",
   "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref",
 ]);
 for (const stream of [process.stderr, process.stdout]) absent(stream, ["getColorDepth", "hasColors", "write"]);

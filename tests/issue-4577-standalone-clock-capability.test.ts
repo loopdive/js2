@@ -261,6 +261,8 @@ describe("#4577 standalone clock capability", () => {
     );
     expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
     expect(() => buildCompiledImports(result)).toThrow(/clock.+deps\.dateNow/i);
+    const inherited = Object.create({ dateNow: Date.now });
+    expect(() => buildCompiledImports(result, inherited)).toThrow(/clock.+deps\.dateNow/i);
 
     const imports = buildCompiledImports(result, { dateNow: () => 1_734_220_800_000 });
     const { instance } = await WebAssembly.instantiate(result.binary, imports);

@@ -6,71 +6,160 @@
 //
 // Code that throws, traps or takes too long keeps its place at run time, where its failure belongs.
 
-import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
 import { constant } from "../../wasm/model/constants.js";
 import type { WasmExport } from "../../wasm/model/module-records.js";
 import { withoutFinishedSetups } from "../../wasm/physical/finished-setups.js";
 import type { PackedStorage } from "../../wasm/physical/packed-code.js";
 import { LiveCode, roomIn, type StartModule, withStepLimit } from "../../wasm/physical/started-module.js";
-import { nonZeroSegments, pagesOf } from "./memory-image.js";
+import { PAGE_SIZE, pagesOf } from "./memory-image.js";
+import { finishesOutput, finishedOutput, type MachineState, withFinalLength } from "./settled-output.js";
 
 /** What a program that has started needs to go on: the start of its memory, and the globals that changed. */
 export interface ProgramState {
-  readonly image: Uint8Array;
+  readonly dataSegments: PackedStorage["dataSegments"];
+  /** So many bytes of memory it needs. */
+  readonly memoryEnd: number;
   readonly globals: ReadonlyMap<number, number | bigint>;
+}
+/** What the code that is left after the start names. */
+export interface LeftCode {
+  /** Any of them can be the address of a static object. */
+  readonly integers: ReadonlySet<number | bigint>;
+  /** Not those that only {@link StartedProgram.rootVisitors} name. */
+  readonly globals: ReadonlySet<number>;
 }
 /** Knows which types the words of the memory and the globals have. */
 export interface StartedProgram {
+  /** The functions that read all globals to find objects. An object that only they find has no use. */
+  readonly rootVisitors: ReadonlySet<number>;
   /** Nothing when the objects take more than `room` bytes. */
-  state(memory: ArrayBuffer, global: (index: number) => number | bigint, room: number): ProgramState | undefined;
+  state(
+    memory: ArrayBuffer,
+    global: (index: number) => number | bigint,
+    code: LeftCode,
+    room: number,
+  ): ProgramState | undefined;
 }
 
 const MAX_PAGES = 4096;
 
-/** `module` with its start already done, or `module` itself when it has none or it must stay at run time. */
-export function evaluateStartup<M extends PackedStorage>(module: M, program: StartedProgram, start: StartModule): M {
-  if (module.startFuncIdx === undefined) return module;
-  const started = start(observable(module));
-  if (!started) return module;
+/** What the memory and the globals hold when the code of a call can run. */
+interface AfterStart extends MachineState {
+  /** So many bytes may the start have added. */
+  readonly room: number;
+  /** Finishes the text that the program printed, if that is all that is left to do. */
+  readonly finish?: () => number;
+}
+
+/** Nothing when the start must stay at run time. */
+function afterStart(module: PackedStorage, start: StartModule, finish: number | undefined): AfterStart | undefined {
+  if (module.startFuncIdx === undefined) return { ...asWritten(module), room: 0 };
+  const started = start(observable(module, finish));
+  if (!started) return undefined;
   const { exports, size } = started;
-  const globalValue = (index: number) => (exports[globalExport(index)] as WebAssembly.Global | undefined)?.value;
-  const state = program.state((exports[MEMORY] as WebAssembly.Memory).buffer, globalValue, roomIn(size));
-  if (!state) return module;
-  return withoutUnreachableCode({
-    ...withoutFinishedSetups(module, globalValue),
+  return {
+    get memory() {
+      return (exports[MEMORY] as WebAssembly.Memory).buffer;
+    },
+    global: (index) => (exports[globalExport(index)] as WebAssembly.Global | undefined)?.value,
+    room: roomIn(size),
+    finish: exports[FINISH] as (() => number) | undefined,
+  };
+}
+
+/** A module without a start begins with what is written in it. */
+function asWritten({ memories, dataSegments, globals }: PackedStorage): Omit<AfterStart, "room"> {
+  const memory = new Uint8Array(memories[0]!.min * PAGE_SIZE);
+  for (const { offset, bytes } of dataSegments) memory.set(bytes, offset);
+  return { memory: memory.buffer, global: (index) => (globals[index]!.init[0] as { value: number | bigint }).value };
+}
+
+/**
+ * `module` with its start already done, and without the code and the objects that nothing can reach then. It is `module`
+ * itself when the start must stay at run time.
+ */
+export function evaluateStartup<M extends PackedStorage>(module: M, program: StartedProgram, start: StartModule): M {
+  const finish = finishesOutput(module);
+  const started = afterStart(module, start, finish);
+  if (!started) return module;
+  const { room } = started;
+  const evaluated = beginningAt(started, module, program, room);
+  if (!evaluated || finish === undefined || !started.finish) return evaluated ?? module;
+  const output = finishedOutput(started.finish, changingGlobals(module), started);
+  const finished = output && beginningAt(output, withFinalLength(module, finish, output.length), program, room);
+  return finished && dataSize(finished) <= dataSize(evaluated) + FINISHING_CODE ? finished : evaluated;
+}
+/** The code that finishes a text takes so many bytes. In one piece, a text with parts that repeat can take more. */
+const FINISHING_CODE = 4096;
+const dataSize = ({ dataSegments }: PackedStorage): number =>
+  dataSegments.reduce((sum, { bytes }) => sum + bytes.length, 0);
+
+/** `module` with this state in place of its start. Nothing when its objects take more than `room` bytes. */
+function beginningAt<M extends PackedStorage>(
+  { memory, global }: MachineState,
+  module: M,
+  program: StartedProgram,
+  room: number,
+): M | undefined {
+  const { left, named } = withoutUnreachableCode(withoutFinishedSetups(module, global), program.rootVisitors);
+  const state = program.state(memory, global, named, room);
+  if (!state) return undefined;
+  return {
+    ...left,
     startFuncIdx: undefined,
-    memories: module.memories.map((memory) => ({ ...memory, min: pagesOf(state.image.length) })),
-    dataSegments: nonZeroSegments(state.image, FIRST_ADDRESS),
+    memories: module.memories.map((memory) => ({ ...memory, min: pagesOf(state.memoryEnd) })),
+    dataSegments: state.dataSegments,
     globals: module.globals.map((global, index) => {
       const value = state.globals.get(index);
       return value === undefined ? global : { ...global, init: [constant({ type: global.type, value })] };
     }),
-  });
+  };
 }
 
-function withoutUnreachableCode<M extends PackedStorage>(module: M): M {
-  const live = new LiveCode(module);
+/** What is `left` of `module`, and what is `named` in that code. */
+function withoutUnreachableCode<M extends PackedStorage>(
+  module: M,
+  rootVisitors: ReadonlySet<number>,
+): { left: M; named: LeftCode } {
+  const integers = new Set<number | bigint>();
+  const globals = new Set<number>();
+  const live = new LiveCode(module, {
+    integer: (value) => void integers.add(value),
+    global: (index, by) => {
+      if (by === undefined || !rootVisitors.has(by)) globals.add(index);
+    },
+  });
   const publish = (exports: readonly WasmExport[]): void => {
-    for (const { desc } of exports) if (desc.kind === "func") live.reach(desc.index);
+    for (const { desc } of exports) {
+      if (desc.kind === "func") live.reach(desc.index);
+      if (desc.kind !== "global") continue;
+      globals.add(desc.index);
+      // Code holds the value of a constant global itself, so only a host reads the global.
+      live.look(module.code.pack(module.globals[desc.index]!.init));
+    }
     while (live.next());
   };
   const exports = module.exports.filter(({ name }) => !readsThrownValue(name));
-  for (const { init } of module.globals) live.look(module.code.pack(init));
   publish(exports);
   if (live.throws) publish(module.exports);
-  return { ...module, exports: live.throws ? module.exports : exports, functions: live.withoutOthers() };
+  const left = { ...module, exports: live.throws ? module.exports : exports, functions: live.withoutOthers() };
+  return { left, named: { integers, globals } };
 }
 
 const MEMORY = "memory";
+const FINISH = "finish";
+const changingGlobals = ({ globals }: PackedStorage): readonly number[] =>
+  globals.flatMap(({ mutable }, index) => (mutable ? [index] : []));
 const globalExport = (index: number): string => `global ${index}`;
 
-/** `module` with its state exported, and with limits on what its start may take. */
-function observable(module: PackedStorage): PackedStorage {
-  const globals = module.globals.flatMap(({ mutable }, index): WasmExport[] =>
-    mutable ? [{ name: globalExport(index), desc: { kind: "global", index } }] : [],
+/** `module` with its state and the function `finish` exported, and with limits on what its start may take. */
+function observable(module: PackedStorage, finish: number | undefined): PackedStorage {
+  const globals = changingGlobals(module).map(
+    (index): WasmExport => ({ name: globalExport(index), desc: { kind: "global", index } }),
   );
+  const functions: WasmExport[] = finish === undefined ? [] : [{ name: FINISH, desc: { kind: "func", index: finish } }];
   const memories = module.memories.map(({ min }) => ({ min, max: Math.max(min, MAX_PAGES) }));
   const memory: WasmExport = { name: MEMORY, desc: { kind: "memory", index: 0 } };
-  return withStepLimit({ ...module, memories, exports: [memory, ...globals] });
+  return withStepLimit({ ...module, memories, exports: [memory, ...globals, ...functions] });
 }

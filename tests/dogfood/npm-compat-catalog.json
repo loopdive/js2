@@ -116,7 +116,8 @@
     "entryModule": "package/lib/typescript.js",
     "shape": "cjs-project",
     "issue": 3994,
-    "timeoutMs": 2700000
+    "timeoutMs": 2700000,
+    "tightHeap": true
   },
   {
     "name": "redux",

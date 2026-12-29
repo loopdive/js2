@@ -12,7 +12,6 @@ import { demoteToLegacy } from "../outcomes.js";
 import type { IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrUnitId } from "../identity.js";
 import { argumentsUsePlan, materializesStableArguments } from "../analysis/ast-scope.js";
-import { countedArguments } from "./counted-arguments.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 
 /**
@@ -67,14 +66,11 @@ export function directCallArityPlan(
   return { publishArgc: rest || use !== "none", publishExtras };
 }
 
-/** The arguments a direct call passes, dense literal spreads expanded, before the caller's arity check. */
-export function expandStaticSpreadArgs(args: readonly ts.Expression[], funcName: string): readonly ts.Expression[] {
-  return (
-    countedArguments(args) ??
-    demoteToLegacy(
-      "call-resolution-unsupported",
-      `ir/from-ast: a direct call has a spread argument of a length only run time knows (${funcName})`,
-    )
+/** The call has no dynamic callee to which the dispatcher could pass a run-time argument list. */
+export function refuseUncountedSpread(funcName: string): never {
+  demoteToLegacy(
+    "call-resolution-unsupported",
+    `ir/from-ast: a direct call has a spread argument of a length only run time knows (${funcName})`,
   );
 }
 

@@ -102,6 +102,20 @@ it("requires a dominating literal assignment even for a single write to a packed
   expect(resolve([global(3), set(2), get(0), ifEmpty([get(2), global(4), set(2)])])).toBe(3);
   expect(resolve([get(0), ifEmpty([global(3), set(2)]), get(2)])).toBeUndefined();
   expect(resolve([get(2), global(3), set(2)])).toBeUndefined();
+  const before = [global(3), set(2), get(0)];
+  expect(resolve([...before, ifEmpty([global(4), set(1)]), get(2)])).toBe(3);
+  expect(resolve([...before, ifEmpty([global(4), set(2)]), get(2)])).toBeUndefined();
+  const changed: NeutralInstr[] = [get(1), ifEmpty([global(4), tee(2), { op: "drop" }])];
+  expect(resolve([...before, ifEmpty([], changed), get(2)])).toBeUndefined();
+  const read = [get(2)];
+  expect(resolve([...before, ifEmpty(read), global(4), set(2), get(1), ifEmpty(read)])).toBeUndefined();
+  const blockType = { kind: "empty" } as const;
+  expect(resolve([global(3), set(2), { op: "loop", blockType, body: read }])).toBeUndefined();
+  expect(resolve([global(3), set(2), { op: "try_table", blockType, body: read, catches: [] }])).toBeUndefined();
+  const arm = () => Array.from({ length: 46 }, () => ({ op: "nop" }) as const);
+  // Four outer rows plus both arms fit exactly. One more instruction exhausts the search.
+  expect(resolve([...before, ifEmpty(arm(), arm()), get(2)])).toBe(3);
+  expect(resolve([...before, ifEmpty(arm(), [...arm(), { op: "nop" }]), get(2)])).toBeUndefined();
 });
 function stores(body: NeutralInstr[]) {
   const found: NeutralInstr[] = [];

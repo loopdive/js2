@@ -16,6 +16,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { endUnsettled } from "./dynamic-command-failures.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { pendingPromise } from "./dynamic-host-callbacks.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { PROMISE_ID } from "./dynamic-promise-capability.js";
 import { callWith, createResolvingFunctions, promiseFunction, reactTo, settlePromise } from "./dynamic-promise-jobs.js";
@@ -50,8 +51,12 @@ export function awaitValue(
   value: IrValueId,
   fulfilled: AwaitReaction,
   rejected: AwaitReaction,
+  parent?: IrValueId,
 ): IrInstr[] {
   const [ctor, promise, promiseState, absent, onFulfilled, onRejected, reaction] = Array.from({ length: 7 }, b.fresh);
+  // An observed await needs its own resource for the continuation job.
+  const child = b.program.objects.tracksPromiseHooks ? b.fresh() : undefined;
+  const resolving = child === undefined ? undefined : createResolvingFunctions(b, instr, child);
   return [
     ...promiseFunction(b, instr, ...fulfilled, onFulfilled),
     ...promiseFunction(b, instr, ...rejected, onRejected),
@@ -60,9 +65,17 @@ export function awaitValue(
       "await promise error",
       [
         ...b.realmIntrinsic(PROMISE_ID, ctor),
-        ...promiseResolve(b, instr, ctor, value, promise),
+        ...promiseResolve(b, instr, ctor, value, promise, parent),
         b.intrinsic(instr, "js.value.undefined", [], absent),
-        ...withContext(b, instr, [absent, absent, onFulfilled, onRejected], reaction),
+        ...(child === undefined ? [] : pendingPromise(b, instr, child, promise)),
+        ...(resolving?.instrs ?? []),
+        ...withContext(
+          b,
+          instr,
+          [resolving?.resolve ?? absent, resolving?.reject ?? absent, onFulfilled, onRejected],
+          reaction,
+          child,
+        ),
         realmCall("js.object.promise-state", [promise], promiseState),
         ...reactTo(b, instr, promise, promiseState, reaction),
       ],
@@ -80,7 +93,9 @@ function resume(b: ObjectStaticBuilders, instr: IrInstr, state: IrValueId, mode:
     argumentOf(b, state, index),
   );
   const [value, done] = [b.fresh(), b.fresh()];
+  const parent = b.program.objects.tracksPromiseHooks ? argumentOf(b, state, 3) : undefined;
   return [
+    ...(parent?.instrs ?? []),
     ...coroutine!.instrs,
     ...resolve!.instrs,
     ...reject!.instrs,
@@ -99,6 +114,7 @@ function resume(b: ObjectStaticBuilders, instr: IrInstr, state: IrValueId, mode:
             value,
             [AWAIT_FUNCTIONS.awaitFulfilled, [state]],
             [AWAIT_FUNCTIONS.awaitRejected, [state]],
+            parent?.value,
           ),
         ),
       ],
@@ -141,9 +157,13 @@ function startInPlace(b: ObjectStaticBuilders, instr: IrInstr, coroutine: IrValu
   const [promise, absent, state] = [b.fresh(), b.fresh(), b.fresh()];
   const resolving = createResolvingFunctions(b, instr, promise);
   return [
-    realmCall("js.object.create-promise", [], promise),
+    ...pendingPromise(b, instr, promise),
     ...resolving.instrs,
-    ...vectorOf(b, [coroutine, resolving.resolve, resolving.reject], state),
+    ...vectorOf(
+      b,
+      [coroutine, resolving.resolve, resolving.reject, ...(b.program.objects.tracksPromiseHooks ? [promise] : [])],
+      state,
+    ),
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...resume(b, instr, state, RESUME_MODE.next, absent),
     carried(promise, result),
@@ -180,7 +200,7 @@ function rejectedPromise(b: ObjectStaticBuilders, instr: IrInstr, error: IrValue
   const promise = b.fresh();
   const { instrs, reject } = createResolvingFunctions(b, instr, promise);
   return [
-    realmCall("js.object.create-promise", [], promise),
+    ...pendingPromise(b, instr, promise),
     ...instrs,
     ...callWith(b, instr, reject, error),
     carried(promise, result),

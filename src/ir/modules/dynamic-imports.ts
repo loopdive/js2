@@ -13,6 +13,7 @@
 import { deferredNamespaceName, isDeferredModulesFile } from "../../shared/contracts/deferred-modules.js";
 import type { ImportPhase } from "../../shared/contracts/dynamic-import-helper.js";
 import { type ImportCall, importPhase, isImportExpression } from "../../shared/import-calls.js";
+import { providedSpecifier, SOURCE_BINDING } from "../../shared/contracts/module-source.js";
 import { moduleFile, moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
@@ -42,13 +43,14 @@ export const isImportCall = (node: ts.Node): node is ImportCall =>
 export interface ImportTarget {
   readonly module: ts.SourceFile;
   readonly specifiers: readonly string[];
+  readonly sourceBinding?: ts.VariableDeclaration;
 }
 
 /** The `import()` calls of one source in one phase. */
 export interface ImportSites {
   /** The modules they answer the namespace of. */
   readonly targets: readonly ImportTarget[];
-  /** The modules they may name and cannot load: (#9089) `foreignModules`, (#9323) for `import.source()` all of them. */
+  /** The modules they may name and cannot load: (#9089) `foreignModules`, or a module without a source provider. */
   readonly unloadable: readonly ImportTarget[];
   /** Some call has a second argument. */
   readonly takeOptions: boolean;
@@ -151,10 +153,20 @@ export function programDynamicImports({
       const holds = ({ module }: ImportTarget): boolean => deferredNamespaces.has(module);
       return { targets: named.filter(holds), unloadable: named.filter((target) => !holds(target)) };
     });
-    add("source", (held) => ({
-      targets: [],
-      unloadable: targetsOf(spelledModules(checker, source, held, nameable, moduleOf)),
-    }));
+    add("source", (held) => {
+      const targets: ImportTarget[] = [];
+      const unloadable = spelledModules(checker, source, held, nameable, moduleOf);
+      for (const module of nameable) {
+        const name = providedSpecifier(module.fileName);
+        if (!name) continue;
+        const sourceBinding = exportedVariable(module, SOURCE_BINDING);
+        if (!sourceBinding) continue;
+        targets.push({ module, specifiers: [name], sourceBinding });
+        imported.add(module);
+        unloadable.delete(module);
+      }
+      return { targets, unloadable: targetsOf(unloadable) };
+    });
     sitesOf.set(source, phases);
   }
 
@@ -252,6 +264,7 @@ const importedNames = (statement: ts.Statement): readonly string[] => {
 const exportedVariable = (source: ts.SourceFile, name: string): ts.VariableDeclaration | undefined =>
   source.statements
     .filter(ts.isVariableStatement)
+    .filter((statement) => statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword))
     .flatMap(({ declarationList }) => declarationList.declarations)
     .find((variable) => ts.isIdentifier(variable.name) && variable.name.text === name);
 
@@ -293,8 +306,8 @@ const NAMES_FILE = /^(?:\.{0,2}\/|file:)/;
  * a host's module (`const workers = "cloudflare:workers"`), which nobody has linked.
  */
 const isComputed = (checker: ts.TypeChecker, { arguments: [specifier] }: ImportCall): boolean => {
-  if (!specifier) return true;
-  if (ts.isStringLiteralLike(specifier)) return false;
+  // An absent specifier is an early error and cannot request a module.
+  if (!specifier || ts.isStringLiteralLike(specifier)) return false;
   const text = constantStringValue(specifier, (expression) => constantText(checker, expression));
   return text === undefined || NAMES_FILE.test(text);
 };

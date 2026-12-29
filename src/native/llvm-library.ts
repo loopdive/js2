@@ -54,6 +54,7 @@ export const TRAPS = [
   "null reference",
   "uncaught exception",
   "atomic access to an address that is no multiple of its size",
+  "atomic wait on unshared memory",
 ] as const;
 export type Trap = (typeof TRAPS)[number];
 

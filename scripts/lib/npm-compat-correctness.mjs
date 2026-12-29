@@ -6,20 +6,10 @@
  * out". Neither answers "does it compute the right thing", and a reader sees
  * one row per package and reasonably reads a green one as "works".
  *
- * Four packages (acorn, marked, clsx, cookie) do run a differential workload
- * against a native-node oracle computed at run time, and report `tests`
- * `{ passed, total }`. Every catalogued package does not: its harness hardcodes
- * `diff.runnable = false` with "runtime differential harness not implemented",
- * so it has NO correctness signal at all — and, before this module, nothing on
- * the row said so.
- *
- * That is the gap this closes. A package is put in exactly one of three states,
- * and "we never checked" is never allowed to look like "we checked and it was
- * fine":
- *
- *   verified   — a workload ran against the node oracle and every op matched
- *   divergent  — a workload ran and at least one op did NOT match
- *   unverified — no workload exists; nothing is known about correctness
+ * A matching sample says only what happened on those inputs. An upstream
+ * suite can also score a case which never ran, for example when its module
+ * failed to compile. Keep it in the denominator, and distinguish that gap
+ * from a wrong result.
  *
  * The oracle stays "run it in native node right now" (see the dogfood
  * harnesses). Nothing here reads an expected value from a committed pin — the
@@ -27,7 +17,7 @@
  * that must stay true, or a miscompile could be ratified into the repo.
  */
 
-/** @typedef {{ kind: string, status?: string, reason?: string|null, passed: number|null, total: number|null }} TestsField */
+/** @typedef {{ kind: string, status?: string, reason?: string|null, passed: number|null, total: number|null, executed?: number|null, cases?: { error?: string }[] }} TestsField */
 
 /**
  * Derive a package's correctness verdict from the `tests` field the dogfood
@@ -70,17 +60,19 @@ function workloadVerdict(tests, context) {
   if (total <= 0) {
     return { status: "unverified", reason: `workload '${tests.kind ?? "unknown"}' ran zero operations` };
   }
-  // Strictly `passed === total`. A partial pass is DIVERGENT, not "mostly
-  // fine": each divergence is a wrong answer, and the whole point of this axis
-  // is that a wrong answer must not read as green.
-  return passed === total
-    ? { status: "verified", passed, total }
-    : {
-        status: "divergent",
-        passed,
-        total,
-        reason: `${total - passed} of ${total} operations diverged from native node`,
-      };
+  const missing = Number.isSafeInteger(tests.executed) ? total - tests.executed : 0;
+  if (missing > total - passed) {
+    return { status: "unverified", reason: "more passing cases than execution results" };
+  }
+  if (passed === total) return { status: "verified", passed, total };
+  const errors = tests.cases?.filter((input) => input.error !== undefined).length ?? 0;
+  const reason =
+    missing > 0
+      ? `${total - passed} of ${total} scored cases did not pass, ${missing} without an execution result`
+      : errors > 0
+        ? `${total - passed} of ${total} inputs did not match Node, including ${errors} that threw`
+        : `${total - passed} of ${total} operations diverged from native node`;
+  return { status: "divergent", passed, total, reason };
 }
 
 /**
@@ -101,9 +93,9 @@ export function correctnessRollup(packages) {
   for (const list of Object.values(names)) list.sort();
   return {
     definition: {
-      verified: "a differential workload ran against native Node and every operation matched",
-      divergent: "a differential workload ran and at least one operation did NOT match native Node",
-      unverified: "no differential workload exists — compile/validation only; correctness is UNKNOWN, not confirmed",
+      verified: "all scored operations matched native Node on the inputs checked",
+      divergent: "at least one scored operation differed from Node, threw or lacked an execution result",
+      unverified: "no usable comparison — correctness is UNKNOWN, not confirmed",
     },
     oracle: "native Node executing the same pinned package, computed at run time; never read from a committed pin",
     counts: {

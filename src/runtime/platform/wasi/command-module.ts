@@ -86,6 +86,17 @@ export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): nu
   return hasLibrary ? system.start + system.size : end;
 }
 
+/** (#9485) Lets arrays of bytes and the shared memory exchange their contents. */
+export function connectCopies(module: PhysicalModuleStorage, simd = false): void {
+  const { functions } = module;
+  for (const [copy, name] of Object.entries(SHARED_MEMORY_COPIES) as [SharedMemoryCopy, string][]) {
+    const at = contractPosition(module, name);
+    if (at === undefined) continue;
+    const [data] = signatureAt(module, functions[at]!.typeIdx).params;
+    replaceBody(module, at, sharedMemoryCopies("typeIdx" in data! ? data : "linear", simd)[copy]);
+  }
+}
+
 export interface CommandOptions {
   /** (#9503) Its clocks stand still while it runs. */
   readonly hidesTime: boolean;
@@ -324,7 +335,7 @@ class CommandModule {
     replaceBody(module, this.#hostRandom, { locals: [], body: hostRandomBody(call("random_get")) });
     for (const [contract, body] of systemBodies(this.#calls, call, flushed, time?.passBy()))
       replaceBody(module, contractPosition(module, contract), { locals: [], body });
-    this.#connectCopies();
+    connectCopies(this.#module);
     // Who hands text over has printed some, so there is a flush.
     replaceBody(module, this.#hostFlush, {
       locals: [],
@@ -361,17 +372,6 @@ class CommandModule {
       locals: [],
       body: [...flushed, localGet(0), localGet(1), { op: "call", funcIdx: sleep }],
     };
-  }
-
-  /** (#9485) Lets arrays of bytes and the shared memory exchange their contents. */
-  #connectCopies(): void {
-    const { types, functions } = this.#module;
-    for (const [copy, name] of Object.entries(SHARED_MEMORY_COPIES) as [SharedMemoryCopy, string][]) {
-      const at = contractPosition(this.#module, name);
-      if (at === undefined) continue;
-      const [data] = (types[functions[at]!.typeIdx] as FuncTypeDef).params;
-      replaceBody(this.#module, at, sharedMemoryCopies("typeIdx" in data! ? data : "linear")[copy]);
-    }
   }
 
   /** `[] -> []`: `Math.random` starts from the host's entropy; the generator's state is never zero. */

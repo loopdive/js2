@@ -81,6 +81,8 @@ export interface StructShape {
 }
 
 export interface SealedSlot {
+  /** The ancestor that first declared a shared slot, if any. */
+  readonly declaredBy?: IrClassShape;
   readonly field: Field;
   readonly storage: SlotStorage;
 }
@@ -191,16 +193,8 @@ interface Target {
 export const headerShape = (parentId: IrUnitId): IrClassShape =>
   shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [HEADER]);
 
-/** The shapes of the sealed constructors and arrays. Classes that belong to no constructor derive from the unit `parentId`. */
-export function sealedShapes(
-  facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
-  unitOf: (maker: SealedConstructor) => IrUnitId,
-  parentId: IrUnitId,
-): SealedShapes {
-  const {
-    constructors,
-    arrays: { exist },
-  } = facts;
+/** Array layouts share a stable identity even in programs that keep general objects. */
+export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "arrayOf"> {
   const header = headerShape(parentId);
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
   const growingArrays = {
@@ -219,7 +213,20 @@ export function sealedShapes(
     if (kind.form === "typed") return typedArrays.get(kind.elements)!;
     return kind.form === "fixed" ? fixedArrays[kind.elements] : growingArrays[kind.elements];
   };
+  return { header, arrayOf };
+}
 
+/** The shapes of the sealed constructors and arrays. Classes that belong to no constructor derive from the unit `parentId`. */
+export function sealedShapes(
+  facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
+  unitOf: (maker: SealedConstructor) => IrUnitId,
+  parentId: IrUnitId,
+): SealedShapes {
+  const {
+    constructors,
+    arrays: { exist },
+  } = facts;
+  const { header, arrayOf } = arrayShapes(parentId);
   const families = sealedFamilies(facts);
   const classIds = new Map<SealedConstructor | SealedFamily, IrClassId>([
     ...families.map(
@@ -270,7 +277,8 @@ export function sealedShapes(
     const parent = family ? shapes.get(family)! : root;
     const own = new Map(fields.map((field) => [field.name, field]));
     const slots = new Map<string, SealedSlot>();
-    for (const [key, slot] of parent.slots) slots.set(key, { ...slot, field: own.get(key) ?? slot.field });
+    for (const [key, slot] of parent.slots)
+      slots.set(key, { ...slot, declaredBy: slot.declaredBy ?? parent.shape, field: own.get(key) ?? slot.field });
     for (const [key, field] of own) if (!slots.has(key)) slots.set(key, { field, storage: storage(field.type) });
     const descriptors = [...slots].map(([key, slot]) => ({ name: slotOf(key), type: slot.storage.type }));
     shapes.set(target, { shape: shapeOf(classIds.get(target)!, name, [HEADER, ...descriptors], parent.shape), slots });

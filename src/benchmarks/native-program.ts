@@ -15,6 +15,8 @@ export interface NativeBenchmark {
   readonly entry: string;
   /** Whether `entry` takes a number. */
   readonly takesNumber?: boolean;
+  /** A batch takes its iteration count followed by an input seed supplied at run time. */
+  readonly takesSeed?: boolean;
   /** The program gets a text before every call, through the exports of `runtimeInputDriver`. */
   readonly takesText?: boolean;
   /** An export to call once after the last run, which may check the results. */
@@ -26,6 +28,8 @@ export interface NativeMeasurement {
   readonly us: number;
   /** The first result, as a text. */
   readonly result: string;
+  /** Result of the final timed call, when samples were requested. */
+  readonly sampleResult?: string;
   /** Each a batch of calls, divided by their number. */
   readonly samplesUs: readonly number[];
   readonly batchSize: number;
@@ -33,6 +37,8 @@ export interface NativeMeasurement {
 
 export interface NativeRun {
   readonly argument?: number;
+  /** Second numeric argument for a seeded batch, in place of text input. */
+  readonly seed?: number;
   /** The text for `takesText`, in a file of UTF-16 code units. */
   readonly textFile?: string;
   readonly warmup?: number;
@@ -67,12 +73,12 @@ static void hand_over_text(void) {
 }
 `;
 
-const mainC = ({ entry, takesNumber, takesText, last }: NativeBenchmark): string => String.raw`
+const mainC = ({ entry, takesNumber, takesSeed, takesText, last }: NativeBenchmark): string => String.raw`
 #include <stdio.h>
 #ifndef MAP_POPULATE
 #define MAP_POPULATE 0
 #endif
-double js2_${entry}(${takesNumber ? "double" : "void"});
+double js2_${entry}(${takesSeed ? "double, double" : takesNumber ? "double" : "void"});
 ${last ? `double js2_${last}(void);` : ""}
 ${takesText ? TEXT_C : ""}
 static double now_us(void) {
@@ -80,21 +86,24 @@ static double now_us(void) {
   clock_gettime(CLOCK_MONOTONIC, &now);
   return (double)now.tv_sec * 1e6 + (double)now.tv_nsec / 1e3;
 }
-static double argument;
+static double argument, seed, sample_result;
 static double call(void) {
   ${takesText ? "hand_over_text();" : ""}
-  return js2_${entry}(${takesNumber ? "argument" : ""});
+  return js2_${entry}(${takesSeed ? "argument, seed" : takesNumber ? "argument" : ""});
 }
 static double timed(u32 calls) {
-  double start = now_us();
-  for (u32 i = 0; i < calls; i++) call();
-  return now_us() - start;
+  double result = 0, start = now_us();
+  for (u32 i = 0; i < calls; i++) result = call();
+  double elapsed = now_us() - start;
+  sample_result = result;
+  return elapsed;
 }
 /* The fields of NativeRun, in their order; without them the first call alone. */
 int main(int argc, char **argv) {
   const char *given[] = {"0", "", "0", "0", "0"};
   for (int i = 0; i < 5 && i + 1 < argc; i++) given[i] = argv[i + 1];
   argument = atof(given[0]);
+  ${takesSeed ? "seed = atof(given[1]);" : ""}
   ${takesText ? "read_text(given[1]);" : ""}
   u32 warmup = (u32)atoi(given[2]), samples = (u32)atoi(given[3]), batch = 1;
   double sample_us = atof(given[4]);
@@ -106,7 +115,9 @@ int main(int argc, char **argv) {
   while (sample_us > 0 && batch < 1u << 20 && timed(batch) < sample_us) batch *= 2;
   for (u32 i = 0; i < samples; i++) printf("%s%.6f", i ? "," : "", timed(batch) / batch);
   ${last ? `js2_${last}();` : ""}
-  printf("],\"batchSize\":%u}\n", batch);
+  printf("],\"batchSize\":%u", batch);
+  if (samples) printf(",\"sampleResult\":\"%.17g\"", sample_result);
+  puts("}");
   return 0;
 }
 `;
@@ -121,9 +132,9 @@ export function buildNativeBenchmark(binary: Uint8Array, output: string, benchma
 /** Runs the program in a fresh process. Throws with the program's last words when it stops early. */
 export function runNativeBenchmark(
   program: string,
-  { argument = 0, textFile = "", warmup = 0, samples = 0, sampleUs = 0 }: NativeRun,
+  { argument = 0, seed, textFile = "", warmup = 0, samples = 0, sampleUs = 0 }: NativeRun,
 ): NativeMeasurement {
-  const args = [argument, textFile, warmup, samples, sampleUs].map(String);
+  const args = [argument, seed ?? textFile, warmup, samples, sampleUs].map(String);
   const { stdout, stderr, status, error } = spawnSync(program, args, { encoding: "utf8", timeout: TIMEOUT_MS });
   if (error) throw error;
   if (status !== 0) throw new Error(stderr.trim().split("\n").at(-1) || `the program ended with status ${status}`);

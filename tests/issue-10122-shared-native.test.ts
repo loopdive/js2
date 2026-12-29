@@ -2,8 +2,11 @@
 // #10122: atomic instructions and the memory that programs share, in programs for this machine.
 import { expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { link } from "../src/link/index.js";
+import { moduleToLlvm } from "../src/native/module-to-llvm.js";
 import type { ProgramMain } from "../src/native/build-executable.js";
 import { SHARED_BYTES, SHARED_BYTES_IMPORT } from "../src/shared/contracts/shared-bytes.js";
+import { codeImmediates, isDecodedPrefixedOpcode } from "../src/wasm/code-immediates.js";
 import { assemble, nativeProgram, writtenInV8 } from "./native-helpers.js";
 import { ACCESSES, inEngine } from "./shared-buffer-accesses.js";
 
@@ -19,6 +22,8 @@ function ran(binary: Uint8Array, main?: ProgramMain, input?: string) {
   }
 }
 
+const INITIAL = 0x8782838485868188n;
+
 /** A program that writes the 64 bit results of `values`, each of which starts from the same bytes. */
 const writes = (values: readonly string[]): string => `(module
   (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
@@ -28,44 +33,90 @@ const writes = (values: readonly string[]): string => `(module
     ${values
       .map(
         (value, i) => `
-    (i64.store (i32.const 64) (i64.const 0x8182838485868788))
+    (i64.store (i32.const 64) (i64.const ${INITIAL}))
     (i64.store (i32.const ${2048 + 16 * i}) ${value})
     (i64.store (i32.const ${2056 + 16 * i}) (i64.load (i32.const 64)))`,
       )
       .join("")}
     (i32.store (i32.const 4) (i32.const ${16 * values.length}))
     (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 32)))))`;
-const word = (value: string): string => `(i64.extend_i32_u ${value})`;
-const done = (line: string): string => `(block (result i64) ${line} (i64.const 1))`;
 const AT = "(i32.const 64)";
 
-it("does what V8 does for each atomic instruction", async () => {
-  const values = [
-    word(`(i32.atomic.load offset=4 ${AT})`),
-    `(i64.atomic.load ${AT})`,
-    word(`(i32.atomic.load8_u offset=3 ${AT})`),
-    word(`(i32.atomic.load16_u offset=2 ${AT})`),
-    done(`(i32.atomic.store offset=4 ${AT} (i32.const -2))`),
-    done(`(i64.atomic.store ${AT} (i64.const -3))`),
-    done(`(i32.atomic.store8 offset=5 ${AT} (i32.const 0x1ff))`),
-    done(`(i32.atomic.store16 offset=6 ${AT} (i32.const 0x12345))`),
-    word(`(i32.atomic.rmw.add ${AT} (i32.const 0x7fffffff))`),
-    word(`(i32.atomic.rmw.cmpxchg ${AT} (i32.const 0x85868788) (i32.const 1))`),
-    word(`(i32.atomic.rmw.cmpxchg ${AT} (i32.const 0x85868789) (i32.const 1))`),
-    `(i64.atomic.rmw.cmpxchg ${AT} (i64.const 0x8182838485868788) (i64.const 1))`,
-    word(`(i32.atomic.rmw8.cmpxchg_u ${AT} (i32.const 0x88) (i32.const 0x1fe))`),
-    // The bits above those that are there do not count.
-    word(`(i32.atomic.rmw8.cmpxchg_u ${AT} (i32.const 0x188) (i32.const 7))`),
-    word(`(i32.atomic.rmw16.cmpxchg_u offset=2 ${AT} (i32.const 0x8586) (i32.const 9))`),
-    word(`(i32.atomic.rmw16.cmpxchg_u offset=2 ${AT} (i32.const -31354) (i32.const 9))`),
+/** Place the access at the high end of the word. The old value always has its sign bit set. */
+function accesses(register: number, bits: number): string[] {
+  const offset = (64 - bits) / 8;
+  const type = `i${register}`;
+  const width = register === bits ? "" : bits;
+  const unsigned = width ? "_u" : "";
+  const memory = `offset=${offset} ${AT}`;
+  const value = `(${type}.const 0x${"a5".repeat(register / 8)})`;
+  const result = (line: string) => (register === 32 ? `(i64.extend_i32_u ${line})` : line);
+  const update = (kind: string, args: string) =>
+    result(`(${type}.atomic.rmw${width}.${kind}${unsigned} ${memory} ${args})`);
+  // The high bits in a narrow expected operand must not affect the comparison.
+  const old = INITIAL >> BigInt(8 * offset);
+  const expected = bits === register ? old : old | (1n << BigInt(bits));
+  return [
+    result(`(${type}.atomic.load${width}${unsigned} ${memory})`),
+    `(block (result i64) (${type}.atomic.store${width} ${memory} ${value}) (i64.const 1))`,
+    ...["add", "sub", "and", "or", "xor", "xchg"].map((kind) => update(kind, value)),
+    update("cmpxchg", `(${type}.const ${expected}) ${value}`),
+    update("cmpxchg", `(${type}.const ${expected + 1n}) ${value}`),
   ];
+}
+
+it("#10442 matches V8 for the old value and stored bytes of all 63 integer atomic instructions", async () => {
+  const values = [32, 64].flatMap((register) =>
+    [8, 16, 32, 64].filter((bits) => bits <= register).flatMap((bits) => accesses(register, bits)),
+  );
   const binary = await assemble(writes(values));
-  expect(ran(binary).stdout.toString("hex")).toBe(writtenInV8(binary).toString("hex"));
-  const { status, stderr } = ran(await assemble(writes([word(`(i32.atomic.load offset=2 ${AT})`)])));
-  expect([status, stderr]).toEqual([
-    134,
-    "js2: the program stopped: atomic access to an address that is no multiple of its size\n",
+  const reference = writtenInV8(binary);
+  expect(reference.length).toBe(70 * 16);
+  const { status, stdout } = ran(binary);
+  expect(status).toBe(0);
+  expect(stdout.toString("hex")).toBe(reference.toString("hex"));
+});
+
+it("#10442 keeps a fence when linking and translating an extension", async () => {
+  const binary = await assemble(`(module (memory (export "memory") 1)
+    (func (export "_start")
+      (i32.atomic.store8 ${AT} (i32.const 1))
+      atomic.fence
+      (drop (i64.atomic.rmw8.xchg_u ${AT} (i64.const 2)))))`);
+  const linked = link(new Map([["extension", binary]]));
+  expect(linked.errors).toEqual([]);
+  expect(WebAssembly.validate(linked.binary as BufferSource)).toBe(true);
+  expect(moduleToLlvm(linked.binary)).toMatch(
+    /store atomic i8 [^\n]+\n\s+fence seq_cst\n[\s\S]*?atomicrmw volatile xchg/,
+  );
+  expect(ran(linked.binary).status).toBe(0);
+});
+
+it("#10442 finds call and global indices immediately after a fence", () => {
+  // One function, no locals. fence, call 1, fence, global.get 2, drop, end.
+  const code = Uint8Array.of(1, 13, 0, 0xfe, 3, 0, 0x10, 1, 0xfe, 3, 0, 0x23, 2, 0x1a, 11);
+  expect(codeImmediates(code)).toEqual([
+    { kind: "func", offset: 7, width: 1, value: 1 },
+    { kind: "global", offset: 12, width: 1, value: 2 },
   ]);
+  expect(isDecodedPrefixedOpcode(0xfe, 3)).toBe(true);
+  expect(isDecodedPrefixedOpcode(0xfe, 4)).toBe(false);
+  code[4] = 4;
+  expect(() => codeImmediates(code)).toThrow("not decoded");
+});
+
+it.each([
+  [`(drop (i32.atomic.load offset=2 ${AT}))`, "atomic access to an address that is no multiple of its size"],
+  [
+    `(drop (i64.atomic.rmw32.add_u offset=2 ${AT} (i64.const 1)))`,
+    "atomic access to an address that is no multiple of its size",
+  ],
+  ["(drop (i64.atomic.rmw.add (i32.const 65536) (i64.const 0)))", "memory access out of bounds"],
+])("#10442 traps even when dropping the result of %s", async (operation, reason) => {
+  const binary = await assemble(`(module (memory (export "memory") 1) (func (export "_start") ${operation}))`);
+  expect(() => writtenInV8(binary)).toThrow(WebAssembly.RuntimeError);
+  const { status, stderr } = ran(binary);
+  expect([status, stderr]).toEqual([134, `js2: the program stopped: ${reason}\n`]);
 });
 
 /** Four processes with one memory. Each adds, then waits until the first process wakes it. */

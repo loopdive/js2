@@ -22,7 +22,8 @@ binding.tickInfo = {
     return isScheduled;
   },
   set 0(value) {
-    if (value && !isScheduled) waitAsync(place, 0, 0, SHORTEST_WAIT).value.then(binding.endEntry);
+    if (value && !isScheduled)
+      requireBuiltin.library.internalJob(() => waitAsync(place, 0, 0, SHORTEST_WAIT).value.then(binding.endEntry));
     isScheduled = value;
   },
   /** Whether Node's file knows of a rejection that nobody handles. */
@@ -44,7 +45,8 @@ binding.setPromiseRejectCallback = (callback) => {
     if (isHandled) callback(kPromiseHandlerAddedAfterReject, promise);
     else {
       // `entry.js` ends the program for it where no listener takes it; js2 must not do so before.
-      if (requireBuiltin.library.enter) Reflect.apply(then, promise, [undefined, () => {}]);
+      if (requireBuiltin.library.enter)
+        requireBuiltin.library.internalJob(() => Reflect.apply(then, promise, [undefined, () => {}]));
       unhandled.add(promise);
       const reason = __js2wasm_slot(promise, "promiseResult");
       // By this property, which V8 gives each error, Node's file tells an error from another reason.
@@ -58,5 +60,5 @@ binding.setTickCallback = (callback) => {
 };
 binding.runMicrotasks = () => __js2wasm_run_jobs();
 binding.enqueueMicrotask = (callback) => {
-  Promise.resolve().then(() => callback());
+  requireBuiltin.library.internalJob(() => Promise.resolve().then(() => callback()));
 };

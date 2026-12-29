@@ -17,7 +17,11 @@ import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import { lowerCreateRealmCall } from "../realm/realm-entry.js";
 import { throwRealmError } from "../realm/realm-intrinsics.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import {
+  ASYNC_CONTEXT_ENTRY,
+  PROMISE_HOOKS_ENTRY,
+  TRACK_REJECTIONS_ENTRY,
+} from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
 import { EMULATES_UNDEFINED_ENTRY } from "../../shared/contracts/undefined-emulation.js";
 import { ts } from "../../ts-api.js";
@@ -54,9 +58,11 @@ const hostEntry =
   ({ arguments: args }, builder, operand) =>
     builder.emitCall(irRuntimeFuncRef(name), [firstOperand(args, builder, operand)], irDynamic())!;
 
-/** (#10123) The question for the host of the threads: three numbers (`dynamic-shared-memory.ts`). */
-const askThreads: Entry = ({ arguments: args }, builder, operand) =>
-  builder.emitCall(irRuntimeFuncRef(AGENT_ENTRIES.askThreads), args.map(operand), irDynamic())!;
+/** Private calls with a fixed list of operands supplied by the library. */
+const hostOperands =
+  (name: string): Entry =>
+  ({ arguments: args }, builder, operand) =>
+    builder.emitCall(irRuntimeFuncRef(name), args.map(operand), irDynamic())!;
 
 /** (#8987) An internal slot of the first argument, which the second, a literal, names (`dynamic-internal-slots.ts`). */
 const internalSlot =
@@ -93,7 +99,8 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
     ASYNC_CONTEXT_ENTRY,
     EMULATES_UNDEFINED_ENTRY,
   ].map((name) => [name, hostEntry(name)] as const),
-  [AGENT_ENTRIES.askThreads, askThreads],
+  [AGENT_ENTRIES.askThreads, hostOperands(AGENT_ENTRIES.askThreads)],
+  [PROMISE_HOOKS_ENTRY, hostOperands(PROMISE_HOOKS_ENTRY)],
 ]);
 
 /**

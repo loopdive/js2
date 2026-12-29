@@ -83,6 +83,72 @@ describe("#9577 what leaves a program", () => {
     ],
   ])("exports: %s", (_, text, entry, expected) => expect(module(text, entry)).toBe(expected));
 
+  it.each(["ns.f(2)", "ns.f(...[2])", "(ns.f)?.(2)", '(ns)["f"](2)'])(
+    "#10362 keeps a namespace receiver property for %s and drops unrelated exports",
+    (call) => {
+      const used = "export let x = 7; export function f(n) { return this.x + n; }";
+      expect(module(used + " export const unused = 0;", `import * as ns from "./m.js"; ${call};`)).toBe(
+        used + " export{};",
+      );
+    },
+  );
+
+  it("#10362 a detached function receives no namespace", () => {
+    const fn = "export function f() { return this.x; }";
+    expect(module("export const x = 7; " + fn, 'import * as ns from "./m.js"; const f = ns.f; f();')).toBe(
+      "export{}; " + fn,
+    );
+  });
+
+  it("#10362 follows a receiver through a nested call, an alias and a captured arrow", () => {
+    const used =
+      "export const x = 7; function read() { return () => this.x; } export { read as g }; export function f() { return this.g()(); }";
+    expect(module(used + " export const unused = 0;", 'import * as ns from "./m.js"; ns.f();')).toBe(
+      used + " export{};",
+    );
+  });
+
+  it.each(["this[key]", "this"])("#10362 keeps the namespace when the method returns %s", (result) => {
+    const text = `export const x = 7; export const f = function(key) { return ${result}; };`;
+    expect(module(text, 'import * as ns from "./m.js"; ns.f("x");')).toBe(text);
+  });
+
+  it.each([
+    "export var f; if (true) { var f = function() { return this.x; }; }",
+    "export var f; for (var f of [function() { return this.x; }]) {}",
+    "var f = function() { return this.x; }; export var f;",
+    "export function f() {} f = function() { return this.x; };",
+    "export var f; [f] = [function() { return this.x; }];",
+    "export const f = make(); function make() { return function() { return this.x; }; }",
+    "const NaN = function() { return this.x; }; export const f = NaN;",
+    "const { NaN } = { NaN: function() { return this.x; } }; export const f = NaN;",
+    'export function f() { return \\u0065val("this.x"); }',
+  ])("#10362 keeps the receiver of %s", (declarations) => {
+    const text = "export const x = 7; " + declarations;
+    expect(module(text, 'import * as ns from "./m.js"; (ns).f();')).toBe(text);
+  });
+
+  it("#10362 only the called declarator in a list receives the namespace", () => {
+    const used =
+      'export const x = 7; export const f = function(n = this["x"]) { return n; }, g = function() { return this; };';
+    expect(module(used + " export const unused = 0;", 'import * as ns from "./m.js"; ns.f();')).toBe(
+      used + " export{};",
+    );
+  });
+
+  it("#10362 a literal star names just one export, even through a TypeScript instantiation", () => {
+    const used = 'const x = 7; export { x as "*" }; export function f<T>() { return this["*"]; }';
+    expect(
+      left(
+        {
+          "m.ts": used + " export const unused = 0;",
+          "main.ts": 'import * as ns from "./m"; (ns.f<number>)();',
+        },
+        "main.ts",
+      )["m.ts"],
+    ).toBe(used + " export{};");
+  });
+
   it.each([
     ["a namespace that is a value", 'import * as m from "./m.js"; keys(m);'],
     ["a loaded namespace", 'import("./m.js");'],
@@ -130,6 +196,21 @@ const run = async (binary: Uint8Array): Promise<unknown> => {
 };
 
 describe.each(["standalone", "linear"] as const)("#9577 on %s", (target) => {
+  it.each(["ns.f(2)", "ns.f(...[2])"])(
+    "#10362 runs %s when only the receiver names the export",
+    async (call) => {
+      const binary = await compiled(
+        {
+          "lib.js": "export let x = 7; export function f(n) { return this.x + n; }",
+          "main.ts": `import * as ns from "./lib.js"; export function run(): number { return ${call}; }`,
+        },
+        target,
+      );
+      expect(await run(binary)).toBe(9);
+    },
+    SLOW,
+  );
+
   it(
     "runs the modules in their order and leaves the unused functions out",
     async () => {

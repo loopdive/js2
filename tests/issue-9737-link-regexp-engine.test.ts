@@ -114,6 +114,9 @@ describe.each(["standalone", "linear"] as const)("RegExp linkage on %s", (target
       export function check(x:number):number {
         const text=x?"aA":"ba";
         if (!ready || !new RegExp(x?"^a":"^b").test(text) || !/a/i.test(text)) return -1;
+        // A second, distinct class must use its own offset in the linked table.
+        const pair = new RegExp(x ? "[0-9A-C][zà-öa-f]" : "[0-9A-C][a-fzà-ö]");
+        if (pair.test(x ? "Bà" : "BB") !== !!x) return -2;
         return re.test(text) ? re.lastIndex : 0;
       }`;
     for (const link of ["static", "separate"] as const) {

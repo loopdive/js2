@@ -6,6 +6,8 @@
 import {
   CONVERSION,
   EXCHANGE_CALL,
+  WRITE_TEXT,
+  READ_TEXT,
   SYMBOL,
   KEPT_TEXT,
   NEXT,
@@ -25,6 +27,7 @@ import {
   TEXT_CALLS,
   VALUE_BRIDGE_PREFIX as B,
 } from "../shared/contracts/value-bridge-abi.js";
+import { MAILBOX_CALLS } from "../shared/contracts/text-copy-abi.js";
 import { type MemberKind, pageObjects } from "./page-objects.js";
 import { errorsOf } from "./page-errors.js";
 import { INSTANCES, LISTENERS, probes, PROTOTYPES, STATICS, SUBCLASSES } from "./page-classes.js";
@@ -173,17 +176,18 @@ function readBytes(tag, length) {
 `;
 
 /** How the program's side of `page-abi.ts` sends values and reads them. Nothing here runs code of the program. */
-const LINE = (parts: ReadonlySet<LibraryPart>, prototyped: boolean): string => `
+const LINE = (parts: ReadonlySet<LibraryPart>, prototyped: boolean, jsStrings: boolean, scalar: boolean): string => `
 /** The compiler puts the import in place of a call of this, whose argument it must see to be a number. */
 function ${EXCHANGE_CALL}(number) { return number; }
 ${TEXT_CALL_TYPES}
+${jsStrings ? `function ${MAILBOX_CALLS.send}(t) {}\nfunction ${MAILBOX_CALLS.receive}(t) {}` : ""}
 /** A value that is no primitive, list or object of the page: its tag, and its number or the value that follows. */
 class Tagged {
   constructor(tag, content) { this.tag = tag; this.content = content; }
 }
 
-/** The numbers of the texts that the page has read. */
-const sentTexts = new Map();
+/** Only text keys. A page may see any spelling, including "__proto__". */
+const sentTexts = Object.create(null);
 /** The texts of the current request that get a number once the page has read them, each before its number. */
 let newTexts;
 let textCount = 0;
@@ -194,14 +198,18 @@ function writeHead(tag, content) {
 }
 
 function writeText(text) {
-  const known = sentTexts.get(text);
+  const known = sentTexts[text];
   if (known !== undefined) return writeHead(${TAG.knownText}, known);
   if (text.length <= ${KEPT_TEXT.longest} && textCount < ${KEPT_TEXT.most}) {
     (newTexts ??= []).push(text, textCount);
     writeHead(${TAG.keptText}, textCount++);
     ${EXCHANGE_CALL}(+text.length);
   } else writeHead(${TAG.text}, text.length);
-  for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(${TEXT_CALLS.unitAt}(text, index));
+  ${
+    jsStrings
+      ? `${MAILBOX_CALLS.send}(text); ${EXCHANGE_CALL}(${WRITE_TEXT});`
+      : `for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(${TEXT_CALLS.unitAt}(text, index));`
+  }
 }
 
 function writeNumber(number) {
@@ -223,17 +231,25 @@ function write(value) {
   else if (value === undefined) writeHead(${TAG.undefined}, 0);
   else if (value === null) writeHead(${TAG.null}, 0);
   else if (typeof value === "boolean") writeHead(value ? ${TAG.true} : ${TAG.false}, 0);
-  else if (value instanceof PageObject) writeHead(${TAG.object}, value.${B}id);
+${
+  scalar
+    ? ""
+    : `  else if (value instanceof PageObject) writeHead(${TAG.object}, value.${B}id);
   else if (typeof value === "function") writeHead(${TAG.function}, numberOf(value));
 ${parts.has("bytes") ? BYTES.send : ""}  else if (value instanceof Tagged) {
     writeHead(value.tag, 0);
     write(value.content);
-  } else writeList(value);
+  } else writeList(value);`
+}
 }
 
 function readText(length) {
   const text = ${TEXT_CALLS.create}(+length);
-  for (let index = 0; index < length; index++) ${TEXT_CALLS.put}(text, index, ${EXCHANGE_CALL}(${NEXT}));
+  ${
+    jsStrings
+      ? `${EXCHANGE_CALL}(${READ_TEXT}); ${MAILBOX_CALLS.receive}(text);`
+      : `for (let index = 0; index < length; index++) ${TEXT_CALLS.put}(text, index, ${EXCHANGE_CALL}(${NEXT}));`
+  }
   return text;
 }
 
@@ -299,7 +315,7 @@ const replaceable = (name: string): string => `Object.defineProperty(globalThis,
 const windowGlobal = (name: string): string =>
   `Object.defineProperty(objectOf(${WINDOW}), "${name}", { configurable: true, get: () => ${name} });`;
 
-export function pageLibrary(names: PageNames): string {
+export function pageLibrary(names: PageNames, jsStrings = false, scalar = false): string {
   const { globals, members: used, realm, statics, probed, mirrored, replaced, parts } = names;
   const when = (part: LibraryPart, text: string, otherwise = ""): string => (parts.has(part) ? text : otherwise);
   const isExtended = parts.has("subclasses");
@@ -323,15 +339,13 @@ export function pageLibrary(names: PageNames): string {
   return `
 ${pageObjects({ members, accessors: prototype, symbols, hasNames: parts.has("names"), hasPrototypes })}
 
-${LINE(parts, hasPrototypes)}
+${LINE(parts, hasPrototypes, jsStrings, scalar)}
 const objects = ${when("names", "slots()", "[]")};
 const functions = [];
-const numbers = new Map();
+${scalar ? "" : "const numbers = new Map();"}
 
 function run(operation, object, name, args${owner}) {
 ${when("listeners", LISTENERS.options)}${members.has("forEach") ? BOUND_CALLBACK : ""}  const id = object.${B}id;
-  // Each caller supplies its private rest array. Byte views keep their identity for copy-back.
-  for (let index = 0; index < args.length; index++) args[index] = toPage(args[index]);
   const value = exchange(operation, id, name, args${owner});
 ${when("bytes", BYTES.written)}  return fromPage(value);
 }
@@ -363,7 +377,10 @@ function objectOf(id) {
   return (objects[id] ??= ${hasPrototypes ? 'pageObject(id, prototypeOf(id, ""))' : "pageObject(id)"});
 }
 
-function numberOf(value) {
+${
+  scalar
+    ? "function toPage(value) { return value; }"
+    : `function numberOf(value) {
   let number = numbers.get(value);
   if (number === undefined) {
     number = functions.push(value) - 1;
@@ -380,6 +397,7 @@ ${hasPrototypes ? PROTOTYPES.toPage : ""}  if (typeof value !== "object" || valu
   if (value instanceof Error) return errorToPage(value);
 ${when("listeners", LISTENERS.toPage)}${when("bytes", BYTES.toPage)}${when("iterators", ITERATORS.toPage)}  const entries = Object.keys(value).flatMap((key) => [key, toPage(value[key])]);
   return new Tagged(${TAG.record}, ${when("conversions", "addConversions(entries, value)", "entries")});
+}`
 }
 
 function recordOf(entries) {
@@ -409,7 +427,7 @@ let waiting = 0;
 let lastReply = ${REPLY.none};
 let shortRequests = false;
 
-const ask = (operation, object, name, values) => fromPage(exchange(operation, object, name, values));
+const ask = (operation, object, name, values) => fromPage(sendValues(operation, object, name, values));
 
 /** Zero asks the caller to use the ordinary stream. Preserve negative zero. */
 function shortValue(value) {
@@ -417,14 +435,14 @@ function shortValue(value) {
     return (value >>> 0) === value && value < ${SHORT.text - 1} && 1 / value > 0 ? value + 1 : 0;
   }
   if (typeof value !== "string") return 0;
-  const known = sentTexts.get(value);
+  const known = sentTexts[value];
   return known < ${SHORT.slot - SHORT.text} ? ${SHORT.text} + known : 0;
 }
 
 function shortHeader(operation, object, name) {
   if (!shortRequests || lastReply !== ${REPLY.read} || typeof object !== "number" ||
       object >= ${SHORT.objects} || (object >>> 0) !== object) return 0;
-  const member = sentTexts.get(name);
+  const member = sentTexts[name];
   if (member === undefined || member >= ${SHORT.slot}) return 0;
   return ${SHORT.start} - ${SHORT.object} * object - ${SHORT.operation} * operation - ${SHORT.member} * member;
 }
@@ -456,8 +474,18 @@ function exchange(operation, object, name, values${owner}) {
       if ((!count || a) && (count !== 2 || b)) return finishRequest(head - ${SHORT.slot} * a - b);
     }
   }
+  // Numbers and strings already have their wire values. Convert the rest
+  // in the caller's private array before any getter can interrupt a stream.
+  for (let index = 0; index < count; index++) {
+    const value = values[index];
+    if (typeof value !== "string" && typeof value !== "number") values[index] = toPage(value);
+  }
+  return sendValues(operation, object, name, values${owner});
+}
+
+function sendValues(operation, object, name, values${owner}) {
   beginRequest(operation, object, name${owner});
-  for (let index = 0; index < count; index++) write(values[index]);
+  for (let index = 0; index < values.length; index++) write(values[index]);
   return finishRequest(${SEND});
 }
 
@@ -478,7 +506,7 @@ function finishRequest(end) {
   // The page may have called the program, whose requests are over.
   lastReply = ${REPLY.lost};
   if (texts !== undefined) {
-    for (let index = 0; index < texts.length; index += 2) sentTexts.set(texts[index], texts[index + 1]);
+    for (let index = 0; index < texts.length; index += 2) sentTexts[texts[index]] = texts[index + 1];
   }
   const value = head === ${TAG.thrown} ? read() : valueFrom(head);
   lastReply = ${REPLY.read};
@@ -495,7 +523,10 @@ function ${RUN_REALM_JOBS}() {}
 /** A call of the page ends with the promise jobs it queued, unless code of the program waits for the page. */
 export function ${CALLED_BY_PAGE}(number) {
   try {
-    const [self, ...args] = askEmpty(${operation("arguments")}, 0, "");
+    const packet = askEmpty(${operation("arguments")}, 0, "");
+    // The host sends a dense list starting with the receiver. Keep JS iteration out of this protocol.
+    const self = packet[0], args = [];
+    for (let i = 1; i < packet.length; i++) args[i - 1] = packet[i];
     const called = functions[number];
     const answer = ${when("listeners", LISTENERS.called, "called.apply(self, args)")};
     // The page takes no object of the program as an answer.

@@ -46,10 +46,10 @@ function libraryEntries({ module: program, library }: ProgramOnLibrary): Entry[]
 }
 
 /** The host functions the library asks, with the types they have in it. */
-function hostImports({ module, slots = 0 }: CompiledLibrary): Import[] {
+function hostImports({ module, slots = 0, host }: CompiledLibrary): Import[] {
   const types = readSections(module, "the library").find(({ id }) => id === SECTION.function)!.content;
   let at = readU32(types, 0, "vector").next;
-  return slotImports(slots).map((host) => {
+  return slotImports(slots, host === "random").map((host) => {
     const { value: typeIdx, next } = readU32(types, at, "type");
     at = next;
     return { ...host, desc: { kind: "func", typeIdx } };

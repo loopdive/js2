@@ -30,6 +30,8 @@ import type { ProgramObjects } from "./dynamic-value-kinds.js";
  * and (#9722) whether it makes the object that emulates `undefined`.
  */
 type OwnObjectFacts =
+  | "localRecords"
+  | "mayFixNestedData"
   | "namesSymbol"
   | "isCommand"
   | "yieldsToHost"
@@ -94,6 +96,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   rawJson: true,
   schedulesAgents: true,
   tracksRejections: true,
+  tracksPromiseHooks: true,
   carriesAsyncContext: true,
   mathOwnProperties: true,
   mutableObjectStatics: true,

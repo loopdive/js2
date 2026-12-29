@@ -4,6 +4,17 @@ import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { ts } from "../ts-api.js";
 import type { ProvidedModule } from "./provided-modules.js";
 
+/** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
+const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set([
+  "child_process",
+  ...FILE_MODULES,
+  "cluster",
+  "http",
+  "net",
+  "test",
+]);
+
 /** Node's modules that a program can import, by the names their import has without `node:`. */
 export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "assert",
@@ -15,8 +26,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "crypto",
   "diagnostics_channel",
   "events",
-  "fs",
-  "fs/promises",
+  ...FILE_MODULES,
   "http",
   "net",
   "os",
@@ -30,6 +40,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "readline",
   "readline/promises",
   "stream",
+  "stream/consumers",
   "stream/promises",
   "string_decoder",
   "sys",
@@ -41,11 +52,9 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "util",
   "util/types",
   "zlib",
+  // Already in the generated image through net. Append to limit reordering in the generated sources.
+  "cluster",
 ]);
-
-/** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
-const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
-const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, "http", "net", "test"]);
 
 /** Those that Node knows only by their name with `node:`. */
 const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);
@@ -59,7 +68,7 @@ export function shippedModule(
 ): string | undefined {
   const id = specifier.replace(/^node:/, "");
   if (id === specifier && WITH_SCHEME.has(id)) return undefined;
-  if (id === "child_process") return forNode && !hasSystem ? id : undefined;
+  if (forNode && id === "child_process") return id;
   if (privateFs && FILE_MODULES.has(id)) return id;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
@@ -95,7 +104,7 @@ export const hasNodeGlobals = ({ provided, isForNode }: NodeImportOptions): bool
 
 /** Whether a text of `files` may read a global that only Node has. */
 export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) => /\b(Buffer|process|global)\b/.test(text));
+  Object.values(files).some((text) => /\b(Buffer|process|global|URLPattern)\b/.test(text));
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>

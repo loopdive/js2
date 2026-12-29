@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The section "Code from eval" of the benchmark page: a text that js2 can work out, and one that only exists at run
- * time, for which js2 links QuickJS. By hand, on an idle machine: `pnpm run refresh:benchmarks:eval`.
+ * The section "Code from eval" of the benchmark page: a text known at compile time, and one known only at run time, which
+ * QuickJS runs or which the host compiles to a side module (`benchmarks/side-module.ts`). By hand, on an idle machine: `pnpm run refresh:benchmarks:eval`.
  *
  * The other benchmarks compile with `compilePreparedBenchmark`, which links no engine. This one takes the public
  * `compile()`.
@@ -11,8 +11,11 @@ import { cpus } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 
-import { measureCold } from "../benchmarks/cold/measure.mjs";
+import { build } from "esbuild";
+
+import { measureCold, measureColdFiles } from "../benchmarks/cold/measure.mjs";
 import { programScript, SCRIPT_GLOBAL } from "../benchmarks/cold/script.mjs";
+import { sideModuleSource, startWithSideModules } from "../benchmarks/side-module.js";
 import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.js";
 import { compile, type CompileOptions } from "../src/index.js";
 import { EMBEDDER_CLOCK } from "../src/shared/contracts/host-time.js";
@@ -28,13 +31,20 @@ const SAMPLE_US = 20_000;
 const NATIVE: CompileOptions = { ...NATIVE_COMPILE, environment: "wasi" };
 
 const loop = (end: string) => `"let h = 0; for (let i = 0; i < ${end}; i++) h = (h * 31 + i) | 0; h"`;
-const run = (text: string) => `export function run(n: number): number {\n  return eval(${text});\n}\n`;
+const run = (body: string) => `export function run(n: number): number {\n  return ${body};\n}\n`;
+const RUN_TIME_TEXT = loop('" + n + "');
 
 /** LLVM optimizes no module with QuickJS, which has a memory of its own. */
 const PROGRAMS: { id: string; source: string; linear: CompileOptions }[] = [
-  { id: "known", source: run(loop("n")), linear: { target: "linear", optimizer: "llvm" } },
-  { id: "run-time", source: run(loop('" + n + "')), linear: { target: "linear" } },
+  { id: "known", source: run(`eval(${loop("n")})`), linear: { target: "linear", optimizer: "llvm" } },
+  { id: "run-time", source: run(`eval(${RUN_TIME_TEXT})`), linear: { target: "linear" } },
 ];
+
+/** `prompt` is the program's one way to its host, which compiles the text. */
+const SIDE_MODULE_SOURCE = run(`Number(prompt(${RUN_TIME_TEXT}))`);
+const SIDE_MODULE_TARGETS = ["standalone", "linear"] as const;
+/** As many texts are compiled and the median is told, after one that warms up the compiler. */
+const COMPILED_TEXTS = 7;
 
 const median = (values: number[]) => values.toSorted((a, b) => a - b)[values.length >> 1]!;
 
@@ -84,24 +94,63 @@ async function nativeLane(source: string, program: string, answer: number) {
   };
 }
 
+/** The host's part as a file for the fresh processes, which compiled its text before. */
+async function hostFile(sideModule: string): Promise<string> {
+  const outfile = `${sideModule}.mjs`;
+  const contents = `import { readFileSync } from "node:fs";
+import { startWithSideModules } from "./benchmarks/side-module.ts";
+const compiled = readFileSync(${JSON.stringify(sideModule)});
+export const startOnPage = (module) => startWithSideModules(module, () => new WebAssembly.Module(compiled));`;
+  await build({ stdin: { contents, resolveDir: ROOT }, bundle: true, format: "esm", platform: "node", outfile });
+  return outfile;
+}
+
+/** Compiles without optimizers: they take longer than such a text runs. */
+async function sideModuleLane(target: (typeof SIDE_MODULE_TARGETS)[number], text: string, directory: string) {
+  const program = await moduleOf(SIDE_MODULE_SOURCE, { target, platform: "web" });
+  const compileText = (each: string) => moduleOf(sideModuleSource(each), { target, optimize: undefined });
+  await compileText("1");
+  const times: number[] = [];
+  for (let i = 0; i < COMPILED_TEXTS; i++) {
+    const start = performance.now();
+    // Another text each time, so that nothing can be kept from the one before.
+    await compileText(text.replace("31", String(33 + i)));
+    times.push(performance.now() - start);
+  }
+  const sideModule = await compileText(text);
+  const [file, sideFile] = [join(directory, `${target}.wasm`), join(directory, `${target}-side.wasm`)];
+  writeFileSync(file, program);
+  writeFileSync(sideFile, sideModule);
+  const call = { entry: "run", args: [TURNS], page: await hostFile(sideFile) };
+  const [coldUs] = await measureColdFiles([{ kind: "wasm", file }], call, COLD_ROUNDS);
+  const { exports } = startWithSideModules(
+    new WebAssembly.Module(program as BufferSource),
+    () => new WebAssembly.Module(sideModule as BufferSource),
+  );
+  const warmUs = warmTime(exports.run as Run, Number(new Function(`return eval(${JSON.stringify(text)})`)()));
+  return { target, compileMs: median(times), coldUs, warmUs, bytes: program.length + sideModule.length };
+}
+
+function warmTime(call: Run, answer: number): number {
+  const result = call(TURNS);
+  if (result !== answer) throw new Error(`${result} instead of ${answer}`);
+  return median(warmTimes(() => call(TURNS), WARM));
+}
+
 async function measure({ id, source, linear }: (typeof PROGRAMS)[number], directory: string) {
   const program = { files: { "eval.ts": source }, entry: "eval.ts" };
   const javascript = runOfScript(await programScript(program));
   const answer = javascript(TURNS);
-  const warmOf = (call: Run) => {
-    if (call(TURNS) !== answer) throw new Error(`${id}: ${call(TURNS)} instead of ${answer}`);
-    return median(warmTimes(() => call(TURNS), WARM));
-  };
   const modules = [await moduleOf(source, { target: "standalone" }), await moduleOf(source, linear)];
   const { jsUs, wasmUs } = await measureCold(program, modules, { entry: "run", args: [TURNS] }, COLD_ROUNDS);
   const lanes = modules.map((module, index) => ({
     target: ["standalone", "linear"][index],
     coldUs: wasmUs[index],
-    warmUs: warmOf(runOfModule(module)),
+    warmUs: warmTime(runOfModule(module), answer),
     bytes: module.length,
   }));
   const native = await nativeLane(source, join(directory, id), answer);
-  return { id, source, coldJsUs: jsUs, jsUs: warmOf(javascript), lanes: [...lanes, native] };
+  return { id, source, coldJsUs: jsUs, jsUs: warmTime(javascript, answer), lanes: [...lanes, native] };
 }
 
 mkdirSync(join(ROOT, ".tmp"), { recursive: true });
@@ -109,6 +158,12 @@ const directory = mkdtempSync(join(ROOT, ".tmp", "eval-"));
 try {
   const programs = [];
   for (const program of PROGRAMS) programs.push(await measure(program, directory));
+  const text = new Function("n", `return ${RUN_TIME_TEXT}`)(TURNS) as string;
+  const sideModules = [];
+  for (const target of SIDE_MODULE_TARGETS) sideModules.push(await sideModuleLane(target, text, directory));
+  // The same JavaScript as for QuickJS: V8 runs the text by `eval` in both.
+  const { coldJsUs, jsUs } = programs.at(-1)!;
+  programs.push({ id: "side-module", source: SIDE_MODULE_SOURCE, coldJsUs, jsUs, lanes: sideModules });
   const environment = { node: process.version, v8: process.versions.v8, cpu: cpus()[0]?.model, cpus: cpus().length };
   const document = { generatedAt: new Date().toISOString(), environment, turns: TURNS, programs };
   writeFileSync(OUTPUT, `${JSON.stringify(document, null, 2)}\n`);

@@ -19,8 +19,7 @@ async function run(source: string): Promise<number> {
 }
 
 describe("#4297 conditional closure parameter boxing", () => {
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("initializes a captured constructor parameter when its branch is skipped", async () => {
+  it("initializes a captured constructor parameter when its branch is skipped", async () => {
     expect(
       await run(`
         class Box {
@@ -41,8 +40,7 @@ describe("#4297 conditional closure parameter boxing", () => {
     ).toBe(3);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("initializes a captured setter parameter when its branch is skipped", async () => {
+  it("initializes a captured setter parameter when its branch is skipped", async () => {
     expect(
       await run(`
         class Box {
@@ -147,8 +145,7 @@ describe("#4297 conditional closure parameter boxing", () => {
     ).toBe(33);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("initializes a mutable captured method parameter when the closure branch is skipped", async () => {
+  it("initializes a mutable captured method parameter when the closure branch is skipped", async () => {
     expect(
       await run(`
         class Router {
@@ -169,8 +166,7 @@ describe("#4297 conditional closure parameter boxing", () => {
     ).toBe(33);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves a preceding parameter normalization across nested skipped branches", async () => {
+  it("preserves a preceding parameter normalization across nested skipped branches", async () => {
     expect(
       await run(`
         class Router {

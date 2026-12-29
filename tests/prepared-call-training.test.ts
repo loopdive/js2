@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { compilePreparedBenchmark, type PreparedBenchmarkOptions } from "../src/benchmarks/prepared-compile.js";
 import {
   type CallTargetProfile,
   registerCallTargetProfile,
@@ -30,8 +31,11 @@ export function a():number {return +left();}
 export function b():number {return +right();}
 export function change():number {return +replace();}`;
 
+const program = { files: { "subject.mjs": subject, "driver.ts": driver }, entry: "driver.ts" };
+const empty = { schema: "prepared-call-targets-v1", sites: [] } as const;
+
 async function build(callTargetProfiling?: CallTargetProfile) {
-  const result = await compileMultiAfterRpc({ "subject.mjs": subject, "driver.ts": driver }, "driver.ts", {
+  const result = await compileMultiAfterRpc(program.files, program.entry, {
     backend: "wasmgc",
     target: "standalone",
     deferTopLevelInit: true,
@@ -52,17 +56,20 @@ const workload = (a: number, b: number) => (e: WebAssembly.Exports) => {
   for (let i = 0; i < b; i++) expect((e.b as () => number)()).toBe(42);
 };
 
+function replaceMethod() {
+  let seen = 0;
+  return (e: WebAssembly.Exports) => {
+    for (const key of ["change", "a", "b"]) expect((e[key] as () => number)()).toBe(++seen);
+  };
+}
+
 it("attributes warm guarded calls to their source operands and counts no replacements", async () => {
-  const training = await build({ schema: "prepared-call-targets-v1", sites: [], instrumentGuardedCalls: true });
+  const training = await build({ ...empty, instrumentGuardedCalls: true });
   const runs = [workload(32, 11), workload(35, 7)];
   const profile = recordGuardedCalls(training, runs, initialize);
   expect(profile.sites.map((s) => s.targets[0]!.hits).sort((a, b) => a - b)).toEqual([18, 67]);
   expect(new Set(profile.sites.map((s) => s.targets[0]!.unitId)).size).toBe(1);
-  let seen = 0;
-  const miss = (e: WebAssembly.Exports) => {
-    for (const key of ["change", "a", "b"]) expect((e[key] as () => number)()).toBe(++seen);
-  };
-  expect(recordGuardedCalls(training, [miss], initialize).sites).toEqual([]);
+  expect(recordGuardedCalls(training, [replaceMethod()], initialize).sites).toEqual([]);
   const [left] = recordGuardedCalls(training, [workload(1, 0)], initialize).sites;
   const target = left!.targets[0]!;
   function heat(sourceSha256: string) {
@@ -83,7 +90,54 @@ it("attributes warm guarded calls to their source operands and counts no replace
     expect(() => recordGuardedCalls(binary, [unexpected], initialize)).toThrow(/instrumented/);
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binary)));
     initialize(exports);
-    seen = 0;
-    miss(exports);
+    replaceMethod()(exports);
   }
 }, 60000);
+
+describe.each(["instrumentGuardedCalls", "instrumentCallbackCalls"] as const)("#10262 %s", (option) => {
+  const callTargetProfiling = { ...empty, [option]: true } as const;
+  const incompatible = [
+    { target: "linear" },
+    { target: "wasi" },
+    { target: "standalone", usesPage: true },
+    { target: "standalone", optimizeLevel: 1 },
+    { target: "standalone", optimizer: "llvm" },
+  ] as const satisfies readonly PreparedBenchmarkOptions[];
+
+  it.each(incompatible)("refuses training with %j", async (options) => {
+    const build = await compilePreparedBenchmark(program, {
+      ...options,
+      callTargetProfiling,
+    });
+    expect(build).toMatchObject({
+      ok: false,
+      target: options.target,
+      stage: "refused",
+      error: expect.stringMatching(/call[- ]target/i),
+    });
+  });
+});
+
+it("trains the standalone benchmark and preserves replaced methods in the optimized build", async () => {
+  const training = await compilePreparedBenchmark(program, {
+    target: "standalone",
+    callTargetProfiling: { ...empty, instrumentGuardedCalls: true, instrumentCallbackCalls: true },
+    truthinessProfiling: { mode: "map" },
+  });
+  if (!training.ok) throw new Error(training.error);
+  expect(training.optimized).toBe(false);
+  const read = workload(32, 17);
+  const profile = recordGuardedCalls(training.binary, [read]);
+  expect(profile.sites.map((site) => site.targets[0]!.hits).sort((a, b) => a - b)).toEqual([17, 32]);
+  const replay = await compilePreparedBenchmark(program, {
+    target: "standalone",
+    optimizeLevel: 1,
+    callTargetProfiling: profile,
+  });
+  if (!replay.ok) throw new Error(replay.error);
+  expect(replay.optimized).toBe(true);
+  expect(() => recordGuardedCalls(replay.binary, [], undefined, true)).toThrow(/instrumented/);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(replay.binary)));
+  read(exports);
+  replaceMethod()(exports);
+}, 60_000);
