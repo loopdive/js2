@@ -1,0 +1,35 @@
+name: Application benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      measure:
+        description: Collect timings after checking all outputs
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 270
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node --test benchmarks/applications/*.test.mjs
+      - name: Compare both JS2 builds against the same inputs in Node
+        run: |
+          if [ "${{ inputs.measure }}" = true ]; then
+            node benchmarks/applications/run.mjs
+          else
+            node benchmarks/applications/run.mjs --verify
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: applications
+          path: .tmp/app-benchmarks/applications.json
+          if-no-files-found: error

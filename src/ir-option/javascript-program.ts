@@ -3,20 +3,20 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
-import { isNodeLibraryFile, moduleFile } from "../shared/contracts/node-library-files.js";
+import { filesOfProgram, isNodeLibraryFile, moduleFile } from "../shared/contracts/node-library-files.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import type { SourceEdits } from "../checker/source-edits.js";
 import { type TypeErasure, typeErasure } from "./typescript-text/erase-types.js";
-import { type EditedText, editText, type Place, type TextEdit } from "./edited-text.js";
+import { withSourceEdits } from "./source-edit-texts.js";
+import { type EditedText, editText, type FileOrigin, type FileOrigins, type TextEdit } from "./edited-text.js";
 
 const TYPESCRIPT = /(?<!\.d)\.(m?)tsx?$/;
 
 export const isTypeScriptName = (name: string): boolean => TYPESCRIPT.test(name);
 
-/** The program's own sources: a declaration has no code, and Node's library brings what it asks for. */
-export const ownSources = ({ sourceFiles }: MultiTypedAST): ts.SourceFile[] =>
-  sourceFiles.filter(({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName));
+/** The program's own sources: Node's library brings what it asks for. */
+export const ownSources = ({ sourceFiles }: MultiTypedAST): ts.SourceFile[] => filesOfProgram(sourceFiles);
 
 /** The name of a file of the program in its JavaScript form. */
 const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
@@ -49,19 +49,14 @@ export const isAmbient = (declaration: ts.Declaration): boolean =>
   declaration.getSourceFile().isDeclarationFile ||
   (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) !== 0;
 
-interface PlacedSource {
-  readonly fileName: string;
-  readonly locate: EditedText["locate"];
-}
-
 export interface JavaScriptProgram {
   readonly files: Record<string, string>;
   readonly entry: string;
   readonly resolutions?: ProjectModuleResolutions;
   /** The key in `files` of a source that the checker calls `fileName`. */
   nameOf(fileName: string): string;
-  /** `row` at the place in the user's source that the JavaScript form comes from; without a line it is the file's. */
-  locate<Row extends Place>(row: Row): Row;
+  /** The sources that the JavaScript form comes from. */
+  readonly origins: FileOrigins;
 }
 
 /** Whether the statements or the static class members of `source` do something when the program starts. */
@@ -80,7 +75,11 @@ export function runsAtStart(source: ts.SourceFile): boolean {
 
 /** The source as JavaScript, with a statement for a module that has none; every line that is left stays as it is. */
 function javaScriptText(source: ts.SourceFile, program: TypeErasure, stores?: SourceEdits): EditedText {
-  const edits: TextEdit[] = isTypeScriptName(source.fileName) ? [...typeErasure(source, program, stores)] : [];
+  const edits: TextEdit[] = isTypeScriptName(source.fileName)
+    ? [...typeErasure(source, program, stores)]
+    : stores
+      ? withSourceEdits(source, stores, [])
+      : [];
   const startsNothing =
     !source.isDeclarationFile && ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
   if (startsNothing) edits.push([source.text.length, source.text.length, `\n${STARTUP_STATEMENT}`]);
@@ -113,7 +112,7 @@ export function javaScriptProgram(
     hasJavaScript: ownSources(ast).some(({ fileName }) => !isTypeScriptName(fileName)),
     olderDecorators,
   };
-  const placed = new Map<string, PlacedSource>();
+  const origins = new Map<string, FileOrigin>();
   const output: Record<string, string> = {};
   const names = new Map(keys.map((name) => [normalizeMultiFileName(name), outputOf(name)]));
   for (const [name, text] of Object.entries(files)) {
@@ -125,8 +124,8 @@ export function javaScriptProgram(
     const outputName = outputOf(name);
     const edited = javaScriptText(source, program, stores.get(source));
     output[outputName] = edited.text;
-    if (edited.locate || name !== outputName) {
-      placed.set(normalizeMultiFileName(outputName), { fileName: name, locate: edited.locate });
+    if (edited.text !== text || name !== outputName) {
+      origins.set(normalizeMultiFileName(outputName), { file: name, edited });
     }
   }
   const edges =
@@ -138,9 +137,6 @@ export function javaScriptProgram(
     entry: outputOf(entry),
     ...(edges ? { resolutions: edges } : {}),
     nameOf: (fileName) => names.get(normalizeMultiFileName(fileName))!,
-    locate(row) {
-      const source = row.file === undefined ? undefined : placed.get(normalizeMultiFileName(row.file));
-      return source ? { ...(source.locate?.(row) ?? row), file: source.fileName } : row;
-    },
+    origins,
   };
 }

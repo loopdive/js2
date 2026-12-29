@@ -40,7 +40,7 @@ import {
 } from "../ir/prepared-program/program-consumer.js";
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId, IrSyntheticUnitRole } from "../shared/contracts/ir-identity.js";
-import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
+import { exportSignatureForSlots, type ValType, type TypeDef, type Instr, type ExportSignature } from "../ir/types.js";
 import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes.js";
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
@@ -119,10 +119,18 @@ export interface PreparedProfileOptions {
    */
   experimentalCompactRecordParentCache?: boolean;
   /**
-   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, only
-   * its own questions let time pass, and there is no page.
+   * Import the embedder's services where requested. True yields to the host for timers. "random" asks only for
+   * random bits, keeping the program's own clock and synchronous timer drain.
    */
-  hostServices?: boolean;
+  hostServices?: boolean | "random";
+  /** Use externref strings at JavaScript imports and exports on either backend.
+   * Requires a JS engine with wasm:js-string (instantiateWasm enables the builtins).
+   * Leave off for portable modules and native hosts. Internal strings keep their native layout. */
+  jsStringBuiltins?: boolean;
+  /** One slot per private Intl constructor in declaration order. */
+  intlReceivers?: readonly import("../shared/contracts/direct-intl.js").IntlKind[];
+  /** Compiler-owned specialization of the page service. */
+  directPage?: import("../shared/contracts/direct-dom.js").DirectDom;
   /**
    * (#9503) On the IR path: the program cannot measure how long its own code runs (default: false). Its clocks stand
    * still while it runs, and a program that needs its page or other JavaScript code of its host is an error. This makes
@@ -301,17 +309,6 @@ function physicalSlotMatches(
       : logical?.kind === "val" && physical.kind === logical.val.kind) &&
     (slot !== "boolean" || booleanCarrier(physical))
   );
-}
-function booleanExportSignature(declaration: PrimitiveDeclaration): ExportSignature | undefined {
-  if (![...declaration.params, ...declaration.results].some((slot) => slot === "boolean" || slot === "promise"))
-    return undefined;
-  const signature: ExportSignature = {
-    params: declaration.params.map((slot) => (slot === "boolean" ? "boolean" : "other")),
-    result:
-      declaration.results[0] === "promise" ? "promise" : declaration.results[0] === "boolean" ? "boolean" : "other",
-  };
-  Object.freeze(signature.params);
-  return Object.freeze(signature);
 }
 /** A value a reference widening must treat: a non-defaultable reference, or one outside the native setup. */
 type ReferenceDemand = (value: ValType) => boolean;
@@ -780,7 +777,7 @@ function checkAbiExports(
         );
       else {
         if (witExports) captureWitExport(contract.externalName, plan.id, unitId!, declaration, witExports, gap);
-        const signature = booleanExportSignature(declaration);
+        const signature = exportSignatureForSlots(declaration.params, declaration.results);
         if (signature) signatures[contract.externalName] = signature;
       }
     }

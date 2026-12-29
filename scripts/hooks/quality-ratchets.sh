@@ -34,11 +34,16 @@ verdict-oracle
 "
 [ "${2:-}" != "--all" ] || gates="dead-exports issues $gates loc-budget func-budget"
 
+# Pass the gate as $1. BSD xargs limits the size of a command string rewritten with -I.
 # shellcheck disable=SC2086 # one gate per word
-printf '%s\n' $gates | xargs -P 4 -I GATE sh -c '
-  pnpm run -s check:GATE > "$QUALITY_RATCHETS_OUT/GATE" 2>&1 && exit 0
-  { echo "--- check:GATE FAILED"; tail -40 "$QUALITY_RATCHETS_OUT/GATE"; } > "$QUALITY_RATCHETS_OUT/GATE.failed"
-' || true
+printf '%s\n' $gates | xargs -P 4 -n 1 sh -c '
+  log="$QUALITY_RATCHETS_OUT/$1"
+  pnpm run -s "check:$1" > "$log" 2>&1 && exit 0
+  { echo "--- check:$1 FAILED"; tail -40 "$log"; } > "$log.failed"
+' quality-ratchet || {
+  echo "quality-ratchets: could not run all checks" >&2
+  exit 1
+}
 
 set -- "$QUALITY_RATCHETS_OUT"/*.failed
 [ -e "$1" ] || exit 0

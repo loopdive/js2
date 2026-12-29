@@ -37,12 +37,14 @@ function sharedFields(
 ): ReadonlyMap<string, Field> {
   const shared = new Map<string, Field>();
   for (const field of first!.layout.fields) {
+    if (known.has(field.name)) continue;
     let type: FieldType | undefined = field.type;
     for (const { layout } of others) {
       const own = layout.fields.find(({ name }) => name === field.name);
-      type = type && own && joined(type, own.type);
+      type = own && joined(type, own.type);
+      if (!type) break;
     }
-    if (type && !known.has(field.name)) shared.set(field.name, { ...field, type });
+    if (type) shared.set(field.name, { ...field, type });
   }
   return shared;
 }
@@ -50,20 +52,31 @@ function sharedFields(
 /** The families, a parent before its children. No two overlap unless one is in the other. */
 export function sealedFamilies(facts: Pick<SealedFacts, "accesses" | "bodies">): readonly SealedFamily[] {
   const groups = new Map<string, ReadonlySet<SealedConstructor>>();
+  const partial = new Map<string, ReadonlySet<SealedConstructor>>();
   const ids = new Map<SealedConstructor, number>();
   const idOf = (maker: SealedConstructor): number => {
     if (!ids.has(maker)) ids.set(maker, ids.size);
     return ids.get(maker)!;
   };
+  const groupKey = (members: Iterable<SealedConstructor>) => Array.from(members, idOf).sort().join();
   for (const { accesses } of new Set([facts, ...facts.bodies.values()]))
-    for (const { receivers } of accesses.values()) {
+    for (const { receivers, key } of accesses.values()) {
+      if (receivers.length < 2) continue;
       const members = new Set(receivers);
-      if (members.size > 1) groups.set([...members].map(idOf).sort().join(), members);
+      groups.set(groupKey(members), members);
+      if (members.size < 3) continue;
+      // A lookup can see both rows with the field and rows where it is inherited or missing.
+      const holders = receivers.filter(({ layout }) => layout.fields.some(({ name }) => name === key));
+      if (holders.length > 1 && holders.length < members.size) partial.set(groupKey(holders), new Set(holders));
     }
   const families: SealedFamily[] = [];
-  for (const members of [...groups.values()].sort((a, b) => b.size - a.size)) {
+  // Existing shared prefixes take precedence over a subset that would cross them.
+  const largestFirst = (sets: typeof groups) => [...sets.values()].sort((a, b) => b.size - a.size);
+  for (const members of [...largestFirst(groups), ...largestFirst(partial)]) {
     const related = families.filter((family) => [...members].some((maker) => family.members.has(maker)));
-    if (!related.every((family) => isSubset(members, family.members))) continue;
+    // A long staircase of optional fields can otherwise exceed the WasmGC
+    // subtype limit. Leave room for the header and the concrete constructor.
+    if (related.length >= 60 || !related.every((family) => isSubset(members, family.members))) continue;
     const known = new Set(related.flatMap(({ fields }) => [...fields.keys()]));
     const fields = sharedFields([...members], known);
     if (fields.size > 0) families.push({ members, parent: related.at(-1), fields });

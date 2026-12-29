@@ -42,6 +42,7 @@ import {
   isJsDefaultInferredParamFalsePositive,
 } from "./compiler/argument-diagnostics.js";
 import { buildImportManifest, DOWNGRADE_DIAG_CODES } from "./compiler/import-manifest.js";
+import type { LlvmObjects } from "./native/clang.js";
 import { throughLlvm } from "./compiler/llvm-optimizer.js";
 import { failResult, generateDts, generateImportsHelper, widenNonDefaultableTypes } from "./compiler/output.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
@@ -573,6 +574,7 @@ export async function applyOptimize(
   options: CompileOptions,
   anchor?: ts.SourceFile | Pick<CompileError, "line" | "column">,
   isWholeProgram = true,
+  objects?: LlvmObjects,
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
@@ -589,7 +591,7 @@ export async function applyOptimize(
     return result;
   }
   if (options.optimizer) {
-    result = await throughLlvm(result, requested);
+    result = await throughLlvm(result, requested, objects);
     if (!result.success) return result;
   }
   if (result.regExpModule) {

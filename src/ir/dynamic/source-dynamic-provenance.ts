@@ -174,6 +174,7 @@ interface ProgramKnowledge extends OwnCode {
   readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
   readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals" | "arrays">;
+  readonly tableMemory?: SealedFacts["tableMemory"];
   /** The native async family resumes each frame with the value's own type. */
   readonly awaitsTyped?: boolean;
 }
@@ -185,7 +186,7 @@ const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts, awaitsTyped, ...own }: ProgramKnowledge,
+  { checker, oracle, sealedFacts, tableMemory, awaitsTyped, ...own }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -437,7 +438,7 @@ function provenanceWith(
             solved,
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
-            structMemory: (array) => sealedFacts?.arrays.memoryOf(array),
+            structMemory: tableMemory ?? ((array) => sealedFacts?.arrays.memoryOf(array)),
             calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
             isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker),

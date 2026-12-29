@@ -20,7 +20,7 @@ export interface TypedArrayStructs {
   open(builder: IrFunctionBuilder, array: IrValueId, memory: NumberMemory, operation: () => void): IrValueId;
 }
 
-export function typedArrayStructs(shapes: SealedShapes): TypedArrayStructs {
+export function typedArrayStructs(shapes: Pick<SealedShapes, "arrayOf">): TypedArrayStructs {
   const shapeOf = ({ element }: NumberMemory) => shapes.arrayOf({ form: "typed", elements: element }).shape;
   return {
     make(builder, vector, memory) {

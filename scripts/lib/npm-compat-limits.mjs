@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { NPM_COMPAT_CATALOG } from "../../tests/dogfood/npm-compat-catalog.mjs";
-import { PACKAGE_ENTRY_LIMITS } from "../../tests/dogfood/package-entry-harness.mjs";
+import { packageEntryLimits } from "../../tests/dogfood/package-entry-harness.mjs";
 
 // (#10048) Both inputs ran out of wall time or stack on these graphs. ESLint
 // also needs several minutes once the driver sees the installed package.
@@ -16,6 +16,7 @@ const largeGraphs = new Set([
   "lodash",
   "readable-stream", // Both drivers still in Prepared codegen at 120 s (#10278).
   "stylelint",
+  "source-map", // Including the private fs graph reached 119.45 s before timing (#10279).
   "tailwindcss",
   "three",
   "typescript",
@@ -28,6 +29,5 @@ export function packagePerfLimits(name) {
   // The mime-db driver overflows the default stack lowering the JSON object, well inside the short budget (#10278).
   if (name === "mime-db") return { timeoutMs: 120_000, nodeArgs: ["--stack-size=4000"] };
   if (!largeGraphs.has(name)) return { timeoutMs: 120_000, nodeArgs: [] };
-  const entry = NPM_COMPAT_CATALOG.find((item) => item.name === name);
-  return { ...PACKAGE_ENTRY_LIMITS, timeoutMs: entry?.timeoutMs ?? PACKAGE_ENTRY_LIMITS.timeoutMs };
+  return packageEntryLimits(NPM_COMPAT_CATALOG.find((item) => item.name === name));
 }

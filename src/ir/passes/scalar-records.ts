@@ -2,13 +2,20 @@
 /**
  * (#8530) An object literal that never leaves its function is not created: its fields become values and slots.
  *
- * A literal qualifies if every use of it is one of {@link recordUse}: a read or a write of a field the literal defines,
- * or a question about its kind. Any other use keeps the object, whatever it is, so the list below is the whole proof:
- * a use that can hand the object on, change its shape, compare it or run code with it is not in the list. A read of a
- * field the literal defines finds an own data property, so no prototype and no getter is asked.
+ * {@link recordUse} admits reads and writes of existing data fields, kind questions and verified counts of truthy
+ * fields. A count also requires a pristine realm root. Any use that could expose the object, change its shape,
+ * compare its identity or invoke user code keeps it intact.
  */
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { calledIntrinsic, isKindQuestion, suspendsFunction } from "../core/node-questions.js";
+import { calledUnit } from "../analysis/parameter-guesses.js";
+import type { IrUnitId } from "../identity.js";
+import { countFields } from "./count-fields.js";
+import {
+  calledIntrinsic,
+  isFullDataWord,
+  isKindQuestion,
+  literalStringText,
+  suspendsFunction,
+} from "../core/node-questions.js";
 import type { AllocSiteId, IrFunction, IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import { writeSlot } from "../core/statements.js";
 import { readInstruction } from "../packed/buffer-writer.js";
@@ -30,7 +37,7 @@ interface RecordLiteral {
 }
 
 type RecordAccess = { readonly kind: "read" | "write"; readonly key: string };
-type RecordUse = RecordAccess | { readonly kind: "question" };
+type RecordUse = RecordAccess | { readonly kind: "question" } | { readonly kind: "count" };
 
 /** The instructions that make an object literal or one of the `callbacks`. */
 function creationsIn(packed: PackedFunction, callbacks: ReadonlySet<AllocSiteId> | undefined): readonly number[] {
@@ -58,7 +65,10 @@ class FunctionFacts {
   readonly #leaves: Uint8Array;
   readonly places: Places;
 
-  constructor(readonly packed: PackedFunction) {
+  constructor(
+    readonly packed: PackedFunction,
+    readonly counters?: ReadonlySet<IrUnitId>,
+  ) {
     const { operands, result, uses, useCount } = packed;
     this.#definition = new Int32Array(packed.valueRange).fill(NONE);
     this.#firstUse = new Int32Array(packed.valueRange).fill(NONE);
@@ -99,12 +109,12 @@ class FunctionFacts {
     while (definition !== NONE && this.packed.operationOf(definition) === Kind["coerce.to_externref"])
       definition = this.#definition[this.packed.operandOf(definition, 0)]!;
     const source = this.packed.sources[definition];
-    return source?.kind === "string.const" ? source.value : undefined;
+    return literalStringText(source);
   }
 
   isFullDataWord(value: number): boolean {
     const source = this.packed.sources[this.#definition[value]!];
-    return source?.kind === "const" && source.value.kind === "f64" && source.value.value === FULL_DATA_DESCRIPTOR;
+    return isFullDataWord(source);
   }
 }
 
@@ -177,6 +187,16 @@ function hasHolder(
 function recordUse(instr: number, holders: RecordLiteral["holders"], facts: FunctionFacts): RecordUse | undefined {
   const { packed } = facts;
   const source = packed.sources[instr]!;
+  if (
+    facts.counters?.size &&
+    source.kind === "call" &&
+    packed.useCount[instr] === 1 &&
+    source.resultType?.kind === "val" &&
+    source.resultType.val.kind === "f64"
+  ) {
+    const unit = calledUnit(source);
+    if (unit && facts.counters.has(unit)) return { kind: "count" };
+  }
   if (isKindQuestion(source)) return { kind: "question" };
   const feature = calledIntrinsic(source);
   if (feature !== "js.object.get" && feature !== "js.object.set") return undefined;
@@ -195,7 +215,8 @@ function replaceableUses(literal: RecordLiteral, facts: FunctionFacts): Map<numb
   const keys = new Set(literal.definitions.values());
   for (const user of literal.uses) {
     const use = recordUse(user, literal.holders, facts);
-    if (!use || (use.kind !== "question" && !keys.has(use.key))) return undefined;
+    if (!use || ("key" in use && !keys.has(use.key))) return undefined;
+    if (use.kind === "count" && keys.size > 8) return undefined;
     uses.set(user, use);
   }
   return uses;
@@ -244,6 +265,8 @@ class RecordRewrite {
     }
     for (const [instr, use] of uses) {
       if (use.kind === "question") this.replace(instr, bitConst(this.packed.sources[instr]!, 0));
+      else if (use.kind === "count")
+        this.replace(instr, ...countFields(this.packed, this.packed.sources[instr]!, slotOf, fieldValue));
       else this.#replaceAccess(instr, use, slotOf.get(use.key), fieldValue);
     }
   }
@@ -319,12 +342,13 @@ export function scalarizeRecords(
   fn: IrFunction,
   groupDefinitions = false,
   callbacks?: ReadonlySet<AllocSiteId>,
+  counters?: ReadonlySet<IrUnitId>,
 ): IrFunction {
   if (suspendsFunction(fn) || creationsIn(readingOf(fn), callbacks).length === 0) return fn;
   return onPacked(fn, (packed) => {
     let changed = false;
     // A literal in a field of another one is free of it once the outer one is gone.
-    while (replaceRecords(packed, groupDefinitions, callbacks)) changed = true;
+    while (replaceRecords(packed, groupDefinitions, callbacks, counters)) changed = true;
     return changed;
   });
 }
@@ -334,8 +358,9 @@ function replaceRecords(
   packed: PackedFunction,
   groupDefinitions: boolean,
   callbacks: ReadonlySet<AllocSiteId> | undefined,
+  counters?: ReadonlySet<IrUnitId>,
 ): boolean {
-  const facts = new FunctionFacts(packed);
+  const facts = new FunctionFacts(packed, counters);
   const rewrite = new RecordRewrite(packed);
   const pending: RecordLiteral[] = [];
   for (const creation of creationsIn(packed, callbacks)) {

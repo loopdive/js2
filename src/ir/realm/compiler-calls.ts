@@ -17,6 +17,7 @@
 import { ts } from "../../ts-api.js";
 import { HOST_RANDOM, RANDOM_CALL } from "../../shared/contracts/host-random.js";
 import { ENGINE, ENGINE_CALL } from "../../shared/contracts/engine-abi.js";
+import { INTL_CALL, INTL_EXCHANGE } from "../../shared/contracts/direct-intl.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
 import { systemFunctions } from "../../shared/contracts/system-calls.js";
@@ -31,14 +32,16 @@ import {
   BUILT_IN_KEYS,
   BUILT_IN_LINK,
   BUILT_INS,
+  DEFINE_RECORD_FIELD,
   FREEZE_BUILT_INS,
-  isValueBridgeFile,
   MARK_HARDENED,
   RESUME_REALM,
   RUN_REALM_JOBS,
   TEXT_CALLS,
   UNMARK_HARDENED,
 } from "../../shared/contracts/value-bridge-abi.js";
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { type LaneResolver, onPreparedDynamicLane } from "../functions/prepared-lane.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -117,6 +120,7 @@ const jobsCall = (helper: string): CompilerCall => ({
 /** What the program's host answers: numbers for numbers. */
 const HOST_CALLS = {
   [EXCHANGE_CALL]: PAGE_EXCHANGE,
+  [INTL_CALL]: INTL_EXCHANGE,
   [ENGINE_CALL]: ENGINE,
   [RANDOM_CALL]: HOST_RANDOM,
   ...ENDING_FUNCTIONS,
@@ -147,6 +151,17 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
       },
     },
   ],
+  [
+    DEFINE_RECORD_FIELD,
+    {
+      params: [irDynamic(), TEXT, irDynamic()],
+      emit: ({ builder }, args) => {
+        const [record, key, value] = args.map((arg) => builder.emitCoerceToExternref(arg));
+        emitDefineDataProperty(builder, record!, key!, value!, FULL_DATA_DESCRIPTOR);
+        return null;
+      },
+    },
+  ],
   [ADDRESS_CALL, directCall(TEXT_ADDRESS, [TEXT], F64)],
   [MAILBOX_CALLS.receive, directCall(TEXT_FROM_MAILBOX, [TEXT], null)],
   [MAILBOX_CALLS.send, directCall(TEXT_TO_MAILBOX, [TEXT], null)],
@@ -168,7 +183,7 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
 ]);
 
 const isCompilerSource = (source: ts.SourceFile): boolean =>
-  holdsBuiltins(source) || isValueBridgeFile(source.fileName) || isNodeLibraryFile(source.fileName);
+  holdsBuiltins(source) || isNodeLibraryFile(source.fileName);
 
 /** The call's result, null when it has none, or `undefined` for a call that is no {@link CompilerCall}. */
 export function lowerCompilerCall<Host extends CompilerCallHost>(

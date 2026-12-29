@@ -3,13 +3,24 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/** A file, or a folder that the program made: its name ends in a slash. A folder of the compiler's files has no entry. */
-struct file { // the first four are read by `instance.ts`
+/** All names for a file share these fields. An unlinked name can still have open descriptors. */
+struct inode {
+  uint8_t *data;
+  uint32_t capacity; // contiguous bytes at the beginning of the file
+  uint64_t size;     // logical length, including holes
+  struct page_index *pages;
+  uint64_t number, accessed, modified, changed;
+  uint32_t links;   // names in the directory table
+  uint32_t entries; // also counts removed entries held open
+  uint16_t mode;    // permission bits, shared by hard links
+  bool symlink;     // data holds the target as written, relative to each link's parent
+};
+
+/** One directory entry. A folder has a trailing slash. Implicit package folders have no entry. */
+struct file {
   char *name; // without the first slash
   uint32_t length;
-  uint8_t *data;
-  uint32_t size, capacity;
-  uint64_t changed;
+  struct inode *inode;
   uint32_t opened;
   bool removed;
 };
@@ -25,6 +36,7 @@ struct file *js2_find_file(const char *name, uint32_t length);
 bool js2_starts_with(uint32_t place, const char *name, uint32_t length);
 
 struct file *js2_new_file(const char *name, uint32_t length);
+struct file *js2_link_file(const char *name, uint32_t length, struct inode *inode);
 /** The file goes once nothing has it open. */
 void js2_remove_file(struct file *file);
 void js2_release_file(struct file *file);

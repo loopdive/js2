@@ -1,0 +1,112 @@
+# CPython runtime and standard library tests
+
+`pnpm -s run test:cpython` runs the upstream tests inside js2's embedded C
+interpreter. The Wasm target uses a fresh instance per module. The native
+target lowers the same snapshot with js2's LLVM backend and Clang, then
+starts a fresh process per module. Both see the WASI build of Python and
+its private filesystem, including a writable `/tmp`. The native processor
+does not change Python's platform or enable host sockets or subprocesses.
+
+These results measure the C runtime and the Python it **interprets**.
+Direct Python AOT coverage is a separate measurement. The host Python
+installation plays no part in this run.
+
+## Run
+
+Use the [CPython 3.14.6 release archive](https://www.python.org/ftp/python/3.14.6/Python-3.14.6.tar.xz)
+matching `scripts/cpython-interpreter/build.sh`. Its SHA-256 digest is
+`143b1dddefaec3bd2e21e3b839b34a2b7fb9842272883c576420d605e9f30c63`.
+Extract the complete Lib directory, including non-Python data files.
+The runner checks the paths and bytes of all 2,411 files. It ignores
+`__pycache__` directories and adds the platform modules from the bundled
+interpreter. No upstream source or fixture needs editing.
+
+```sh
+mkdir -p .tmp
+tar -xJf Python-3.14.6.tar.xz -C .tmp Python-3.14.6/Lib
+lib=.tmp/Python-3.14.6/Lib
+pnpm -s run test:cpython "$lib" test.test_bool test.test_unary test.test_colorsys test.test_bisect test.test_heapq
+pnpm -s run test:cpython "$lib" --all > .tmp/cpython.jsonl
+```
+
+By default both targets run. Use `--target wasm` or `--target native`
+for one. Native compilation needs Clang and can take several minutes.
+`--timeout-ms` sets the limit for each guest invocation, including discovery.
+The default is 60,000 ms. Compilation is outside that limit.
+
+## Prelinked interpreters
+
+To exercise a separate build with its C extensions linked into the
+reactor, pass the directory with its `interpreter.wasm` and matching
+`interpreter-library.json.br`.
+
+```sh
+pnpm -s run test:cpython "$lib" --interpreter "$buildDirectory" --target wasm test.test_hmac test.test__interpchannels
+```
+
+Use a reactor built for the same CPython version and js2 Python ABI.
+The `prelinked` field identifies both files by their SHA-256 digests.
+The `testModules` array lists only dynamically loaded extensions.
+A prelinked interpreter loads no side modules.
+
+For WASI threads, the Wasm runner gives each invocation a fresh shared
+memory and starts each pthread in another instance with the same heap.
+The timeout covers all these workers. A worker trap fails the invocation
+even if Python is blocked in a join. CPython's own WASI skips still
+apply. Native execution additionally needs a backend that supports
+`wasi.thread-spawn`. The bundled interpreter is unchanged.
+
+## CPython's C test modules
+
+The normal build excludes CPython's test extensions. To run cases that
+require them, build a separate interpreter with WASI SDK 29. This step
+needs Python 3.14 on the build machine. Use a work directory without
+spaces and pass the resulting test directory to the runner.
+
+```sh
+work=$(mktemp -d)
+bash scripts/cpython-interpreter/build.sh "$work" --test-modules
+pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" \
+  test.test_pkgutil test.test_bytes test.test_traceback
+```
+
+The build takes the source lists for `_testcapi`, `_testlimitedcapi`,
+`_testmultiphase`, `_testinternalcapi` and `_testbuffer` from CPython's
+Modules/Setup.stdlib.in. The runner links the five Wasm libraries before
+Python starts. It installs their original bytes under the guest library directory with the
+`.so` suffix. CPython loads them through the same file loader as other C extensions. Both targets use the same snapshot. The `testModules`
+field lists the registered extensions and is
+empty for ordinary runs. An incomplete test build fails before discovery.
+The same skip, failure and timeout rules apply to both modes.
+
+Both targets run a single-threaded WASI guest. Rebuild the test modules
+when the interpreter's thread configuration changes. Older builds of
+`_testinternalcapi` can wait for workers that the guest cannot start and
+stop the guest. CPython guards three tests with `Py_CAN_START_THREADS`
+in `Modules/_testinternalcapi/test_critical_sections.c`. In this build
+`test_critical_sections_gc`, `test_critical_sections_stw` and
+`test_critical_sections_threads` are absent from discovery. They remain
+uncovered and contribute neither passes nor skip events.
+
+## Read the results
+
+The guest uses CPython's `libregrtest.findtests` and checks its inventory
+against the release's 492 module names, including split packages. Each
+selected module runs through `unittest.TestLoader.loadTestsFromModule`
+and a subclass of CPython's `RegressionTestResult`. This preserves
+`load_tests`, fixtures and skips. The driver does not run regrtest's
+process controller, resource options or environment checks.
+
+Progress goes to stderr. Stdout has one JSON line per target. Each row
+holds the successful case IDs and any failure, error, skip, expected
+failure or unexpected success events. Multiple subtests may fail in one
+case. Class fixtures may fail before any case starts. Only
+`addSuccess` contributes to the passed count. A module that skips at
+import, crashes or times out has no completed case report. Its unknown
+case count is absent from the totals. Avoid inferring a suite-wide pass
+rate from the cases that returned results.
+
+The command exits successfully only if every selected module ran at least
+one case, all discovered cases ran and passed, and no other outcomes
+occurred. A subset can set `selectedPassed`. Only a successful run of the
+entire pinned inventory can set `fullSuitePassed`.

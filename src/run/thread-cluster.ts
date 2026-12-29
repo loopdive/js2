@@ -4,6 +4,7 @@
  * thread, whose code is the text of functions (`CODE` below), which may use nothing from outside. Every thread is a host for those that it starts, because the one that started it may be asleep.
  */
 import { getSyncNodeLoader } from "../env.js";
+import { type CommandPort, commandPort } from "./command-port.js";
 import { SHARED_BYTES_IMPORT, SHARED_BYTES_PAGES } from "../shared/contracts/shared-bytes.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
@@ -17,7 +18,7 @@ import {
   THREAD_PROGRAM_SECTION,
   THREAD_QUESTION,
 } from "../shared/contracts/thread-host.js";
-import { type CommandSurroundings, type EndedCommand, runWasiCommand } from "./wasi-command.js";
+import { type CommandSurroundings, type CommandToRun, type EndedCommand, runWasiCommand } from "./wasi-command.js";
 
 const NAMES = {
   bytes: SHARED_BYTES_IMPORT,
@@ -210,12 +211,26 @@ threads.end(ended);`;
  * it. An exception that ends the command is on the error stream.
  */
 export function runCommand(binary: Uint8Array, command: CommandSurroundings = {}): number {
-  const module = new WebAssembly.Module(binary as BufferSource);
-  const threads = threadsOf(module, command);
+  const load = nodeLoader();
+  // Keep the child image independent of later writes to a caller's buffer.
+  const image = command.selfSpawn === undefined ? binary : new Uint8Array(binary);
+  const module = new WebAssembly.Module(image as BufferSource);
+  const port = command.selfSpawn === undefined ? undefined : commandPort(image, command, childBootstrap(), load);
+  const root = { module, command, errorStream: THREAD_ERROR_STREAM } as const;
+  return runRoot(root, threadsOf(module, command), load, runWasiCommand, port);
+}
+
+/** Both launchers must stop the entire family when the root returns or traps. */
+function runRoot(
+  root: CommandToRun,
+  threads: HostedThreads | undefined,
+  load: Load,
+  run: typeof runWasiCommand,
+  port?: CommandPort,
+): number {
   let ended: EndedCommand = { exitCode: 1 };
   try {
-    const toRun = { module, command, errorStream: THREAD_ERROR_STREAM } as const;
-    ended = runWasiCommand(toRun, threads?.imports ?? {}, nodeLoader());
+    ended = run(root, threads?.imports ?? {}, load, port);
   } finally {
     threads?.end(ended);
   }
@@ -233,19 +248,51 @@ function nodeLoader(): Load {
 
 /** The host for the program of `module`, or nothing where the program starts no others. */
 export function threadsOf(module: WebAssembly.Module, command: CommandSurroundings = {}): HostedThreads | undefined {
-  const [bytes] = WebAssembly.Module.customSections(module, SHARED_BYTES_SECTION);
+  const first = firstThread(module, command, CONFIG, CODE);
+  return first && hostThreads(first, nodeLoader());
+}
+
+const CONFIG = {
+  names: NAMES,
+  section: SHARED_BYTES_SECTION,
+  pages: SHARED_BYTES_PAGES,
+  limit: MOST_THREADS,
+  errorStream: THREAD_ERROR_STREAM,
+} as const;
+
+/** Also used in a fresh process, with its own family and shared memory. */
+function firstThread(
+  module: WebAssembly.Module,
+  command: CommandSurroundings,
+  config: typeof CONFIG,
+  code: string,
+): Thread | undefined {
+  const [bytes] = WebAssembly.Module.customSections(module, config.section);
   if (!bytes) return undefined;
-  const first: Thread = {
-    names: NAMES,
+  return {
+    names: config.names,
     module,
     bytesModule: new WebAssembly.Module(bytes),
-    memory: new WebAssembly.Memory({ initial: 1, maximum: SHARED_BYTES_PAGES, shared: true }),
-    family: new Int32Array(new SharedArrayBuffer(4 * (1 + 2 * MOST_THREADS))),
+    memory: new WebAssembly.Memory({ initial: 1, maximum: config.pages, shared: true }),
+    family: new Int32Array(new SharedArrayBuffer(4 * (1 + 2 * config.limit))),
     record: 0,
     number: 0,
     command,
-    errorStream: THREAD_ERROR_STREAM,
-    code: CODE,
+    errorStream: config.errorStream,
+    code,
   };
-  return hostThreads(first, nodeLoader());
+}
+
+/** Fixed launcher source. The command header and Wasm travel as data on stdin. */
+function childBootstrap(): string {
+  return `const __name = value => value;
+const input = require("node:fs").readFileSync(0);
+const split = input.indexOf(10);
+const command = JSON.parse(input.subarray(0, split).toString());
+const program = new WebAssembly.Module(input.subarray(split + 1));
+const config = ${JSON.stringify(CONFIG)};
+const own = (${firstThread})(program, command, config, ${JSON.stringify(CODE)});
+const threads = own && (${hostThreads})(own, require);
+const root = { module: program, command, errorStream: config.errorStream };
+process.exitCode = (${runRoot})(root, threads, require, ${runWasiCommand});`;
 }

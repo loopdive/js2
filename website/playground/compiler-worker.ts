@@ -1,16 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Compiles away from the page, which stays quick and can end an endless loop: the code snippets of the website, which
- * also run here (#10042), and the optimized build whose size the playground shows. One worker for both, because each
- * worker's script holds a compiler of its own.
+ * also run here (#10042), incremental editor builds and optimized size measurements share this worker script.
  */
 import type { CompileError } from "../../src/index.js";
-import { compileProgram } from "./compile-program.js";
-import { optimizedSize, type OptimizedSize, type SizeRequest } from "./optimized-build.js";
+import { applyChanges, type BuildDelta } from "./live-build.js";
+import type { OptimizedSize, SizeRequest } from "./optimized-build.js";
 import type { LinkedProgram } from "./program-link.js";
-import { instantiateStandalone, mainAnswer, type StandaloneInstance } from "./standalone-embedder.js";
+import type { StandaloneInstance } from "./standalone-embedder.js";
 
 export type CompilerRequest =
+  | { readonly kind: "build"; readonly delta: BuildDelta }
   | { readonly kind: "run"; readonly files: LinkedProgram }
   | { readonly kind: "measure"; readonly program: SizeRequest };
 
@@ -32,7 +32,8 @@ async function run(files: LinkedProgram): Promise<void> {
   previous?.stop();
   previous = undefined;
   const started = performance.now();
-  // The options of the playground, so that both answer alike.
+  const { compileProgram } = await import("./compile-program.js");
+  const { instantiateStandalone, mainAnswer } = await import("./standalone-embedder.js");
   const result = await compileProgram(files, Object.keys(files)[0]!, { target: "standalone", deferTopLevelInit: true });
   if (!result.success) {
     const errors = result.errors.filter(({ severity }) => severity === "error");
@@ -50,12 +51,36 @@ async function run(files: LinkedProgram): Promise<void> {
   send({ kind: "done", compileTime });
 }
 
-self.addEventListener("message", ({ data }: MessageEvent<CompilerRequest>) => {
-  if (data.kind === "run") run(data.files).catch((error: unknown) => send({ kind: "error", text: String(error) }));
-  else {
-    optimizedSize(data.program).then(
-      (size) => self.postMessage(size satisfies SizeMessage),
-      () => self.postMessage(undefined satisfies SizeMessage),
-    );
+let files: LinkedProgram = {};
+
+async function rebuild(delta: BuildDelta): Promise<void> {
+  files = applyChanges(delta, files);
+  const { compileProgram } = await import("./compile-program.js");
+  const result = await compileProgram(files, delta.entry, {
+    ...delta.options,
+    deferTopLevelInit: true,
+    libraryLink: "static",
+  });
+  // importObject is a lazy getter for host functions. Only the page can supply these.
+  const entries = Object.keys(result)
+    .filter((key) => key !== "importObject")
+    .map((key) => [key, result[key as keyof typeof result]]);
+  self.postMessage({ result: Object.fromEntries(entries) });
+}
+
+// Install the listener before importing the compiler. In development its bundle uses top-level await,
+// and a worker can otherwise drop its first message while loading it.
+self.addEventListener("message", async ({ data }: MessageEvent<CompilerRequest>) => {
+  try {
+    if (data.kind === "build") await rebuild(data.delta);
+    else if (data.kind === "run") await run(data.files);
+    else {
+      const { optimizedSize } = await import("./optimized-build.js");
+      self.postMessage(await optimizedSize(data.program));
+    }
+  } catch (error) {
+    if (data.kind === "build") self.postMessage({ error: String(error) });
+    else if (data.kind === "run") send({ kind: "error", text: String(error) });
+    else self.postMessage(undefined satisfies SizeMessage);
   }
 });

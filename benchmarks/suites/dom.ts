@@ -4,12 +4,8 @@ import { mockDocument, type MockElement } from "../page.js";
 /**
  * DOM benchmarks measure the boundary-crossing overhead for DOM operations.
  *
- * WebAssembly cannot access the DOM directly, so a Wasm lane reaches its page
- * through the one import of the IR path (#9449).
- *
- * Note: These benchmarks use mock DOM objects since Node.js has no real DOM.
- * All lanes use the same ones. The JavaScript lane calls them without any
- * boundary, and only a Wasm lane keeps each element it has seen (`PageHost`).
+ * All lanes use the same mock document. Wasm calls its methods through
+ * direct imports for closed operations and through PageHost otherwise.
  */
 
 // ---------------------------------------------------------------------------
@@ -66,7 +62,7 @@ export const domBenchmarks: BenchmarkDef[] = [
   {
     name: "dom/create-elements",
     iterations: 100,
-    // 1000 createElement + 1000 appendChild host calls.
+    // 1000 createElement + 1000 appendChild operations.
     opsPerCall: 2000,
     // Uses extern class pattern for DOM
     source: `
@@ -92,7 +88,7 @@ export function run(): number {
   {
     name: "dom/set-attributes",
     iterations: 100,
-    // 1000 createElement + 5000 setAttribute host calls.
+    // 1000 createElement + 5000 setAttribute operations.
     opsPerCall: 6000,
     source: `
 declare class Document {

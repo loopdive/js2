@@ -77,8 +77,7 @@ describe("#2682 canonical string read-loop fast path", () => {
     { tag: "fast+nativeStrings", opts: { fast: true } },
     { tag: "nativeStrings", opts: {} },
   ]) {
-    // (#8117) Already failed on main before this file was touched (#8181 only repoints its imports): expected to fail until triaged.
-    it.fails(`hash result is byte-faithful (${mode.tag})`, async () => {
+    it(`hash result is byte-faithful (${mode.tag})`, async () => {
       const { exports } = await compileNative(HASH_SRC, mode.opts);
       const hashStr = exports.hashStr as (s: string) => number;
       for (const s of ["", "a", "hello world", "The quick brown fox 0123456789!", "héllo ☃ unicode", "z".repeat(300)]) {
@@ -145,8 +144,7 @@ describe("#2682 soundness — non-matching shapes are left unoptimised and uncha
     expect(await watOf(src, "oob")).not.toContain("__cca_");
   });
 
-  // (#8117) Already failed on main before this file was touched (#8181 only repoints its imports): expected to fail until triaged.
-  it.fails("a non-induction index `charCodeAt(i + 1)` is NOT optimised and stays correct", async () => {
+  it("a non-induction index `charCodeAt(i + 1)` is NOT optimised and stays correct", async () => {
     const src = `
       export function nh(s: string): number {
         let h = 0;
@@ -247,8 +245,7 @@ describe("#2682 soundness — non-matching shapes are left unoptimised and uncha
     expect(await watOf(src, "hc", { fast: true })).toContain("$$slot___cca_flat");
   });
 
-  // (#8117) Already failed on main before this file was touched (#8181 only repoints its imports): expected to fail until triaged.
-  it.fails("a `.length` bound on a DIFFERENT string than the charCodeAt receiver is not mis-optimised", async () => {
+  it("a `.length` bound on a DIFFERENT string than the charCodeAt receiver is not mis-optimised", async () => {
     // Condition bounds `i` by `a.length`, but the read is `b.charCodeAt(i)` — `b`
     // is NOT proven in-bounds, so it must keep the guarded (NaN) lowering.
     const src = `

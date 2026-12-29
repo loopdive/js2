@@ -8,7 +8,8 @@ import { GLOBAL_VALUE_NAMES, HOST_ONLY_GLOBAL_NAMES } from "../shared/contracts/
 import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import { CALLED_BY_PAGE, type LibraryPart, pageGlobal, pageLibrary, type PageNames } from "./page-library.js";
 import type { MemberKind } from "./page-objects.js";
-import { partsOf, runTimeNames } from "./page-names.js";
+import { isAccess, partsOf, runTimeNames } from "./page-names.js";
+import { sendsOnlyLiterals } from "./page-scalars.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
 
 /** The methods that answer an iterator. */
@@ -102,8 +103,8 @@ function isOfRealm(node: ts.Node, checker: ts.TypeChecker): boolean {
 }
 
 /** Whether `node` names an entry of a page's object that takes any name, such as `dataset`. */
-function namesEntry(node: ts.Node, checker: ts.TypeChecker): boolean {
-  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false;
+function namesEntry(node: ts.Node, checker: ts.TypeChecker | undefined): boolean {
+  if (!checker || !isAccess(node)) return false;
   const type = checker.getTypeAtLocation(node.expression);
   return type.getStringIndexType() !== undefined && type.symbol?.declarations?.some(isDomDeclaration) === true;
 }
@@ -202,10 +203,14 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const parts = new Set<LibraryPart>();
   const statics = new Map<string, Set<string>>();
   const probed = new Map<string, Set<string>>();
+  // (#10411) Only TypeScript supplies index signatures. For js2, the binder knows the declarations of the page.
+  // Asking the flow about a member here can analyze an entire file before a computed access needs its type.
+  const interfaces = "leavesMemberOpen" in checker ? undefined : checker;
+  const declarations = interfaces ?? ast.names;
   /** Whether `name` is a class of the page, by itself or as a member of its window. */
   const isPageClass = (name: ts.Identifier): boolean =>
     declarationOf(name.text) !== undefined &&
-    (mirrored.has(name.text) || checker.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
+    (mirrored.has(name.text) || declarations.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
   const needsNames = runTimeNames(checker, own, (name) => all.has(name));
   // A prototype can reach an untyped delete or an alias of Reflect.deleteProperty.
   let mayDelete = false;
@@ -213,10 +218,11 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     mayDelete ||=
       ts.isDeleteExpression(node) ||
       ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "deleteProperty");
-    const name = isOfRealm(node, checker) ? undefined : memberName(node)?.text;
+    const name = isOfRealm(node, declarations) ? undefined : memberName(node)?.text;
     if (name !== undefined) {
       // The name says what the member is, also where the checker does not know the object.
-      const kind = all.get(name)?.kind ?? (namesEntry(node, checker) || declarationOf(name) ? "property" : undefined);
+      const kind =
+        all.get(name)?.kind ?? (namesEntry(node, interfaces) || declarationOf(name) ? "property" : undefined);
       const ofClass = classOf(node);
       const isOfPageClass = ofClass !== undefined && isPageClass(ofClass);
       if (isOfPageClass && name !== "prototype") addTo(statics, ofClass.text, name);
@@ -256,17 +262,24 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   return { warnings, joined: { files, globals, members, realm, statics, probed, mirrored, replaced, parts } };
 }
 
-/** Joins the page library to the program. */
-export function joinPage({ files, nameOf }: JavaScriptProgram, use: JoinedPage): void {
+/** Joins the page library and returns the entry it needs for host callbacks. */
+export function joinPage(
+  { files, nameOf }: JavaScriptProgram,
+  use: JoinedPage,
+  jsStrings = false,
+  source?: ts.SourceFile,
+): string {
   for (const [file, globals] of use.files) {
     const names = [...globals].map((name) => `${pageGlobal(name)} as ${name}`).join(", ");
     // Behind the program's own text, whose lines stay where they are.
     files[nameOf(file)] += `\nimport { ${names} } from "${PAGE_LIBRARY}";\n`;
   }
-  files[PAGE_LIBRARY] = pageLibrary(use);
+  const scalar = !!source && sendsOnlyLiterals(source, use);
+  files[PAGE_LIBRARY] = pageLibrary(use, jsStrings, scalar);
+  return scalar ? "" : PAGE_ENTRY;
 }
 
 /** The typed export through which the page calls a function of the program. */
-export const PAGE_ENTRY = `import { ${CALLED_BY_PAGE} } from "${PAGE_LIBRARY}";
+const PAGE_ENTRY = `import { ${CALLED_BY_PAGE} } from "${PAGE_LIBRARY}";
 export function ${CALL_BACK}(number: number): void { ${CALLED_BY_PAGE}(number); }
 `;

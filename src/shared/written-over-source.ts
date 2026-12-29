@@ -83,7 +83,7 @@ const MARKED_HEADS = {
   keyword: /^(?:(?:async )?function\*?|class)/,
   accessor: /^[gs]et/,
   arrow: /^(?:(?:async ?)?\(|(?:async )?[^\s(=]+)/,
-  method: /^(?:async )?(?:\* ?)?[^\s(){}[\]*]+ ?\(/,
+  method: /^(?:async )?(?:\* ?)?(?:[^\s(){}[\]*'"]+|\[[^\]\n]*\]|'[^'\n]*'|"[^"\n]*") ?\(/,
 };
 const MARKED_TEXT = new RegExp(
   `^(?:(?:${Object.values(MARKED_HEADS)
@@ -91,17 +91,18 @@ const MARKED_TEXT = new RegExp(
     .join("|")}) |function [^]*?\\{\\n)/\\*${TEXT_MARK}([^*]*)\\*/`,
 );
 
+/** The words before a function or class that its text leaves out. */
+const OUTSIDE = /^(?:(?:export(?:\s+default)?|static)\s+(?![(=;}]))?/;
+
 /**
  * The edit that lets `node` answer the text it has now, or that `textAt` says it had; undefined where its start is
  * unlike the heads known.
  */
 export function ownTextMark(node: ts.Node, textAt?: (start: number, end: number) => string): TextEdit | undefined {
-  const isStatic =
-    ts.canHaveModifiers(node) && ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword);
-  const outside = isStatic ? /^static\s+/.exec(node.getText())?.[0].length : 0;
+  const outside = OUTSIDE.exec(node.getText())![0].length;
   const text = node.getText().slice(outside);
   const head = headOf(node)?.exec(text);
-  if (outside === undefined || !head) return undefined;
+  if (!head) return undefined;
   const start = node.getStart() + outside;
   const answered = textAt?.(start, node.end) ?? markedText(text) ?? text;
   return insertion(start + head[0].length, ` ${textMark(answered)}`);
