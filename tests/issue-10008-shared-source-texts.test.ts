@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
+import { ConstantObjects } from "../src/backend/wasmgc/startup/constant-objects.js";
+import { objectTypes } from "../src/backend/wasmgc/startup/object-types.js";
+import type { StartedHeap, StartedValue } from "../src/backend/wasmgc/startup/started-heap.js";
+import { startedSources } from "../src/backend/wasmgc/startup/started-sources.js";
 import { literalTexts } from "../src/backend/wasmgc/texts/literal-texts.js";
 import { buildNativeWtf16LiteralInitializer } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 import type { FieldDef, GlobalDef } from "../src/wasm/model/module-records.js";
@@ -52,6 +56,55 @@ it("allows two immutable metadata records to keep the same unread source text", 
   const { module, pending, stored } = fixture();
   module.globals.push({ ...pending, name: "second" });
   expect(stored()).toBe(true);
+});
+
+it("moves only a private string used in unambiguous, final source slots of a started heap", () => {
+  const { module, name, source } = fixture();
+  const number = (value: number | bigint): StartedValue => ({ kind: "number", value });
+  const empty = { kind: "null" } as const;
+  const units = Array.from({ length: 10001 }, () => number(65));
+  const text: StartedValue[] = [
+    number(units.length),
+    number(0),
+    { kind: "object", object: 0 },
+    number(0),
+    number(0),
+    empty,
+    empty,
+    empty,
+  ];
+  const holder = { type: 4, values: [number(5), { kind: "object", object: 1 } as const] };
+  const heap: StartedHeap = {
+    objects: [{ type: 0, values: units }, { type: 3, values: text }, holder, holder],
+    globals: new Map(),
+    written: new Set(),
+    functions: [],
+    exports: [],
+  };
+  const order = { constants: [], shared: [], others: [0, 1, 2, 3], late: [] };
+  const plan = (dataUsers = 1, textUsers = 2) => {
+    const uses = Uint32Array.of(dataUsers, textUsers, 1, 1);
+    const constants = new ConstantObjects(heap, [], objectTypes(module.types));
+    return startedSources(heap, order, module.types, uses, constants);
+  };
+  expect(plan().sources?.texts[0]?.text).toBe("A".repeat(units.length));
+  expect(plan().order).toEqual({ ...order, shared: [1], others: [2, 3] });
+  expect(plan(2).sources).toBeUndefined();
+  expect(plan(1, 3).sources).toBeUndefined();
+  text[3] = number(0n);
+  expect(plan().sources).toBeUndefined();
+  text[3] = number(0);
+  source.mutable = true;
+  expect(plan().sources).toBeUndefined();
+  source.mutable = false;
+  const pending = module.types[1]!;
+  if (pending.kind !== "struct") throw new Error("Missing pending type");
+  pending.fields.push(name);
+  expect(plan().sources).toBeUndefined();
+  pending.fields.pop();
+  expect(plan().sources?.texts).toHaveLength(1);
+  module.types.push({ ...pending, name: "Ordinary", fields: [name, { ...source, keepsSourceText: undefined }] });
+  expect(plan().sources).toBeUndefined();
 });
 
 it("checks each use even when the name and source operands share an instruction", () => {

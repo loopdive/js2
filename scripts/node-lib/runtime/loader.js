@@ -88,6 +88,8 @@ module.exports = function createLoader(library, builtinIds) {
   library.modules.process = { exports: library.process, loaded: true };
   // `entry.js` does more here for a program that Node's modules run as a whole.
   library.runThrough = (part) => part();
+  // The hook binding distinguishes the scheduler's own promises from application resources.
+  library.internalJob = (schedule) => schedule();
   library.enter = (part) => {
     part();
     library.loadedBindings.task_queue?.exports.endEntry();

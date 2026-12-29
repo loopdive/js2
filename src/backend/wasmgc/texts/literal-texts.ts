@@ -8,7 +8,7 @@ import type { Packed } from "../../../wasm/physical/packed-code.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { GlobalDef } from "../../../wasm/model/module-records.js";
+import type { FieldDef, GlobalDef } from "../../../wasm/model/module-records.js";
 import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { indexPhysicalTypes, type PhysicalTypeTable } from "../../../wasm/physical/type-layout.js";
 import { importCount } from "../../../wasm/physical/validate-module.js";
@@ -48,7 +48,11 @@ export interface LiteralText {
 }
 
 /** The globals whose string can move, by index. All of them make their strings alike. */
-export function literalTexts(module: PackedProgram, useOf: UseOfText): ReadonlyMap<number, LiteralText> {
+export function literalTexts(
+  module: PackedProgram,
+  useOf: UseOfText,
+  form?: StringForm,
+): ReadonlyMap<number, LiteralText> {
   const literals = new Map<number, LiteralText>();
   const first = importCount(module, "global");
   const types = indexPhysicalTypes(module.types);
@@ -65,7 +69,7 @@ export function literalTexts(module: PackedProgram, useOf: UseOfText): ReadonlyM
   }
   for (const { desc } of module.exports) if (desc.kind === "global") literals.delete(desc.index);
   const shortest = shortestStored(module, useOf);
-  let shape: string | undefined;
+  let shape = JSON.stringify(form);
   let units = 0;
   for (const [index, { text, form }] of literals) {
     if (text.length >= (shortest.get(index) ?? SHORTEST.kept)) {
@@ -89,7 +93,12 @@ function keepsPendingSource({ mutable, type, init }: GlobalDef<LoweredInstr>, ty
   if (init.at(-2)?.op !== "global.get") return false;
   const record = types.entries[type.typeIdx]?.definition;
   const last = record?.kind === "struct" ? record.fields.at(-1) : undefined;
-  return !!last?.keepsSourceText && !last.mutable && (last.type.kind === "eqref" || last.type.kind === "anyref");
+  return !!last && pendingSourceField(last);
+}
+
+/** Only the final field of an immutable pending source descriptor can hold an unread text. */
+export function pendingSourceField(last: FieldDef): boolean {
+  return !!last.keepsSourceText && !last.mutable && (last.type.kind === "eqref" || last.type.kind === "anyref");
 }
 
 /** How long the text of a global has to be, for each global that code uses. */
@@ -108,12 +117,14 @@ function shortestStored({ code }: PackedProgram, useOf: UseOfText): ReadonlyMap<
 
 /** A tail also has length, offset and data, but its fourth field counts used units. Only
  * the hashed subtype of a flat string has the literal's hash and cache fields. */
-function hashedLayout(types: PhysicalTypeTable, string: number, data: number): boolean {
+export function hashedLayout(types: PhysicalTypeTable, string: number, data: number): boolean {
   const array = types.entries[data]?.definition;
   if (array?.kind !== "array" || array.role !== "string-data" || array.element.kind !== "i16" || !array.mutable)
     return false;
   const record = types.entries[string]?.definition;
   if (record?.kind !== "struct" || record.fields.length !== HASHED_FIELDS) return false;
+  if (record.fields[3]!.type.kind !== "i32" || record.fields[4]!.type.kind !== "i32") return false;
+  if (!record.fields.slice(5).every(({ type }) => type.kind === "eqref" || type.kind === "anyref")) return false;
   const base = types.entries[record.superTypeIdx ?? -1]?.definition;
   return base?.kind === "struct" && base.role === "flat-string";
 }

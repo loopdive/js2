@@ -24,8 +24,8 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
-import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
+import { BOOLEAN, CARRIER, booleanOf } from "./dynamic-value-types.js";
+import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 
 /** (#7486) The reasons of the run-time aborts below. */
 const FUNCTION_PROTOTYPE_OWN = "an own-property operation on Function.prototype with a key the realm's may lack";
@@ -78,7 +78,11 @@ export const ownPropertyOfKind =
       case "function": {
         const own: Arm = (s) =>
           boxedBoolean(b, instr, (t) => b.selectorCall("js.object.has-own", [object, key], Number(enumerable), t), s);
-        return unlessUnheldOwnKey(b, instr, program, object, query, own)(r);
+        // (#10462) A positive presence guard already answers the query. Enumerability needs its own selector.
+        const presence =
+          (stored: IrValueId): Arm =>
+          (s) => [b.intrinsic(instr, "js.boolean.box", [stored], s)];
+        return unlessUnheldOwnKey(b, instr, program, object, query, own, enumerable ? undefined : presence)(r);
       }
       default:
         return kind !== "string"
@@ -94,7 +98,8 @@ export const ownPropertyOfKind =
  * it only by a function or by what reads a prototype off a value, which holds the Object family.
  * A constant key the realm holds needs no test. (#8547) A program that lists own keys may hold a well-known symbol's
  * property too: there only one `object` does not store aborts. (#8589) A computed key that may be a Symbol names the
- * values the source's read of their key holds (`readSpelledValues`).
+ * values the source's read of their key holds (`readSpelledValues`). Supply `presence` only when the guard's
+ * own-property test alone answers the query.
  */
 export function unlessUnheldOwnKey(
   b: ChainBuilders,
@@ -103,6 +108,7 @@ export function unlessUnheldOwnKey(
   object: IrValueId,
   property: OwnPropertyKey | "any",
   then: Arm,
+  presence?: (stored: IrValueId) => Arm,
 ): Arm {
   const one = property === "any" ? undefined : property;
   const known = one?.known;
@@ -120,7 +126,7 @@ export function unlessUnheldOwnKey(
   const supported =
     one === undefined || symbols.length === 0 || !program.objects.listsOwnKeys
       ? builtinMethodChain(b, symbols, then, CARRIER)
-      : unlessStored(b, object, one.key, symbols, then);
+      : unlessStored(b, object, one.key, symbols, then, presence);
   const guarded = builtinMethodChain(b, mayLack ? [functionPrototype] : [], supported, CARRIER);
   return computed !== undefined && b.kinds.kindsOf(computed).includes("symbol")
     ? (r) => [...readSpelledValues(b, heldSpelledValues(program, b.admitted), program.objects), ...guarded(r)]
@@ -134,17 +140,24 @@ function unlessStored(
   key: IrValueId,
   tests: readonly (() => BuiltinMethodTest)[],
   then: Arm,
+  presence?: (stored: IrValueId) => Arm,
 ): Arm {
   return (r) => {
-    const [stored, missing] = [b.fresh(), b.fresh()];
+    const stored = b.fresh();
+    const check = b.selectorCall("js.object.has-own", [object, key], 0, stored);
+    if (presence) {
+      const answer = presence(stored);
+      return [...check, b.branch(stored, answer, builtinMethodChain(b, tests, answer, CARRIER), r, CARRIER)];
+    }
+    const missing = b.fresh();
     const whereMissing = tests.map((test) => (): BuiltinMethodTest => {
       const { instrs, cond, answer } = test();
       const both = b.fresh();
-      instrs.push({ kind: "binary", op: "i32.and", lhs: cond, rhs: missing, result: both, resultType: BOOLEAN });
+      instrs.push(booleanOf("i32.and", cond, missing, both));
       return { instrs, cond: both, answer };
     });
     return [
-      ...b.selectorCall("js.object.has-own", [object, key], 0, stored),
+      ...check,
       { kind: "unary", op: "i32.eqz", rand: stored, result: missing, resultType: BOOLEAN },
       ...builtinMethodChain(b, whereMissing, then, CARRIER)(r),
     ];
@@ -186,7 +199,7 @@ function unheldSymbolKeyTests(
           ...owner.instrs,
           ...wellKnownSymbol(b, name, symbol),
           b.intrinsic(instr, "js.value.strict_eq", [key, symbol], keyed),
-          { kind: "binary", op: "i32.and", lhs: owner.cond, rhs: keyed, result: cond, resultType: BOOLEAN },
+          booleanOf("i32.and", owner.cond, keyed, cond),
         ],
         cond,
       };

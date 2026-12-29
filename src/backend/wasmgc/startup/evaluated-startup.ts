@@ -8,6 +8,8 @@ import { opNumber } from "../../../wasm/physical/operation-numbers.js";
 import { type PackedCode, packFunction, type PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import type { withStoredTexts } from "../texts/stored-texts.js";
+import { startedSources } from "./started-sources.js";
 import { startedOwnDataRows } from "./own-data-rows.js";
 import { ConstantObjects } from "./constant-objects.js";
 import { creationOrder } from "./creation-order.js";
@@ -20,7 +22,11 @@ const GLOBAL_GET = opNumber("global.get");
 const GLOBAL_SET = opNumber("global.set");
 
 /** `module` with its start already done, or `module` itself when it has none or it must stay at run time. */
-export function evaluateStartup<M extends PackedStorage>(module: M, start: StartModule): M {
+export function evaluateStartup<M extends PackedStorage>(
+  module: M,
+  start: StartModule,
+  store?: typeof withStoredTexts,
+): M {
   // The state of a table or a memory is not read.
   if (module.startFuncIdx === undefined || module.imports.length || module.tables.length || module.memories.length)
     return module;
@@ -38,18 +44,25 @@ export function evaluateStartup<M extends PackedStorage>(module: M, start: Start
   const heap = readStartedHeap(reader, types, goesOn, room);
   const rows = heap && startedOwnDataRows(goesOn, heap, room, types);
   if (rows) {
-    const built = withObjects(goesOn, rows, types);
+    const built = withObjects(goesOn, rows, types, store);
     if (built) return built;
   }
-  return (heap && withObjects(goesOn, heap, types)) ?? module;
+  return (heap && withObjects(goesOn, heap, types, store)) ?? module;
 }
 
 /** `module` that begins with the objects of `heap`, or nothing when no code can make them. */
-function withObjects<M extends PackedStorage>(module: M, heap: StartedHeap, types: ObjectTypes): M | undefined {
-  const order = creationOrder(heap, module.globals, types);
-  if (!order) return undefined;
+function withObjects<M extends PackedStorage>(
+  module: M,
+  heap: StartedHeap,
+  types: ObjectTypes,
+  store?: typeof withStoredTexts,
+): M | undefined {
+  const creation = creationOrder(heap, module.globals, types);
+  if (!creation) return undefined;
+  const uses = countUsers(heap);
+  const shared = new Set(creation.shared);
   const constants = new ConstantObjects(heap, module.globals, types);
-  if (!constants.write(order.constants, isUsedTwice(heap, new Set(order.shared)))) return undefined;
+  if (!constants.write(creation.constants, (id) => shared.has(id) || uses[id]! > 1)) return undefined;
   const positions = new Map<number, number>();
   for (const [index, value] of heap.globals) {
     const position = constants.place(index, value);
@@ -70,13 +83,17 @@ function withObjects<M extends PackedStorage>(module: M, heap: StartedHeap, type
       desc: desc.kind === "global" ? { ...desc, index: positions.get(desc.index)! } : desc,
     })),
   };
+  if (!creation.others.length && !creation.late.length && !constants.unfilled.size)
+    return store ? store(evaluated, true) : evaluated;
+  const { order, sources } = store
+    ? startedSources(heap, creation, module.types, uses, constants)
+    : { order: creation };
   const others = new Set(order.others);
   const globals = [...heap.globals].flatMap(([index, value]) =>
     value.kind === "object" && others.has(value.object)
       ? [{ index: positions.get(index)!, type: module.globals[index]!.type, object: value.object }]
       : [],
   );
-  if (!order.others.length && !order.late.length && !constants.unfilled.size) return evaluated;
   const {
     module: added,
     segments,
@@ -85,26 +102,27 @@ function withObjects<M extends PackedStorage>(module: M, heap: StartedHeap, type
     { heap, types, order, constants, globals },
     {
       type: indexPhysicalTypes(module.types).entries.length,
-      function: module.functions.length,
-      global: constants.globals.length,
-      data: module.dataSegments.length,
+      function: evaluated.functions.length,
+      global: constants.globals.length + (sources?.texts.length ?? 0),
+      data: evaluated.dataSegments.length,
     },
   );
-  return {
+  const result: M = {
     ...evaluated,
     startFuncIdx: start,
-    types: [...module.types, ...added.types],
+    types: [...evaluated.types, ...added.types],
     functions: [...evaluated.functions, ...added.functions.map((fn) => packFunction(code, fn))],
     globals: [...evaluated.globals, ...added.globals],
-    dataSegments: [...module.dataSegments, ...segments.map((bytes) => ({ offset: 0, bytes, passive: true }))],
+    dataSegments: [...evaluated.dataSegments, ...segments.map((bytes) => ({ offset: 0, bytes, passive: true }))],
   };
+  return store ? store(result, true, sources) : result;
 }
 
-function isUsedTwice({ globals, objects }: StartedHeap, shared: ReadonlySet<number>): (object: number) => boolean {
+function countUsers({ globals, objects }: StartedHeap): Uint32Array {
   const users = new Uint32Array(objects.length);
-  for (const value of [...globals.values(), ...objects.flatMap(({ values }) => values)])
-    if (value.kind === "object") users[value.object]!++;
-  return (object) => shared.has(object) || users[object]! > 1;
+  for (const value of globals.values()) if (value.kind === "object") users[value.object]!++;
+  for (const { values } of objects) for (const value of values) if (value.kind === "object") users[value.object]!++;
+  return users;
 }
 
 /** Rewrites code for a module that has its globals at `positions`. */
