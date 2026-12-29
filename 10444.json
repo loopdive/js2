@@ -1,11 +1,10 @@
 {
   "id": "10444",
-  "assignee": "",
-  "requested_by": "codex/dense-literal-initialization",
-  "status": "reserved",
-  "branch": "",
-  "reserved_at": "2026-12-29T05:14:57Z",
-  "updated_at": "2026-12-29T05:14:57Z",
-  "write_id": "93432-54bzyyni",
-  "pr_scan": "ok"
+  "assignee": "ttraenkler/codex",
+  "requested_by": "ttraenkler/codex",
+  "status": "in-progress",
+  "branch": "codex/10444-dense-literal-initialization",
+  "claimed_at": "2026-12-29T05:17:34Z",
+  "updated_at": "2026-12-29T05:17:34Z",
+  "write_id": "2529-1ei6yc2i"
 }
