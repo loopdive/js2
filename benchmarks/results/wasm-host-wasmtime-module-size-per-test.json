@@ -9,7 +9,7 @@
   {
     "name": "Linear memory",
     "path": "fib",
-    "value": 110,
+    "value": 114,
     "label": "0.1 kB",
     "jsUs": 98
   },
