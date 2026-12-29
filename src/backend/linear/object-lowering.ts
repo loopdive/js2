@@ -412,13 +412,20 @@ export class ObjectLowering {
     const { elements, elementSize } = this.#module.layouts.sequence(type);
     const element = this.#element(type);
     const sequence = this.#locals.fresh("i32");
-    const allocate = [i32(length), call(this.#module.heap.zeroed(type)), set(sequence)];
+    const { heap } = this.#module;
+    const allocate = [i32(length), call(heap.zeroed(type)), set(sequence)];
     const value = this.#locals.scratch(this.#kind(element), 2);
     for (let index = length - 1; index >= 0; index--) {
       const operand = stack.pop();
       this.convert(operand, element);
       const at = { ...elements, offset: elements.offset + index * elementSize };
-      operand.behind.push(set(value), ...(index ? [] : allocate), get(sequence), get(value), ...store(at));
+      operand.behind.push(
+        set(value),
+        ...(index ? [] : allocate),
+        get(sequence),
+        get(value),
+        ...heap.adjacent.element(store(at)),
+      );
     }
     this.#produce(stack, [...(length ? [] : allocate), get(sequence)], reference(type));
   }

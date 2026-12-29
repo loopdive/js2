@@ -13,6 +13,8 @@
 // under Node. Both perf lanes compile the package and its driver on the
 // Prepared whole-program path (#8054); Wasm owns the repeated-call loop, and
 // the static and runtime-dynamic lanes differ in when the input is known.
+// The native executable runs the dynamic driver with the same seed or text.
+// To measure it alone, use --only <package> --perf-only --lane native-dynamic --no-write.
 //
 // Scope: only packages with a real, committed, reproducible dogfood harness.
 // mustache/diff/dayjs were probed
@@ -114,6 +116,9 @@ import {
   childLaneFailureDiagnostic,
 } from "./lib/npm-compat-perf.mjs";
 import { measureLaneCold } from "./lib/npm-compat-cold.mjs";
+import { compileInOwnProcess } from "./lib/npm-compat-codegen.mjs";
+import { NATIVE_COMPILE } from "../src/benchmarks/native-program.ts";
+import { measureNativePackage } from "./lib/npm-compat-native.mjs";
 import {
   laneBudgetOverrun,
   optimizationReceiptHolds,
@@ -227,6 +232,8 @@ const inspectBinaryPath = optionValue("--inspect-binary");
 // minus a reserve for instantiation, the checksum and the timed rounds.
 const laneBudgetMs = Number(optionValue("--lane-budget-ms") ?? NaN);
 const LANE_MEASUREMENT_RESERVE_FRACTION = 0.25;
+/** A codegen at the end of the budget stops this much earlier, so that the lane itself still reports it. */
+const CODEGEN_REPORT_MS = 5_000;
 function standaloneOptimizationDeadline() {
   if (!Number.isFinite(laneBudgetMs)) return undefined;
   return laneBudgetMs * (1 - LANE_MEASUREMENT_RESERVE_FRACTION);
@@ -254,7 +261,11 @@ const profileIterations = Number(optionValue("--profile-iterations") ?? 40);
 const perfOnly = cliArgs.includes("--perf-only");
 const selectedLane = optionValue("--lane") ?? "both";
 // (#8054) `both` is the two standalone lanes. The JS-host lane ended: CI measures the Prepared path only.
-const NPM_COMPAT_LANES = ["both", "standalone", "standalone-static", "standalone-dynamic"];
+const NATIVE_LANE = "native-dynamic";
+const nativeOnly = selectedLane === NATIVE_LANE;
+const NPM_COMPAT_LANES = ["both", "standalone", "standalone-static", "standalone-dynamic", NATIVE_LANE];
+if (nativeOnly && (!perfOnly || reuseStandaloneBinaryPath || profileRuntime || inspectBinaryPath))
+  throw new Error("--lane native-dynamic requires --perf-only and a fresh build without Wasm diagnostics");
 if (!NPM_COMPAT_LANES.includes(selectedLane)) {
   throw new Error(`--lane expects one of ${NPM_COMPAT_LANES.join(", ")}`);
 }
@@ -437,6 +448,13 @@ function refusalRecord(build) {
   };
 }
 
+/** (#10484) A bounded lane compiles in a process of its own, so that the optimizer behind it has the memory. */
+function compileLane(program, options) {
+  if (!Number.isFinite(laneBudgetMs)) return compilePreparedBenchmark(program, options);
+  const timeoutMs = laneBudgetMs - performance.now() - CODEGEN_REPORT_MS;
+  return compileInOwnProcess(program, options, { lane: selectedLane, timeoutMs });
+}
+
 /** Prepared compile followed by wasm-opt under the lane's size/time budget (#6742). */
 async function buildPreparedLaneBinary(lane, fail) {
   if (reuseStandaloneBinaryPath) {
@@ -450,8 +468,12 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
-  const compileOptions = lane.target === "linear" ? LINEAR_COMPILE : { target: "standalone" };
-  const build = await compilePreparedBenchmark(lane.program, {
+  const compileOptions = nativeOnly
+    ? NATIVE_COMPILE
+    : lane.target === "linear"
+      ? LINEAR_COMPILE
+      : { target: "standalone" };
+  const build = await compileLane(lane.program, {
     ...compileOptions,
     // The lane's checksum against Node says whether the operation reached such code.
     unsupportedCode: "throw",
@@ -492,7 +514,8 @@ async function buildPreparedLaneBinary(lane, fail) {
  *   `prepareRuntimeInput` leaves in the program
  */
 async function measurePreparedLane(lane) {
-  const { inputMode, runtimeArgument, target: placement = "standalone" } = lane;
+  const { inputMode, runtimeArgument } = lane;
+  const placement = nativeOnly ? "native" : (lane.target ?? "standalone");
   const fail = (status, diagnostic, extra = {}) => failedLane(inputMode, status, diagnostic, { placement, ...extra });
   const built = await buildPreparedLaneBinary(lane, fail);
   if (built.failure) return built.failure;
@@ -505,6 +528,11 @@ async function measurePreparedLane(lane) {
     binaryBytes: binary.length,
     ...built.optimizationMetadata,
   };
+  if (nativeOnly) {
+    markLanePhase("build and run native executable");
+    const result = await measureNativePackage(lane, binary);
+    return { ...receipt, compilerPath: PREPARED_COMPILER_PATH, ...result };
+  }
   if (inspectBinaryPath) {
     writeFileSync(inspectBinaryPath, binary);
     console.log(`[npm-compat] wrote standalone binary to ${inspectBinaryPath}`);
@@ -628,6 +656,7 @@ async function measurePreparedLane(lane) {
 
 /** The selected standalone lanes of one package, measured in process. */
 async function selectedPerfRecord(sampleOp, measureLane) {
+  if (nativeOnly) return packagePerfRecord(sampleOp, { nativeDynamic: await measureLane("standalone-dynamic") });
   const lanes = await resolveStandalonePerfLanes({
     bounded: false,
     selected: SELECTED_PERF_LANES,
@@ -834,8 +863,13 @@ const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-repo
  * exhaustion / child failure.
  */
 function perfLaneInChild(name, lane) {
-  const { timeoutMs: budgetMs, nodeArgs } = packagePerfLimits(name);
-  const { key, inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
+  const { timeoutMs, nodeArgs } = packagePerfLimits(name);
+  const native = lane === NATIVE_LANE;
+  // The executable also needs LLVM translation and clang. Acorn alone took over five minutes end to end.
+  const budgetMs = native ? timeoutMs + 300_000 : timeoutMs;
+  const { key, inputMode } = native
+    ? { key: "nativeDynamic", inputMode: "runtime-dynamic" }
+    : STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
   const partial = join(ROOT, ".tmp", "npm-compat-lane", `${encodeURIComponent(name)}-${lane}-${process.pid}.json`);
   const args = [...nodeArgs, "--import", "tsx", NPM_COMPAT_REPORT_SCRIPT, "--only", name, "--no-write", "--perf-only"];
   args.push("--lane", lane, "--partial-output", partial, "--lane-budget-ms", String(budgetMs));
@@ -848,7 +882,7 @@ function perfLaneInChild(name, lane) {
     timeout: budgetMs,
     killSignal: "SIGKILL",
   });
-  const extra = { compileDurationMs: performance.now() - started };
+  const extra = { compileDurationMs: performance.now() - started, placement: native ? "native" : "standalone" };
   const marker = takeLanePhase(partial);
   if (child.error?.code === "ETIMEDOUT") {
     rmSync(partial, { force: true });
@@ -858,7 +892,7 @@ function perfLaneInChild(name, lane) {
   try {
     const record = JSON.parse(readFileSync(partial, "utf-8")).packages?.find((entry) => entry.name === name)?.perf
       ?.lanes?.[key];
-    if (record) return record;
+    if (record && (!native || child.status === 0)) return record;
   } catch {
     // Fall through to the child's own failure text.
   } finally {
@@ -881,6 +915,17 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     privateFs = setup.privateFs ?? spec.privateFs;
     entry = packagePerfEntry(setup, hasPopularEntry(name) ? { importPath: setup.pin.entryModule } : spec);
   } catch (error) {
+    if (nativeOnly)
+      return packagePerfRecord(
+        spec.sampleOp,
+        {
+          nativeDynamic: failedLane("runtime-dynamic", "compile-error", errorText(error), {
+            phase: "setup",
+            placement: "native",
+          }),
+        },
+        spec.workloadId,
+      );
     return packagePerfFailure(spec, errorText(error));
   }
   // (#6660) Without the native module there is no checksum oracle. Each lane still runs its own compile so the
@@ -909,7 +954,10 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
         },
       );
     } catch (error) {
-      return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
+      return failedLane(inputMode, "compile-error", errorText(error), {
+        phase: "resolve",
+        placement: nativeOnly ? "native" : "standalone",
+      });
     }
     const probe = {
       inputMode,
@@ -936,6 +984,10 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
       : record;
   };
 
+  if (nativeOnly) {
+    const nativeDynamic = await withProbeEnvironment(spec, () => measureLane("standalone-dynamic"));
+    return packagePerfRecord(spec.sampleOp, { nativeDynamic }, spec.workloadId);
+  }
   // (#6661, #6660, #6851, #8054) A refresh measures each selected lane in a bounded child process (the same
   // `--perf-only --lane <lane>` run a developer would use), so a Prepared compile that exhausts the budget or the heap
   // fails its own lane instead of stalling or killing the refresh. That `--perf-only` run measures in process.
@@ -1015,6 +1067,8 @@ async function buildPackageEntry({
   entryIsBarrel,
   playground,
 }) {
+  // Each native build has its own process and budget, even if a Wasm measurement failed.
+  if (selectedLane === "both" && perf?.lanes) perf.lanes.nativeDynamic = perfLaneInChild(name, NATIVE_LANE);
   return {
     name,
     version,
@@ -1674,15 +1728,18 @@ const summary = {
     baseline: "same pinned package, inputs, and result observation in native Node",
     // (#8054) Every lane compiles on the Prepared whole-program path; earlier history points did not.
     compilerPath: PREPARED_COMPILER_PATH,
-    optimizationLevels: { standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL },
+    optimizationLevels: {
+      standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
+      native: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
+    },
     optimizationPassPolicy:
       "The report requests Binaryen O4 and the compiler's static branch hints for WasmGC. No branch profile is used. " +
+      "Native runs use the optimized linear memory module followed by clang -O3. " +
       "Each lane records any omission of the unsupported Flatten pass. Size, time or optimizer failures can lower the level. " +
       "See optimizationLevel for the measured build and optimizationLevelRequested, optimizationLevelReason and optimizationAttempts for the budget decisions (#6742).",
     inputModes: {
       "compile-time-static": "package, test driver, and fixed inputs are visible to the Wasm compiler",
-      "runtime-dynamic":
-        "an input or input-selecting value is supplied by the JavaScript host only after Wasm compilation",
+      "runtime-dynamic": "the host supplies the input or its seed after compilation, including for native executables",
     },
   },
   packages,

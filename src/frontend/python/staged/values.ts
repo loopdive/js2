@@ -123,13 +123,11 @@ export class DictObject {
   hadLarge = false;
   readonly cells: DictCells;
   constructor(
-    readonly kind: "dict" | "set" = "dict",
+    readonly kind: "dict" | "set" | "frozenset" = "dict",
     /** Those of the instance whose `__dict__` it is. */
     private readonly ofInstance?: DictCells,
     /** Of an `OrderedDict`, which can have attributes. */
     readonly attributes?: Cells,
-    /** A frozenset shares the lookup and iteration rules of a set. */
-    readonly frozen = false,
   ) {
     this.cells = ofInstance ?? new DictCells();
   }
@@ -406,7 +404,6 @@ export const isScalar = (value: Value): value is Scalar => isConstant(value) || 
 
 /** `int` for a constant and for a variable of that type; the name of the class for an instance. */
 export function typeName(value: Value): string {
-  if (value.kind === "set" && value.frozen) return "frozenset";
   if (value.kind === "descriptor") return value.role;
   if (value.kind === "dynamic") return value.type;
   if (value.kind === "instance") {
@@ -418,6 +415,9 @@ export function typeName(value: Value): string {
   if (value.kind === "dict" && value.attributes) return "OrderedDict";
   return value.kind === "none" ? "NoneType" : value.kind;
 }
+
+export const isSet = (value: Value): value is DictObject & { kind: "set" | "frozenset" } =>
+  value.kind === "set" || value.kind === "frozenset";
 
 const TYPES: ReadonlySet<string> = new Set(
   "NoneType bool bytes classmethod dict float frozenset int list property range set slice staticmethod str tuple type".split(

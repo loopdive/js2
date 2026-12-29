@@ -8,6 +8,7 @@ import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { typeofAnswer, typeofComparison } from "./dynamic-typeof.js";
 import { withSense } from "./dynamic-value-types.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
+import { isLoopRead } from "./loop-read-pairs.js";
 import { memberBuffers } from "./dynamic-member-runs.js";
 import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -95,10 +96,12 @@ import {
   type MemberAccessBuilders,
 } from "./dynamic-member-access.js";
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
+import { describeReceiver } from "./error-receiver.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
+import { enumerableCount } from "./enumerable-counts.js";
 import { atPlaceOf } from "./expansion-places.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
-import { REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
+import { IS_ARRAY_HELPER, isArray, REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
 import { dynamicCurrentThis, sloppyThis } from "./dynamic-this-binding.js";
 import {
   dynamicEvaluatedKey,
@@ -149,9 +152,13 @@ import {
 import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
 import { exchangeAsyncContext } from "./dynamic-async-context.js";
 import { emulateUndefined } from "./dynamic-undefined-emulation.js";
-import { trackRejections } from "./dynamic-host-callbacks.js";
+import { trackRejections, trackPromiseHooks } from "./dynamic-host-callbacks.js";
 import { EMULATES_UNDEFINED_ENTRY } from "../../shared/contracts/undefined-emulation.js";
-import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import {
+  ASYNC_CONTEXT_ENTRY,
+  PROMISE_HOOKS_ENTRY,
+  TRACK_REJECTIONS_ENTRY,
+} from "../../shared/contracts/promise-members.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -351,7 +358,8 @@ function valueUses(
   };
   let readsLiteral = false;
   let keyUses: Map<IrValueId, number> | undefined;
-  const updatedSlots = new Set<number>();
+  const updatedSlots = new Set<number>(),
+    loopReads = new Set<IrValueId>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
   for (const block of fn.blocks) {
     for (const root of block.instrs)
@@ -371,8 +379,10 @@ function valueUses(
           keyUses ??= new Map();
           keyUses.set(instr.key, (keyUses.get(instr.key) ?? 0) + 1);
         }
-        if (instr.kind === "for.loop")
+        if (instr.kind === "for.loop") {
           for (const step of instr.update) if (step.kind === "slot.write") updatedSlots.add(step.slotIndex);
+          for (const step of instr.body) if (step.result !== null && isLoopRead(step)) loopReads.add(step.result);
+        }
         if (instr.kind !== "global.set" || !guardSourceEntries) return;
         const closure = projectedClosure(instr.value, definitions);
         if (closure === undefined) return;
@@ -395,7 +405,7 @@ function valueUses(
     const count = keyUses?.get(id);
     return count !== undefined && count > 1 && count === useCounts.get(id);
   };
-  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey, readsLiteral };
+  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey, readsLiteral, loopReads };
 }
 
 /**
@@ -443,9 +453,11 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_ARRAY_HELPER, realmArray],
+  [IS_ARRAY_HELPER, (b, instr) => isArray(b, { instr, args: instr.args }, instr.result!)],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
+  [PROMISE_HOOKS_ENTRY, trackPromiseHooks],
   [ASYNC_CONTEXT_ENTRY, exchangeAsyncContext],
   [EMULATES_UNDEFINED_ENTRY, emulateUndefined],
   [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
@@ -599,12 +611,15 @@ export function legalizeDynamicValues(
     definitions,
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
+    // This closed-realm proof includes Object.prototype. A descriptor reader can obtain its legacy accessor.
+    foldLiteralEdits: program.objects.deletes && !!program.arrayIterationIsRealms && !program.objects.readsDescriptors,
     sharesComputedAccess: sharesConverting(program),
     testedKey: uses.testedKey,
     sharedNames: program.sharedNames,
     guardsKeys: program.guardsKeys === true,
     freezesBuiltIns: program.freezesBuiltIns === true,
     sharedPropertyErrors: program.sharedToPrimitive === true,
+    describeReceiver: (site: IrInstr, receiver: IrValueId) => describeReceiver(objectStatics, site, receiver),
     errors,
     objects: program.objects,
     stringOf,
@@ -751,8 +766,11 @@ export function legalizeDynamicValues(
         const builtin = symbol === undefined ? undefined : builtinOfHelper(symbol);
         if (builtin !== undefined) return dynamicBuiltinFunction(objectStatics, instr, builtin);
         const sentence = symbol === undefined ? undefined : propertyErrorOfHelper(symbol);
-        if (sentence !== undefined)
-          return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
+        if (sentence !== undefined) {
+          const [name, receiver] = instr.args;
+          const describe = receiver === undefined ? undefined : describeReceiver(objectStatics, instr, receiver);
+          return propertyErrorValue(memberAccess, instr, sentence, name!, instr.result!, describe);
+        }
         const named = symbol === undefined ? undefined : namedAccessOfHelper(symbol);
         if (named?.access === "read") return namedReadFunction(memberAccess, instr, named.name);
         if (named !== undefined) return sharedMethodCall(objectStatics, instr, definitions, named);
@@ -767,7 +785,7 @@ export function legalizeDynamicValues(
         if (conversion) return conversion;
         const selector = symbol === undefined ? undefined : sourceRealmSelector(symbol, program.objects);
         if (selector !== undefined) return builders.selectorCall("js.object.intrinsic", [], selector, instr.result!);
-        if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(instr);
+        if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(instr, definitions);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
@@ -838,9 +856,15 @@ export function legalizeDynamicValues(
   );
   const lower = (instr: IrInstr): IrInstr[] =>
     atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
-  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, strings.isCallee);
+  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, strings.isCallee, slot);
+  const count = program.objects.emulatesUndefined ? undefined : enumerableCount(fn, memberAccess, mapBuffer);
   const legalized: IrFunction = {
-    ...inCarrierTypes(fn, mapBuffer),
+    ...inCarrierTypes(fn, count ?? mapBuffer),
+    // The closed Array iteration proof includes the unmodified Object.prototype above it.
+    // Reading descriptors also covers a legacy lookup of the __proto__ getter by a computed name.
+    ...(count && program.arrayIterationIsRealms && !program.objects.readsDescriptors && fn.params.length === 1
+      ? { countsLiteralFields: true }
+      : {}),
     valueCount: builders.valueCount(),
     ...(slots.length > 0 ? { slots: numbers.slotTypes(slots) } : {}),
   };

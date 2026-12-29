@@ -88,8 +88,8 @@ Only to claim a shared file/function that would conflict:
 2. `git fetch origin && git merge origin/main` — merge main into branch before PR
 3. Run scoped local checks (compile + run issue-specific tests)
 4. `git push origin <branch>` + `gh pr create --base main`
-5. Wait for `.claude/ci-status/pr-<N>.json` with matching SHA
-6. Run `/dev-self-merge` — self-merge if criteria pass, escalate to tech lead if not
+5. Follow the PR without polling (`/dev-self-merge`, "After you open the PR") and start the next task
+6. Run `/dev-self-merge` — stand down if it says MERGE, escalate to tech lead if not
 7. After merge: `TaskUpdate` → completed, `rm` status file, `git worktree remove`, then claim the next TaskList task. If queue is empty, message tech lead `"PR #N merged. Queue empty."` and wait for a `shutdown_request` — do not run `tmux kill-pane` yourself.
 
 ## TaskList Protocol

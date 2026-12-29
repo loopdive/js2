@@ -84,6 +84,7 @@ export function isVersionRole(role: string): boolean {
     role === "monomorphization-clone" ||
     role === "parameter-guess" ||
     role === "string-length" ||
+    role === "string-tail" ||
     role === "fixed-extras"
   );
 }

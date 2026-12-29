@@ -207,21 +207,26 @@ export const rowCallMatcher = (module: PackedStorage) => {
   return (row: number, target: number | undefined): boolean => target !== undefined && callee(row) === target;
 };
 
-/** Every object operation names a declared type of its kind. */
+/** Shared by neutral object operations and their WasmGC forms. */
+function declaredType(
+  module: PhysicalModuleStorage<unknown>,
+  op: LoweredInstr["op"],
+  index: number,
+  kind?: FlatType["kind"],
+) {
+  const type = physicalType(module, index);
+  if (kind && type.kind !== kind) fail(`wrong resource kind for ${op}`);
+  return type;
+}
+
 function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: LoweredInstr): void {
-  const declared = (type: number, kind: FlatType["kind"]) => {
-    const found = physicalType(module, type);
-    if (found.kind !== kind) fail(`wrong resource kind for ${instr.op}`);
-    return found;
-  };
   switch (instr.op) {
     case "record.new":
-      declared(instr.type, "struct");
-      break;
     case "record.get":
     case "record.set": {
-      const record = declared(instr.type, "struct");
-      if (record.kind === "struct") checkIndex(instr.field, record.fields.length, "record field");
+      const record = declaredType(module, instr.op, instr.type, "struct");
+      if (instr.op !== "record.new" && record.kind === "struct")
+        checkIndex(instr.field, record.fields.length, "record field");
       break;
     }
     case "sequence.new":
@@ -235,11 +240,11 @@ function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: Lo
     case "sequence.fill":
     case "sequence.scan":
     case "sequence.matches":
-      declared(instr.type, "array");
+      declaredType(module, instr.op, instr.type, "array");
       break;
     case "sequence.copy":
-      declared(instr.to, "array");
-      declared(instr.from, "array");
+      declaredType(module, instr.op, instr.to, "array");
+      declaredType(module, instr.op, instr.from, "array");
       break;
     case "object.is":
     case "object.as":
@@ -248,7 +253,7 @@ function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: Lo
       break;
     case "function.call":
     case "function.tail_call":
-      declared(instr.type, "func");
+      declaredType(module, instr.op, instr.type, "func");
   }
 }
 
@@ -266,12 +271,8 @@ export function assertPhysicalInstructions(
       if (instr.op === "ref.func") refTargets?.add(index);
     }
     if ("typeIdx" in instr && !(ABSTRACT_HEAP_OPS.has(instr.op) && ABSTRACT_HEAP_TYPES.has(instr.typeIdx))) {
-      const type = physicalType(module, instr.typeIdx);
-      if (
-        (instr.op.startsWith("struct.") && type.kind !== "struct") ||
-        (instr.op.startsWith("array.") && type.kind !== "array")
-      )
-        fail(`wrong resource kind for ${instr.op}`);
+      const kind = instr.op.startsWith("struct.") ? "struct" : instr.op.startsWith("array.") ? "array" : undefined;
+      const type = declaredType(module, instr.op, instr.typeIdx, kind);
       if (
         instr.op === "call_indirect" ||
         instr.op === "return_call_indirect" ||

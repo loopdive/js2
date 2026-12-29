@@ -34,6 +34,28 @@ for one. Native compilation needs Clang and can take several minutes.
 `--timeout-ms` sets the limit for each guest invocation, including discovery.
 The default is 60,000 ms. Compilation is outside that limit.
 
+## Prelinked interpreters
+
+To exercise a separate build with its C extensions linked into the
+reactor, pass the directory with its `interpreter.wasm` and matching
+`interpreter-library.json.br`.
+
+```sh
+pnpm -s run test:cpython "$lib" --interpreter "$buildDirectory" --target wasm test.test_hmac test.test__interpchannels
+```
+
+Use a reactor built for the same CPython version and js2 Python ABI.
+The `prelinked` field identifies both files by their SHA-256 digests.
+The `testModules` array lists only dynamically loaded extensions.
+A prelinked interpreter loads no side modules.
+
+For WASI threads, the Wasm runner gives each invocation a fresh shared
+memory and starts each pthread in another instance with the same heap.
+The timeout covers all these workers. A worker trap fails the invocation
+even if Python is blocked in a join. CPython's own WASI skips still
+apply. Native execution additionally needs a backend that supports
+`wasi.thread-spawn`. The bundled interpreter is unchanged.
+
 ## CPython's C test modules
 
 The normal build excludes CPython's test extensions. To run cases that
@@ -51,14 +73,20 @@ pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" \
 The build takes the source lists for `_testcapi`, `_testlimitedcapi`,
 `_testmultiphase`, `_testinternalcapi` and `_testbuffer` from CPython's
 Modules/Setup.stdlib.in. The runner links the five Wasm libraries before
-Python starts. Both targets use the same snapshot. The `testModules`
+Python starts. It installs their original bytes under the guest library directory with the
+`.so` suffix. CPython loads them through the same file loader as other C extensions. Both targets use the same snapshot. The `testModules`
 field lists the registered extensions and is
 empty for ordinary runs. An incomplete test build fails before discovery.
 The same skip, failure and timeout rules apply to both modes.
 
-The WASI build lacks threads. In this configuration the critical section
-test in `test.test_capi` can stop the guest. The runner reports a
-`runner-error` for that module and continues in a fresh guest.
+Both targets run a single-threaded WASI guest. Rebuild the test modules
+when the interpreter's thread configuration changes. Older builds of
+`_testinternalcapi` can wait for workers that the guest cannot start and
+stop the guest. CPython guards three tests with `Py_CAN_START_THREADS`
+in `Modules/_testinternalcapi/test_critical_sections.c`. In this build
+`test_critical_sections_gc`, `test_critical_sections_stw` and
+`test_critical_sections_threads` are absent from discovery. They remain
+uncovered and contribute neither passes nor skip events.
 
 ## Read the results
 

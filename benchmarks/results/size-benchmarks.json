@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-28T13:56:37.852Z",
+  "timestamp": "2026-12-29T15:55:51.607Z",
   "howItWorks": {
     "fib": {
       "name": "fib",
@@ -27,13 +27,13 @@
       "wasmSizeGzip": 207,
       "hostJsGzip": 0,
       "wasmTotalGzip": 207,
-      "jsParseMs": 0.001,
+      "jsParseMs": 0.0006,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0017,
-      "wasmCompileBatchSize": 2749,
+      "wasmCompileMs": 0.0011,
+      "wasmCompileBatchSize": 4096,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0017
+      "wasmTotalMs": 0.0011
     },
     {
       "name": "loop",
@@ -47,13 +47,13 @@
       "wasmSizeGzip": 95,
       "hostJsGzip": 0,
       "wasmTotalGzip": 95,
-      "jsParseMs": 0.0012,
-      "jsParseBatchSize": 4056,
-      "wasmCompileMs": 0.0015,
-      "wasmCompileBatchSize": 3318,
+      "jsParseMs": 0.0006,
+      "jsParseBatchSize": 4096,
+      "wasmCompileMs": 0.0009,
+      "wasmCompileBatchSize": 4096,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0015
+      "wasmTotalMs": 0.0009
     },
     {
       "name": "string",
@@ -67,13 +67,13 @@
       "wasmSizeGzip": 702,
       "hostJsGzip": 0,
       "wasmTotalGzip": 702,
-      "jsParseMs": 0.001,
+      "jsParseMs": 0.0005,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0045,
-      "wasmCompileBatchSize": 1101,
+      "wasmCompileMs": 0.0027,
+      "wasmCompileBatchSize": 1853,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0045
+      "wasmTotalMs": 0.0027
     },
     {
       "name": "array",
@@ -87,13 +87,13 @@
       "wasmSizeGzip": 139,
       "hostJsGzip": 0,
       "wasmTotalGzip": 139,
-      "jsParseMs": 0.001,
+      "jsParseMs": 0.0006,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0017,
-      "wasmCompileBatchSize": 2919,
+      "wasmCompileMs": 0.001,
+      "wasmCompileBatchSize": 4096,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0017
+      "wasmTotalMs": 0.001
     },
     {
       "name": "dom",

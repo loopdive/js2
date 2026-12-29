@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { ARRAY_CREATIONS } from "../../shared/contracts/array-literals.js";
 import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
 import type { IrInstr, IrInstrCall, IrValueId, IrType } from "../core/nodes.js";
 import { closureSignatureEquals } from "../core/types.js";
@@ -303,7 +304,7 @@ function calculate(
     !!(
       source.units.length &&
       (accesses?.some((use) => use.constantKey === PROTO_KEY) ||
-        (accesses?.some((use) => use.feature === "js.object.create-array") &&
+        (accesses?.some((use) => ARRAY_CREATIONS.has(use.feature)) &&
           accesses.some(
             (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
           )))

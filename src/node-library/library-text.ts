@@ -57,6 +57,7 @@ const processParts = (mentions: Mentions): readonly string[] =>
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["util", ["internal/util/comparisons", ...WARNINGS]],
   ["assert", ["internal/util/comparisons"]],
+  ["domain", ["internal/promise_hooks"]],
   ["internal/fs/glob", ["internal/deps/minimatch/index"]],
   // The files of the algorithms whose keys js2 can make.
   ["internal/crypto/webcrypto", ["webidl", "mac", "aes", "hkdf", "pbkdf2"].map((name) => `internal/crypto/${name}`)],
@@ -149,6 +150,7 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
       { name: "internal/util/throttle", members: ["throttle"] },
     ],
   ],
+  ["internal/fs/promises", [{ name: "internal/fs/cp/cp", members: ["cp"] }]],
   [
     "fs",
     [
@@ -251,7 +253,7 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
 }
 
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
-const ownPart = (library: LibraryFiles, parts: readonly string[]): OwnPart => ({
+const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonly LibraryFile[]): OwnPart => ({
   texts: [
     // `runtime/loader.js` calls these when their modules load. The cutter ignores absent modules.
     {
@@ -263,11 +265,27 @@ const ownPart = (library: LibraryFiles, parts: readonly string[]): OwnPart => ({
   ],
   process: library.runtime("process")!,
   bindingNames: library.bindingNames(),
-  binding: (name) => bindingSource(library, name),
+  binding(name) {
+    // Keep optional binding code only with its Node caller or direct binding access.
+    const caller = OPTIONAL_BINDINGS.get(name);
+    if (caller && !files.some(({ id }) => id === caller || id === BINDINGS_MODULE)) return undefined;
+    return bindingSource(library, name);
+  },
 });
+
+const OPTIONAL_BINDINGS = new Map([
+  ["fs/copy", "internal/fs/cp/cp-sync"],
+  ["async_wrap/hooks", "internal/promise_hooks"],
+]);
 
 /** Every member of the modules `ids`. */
 export const wholeModules = (ids: Iterable<string>): ModuleUses => new Map([...ids].map((id) => [id, "all"]));
+
+/** Only createHook installs Promise observers. AsyncLocalStorage uses the continuation frame. */
+export function observesPromises(modules: ModuleUses): boolean {
+  const hooks = modules.get("async_hooks");
+  return hooks === "all" || !!hooks?.has("createHook");
+}
 
 /** What a program that takes `modules` holds of the library. */
 export const shippedFiles = (
@@ -279,16 +297,18 @@ export const shippedFiles = (
   // Copying buffer's enumerable properties reads File even when the program
   // never mentions its name. Keep the providers recorded by defineLazyProperties.
   const roots = new Set(modules.keys());
+  if (observesPromises(modules)) roots.add("internal/promise_hooks");
   if (modules.get("buffer") === "all") {
     for (const { name } of library.file("buffer")?.lazyExports ?? []) {
       if (loadsHere(library, name)) roots.add(name);
     }
   }
+  const files = libraryFiles(library, [...roots], mentions, cutByMember(library, modules));
   return cutFiles(
-    libraryFiles(library, [...roots], mentions, cutByMember(library, modules)),
+    files,
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
-    ownPart(library, parts),
+    ownPart(library, parts, files),
   );
 };
 

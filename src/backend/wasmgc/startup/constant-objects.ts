@@ -7,13 +7,14 @@ import { constant } from "../../../wasm/model/constants.js";
 import { i32 } from "../../../wasm/model/instruction-builders.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
+import { literalLength } from "../texts/literal-texts.js";
 import { converted, isExternal, nullOf, type ObjectTypes, slotAt } from "./object-types.js";
 import type { StartedHeap, StartedValue } from "./started-heap.js";
 
 /** An object inside another one inside another one: engines limit how deep this goes. */
 const MAX_DEPTH = 16;
 /** Engines take no longer list of operands. */
-const MAX_LENGTH = 10_000;
+export const MAX_FIXED_LENGTH = 10_000;
 
 /** The code for a reference to an object: its global, or the object itself where there is one user. */
 interface Reference {
@@ -30,6 +31,11 @@ export class ConstantObjects {
   readonly #program: readonly GlobalDef<unknown>[];
   readonly #types: ObjectTypes;
   readonly #references = new Map<number, Reference>();
+
+  /** The loader can also take a source descriptor from the text store. */
+  fromGlobal(object: number, global: number): void {
+    this.#references.set(object, { code: [{ op: "global.get", index: global }], depth: 0, global });
+  }
 
   constructor(heap: StartedHeap, program: readonly GlobalDef<unknown>[], types: ObjectTypes) {
     this.#heap = heap;
@@ -87,7 +93,7 @@ export class ConstantObjects {
   #object(object: number): Reference | undefined {
     const { type: typeIdx, values } = this.#heap.objects[object]!;
     const definition = this.#types.get(typeIdx)!;
-    if (values.length > MAX_LENGTH) {
+    if (values.length > MAX_FIXED_LENGTH) {
       if (nullOf(slotAt(definition, 0).type) || !slotAt(definition, 0).mutable) return undefined;
       this.unfilled.add(object);
       return { code: [i32(values.length), { op: "array.new_default", typeIdx }], depth: 0 };
@@ -95,7 +101,14 @@ export class ConstantObjects {
     const code: Instr[] = [];
     let depth = 0;
     for (const [position, value] of values.entries()) {
-      const slot = this.value(slotAt(definition, position).type, value);
+      const field = slotAt(definition, position);
+      // The text store can move a source only while its initializer is separate.
+      if (field.keepsSourceText && value.kind === "object") {
+        const source = this.#references.get(value.object);
+        if (source && literalLength(source.code, "kept") !== undefined)
+          this.#references.set(value.object, this.#inGlobal(value.object, source));
+      }
+      const slot = this.value(field.type, value);
       if (!slot) return undefined;
       code.push(...slot.code);
       depth = Math.max(depth, slot.depth + 1);
