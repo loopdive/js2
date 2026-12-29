@@ -7,13 +7,14 @@ import { errorText } from "../ir-census/pool.mts";
 import { refusalOf, trapOf } from "../ir-census/prepared-outcome.mts";
 import { type Entry, PREPARED_JS_OPTIONS, type Toolchain } from "../ir-census/prepared-toolchain.mts";
 import { readThrownValue } from "../lib/wasm-exn-render.mjs";
-import { END } from "../node-lib/commonjs.mts";
+import { END, needsRandomHost } from "../node-lib/commonjs.mts";
 import { NodeLibrary } from "../node-lib/lib-source.mts";
-import { compileOnLibrary } from "../../tests/helpers/program-on-library.ts";
+import { decodeLibrary } from "../../src/compiler/program-library.ts";
+import { compileModulesOnLibrary, compileOnLibrary } from "../../tests/helpers/program-on-library.ts";
 import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
 import { loadTestGraph, type TestGraph } from "./graph.mts";
 import { flagsOf } from "./source-facts.mts";
-import type { StoredLibrary } from "./stored-library.mts";
+import { compileNodeLibrary, NODE_SCRIPT_OPTIONS, type StoredLibrary } from "./stored-library.mts";
 import { rejectedSources } from "./unverified.mts";
 import { type Observation, type Phase, verdictOf } from "./verdict.mts";
 
@@ -26,9 +27,31 @@ interface Refusal {
 }
 
 /** Compiles `test`, on `library` where that has all it needs of Node. */
-function compileProgram(tools: Toolchain, { script, linked }: TestGraph, library: StoredLibrary | undefined) {
-  if (library && script?.parts.builtins.every((id) => library.builtins.has(id)))
-    return compileOnLibrary(script.onLibrary(), library.compiled, PREPARED_JS_OPTIONS);
+async function compileProgram(
+  tools: Toolchain,
+  { script, modules, linked }: TestGraph,
+  source: NodeLibrary,
+  library: StoredLibrary | undefined,
+) {
+  const parts = (script ?? modules)?.parts;
+  if (parts) {
+    const { builtins } = parts;
+    const options = { ...PREPARED_JS_OPTIONS, ...NODE_SCRIPT_OPTIONS };
+    const cached = library && builtins.every((id) => library.builtins.has(id)) ? library.compiled : undefined;
+    if (modules || cached || needsRandomHost(source, parts)) {
+      const compiled = cached ?? decodeLibrary(await compileNodeLibrary(source, builtins));
+      if (modules) {
+        const { files, entryKey, projectResolutions } = modules.onLibrary();
+        // A throw during ES evaluation escapes before the launcher can print its ending.
+        return compileModulesOnLibrary(files, entryKey, compiled, {
+          ...options,
+          projectResolutions,
+          exceptionKindExport: true,
+        });
+      }
+      return compileOnLibrary(script!.onLibrary(), compiled, options);
+    }
+  }
   const program = linked ?? script!.whole();
   return tools.entry.compileMulti(program.files, program.entryKey, {
     ...PREPARED_JS_OPTIONS,
@@ -40,11 +63,12 @@ function compileProgram(tools: Toolchain, { script, linked }: TestGraph, library
 async function compileTest(
   tools: Toolchain,
   test: TestGraph,
+  source: NodeLibrary,
   library: StoredLibrary | undefined,
 ): Promise<CompileResult | Refusal> {
   let result: CompileResult;
   try {
-    result = await compileProgram(tools, test, library);
+    result = await compileProgram(tools, test, source, library);
   } catch (error) {
     return { refusal: `compiler crash: ${errorText(error)}` };
   }
@@ -92,10 +116,12 @@ export async function measureFile(
 ): Promise<object> {
   const path = join(checkout, "test", file);
   const flags = flagsOf(readFileSync(path, "utf8"));
-  const test = loadTestGraph(path, checkout, new NodeLibrary(checkout));
-  const { missingModules, sources, script, unverified } = test;
-  // A script tells of these where it asks for one.
-  const conditionalModules = script ? [] : test.conditionalModules;
+  const source = new NodeLibrary(checkout);
+  const test = loadTestGraph(path, checkout, source);
+  const { missingModules, sources, unverified } = test;
+  // Both entry kinds report conditional requests at the end of the program.
+  const launched = test.script ?? test.modules;
+  const conditionalModules = launched ? [] : test.conditionalModules;
   const row = (observed: Omit<Observation, "missingModules" | "conditionalModules">): object => ({
     file,
     ...verdictOf({ missingModules, conditionalModules, ...observed }),
@@ -108,13 +134,13 @@ export async function measureFile(
   if (missingModules.length + conditionalModules.length > 0) return row({ unverified });
   enter("compile");
   const started = performance.now();
-  const compiled = await compileTest(tools, test, library);
+  const compiled = await compileTest(tools, test, source, library);
   const compileMs = Math.round(performance.now() - started);
   if ("refusal" in compiled) return { ...row({ refusal: compiled.refusal, unverified }), ...compiled, compileMs };
   enter("run");
   const lines: string[] = [];
   const thrown = runTest(tools, compiled, lines);
   if (thrown !== undefined) return { ...row({ thrown, unverified }), compileMs };
-  const ending = script ? endingOf(lines) : {};
+  const ending = launched ? endingOf(lines) : {};
   return { ...row({ ...ending, unverified: [...unverified, ...rejectedSources(sources)] }), compileMs };
 }

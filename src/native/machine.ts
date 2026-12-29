@@ -55,7 +55,9 @@ export interface Machine {
   readonly write: (cell: Cell, type: ValueType, value: string) => string;
   /** The address `offset` bytes behind the number `address`. */
   readonly address: (lines: Lines, memory: number, offset: number, address: string) => string;
-  /** The address of `length` bytes that a bulk instruction uses, all of which have to lie in the memory. */
+  /** Width of the unsigned byte count shared by range checks and LLVM memory intrinsics. */
+  readonly byteCountType: "i32" | "i64";
+  /** The address of `length` bytes that a bulk instruction uses. The count already has byteCountType. */
   readonly range: (lines: Lines, memory: number, at: string, length: string) => string;
   /** The instruction that gives the size of a memory in pages. */
   readonly pages: (memory: number) => string;

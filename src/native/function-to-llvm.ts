@@ -808,44 +808,47 @@ class FunctionTranslation {
       return;
     }
     switch (op) {
-      case 8: {
-        const segment = this.#code.u32();
-        const memory = this.#code.u32();
-        const [target, source, length] = this.#popMany(3) as [string, string, string];
-        const from = this.#define(`zext i32 ${source} to i64`);
-        const end = this.#define(`add i64 ${from}, ${this.#define(`zext i32 ${length} to i64`)}`);
-        const size = this.#define(`zext i32 ${this.#define(`load i32, ptr @data${segment}_size`)} to i64`);
-        this.#trapIf(this.#define(`icmp ugt i64 ${end}, ${size}`), "data segment access out of bounds");
-        const to = this.#range(memory, target, length);
-        const at = this.#define(`getelementptr inbounds i8, ptr @data${segment}, i64 ${from}`);
-        this.#emit(`call void @llvm.memcpy.p0.p0.i32(ptr ${to}, ptr ${at}, i32 ${length}, i1 false)`);
+      case 8:
+      case 10:
+      case 11:
+        this.#bulkMemory(op);
         return;
-      }
       case 9:
         this.#emit(`store i32 0, ptr @data${this.#code.u32()}_size`);
         return;
-      case 10: {
-        const target = this.#code.u32();
-        const source = this.#code.u32();
-        const [to, from, length] = this.#popMany(3) as [string, string, string];
-        const first = this.#range(target, to, length);
-        const second = this.#range(source, from, length);
-        this.#emit(`call void @llvm.memmove.p0.p0.i32(ptr ${first}, ptr ${second}, i32 ${length}, i1 false)`);
-        return;
-      }
-      case 11: {
-        const memory = this.#code.u32();
-        const [at, value, length] = this.#popMany(3) as [string, string, string];
-        const first = this.#range(memory, at, length);
-        const byte = this.#define(`trunc i32 ${value} to i8`);
-        this.#emit(`call void @llvm.memset.p0.i32(ptr ${first}, i8 ${byte}, i32 ${length}, i1 false)`);
-        return;
-      }
       case 16:
         this.#push("i32", String(this.#names.module.tables[this.#code.u32()]!.min));
         return;
     }
     throw new NativeUnsupportedError(`the instruction 0xfc ${op}`);
+  }
+
+  #bulkMemory(op: 8 | 10 | 11): void {
+    const [target, source, length] = this.#popMany(3) as [string, string, string];
+    const type = this.#machine.byteCountType;
+    // On ARM64 an i32 intrinsic can pass the high word of a packed load to a 64-bit libc call.
+    const count = type === "i64" ? this.#define(`zext i32 ${length} to i64`) : length;
+    if (op === 8) {
+      // Only native programs support passive data segments.
+      const segment = this.#code.u32();
+      const memory = this.#code.u32();
+      const from = this.#define(`zext i32 ${source} to i64`);
+      const end = this.#define(`add i64 ${from}, ${count}`);
+      const size = this.#define(`zext i32 ${this.#define(`load i32, ptr @data${segment}_size`)} to i64`);
+      this.#trapIf(this.#define(`icmp ugt i64 ${end}, ${size}`), "data segment access out of bounds");
+      const to = this.#range(memory, target, count);
+      const at = this.#define(`getelementptr inbounds i8, ptr @data${segment}, i64 ${from}`);
+      this.#emit(`call void @llvm.memcpy.p0.p0.i64(ptr ${to}, ptr ${at}, i64 ${count}, i1 false)`);
+      return;
+    }
+    const to = this.#range(this.#code.u32(), target, count);
+    if (op === 10) {
+      const from = this.#range(this.#code.u32(), source, count);
+      this.#emit(`call void @llvm.memmove.p0.p0.${type}(ptr ${to}, ptr ${from}, ${type} ${count}, i1 false)`);
+    } else {
+      const byte = this.#define(`trunc i32 ${source} to i8`);
+      this.#emit(`call void @llvm.memset.p0.${type}(ptr ${to}, i8 ${byte}, ${type} ${count}, i1 false)`);
+    }
   }
 
   /** An atomic instruction: LLVM's own in the one order of all threads, the waiting ones from the C beside the module. */

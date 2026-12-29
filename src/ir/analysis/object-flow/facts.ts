@@ -47,6 +47,11 @@ export class Fact {
   /** The code that has read it is due, and reads it again. */
   changed(): void {
     this.growth.count++;
+    this.invalidate();
+  }
+
+  /** Wake readers of a derived result without charging its inputs twice. */
+  invalidate(): void {
     if (!this.#reader) return;
     this.#reader.isDue = true;
     this.#reader = undefined;

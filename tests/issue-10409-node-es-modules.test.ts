@@ -1,0 +1,177 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// #10409. The runner must link modules in Wasm and still reject an invalid import before the body runs.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir, totalmem } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { NodeLibrary } from "../scripts/node-lib/lib-source.mts";
+import { loadTestGraph } from "../scripts/node-tests/graph.mts";
+import { LIBRARY, nodeTestRunner } from "./helpers/node-test-files.js";
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "js2 node modules ")));
+const library = new NodeLibrary(root);
+const builtins = ["process", "path", "os", "timers", "internal/process/task_queues"];
+const files = {
+  ...LIBRARY,
+  "lib/internal/process/task_queues.js": "exports.setupTaskQueue = () => {};",
+  "lib/os.js": "exports.totalmem = internalBinding('os').getTotalMem;",
+  "lib/timers.js": "exports.setImmediate = cb => internalBinding('timers').completer()(cb);",
+  "test/values.mjs": "export let x = 1; export function inc() { x++; }",
+  "test/entry.cjs": "'use strict'; exports.value = 2; exports.main = require.main;",
+  "test/dir/index.js": "'use strict'; module.exports = 1;",
+  "test/sloppy.cjs": "module.exports = (function() { return this; })();",
+  "test/v%61lues.cjs": "'use strict'; module.exports = 3;",
+  "test/values.cjs": "'use strict'; module.exports = 4;",
+  "test/a.json": '{"n":1}',
+  "test/dep.mjs": `import { createRequire as make } from "module";
+    const read = make(import.meta.filename);
+    export default read("./entry.cjs");
+    export const main = import.meta.main;`,
+};
+for (const [file, text] of Object.entries(files)) {
+  mkdirSync(dirname(join(root, file)), { recursive: true });
+  writeFileSync(join(root, file), text);
+}
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+function main(source: string) {
+  const file = join(root, "test/main.mjs");
+  writeFileSync(file, source);
+  return file;
+}
+
+describe("ES module resolution", () => {
+  const graph = (source: string) => loadTestGraph(main(source), root, library);
+
+  it("uses URLs for imports and the CommonJS resolver for a created require", () => {
+    const linked = graph(`import {createRequire} from "node:module";
+      const require = createRequire(import.meta.url);
+      require("./dir"); import "./values%2emjs";`);
+    expect(linked.missingModules).toEqual([]);
+    expect(linked.sources).toHaveLength(3);
+    expect(linked.modules).toBeDefined();
+    for (const specifier of ["./dir", "./values", "./values%2fmjs", "./values.mjs?other", "./absent.mjs"])
+      expect(graph(`import 'node:path'; import '${specifier}';`).missingModules).toContain(specifier);
+  });
+
+  it("does not grant a namespace, arbitrary module APIs or attributes on the strength of createRequire", () => {
+    expect(
+      graph("import { createRequire } from 'module'; import { register } from 'node:module';").missingModules,
+    ).toContain("module");
+    expect(graph("import * as Module from 'module';").missingModules).toContain("module");
+    expect(graph("import 'node:path'; import data from './a.json';").unverified).not.toEqual([]);
+    expect(graph("import 'node:path' with {type:'json'};").unverified).not.toEqual([]);
+  });
+
+  it("keeps dynamic imports, unbound names and unknown metadata visible", () => {
+    for (const code of ["if (true) import('./values.mjs')", "typeof require", "import.meta.resolve('path')"])
+      expect(graph("import 'node:path';" + code).unverified).not.toEqual([]);
+    expect(graph("import 'node:path'; import './sloppy.cjs';").unverified.join()).toContain("strict directive");
+    const alias = "import { createRequire } from 'module'; const load = createRequire(import.meta.url);";
+    for (const use of ["load.resolve('path');", "load(name);", "export default load;"])
+      expect(graph(alias + use).unverified.join()).toContain("created require");
+  });
+});
+
+describe("ES entry on the same compiled Node library", () => {
+  let runner: Awaited<ReturnType<typeof nodeTestRunner>>;
+  beforeAll(async () => {
+    runner = await nodeTestRunner(root, ...builtins);
+  }, 600_000);
+  afterAll(() => runner?.close());
+
+  async function compare(source: string, name = "main.mjs", fresh = false) {
+    const file = main(source);
+    const invoked = join(root, "test", name);
+    if (invoked !== file) symlinkSync(file, invoked);
+    return runner.compare(root, name, fresh);
+  }
+
+  it("shares live imports, built-ins and the CommonJS cache, including across two URLs", async () => {
+    const name = process.platform === "win32" ? "main.mjs" : "alias.mjs";
+    const observation = await compare(
+      `
+      import { createRequire } from "node:module";
+      import path, {sep} from "node:path";
+      import {totalmem} from "node:os";
+      import {x, inc} from "./values.mjs";
+      import * as a from "./values%2Emjs";
+      import * as b from "./values.mjs";
+      import c, {value} from "./entry.cjs";
+      import encoded from "./v%61lues.cjs";
+      import d, {main} from "./dep.mjs";
+      const require = createRequire(import.meta.url);
+      if (x !== 1 || a !== b || !sep || this !== undefined) throw Error("module");
+      inc();
+      if (await Promise.resolve(x) !== 2 || x !== a.x) throw Error("live binding");
+      if (c !== d || value !== 2 || c !== require("./entry.cjs") || c.main !== undefined) throw Error("cache");
+      if (require("path") !== path || require("./dir") !== 1) throw Error("resolution");
+      if (encoded !== 4 || require("./v%61lues.cjs") !== 3) throw Error("URL resolution");
+      if (totalmem() !== ${totalmem()}) throw Error("system memory");
+      if (process.argv[1] !== ${JSON.stringify(join(root, "test", name))}) throw Error("argv");
+      if (import.meta.filename !== ${JSON.stringify(join(root, "test/main.mjs"))} || main || !import.meta.main)
+        throw Error("metadata");
+    `,
+      name,
+    );
+    expect(observation, observation.stderr || observation.row.reason).toMatchObject({
+      exitCode: 0,
+      phases: ["compile", "run"],
+      row: { status: "pass" },
+    });
+  }, 300_000);
+
+  it.each(["node:path", "./values.mjs", "./entry.cjs"])(
+    "refuses an unused missing export of %s",
+    async (specifier) => {
+      const observation = await compare(`import "node:path"; import { missing } from "${specifier}";`);
+      expect(observation.exitCode).toBe(1);
+      expect(observation.phases).toEqual(["compile"]);
+      expect(observation.row).toMatchObject({ status: "compile-refusal", reason: expect.stringContaining("missing") });
+    },
+    120_000,
+  );
+
+  it("reads a failure during module evaluation before the launcher can finish", async () => {
+    const { exitCode, row } = await compare('import "node:path"; throw new Error("module failed");');
+    expect(exitCode).toBe(1);
+    expect(row).toMatchObject({ status: "fail", reason: "Error: module failed" });
+  }, 300_000);
+
+  it("observes a throw from a callback after evaluation with a fresh library", async () => {
+    const observation = await compare(
+      'import { setImmediate } from "node:timers"; setImmediate(() => { throw Error("late"); });',
+      "main.mjs",
+      true,
+    );
+    expect(observation).toMatchObject({
+      exitCode: 1,
+      phases: ["compile", "run"],
+      row: { status: "fail", reason: "Error: late" },
+    });
+  }, 600_000);
+
+  it("cannot load a hidden module from another program in the shared build", async () => {
+    const { row, exitCode } = await compare(`
+      import { createRequire } from "node:module";
+      const read = createRequire(import.meta.url);
+      try { read("internal/process/task_queues"); } catch {}
+    `);
+    expect(exitCode).toBe(0);
+    expect(row).toMatchObject({ status: "fail", reason: "not provided: the module 'internal/process/task_queues'" });
+  }, 300_000);
+
+  it.each([
+    ["fixture", "fail"],
+    ["Windows only", "platform-skip"],
+  ])(
+    "classifies an explicit skip for %s just like a script",
+    async (why, status) => {
+      const reason = `1..0 # Skipped: ${why}`;
+      const observation = await compare(`import "node:path"; console.log(${JSON.stringify(reason)});`);
+      expect(observation.row).toMatchObject({ status, reason });
+    },
+    300_000,
+  );
+});

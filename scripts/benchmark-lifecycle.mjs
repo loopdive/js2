@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ACORN_BENCHMARK_FILE, validateAcornBenchmark } from "./lib/acorn-benchmark.mjs";
+import { ACORN_BENCHMARK_FILE, lanesIn, validateAcornBenchmark } from "./lib/acorn-benchmark.mjs";
 import { MODULE_SIZE_LANES } from "./lib/landing-benchmark-corpus.mjs";
 
 export const BENCHMARK_MANIFEST_VERSION = 2;
@@ -817,7 +817,9 @@ function validateCanonicalArtifacts(root, preSwitch = new Set()) {
       ),
     );
   }
-  validateAcornBenchmark(readJson(resultPath(absoluteRoot, "acorn-benchmark.json"), ACORN_BENCHMARK_FILE));
+  // The generator wrote every lane of its own commit. Pages validates such a file with newer code, which may know more.
+  const acorn = readJson(resultPath(absoluteRoot, "acorn-benchmark.json"), ACORN_BENCHMARK_FILE);
+  validateAcornBenchmark(acorn, lanesIn(acorn));
 
   const loadtimeDocument = readJson(
     resultPath(absoluteRoot, "loadtime-benchmarks.json"),
