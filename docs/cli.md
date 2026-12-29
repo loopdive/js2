@@ -701,6 +701,34 @@ The engine copies UTF-16 code units at the boundary. Internal string layouts
 stay unchanged. The linear adapter uses a temporary packed array and retains
 at most 128 KiB of array data per instance for reuse. Larger arrays are temporary.
 
+### Direct calls from the JavaScript API
+
+Use `jsHost: true` on either backend when JavaScript will instantiate the module.
+The playground enables it for single scripts. A direct console import prints
+synchronously. Give `buildCompiledImports` a `print` callback to receive the
+output instead of using the host console. For programs that use the general
+bridge, give the same callback to `wrapCompiledExports`.
+
+```js
+const result = await compile('document.body.textContent = "Hallo"; console.log(7);', {
+  target: "linear",
+  jsHost: true,
+  deferTopLevelInit: true,
+});
+const options = { domRoot: document.querySelector("#app"), print: (line) => console.log(line) };
+const imports = buildCompiledImports(result, undefined, options);
+const { instance } = await WebAssembly.instantiate(result.binary, imports);
+imports.setInstance(instance);
+wrapCompiledExports(result, instance, options).__module_init();
+```
+
+The compiler checks the whole script or a single exported procedure with no arguments.
+It handles numeric expressions, string literals, element creation and lookup,
+`appendChild`, text reads and writes, and direct throws of standard errors with
+literal messages. DOM references are scoped to the supplied mount. Leave the
+option off for page request observers. Reassigned methods, handlers and other
+dynamic uses keep the general bridge. Native and WASI builds ignore this option.
+
 ### `--direct-intl`
 
 On JS hosts, `directIntl: true` enables direct constructor and method imports for

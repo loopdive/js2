@@ -3576,19 +3576,24 @@ function compileCall(request: SizeRequest): string {
     return `  "${name}": file${index}${extra ? " + " + JSON.stringify(extra) : ""},`;
   });
   if (!program.has(entry)) files.push(`  "${entry.slice(folder.length)}": ${JSON.stringify(sources[entry])},`);
-  return `import { compileMulti } from "@loopdive/js2";
+  const single = names.length === 1 && program.has(entry) && !isPythonFile(entry);
+  const key = JSON.stringify(entry.slice(folder.length));
+  const method = single ? "compile" : "compileMulti";
+  const args = single ? `files[${key}]` : `files, ${key}`;
+  return `import { ${method} } from "@loopdive/js2";
 ${imports.join("\n")}
 
 const files = {
 ${files.join("\n")}
 };
-const result = await compileMulti(files, "${entry.slice(folder.length)}", { target: "${selectedBackend().target}" });`;
+const result = await ${method}(${args}, { target: "${selectedBackend().target}", jsHost: true });`;
 }
 
 function generateModularOutput(result: CompileResult, request: SizeRequest): string {
   const requires = new Set((result.capabilityRequirements ?? []).map(({ id }) => id));
   const services = requires.has("clock") ? "{ dateNow: () => Date.now() }" : "undefined";
-  const page = requires.has("page") ? ', { domRoot: document.querySelector("#app") }' : "";
+  const page =
+    requires.has("page") || requires.has("mounted-dom") ? ', { domRoot: document.querySelector("#app") }' : "";
   const imports =
     requires.size > 0 ? `buildCompiledImports(result, ${services}${page})` : "buildCompiledImports(result)";
   // Parse "export declare function name(params): ret;" into JSDoc-annotated exports
@@ -4313,7 +4318,7 @@ async function runOnly({ isCurrent, scene, kept }: BuiltProgram) {
     return;
   }
 
-  const usesPage = (result.capabilityRequirements ?? []).some(({ id }) => id === "page");
+  const usesPage = (result.capabilityRequirements ?? []).some(({ id }) => id === "page" || id === "mounted-dom");
   const waiting = new AbortController();
   cleanups.push(() => waiting.abort());
   const compileNote = timingSpan.textContent!.replace(/ · .*/, "");
