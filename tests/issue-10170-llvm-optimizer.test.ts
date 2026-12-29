@@ -2,10 +2,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { OP, SECTION } from "../src/emit/opcodes.js";
+import { readSections } from "../src/emit/wasm-sections.js";
 import { compile } from "../src/index.js";
 import { NativeUnsupportedError } from "../src/native/decode-module.js";
 import { optimizeModule } from "../src/native/webassembly/optimize-module.js";
+import { codeImmediates } from "../src/wasm/code-immediates.js";
 import { assemble, writtenInV8 } from "./native-helpers.js";
 
 type Exports = Record<string, (...args: (number | bigint)[]) => unknown> & { readonly tag: WebAssembly.Tag };
@@ -37,6 +40,23 @@ async function expectSame(text: string, calls: readonly (readonly [string, ...(n
 }
 
 describe("#10170: LLVM as an optimizer of modules", { timeout: 120_000 }, () => {
+  it("#10442 retains atomic operations and their ordering through LLVM", async () => {
+    const binary = await optimized(`(module (memory 1)
+      (func (export "exchange") (param i32 i32) (result i32)
+        atomic.fence (i32.atomic.rmw.xchg (local.get 0) (local.get 1))))`);
+    const atomic: number[] = [];
+    for (const { id, content } of readSections(binary, "optimized module")) {
+      if (id === SECTION.code)
+        codeImmediates(content, (_, op, sub) => {
+          if (op === OP.atomic_prefix) atomic.push(sub!);
+        });
+    }
+    expect(atomic).toEqual([0x03, 0x41]);
+    const { exchange } = instance(binary).exports as Exports;
+    expect(exchange!(0, 17)).toBe(0);
+    expect(exchange!(0, 23)).toBe(17);
+  });
+
   it("throws to the host and inside, and an exception that left is over", async () => {
     const results = await expectSame(
       `(module (type $f (func (param i32) (result i32)))
@@ -295,13 +315,13 @@ describe("#10170: the option", { timeout: 240_000 }, () => {
       expect(await failure({ target: "linear", ...without })).toContain("'optimizer' in a build without optimizers");
     expect(await failure({ target: "linear", optimizer: "foo" as "llvm" })).toContain("the optimizer 'foo'");
     expect(await failure({ target: "linear", sourceMap: true })).toContain("'optimizer' with a source map");
-    const { PATH: path } = process.env;
     const empty = mkdtempSync(join(tmpdir(), "js2-no-clang-"));
-    process.env.PATH = empty;
     try {
+      vi.stubEnv("CC", undefined);
+      vi.stubEnv("PATH", empty);
       expect(await failure({ target: "linear" })).toContain("needs clang 18 or newer that can make WebAssembly");
     } finally {
-      process.env.PATH = path;
+      vi.unstubAllEnvs();
       rmSync(empty, { recursive: true });
     }
   });
