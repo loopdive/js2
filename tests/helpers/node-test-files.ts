@@ -57,3 +57,9 @@ const varargsMethods = [];`,
   "lib/internal/util/comparisons.js": "",
   "lib/internal/process/warning.js": "",
 };
+
+/** ES entries always load process and start its task queues, even without an explicit import. */
+export const ES_LIBRARY = {
+  ...LIBRARY,
+  "lib/internal/process/task_queues.js": "exports.setupTaskQueue = () => {};",
+};

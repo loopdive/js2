@@ -155,6 +155,22 @@ export interface ExportSignature {
   result: ExportBoundaryKind;
 }
 
+type ExportSlot = "number" | "boolean" | "string" | "void" | "promise";
+
+/** The logical signature to tell JavaScript when the physical Wasm signature alone is ambiguous. */
+export function exportSignatureForSlots(
+  params: readonly ExportSlot[],
+  results: readonly ExportSlot[],
+): ExportSignature | undefined {
+  if (![...params, ...results].some((slot) => slot === "boolean" || slot === "promise")) return undefined;
+  const signature: ExportSignature = {
+    params: params.map((slot) => (slot === "boolean" ? "boolean" : "other")),
+    result: results[0] === "promise" ? "promise" : results[0] === "boolean" ? "boolean" : "other",
+  };
+  Object.freeze(signature.params);
+  return Object.freeze(signature);
+}
+
 import type {
   TypeDef,
   WasmFunction,
