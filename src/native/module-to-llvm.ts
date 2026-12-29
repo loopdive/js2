@@ -14,7 +14,7 @@ import {
 } from "./decode-module.js";
 import { given, handedFor, handedVariables, received } from "./handed-arguments.js";
 import { functionReference, functionToLlvm, type ModuleNames } from "./function-to-llvm.js";
-import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
+import { escapedBytes, LLVM_TYPES, number, zero } from "./llvm-constants.js";
 import { defineFunction, defineVariable, type LlvmFunction, type LlvmVariable } from "./llvm-definitions.js";
 import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
@@ -228,13 +228,12 @@ function memories({ memories, data }: NativeModule): LlvmVariable[] {
       }),
     ),
     ...data.flatMap(({ bytes, offset }, i): LlvmVariable[] => [
-      { name: `@data${i}`, kind: "constant", type: `[${bytes.length} x i8]`, value: `c"${escaped(bytes)}"` },
+      { name: `@data${i}`, kind: "constant", type: `[${bytes.length} x i8]`, value: `c"${escapedBytes(bytes)}"` },
       // The start uses up a segment with an offset.
       { name: `@data${i}_size`, kind: "global", type: "i32", value: String(offset ? 0 : bytes.length) },
     ]),
   ];
 }
-const escaped = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex").replace(/../g, "\\$&");
 
 /** An initial value as a constant. What another global gives is known, because it never changes. */
 function initial(names: ModuleNames, type: ValueType, init: Initializer): string {
