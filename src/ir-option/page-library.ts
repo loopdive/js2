@@ -515,7 +515,10 @@ function ${RUN_REALM_JOBS}() {}
 /** A call of the page ends with the promise jobs it queued, unless code of the program waits for the page. */
 export function ${CALLED_BY_PAGE}(number) {
   try {
-    const [self, ...args] = askEmpty(${operation("arguments")}, 0, "");
+    const packet = askEmpty(${operation("arguments")}, 0, "");
+    // The host sends a dense list starting with the receiver. Keep JS iteration out of this protocol.
+    const self = packet[0], args = [];
+    for (let i = 1; i < packet.length; i++) args[i - 1] = packet[i];
     const called = functions[number];
     const answer = ${when("listeners", LISTENERS.called, "called.apply(self, args)")};
     // The page takes no object of the program as an answer.
