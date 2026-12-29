@@ -4,13 +4,22 @@ import { finalIr } from "../scripts/annotate-ir.mts";
 import { functionContents } from "../src/ir/analysis/function-contents.js";
 import { definitionsOf } from "../src/ir/analysis/value-ranges.js";
 import { asBlockId, asValueId, irVal, type IrFunction } from "../src/ir/nodes.js";
+import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
+import { readSlot, writeSlot } from "../src/ir/core/statements.js";
+import { intrinsicOf } from "../src/ir/passes/new-values.js";
+import { withStringGuards } from "../src/ir/passes/string-identity.js";
 import { fitsValueBudget } from "../src/ir/passes/copy-function.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import { buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
 
-function program(first: string, last: string, step = "", abrupt = false) {
+const accumulate = `
+        const word = text(arguments[i]);
+        hash = hash*17 + word.length + (word === "xy" ? 9 : 0);`;
+
+function program(first: string, last: string, step = "", abrupt = false, body = accumulate) {
   return `
     let calls = 0;
+    function readItem(){ calls++; return "x"; }
     function text(value) {
       let result = "";
       if (typeof value === "string" || typeof value === "number") {
@@ -24,8 +33,7 @@ function program(first: string, last: string, step = "", abrupt = false) {
     function fold() {
       let hash = 0;
       for (let i = 0; i < arguments.length; i++) {
-        const word = text(arguments[i]);
-        hash = hash*17 + word.length + (word === "xy" ? 9 : 0);
+        ${body}
       }
       return hash;
     }
@@ -35,6 +43,14 @@ function program(first: string, last: string, step = "", abrupt = false) {
       const a = fold(${first});
       let b = 0;
       try { b = fold(["x","y"], obj); } catch (e) { b = +e; }
+      ${
+        abrupt
+          ? `
+        const row = Object.defineProperty([0, [obj]], 0, {get:readItem});
+        try { b += fold(row, 1); } catch (e) { b += 10 * e; }
+      `
+          : ""
+      }
       const c = fold(${last});
       return ((a*1000 + b)*1000 + c)*100 + calls;
     }`;
@@ -52,7 +68,7 @@ function guarded(fn: IrFunction) {
         test?.kind !== "intrinsic" ||
         test.id !== "js.value.is_string" ||
         miss?.kind !== "call" ||
-        !miss.target.name.startsWith("text") ||
+        miss.target.name !== "text" ||
         !op.else.includes(miss) ||
         miss.args[0] !== test.args[0]
       )
@@ -68,23 +84,80 @@ function guarded(fn: IrFunction) {
 const words = '"xy", "🐦"';
 const numbers = "42, -3";
 const cases = [
-  ["text first", program(words, numbers), true],
-  ["text last", program(numbers, words), true],
-  ["empty strings", program('"", ""', "null, undefined"), true],
-  ["abrupt conversion then text", program(numbers, words, "", true), true],
-  ["no text site", program(numbers, "0, false"), false],
-  ["effect", program(words, numbers, 'if (typeof value === "string") calls++;'), false],
-  ["suffix", program(words, numbers, 'result += "!";'), false],
+  ["text first", program(words, numbers), true, true],
+  ["text last", program(numbers, words), true, true],
+  ["empty strings", program('"", ""', "null, undefined"), true, true],
+  ["getter and abrupt conversions at both sites", program(numbers, words, "", true), true, true],
+  ["no text site", program(numbers, "0, false"), false, true],
+  ["effect", program(words, numbers, 'if (typeof value === "string") calls++;'), false, false],
+  ["suffix", program(words, numbers, 'result += "!";'), false, false],
 ] as const;
 
 describe.each(["wasmgc", "linear"] as const)("direct string identities on %s", (backend) => {
+  it.each([
+    ['"x", []', false],
+    ['"x", ""', true],
+    ['"x", 0', false],
+  ] as const)(
+    "reuses the short-circuit test with %s and abrupt conversion %s",
+    async (last, abrupt) => {
+      const source = program(
+        words,
+        last,
+        "",
+        abrupt,
+        `
+        var input, word;
+        if ((input = arguments[i]) && (word = text(input))) hash = hash*17 + word.length;
+    `,
+      );
+      const { ir } = finalIr("truth.js", source, backend);
+      const copy = ir.functions.find((fn) => fn.name === "fold$args2")!;
+      const defs = definitionsOf(copy);
+      expect(
+        functionContents(copy)
+          .ofKind("if.stmt")
+          .some((choice) => {
+            const first = defs.get(choice.cond);
+            return (
+              first?.kind === "intrinsic" &&
+              first.id === "js.value.to_boolean" &&
+              choice.then.some(
+                (i) => i.kind === "intrinsic" && i.id === "js.value.is_string" && i.args[0] === first.args[0],
+              )
+            );
+          }),
+      ).toBe(true);
+      expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
+    },
+    90000,
+  );
+
+  it("preserves a short-circuit result also used as a value", async () => {
+    const source = program(
+      words,
+      '0, ""',
+      "",
+      false,
+      `
+        const value = arguments[i];
+        const selected = value && text(value);
+        hash = hash*17 + (selected ? selected.length : selected === 0 ? 9 : 1);
+    `,
+    );
+    expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
+  }, 90000);
+
   it.each(cases)(
     "%s",
-    async (_, source, positive) => {
+    async (_, source, positive, recursive) => {
       const { ir } = finalIr("direct.js", source, backend);
       const versions = ir.functions.filter((fn) => fn.name.startsWith("fold") && fn.name.endsWith("$args2"));
       expect(versions).toHaveLength(1);
-      expect(ir.functions.some((fn) => fn.name === "text$general")).toBe(true);
+      const general = ir.functions.find((fn) => fn.name === "text$general");
+      expect(general).toBeDefined();
+      // Even if fold sees no text site, nested arrays can still contain strings.
+      expect(guarded(general!)).toBe(recursive);
       expect(guarded(versions[0]!)).toBe(positive);
       expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
     },
@@ -115,4 +188,69 @@ it("charges for defined values, including parameters, regardless of id gaps", ()
   expect(fitsValueBudget(fn, 0)).toBe(false);
   expect(fitsValueBudget(fn, 1)).toBe(false);
   expect(fitsValueBudget(fn, 2)).toBe(true);
+});
+
+// A call with a carrier result can return the argument itself on a hit.
+// Keep both uses observable, the converted result and the assigned value.
+it("projects the conversion through the assignment and tests only the miss", () => {
+  const identities = createTestIrFunctionIdentityFactory("issue-10376");
+  const callee = identities.next("text");
+  const type = irVal({ kind: "externref" });
+  const x = asValueId(0),
+    tested = asValueId(1),
+    value = asValueId(2),
+    joined = asValueId(3),
+    answer = asValueId(4),
+    saved = asValueId(5);
+  const first = intrinsicOf("js.value.to_boolean", x, tested, {});
+  const branch = withStringGuards(
+    {
+      ...identities.next("caller"),
+      params: [{ name: "x", value: x, type }],
+      slots: [{ index: 0, name: "saved", type: { kind: "externref" } }],
+      resultTypes: [first.resultType!, type],
+      exported: false,
+      valueCount: 6,
+      blocks: [
+        {
+          id: asBlockId(0),
+          blockArgs: [],
+          blockArgTypes: [],
+          instrs: [
+            writeSlot(0, x),
+            first,
+            {
+              kind: "if",
+              cond: tested,
+              then: [
+                { kind: "call", target: irUnitFuncRef(callee), args: [x], result: value, resultType: type },
+                writeSlot(0, value),
+              ],
+              thenValue: value,
+              else: [],
+              elseValue: x,
+              result: joined,
+              resultType: type,
+            },
+            intrinsicOf("js.value.to_boolean", joined, answer, {}),
+            readSlot(0, saved, type),
+          ],
+          terminator: { kind: "return", values: [answer, saved] },
+        },
+      ],
+    },
+    new Set([callee.unitId]),
+  );
+  const defs = definitionsOf(branch);
+  const outer = defs.get(joined);
+  const inner = defs.get(value);
+  expect(outer).toMatchObject({ kind: "if", cond: tested, thenValue: value, elseValue: tested });
+  expect(inner).toMatchObject({ kind: "if", thenValue: tested, then: [{ kind: "slot.write", value: x }] });
+  if (inner?.kind !== "if") throw new Error("Missing guard");
+  const result = inner.else[0]!.result;
+  expect(inner.else).toMatchObject([
+    { kind: "call", args: [x] },
+    { kind: "slot.write", value: result },
+    { kind: "intrinsic", id: "js.value.to_boolean", args: [result], result: inner.elseValue },
+  ]);
 });
