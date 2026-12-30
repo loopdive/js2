@@ -112,12 +112,16 @@ function programParts(
   binary: Uint8Array,
   system: string,
   main: ProgramMain = COMMAND,
-  { webgpu, library }: Pick<NativeOptions, "webgpu" | "library"> = {},
+  { webgpu, library, train }: Pick<NativeOptions, "webgpu" | "library" | "train"> = {},
   translate?: BodyTranslation,
 ) {
   const module = translateModule(binary, main.entries, system, library?.module, translate);
+  // Training bypasses the object cache. Let the optimizer see callers and callees
+  // together in both passes, subject to the same module size limit.
   const layout =
-    system.includes("windows") || webgpu || library || main !== COMMAND || module.workers ? "whole" : "incremental";
+    train || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
+      ? "whole"
+      : "incremental";
   const parts = commandModules(module, undefined, layout);
   const modules: Record<string, string> = parts.length ? {} : commandSources(module);
   for (const [i, text] of parts.entries()) modules[i ? `program-${i}.ll` : "program.ll"] = text;
@@ -274,10 +278,7 @@ function prepare(binary: Uint8Array, output: string, options: NativeOptions, mai
   const chosen = selectClang(wanted);
   const { compiler } = chosen;
   const system = madeFor(compiler);
-  const { sources: parts, threaded } = programParts(binary, system, main, {
-    webgpu,
-    library,
-  });
+  const { sources: parts, threaded } = programParts(binary, system, main, options);
   const flags = [
     ...cpuFlags(cpu, !train),
     optimize ? "-O3" : "-O0",
