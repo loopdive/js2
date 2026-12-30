@@ -19,9 +19,6 @@ const paths = readdirSync(folder, { recursive: true })
 const library = Object.fromEntries(paths.map((path) => [path, readFileSync(`${folder}/${path}`, "utf8")]));
 const settings = fileURLToPath(new URL("build_settings.py", import.meta.url));
 Object.assign(library, JSON.parse(execFileSync("python3.14", ["-I", settings, build], { encoding: "utf8" })));
-// Modules that CPython has in C, for a library that a program here has no use for.
-const own = new URL("library/", import.meta.url);
-for (const name of readdirSync(own)) library[name] = readFileSync(new URL(name, own), "utf8");
 const text = Buffer.from(JSON.stringify(library));
 const { BROTLI_PARAM_LGWIN, BROTLI_PARAM_SIZE_HINT } = constants;
 const params = { [BROTLI_PARAM_LGWIN]: 24, [BROTLI_PARAM_SIZE_HINT]: text.length };

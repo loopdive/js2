@@ -184,9 +184,24 @@ verified_source "$openssl" "https://github.com/openssl/openssl/releases/download
       no-asm no-shared no-dso no-module no-engine no-autoload-config no-async no-sock \
       no-ui-console no-thread-pool no-secure-memory no-filenames no-tests
   make -j "$jobs" build_generated
-  make -j "$jobs" libcrypto.a
+  make -j "$jobs" libcrypto.a libssl.a
 ) >"$work/libcrypto-build.log" 2>&1
 compile "$source/Modules/_hashopenssl.c" -- "${python[@]}" -I"$openssl/include"
+# OpenSSL no-sock omits SSL_set_fd. Refuse socket attachment at the one
+# call site and leave the memory BIO path to CPython. Compile from the
+# staging directory so _ssl's diagnostics never contain the build path.
+awk '
+  $0 == "        SSL_set_fd(self->ssl, Py_SAFE_DOWNCAST(sock->sock_fd, SOCKET_T, int));" {
+    print "        Py_DECREF(self);"
+    print "        PyErr_SetString(PyExc_NotImplementedError, \"TLS sockets are unavailable on WASI\");"
+    print "        return NULL;"
+    n++
+    next
+  }
+  {print}
+  END {exit n != 1}
+' "$source/Modules/_ssl.c" >"$stage/_ssl.c"
+(cd "$stage" && compile _ssl.c -- "${python[@]}" -I"$source/Modules" -I"$openssl/include")
 
 # SQLite 3.55.0.
 sqlite="$stage/sqlite-autoconf-3550000"
@@ -243,7 +258,7 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 # The first definition of a function counts, so files.c and system.c take the place of wasi-libc's calls to a host.
 $clang -mexec-model=reactor "$compiled"/*.o "$xz/src/liblzma/.libs/liblzma.a" "$build/libpython3.14.a" \
   "$build"/Modules/_decimal/libmpdec/libmpdec.a \
-  "$openssl/libcrypto.a" "$build"/Modules/_hacl/*.a "$build/Modules/expat/libexpat.a" \
+  "$openssl/libssl.a" "$openssl/libcrypto.a" "$build"/Modules/_hacl/*.a "$build/Modules/expat/libexpat.a" \
   -lc-printscan-long-double -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \
   -Wl,--wrap=__wasilibc_nocwd_fstatat,--wrap=fstat \
   -Wl,--gc-sections,--allow-multiple-definition,--stack-first,-z,stack-size=16777216,--strip-all \
@@ -258,7 +273,7 @@ test_module() {
   )
   if [[ ${#files[@]} == 0 ]]; then echo "Missing CPython sources for $name" >&2; exit 1; fi
   bash "$here/compiler.sh" "$work" clang -I"$source/Include" -I"$source/Include/internal" -I"$build" \
-    -I"$source/Modules" -shared "${files[@]}" -o "$out/$name.so"
+    "-fmacro-prefix-map=$source/=" -I"$source/Modules" -shared "${files[@]}" -o "$out/$name.so"
 }
 
 if $tests; then
