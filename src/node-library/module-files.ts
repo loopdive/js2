@@ -118,7 +118,7 @@ function nodeImports(
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
     const id = importsVm(specifier.text)
       ? "vm"
-      : shippedModule(specifier.text, options.provided !== undefined, options.privateFs);
+      : shippedModule(specifier.text, options.provided !== undefined, options.privateFs, options.isForNode);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
     const members = uses.get(specifier.text)!;

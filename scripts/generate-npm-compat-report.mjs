@@ -116,6 +116,7 @@ import {
   childLaneFailureDiagnostic,
 } from "./lib/npm-compat-perf.mjs";
 import { measureLaneCold } from "./lib/npm-compat-cold.mjs";
+import { compileInOwnProcess } from "./lib/npm-compat-codegen.mjs";
 import { NATIVE_COMPILE } from "../src/benchmarks/native-program.ts";
 import { measureNativePackage } from "./lib/npm-compat-native.mjs";
 import {
@@ -231,6 +232,8 @@ const inspectBinaryPath = optionValue("--inspect-binary");
 // minus a reserve for instantiation, the checksum and the timed rounds.
 const laneBudgetMs = Number(optionValue("--lane-budget-ms") ?? NaN);
 const LANE_MEASUREMENT_RESERVE_FRACTION = 0.25;
+/** A codegen at the end of the budget stops this much earlier, so that the lane itself still reports it. */
+const CODEGEN_REPORT_MS = 5_000;
 function standaloneOptimizationDeadline() {
   if (!Number.isFinite(laneBudgetMs)) return undefined;
   return laneBudgetMs * (1 - LANE_MEASUREMENT_RESERVE_FRACTION);
@@ -445,6 +448,13 @@ function refusalRecord(build) {
   };
 }
 
+/** (#10484) A bounded lane compiles in a process of its own, so that the optimizer behind it has the memory. */
+function compileLane(program, options) {
+  if (!Number.isFinite(laneBudgetMs)) return compilePreparedBenchmark(program, options);
+  const timeoutMs = laneBudgetMs - performance.now() - CODEGEN_REPORT_MS;
+  return compileInOwnProcess(program, options, { lane: selectedLane, timeoutMs });
+}
+
 /** Prepared compile followed by wasm-opt under the lane's size/time budget (#6742). */
 async function buildPreparedLaneBinary(lane, fail) {
   if (reuseStandaloneBinaryPath) {
@@ -463,7 +473,7 @@ async function buildPreparedLaneBinary(lane, fail) {
     : lane.target === "linear"
       ? LINEAR_COMPILE
       : { target: "standalone" };
-  const build = await compilePreparedBenchmark(lane.program, {
+  const build = await compileLane(lane.program, {
     ...compileOptions,
     // The lane's checksum against Node says whether the operation reached such code.
     unsupportedCode: "throw",

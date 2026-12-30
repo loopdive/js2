@@ -186,6 +186,8 @@ Options:
                     With --target wasi, select 0.1 (core), 0.2, 0.3 or latest
                     (component). For 0.3, a patch release can also be selected.
   --component       Write a WebAssembly component (WASI 0.2 by default for commands).
+  --component-jspi  Build for jco with JS Promise Integration. Implies --component.
+  --component-link <name=file>  Bind a WIT import to a component. Implies --component.
   --wit             Write the WIT interface alongside the binary.
   --wit-package <p> Set the WIT package (ns:name[@version]). Implies --wit.
   -v, --verbose     Accepted without effect
@@ -274,6 +276,9 @@ let outDir: string | undefined;
 let emitWat = false;
 let emitDts = true;
 let component = false;
+let componentJspi = false;
+const providers = new Map<string, Uint8Array>();
+const providerFiles = new Map<string, Uint8Array>();
 let wasiVersion: WasiVersion | undefined;
 let wit: boolean | { packageName: string } = false;
 let emitPerformanceReport = true;
@@ -371,6 +376,8 @@ for (let i = 0; i < args.length; i++) {
     emitWat = arg === "--emit-wat";
   } else if (arg === "--no-dts") {
     emitDts = false;
+  } else if (arg === "--component-jspi") {
+    component = componentJspi = true;
   } else if (arg === "--wasi-version" || arg.startsWith("--wasi-version=")) {
     const value = arg === "--wasi-version" ? args[++i] : arg.slice("--wasi-version=".length);
     if (!isWasiVersion(value)) {
@@ -379,6 +386,29 @@ for (let i = 0; i < args.length; i++) {
     }
     wasiVersion = value;
   } else if (arg === "--component") {
+    component = true;
+  } else if (arg === "--component-link" || arg.startsWith("--component-link=")) {
+    const pair = arg === "--component-link" ? args[++i] : arg.slice("--component-link=".length);
+    const split = pair?.indexOf("=") ?? -1;
+    if (
+      !pair ||
+      split < 1 ||
+      split === pair.length - 1 ||
+      pair.startsWith("-") ||
+      providers.has(pair.slice(0, split))
+    ) {
+      console.error("error: --component-link requires a unique name=file");
+      process.exit(1);
+    }
+    const path = resolve(pair.slice(split + 1));
+    try {
+      const data = providerFiles.get(path) ?? readFileSync(path);
+      providers.set(pair.slice(0, split), data);
+      providerFiles.set(path, data);
+    } catch (error) {
+      console.error("error: --component-link: " + String(error));
+      process.exit(1);
+    }
     component = true;
   } else if (arg === "--wit") {
     wit ||= true;
@@ -644,7 +674,12 @@ if (explainMode !== undefined || cpuProfile) {
 
 const compileOptions: CompileOptions = {
   regExpLink,
-  ...(component && { component }),
+  ...(component && {
+    component:
+      providers.size || componentJspi
+        ? { jspi: componentJspi, link: providers.size ? Object.fromEntries(providers) : undefined }
+        : true,
+  }),
   ...(wasiVersion && { wasiVersion }),
   ...(wit && { wit }),
   emitWat: emitWat || watOnly,
@@ -818,12 +853,12 @@ if (watOnly) {
 mkdirSync(dir, { recursive: true });
 /** Builds the program for this machine from its module. */
 async function writeProgram(binary: Uint8Array): Promise<void> {
-  const { buildExecutable } = await import("./native/build-executable.js");
+  const { buildCommand } = await import("./native/build-executable.js");
   const { NativeBuildError } = await import("./native/clang.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
     const { preparedValidationEnabled } = await import("./shared/contracts/prepared-validation.js");
-    const { compiler } = buildExecutable(binary, programPath, {
+    const { compiler } = await buildCommand(binary, programPath, {
       ...nativeOptions,
       optimize: !isDevelopmentBuild,
       objects:
@@ -851,6 +886,11 @@ if (!bytes) {
 }
 writeFileSync(emittedWasmPath, bytes);
 console.log(`${emittedWasmPath}  (${bytes.byteLength} bytes)`);
+if (result.componentJspi) {
+  const path = resolve(dir, `${name}.jspi.json`);
+  writeFileSync(path, JSON.stringify(result.componentJspi, null, 2) + "\n");
+  console.log(path);
+}
 if (result.regExpModule) {
   const enginePath = resolve(dir, `${name}.regexp.wasm`);
   writeFileSync(enginePath, result.regExpModule);
@@ -912,10 +952,12 @@ if (ownModule) await writeProgram(ownModule.binary);
 // configuration" and exits before running anything (#2511). Suppress with
 // --quiet for scripted use.
 const { libraryModule } = result;
-// A program beside its library asks its host through that.
-const imported = libraryModule
-  ? result.imports
-  : WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource));
+// A component links core imports internally. Its external dependencies are in its WIT.
+const imported = component
+  ? []
+  : libraryModule
+    ? result.imports
+    : WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource));
 const toProvide = imported
   .filter(({ module }) => module !== "wasi_snapshot_preview1")
   .map(({ module, name }) => `${module}.${name}`);

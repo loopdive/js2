@@ -830,8 +830,9 @@ export function programDynamicContracts(
     sealedFacts,
     tableMemory,
     keepsStringMethods,
+    keepsOwnPropertyCalls,
     needs,
-  }: Pick<ProgramObjectFacts, "sealedFacts" | "tableMemory" | "keepsStringMethods" | "needs"> & {
+  }: ProgramObjectFacts & {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
     readonly numberFormatOwner: IrSourceId;
@@ -991,6 +992,7 @@ export function programDynamicContracts(
     (program ??= {
       objects,
       ...provenance.pristineRealm(),
+      keepsOwnPropertyCalls,
       catches: costs.catches,
       sharedBuiltinCaller: builtinCaller,
       sharedToPrimitive: sharedFunctionOwner !== undefined,

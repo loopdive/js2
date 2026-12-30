@@ -4,17 +4,19 @@
 
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { sharedBytesModule } from "./shared-bytes-module.js";
+import { basename, dirname, join, resolve } from "node:path";
 import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
-import { type LlvmObjects, madeFor, NativeBuildError, run, selectClang } from "./clang.js";
-import { llvmObjectStore, type NativeObjectStore } from "./llvm-objects.js";
-import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
-import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
+import { type LlvmObjects, NativeBuildError, isClangDriver, madeFor, run, selectClang } from "./clang.js";
+import { compileRuntime } from "./compile-runtime.js";
+import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
+import { type NativeEntries, moduleToLlvm, translateModule, wholeModule } from "./module-to-llvm.js";
+import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
 import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { sharedBytesModule } from "./shared-bytes-module.js";
 import { threadWaitC } from "./thread-wait-c.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
+import { WASI_THREADS_C } from "./wasi-threads-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
 
 /** A processor with one instruction for a product and a sum would round once where JavaScript rounds twice. */
@@ -85,31 +87,39 @@ const sharedBytesToLlvm = (system: string): string =>
   moduleToLlvm(sharedBytesModule(), { names: Object.keys(SHARED_BYTES), prefix: SHARED_BYTES_PREFIX }, system);
 
 /** The files that make up the program for the system that clang names, by their names. */
-export function nativeSources(
+export const nativeSources = (...args: Parameters<typeof programParts>): Record<string, string> =>
+  programParts(...args).sources;
+
+function programParts(
   binary: Uint8Array,
   system: string,
   main: ProgramMain = COMMAND,
   { webgpu, library }: Pick<NativeOptions, "webgpu" | "library"> = {},
-): Record<string, string> {
-  const text = moduleToLlvm(binary, main.entries, system, library?.module);
-  const threads = text.includes("@js2_ask_threads(") ? nativeThreads(binary, system) : undefined;
+) {
+  const module = translateModule(binary, main.entries, system, library?.module);
+  const text = wholeModule(module);
+  const threaded = !!module.workers;
+  const forks = text.includes("@js2_ask_threads(");
+  if (threaded && forks) throw new NativeBuildError("cannot fork process workers in a program with WASI threads");
+  const threads = forks ? nativeThreads(binary, system) : undefined;
   const modules = { "program.ll": text, ...threads?.modules };
   const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
   const shares = threads !== undefined || text.includes(`@${SHARED_BYTES_PREFIX}`);
   const direct = uses("declare i32 @js2_atomic_");
   const waits = shares || direct;
-  if (waits && system.includes("windows"))
+  if ((waits || threaded) && system.includes("windows"))
     throw new NativeBuildError(
       "native programs that share memory between threads can be built on Linux and macOS, not on Windows yet",
     );
   if (webgpu === undefined && uses("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
-  return {
+  const sources: Record<string, string> = {
     ...modules,
+    ...(module.workers === "guest" ? { "wasi-threads.c": WASI_THREADS_C } : {}),
     ...(shares ? { "shared-bytes.ll": sharedBytesToLlvm(system) } : {}),
     "runtime.c": [
       ...(threads ? [HAS_THREADS_C] : []),
-      RUNTIME_C,
+      threaded ? THREADED_RUNTIME_C : RUNTIME_C,
       WASI_RUNTIME_C,
       ...(shares ? [SHARED_BYTES_C] : []),
       ...(direct ? [threadWaitC(shares)] : []),
@@ -119,6 +129,7 @@ export function nativeSources(
       main.text,
     ].join("\n"),
   };
+  return { sources, threaded };
 }
 
 /**
@@ -128,16 +139,45 @@ export function nativeSources(
 export function buildExecutable(
   binary: Uint8Array,
   output: string,
-  {
+  options: NativeOptions = {},
+  main: ProgramMain = COMMAND,
+): { compiler: string } {
+  const build = prepare(binary, output, options, main);
+  try {
+    return build.link(build.inputs());
+  } finally {
+    build.clean();
+  }
+}
+
+/** Compile the runtime while the CLI prepares LLVM objects. Both jobs must finish before cleanup. */
+export async function buildCommand(binary: Uint8Array, output: string, options: NativeOptions) {
+  const build = prepare(binary, output, options, COMMAND);
+  try {
+    // Without an object store a single driver invocation avoids two extra clang launches.
+    if (!options.objects || options.library || !isClangDriver(build.compiler)) return build.link(build.inputs());
+    const runtime = build.runtime();
+    let files: string[];
+    try {
+      files = build.inputs(true);
+    } finally {
+      await runtime;
+    }
+    return build.link(files);
+  } finally {
+    build.clean();
+  }
+}
+
+function prepare(binary: Uint8Array, output: string, options: NativeOptions, main: ProgramMain) {
+  const {
     cpu = "native",
     compiler: wanted = process.env.CC?.trim(),
     webgpu,
     library,
     objects,
     optimize = true,
-  }: NativeOptions = {},
-  main: ProgramMain = COMMAND,
-): { compiler: string } {
+  } = options;
   if (existsSync(output) && statSync(output).isDirectory())
     throw new NativeBuildError(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
@@ -145,22 +185,44 @@ export function buildExecutable(
   const chosen = selectClang(wanted);
   const { compiler } = chosen;
   const system = madeFor(compiler);
-  const parts = nativeSources(binary, system, main, { webgpu, library });
-  // Beside the result, so that it appears there finished or not at all.
+  const { sources: parts, threaded } = programParts(binary, system, main, {
+    webgpu,
+    library,
+  });
+  const flags = [
+    ...cpuFlags(cpu),
+    optimize ? "-O3" : "-O0",
+    ...(threaded ? ["-pthread"] : []),
+    ...(webgpu ? webgpuFlags(webgpu, system) : []),
+  ];
+  const tool = { ...chosen, flags: [...flags, "-c"] };
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
-  const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
-  try {
-    const flags = [optimize ? "-O3" : "-O0", ...(webgpu ? webgpuFlags(webgpu, system) : [])];
-    const cache = objects && llvmObjectStore(objects, { ...chosen, flags: [...cpuFlags(cpu), ...flags, "-c"] });
-    const files = Object.entries(parts).map(([name, text]) => nativeInput(join(folder, name), name, text, cache));
-    const inputs = [...files, ...(library?.link ?? [])];
-    runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);
-    renameSync(unfinished, output);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-    rmSync(unfinished, { force: true });
-  }
-  return { compiler };
+  // Beside the result, so that it appears there finished or not at all.
+  const unfinished = join(dirname(output), "." + basename(folder));
+  const runtime = join(folder, "runtime.c");
+  return {
+    compiler,
+    runtime() {
+      return compileRuntime(tool, runtime, parts["runtime.c"]);
+    },
+    inputs(parallel = false) {
+      const cache = objects && llvmObjectStore(objects, tool);
+      return Object.entries(parts).map(([name, text]) => {
+        const source = join(folder, name);
+        if (parallel && source === runtime) return runtime + ".o";
+        return nativeInput(source, name, text, cache);
+      });
+    },
+    link(files: string[]) {
+      run(compiler, [...flags, ...files, ...(library?.link ?? []), "-o", unfinished, ...linkFlags(system)]);
+      renameSync(unfinished, output);
+      return { compiler };
+    },
+    clean() {
+      rmSync(folder, { recursive: true, force: true });
+      rmSync(unfinished, { force: true });
+    },
+  };
 }
 
 /** The runtime depends on system headers. Only LLVM files are self-contained. */

@@ -23,7 +23,7 @@ type Host = HostFunction & { provenance?: typeof DIRECT_DOM };
 // identical, effect-only initializations. A read always runs individually.
 const BATCH = 16;
 
-function domLiterals(buffered: boolean) {
+export function domLiterals(buffered: boolean) {
   const literals = new Map<string, number>();
   const literal = (name: string) => {
     if (!literals.has(name)) literals.set(name, literals.size);
