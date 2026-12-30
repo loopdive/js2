@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { primitiveBaseMiss } from "./record-shadowing.js";
 import { liveDataKeys } from "./live-data-keys.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { guardsOrdinaryBase, type OwnDataReadSites, profileOwnDataReads } from "./inline-own-data-read.js";
@@ -238,10 +239,11 @@ function preparePropertyReads<
   // Parameter two is the mark of a fused read. Its former receiver moves to the first local.
   const shift = (ops: NeutralInstr[]): NeutralInstr[] =>
     ops.map((op) => (isLocalAccess(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
+  const absent = primitiveBaseMiss(layout, 4 + getter.locals.length);
   functions.push({
     name: "__get_with_property_read_base",
     typeIdx: helperType,
-    locals: [{ name: "originalReceiver", type: anyref }, ...getter.locals],
+    locals: [{ name: "originalReceiver", type: anyref }, ...getter.locals, ...absent.locals],
     body: [
       local(0),
       localTee(3),
@@ -250,7 +252,13 @@ function preparePropertyReads<
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [local(0), local(1), { op: "call", funcIdx: slots.normalize }, { op: "local.set", index: 0 }],
+        then: [
+          local(0),
+          local(1),
+          { op: "call", funcIdx: slots.normalize },
+          { op: "local.set", index: 0 },
+          ...absent.body,
+        ],
       },
       // The selected base can have inherited data or prove absence up to the realm root.
       // The complete getter keeps the original receiver in local 3 for accessors.
