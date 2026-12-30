@@ -1,6 +1,6 @@
 # js2wasm
 
-js2wasm compiles JavaScript and TypeScript ahead of time to WebAssembly.
+js2 compiles JavaScript and TypeScript ahead of time to native executables and WebAssembly.
 In this checkout, the default compiler builds a typed intermediate representation (IR) of the
 whole program. It can store objects in WebAssembly GC or in linear memory.
 
@@ -59,7 +59,14 @@ npm install -g @loopdive/js2
 On Node.js older than 24.14 and on Macs with an Intel processor, npm leaves out the native
 optimizer. There, `npm install -g binaryen` makes the output smaller.
 
-Compile a file:
+Build a native executable with clang 15 or newer:
+
+```bash
+js2 hello.ts
+./hello
+```
+
+For WebAssembly, use `js2 --target standalone` or the `js2wasm` command.
 
 ```bash
 js2wasm input.ts --target standalone          # writes input.wasm (+ .d.ts, .imports.js) into the current directory
@@ -67,7 +74,7 @@ mkdir -p dist
 js2wasm input.ts --target standalone -o dist  # dist is an output directory
 ```
 
-`standalone` is the default since 0.73.0. Release 0.71.0 still defaults to the former
+`standalone` is the default for `js2wasm` and the library API. Release 0.71.0 still defaults to the former
 JavaScript-host mode, so name the target there. The
 [getting-started guide](docs/getting-started.md) goes from the install to a running
 program in Node.js, the browser and Wasmtime.
@@ -125,12 +132,12 @@ Node.js 25.9.0 supports both. Only the optional `deno compile` and
 
 The imports a module needs depend on the compile target:
 
-- **`--target standalone`** (default) uses WasmGC. For this example,
+- **`--target standalone`** (default for `js2wasm`) uses WasmGC. For this example,
   `WebAssembly.Module.imports(module)` returns an empty list.
 - **`--target wasi`** uses WasmGC and [WASI Preview 1](docs/standalone-io.md) by default. Select a 0.2 or 0.3 component with [`--wasi-version`](docs/cli.md#--wasi-version).
 - **`--target linear`** stores objects in linear memory. Use `--beside-linear`
   to build both representations of a standalone program.
-- **[`--native`](docs/cli.md#--native)** builds an executable via LLVM and clang.
+- **[`--native`](docs/cli.md#--native)** (default for `js2`) builds an executable via LLVM and clang.
 
 See [the compiler guide](docs/compiler.md#compiler-path) for the differences
 between a request with `--ir` and one without.

@@ -204,7 +204,15 @@ describe("#9262 the option", () => {
       // The program holds its file's name, in the error of a built-in it cannot call.
       const fileName = join(directory, "main.js");
       writeFileSync(fileName, source);
-      const cli = [resolve("src/cli.ts"), fileName, "--freeze-built-ins", "--no-optimize", "-o", directory];
+      const cli = [
+        resolve("src/cli.ts"),
+        fileName,
+        "--standalone",
+        "--freeze-built-ins",
+        "--no-optimize",
+        "-o",
+        directory,
+      ];
       execFileSync(process.execPath, ["--import", "tsx", ...cli], { stdio: "pipe" });
       const same = await compile(source, { fileName, allowJs: true, freezeBuiltIns: true });
       expect(readFileSync(join(directory, "main.wasm")).length).toBe(same.binary.length);
