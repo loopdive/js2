@@ -32,7 +32,15 @@ import type { WasiVersion } from "./shared/contracts/wasi-version.js";
 
 /** What a module asks of its embedder: the time, an alarm clock, random bits or its page. */
 export interface ImportIntent {
-  type: "date_now" | "monotonic_now" | "wake_after" | "random_bits" | "page_exchange" | "direct_dom" | "direct_intl";
+  type:
+    | "date_now"
+    | "monotonic_now"
+    | "wake_after"
+    | "random_bits"
+    | "page_exchange"
+    | "direct_dom"
+    | "direct_intl"
+    | "js_host";
 }
 
 /** One import of the compiled module that {@link buildImports} supplies. */
@@ -288,6 +296,10 @@ export interface CompileOptions extends PreparedProfileOptions {
    * full document without page observers and stable standard DOM methods. The JS embedder
    * binds individual method imports at instantiation. Leave off for dynamic overrides or scoped pages. */
   directDom?: boolean;
+  /** Compile proven console, mounted DOM and throw operations as synchronous JS imports.
+   * Supply the page and optional print callback to buildCompiledImports. Direct DOM calls require
+   * a mount without page request observers. No effect on WASI or native builds. */
+  jsHost?: boolean;
   /** Use host Intl for statically configured, private formatters in a JS engine.
    * Implies JS string builtins for specialized modules. Native and WASI keep the internal library. */
   directIntl?: boolean;

@@ -23,6 +23,11 @@ fi
 source=$work/cpython-$PYTHON
 sdk=$work/wasi-sdk
 build=$work/interpreter
+# Reusing a pre-relative-path Makefile embeds the builder's directory in libpython.
+if [[ -f "$build/Makefile" ]] && grep -Eq '^srcdir[[:space:]]*=[[:space:]]*/' "$build/Makefile"; then
+  echo "Cached CPython build has an absolute source path. Use a fresh work folder." >&2
+  exit 1
+fi
 # A previous build may have left extra sources or objects matching the globs below.
 stage=$(mktemp -d "$work/interpreter-build.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -99,9 +104,9 @@ PY
 mkdir -p "$build" "$compiled"
 clang="$sdk/bin/clang --target=wasm32-wasip1"
 if [ ! -e "$build/Makefile" ]; then
-  # Without the libraries of this computer, which the configuration would find.
+  # Keep the host's libraries out of configure and absolute build paths out of __FILE__.
   (cd "$build" && PKG_CONFIG_LIBDIR=/nonexistent CONFIG_SITE=$source/Tools/wasm/wasi/config.site-wasm32-wasi CC=$clang \
-    CPP="$sdk/bin/clang-cpp --target=wasm32-wasip1" AR=$sdk/bin/llvm-ar RANLIB=$sdk/bin/ranlib "$source/configure" \
+    CPP="$sdk/bin/clang-cpp --target=wasm32-wasip1" AR=$sdk/bin/llvm-ar RANLIB=$sdk/bin/ranlib "../cpython-$PYTHON/configure" \
     --host=wasm32-wasip1 --build="$(uname -m)-linux-gnu" --with-build-python="$(command -v python3.14)" \
     --without-doc-strings --without-mimalloc --with-ensurepip=no --disable-test-modules >configure.log 2>&1)
   # In files.c.
@@ -116,6 +121,15 @@ fi
 # Keep the capability in the interpreter's configuration, including when rebuilding a cached SDK.
 if ! grep -q '^#define JS2_WASI_PTHREAD_STUBS 1$' "$build/pyconfig.h"; then
   printf '#define JS2_WASI_PTHREAD_STUBS 1\n' >>"$build/pyconfig.h"
+fi
+# CPython's os.pipe uses the guest descriptor table in files.c, including in cached builds.
+if ! grep -q '^#define HAVE_PIPE 1$' "$build/pyconfig.h"; then
+  printf '#define HAVE_PIPE 1\n#ifdef __cplusplus\nextern "C"\n#endif\nint pipe(int [2]);\n' >>"$build/pyconfig.h"
+fi
+# The upstream WASI config disables vector I/O for hosts that use only the first buffer.
+# The guest handles all buffers in one call, including atomic writes to pipes.
+if ! grep -q '^#define HAVE_READV 1$' "$build/pyconfig.h"; then
+  printf '#define HAVE_READV 1\n#define HAVE_WRITEV 1\n#define HAVE_PREADV 1\n#define HAVE_PWRITEV 1\n' >>"$build/pyconfig.h"
 fi
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
 make -C "$build" -j "$jobs" OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
@@ -155,6 +169,25 @@ compile_as zstd- "$zstd"/lib/{common,compress,decompress,dictBuilder}/*.c -- \
 compile_as cpython- "$source"/Modules/{_lzmamodule.c,_zstd/*.c} -- "${python[@]}" \
   -I"$xz/src/liblzma/api" -I"$zstd/lib"
 
+# CPython 3.14.6 pins this archive in Mac/BuildScript/build-installer.py.
+# The generic 32-bit target uses WASI's locks and thread-local storage. The
+# guest cannot spawn a thread pool, lock pages or load providers from disk.
+openssl="$stage/openssl-3.5.7"
+verified_source "$openssl" "https://github.com/openssl/openssl/releases/download/openssl-3.5.7/openssl-3.5.7.tar.gz" \
+  sha256 a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8
+(
+  cd "$openssl"
+  export PATH="$sdk/bin:$PATH" SOURCE_DATE_EPOCH=0
+  CC="clang --target=wasm32-wasip1" AR=llvm-ar RANLIB=llvm-ranlib \
+    CFLAGS="-Oz -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS" \
+    perl Configure gcc threads --with-rand-seed=getrandom --prefix=/python \
+      no-asm no-shared no-dso no-module no-engine no-autoload-config no-async no-sock \
+      no-ui-console no-thread-pool no-secure-memory no-filenames no-tests
+  make -j "$jobs" build_generated
+  make -j "$jobs" libcrypto.a
+) >"$work/libcrypto-build.log" 2>&1
+compile "$source/Modules/_hashopenssl.c" -- "${python[@]}" -I"$openssl/include"
+
 # SQLite 3.55.0.
 sqlite="$stage/sqlite-autoconf-3550000"
 verified_source "$sqlite" "https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz" \
@@ -176,7 +209,12 @@ awk '/^    cc = FFI_DEFAULT_ABI;/ {print "    flags |= FUNCFLAG_PYTHONAPI;"; n++
 ffi=(-I"$types" -I"$work/libffi/include" -I"$ctypes" -DHAVE_FFI_PREP_CIF_VAR=0 -DHAVE_FFI_PREP_CLOSURE_LOC=1)
 compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.c "$stage/callproc.c" \
   "$here"/{ffi-closures,foreign-calls}.c -- "${python[@]}" "${ffi[@]}"
-compile "$here"/{files,modes,paths,program,rust-calls,storage,system,tree}.c -- "${python[@]}" -Wall
+# Use the SDK's declarations. mappings.c supplies the operations on guest files.
+# Defer truncation until the guest has reserved the resized view. Only this module
+# performs ftruncate immediately before mremap. All other code uses the ordinary libc call.
+compile "$source/Modules/mmapmodule.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -DHAVE_MREMAP=1 -Dftruncate=js2_check_resize
+compile "$here/mappings.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -Wall
+compile "$here"/{files,modes,paths,pipes,program,rust-calls,storage,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
@@ -205,7 +243,7 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 # The first definition of a function counts, so files.c and system.c take the place of wasi-libc's calls to a host.
 $clang -mexec-model=reactor "$compiled"/*.o "$xz/src/liblzma/.libs/liblzma.a" "$build/libpython3.14.a" \
   "$build"/Modules/_decimal/libmpdec/libmpdec.a \
-  "$build"/Modules/_hacl/*.a "$build/Modules/expat/libexpat.a" \
+  "$openssl/libcrypto.a" "$build"/Modules/_hacl/*.a "$build/Modules/expat/libexpat.a" \
   -lc-printscan-long-double -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \
   -Wl,--wrap=__wasilibc_nocwd_fstatat,--wrap=fstat \
   -Wl,--gc-sections,--allow-multiple-definition,--stack-first,-z,stack-size=16777216,--strip-all \

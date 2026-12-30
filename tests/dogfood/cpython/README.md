@@ -34,6 +34,26 @@ for one. Native compilation needs Clang and can take several minutes.
 `--timeout-ms` sets the limit for each guest invocation, including discovery.
 The default is 60,000 ms. Compilation is outside that limit.
 
+## Offline data for test_hashlib
+
+Eight cases use CPython's `test.support.open_urlresource`. Supply the
+[Python project's test data](https://github.com/python/pythontestdotnet/tree/a226968296ab3054903aa4d0b453714310ebf3e7/www/hashlib)
+to populate the guest's `test/data` cache. The runner verifies the names
+and contents of the eight files separately from the release tree. It
+checks regular files outside `__pycache__` in both directories and rejects
+missing, modified or extra files in that set. Keep the two directories separate.
+
+```sh
+rev=a226968296ab3054903aa4d0b453714310ebf3e7
+curl -fsSL "https://codeload.github.com/python/pythontestdotnet/tar.gz/$rev" -o .tmp/testdata.tar.gz
+data="pythontestdotnet-$rev/www/hashlib"
+tar -xzf .tmp/testdata.tar.gz -C .tmp "$data/"
+pnpm -s run test:cpython "$lib" --hashlib-data ".tmp/$data" --timeout-ms 900000 test.test_hmac test.test_hashlib
+```
+
+The report records `hashlibData`. With the option omitted, the offline
+guest has no cached download and CPython skips the eight cases.
+
 ## Prelinked interpreters
 
 To exercise a separate build with its C extensions linked into the
