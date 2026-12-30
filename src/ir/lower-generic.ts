@@ -303,26 +303,18 @@ export function lowerIrFunctionBody<S, Slot>(
   }
   const slotWasmIdx = (slotIndex: number): number => slotBase + slotIndex;
 
-  // The right operand of `Math.imul` waits in a local while the left one goes through ToInt32, made at its first use.
-  let mathImulRhsIdx: number | null = null;
-  let mathMinMaxScratch: WasmMathMinMaxScratch | null = null;
-  let dateSnapshotScratch: { timestamp: number; packed: number; year: number } | null = null;
-  const ensureDateSnapshotScratch = (): { timestamp: number; packed: number; year: number } => {
-    if (dateSnapshotScratch === null) {
-      const alloc = (name: string): number => {
-        const idx = func.params.length + locals.length;
-        const type: ValType = { kind: "i64" };
-        locals.push({ name, type, logicalType: { kind: "val", val: type } });
-        return idx;
-      };
-      dateSnapshotScratch = {
-        timestamp: alloc("$date_snapshot_timestamp"),
-        packed: alloc("$date_snapshot_packed"),
-        year: alloc("$date_snapshot_year"),
-      };
-    }
-    return dateSnapshotScratch;
+  const addScratchLocal = (name: string, type: ValType): number => {
+    const idx = func.params.length + locals.length;
+    locals.push({ name, type, logicalType: { kind: "val", val: type } });
+    return idx;
   };
+  let dateSnapshotScratch: { timestamp: number; packed: number; year: number } | undefined;
+  const ensureDateSnapshotScratch = () =>
+    (dateSnapshotScratch ??= {
+      timestamp: addScratchLocal("$date_snapshot_timestamp", { kind: "i64" }),
+      packed: addScratchLocal("$date_snapshot_packed", { kind: "i64" }),
+      year: addScratchLocal("$date_snapshot_year", { kind: "i64" }),
+    });
   // #1373b C-1 — scratch externref local for the native-carrier `await`
   // unwrap (holds the operand across the ref.test/if discrimination, exactly
   // like `emitStandaloneAwaitUnwrap`'s temp local). Allocated lazily on the
@@ -364,47 +356,23 @@ export function lowerIrFunctionBody<S, Slot>(
     vecElementScratch.set(key, idx);
     return idx;
   };
-  // (#3739) The i64 locals of ToInt32, made on first use.
-  let jsBitwiseI64Scratch: WasmInt32CoercionScratch | null = null;
-  const ensureJsBitwiseI64Scratch = (): WasmInt32CoercionScratch => {
-    if (jsBitwiseI64Scratch === null) {
-      const alloc = (name: string): number => {
-        const idx = func.params.length + locals.length;
-        const type: ValType = { kind: "i64" };
-        locals.push({ name, type, logicalType: { kind: "val", val: type } });
-        return idx;
-      };
-      jsBitwiseI64Scratch = {
-        bits: alloc("$js_bitwise_i64_bits"),
-        exponent: alloc("$js_bitwise_i64_e"),
-        sign: alloc("$js_bitwise_i64_sign"),
-      };
-    }
-    return jsBitwiseI64Scratch;
-  };
-  const ensureMathImulRhs = (): number => {
-    if (mathImulRhsIdx === null) {
-      mathImulRhsIdx = func.params.length + locals.length;
-      const type: ValType = { kind: "i32" };
-      locals.push({ name: "$math_imul_rhs", type, logicalType: { kind: "val", val: type } });
-    }
-    return mathImulRhsIdx;
-  };
-  const ensureMathMinMaxScratch = (): WasmMathMinMaxScratch => {
-    if (mathMinMaxScratch === null) {
-      const alloc = (name: string): number => {
-        const idx = func.params.length + locals.length;
-        const type: ValType = { kind: "f64" };
-        locals.push({ name, type, logicalType: { kind: "val", val: type } });
-        return idx;
-      };
-      mathMinMaxScratch = {
-        left: alloc("$math_minmax_left"),
-        right: alloc("$math_minmax_right"),
-      };
-    }
-    return mathMinMaxScratch;
-  };
+  // Keep the original f64 for the exact conversion and reuse both i64 temporaries.
+  let bitwiseScratch: WasmInt32CoercionScratch | undefined;
+  const ensureBitwiseScratch = () =>
+    (bitwiseScratch ??= {
+      input: addScratchLocal("$js_bitwise_input", { kind: "f64" }),
+      exponent: addScratchLocal("$js_bitwise_i64_e", { kind: "i64" }),
+      sign: addScratchLocal("$js_bitwise_i64_sign", { kind: "i64" }),
+    });
+  // Math.imul saves its converted right operand while ToInt32 uses the same temporaries for the left.
+  let mathImulRhsIdx: number | undefined;
+  const ensureMathImulRhs = () => (mathImulRhsIdx ??= addScratchLocal("$math_imul_rhs", { kind: "i32" }));
+  let mathMinMaxScratch: WasmMathMinMaxScratch | undefined;
+  const ensureMathMinMaxScratch = () =>
+    (mathMinMaxScratch ??= {
+      left: addScratchLocal("$math_minmax_left", { kind: "f64" }),
+      right: addScratchLocal("$math_minmax_right", { kind: "f64" }),
+    });
   const dynamicScratch = createIrDynamicScratchLocals(func.params.length, locals);
 
   // #1126 Stage 3 — best-effort `typeOf` that returns null instead of
@@ -482,15 +450,8 @@ export function lowerIrFunctionBody<S, Slot>(
   // labeled break of this very loop) lands AT that close call, so the
   // resolver emits nothing extra on a match — only on a cross.
   const ctrlStack: ControlFrame[] = [];
-  const allocScratchLocal = (name: string, type: ValType): number => {
-    const idx = func.params.length + locals.length;
-    locals.push({
-      name: `${name}_${idx}`,
-      type,
-      logicalType: { kind: "val", val: type },
-    });
-    return idx;
-  };
+  const allocScratchLocal = (name: string, type: ValType) =>
+    addScratchLocal(`${name}_${func.params.length + locals.length}`, type);
   const stringBuilderCx = createStringBuilderLowering(slotDefs, emitter, slotWasmIdx, allocScratchLocal, {
     emitValue: (value, out) => emitValue(value, out),
     inlineDef: (value) => (place[value] === Place.atUse ? definitionOf(value) : undefined),
@@ -932,7 +893,7 @@ export function lowerIrFunctionBody<S, Slot>(
     ctrlStack,
     dynamicScratch,
     ensureMathImulRhs,
-    ensureJsBitwiseI64Scratch,
+    ensureBitwiseScratch,
     ensureMathMinMaxScratch,
     ensureDateSnapshotScratch,
     ensureVecDataScratch,
