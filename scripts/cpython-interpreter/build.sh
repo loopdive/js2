@@ -23,9 +23,12 @@ fi
 source=$work/cpython-$PYTHON
 sdk=$work/wasi-sdk
 build=$work/interpreter
-# Reusing a pre-relative-path Makefile embeds the builder's directory in libpython.
-if [[ -f "$build/Makefile" ]] && grep -Eq '^srcdir[[:space:]]*=[[:space:]]*/' "$build/Makefile"; then
-  echo "Cached CPython build has an absolute source path. Use a fresh work folder." >&2
+# Cached objects can retain absolute paths or omit the Argument Clinic signatures.
+if [[ -f "$build/Makefile" ]] && {
+  grep -Eq '^srcdir[[:space:]]*=[[:space:]]*/' "$build/Makefile" ||
+    ! grep -qx '#define WITH_DOC_STRINGS 1' "$build/pyconfig.h"
+}; then
+  echo "Cached CPython build has an absolute source path or lacks docstrings. Use a fresh work folder." >&2
   exit 1
 fi
 # A previous build may have left extra sources or objects matching the globs below.
@@ -108,7 +111,7 @@ if [ ! -e "$build/Makefile" ]; then
   (cd "$build" && PKG_CONFIG_LIBDIR=/nonexistent CONFIG_SITE=$source/Tools/wasm/wasi/config.site-wasm32-wasi CC=$clang \
     CPP="$sdk/bin/clang-cpp --target=wasm32-wasip1" AR=$sdk/bin/llvm-ar RANLIB=$sdk/bin/ranlib "../cpython-$PYTHON/configure" \
     --host=wasm32-wasip1 --build="$(uname -m)-linux-gnu" --with-build-python="$(command -v python3.14)" \
-    --without-doc-strings --without-mimalloc --with-ensurepip=no --disable-test-modules >configure.log 2>&1)
+    --without-mimalloc --with-ensurepip=no --disable-test-modules >configure.log 2>&1)
   # In files.c.
   printf '#define HAVE_DUP 1\n#define HAVE_DUP3 1\n#define dup3(from, to, flags) dup2(from, to)\n%s\n' \
     'int dup(int); int dup2(int, int);' >>"$build/pyconfig.h"

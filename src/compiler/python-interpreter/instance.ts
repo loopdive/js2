@@ -29,6 +29,21 @@ interface InterpreterExports {
 /** A writable cache for the compiler's disposable instance only. */
 const BYTECODE = "bytecode";
 
+// A frozen import bypasses the file loader. Compile its installed source for readers
+// of __cached__ such as pydoc, without running the module's top-level code again.
+const FROZEN_SOURCES = `import sys, _imp
+from _frozen_importlib_external import SourceFileLoader
+for name in _imp._frozen_module_names():
+    spec = getattr(sys.modules.get(name), "__spec__", None)
+    if getattr(spec, "origin", None) != "frozen":
+        continue
+    path = getattr(spec.loader_state, "filename", None)
+    if path:
+        try:
+            SourceFileLoader(name, path).get_code(name)
+        except FileNotFoundError:
+            pass`;
+
 /** The four words returned by js2_file_at until its next call, for the name and the file contents. */
 type FileInMemory = readonly [name: number, length: number, data: number, size: number];
 
@@ -133,19 +148,23 @@ export class RunningInterpreter {
     return this.exports.js2_run(this.bytes(utf8.encode(code))) === 0 && this.asked.times === before;
   }
 
-  /** Runs code of the library that `__module_init` in `program.c` does again. */
+  /** Runs compiler setup that may call the clock or request random bits. */
   prepare(code: string): void {
     this.exports.js2_run(this.bytes(utf8.encode(code)));
   }
 
-  /** What runs of these statements, as bytecode in files, from which a program loads it faster. No good for more after it. */
-  bytecodeOf(statements: readonly string[]): Map<string, Uint8Array> {
+  /** Keep the program state and transfer only the cached files from the disposable instance. */
+  async withBytecode(statements: readonly string[]): Promise<RunningInterpreter> {
+    const module = this.stored();
     this.prepare(`import sys; sys.pycache_prefix = "/${BYTECODE}"; sys.dont_write_bytecode = False`);
     for (const statement of statements) this.run(statement);
-    return new Map(this.cachedFiles());
+    this.prepare(FROZEN_SOURCES);
+    const saved = await RunningInterpreter.open(module);
+    for (const [path, data] of this.cachedFiles()) saved.addFile(path, data);
+    return saved;
   }
 
-  /** Install the cache beside each source in the program, where CPython looks by default. */
+  /** The caller copies each view into a separate instance before requesting the next file. */
   private *cachedFiles(): Generator<readonly [string, Uint8Array]> {
     const { memory, js2_file_at: fileAt } = this.exports;
     for (let place = 0, file = fileAt(0); file; file = fileAt(++place)) {
@@ -154,7 +173,7 @@ export class RunningInterpreter {
       if (!path.startsWith(BYTECODE + "/") || !path.endsWith(".pyc")) continue;
       const base = path.lastIndexOf("/") + 1;
       const target = path.slice(BYTECODE.length + 1, base) + "__pycache__/" + path.slice(base);
-      yield [target, new Uint8Array(memory.buffer).slice(data, data + size)];
+      yield [target, new Uint8Array(memory.buffer, data, size)];
     }
   }
 

@@ -4,8 +4,7 @@
  * its memory and tells their address. That takes no import, so it works for any embedder.
  */
 import { JS_STRING } from "../../shared/contracts/quickjs-layout.js";
-import { TEXT_MEMORY, UNITS_ADDRESS } from "../../shared/contracts/text-copy-abi.js";
-import { VALUE_BRIDGE_PREFIX } from "../../shared/contracts/value-bridge-abi.js";
+import { TEXT_MEMORY_EXPORT, UNITS_ADDRESS } from "../../shared/contracts/text-copy-abi.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { askedPosition, openModule, replaceBody } from "./host-functions.js";
 
@@ -14,7 +13,7 @@ export function withTextMemory<M extends PhysicalModuleStorage>(program: M): M {
   const at = askedPosition(program, UNITS_ADDRESS);
   if (at === undefined) return program;
   const module = openModule(program);
-  module.exports.push({ name: VALUE_BRIDGE_PREFIX + TEXT_MEMORY, desc: { kind: "memory", index: 0 } });
+  module.exports.push({ name: TEXT_MEMORY_EXPORT, desc: { kind: "memory", index: 0 } });
   replaceBody(module, at, {
     locals: [],
     body: [
