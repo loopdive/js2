@@ -80,19 +80,21 @@ describe("#10126 native programs", { timeout: 120_000 }, () => {
       (call $say (call $hinted (i32.const 1)))
       (call $say (call $hinted (i32.const 2)))))`;
 
-  const branchesOf = (llvm: string): string[] =>
-    llvm.split(/^(?=define )/m).flatMap((fn) => (/br i1 .*%T/.test(fn) ? fn.match(/br i1 .*/g)! : []));
+  const hintsIn = (llvm: string) =>
+    llvm
+      .split(/^(?=define )/m)
+      .flatMap((fn) => (/br i1 .*%T/.test(fn) ? fn.match(/br i1 .*/g)! : []))
+      .map((line) => /!prof.*/.exec(line)?.[0]);
 
-  it("tell LLVM which way the branches of the module usually go", async () => {
+  it("preserve the direction of static hints with moderate odds in native code", async () => {
     const plain = await assemble(PROGRAM);
     const hinted = applyStaticBranchHints(plain).binary;
     expect(hintsOf(hinted)).toEqual([[2, 1, 0, 0]]);
-    expect(branchesOf(moduleToLlvm(plain)).map((line) => /!prof.*/.exec(line)?.[0])).toEqual(Array(3).fill(undefined));
-    expect(branchesOf(moduleToLlvm(hinted)).map((line) => /!prof.*/.exec(line)?.[0])).toEqual([
-      "!prof !3",
-      "!prof !0",
-      "!prof !0",
-    ]);
+    expect(hintsIn(moduleToLlvm(plain))).toEqual(Array(3).fill(undefined));
+    const llvm = moduleToLlvm(hinted);
+    expect(hintsIn(llvm)).toEqual(["!prof !3", "!prof !0", "!prof !0"]);
+    expect(llvm).toContain('!0 = !{!"branch_weights", i32 1, i32 16}');
+    expect(llvm).toContain('!3 = !{!"branch_weights", i32 16, i32 1}');
   });
 
   it("give the same answers with the hints", async () => {
