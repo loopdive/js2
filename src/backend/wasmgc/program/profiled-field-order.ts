@@ -8,6 +8,9 @@ import { closedScalarInterface } from "./closed-projection.js";
 
 export interface FieldOrderProfile {
   readonly schema: "wasmgc-field-order-v1";
+  /** Most useful named wide-record fields first. Only changes the order
+   * of eligible slots. No guard or descriptor check depends on training. */
+  readonly wideFields?: readonly string[] | "instrument";
   readonly layouts: readonly { readonly name: string; readonly weights: readonly number[] }[];
 }
 
