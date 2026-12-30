@@ -22,11 +22,19 @@ export const REPO_ROOT = join(HERE, "..", "..");
 export const MANIFEST = JSON.parse(readFileSync(join(HERE, "manifest.json"), "utf-8"));
 export const CACHE_DIR = join(REPO_ROOT, ".octane-cache", MANIFEST.commit);
 
-const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+export const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
 /** Absolute cache path of one pinned Octane file. */
 export function cachePath(file) {
   return join(CACHE_DIR, file);
+}
+
+/** Offline readers accept only the revision and bytes in the manifest. */
+export function cachedBytes(file) {
+  const path = cachePath(file);
+  if (!existsSync(path)) return;
+  const bytes = readFileSync(path);
+  if (sha256(bytes) === MANIFEST.files[file].sha256) return bytes;
 }
 
 /**
@@ -42,7 +50,7 @@ export async function ensureOctaneSources(opts = {}) {
   const bad = [];
   for (const [file, meta] of Object.entries(MANIFEST.files)) {
     const p = cachePath(file);
-    if (!opts.force && existsSync(p) && sha256(readFileSync(p)) === meta.sha256) {
+    if (!opts.force && cachedBytes(file) !== undefined) {
       cached.push(file);
       continue;
     }
