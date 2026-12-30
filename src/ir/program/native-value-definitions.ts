@@ -77,11 +77,14 @@ function definitionsOfOwner(
   // Neighbouring instructions share their buffer, so the buffer is asked once per run of them.
   let buffer: NativeStringValueBuffer | undefined,
     selected = false;
-  for (const occurrence of index.occurrences.get(unit)!) {
+  const range = index.ranges.get(unit)!;
+  const start = view === "program" ? range.start : range.projection;
+  const end = view === "program" ? range.projection : range.end;
+  for (let occurrence = start; occurrence < end; occurrence++) {
     const next = occurrenceBuffer(demands, occurrence);
     if (next !== buffer) {
       buffer = next;
-      selected = buffer.view === view && nativeValueBufferSelected(index, buffer, representation);
+      selected = nativeValueBufferSelected(index, buffer, representation);
     }
     if (!selected) continue;
     const { result } = buffer.instructions[demands.occurrences.instructionIndices[occurrence]!]!;

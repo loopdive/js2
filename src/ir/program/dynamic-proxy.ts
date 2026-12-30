@@ -41,7 +41,7 @@ import {
   type MemberSite,
   type ThrowTypeError,
 } from "./dynamic-member-access.js";
-import { getNamedOf, objectOperation, sharedObjectOperation } from "./dynamic-object-operations.js";
+import { getNamedOf, objectOperation, ownOr, sharedObjectOperation } from "./dynamic-object-operations.js";
 import {
   callbackCall,
   realmCall,
@@ -124,14 +124,6 @@ export interface InternalMethod {
    */
   readonly linked?: (own: IrValueId, prototype: IrValueId, object: IrValueId) => Arm;
 }
-
-/** `held` where `own` itself holds `key`, else `inherited`. */
-const ownOr =
-  (b: ObjectStaticBuilders, own: IrValueId, key: IrValueId, held: Arm, inherited: Arm, resultType: IrType): Arm =>
-  (r) => {
-    const has = b.fresh();
-    return [...b.selectorCall("js.object.has-own", [own, key], 0, has), b.branch(has, held, inherited, r, resultType)];
-  };
 
 /** A {@link forwardingWalk}: its instructions, the object it reached and the slots of the trap it found and of its handler. */
 interface ForwardingWalk {
@@ -475,15 +467,7 @@ export const proxyHas = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValue
         r,
       ),
     forward: (target) => (r) => hasProperty(b, instr, target, key, r),
-    linked: (own, prototype) =>
-      ownOr(
-        b,
-        own,
-        key,
-        (r) => [booleanConst(true, r)],
-        (r) => [objectOperation(b, "has", [prototype, key], r)],
-        BOOLEAN,
-      ),
+    linked: (own, prototype) => ownOr(b, own, key, "present", (r) => [objectOperation(b, "has", [prototype, key], r)]),
   });
 
 /** `answer`, then `ok` where it is true, else the TypeError a strict write or delete throws for `trap`'s `false`. */
@@ -547,14 +531,9 @@ export const proxyGet = (
     ],
     forward,
     linked: (own, prototype) =>
-      ownOr(
-        b,
-        own,
-        key,
-        guarded ? forward(own) : (r) => [realmCall("js.object.get", [own, key, receiver], r)],
-        (r) => [sharedObjectOperation(guarded ? "get-stored" : "get", [prototype, key, receiver], r)],
-        CARRIER,
-      ),
+      ownOr(b, own, key, guarded ? forward(own) : (r) => [realmCall("js.object.get", [own, key, receiver], r)], (r) => [
+        sharedObjectOperation(guarded ? "get-stored" : "get", [prototype, key, receiver], r),
+      ]),
   });
 
 /** §10.5.9 [[Set]](key, value, receiver) of `proxy`, a Boolean. */

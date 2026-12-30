@@ -107,6 +107,7 @@ comment as a message, also while it is idle.
   session. Otherwise it starts one subagent.
 - **Whoever takes it** finds the cause and opens a fix PR, never weakens a test, and never merges, enqueues or reverts.
 - Only one session can subscribe to a PR. When it is archived, the next lead session subscribes.
+- The alarm goes by the job: a merge that skips a job is green, but does not count as a green run of that job.
 - A row of red runs raises one alarm, and a check that keeps flipping raises the next one only after three hours
   without red.
 - A new workflow that runs on `main` belongs in the list of the alarm workflow. The test262 workflows have an alarm of

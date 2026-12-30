@@ -14,6 +14,8 @@ import { ghWithRetry } from "./lib/gh-api-retry.mjs";
 export const ALARM_PR = 10177;
 /** A check that flips with every other merge raises one alarm, not one per flip. */
 const QUIET_HOURS = 3;
+/** How many earlier runs are searched for the last time that a failed job ran. */
+const HISTORY = 100;
 const RED = new Set(["failure", "timed_out", "startup_failure"]);
 
 const isGreen = (run) => run.conclusion === "success";
@@ -41,16 +43,43 @@ export function greenBefore(run, runs) {
   return lastGreen && finished(lastGreen) >= lastRed ? lastGreen : null;
 }
 
+/**
+ * The green run that each failed job of `run` ended, for the jobs that just turned red, as `[job name, green run]`.
+ * A run counts by the job, not as a whole: a merge that skips the job is green, but says nothing about it. The green
+ * run is null for a job that never ran before. Without failed jobs, the run counts as a whole.
+ * `jobsOf(run)` lists the jobs of a run.
+ */
+export function newlyRed(run, runs, jobsOf) {
+  const failed = jobsOf(run).filter(isRed);
+  if (failed.length === 0) {
+    const green = greenBefore(run, runs);
+    return green ? [["the run as a whole", green]] : [];
+  }
+  const earlier = runs.filter(
+    (other) => other.id !== run.id && finished(other) <= finished(run) && (isGreen(other) || isRed(other)),
+  );
+  const judged = earlier.map((other) => [other, jobsOf(other)]);
+  return failed.flatMap(({ name }) => {
+    const history = judged.flatMap(([other, jobs]) => {
+      const job = jobs.find((candidate) => candidate.name === name);
+      return job && (isGreen(job) || isRed(job)) ? [{ ...other, conclusion: job.conclusion }] : [];
+    });
+    const green = greenBefore(run, history);
+    return green || history.length === 0 ? [[name, green]] : [];
+  });
+}
+
 /** The comment. No commit or PR text: anybody can write those, and the session reads this as its assignment. */
-export function message(run, failedJobs, green, repo) {
+export function message(run, turned, repo) {
+  const jobs = turned.map(([name, green]) => {
+    const compare = `https://github.com/${repo}/compare/${green?.head_sha}...${run.head_sha}`;
+    return `- ${name}: ${green ? `last green in ${green.html_url}, since then ${compare}` : "the last green run is not known"}`;
+  });
   return [
     `**${run.name} turned red on main:** ${run.html_url}`,
     "",
-    `- Failed jobs: ${failedJobs.join(", ") || "none, the run failed as a whole"}`,
+    ...jobs,
     `- Commit: ${run.head_sha}`,
-    green
-      ? `- Since the last green run (${green.html_url}): https://github.com/${repo}/compare/${green.head_sha}...${run.head_sha}`
-      : "- The last green run is not known.",
     "",
     'For the subscribed session: see that somebody fixes it. How is in `docs/ci-policy.md`, "When main turns red".',
   ].join("\n");
@@ -58,22 +87,20 @@ export function message(run, failedJobs, green, repo) {
 
 function main({ GITHUB_REPOSITORY: repo, RUN_ID, FORCE }) {
   const api = (path) => JSON.parse(ghWithRetry(["api", `repos/${repo}/actions/${path}`]));
+  const jobsOf = ({ id }) => api(`runs/${id}/jobs?per_page=100`).jobs;
   const run = api(`runs/${RUN_ID}`);
   if (!isRed(run) || run.head_branch !== "main") throw new Error(`run ${RUN_ID} is not a red run on main`);
 
-  const history = api(`workflows/${run.workflow_id}/runs?branch=main&status=completed&per_page=100`).workflow_runs;
-  const green = greenBefore(run, history);
-  if (!green && FORCE !== "true") {
-    console.log(`No alarm for ${run.html_url}: main did not just turn red.`);
+  const history = api(`workflows/${run.workflow_id}/runs?branch=main&status=completed&per_page=${HISTORY}`);
+  const turned = newlyRed(run, history.workflow_runs, jobsOf);
+  if (turned.length === 0 && FORCE !== "true") {
+    console.log(`No alarm for ${run.html_url}: no job of it just turned red.`);
     return;
   }
-  const failedJobs = api(`runs/${RUN_ID}/jobs?per_page=100`).jobs.filter(isRed);
-  const text = message(
-    run,
-    failedJobs.map((job) => job.name),
-    green,
-    repo,
-  );
+  const unknown = jobsOf(run)
+    .filter(isRed)
+    .map((job) => [job.name, null]);
+  const text = message(run, turned.length > 0 ? turned : unknown, repo);
   ghWithRetry(["api", `repos/${repo}/issues/${ALARM_PR}/comments`, "-f", `body=${text}`]);
   console.log(text);
 }
