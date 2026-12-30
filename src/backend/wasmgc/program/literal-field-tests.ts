@@ -74,14 +74,14 @@ export function checkedMap(
   ];
 }
 
-/** For a checked map and a hashed key, return only an exact slot. The caller
- * must still reject tombstones and apply its own descriptor-kind policy. */
-export function hintedPropertyCell(
-  { propMap, propEntry, hashedString }: NativeReceiverSlots,
+/** Leave on an empty bucket, otherwise report whether this is a collision.
+ * A matching cell still needs the caller's descriptor checks. */
+export function propertyCollision(
+  { propMap, propEntry }: NativeReceiverSlots,
   at: { map: number; cell: number },
   key: number,
-  decline: NeutralInstr = miss,
-  index = buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "sequence.length" }, n(1), { op: "i32.sub" }]),
+  decline: NeutralInstr,
+  index: NeutralInstr[],
 ): NeutralInstr[] {
   return [
     get(at.map),
@@ -92,8 +92,23 @@ export function hintedPropertyCell(
     decline,
     ...buildExactObjectKeyMatch(propEntry, at.cell, key),
     eqz,
-    decline,
   ];
+}
+
+/** Leave unless the slot contains this exact key. */
+export function hintedPropertyCell(
+  slots: NativeReceiverSlots,
+  at: { map: number; cell: number },
+  key: number,
+  decline: NeutralInstr = miss,
+  index = buildObjectHintedIndex(slots.hashedString, key, [
+    get(at.map),
+    { op: "sequence.length" },
+    n(1),
+    { op: "i32.sub" },
+  ]),
+): NeutralInstr[] {
+  return [...propertyCollision(slots, at, key, decline, index), decline];
 }
 
 export function liveField(
@@ -101,11 +116,10 @@ export function liveField(
   at: { map: number; cell: number },
   key: number,
   decline: NeutralInstr = miss,
-  index?: NeutralInstr[],
 ): NeutralInstr[] {
   const { propEntry } = s;
   return [
-    ...hintedPropertyCell(s, at, key, decline, index),
+    ...hintedPropertyCell(s, at, key, decline),
     ...maskOwnDataEntryFlags(propEntry, at.cell),
     decline,
     get(at.cell),
