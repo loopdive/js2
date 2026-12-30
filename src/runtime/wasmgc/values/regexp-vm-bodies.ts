@@ -252,7 +252,7 @@ function executeStep(operands: Readonly<RegExpRunOperands>, spill: NeutralInstr[
     [ReOp.ANY, anyArm()],
     [ReOp.CLASS, classArm(operands)],
   ];
-  const point: Arm = [ReOp.CPCLASS, cpClassArm(operands)];
+  const point = cpClassArm(operands);
   const rest: Arm[] = [
     [ReOp.SAVE, saveArm(operands)],
     [ReOp.BOL, anchorArm(operands, false)],
@@ -266,22 +266,27 @@ function executeStep(operands: Readonly<RegExpRunOperands>, spill: NeutralInstr[
   if (operands.deferBacktrackFrames === false) {
     const split: Arm = [ReOp.SPLIT, [...saveAlternative(operands, B, SP), ...set(PC, get(A))]];
     const jump: Arm = [ReOp.JMP, set(PC, get(A))];
-    return dispatch([character, folded, ...unit, point, split, jump, ...rest], match);
+    return [
+      ...currentUnit(operands),
+      ...dispatch([character, folded, ...unit, [ReOp.CPCLASS, point], split, jump, ...rest], match),
+    ];
   }
   // SAVE consumes no input. When the following CHAR fails, the saved value
   // cannot reach a successful path. Keep both steps and the budget handoff.
   const next = (word: number) => readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH + word);
   const miss = andThen(
     eq(get(OP), c(ReOp.SAVE)),
-    andThen(eq(next(0), c(ReOp.CHAR)), and(lt(get(STEPS), get(BUDGET)), ne(get(CH), next(1)))),
+    andThen(
+      eq(next(0), c(ReOp.CHAR)),
+      andThen(lt(get(STEPS), get(BUDGET)), [...currentUnit(operands), ...ne(get(CH), next(1))]),
+    ),
   );
-  const slow = if_(
-    miss,
-    [...inc(STEPS), ...set(FAILED, c(1))],
-    [...spill, ...dispatch([...rest, folded, point], match)],
-  );
-  // These frequent arms never write a capture or need the general spill check.
-  return dispatch([character, ...unit], slow);
+  const slow = if_(miss, [...inc(STEPS), ...set(FAILED, c(1))], [...spill, ...dispatch(rest, match)]);
+  // (#10641) Only consuming instructions share the directional unit. A SAVE can
+  // peek for a literal above, and assertions select their own side of the cursor.
+  const units = [character, ...unit, folded];
+  const mask = units.reduce((bits, [op]) => bits | (1 << op), 1 << ReOp.CPCLASS);
+  return if_(and(c(1), shrU(c(mask), get(OP))), [...currentUnit(operands), ...dispatch(units, point)], slow);
 }
 
 // Recognize CHAR and SAVE CHAR. Only a failed test can skip the save.
@@ -532,7 +537,6 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
         { op: "local.set", index: B },
         // dispatch (sets PC/SP/CAPS/FAILED or returns 1 on MATCH)
         ...branchStep(operands),
-        ...currentUnit(operands),
         ...executeStep(operands, alternatives.spill),
         ...if_(get(FAILED), alternatives.resume),
         // continue loop
