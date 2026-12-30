@@ -6,6 +6,7 @@
 #include <stdbool.h>
 
 #include "files.h"
+#include "uuid.h"
 
 #if defined(Py_CAN_START_THREADS) != defined(__wasm_atomics__)
 #error "Python's thread capability must match the WASI guest"
@@ -14,7 +15,7 @@
 // Each additional builtin has exactly one C initializer and one Python name.
 #define GUEST_MODULES(M) \
   M(_hashlib) M(_ssl) M(mmap) M(zlib) M(_bz2) M(_lzma) M(_zstd) M(_ctypes) M(_sqlite3) \
-  M(_interpreters) M(_interpqueues) M(_interpchannels)
+  M(_interpreters) M(_interpqueues) M(_interpchannels) M(_uuid)
 
 #define DECLARE(name) PyMODINIT_FUNC PyInit_##name(void);
 GUEST_MODULES(DECLARE)
@@ -124,6 +125,7 @@ static PyObject *run_main(void) {
 
 /** What the library asked for while the compiler loaded it: random bits and the time. */
 static void ask_again(void) {
+  js2_uuid_reset();
   PyRun_SimpleString("import logging, random, time\n"
                      "random.seed()\n"
                      "logging._startTime = time.time_ns()\n"
