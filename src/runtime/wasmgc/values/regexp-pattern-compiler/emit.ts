@@ -15,7 +15,7 @@ import {
   BACKREF_CODE_POINTS,
   BACKREF_FOLDS,
   LOOKAROUND_READ_ONLY,
-  LOOKAROUND_STARTS,
+  LOOKAROUND_INDEX_SHIFT,
   INSTR_WIDTH,
   ReOp,
   RE_FLAG_I,
@@ -26,6 +26,7 @@ import {
   ERR_UNSUPPORTED,
   F_CI,
   F_CTAB,
+  F_CLEN,
   F_DOTALL,
   F_MULTI,
   F_NSCR,
@@ -64,6 +65,7 @@ import {
   N_NEXT,
   ST,
   ag,
+  arrRef,
   as,
   bail,
   defineRxFn,
@@ -109,6 +111,7 @@ import {
   type Locals,
   type X,
 } from "./dsl.js";
+import { ASCII_WORDS, asciiRange } from "../regexp-class-table.js";
 import { alternativeStarts } from "../regexp-alternative-starts.js";
 import { isAsciiLetter } from "./core.js";
 
@@ -538,13 +541,29 @@ function markReadOnly(E: RxEnv, owner: X, end: X, L: Locals): X {
     mask = L.add("starts");
   const flags = progGet(E, owner, 2);
   const start = progGet(E, owner, 1);
+  // All classes have been emitted. Reuse an uncommitted tail after a
+  // failed proof, clearing its partial bits before the next traversal.
+  const table = L.add("table", arrRef(E));
+  const offset = sg(E, F_CLEN);
+  const limit = add(offset, c(ASCII_WORDS));
+  const begin: X = [
+    ...brIf("unknown", geU(offset, c(0x1fffffff))),
+    ...set(table, call(E.fn.grow, sg(E, F_CTAB), limit)),
+    ...ss(E, F_CTAB, get(table)),
+    ...get(table),
+    ...offset,
+    ...c(0),
+    ...c(ASCII_WORDS),
+    { op: "sequence.fill", type: E.arr },
+    ...set(mask, shl(add(offset, c(1)), c(LOOKAROUND_INDEX_SHIFT))),
+  ];
   const scan = alternativeStarts(
     E.arr,
     sg(E, F_PROG),
     sg(E, F_CTAB),
     mul(start, c(INSTR_WIDTH)),
     { cursor: pc, resume: L.add("resume"), budget: L.add("budget"), mask, ranges: op },
-    { outer: L.add("outer") },
+    { outer: L.add("outer"), begin, include: asciiRange(E, L, table, offset) },
   );
   return block("unproven", [
     ...set(pc, start),
@@ -558,7 +577,8 @@ function markReadOnly(E: RxEnv, owner: X, end: X, L: Locals): X {
     ]),
     ...set(mask, c(0)),
     ...if_(eqz(and(flags, c(2))), scan),
-    ...patch(E, owner, 2, or(or(flags, c(LOOKAROUND_READ_ONLY)), and(get(mask), c(LOOKAROUND_STARTS)))),
+    ...if_(get(mask), ss(E, F_CLEN, limit)),
+    ...patch(E, owner, 2, or(or(flags, c(LOOKAROUND_READ_ONLY)), get(mask))),
   ]);
 }
 

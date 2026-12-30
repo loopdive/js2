@@ -39,7 +39,7 @@ import {
 // The offset still points at [count, lo, hi, ...]. A previous ordinary
 // entry can only end in a nonnegative bound or a zero count. The tag
 // lets the same matcher take literal tables with no index at all.
-const ASCII_WORDS = 4;
+export const ASCII_WORDS = 4;
 const PREFIX = ASCII_WORDS + 1;
 const TAG = -1;
 const bitmapDelta = (unit: X) => sub(shrU(unit, c(5)), c(PREFIX));
@@ -51,11 +51,8 @@ export function indexedAsciiMatch(offset: number, unit: number, negated: number,
   return if_(andThen(valid, eq(word(c(-1)), c(TAG))), ret(eq(member, eqz(get(negated)))));
 }
 
-// Class ranges arrive sorted and merged. The append-only destination
-// starts zeroed. Each interval touches at most four words, even for
-// Unicode ranges that extend far beyond the ASCII part.
-function indexRanges(E: RxEnv, L: Locals, table: number, offset: number, end: number): X {
-  const at = L.add("range");
+/** Merge one inclusive interval into four ASCII words, clipping at 127. */
+export function asciiRange(E: RxEnv, L: Locals, table: number, start: X) {
   const lo = L.add("lo");
   const hi = L.add("hi");
   const index = L.add("index");
@@ -63,18 +60,28 @@ function indexRanges(E: RxEnv, L: Locals, table: number, offset: number, end: nu
   // Wasm masks i32 shift counts to five bits. ~hi selects the number of bits above hi in this word.
   const high = sel(I32, ge(get(hi), last), c(-1), shrU(c(-1), xor(get(hi), c(-1))));
   const mask = and(shl(c(-1), get(lo)), high);
-  const read = (index: number) => ag(E, get(table), get(index));
+  return (low: X, high: X): X => [
+    ...set(lo, low),
+    ...set(hi, high),
+    ...whileLoop("words", and(le(get(lo), get(hi)), lt(get(lo), c(128))), [
+      ...set(index, add(start, shrU(get(lo), c(5)))),
+      ...as(E, get(table), get(index), or(ag(E, get(table), get(index)), mask)),
+      ...set(lo, add(last, c(1))),
+    ]),
+  ];
+}
+
+// Class ranges arrive sorted and merged. The append-only destination starts zeroed.
+function indexRanges(E: RxEnv, L: Locals, table: number, offset: number, end: number): X {
+  const at = L.add("range");
+  const low = L.add("low");
+  const include = asciiRange(E, L, table, sub(get(offset), c(PREFIX)));
   return [
     ...as(E, get(table), sub(get(offset), c(1)), c(TAG)),
     ...set(at, add(get(offset), c(1))),
     ...whileLoop("pairs", lt(get(at), get(end)), [
-      ...if_(ge(tee(lo, read(at)), c(128)), brk("pairs")),
-      ...set(hi, ag(E, get(table), add(get(at), c(1)))),
-      ...whileLoop("words", and(le(get(lo), get(hi)), lt(get(lo), c(128))), [
-        ...set(index, add(get(offset), bitmapDelta(get(lo)))),
-        ...as(E, get(table), get(index), or(read(index), mask)),
-        ...set(lo, add(last, c(1))),
-      ]),
+      ...if_(ge(tee(low, ag(E, get(table), get(at))), c(128)), brk("pairs")),
+      ...include(get(low), ag(E, get(table), add(get(at), c(1)))),
       ...inc(at, 2),
     ]),
   ];
