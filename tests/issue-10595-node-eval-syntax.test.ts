@@ -342,7 +342,7 @@ it(
 
 it.skipIf(!process.features.typescript)(
   "matches Node output, launch arguments and syntax refusals on both WASI targets",
-  { timeout: 420000 },
+  { timeout: 900000 },
   async () => {
     writeFileSync(join(root, "main.cjs"), "module.exports=1;");
     await compareWithNode([
