@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ARRAY_CREATIONS } from "../../shared/contracts/array-literals.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { occurrencesOfKind } from "./native-string-value-demands.js";
 import {
@@ -165,7 +166,7 @@ import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
-import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
+import type { AskedKeys, PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import {
   deriveNativeObjectAccessRequirements,
   assertNativeObjectAccessRequirementsCurrent,
@@ -411,7 +412,7 @@ const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp",
 /** Uses that create an array or need its prototype (arguments objects hold the intrinsic Array.prototype.values). */
 const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.create-arguments",
-  "js.object.create-array",
+  ...ARRAY_CREATIONS,
   "js.object.try-own-values",
   "js.object.try-own-entries",
   ...OWN_KEY_LIST_CONTRACTS,
@@ -461,6 +462,11 @@ const ANY_KEY: Use = {
   ownerUnitId: "" as Use["ownerUnitId"],
   feature: "js.object.has-own",
 };
+/** The uses that stand for the keys that the program's own operations don't name: a read reaches what a store or `in` does. */
+const usesOf = (asked: AskedKeys = []): readonly Use[] =>
+  asked === "any"
+    ? [ANY_KEY]
+    : asked.map((constantKey): Use => ({ ...ANY_KEY, feature: "js.object.get", constantKey }));
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -1363,7 +1369,7 @@ function calculate(
     !!source &&
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
   const numbers = convertsNumbers(access);
-  const families = heldFamilies(program.askedKeys === "any" ? [...access.uses, ANY_KEY] : access.uses, program);
+  const families = heldFamilies([...access.uses, ...usesOf(program.askedKeys)], program);
   const whole = program.wholeRuntime === true;
   const held = new Set(
     whole

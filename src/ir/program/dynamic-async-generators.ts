@@ -26,6 +26,7 @@ import {
   numberAt,
 } from "./dynamic-async-generator-queue.js";
 import { readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { pendingPromise } from "./dynamic-host-callbacks.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
 import { callWith, createResolvingFunctions } from "./dynamic-promise-jobs.js";
@@ -273,7 +274,7 @@ export function asyncGeneratorMethod(
     ];
   };
   return [
-    realmCall("js.object.create-promise", [], promise),
+    ...pendingPromise(b, instr, promise),
     ...resolving.instrs,
     attempt(
       b,

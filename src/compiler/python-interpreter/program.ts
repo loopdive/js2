@@ -65,7 +65,9 @@ export async function interpretedPython(
   const own = usedPackages([main.text], beside);
   const ownSources = [...own.files].filter(([path]) => path.endsWith(".py")).map(([, read]) => decoder.decode(read()));
   const packages = usedPackages([main.text, ...ownSources], installed);
-  const extensions = new Map([...packages.extensions, ...own.extensions]);
+  const extensions = new Map<string, Uint8Array>();
+  for (const [path, data] of packages.extensions) extensions.set(PACKAGES + path, data);
+  for (const [path, data] of own.extensions) extensions.set(PROGRAM + path, data);
   const loaded = await withPackages(
     { ...packages, extensions },
     { first: firstImports(main.text, own.names), all: allImports([main.text, ...ownSources], own.names) },

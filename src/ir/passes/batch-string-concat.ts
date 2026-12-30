@@ -5,6 +5,7 @@ import { ALLOC_NAMESPACES, type AllocSiteRegistry } from "../alloc-registry.js";
 import { classifyLiteral } from "../analysis/encoding.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import type { IrAsyncPlan } from "../core/async-plan.js";
+import { immutableConcat } from "../core/node-questions.js";
 import {
   forEachInstrDeep,
   mapArray,
@@ -18,13 +19,8 @@ import {
 import { changeFunction, changeInstruction } from "../packed/edits.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { irStringConcatManySymbol } from "../string-runtime.js";
+import { joinSeparators, possibleSeparator } from "./conditional-separators.js";
 import { rewriteBuffer } from "./rewriting.js";
-
-export function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConcat {
-  return (
-    instr?.kind === "string.concat" && (instr.concatMode ?? "immutable") === "immutable" && instr.provider === undefined
-  );
-}
 
 /**
  * Fuse maximal, single-use immutable concat trees into one semantic N-ary
@@ -42,8 +38,18 @@ export function batchStringConcat(
 ): IrFunction {
   const strings = stringsOf(fn);
   if (strings.concats.length === 0) return fn;
-  // Literals stand in front of the tree that uses them, so all trees are planned before anything is rewritten.
-  const batches = new Batches(strings, useCountsOf(fn), registry, maxArity);
+  const uses = useCountsOf(fn);
+  const joined = maxArity >= 3 && strings.concats.length >= 2 && strings.mayJoin ? joinSeparators(fn, uses) : fn;
+  // Only functions with newly exposed trees need fresh definition and use information.
+  const batches =
+    joined === fn
+      ? new Batches(strings, uses, registry, maxArity)
+      : new Batches(stringsOf(joined), useCountsOf(joined), registry, maxArity);
+  return applyBatches(joined, batches);
+}
+
+/** Literal edits and tree replacements must be planned together before the first edit. */
+function applyBatches(fn: IrFunction, batches: Batches): IrFunction {
   if (batches.isEmpty) return fn;
   return onPacked(fn, (packed) => {
     for (const instr of packed.inOrder()) {
@@ -66,6 +72,7 @@ function withBatches(plan: IrAsyncPlan, batches: Batches): IrAsyncPlan {
 }
 
 interface Strings {
+  readonly mayJoin: boolean;
   /** In program order, those of the states of a suspended function last. */
   readonly concats: readonly IrInstrStringConcat[];
   /** What answers each value: the concats and the literals. */
@@ -75,7 +82,11 @@ interface Strings {
 function stringsOf(fn: IrFunction): Strings {
   const concats: IrInstrStringConcat[] = [];
   const definitions = new Map<IrValueId, IrInstr>();
+  let separator = false,
+    handler = false;
   const visit = (instr: IrInstr): void => {
+    if (possibleSeparator(instr)) separator = true;
+    if (instr.kind === "try") handler = true;
     if (instr.kind === "string.concat") concats.push(instr);
     else if (instr.kind !== "string.const") return;
     if (instr.result !== null) definitions.set(instr.result, instr);
@@ -83,7 +94,8 @@ function stringsOf(fn: IrFunction): Strings {
   const packed = readingOf(fn);
   for (const instr of packed.inOrder()) visit(packed.sources[instr]!);
   for (const { body } of fn.asyncPlan?.states ?? []) for (const root of body) forEachInstrDeep(root, visit);
-  return { concats, definitions };
+  // An exception handler could observe an intermediate write on overflow.
+  return { concats, definitions, mayJoin: separator && !handler };
 }
 
 /** Literals side by side in a tree. The first one keeps the whole text. */

@@ -60,6 +60,8 @@ export function indexedBooleanCaptureArray(
 }
 
 interface RegExpBuiltinExecOutput {
+  /** Per invocation, outside the template replacement loop. */
+  prepare(...instructions: NeutralInstr[]): void;
   emit(...instructions: NeutralInstr[]): void;
   local(name: string, type: ValType): number;
   acquireCaptures(slots: number): number;
@@ -80,16 +82,18 @@ export interface RegExpBuiltinMatch {
  */
 export function emitRegExpBuiltinExec(
   operands: RegExpBuiltinExecOperands,
-  { emit, local, acquireCaptures, lastIndex, matchedFrom }: RegExpBuiltinExecOutput,
+  { prepare, emit, local, acquireCaptures, lastIndex, matchedFrom }: RegExpBuiltinExecOutput,
 ): RegExpBuiltinMatch {
   const { regexp, carrier, words } = operands;
   const slots = local("nslots", i32);
-  emit(...regExpSlotCount(regexp, carrier), set(slots));
+  prepare(...regExpSlotCount(regexp, carrier), set(slots));
+  // Every successful search fills the capture slots. A miss reads none and
+  // a replacement consumes all substitutions before the next search.
   const captures = acquireCaptures(slots);
   const sticky = local("sticky", i32);
-  emit(...regExpFlagSet(regexp, carrier, RE_FLAG_Y), set(sticky));
+  prepare(...regExpFlagSet(regexp, carrier, RE_FLAG_Y), set(sticky));
   const stateful = local("gy", i32);
-  emit(...regExpFlagSet(regexp, carrier, RE_FLAG_G | RE_FLAG_Y), set(stateful));
+  prepare(...regExpFlagSet(regexp, carrier, RE_FLAG_G | RE_FLAG_Y), set(stateful));
   // The conversion happens even when the regexp is neither global nor sticky.
   const index = local("lastindex", f64);
   emit(...lastIndex.read(), set(index));

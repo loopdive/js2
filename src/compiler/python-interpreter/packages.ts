@@ -7,7 +7,7 @@ export type InstalledFiles = ReadonlyMap<string, () => Uint8Array>;
 export interface UsedPackages {
   readonly names: readonly string[];
   readonly files: InstalledFiles;
-  /** Parts in C that are built for the interpreter, by the name of their module. */
+  /** Parts in C by their original path, including the ABI tag. */
   readonly extensions: ReadonlyMap<string, Uint8Array>;
   /** Parts that are built for another Python or another machine. */
   readonly foreign: readonly string[];
@@ -15,11 +15,8 @@ export interface UsedPackages {
 
 const IMPORTS = /(?:^|[:;])[ \t]*(?:from[ \t]+(\w+)|import[ \t]+([\w., \t]+))/gm;
 const COMPILED = /\.(?:so|pyd|dylib)$/;
-/**
- * As CPython names what is built for it (`scripts/cpython-interpreter/extension.py`). The second name is for any version, and
- * the same on each machine.
- */
-const EXTENSION = /\.(?:cpython-314-wasm32-wasi|abi3)\.so$/;
+/** CPython's platform suffix, stable ABI and tagless form. Other interpreter tags stay foreign. */
+const EXTENSION = /(?:^|\/)[^/.]+(?:\.(?:cpython-314-wasm32-wasi|abi3))?\.so$/;
 const WASM = [0x00, 0x61, 0x73, 0x6d];
 const INFORMATION = /^[^/]+\.dist-info\//;
 
@@ -73,13 +70,10 @@ export function usedPackages(sources: readonly string[], installed: InstalledFil
   return {
     names: [...used].sort(),
     files: new Map(included.map((path) => [path, installed.get(path)!])),
-    extensions: new Map([...extensions].map(([path, data]) => [moduleNameOf(path), data])),
+    extensions,
     foreign: compiled.filter((path) => !extensions.has(path)),
   };
 }
-
-/** `regex._regex` for `regex/_regex.cpython-314-wasm32-wasi.so`. */
-const moduleNameOf = (path: string): string => path.replace(EXTENSION, "").replaceAll("/", ".");
 
 interface Distribution {
   readonly id: string;

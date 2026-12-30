@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as path from "path";
 import type { CompileOptions } from "./index.js";
-import { virtualFilename } from "./shared/contracts/virtual-filename.js";
+import { projectGuestFilename } from "./resolve/keyed-project-graph.js";
 import { SES_PACKAGE } from "./shared/contracts/ses-package.js";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { resolveCjsLoaderGraph } from "./resolve/cjs-loader-graph.js";
@@ -17,7 +17,7 @@ export function projectGraphRoot(entry: string): string {
 export function projectGuestFiles(root: string, keys: ReadonlyMap<string, string>): Record<string, string> {
   const paths: Record<string, string> = {};
   for (const [file, key] of keys) {
-    const guest = virtualFilename(path.relative(root, file).split(path.sep).join("/"));
+    const guest = projectGuestFilename(root, file);
     if (guest) paths[key] = guest;
   }
   return paths;

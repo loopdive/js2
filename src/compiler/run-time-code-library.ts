@@ -2,6 +2,7 @@
 /** (#10218) The library that gives texts to QuickJS, and brings the engine into a program that has it. */
 import { globalNamesIn, holdsTextRunner, runTimeTextIn } from "../ir/eval/run-time-text.js";
 import { RUN_IN_FUNCTION, RUN_TEXTS } from "../shared/contracts/engine-abi.js";
+import { filesOfProgram } from "../shared/contracts/node-library-files.js";
 import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
 import { GUEST, RUN_TIME_CODE, RUN_TIME_CODE_REFUSED } from "../stdlib/generated/run-time-code-library.js";
 import type { ts } from "../ts-api.js";
@@ -18,15 +19,20 @@ interface RunTimeCode {
   readonly engine?: Uint8Array;
 }
 
-/** What the program of `sources` needs to run code that only run time knows, unless it certainly has none. */
+/** What the program of `files` needs to run code that only run time knows, unless it certainly has none. */
 export async function runTimeCode(
-  sources: readonly ts.SourceFile[],
+  files: readonly ts.SourceFile[],
   isAllowed: boolean,
 ): Promise<RunTimeCode | undefined> {
-  const [at] = sources.flatMap((source) => runTimeTextIn(source) ?? []);
+  // Node's library holds `Function` among all other built-ins, and runs no text.
+  const [at] = filesOfProgram(files).flatMap((source) => runTimeTextIn(source) ?? []);
   if (!at) return undefined;
   if (!isAllowed) return { at, library: supplyOf(RUN_TIME_CODE_REFUSED) };
-  return { at, library: libraryFor(sources), engine: await loadEngine() };
+  return {
+    at,
+    library: libraryFor(files.filter(({ isDeclarationFile }) => !isDeclarationFile)),
+    engine: await loadEngine(),
+  };
 }
 
 let engine: Uint8Array | undefined;

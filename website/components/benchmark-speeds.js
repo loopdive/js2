@@ -3,10 +3,19 @@
 // The homepage's summary of a series: speed of compiled programs relative to V8, cold beside warm. All figures come from
 // the files CI publishes (benchmark-speed-data.js). Without a view it lists every row, a failed one with the reason. While
 // no program is near V8, the view "near-v8" has nothing to show and the element is `hidden`, so that the page can leave
-// out its group. <benchmark-targets> chooses which targets it shows.
+// out its group. <benchmark-targets> chooses which lanes it shows.
 import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
-import { comparable, groupBy, lanesFor, medians, nearV8, notMeasured, SERIES } from "./benchmark-speed-data.js";
-import { whenTargetChosen } from "./benchmark-targets.js";
+import {
+  comparable,
+  groupBy,
+  lacksChosen,
+  lanesFor,
+  medians,
+  nearV8,
+  notMeasured,
+  SERIES,
+} from "./benchmark-speed-data.js";
+import { whenChosen } from "./benchmark-targets.js";
 
 const VIEWS = {
   all: (rows) => rows,
@@ -89,7 +98,7 @@ class BenchmarkSpeeds extends HTMLElement {
     const content = element("div");
     this.attachShadow({ mode: "open" }).append(element("style", "", STYLE), content);
     const loaded = this._load();
-    whenTargetChosen(async (target) => this._show(content, await loaded, target));
+    whenChosen(async (choice) => this._show(content, await loaded, choice));
   }
 
   /** The rows, or a message in their place. */
@@ -105,14 +114,18 @@ class BenchmarkSpeeds extends HTMLElement {
     }
   }
 
-  _show(content, { rows, message }, target) {
+  _show(content, { rows, message }, choice) {
     const view = this.getAttribute("view") ?? "all";
-    const measured = rows && lanesFor(target, rows);
-    const shown = measured && VIEWS[view](measured);
+    if (!rows?.length) return content.replaceChildren(element("p", "message", message ?? "Not measured yet."));
+    const measured = lanesFor(choice, rows);
+    const shown = VIEWS[view](measured);
     // "near-v8" says nothing about a series that has no program there.
-    this.hidden = shown?.length === 0 && view === "near-v8" && (target === null || measured.length > 0);
-    const text = message ?? `${notMeasured(target)}.`;
-    content.replaceChildren(shown?.length > 0 ? table(shown) : element("p", "message", text));
+    this.hidden = shown.length === 0 && view === "near-v8" && measured.length > 0;
+    const lacking = shown.length === 0 || lacksChosen(choice, rows);
+    content.replaceChildren(
+      ...(shown.length > 0 ? [table(shown)] : []),
+      ...(lacking ? [element("p", "message", `${notMeasured(choice)}.`)] : []),
+    );
   }
 }
 

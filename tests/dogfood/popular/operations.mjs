@@ -36,6 +36,9 @@ function whichProbe(path) {
   });
 }
 
+// Observe constructor arguments in a separate Node process. Keep the driver identical.
+const profiledProbe = (...args) => Object.freeze({ ...probe(...args), observeFunctions: true });
+
 export const popularSpecs = {
   semver: probe("semver.major(version)", ["3.2.1", "12.5.0", "1.0.0-beta.3"], (p, s) => p.major(s)),
   minimatch: probe(
@@ -99,7 +102,7 @@ export const popularSpecs = {
   ),
   "emoji-regex": probe("emojiRegex().test(text)", ["🎉", "hello", "🐈"], (p, s) => Number(p().test(s))),
   "wrap-ansi": probe("wrapAnsi(text, 5).length", ["ab cd ef", "ab", "longer line"], (p, s) => p(s, 5).length),
-  ajv: probe("Ajv.validate(string schema)", ["a", "abc", "longer"], (p, s) =>
+  ajv: profiledProbe("Ajv.validate(string schema)", ["a", "abc", "longer"], (p, s) =>
     Number(new p().validate({ type: "string", minLength: 3 }, s)),
   ),
   "eslint-visitor-keys": probe(
@@ -133,18 +136,21 @@ export const popularSpecs = {
     },
     true,
   ),
-  "source-map": probe(
-    "SourceNode.toString().length",
-    ["x", "f()", "a+b;"],
-    (p, s) => new p.SourceNode(1, 0, "a.js", s).toString().length,
-    true,
-  ),
+  // The published entry initializes read-wasm.js, which requires fs even for SourceNode (#10279).
+  "source-map": Object.freeze({
+    platform: "node",
+    privateFs: true,
+    ...probe(
+      "SourceNode.toString().length",
+      ["x", "f()", "a+b;"],
+      (p, s) => new p.SourceNode(1, 0, "a.js", s).toString().length,
+      true,
+    ),
+  }),
   which: whichProbe(whichPath),
   "react-is": probe("isValidElementType(type)", ["div", "", "main"], (p, s) => Number(p.isValidElementType(s || null))),
-  postcss: probe(
-    "postcss.parse(css).nodes.length",
-    ["a{}", "b{}c{}", "/* x */ a{} b{}"],
-    (p, s) => p.parse(s).nodes.length,
+  postcss: privateNodeSpec(
+    probe("postcss.parse(css).nodes.length", ["a{}", "b{}c{}", "/* x */ a{} b{}"], (p, s) => p.parse(s).nodes.length),
   ),
   zod: probe(
     "z.string().min(2).safeParse",
@@ -232,3 +238,8 @@ export const popularSpecs = {
     true,
   ),
 };
+
+/** Package entries and performance drivers share the same instance-local Node modules. */
+export function privateNodeSpec(spec) {
+  return Object.freeze({ ...spec, privateFs: true, platform: "node" });
+}

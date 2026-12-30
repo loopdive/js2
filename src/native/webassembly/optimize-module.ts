@@ -6,7 +6,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ClangNeeds, findClang, run } from "../clang.js";
+import { type ClangNeeds, type LlvmObjects, run, selectClang } from "../clang.js";
 import { decodeModule } from "../decode-module.js";
 import { moduleNames } from "../module-to-llvm.js";
 import { joinObject } from "./join-object.js";
@@ -14,7 +14,7 @@ import { moduleText } from "./module-text.js";
 import { TailCalls } from "./tail-calls.js";
 import { wasmMachine } from "./wasm-machine.js";
 
-/** Apple's own clang makes no WebAssembly, and older ones than 18 are not tested. */
+/** Some clang builds lack the WebAssembly target, including older Apple releases. */
 const NEEDS: ClangNeeds = {
   oldest: 18,
   target: "wasm32",
@@ -28,6 +28,8 @@ const FLAGS = [
   "-c",
   // The module has no library to call.
   "-fno-builtin",
+  // Without atomics LLVM can replace a read-modify-write with a load and a store.
+  "-matomics",
   "-mbulk-memory",
   "-mmultivalue",
   "-mnontrapping-fptoint",
@@ -35,29 +37,49 @@ const FLAGS = [
   "-msign-ext",
   "-msimd128",
   "-mtail-call",
-  ...["-Xclang", "-target-abi", "-Xclang", "experimental-mv"],
+  "-Xclang",
+  "-target-abi",
+  "-Xclang",
+  "experimental-mv",
   // A table for a `switch` would be data, and the program's memory has no room for any.
-  ...["-mllvm", "-switch-to-lookup=false"],
+  "-mllvm",
+  "-switch-to-lookup=false",
 ];
 
 export type LlvmLevel = "-O1" | "-O2" | "-Oz";
 
-/** The clang that `optimizeModule` runs, `wanted` if that will do. */
-export const findLlvm = (wanted = process.env.CC?.trim()): string => findClang(wanted, NEEDS);
+/** Apple clang 21 extracts cold blocks with out parameters passed on a stack in the program's memory.
+ * The module has no space for an LLVM stack. Raise the extraction cost above any practical benefit. */
+export function llvmTool(wanted = process.env.CC?.trim()) {
+  const chosen = selectClang(wanted, NEEDS);
+  const flags = chosen.version.includes("Apple clang")
+    ? [...FLAGS, "-mllvm", "-hotcoldsplit-threshold=1000000"]
+    : FLAGS;
+  return { ...chosen, flags };
+}
 
-/** `binary`, a module that keeps its objects in linear memory, with LLVM's functions in the place of its own. */
-export function optimizeModule(binary: Uint8Array, level: LlvmLevel, compiler = findLlvm()): Uint8Array {
-  const module = decodeModule(binary);
-  const tailCalls = new TailCalls();
-  const names = moduleNames(module, () => wasmMachine(tailCalls));
-  const { text, cells } = moduleText(module, names, tailCalls);
+function compileObject(text: string, level: LlvmLevel, { compiler, flags }: LlvmObjects["tool"]) {
   const folder = mkdtempSync(join(tmpdir(), "js2-llvm-"));
   try {
     const [source, object] = [join(folder, "module.ll"), join(folder, "module.o")];
     writeFileSync(source, text);
-    run(compiler, [...FLAGS, level, source, "-o", object]);
-    return joinObject(module, names, cells, readFileSync(object));
+    run(compiler, [...flags, level, source, "-o", object]);
+    return readFileSync(object);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+}
+
+/** Only the functions go to clang. Always join them with the current module's data and exports. */
+export function optimizeModule(binary: Uint8Array, level: LlvmLevel, objects?: LlvmObjects): Uint8Array {
+  const tool = objects?.tool ?? llvmTool();
+  const module = decodeModule(binary);
+  const tailCalls = new TailCalls();
+  const names = moduleNames(module, () => wasmMachine(tailCalls));
+  const { text, cells } = moduleText(module, names, tailCalls);
+  const known = objects?.read(text, level);
+  const object = known ?? compileObject(text, level, tool);
+  const result = joinObject(module, names, cells, object);
+  if (!known) objects?.write(text, level, object);
+  return result;
 }

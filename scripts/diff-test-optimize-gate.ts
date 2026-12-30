@@ -25,50 +25,23 @@
 //   1 — at least one program's outcome regressed under optimization
 //   2 — internal error (missing report, parse error)
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
-
-type Outcome = "match" | "mismatch" | "compile_error" | "runtime_error" | "v8_error" | "malformed_wasm";
-interface FileResult {
-  file: string;
-  outcome: Outcome;
-  error?: string;
-}
-interface Summary {
-  total: number;
-  match: number;
-  mismatch: number;
-  results: FileResult[];
-}
-
-function load(rel: string): Summary {
-  try {
-    return JSON.parse(readFileSync(resolve(ROOT, rel), "utf-8")) as Summary;
-  } catch (e: unknown) {
-    console.error(`Failed to read ${rel}: ${(e as Error).message}`);
-    console.error("Run `npx tsx scripts/diff-test.ts` and `DIFF_TEST_OPTIMIZE=1 npx tsx scripts/diff-test.ts` first.");
-    process.exit(2);
-  }
-}
+import { type FileResult, type Outcome, readReport } from "./diff-test-report.ts";
 
 /** An error outcome means the binary failed to compile/instantiate/run. */
 function isError(o: Outcome): boolean {
-  return o === "compile_error" || o === "runtime_error";
+  return o === "compile_error" || o === "runtime_error" || o === "malformed_wasm";
 }
 
-const unopt = load("benchmarks/results/diff-test.json");
-const opt = load("benchmarks/results/diff-test-optimize.json");
+const unopt = readReport("benchmarks/results/diff-test.json");
+const opt = readReport("benchmarks/results/diff-test-optimize.json");
 
 const unoptByFile = new Map<string, FileResult>();
 for (const r of unopt.results) unoptByFile.set(r.file, r);
 
 const regressions: { file: string; was: Outcome; now: Outcome; error?: string }[] = [];
 for (const optR of opt.results) {
-  const unoptR = unoptByFile.get(optR.file);
-  if (!unoptR) continue; // new file only in opt lane — shouldn't happen (same corpus)
+  // Both reports name each corpus program exactly once.
+  const unoptR = unoptByFile.get(optR.file)!;
   if (unoptR.outcome === optR.outcome) continue; // identical outcome — fine
 
   // The outcome differs. Flag it as a regression when optimization made things
@@ -105,5 +78,5 @@ if (regressions.length > 0) {
   process.exit(1);
 }
 
-console.log("✓ Optimized output matches unoptimized output on every corpus program. Safe to merge.");
+console.log("✓ No outcome regressions under optimization. Safe to merge.");
 process.exit(0);

@@ -15,6 +15,7 @@ const interpreter = {
 /** Built by `scripts/cpython-interpreter/extension.py` from the files beside it. */
 const FILE = "tally.cpython-314-wasm32-wasi.so";
 const tally = read(`tests/fixtures/python/extension/${FILE}`);
+const duo = read("tests/fixtures/python/multiphase/duo.abi3.so");
 const text = (value: string) => () => new TextEncoder().encode(value);
 
 const compile = (
@@ -72,18 +73,21 @@ print(words.tally.__name__, words.Mark.__hash__)
     });
   });
 
-  it("imports what only a system with files and a network has", async () => {
+  it("maps guest memory while keeping the filesystem and network restrictions", async () => {
     const program = `
 import mmap, os, ssl
 print(ssl.Purpose.SERVER_AUTH.shortname, open(os.devnull, "w").write("text"), repr(open(os.devnull).read()))
-for call in (ssl.create_default_context, lambda: mmap.mmap(-1, 10), lambda: open("new", "w")):
+with mmap.mmap(-1, 10) as memory:
+    memory[:4] = b'maps'
+    print(memory[:4])
+for call in (ssl.create_default_context, lambda: open("new", "w")):
     try: call()
     except OSError as error: print(error)
 `;
     const { binary } = await compile(program, {});
     expect((await runPython(binary)).output).toBe(
-      "serverAuth 4 ''\n[Errno 1] none: a js2 program has no network\n" +
-        "a js2 program cannot map files into memory\n[Errno 69] Read-only file system: 'new'\n",
+      "serverAuth 4 ''\nb'maps'\n[Errno 1] none: a js2 program has no network\n" +
+        "[Errno 69] Read-only file system: 'new'\n",
     );
   });
 
@@ -106,11 +110,102 @@ for call in (ssl.create_default_context, lambda: mmap.mmap(-1, 10), lambda: open
     expect((await runPython(binary)).output).toBe("none\n");
   });
 
+  it("#10397 loads multiple initializers from the same package file across the snapshot", async () => {
+    const program = `from words import duo
+import ctypes, importlib.util, os, sys
+from importlib.machinery import ExtensionFileLoader
+def load(name, path):
+    loader = ExtensionFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+path = duo.__spec__.origin
+print(path, duo.__file__ == path, isinstance(duo.__loader__, ExtensionFileLoader))
+print("words.duo" in sys.builtin_module_names, duo.order, open(path, "rb").read(4).hex())
+os.symlink(path, "/tmp/link.so")
+for name, filename in (("other.extra", path), ("café", "/tmp/link.so"), ("extra", path)):
+    module = load(name, filename)
+    print(module.__name__, module.__file__, module.order)
+with open("/tmp/copy.so", "wb") as target:
+    target.write(open(path, "rb").read())
+for name, filename in (("missing", path), ("tally", path), ("extra", "/tmp/copy.so")):
+    try: load(name, filename)
+    except ImportError: print("missing", name)
+for library, symbol in ((ctypes.pythonapi, "PyInit_extra"), (ctypes.CDLL(path), "Py_GetVersion")):
+    try: library[symbol]
+    except AttributeError: print("private", symbol)
+import tally
+print(tally.name())`;
+    const { binary } = await compile(program, {
+      "words/__init__.py": text(""),
+      "words/duo.abi3.so": () => duo,
+      [FILE]: () => tally,
+    });
+    expect(await runPython(binary)).toMatchObject({
+      output: [
+        "/packages/words/duo.abi3.so True True",
+        "False 1 0061736d",
+        "other.extra /packages/words/duo.abi3.so 2",
+        "café /tmp/link.so 3",
+        "extra /packages/words/duo.abi3.so 4",
+        "missing missing",
+        "missing tally",
+        "missing extra",
+        "private PyInit_extra",
+        "private Py_GetVersion",
+        "none",
+        "",
+      ].join("\n"),
+      errorOutput: "",
+    });
+  });
+
+  it("#10397 resolves untagged libraries by the guest working directory", async () => {
+    const program = `from words import duo
+import ctypes, os
+os.chdir("/packages/words")
+handle = ctypes.CDLL("./duo.so")
+print(duo.__file__, handle._handle == ctypes.CDLL(duo.__file__)._handle)
+print(bool(handle.PyInit_extra))
+os.chdir("/tmp")
+try: ctypes.CDLL("./duo.so")
+except OSError: print("no match")`;
+    const { binary } = await compile(program, { "words/__init__.py": text(""), "words/duo.so": () => duo });
+    expect(await runPython(binary)).toMatchObject({
+      output: "/packages/words/duo.so True\nTrue\nno match\n",
+      errorOutput: "",
+    });
+  });
+
+  it("#10397 keeps separate images for identical libraries beside the program and in a package", async () => {
+    const program = `import duo
+from words import duo as installed
+print(duo.__file__, installed.__file__, duo.order, installed.order)`;
+    const { binary } = await compile(
+      program,
+      { "words/__init__.py": text(""), "words/duo.abi3.so": () => duo },
+      { "duo.abi3.so": () => duo },
+    );
+    expect((await runPython(binary)).output).toBe("/program/duo.abi3.so /packages/words/duo.abi3.so 1 1\n");
+  });
+
+  it("#10397 rejects an initializer with the wrong Wasm signature before the guest calls it", async () => {
+    const invalid = Buffer.from(duo);
+    const step = "__wasm_apply_data_relocs";
+    const offset = invalid.indexOf(step);
+    expect(offset).toBeGreaterThan(0);
+    invalid.write("PyInit_invalid".padEnd(step.length, "_"), offset);
+    await expect(compile("import duo\n", { "duo.abi3.so": () => invalid })).rejects.toThrow(
+      /PyInit_invalid.*must take no arguments and return a Python object pointer/,
+    );
+  });
+
   it("names what a part needs and the interpreter lacks", async () => {
     const renamed = Buffer.from(tally);
     renamed.write("PyList_Sizf", renamed.indexOf("PyList_Size"));
     await expect(compile("import tally\n", { [FILE]: () => renamed })).rejects.toThrow(
-      "tally needs functions that the interpreter does not have: PyList_Sizf",
+      `${FILE} needs functions that the interpreter does not have: PyList_Sizf`,
     );
   });
 });

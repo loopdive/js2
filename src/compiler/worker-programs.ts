@@ -8,7 +8,9 @@ import { withCustomSection } from "../emit/wasm-sections.js";
 import { tryOut } from "../ir/eval/trial/trial-run.js";
 import { Obj, truth } from "../ir/eval/trial/values.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
+import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 import {
+  isWorkerThreadsModule,
   SHARED_BYTES_SECTION,
   THREAD_PLACES,
   THREAD_PROGRAM_SECTION,
@@ -25,7 +27,7 @@ import { EXCEPTION_LIBRARY } from "./web-library.js";
 
 const NAMES_MODULE = new RegExp(`\\bworker_threads\\b|\\b${WORKER_THREADS_GLOBAL}\\b`);
 const isModuleName = (node: ts.Node | undefined): boolean =>
-  node !== undefined && ts.isStringLiteralLike(node) && /^(?:node:)?worker_threads$/.test(node.text);
+  node !== undefined && ts.isStringLiteralLike(node) && isWorkerThreadsModule(node.text);
 
 /** Where a program starts another that nobody knows. */
 export interface UnknownWorker {
@@ -119,12 +121,14 @@ function withGlobal(source: ts.SourceFile): string {
   const edits: { readonly node: ts.Node; readonly text: string }[] = [];
   let hadImport = false;
   const visit = (node: ts.Node): void => {
-    if (declaresRequire(node)) return;
     if (ts.isImportDeclaration(node) && isModuleName(node.moduleSpecifier)) {
       const text = bindingsOf(node.importClause);
       if (text === undefined) return;
       hadImport = true;
       edits.push({ node, text });
+    } else if (declaresRequire(node)) {
+      // A local require shadows calls, never static imports of the worker library.
+      if (ts.isSourceFile(node)) node.statements.filter(ts.isImportDeclaration).forEach(visit);
     } else if (isRequire(node)) edits.push({ node, text: WORKER_THREADS_GLOBAL });
     else ts.forEachChild(node, visit);
   };
@@ -162,13 +166,20 @@ function bindingsOf(clause: ts.ImportClause | undefined): string | undefined {
   const { name, namedBindings } = clause;
   const wholes = [name, namedBindings && ts.isNamespaceImport(namedBindings) ? namedBindings.name : undefined];
   const parts = namedBindings && ts.isNamedImports(namedBindings) ? namedBindings.elements : [];
-  const values = parts.filter(({ isTypeOnly }) => !isTypeOnly);
-  const imported = values.map((part) => [(part.propertyName ?? part.name).text, part.name.text] as const);
-  if (!imported.every(([from]) => WORKER_THREADS_NAMES.includes(from))) return undefined;
-  const members = imported.map(([from, to]) => (from === to ? to : `${from}: ${to}`));
-  return [...wholes.flatMap((whole) => whole?.text ?? []), ...(members.length ? [`{ ${members.join(", ")} }`] : [])]
-    .map((binding) => `const ${binding} = ${WORKER_THREADS_GLOBAL};`)
-    .join(" ");
+  const bind = (binding: string) => `const ${binding} = ${WORKER_THREADS_GLOBAL};`;
+  const declarations = wholes.flatMap((whole) => (whole ? [bind(whole.text)] : []));
+  const members: string[] = [];
+  for (const part of parts) {
+    if (part.isTypeOnly) continue;
+    const from = (part.propertyName ?? part.name).text;
+    const to = part.name.text;
+    // The CommonJS linker can append the import after its first call. A function declaration is hoisted.
+    if (from === LOADER_EXPORT) declarations.push(`function ${to}() { return ${WORKER_THREADS_GLOBAL}; }`);
+    else if (WORKER_THREADS_NAMES.includes(from)) members.push(from === to ? to : `${from}: ${to}`);
+    else return undefined;
+  }
+  if (members.length) declarations.push(bind(`{ ${members.join(", ")} }`));
+  return declarations.join(" ");
 }
 
 function workerTexts(source: ts.SourceFile): Pick<ThreadedSource, "texts" | "unknown"> {

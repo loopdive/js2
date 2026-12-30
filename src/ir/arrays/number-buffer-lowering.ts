@@ -31,7 +31,10 @@ import { asVal, irDynamic, type IrType, irVal, type IrValueId } from "../nodes.j
 
 /** The resolver's number buffers, on the lane that has them. */
 export interface NumberBufferResolver extends NonNullable<NumberMemoryHost["resolver"]> {
-  readonly numberVectors?: Pick<SourceNumberVectors, "buffers" | "equatesMissing" | "isDynamic">;
+  readonly numberVectors?: Pick<
+    SourceNumberVectors,
+    "buffers" | "columnOf" | "scanOf" | "scanWrite" | "equatesMissing" | "isDynamic"
+  >;
 }
 
 /** A read of an integer out of a buffer, whose ToInt32 needs no conversion: a missing element is 0. */
@@ -82,6 +85,14 @@ export function lowerNumberBufferRead(
   access: ts.ElementAccessExpression | ts.PropertyAccessExpression,
   host: NumberBufferLoweringHost,
 ): IrValueId | undefined {
+  const projected = host.resolver?.numberVectors?.columnOf(access);
+  if (projected) {
+    const { row, column } = projected;
+    host.checkInitialized(row.expression);
+    const key = host.lowerKey(row).key;
+    if (typeof column === "number") return host.builder.emitConst({ kind: "f64", value: column }, F64);
+    return host.builder.emitBufferGet(column, toInt32(toNumber(key, host.builder), host.builder));
+  }
   const found = host.resolver?.numberVectors?.buffers.accessOf(access);
   if (!found) return undefined;
   const { builder } = host;

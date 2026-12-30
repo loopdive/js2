@@ -128,8 +128,7 @@ describe("#7020 — a TS tuple read through `any` is an array", () => {
     export function arrStillArray(): number { return isArr(["x"]); }
   `;
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("Array.isArray answers true, and the rows spread through the it.each gate", async () => {
+  it("Array.isArray answers true, and the rows spread through the it.each gate", async () => {
     const ex = await instantiate(TUPLES, "tuples.ts");
     expect(ex.tupleIsArray!()).toBe(1);
     expect(ex.eachSpreads!()).toBe(1);

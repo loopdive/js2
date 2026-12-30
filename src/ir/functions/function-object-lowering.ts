@@ -21,6 +21,8 @@ import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowe
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { isRegExpMethod, lowerRegExpMethodCall, probeRegExpMethod } from "../regexp/regexp-method-call-lowering.js";
 import { lowerRegExpLiteralReplaceNoMatch } from "../regexp/regexp-literal-replace-lowering.js";
+import { lowerRegExpFactory } from "../regexp/regexp-factory.js";
+import type { RegExpBuildAnswers } from "../regexp/regexp-literal-admission.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
@@ -65,8 +67,8 @@ import {
   namesGlobalProperty,
   realmIntrinsicRead,
 } from "../bindings/identifier-read.js";
-import { checkerOracleOf } from "../modules/module-bindings.js";
-import type { IrFromAstResolver } from "../from-ast.js";
+import { checkerOracleOf, isStatementDynamicModuleCall } from "../modules/module-bindings.js";
+import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { guardedMemberRead, type GuardedKeyContext } from "../dynamic/guarded-keys.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
@@ -104,6 +106,7 @@ export function projectFunctionValueLoweringPlans(source: FunctionValueLoweringP
 }
 
 export interface FunctionObjectLoweringHost extends GuardedKeyContext {
+  readonly resolver?: GuardedKeyContext["resolver"] & RegExpBuildAnswers;
   readonly funcName: string;
   readonly ownerUnitId: IrUnitId;
   readonly dynamicCarrierIsExternref: () => boolean;
@@ -599,7 +602,7 @@ export function dynamicStoreOperand(
     | "member-store"
     | "member receiver"
     | "construct argument"
-    | "Object static argument"
+    | "realm static argument"
     | "conversion operand"
     | "array element"
     | "iterable"
@@ -628,7 +631,8 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
   const args = expr.arguments ?? [];
   if (!hasSpreadArgument(expr)) {
-    const made = cx.builder.emitDynConstruct(callee, args.map(lower));
+    const values = args.map(lower);
+    const made = lowerRegExpFactory(expr, cx, callee, values) ?? cx.builder.emitDynConstruct(callee, values);
     if (cx.makesTemporary(expr)) cx.builder.emitObjectTemporary(made);
     return made;
   }
@@ -723,14 +727,19 @@ export function dynamicMemberRead(
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   receiver: IrValueId,
   cx: FunctionObjectLoweringHost,
+  evaluatedKey?: IrValueId,
 ): IrValueId {
   const sealed = cx.sealedSites?.member(access);
   if (ts.isPropertyAccessExpression(access))
     return sealed ? sealed.readDynamic(cx.builder, receiver) : namedMemberRead(cx.builder, receiver, access.name.text);
-  const key = dynamicMemberKey(access, cx);
+  const key = evaluatedKey ?? dynamicMemberKey(access, cx);
   return sealed
     ? sealed.readDynamic(cx.builder, receiver, key)
     : guardedMemberRead(receiver, access.argumentExpression, key, cx);
+}
+
+export function memberCallCandidate(access: ts.PropertyAccessExpression | ts.ElementAccessExpression) {
+  return prototypeMethodCandidate(access) ?? borrowedMethodCandidate(access);
 }
 
 export function lowerFunctionObjectMemberCall(
@@ -795,13 +804,7 @@ export function lowerDynamicMemberCall(
   const receiver = evaluateReceiver();
   const read = () => dynamicMemberRead(access, receiver, cx);
   const ordinary = (method: IrValueId) =>
-    nativeClosureCall(
-      method,
-      receiver,
-      expr.arguments,
-      cx,
-      prototypeMethodCandidate(access) ?? borrowedMethodCandidate(access),
-    );
+    nativeClosureCall(method, receiver, expr.arguments, cx, memberCallCandidate(access));
   // (#10199) A built-in method is told by the read of its name, which is another one for a struct.
   const isStruct = cx.sealedSites?.isStructInCall(expr, cx.builder, receiver);
   if (isStruct !== undefined)
@@ -868,6 +871,22 @@ export function lowerPreparedValueCallee(
   if (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))
     return undefined;
   return lowerBindingCall(expr, undefined, host());
+}
+
+/** Whether the call must fetch a dynamic module binding before dispatch. */
+export function readsDynamicModuleCallee(
+  call: ts.CallExpression,
+  name: ts.Identifier,
+  binding: ScopeBinding | undefined,
+  lane: boolean,
+  cx: { readonly resolver?: IrFromAstResolver; readonly directCalls?: ReadonlyMap<ts.CallExpression, unknown> },
+): boolean {
+  const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
+  return (
+    (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
+    !cx.directCalls?.has(call) &&
+    (lane ? inHome(name) : isStatementDynamicModuleCall(call, inHome))
+  );
 }
 
 /**

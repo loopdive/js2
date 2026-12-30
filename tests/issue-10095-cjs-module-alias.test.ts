@@ -34,7 +34,7 @@ function loader({
   const source = ts.createSourceFile("example.cjs", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const names = requiredSpecifiers(wrapperNames(source));
   const linked = new Set([...names].filter((name) => name === "util"));
-  const links = { linked, entryIsEsModule: true, freshModule };
+  const links = { linked, freshModule };
   return lazy ? loadedCommonJs(source, links, undefined) : evaluatedCommonJs(source, links);
 }
 

@@ -36,6 +36,21 @@ function run(failing: string[] = [], ...args: string[]) {
 }
 
 describe("#8985 quality ratchets before the push", () => {
+  it("fails when xargs cannot dispatch the checks", () => {
+    const runner = join(bin, "xargs");
+    writeFileSync(runner, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    try {
+      const { status, stderr } = spawnSync("sh", [SCRIPT, "origin/main"], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      });
+      expect(status).toBe(1);
+      expect(stderr).toContain("could not run all checks");
+    } finally {
+      rmSync(runner);
+    }
+  });
+
   it("runs every gate once, against the given main ref", () => {
     const { status, stdout, calls } = run();
     expect({ status, stdout }).toEqual({ status: 0, stdout: "" });

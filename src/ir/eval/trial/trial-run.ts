@@ -16,7 +16,7 @@ import { validSloppyScript } from "../literal-eval-site.js";
 import { Expressions, type Run } from "./expressions.js";
 import { MAX_DEPTH, MAX_ROUNDS, MAX_STEPS } from "./limits.js";
 import { Scope } from "./scope.js";
-import { type BuiltIn, type Fn, List, truth, type Unknown, UNKNOWN, type Value } from "./values.js";
+import { BuiltIn, type Fn, List, truth, type Unknown, UNKNOWN, type Value } from "./values.js";
 
 type DynamicCodeSite = ts.CallExpression | ts.NewExpression;
 
@@ -42,10 +42,10 @@ interface Ending {
 /** The run has taken all the steps it may. */
 class Exhausted extends Error {}
 
-/** Runs `file`, and then each of its functions that nothing called. */
-export function tryOut(file: ts.SourceFile, reach: Reach): void {
+/** Runs `file`, and by default each uncalled function. `observe` reports one more global as a built-in for this run. */
+export function tryOut(file: ts.SourceFile, reach: Reach, includeUncalled = true, observe?: string): void {
   try {
-    new TrialRun(reach, file).runFile();
+    new TrialRun(reach, file, observe).runFile(includeUncalled);
   } catch (error) {
     // What was reached until then is worth as much.
     if (!(error instanceof Exhausted)) throw error;
@@ -65,16 +65,19 @@ class TrialRun implements Run {
   constructor(
     readonly reach: Reach,
     private readonly file: ts.SourceFile,
+    observe?: string,
   ) {
+    if (observe) this.global.declare(observe, new BuiltIn(observe));
     this.expressions = new Expressions(this, file);
   }
 
-  runFile(): void {
+  runFile(includeUncalled: boolean): void {
     const { file, global: scope } = this;
     this.declareVars(file, scope);
     this.hoist(file.statements, scope);
     // The run goes on after a statement of the script that ends it.
     for (const statement of file.statements) this.apart(() => this.statement(statement, scope));
+    if (!includeUncalled) return;
     // A Map takes what is added while it is walked: the functions that these make.
     for (const fn of this.uncalled.values()) this.apart(() => this.runFunction(fn, [], UNKNOWN));
   }

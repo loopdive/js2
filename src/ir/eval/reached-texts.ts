@@ -55,19 +55,26 @@ export function reachedInFile(file: ts.SourceFile): ReachedInFile {
   return reached;
 }
 
-function reachedIn(file: ts.SourceFile): ReachedInFile {
+/** Exclude speculative calls of unused functions when deciding whether to link the runtime engine. */
+export const reachedInScript = (file: ts.SourceFile): ReachedInFile => reachedIn(file, false);
+
+function reachedIn(file: ts.SourceFile, includeUncalled = true): ReachedInFile {
   const rows = new Map<ts.Node, Row>();
-  tryOut(file, (site, { path }, args, caller, isInner) => {
-    const keyword = keywordOfName(path);
-    if (path !== "eval" && !keyword) return;
-    let row = rows.get(site);
-    if (!row) rows.set(site, (row = { texts: new Map(), keywords: new Set(), runs: new Map() }));
-    if (keyword && !isInner) row.keywords.add(keyword);
-    const texts = keyword ? convertedArguments(args, caller) : typeof args[0] === "string" ? [args[0]] : undefined;
-    if (!texts) return;
-    if (!isInner) row.texts.set(JSON.stringify(texts), texts);
-    row.runs.set(JSON.stringify([keyword, isInner, ...texts]), { keyword, texts, isInner });
-  });
+  tryOut(
+    file,
+    (site, { path }, args, caller, isInner) => {
+      const keyword = keywordOfName(path);
+      if (path !== "eval" && !keyword) return;
+      let row = rows.get(site);
+      if (!row) rows.set(site, (row = { texts: new Map(), keywords: new Set(), runs: new Map() }));
+      if (keyword && !isInner) row.keywords.add(keyword);
+      const texts = keyword ? convertedArguments(args, caller) : typeof args[0] === "string" ? [args[0]] : undefined;
+      if (!texts) return;
+      if (!isInner) row.texts.set(JSON.stringify(texts), texts);
+      row.runs.set(JSON.stringify([keyword, isInner, ...texts]), { keyword, texts, isInner });
+    },
+    includeUncalled,
+  );
   const isTable = ({ runs }: Row) => runs.size > MAX_TEXTS;
   const listed = [...rows.values()].filter(isTable).flatMap(({ runs }) => [...runs.values()]);
   const characters = listed.reduce((sum, { texts }) => sum + texts.join().length, 0);

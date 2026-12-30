@@ -46,6 +46,17 @@ export const consoleMethod =
 
 function consoleWrite(b: ObjectStaticBuilders, stream: Stream, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, args, argumentVector } = call;
+  // A fixed single argument needs no separator, format scan, or accumulator.
+  if (argumentVector === undefined && args.length === 1) {
+    const [text, newline, line] = Array.from({ length: 3 }, b.fresh);
+    return [
+      ...consoleText(b, instr, args[0]!, text, false),
+      b.text("\n", newline),
+      b.concat(text, newline, line),
+      ...printLine(b, stream, line),
+      b.intrinsic(instr, "js.value.undefined", [], result),
+    ];
+  }
   const output = b.slot("console line", { kind: "externref" });
   const [newline, line, stored, text] = Array.from({ length: 4 }, b.fresh);
   const append = (value: IrValueId, formats: Formats): IrInstr[] => {

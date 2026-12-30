@@ -2,7 +2,10 @@
 //
 // What `runtime-c.ts` uses of a system, for Linux and macOS. `wasi-c.ts` calls the functions of POSIX themselves.
 
-export const POSIX_C = String.raw`
+const FAULT_STACK = String.raw`  stack_t stack = {.ss_sp = fault_stack, .ss_size = sizeof fault_stack};
+  sigaltstack(&stack, 0);`;
+
+export const posixC = (threaded: boolean) => String.raw`
 #include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -32,14 +35,14 @@ COLD u8 *memory_range(u64 length) {
 COLD int memory_open(u8 *at, u64 length) { return mprotect(at, length, PROT_READ | PROT_WRITE); }
 
 /* Faults: the address tells an access outside a memory from an exhausted stack. */
-static u8 fault_stack[65536];
-static u8 *stack_top;
-static void on_fault(int number, siginfo_t *info, void *context) {
+static ${threaded ? "_Thread_local " : ""}u8 fault_stack[65536];
+static ${threaded ? "_Thread_local " : ""}u8 *stack_top;
+${threaded ? WORKER_STACK : ""}static void on_fault(int number, siginfo_t *info, void *context) {
   (void)context;
   u8 *at = info->si_addr;
   if (is_in_memory(at)) trap(OUT_OF_BOUNDS);
   struct rlimit limit;
-  if (getrlimit(RLIMIT_STACK, &limit) == 0 && at < stack_top &&
+  if (${threaded ? "stack_limit(&limit)" : "getrlimit(RLIMIT_STACK, &limit) == 0"} && at < stack_top &&
       (limit.rlim_cur == RLIM_INFINITY || (u64)(stack_top - at) < limit.rlim_cur + PAGE))
     trap(STACK_EXHAUSTED);
   signal(number, SIG_DFL);
@@ -52,8 +55,7 @@ static void on_missing_instruction(int number) {
 COLD void system_start(int *count, char ***list) {
   (void)count, (void)list;
   stack_top = (u8 *)__builtin_frame_address(0) + PAGE;
-  stack_t stack = {.ss_sp = fault_stack, .ss_size = sizeof fault_stack};
-  sigaltstack(&stack, 0);
+${FAULT_STACK}
   struct sigaction action;
   memset(&action, 0, sizeof action);
   action.sa_sigaction = on_fault;
@@ -63,5 +65,20 @@ COLD void system_start(int *count, char ***list) {
   signal(SIGILL, on_missing_instruction);
   /* Who writes to a closed pipe gets an error number, as in every host of WASI. */
   signal(SIGPIPE, SIG_IGN);
+}
+`;
+
+/* Signal dispositions belong to the process, but each pthread needs its own alternate stack.
+ * RLIMIT_STACK describes the main thread. The host chooses each worker's stack size. */
+const WORKER_STACK = String.raw`static _Thread_local size_t worker_bytes;
+static int stack_limit(struct rlimit *limit) {
+  if (!worker_bytes) return getrlimit(RLIMIT_STACK, limit) == 0;
+  limit->rlim_cur = worker_bytes;
+  return 1;
+}
+void js2_worker_stack(size_t size) {
+  worker_bytes = size;
+  stack_top = (u8 *)__builtin_frame_address(0);
+${FAULT_STACK}
 }
 `;

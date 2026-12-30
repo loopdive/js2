@@ -3,6 +3,8 @@
 import * as emitter from "../src/emit/binary.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { i32Const as n, localGet as get, ifEmpty } from "../src/runtime/wasmgc/values/emit-idioms.js";
+import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { NAME_HASH } from "../src/shared/contracts/ordinary-record-layout.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { expect, it, vi } from "vitest";
 import { REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER } from "../src/runtime/contracts/regexp-bytecode.js";
@@ -14,16 +16,29 @@ const indexed = (size: number) => "^(?:" + Array.from({ length: size }, (_, i) =
 // (#10082) A text that is no argument of its own is compiled by the constructor when it runs.
 const pattern = (source: string, flags = "") =>
   "new RegExp((0, " + JSON.stringify(source) + ")," + JSON.stringify(flags) + ")";
+const boundaryPattern = pattern(
+  "^(?:" + "a".repeat(255) + "|" + "b".repeat(256) + "|" + "c".repeat(258) + "|d|e|f|g|h)$",
+);
 const cases = {
+  packedLimit: "return +" + boundaryPattern + '.test("' + "a".repeat(255) + '");',
+  unpackedLimit: "return +" + boundaryPattern + '.test("' + "b".repeat(256) + '");',
+  longAlias: "return +" + boundaryPattern + '.test("cc");',
   below: "return +" + pattern(indexed(7)) + '.test("w0z");',
   minimum: "return +" + pattern(indexed(8)) + '.test("w0z");',
   maximum: "return +" + pattern(indexed(128)) + '.test("w0z");',
   above: "return +" + pattern(indexed(129)) + '.test("w0z");',
   emptyAndDuplicate: "return +" + pattern("^(?:|a|a|b|c|d|e|)$") + '.test("");',
   laterCollision: "return +" + pattern(indexed(8)) + '.test("w7z");',
-  // Same bucket and length, mismatching at opposite ends of a UTF-16 view.
-  initialCollision: "return +" + pattern(indexed(8)) + '.test("_70z_".slice(1, 4));',
-  finalCollision: "return +" + pattern(indexed(8)) + '.test("_w0:_".slice(1, 4));',
+  lastOrdinal: "return +" + pattern(indexed(128)) + '.test("w127z");',
+  oneUnit: "return +" + pattern("^(?:a|bb|cc|dd|ee|ff|gg|hh)$") + '.test("_a_".slice(1, 2));',
+  twoUnits: "return +" + pattern("^(?:a|bb|cc|dd|ee|ff|gg|hh)$") + '.test("_hh_".slice(1, 3));',
+  // The low bytes still spell w7z. Every UTF-16 unit must match in full.
+  highFirst: "return +" + pattern(indexed(8)) + '.test("_ŷ7z_".slice(1, 4));',
+  highLast: "return +" + pattern(indexed(8)) + '.test("_w7ź_".slice(1, 4));',
+  highMiddle: "return +" + pattern(indexed(8)) + '.test("_wķz_".slice(1, 4));',
+  // Same packed bucket and length, mismatching at opposite ends of a UTF-16 view.
+  initialCollision: "return +" + pattern(indexed(8)) + '.test("_;0z_".slice(1, 4));',
+  finalCollision: "return +" + pattern(indexed(8)) + '.test("_w0C_".slice(1, 4));',
   offsetHit: "return +" + pattern(indexed(8)) + '.test("_w7z_".slice(1, 4));',
   absentCollision: "return +" + pattern(indexed(8)) + '.test("w9z");',
   nonAscii: "return +" + pattern("^(?:a|é)$") + '.test("é");',
@@ -232,4 +247,50 @@ it("uses the bounded buckets and reuses captures only for the built-in indexed B
     expect(run(name), name).toBe(trailer ? 0 : 1);
     clear.value = 0;
   }
+}, 180_000);
+
+it("rejects an oversized exec-only input before hashing and matches long alternatives exactly", async ({
+  onTestFinished,
+}) => {
+  const emission = vi.spyOn(emitter, "emitBinary");
+  onTestFinished(() => {
+    emission.mockRestore();
+  });
+  const long = "b".repeat(256);
+  const driver = `
+    export function run(hit: number): number {
+      const match = ${boundaryPattern}.exec(hit ? "${long}" : "${long.repeat(4)}");
+      return match === null ? -1 : match[0].length + match.index;
+    }`;
+  const result = await compileMulti({ "driver.ts": driver }, "driver.ts", {
+    backend: "wasmgc",
+    target: "standalone",
+    allowJs: true,
+    optimize: false,
+    sourceMap: false,
+    skipSemanticDiagnostics: true,
+    deferTopLevelInit: true,
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+  });
+  if (!result.success) throw new Error(JSON.stringify(result.errors));
+  const captured = lastEmitted(emission);
+  if (!captured) throw Error("Missing Prepared module");
+  const mod = structuredClone(captured);
+  expect(mod.functions.some((fn) => fn.name === "__regexp_indexed_test")).toBe(false);
+  const search = mod.functions.find((fn) => fn.name === "__regex_search");
+  if (!search) throw Error("Missing RegExp search");
+  const increment = counter(mod, "hashedUnits");
+  walkInstructionDag(search.body, (op) => {
+    if (op.op !== "loop") return;
+    const multiply = op.body.findIndex((item) => item.op === "i32.const" && item.value === NAME_HASH.prime);
+    if (multiply >= 0) op.body.splice(multiply, 0, ...increment);
+  });
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
+  (exports.__module_init as (() => void) | undefined)?.();
+  const run = exports.run as (hit: number) => number;
+  const hashed = exports.hashedUnits as WebAssembly.Global;
+  expect(run(0)).toBe(-1);
+  expect(hashed.value).toBe(0);
+  expect(run(1)).toBe(long.length);
+  expect(hashed.value).toBe(long.length);
 }, 180_000);

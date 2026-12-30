@@ -21,7 +21,7 @@ import {
   NATIVE_STR_FIELD_LEN,
   type NativeStringLayout,
 } from "./string-layouts.js";
-import { copyFlat } from "./string-unit-copy.js";
+import { copyFlat, flatOr } from "./string-unit-copy.js";
 
 function flattenConsBody(
   layout: NativeStringLayout,
@@ -289,27 +289,11 @@ function returnKeptUnits({ consStrTypeIdx, nativeStrTypeIdx, anyStrTypeIdx }: Na
 }
 
 /** Preserve flat identity, including hashed strings and slices with a nonzero offset. */
-function flattenEntryBody(layout: NativeStringLayout, nonFlat: NeutralInstr[]): NeutralInstr[] {
-  const typeIdx = layout.nativeStrTypeIdx;
-  return [
-    { op: "local.get", index: 0 },
-    { op: "object.is", type: typeIdx },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "ref", typeIdx } },
-      then: [
-        { op: "local.get", index: 0 },
-        { op: "object.as", type: typeIdx },
-      ],
-      else: [...returnKeptUnits(layout), ...nonFlat],
-    },
-  ];
-}
-
 export function buildStringFlattenEntryDefinition(layout: NativeStringLayout, nonFlat: FuncHandle): NeutralFunction {
   return {
     locals: [],
-    body: flattenEntryBody(layout, [
+    body: flatOr(0, layout.nativeStrTypeIdx, [
+      ...returnKeptUnits(layout),
       { op: "local.get", index: 0 },
       { op: "call", funcIdx: nonFlat, keptByArgument: true },
     ]),

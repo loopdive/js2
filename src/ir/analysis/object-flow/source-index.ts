@@ -264,6 +264,8 @@ export function indexSources(
     aliased: new Set(all.flatMap(({ aliased }) => [...aliased])),
     hasExports: all.some(({ hasExports }) => hasExports),
     isDynamic: all.some(({ isDynamic }) => isDynamic),
+    isDynamicOnlyElsewhere: (source: ts.SourceFile): boolean =>
+      all.some(({ isDynamic }) => isDynamic) && bySource.get(source)?.isDynamic === false,
     isAtTop: (declaration: ts.Declaration): boolean => indexOf(declaration).isAtTop(declaration),
     isGlobalProperty: (declaration: ts.Declaration): boolean => indexOf(declaration).isGlobalProperty(declaration),
     hiddenName: (declaration: ts.Declaration): string | undefined => indexOf(declaration).hiddenName(declaration),

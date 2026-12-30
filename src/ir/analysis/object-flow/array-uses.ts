@@ -9,7 +9,7 @@ import { isAssignmentOperatorKind } from "../../bindings/assignment-statement-sh
 import type { ArrayCopy } from "./array-copies.js";
 import { type ArrayMethod, isChanging, isCopying, isVisiting } from "./array-methods.js";
 import type { KnownTypes } from "./known-types.js";
-import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
+import { isNullish, isNumber, isPrimitive, type Known, objectsOf, onlyHolds, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 import type { NumberMemoryUses } from "./number-memory-uses.js";
 import { onlyBuiltIn, spelledBuiltIn } from "./only-built-in.js";
@@ -21,7 +21,14 @@ export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 export function askedForArray(call: ts.CallExpression, known: KnownTypes): ts.Expression | undefined {
   const [asked, ...others] = call.arguments;
   if (!asked || others.length > 0 || api.isSpreadElement(asked) || api.isOptionalChain(call)) return undefined;
-  return spelledBuiltIn(call.expression, known) === "Array.isArray" ? asked : undefined;
+  const callee = call.expression;
+  if (!api.isPropertyAccessExpression(callee) || spelledBuiltIn(callee, known) !== "Array.isArray") return undefined;
+  // A getter can return the original function and still do observable work.
+  const untouched = onlyHolds(
+    known.expression(callee.expression),
+    (owner) => typeof owner === "object" && known.flow.outside.leaves(owner, callee.name.text),
+  );
+  return untouched ? asked : undefined;
 }
 
 /** Whether every value is a function. */

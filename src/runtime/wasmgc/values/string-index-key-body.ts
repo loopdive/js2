@@ -22,6 +22,8 @@ export const KEPT_INDEX_TEXTS = { answers: "__index_texts", keys: "__array_index
 interface IndexTextCache {
   readonly arrayType: TypeHandle;
   readonly global: GlobalHandle;
+  /** Literal globals already present in the program, for property keys only. */
+  readonly digits?: ReadonlyMap<number, GlobalHandle>;
 }
 interface Definition {
   locals: LocalDef[];
@@ -163,6 +165,19 @@ function longIndexText(
   return choose(FIRST_FIXED, LAST_FIXED);
 }
 
+/** On a cache miss use the literal itself so a later lookup can compare keys by identity.
+ * Both paths fill the same cache, keeping the repeated lookup independent of the number of literals. */
+function makeIndexText({ digits }: IndexTextCache, text: number, decimal: NeutralInstr[]): NeutralInstr[] {
+  if (!digits?.size) return decimal;
+  const literals = [...digits].flatMap(([index, global]): NeutralInstr[] => [
+    get(0),
+    n(index),
+    { op: "i32.eq" },
+    ifEmpty([{ op: "global.get", index: global }, set(text), { op: "br", depth: 1 }]),
+  ]);
+  return [{ op: "block", blockType: { kind: "empty" }, body: [...literals, ...decimal] }];
+}
+
 /** The text of an unsigned integer. `wrap` makes a `stringType` of its length, offset and data. */
 function keptText(
   dataType: number,
@@ -201,9 +216,7 @@ function keptText(
             { op: "i32.eqz" },
             { op: "br_if", depth: 1 },
           ]),
-          ...body,
-          ...wrap,
-          set(text),
+          ...makeIndexText(texts, text, [...body, ...wrap, set(text)]),
           ...ifKept([...entry, get(text), { op: "sequence.set", type: texts.arrayType }]),
         ],
       },

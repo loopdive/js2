@@ -32,7 +32,10 @@ const KEYWORDS: ReadonlySet<string> = new Set(
 export class ExpressionParser {
   private index = 0;
 
-  constructor(private readonly tokens: readonly Token[]) {}
+  constructor(
+    private readonly tokens: readonly Token[],
+    protected privateClass?: string,
+  ) {}
 
   protected get token(): Token {
     return this.tokens[this.index]!;
@@ -86,12 +89,21 @@ export class ExpressionParser {
     }
   }
 
-  protected name(): string {
+  /** Spelling before lexical class name mangling, as used in keyword labels and dotted import paths. */
+  protected identifier(): string {
     const token = this.take();
     if (token.kind !== "name" || KEYWORDS.has(token.text)) refuse(`expected a name but found '${token.text}'`, token);
-    // Inside of a class such a name stands for another one.
-    if (/^__.*(?<!__)$/.test(token.text)) refuse("names with two underscores in front are not supported", token);
     return token.text;
+  }
+
+  protected mangle(name: string): string {
+    if (!this.privateClass || !name.startsWith("__") || name.endsWith("__") || name.includes(".")) return name;
+    const owner = this.privateClass.replace(/^_+/, "");
+    return owner ? `_${owner}${name}` : name;
+  }
+
+  protected name(): string {
+    return this.mangle(this.identifier());
   }
 
   /** Items with commas between them, up to and with `close`. */
@@ -312,11 +324,12 @@ export class ExpressionParser {
         keywords.push({ name: undefined, value: this.expression() });
         return;
       }
+      const first = this.token;
       const value = this.enclosedElement();
       if (this.at("for")) args.push(this.comprehension("generator", value));
-      else if (value.kind === "name" && this.accept("=")) {
-        if (keywords.some(({ name }) => name === value.name)) refuse(`keyword argument repeated: ${value.name}`, value);
-        keywords.push({ name: value.name, value: this.expression() });
+      else if (value.kind === "name" && first.kind === "name" && this.accept("=")) {
+        if (keywords.some(({ name }) => name === first.text)) refuse(`keyword argument repeated: ${first.text}`, value);
+        keywords.push({ name: first.text, value: this.expression() });
       } else if (keywords.length) refuse("positional argument follows keyword argument", value);
       else args.push(value);
     });
@@ -431,9 +444,9 @@ export class ExpressionParser {
       if (this.atA("str") || this.atA("format")) refuse(mixed, this.token);
       return { kind: "bytes", value, position };
     }
-    const parts: Expression[] = partsOf(first);
+    const parts: Expression[] = partsOf(first, this.privateClass);
     for (let { token } = this; token.kind === "str" || token.kind === "format"; { token } = this) {
-      parts.push(...partsOf(token));
+      parts.push(...partsOf(token, this.privateClass));
       this.take();
     }
     if (this.atA("bytes")) refuse(mixed, this.token);
@@ -447,11 +460,11 @@ export class ExpressionParser {
   }
 }
 
-function partsOf(token: Extract<Token, { kind: "str" | "format" }>): Expression[] {
+function partsOf(token: Extract<Token, { kind: "str" | "format" }>, privateClass?: string): Expression[] {
   const { position } = token;
   return token.kind === "str"
     ? [{ kind: "str", value: token.value, position }]
-    : formatParts(token.source, token.raw, token.inside);
+    : formatParts(token.source, token.raw, token.inside, (field, at) => parsed(field, at, privateClass));
 }
 
 /** The texts and values of an f-string or of a format inside of one; `valueIn`: what the text between braces stands for. */
@@ -520,10 +533,10 @@ function endOf(source: string, from: number, position: PythonPosition, ends: str
 }
 
 /** The value between the braces of an f-string, whose text starts at `position`. */
-function parsed(source: string, position: PythonPosition): Expression {
+function parsed(source: string, position: PythonPosition, privateClass?: string): Expression {
   const start = behind(position, /^\s*/.exec(source)![0]);
   const moved = ({ line, column }: PythonPosition): PythonPosition =>
     line > 1 ? { line: start.line + line - 1, column } : { line: start.line, column: start.column + column - 1 };
   const tokens = tokenize(source.trim()).map((token) => ({ ...token, position: moved(token.position) }));
-  return new ExpressionParser(tokens).whole();
+  return new ExpressionParser(tokens, privateClass).whole();
 }

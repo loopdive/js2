@@ -11,17 +11,16 @@ import os
 import pathlib
 import subprocess
 import sys
-import sysconfig
 import tarfile
 import tempfile
 import tomllib
 import urllib.request
 import zipfile
-from sysconfig.__main__ import _parse_makefile
+
+from build_settings import SYSCONFIG, read_settings
 
 HERE = pathlib.Path(__file__).resolve().parent
 RUST_TARGET = "wasm32-wasip1"
-SYSCONFIG = "_sysconfigdata__wasi_wasm32-wasi"
 
 
 def fetch(address):
@@ -46,9 +45,7 @@ def source_of(package, folder):
 
 def write_settings(work, folder):
     """What builds ask Python and Meson for: the settings of the interpreter instead of this computer's Python."""
-    settings = _parse_makefile(work / "interpreter" / "Makefile")
-    with open(work / "interpreter" / "pyconfig.h") as header:
-        sysconfig.parse_config_h(header, settings)
+    settings = read_settings(work / "interpreter")
     folder.mkdir(exist_ok=True)
     (folder / f"{SYSCONFIG}.py").write_text(f"build_time_vars = {settings!r}\n")
     (folder / "meson.ini").write_text(f"""[binaries]
