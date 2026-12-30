@@ -1,0 +1,50 @@
+[
+  {
+    "commit": "4b8c3a414",
+    "timestamp": "2026-12-28T09:01:14.000Z",
+    "passed": 26573,
+    "total": 50858
+  },
+  {
+    "commit": "b44522f63",
+    "timestamp": "2026-12-28T20:02:11.000Z",
+    "passed": 27699,
+    "total": 50858
+  },
+  {
+    "commit": "0faa541d8",
+    "timestamp": "2026-12-29T09:16:37.000Z",
+    "passed": 28424,
+    "total": 50977
+  },
+  {
+    "commit": "d2ea63475",
+    "timestamp": "2026-12-30T00:55:07.000Z",
+    "passed": 28448,
+    "total": 50977
+  },
+  {
+    "commit": "fcf8383a0",
+    "timestamp": "2026-12-30T02:57:12.000Z",
+    "passed": 28597,
+    "total": 50977
+  },
+  {
+    "commit": "fa9c52513",
+    "timestamp": "2026-12-30T03:05:19.000Z",
+    "passed": 28597,
+    "total": 50977
+  },
+  {
+    "commit": "6f08f27ca",
+    "timestamp": "2026-12-30T05:30:53.000Z",
+    "passed": 28982,
+    "total": 51007
+  },
+  {
+    "commit": "7c947d443",
+    "timestamp": "2026-12-30T20:38:59.000Z",
+    "passed": 29128,
+    "total": 51007
+  }
+]
