@@ -1372,18 +1372,20 @@ it("beside compact records, keeps an array dense until something asks for the pr
     note(a.hasOwnProperty("1")); note(a.push(79)); note(a[3]); note(new Cursor(a).peek()); note(a.pop()); keys(a);
   `);
   const elements = sizes.reduce((sum, size) => sum + size);
-  const names = ["try-array-push-one", "try-array-pop", "try-array-tail-read", "get-index", "set-index"];
-  expect(shortcutCounts(captured, ...names)).toEqual({
+  const expected = {
     // The setter on the prototype takes 77, and `hasOwnProperty` comes before 79.
     "try-array-push-one": { hits: elements + 9, misses: 2 },
     "try-array-pop": { hits: sizes.length, misses: 1 },
     "try-array-tail-read": { hits: 2 * sizes.length, misses: 1 },
-    // `keys` reads nine names. The ordinary ways of the pop and the read at the end read by the index. The loop that
-    // adds the elements up takes them as numbers, without a check for each (#9074).
-    "get-index": { hits: 11, misses: 3 },
-    // So do the two pushes write.
+    // The constant reads a[3] and a[8] hit before hasOwnProperty("1") exposes the elements.
+    // The last a[3] misses the dense probe and reads its descriptor.
+    "dense-element": { hits: 2, misses: 1 },
+    // `keys` reads nine names. The slow pop and tail read miss. The sum reads numbers directly (#9074).
+    "get-index": { hits: 9, misses: 2 },
+    // The two slow pushes also write by index.
     "set-index": { hits: sizes.length + 1, misses: 2 },
-  });
+  };
+  expect(shortcutCounts(captured, ...Object.keys(expected))).toEqual(expected);
 }, 180_000);
 
 it("looks for an index on the prototypes again only after one of them got a new key", async () => {
