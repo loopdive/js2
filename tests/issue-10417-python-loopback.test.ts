@@ -90,6 +90,28 @@ with left, right, socket.socket(fileno=os.dup(left.fileno())) as other:
     expect(await linesOf(program)).toEqual(["True True", "6 b'abcdef' b''", "True", "b'ok'"]);
   });
 
+  it("checks exceptional descriptors and delivers queued bytes before a one-shot reset", async () => {
+    const program =
+      start +
+      `
+import struct
+a, b = socket.socketpair()
+with a, b:
+    linger = struct.pack("ii", 1, 0)
+    a.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+    print(a.getsockopt(socket.SOL_SOCKET, socket.SO_LINGER, len(linger)) == linger)
+    print(select.select([b], [], [b], 0))
+    a.sendall(b'x')
+    a.close()
+    print(select.select([b], [], [b], 0) == ([b], [], []))
+    print(b.recv(1))
+    rejected(b.recv, errno.ECONNRESET, 1)
+    print(b.recv(1))
+for read, write, exceptional in (([255], [], []), ([], [255], []), ([], [], [255])):
+    rejected(select.select, errno.EBADF, read, write, exceptional, 0)`;
+    expect(await linesOf(program)).toEqual(["True", "([], [], [])", "True", "b'x'", "b''"]);
+  });
+
   it("keeps datagram boundaries, empty messages, senders and port namespaces separate", async () => {
     const program =
       start +

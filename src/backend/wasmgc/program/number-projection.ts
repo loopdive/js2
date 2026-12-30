@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { returnNumberCarriers } from "../../../runtime/wasmgc/values/number-bodies.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import {
@@ -48,37 +49,7 @@ export function copyNumberSlots(original: readonly TypeDef[], copy: readonly Typ
 /** Classify the immutable carrier without running coercion. The payload is
  * meaningful only on a hit. It preserves NaN, infinities and the sign of zero. */
 function projectionBody(box: number): NeutralInstr[] {
-  return [
-    get(0),
-    { op: "object.is", type: SMALL_INTEGER },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        bit(1),
-        get(0),
-        { op: "object.as", type: SMALL_INTEGER },
-        { op: "integer.unbox" },
-        { op: "f64.convert_i32_s" },
-        { op: "return" },
-      ],
-    },
-    get(0),
-    { op: "object.is", type: box },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        bit(1),
-        get(0),
-        { op: "object.as", type: box },
-        { op: "record.get", type: box, field: 0 },
-        { op: "return" },
-      ],
-    },
-    bit(0),
-    { op: "f64.const", value: 0 },
-  ];
+  return [...returnNumberCarriers(box, () => [get(0)], "projection"), bit(0), { op: "f64.const", value: 0 }];
 }
 
 /** What a program makes of a code unit: a value, or an integer that is 0 beyond the ends of the text. */
@@ -174,6 +145,8 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
     isNumber,
     isUnbox,
     isPrimitiveTest,
+    returnNumber: (local: number, read: "plain" | "quiet") =>
+      returnNumberCarriers(slots.boxedNumber, () => [get(local)], read),
     /** Whether a body can test a value for being a Number or box one. */
     testsOrBoxes: code.holding((row) => names(row, slots.isNumber, boxNumber)),
     /** Whether a body can turn a value or a code unit into an f64, or an integer into one and back. */

@@ -486,6 +486,8 @@ export interface LegalizationProgram {
   readonly sourceBuiltins?: () => SourceBuiltinCalls;
   /** Program-private call target and the retained lowering products that use it. */
   readonly propertyReadBase?: { readonly ref: IrFuncRef; readonly usedBy: WeakSet<IrFunction> };
+  /** When known, all non-proxy object carriers outside the realm object hierarchy. */
+  readonly objectCarriers?: () => readonly IrClassShape[];
   /** (#10199) The class of all structs, where an operator or a key may convert one (`sealed-method-holder.ts`). */
   readonly convertedStructs?: IrClassShape;
   /** (#7557) Module-init installs the realm's built-in caller; (#8720) without it a built-in reached by value aborts. */

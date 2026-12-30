@@ -59,17 +59,30 @@ pnpm -s run test:cpython "$lib" --hashlib-data ".tmp/$data" --timeout-ms 900000 
 The report records `hashlibData`. With the option omitted, the offline
 guest has no cached download and CPython skips the eight cases.
 
-## Prelinked interpreters
+## Threaded interpreter with C test libraries
 
-To exercise a separate build with its C extensions linked into the
-reactor, pass the directory with its `interpreter.wasm` and matching
-`interpreter-library.json.br`.
+Use Python 3.14 on the build machine and a work directory without spaces.
+The build uses WASI SDK 29 and Clang's `wasm32-wasip1-threads` target.
+It builds the six [C test modules](../../../scripts/cpython-interpreter/test-modules.txt)
+as separate `.so` files alongside `interpreter.wasm` and its matching
+`interpreter-library.json.br` under `threaded/`. It caches CPython's threaded
+objects separately in `interpreter-threads/` and leaves the bundled
+interpreter unchanged.
 
 ```sh
-pnpm -s run test:cpython "$lib" --interpreter "$buildDirectory" --target wasm test.test_hmac test.test__interpchannels
+work=$(mktemp -d)
+bash scripts/cpython-interpreter/build.sh "$work" --threads
+pnpm -s run test:cpython "$work/cpython-3.14.6/Lib" --test-modules "$work/threaded" \
+  --target both --timeout-ms 240000 test.test_ssl test.test_hmac test.test__interpchannels
+node --import tsx tests/dogfood/cpython/streams.mjs "$work/threaded" both
 ```
 
-Use a reactor built for the same CPython version and js2 Python ABI.
+The last command checks blocking guest I/O, wakeups and timeouts separately.
+These regression tests never count toward CPython's totals. Run it
+independently when the CPython command exits with incomplete coverage.
+
+The separate `--interpreter` option accepts prelinked builds with the
+same CPython version and js2 Python ABI.
 The `prelinked` field identifies both files by their SHA-256 digests.
 The `testModules` array lists only dynamically loaded extensions.
 A prelinked interpreter loads no side modules.
@@ -77,9 +90,8 @@ A prelinked interpreter loads no side modules.
 For WASI threads, the Wasm runner gives each invocation a fresh shared
 memory and starts each pthread in another instance with the same heap.
 The timeout covers all these workers. A worker trap fails the invocation
-even if Python is blocked in a join. CPython's own WASI skips still
-apply. Native execution additionally needs a backend that supports
-`wasi.thread-spawn`. The bundled interpreter is unchanged.
+even if Python is blocked in a join. The native backend runs these
+threads with pthreads. CPython's own WASI skips still apply.
 
 ## CPython's C test modules
 
@@ -104,7 +116,7 @@ as other C extensions. Both targets use the same snapshot. The `testModules` fie
 registered extensions and is empty for ordinary runs. An incomplete test build fails before
 discovery. The same skip, failure and timeout rules apply to both modes.
 
-Both targets run a single-threaded WASI guest. Rebuild the test modules
+The `--test-modules` build runs one guest thread on both targets. Rebuild the test modules
 when the interpreter's thread configuration changes. Older builds of
 `_testinternalcapi` can wait for workers that the guest cannot start and
 stop the guest. CPython guards three tests with `Py_CAN_START_THREADS`
