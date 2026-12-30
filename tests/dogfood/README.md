@@ -12,37 +12,50 @@ package running natively under Node (zero version skew — any divergence is a
 compiler bug, never an oracle mismatch). Runtime results remain explicitly
 unavailable for package entries that do not yet have that API-level proof.
 
-The npm-compat catalog adds the following packages through one data-driven,
-bounded package-entry harness:
+## What the npm compatibility results cover
 
-`hono`, `lodash`, `lodash-es`, `axios`, `react`, `react-dom`, `jsdom`, `webpack`, `uuid`, `typescript`,
-`redux`, `jest`, `styled-components`, `moment`, `stylelint`,
-`three`, `lit`, and `tailwindcss`.
+[The matrix](npm-compat-catalog.mjs) combines the legacy harnesses,
+[the pinned tarballs](npm-compat-catalog.json) and a [download-ranked package
+set](popular/downloads.json). The latter adds 50 runtime packages and three
+declaration packages. Its [lockfile](popular/package-lock.json) controls
+an isolated installation.
 
-Every catalog entry pins the canonical npm tarball sha1/integrity and the exact
-published entry file. The package's locked dependency graph is installed so a
-compile failure is not manufactured by omitting declared dependencies. None of
-these npm tarballs ships its upstream unit-test sources. A package
-without a matching source adapter says “upstream suite — not shipped; adapter
-pending”; UUID and the separately listed packages below pin immutable matching
-source revisions instead. Neither lane substitutes harness-authored smoke
-vectors or implies that validation is a test pass. Matching upstream source
-suites can be pinned and adapted package by package, following the existing
-Acorn/React precedent.
+A successful compile produces a binary. Validation checks its Wasm structure.
+The [API samples](popular/operations.mjs) compare actual results with the
+same package on Node. Declaration packages have TypeScript consumer checks.
+Only a source adapter runs original upstream tests. Check the executed count
+and the inventory together to see how much of a suite ran.
 
-ESLint and jsdom are the explicit runtime-workload exceptions. Their npm
-tarballs still omit the upstream suites, but each has a separate API workload
-that is only scored after the generated Wasm driver actually runs and matches
-a native Node oracle. ESLint additionally pins one complete original upstream
-unit file as a deliberately named slice. Redux retains its API workload as a
-secondary signal and now also runs its complete original runtime unit suite. A
-compile timeout or invalid module remains an unverified workload, never a pass.
+ESLint and jsdom have separate API workloads. Redux retains an API workload
+alongside its upstream runtime suite. LinkeDOM uses both the public entry and
+the pinned CommonJS implementation for tests that import private modules.
 
 The extracted catalog fixture is also given the installed package's importer
 context (`node_modules`), including pnpm's private dependency links. This keeps
 the published bytes under test while allowing relative imports such as jsdom's
 `tough-cookie` dependency to resolve from the same locked graph. A pin marker
 invalidates stale ignored extractions when a tarball revision changes.
+
+## Stylelint public API
+
+Run the following command from the repository root with Node 25.9.0.
+The full package can take several minutes to compile.
+
+```bash
+node --max-old-space-size=12288 --stack-size=4000 --import tsx tests/dogfood/stylelint-lint.mjs
+```
+
+[The probe](stylelint-lint.mjs) calls Stylelint's asynchronous `lint` with
+the default JSON formatter and `no-empty-source`. Empty CSS must report
+one error at line 1, column 1. Valid CSS must report none. It checks every
+observation on both runtimes, including warmup, and alternates execution order.
+Each warm result uses 24 pairs after eight warmups. The speed is the median
+of Node time divided by Wasm time for each pair. The call timer ends when the
+answer is available, before copying it out for comparison. Compiler time,
+Wasm compilation and initialization appear separately.
+
+This is a local regression check. It leaves the website's API-access timing
+and the original upstream utility tests unchanged.
 
 ## TypeScript upstream-source compile probe (#1058)
 
@@ -106,9 +119,9 @@ check, are:
 
 ## Unified npm-compat upstream sources
 
-Every package rendered on `npm-compat.html` has one GitHub repository, release
-tag, and immutable commit in `npm-compat-upstream-sources.json`. Acquire and
-verify one package without touching any other lane:
+For packages with a source adapter, [the source inventory](npm-compat-upstream-sources.json)
+pins the repository, release tag and commit. To acquire and verify one package,
+run the following commands.
 
 ```bash
 pnpm run dogfood:npm-compat-upstream-sources -- --package clsx
