@@ -1,5 +1,6 @@
 // The parts of /python/ (#10567) that come from files: the demos, which have pages of their own too, the figures, and the
 // results of Python's own test suite.
+import { t262BuildHistoryPoints } from "../components/t262-conformance-trend.js";
 import { spiralNotebook } from "../demos/notebook/notebook-page.ts";
 import { showFigures, showMethod, showProgram, showSolutions } from "../demos/python-import/parts.js";
 import { SceneDemo } from "../demos/python-scene/scene-demo.js";
@@ -79,9 +80,33 @@ function showPassRate({ version, cases: { total, passed, failures, errors, unexp
   byId("tests-donut").append(donut);
 }
 
+/** The pass rate over time, in the look of the homepage's graph. */
+function showHistory(runs) {
+  const points = t262BuildHistoryPoints(
+    runs,
+    ({ passed, total, timestamp }) => ({ pass: passed, total, timestampRaw: timestamp }),
+    { anchorAtProjectStart: false },
+  );
+  const series = JSON.stringify([{ key: "rate", color: "#ffffff", fill: true }]);
+  const chart = element("trend-chart");
+  for (const [name, value] of Object.entries({
+    mode: "step",
+    "x-key": "time",
+    "labels-key": "label",
+    height: 260,
+    series,
+  }))
+    chart.setAttribute(name, value);
+  chart.data = points;
+  byId("tests-history").append(chart);
+}
+
 async function showTests() {
-  const results = await json(`${RESULTS}cpython-tests.json`);
+  const [results, runs] = await Promise.all(
+    ["cpython-tests.json", "cpython-history.json"].map((file) => json(RESULTS + file)),
+  );
   showPassRate(results);
+  showHistory(runs);
   byId("tests").append(...testResults(results));
   byId("tests-status").remove();
 }

@@ -7,7 +7,7 @@ on:
   # A refresh can finish after the triggering push. Pages uses its validated snapshot
   # even when the merge queue defers the data commit (#9171).
   workflow_run:
-    workflows: ["Refresh Benchmarks", "Test262 Sharded"]
+    workflows: ["Refresh Benchmarks", "Test262 Sharded", "CPython tests"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -178,6 +178,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/benchmark-site-measurements.mjs
+
+      - name: Use the results of the newest daily run of CPython's tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/cpython-site-results.mjs
 
       - name: Build Pages artifact
         run: pnpm build:pages

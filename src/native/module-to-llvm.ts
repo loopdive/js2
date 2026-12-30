@@ -27,7 +27,7 @@ import {
 } from "./llvm-definitions.js";
 import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
-import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
+import { branchWeights, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { parameters, resultType } from "./signature-text.js";
 import { StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { analyzeFunctions } from "./throwing-functions.js";
@@ -133,7 +133,9 @@ export function translateModule(
         ...host.declarations,
         ...libraryFor(text, translated?.library),
         text,
-        ...BRANCH_WEIGHTS,
+        // Static hints predict direction. Stronger odds can move frequently used code
+        // out of line when several such branches lead to the same block.
+        ...branchWeights(16),
         "!1 = !{}",
         ...aliasScopes(module),
       ].join("\n")}\n`;

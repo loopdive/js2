@@ -1,0 +1,199 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { hash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
+import { join, resolve } from "node:path";
+
+const here = import.meta.dirname;
+const caller = join(here, "measure.mjs");
+const answer = "bc938e475e3dc3c8fa7937f879adcbb99ccd122a151044ff6c0026ce77e2d80c";
+const inputs = ["workload.mjs", "entry.mjs", "measure.mjs", "native.c", "run.mjs", "build.mjs"];
+const artifacts = ["plain", "trained", "raw.wasm"];
+const host = () => ({
+  cpu: cpus()[0].model,
+  platform: process.platform,
+  arch: process.arch,
+  node: process.version,
+  v8: process.versions.v8,
+});
+function fingerprints(dir, names) {
+  return Object.fromEntries(
+    names.map((name) => {
+      const data = readFileSync(join(dir, name));
+      return [name, { bytes: data.length, sha256: hash("sha256", data) }];
+    }),
+  );
+}
+
+export function checked(output, native, expected) {
+  let row;
+  if (native) {
+    const newline = output.indexOf(10);
+    assert(newline > 0);
+    row = JSON.parse(output.subarray(0, newline));
+    assert.deepEqual(output.subarray(newline + 1), Buffer.from(expected, "utf16le"));
+    assert(Number.isFinite(row.init) && row.init >= 0);
+  } else {
+    row = JSON.parse(output);
+    assert.equal(row.text, expected);
+    assert.equal(hash("sha256", row.text), answer);
+    assert.equal(row.chars, row.text.length);
+    delete row.text;
+  }
+  assert.equal(row.chars, expected.length);
+  assert.equal(row.times.length, 12);
+  assert(row.times.every((t) => Number.isFinite(t) && (expected === "OK🌐" ? t >= 0 : t > 0)));
+  const rss = native ? row.peakKiB : row.endKiB;
+  assert(Number.isSafeInteger(rss) && rss > 0);
+  const sum = row.times.reduce((a, b) => a + b, 0);
+  return { ...row, firstMs: row.times[0], warmMs: row.times.slice(4).reduce((a, b) => a + b, 0) / 8, totalMs: sum };
+}
+
+function sample([exe, ...args], native, expected) {
+  const start = performance.now();
+  const raw = execFileSync(exe, args, { timeout: 240000 });
+  const processMs = performance.now() - start;
+  const row = checked(raw, native, expected);
+  return { ...row, processMs, residualMs: processMs - row.totalMs - (row.init ?? 0) };
+}
+
+export function reference() {
+  assert.equal(
+    hash("sha256", readFileSync(new URL(import.meta.resolve("typescript")))),
+    "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675",
+  );
+  const raw = execFileSync(process.execPath, [caller], { timeout: 240000 });
+  const { text } = JSON.parse(raw);
+  return { text, row: checked(raw, false, text) };
+}
+
+// A Williams order balances both positions and adjacent pairs in one even-sized block.
+export function order(keys, i) {
+  return keys.map((_, j) => keys[(i + (j % 2 ? (j + 1) / 2 : -j / 2) + keys.length) % keys.length]);
+}
+
+function median(values) {
+  assert(values.length && values.every(Number.isFinite));
+  values.sort((a, b) => a - b);
+  const mid = values.length >> 1;
+  return values.length % 2 ? values[mid] : (values[mid] + values[mid - 1]) / 2;
+}
+
+export function summary(groups, keys) {
+  assert(groups.length && groups.length % keys.length === 0);
+  return Object.fromEntries(
+    keys.map((key) => {
+      const values = groups.map((group) => group[key]);
+      const metrics = ["firstMs", "warmMs", "processMs", "residualMs"];
+      for (const field of ["init", "peakKiB", "endKiB"]) if (values[0][field] !== undefined) metrics.push(field);
+      const result = Object.fromEntries(metrics.map((m) => [m, median(values.map((v) => v[m]))]));
+      const vs = Object.fromEntries(
+        keys.map((base) => [base, median(groups.map((g) => g[base].warmMs / g[key].warmMs))]),
+      );
+      return [key, { ...result, vs }];
+    }),
+  );
+}
+
+function compilerCommit() {
+  const options = { cwd: resolve(here, "../.."), encoding: "utf8" };
+  const changes = execFileSync(
+    "git",
+    ["--no-optional-locks", "status", "--short", "--", "src", "scripts/lib"],
+    options,
+  );
+  assert.equal(changes, "", "compiler changes during benchmark or uncommitted inputs");
+  return execFileSync("git", ["rev-parse", "HEAD"], options).trim();
+}
+
+async function build(dir, fixture) {
+  const expected = fixture ? "OK🌐" : reference().text;
+  const commit = compilerCommit();
+  const sources = fingerprints(here, inputs);
+  mkdirSync(dir);
+  const { buildPair } = await import("./build.mjs");
+  const metrics = await buildPair(dir, expected, fixture);
+  const original = fingerprints(dir, artifacts);
+  for (const name of ["plain", "trained"]) sample([join(dir, name)], true, expected);
+  assert.deepEqual(fingerprints(here, inputs), sources);
+  assert.equal(compilerCommit(), commit);
+  const result = { fixture, commit, host: host(), sources, artifacts: original, ...metrics };
+  writeFileSync(join(dir, "build.json"), JSON.stringify(result, null, 2), { flag: "wx" });
+  return result;
+}
+
+export function requireMatchingBuilds(builds) {
+  const first = builds[0];
+  for (const build of builds) {
+    assert.equal(build.fixture, false);
+    assert.deepEqual(build.options, first.options);
+    assert.deepEqual(build.native.tool, first.native.tool);
+    assert.equal(build.native.system, first.native.system);
+    assert.equal(build.native.maxTrainingBodyBytes, first.native.maxTrainingBodyBytes);
+  }
+}
+
+function compare(dir, folders) {
+  const { text } = reference();
+  const sources = fingerprints(here, inputs);
+  const builds = folders.map((folder) => {
+    const build = JSON.parse(readFileSync(join(folder, "build.json")));
+    assert.deepEqual(build.host, host());
+    assert.deepEqual(build.sources, sources);
+    assert.deepEqual(build.artifacts, fingerprints(folder, artifacts));
+    return build;
+  });
+  requireMatchingBuilds(builds);
+  mkdirSync(dir);
+  const bun = join(dir, "bun-aot");
+  const start = performance.now();
+  execFileSync("bun", ["build", "--compile", caller, "--outfile", bun]);
+  const bunBuildMs = performance.now() - start;
+  const commands = new Map([
+    ["Node", [process.execPath, caller]],
+    ["Bun", [bun]],
+  ]);
+  folders.forEach((folder, i) => {
+    for (const name of ["plain", "trained"]) commands.set(i + "-" + name, [join(folder, name)]);
+  });
+  const keys = [...commands.keys()];
+  const groups = [];
+  for (let i = 0; i < keys.length * 2; i++) {
+    const group = {};
+    for (const key of order(keys, i)) group[key] = sample(commands.get(key), key !== "Node" && key !== "Bun", text);
+    writeFileSync(join(dir, "groups.jsonl"), JSON.stringify(group) + "\n", { flag: "a" });
+    groups.push(group);
+  }
+  assert.deepEqual(fingerprints(here, inputs), sources);
+  folders.forEach((folder, i) => assert.deepEqual(fingerprints(folder, artifacts), builds[i].artifacts));
+  const result = {
+    host: host(),
+    answer,
+    sources,
+    bunVersion: groups[0].Bun.version,
+    bunBuildMs,
+    bun: fingerprints(dir, ["bun-aot"]),
+    folders,
+    builds,
+    summary: summary(groups, keys),
+  };
+  writeFileSync(join(dir, "report.json"), JSON.stringify(result, null, 2), { flag: "wx" });
+  return result.summary;
+}
+
+if (import.meta.main) {
+  const [mode, out, ...folders] = process.argv.slice(2);
+  if (mode === "reference" && !out) console.log(reference().row);
+  else if (out && (mode === "build" || mode === "fixture") && !folders.length)
+    console.log(await build(resolve(out), mode === "fixture"));
+  else if (mode === "compare" && out && folders.length)
+    console.log(
+      compare(
+        resolve(out),
+        folders.map((f) => resolve(f)),
+      ),
+    );
+  else throw new Error("expected reference | fixture DIR | build DIR | compare REPORT_DIR BUILD_DIR [...]");
+}

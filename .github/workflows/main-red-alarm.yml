@@ -11,6 +11,7 @@ on:
   workflow_run:
     workflows:
       - CI
+      - CPython tests
       - Deploy GitHub Pages
       - Differential test
       - Refresh Benchmarks
