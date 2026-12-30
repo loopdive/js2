@@ -59,7 +59,7 @@ function builtinsOf(library: NodeLibrary, files: readonly string[]): string[] {
   for (const file of files) {
     const { missingModules, script, modules } = loadTestGraph(join(CHECKOUT, "test", file), CHECKOUT, library);
     const program = script ?? modules;
-    if (program && missingModules.length === 0) add(program.parts);
+    if (program && !program.parts.vm && missingModules.length === 0) add(program.parts);
   }
   return [...builtins].sort();
 }

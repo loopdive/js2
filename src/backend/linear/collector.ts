@@ -25,6 +25,7 @@ import type { MemoryAtEnd } from "./memory-at-end.js";
 import type { ModuleSink } from "./module-sink.js";
 import { OwnGlobals } from "./own-globals.js";
 import { HEADER_COUNT, HEADER_TYPE, type FieldLayout, type Layouts, load, store } from "./record-layout.js";
+import { referenceRun } from "./reference-run.js";
 import { REGION_SIZE, type StaticImage } from "./static-image.js";
 import { TypeSwitch } from "./type-switch.js";
 import { isAddress, unboxAddress } from "./value-code.js";
@@ -87,6 +88,8 @@ export interface Variable {
 
 /** The collector's own globals, and what each starts with when the static objects end at `staticEnd`. */
 const START = {
+  /** Highest literal payload written with a reference since the start image was built. */
+  textThrough: (): number => 0,
   /** Where the static objects end. */
   base: (staticEnd: number): number => staticEnd,
   /** Behind this address the heap is collected before a call of the host. */
@@ -119,7 +122,7 @@ export class Collector {
   readonly #allocator: BumpAllocator;
   readonly #roots: readonly ModuleVariable[];
   readonly #blocks: TypeSwitch;
-  readonly #static: Pick<StaticImage, "start" | "end">;
+  readonly #static: StaticImage;
   readonly #caches: WeakRecords;
   readonly #compactor: Compactor;
   /** Those that the program needs: none where nothing collects. */
@@ -131,7 +134,7 @@ export class Collector {
     layouts: Layouts,
     allocator: BumpAllocator,
     globals: readonly ModuleVariable[],
-    image: Pick<StaticImage, "start" | "end">,
+    image: StaticImage,
     caches: WeakRecords,
   ) {
     this.#sink = sink;
@@ -367,6 +370,23 @@ export class Collector {
     ]);
     return [i32(CALLS_THAT_FIT), call(again.funcIdx)];
   }
+  /** Literal memo fields can change even outside an active allocation region. */
+  textWritten(type: number, target: number): Instr[] {
+    if (!this.#static.mayWriteText(type)) return [];
+    // A reused library can serve different image lengths. Only the helper embeds the boundary.
+    const note = this.#sink.helper("__note_text_write", [I32], [], [], () => [
+      ...[get(0), i32(this.#static.textEnd), op("i32.lt_u")],
+      ...[get(0), this.#own.read("textThrough"), op("i32.gt_u"), op("i32.and")],
+      when([get(0), this.#own.write("textThrough")]),
+    ]);
+    return [get(target), call(note)];
+  }
+  /** Initial references point into permanent storage. The last written payload includes its own header. */
+  #followOlder(block: number, from: Instr): Instr[] {
+    const { start, textEnd } = this.#static;
+    const text = textEnd === start ? [] : this.#followAll(block, i32(start), this.#own.read("textThrough"));
+    return [...text, ...this.#followAll(block, i32(textEnd), from)];
+  }
   /** `[] -> []`: `__follow` for the blocks from the address `first` pushes to `end`. */
   #followAll(block: number, first: Instr, end: Instr): Instr[] {
     return [
@@ -388,7 +408,7 @@ export class Collector {
       ...this.#moveVariables(roots()),
       ...[this.#compactor.isActive, when([this.#compactor.end(), op("return")])],
       ...[from, shift, op("i32.add"), set(copies)],
-      ...this.#followAll(block, i32(this.#static.start), from),
+      ...this.#followOlder(block, from),
       ...this.#followAll(block, get(copies), top),
       ...[from, get(copies), top, get(copies), op("i32.sub"), op("memory.copy")],
       ...[...this.#allocator.release([top, shift, op("i32.sub")]), i32(0)],
@@ -455,8 +475,43 @@ export class Collector {
   #references(type: number, address: number): Instr[] {
     if (this.#types.definition(type).kind === "array") return this.#elements(type, address);
     if (this.#types.role(type) === "cache") return this.#caches.empty(type, address);
-    return this.#layouts.references(type).flatMap(({ type: field, at }) => this.#followField(address, field, at));
+    const fields = this.#layouts.references(type);
+    const out: Instr[] = [];
+    for (let i = 0; i < fields.length; ) {
+      const { type: field, at } = fields[i]!;
+      const width = this.#types.isValue(field) ? 8 : 4;
+      const run = referenceRun(fields, i, width);
+      if (!run) {
+        out.push(...this.#followField(address, field, at));
+        i++;
+        continue;
+      }
+      const { stride, slots, count } = run;
+      const suffix = stride === width ? "" : "_" + slots;
+      const each = this.#sink.helper("__follow_fields_" + at.storage + suffix, [I32, I32], [], [], () => [
+        get(0),
+        get(1),
+        op("i32.add"),
+        set(1),
+        this.#scan(
+          stride,
+          Array.from({ length: slots }, (_, j) =>
+            this.#followField(0, field, { storage: at.storage, offset: j * width }),
+          ).flat(),
+        ),
+      ]);
+      out.push(get(address), i32(at.offset), op("i32.add"), i32(count * stride), call(each));
+      i += count * slots;
+    }
+    return out;
   }
+
+  /** Local 0 is the cursor. Local 1 is the exclusive end. The loop
+   * only dereferences the slots in the current group. */
+  #scan(stride: number, body: Instr[]): Instr {
+    return loop([get(0), get(1), op("i32.eq"), LEAVE, ...body, get(0), i32(stride), op("i32.add"), set(0)]);
+  }
+
   /** An address no higher than the start stays put, even in a tagged value. The low word alone can rule out a move. */
   #followField(address: number, field: ValType, at: FieldLayout): Instr[] {
     const move = [get(address), get(address), ...load(at), ...this.#moved(field), ...store(at)];
@@ -475,11 +530,7 @@ export class Collector {
     const [at, end] = [0, 1];
     const each = this.#sink.helper(`__follow_${elements.storage}`, [I32], [], [I32], () => [
       ...[get(at), get(at), ...load(length), i32(elementSize), op("i32.mul"), op("i32.add"), set(end)],
-      loop([
-        ...[get(at), get(end), op("i32.eq"), LEAVE],
-        ...this.#followField(at, element, elements),
-        ...[get(at), i32(elementSize), op("i32.add"), set(at)],
-      ]),
+      this.#scan(elementSize, this.#followField(0, element, elements)),
     ]);
     return [get(address), call(each)];
   }
