@@ -35,6 +35,10 @@ Move the two implicit calls from the synthetic loader in `ownPart` to
 has just loaded. Counting those calls as unconditional imports retained
 URL and debug logging code even when no caller used the module.
 
+Refresh the homepage and HTML report from the two runs. Keep the
+short notice, link each test to the measured revision and count the
+explicit Windows skip separately.
+
 ## Verification
 
 Five tests failed across the 36 Node suites before the fix. With the
@@ -42,6 +46,12 @@ same inputs to `libraryText`, reading `process.argv` and `process.platform`
 now takes 22,403 bytes instead of 206,991. Reading `util.types` takes
 30,149 bytes instead of 278,316. Both `process.on` and
 `process.emitWarning` still bring in events.
+
+On 30 December, all 691 unit tests in the same 36 suites passed at
+`712d60ae7d`. All 15 applicable upstream path files passed at the
+Node.js v24.24.0 pin. One file explicitly skipped on Linux. All 52
+rows were checked against the logs. The seven Blob tests also passed
+and are outside the 36-suite total.
 
 ## Regression tests
 
@@ -51,3 +61,5 @@ now takes 22,403 bytes instead of 206,991. Reading `util.types` takes
   event listener selection and execution.
 - `tests/issue-8802-node-lib-modules.test.ts` exercises debug log initialization.
 - `tests/issue-10363-node-buffer-blob.test.ts` checks object URL methods and revocation.
+- `tests/issue-10302-node-compatibility.test.ts` checks the report totals and notice.
+- `tests/issue-10332-node-path-platform.test.ts` checks platform skips.
