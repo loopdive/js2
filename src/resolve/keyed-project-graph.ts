@@ -15,9 +15,9 @@ export function projectGuestFilename(root: string, file: string): string | undef
 /** Command and private CommonJS graphs share one guest root. A lookup alone never loads its target. */
 export function projectGuestPaths(rootDir: string, resolver: ModuleResolver) {
   let canonical: string | undefined;
-  return (file: string, text: string) => {
+  return (file: string, text?: string) => {
     // Avoid a realpath and a wrapper walk for entries without path reads. Escapes need the scoped check.
-    if (!/__filename|__dirname|resolve|\\u/.test(text)) return;
+    if (text !== undefined && !/__filename|__dirname|resolve|\\u/.test(text)) return;
     const root = (canonical ??= resolver.canonicalize(rootDir));
     const filename = projectGuestFilename(root, file);
     if (!filename) return;

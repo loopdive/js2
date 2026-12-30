@@ -4,6 +4,7 @@ import { PREPARED_FOR_IN_OBJECT } from "../../shared/contracts/in-operator-helpe
 import { calledIntrinsic } from "../core/node-questions.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
+import { sharedMemberCall } from "./dynamic-shared-member-access.js";
 import { readProbe } from "./dynamic-read-probes.js";
 import { isRuntimeCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-types.js";
@@ -68,12 +69,18 @@ type LoopRead = Extract<IrInstr, { kind: "call" | "dyn.member_get" }>;
 export const isLoopRead = (instr: IrInstr): instr is LoopRead =>
   instr.kind === "dyn.member_get" || calledIntrinsic(instr) === "js.object.has";
 
+/** The object used for Has may be the for-in wrapper of the receiver used for Get. */
+export function readsListedReceiver(defs: MemberAccessBuilders["definitions"], object: IrValueId, receiver: IrValueId) {
+  if (receiver === object) return true;
+  const conversion = defs.get(object);
+  return isRuntimeCall(conversion, PREPARED_FOR_IN_OBJECT) && conversion.args[0] === receiver;
+}
+
 /** (#10457) The for-in key belongs to a snapshot. Check the live receiver at
  * each visit. An own data hit proves presence and supplies the immediate Get.
  * A primitive's wrapper is only used for Has, so probe the unwrapped value. */
 function listedRead(b: MemberAccessBuilders, has: Extract<LoopRead, { kind: "call" }>, key: IrInstr, branch: IrInstr) {
   if (
-    !b.objects.localRecords ||
     calledIntrinsic(key) !== "js.object.key-list-get" ||
     key.result === null ||
     has.args[1] !== key.result ||
@@ -84,10 +91,7 @@ function listedRead(b: MemberAccessBuilders, has: Extract<LoopRead, { kind: "cal
   const read = firstRead(branch.then, key.result);
   if (!read) return;
   const object = has.args[0]!;
-  if (read.recv !== object) {
-    const conversion = b.definitions.get(object);
-    if (!isRuntimeCall(conversion, PREPARED_FOR_IN_OBJECT) || conversion.args[0] !== read.recv) return;
-  }
+  if (!readsListedReceiver(b.definitions, object, read.recv)) return;
   return { first: has, next: read, key: key.result, probe: "js.object.try-read-own-data" as const };
 }
 
@@ -98,12 +102,24 @@ export function loopReadPairs(b: MemberAccessBuilders, isLoopIndex: (key: IrValu
       step.kind === "dyn.member_get"
         ? repeatedElement(body, at, isLoopIndex)
         : listedRead(b, step, body[at - 1]!, body[at + 1]!);
-    if (!pair || !b.kindsOf(pair.next.recv).includes("object") || forcesMiss()) return;
+    if (!pair) return;
     const { first, next, probe, key } = pair;
+    const kinds = b.kindsOf(next.recv);
+    if (!kinds.includes("object")) return;
+    // A snapshot read on a polymorphic receiver can leave a full type
+    // dispatch inside the loop, even when its key is known to be a string.
+    const shared = first.kind === "call" && b.sharesComputedAccess && kinds.length > 1;
+    const get = (result: IrValueId) =>
+      shared ? [sharedMemberCall(next, "get", [next.recv, next.key], result)] : lower({ ...next, result });
+    if ((first.kind === "call" && !b.objects.localRecords) || forcesMiss()) {
+      // Keep the same fallback even when there is no local probe.
+      if (shared) expansions.set(next, () => get(next.result!));
+      return;
+    }
     const { check, answer, miss } = readProbe(b, probe, next.recv, key);
     for (const read of [first, next]) {
       expansions.set(read, () => {
-        const fallback = (result: IrValueId) => lower({ ...read, result });
+        const fallback = read === next ? get : (result: IrValueId) => lower({ ...read, result });
         const guarded =
           read.kind === "call"
             ? b.branch(miss, fallback, (r) => [booleanConst(true, r)], read.result!, BOOLEAN)

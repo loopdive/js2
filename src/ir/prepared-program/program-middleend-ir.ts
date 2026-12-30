@@ -17,6 +17,7 @@ import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
+import { numberFieldsToValues } from "../passes/slots-to-values.js";
 import { scalarizeInstances } from "../passes/scalar-instances.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { hasProgramAccessors } from "../program/program-accessors.js";
@@ -246,7 +247,8 @@ function withInlinedCalls(
   // A number stored into a field of a record that is gone needs no box.
   const withoutLocalRecords = (fn: IrFunction): IrFunction => {
     const scalar = scalarizeRecords(fn, standalone, expanded?.callbacks, counters);
-    return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
+    if (scalar === fn || !nativeNumbers) return scalar;
+    return forwardBoxedNumbers(numberFieldsToValues(scalar, fn.slots?.length ?? 0));
   };
   /** An instance in a field of another one is local once that one is gone. */
   const withoutLocalInstances = (fn: IrFunction): IrFunction => {

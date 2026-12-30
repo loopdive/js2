@@ -13,8 +13,19 @@
 // `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
 
 import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
-import { type RequireCall, type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
-import { isDeleteOperand, isJsPropertyDeclarationTarget, isStoredInto } from "./shared/binding-writes.js";
+import {
+  type RequireCall,
+  type UnsupportedUse,
+  type WrapperNames,
+  wrapperNames,
+  memberName,
+} from "./cjs-wrapper-names.js";
+import {
+  isDeleteOperand,
+  isJsPropertyDeclarationTarget,
+  isStoredInto,
+  isStoreTarget,
+} from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { COMMONJS_BODY, LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
@@ -27,12 +38,19 @@ interface TextEdit {
   readonly text: string;
 }
 
+/** The CommonJS file that a program runs as its main one, as one of its files sees it. */
+export interface MainModule {
+  readonly isThisFile: boolean;
+  /** Its guest filename, where the program has guest paths. */
+  readonly filename: string | undefined;
+}
+
 /** Which modules a CommonJS file's text is linked to. */
 export interface CommonJsLinks {
   /** The specifiers the graph has a module for. */
   readonly linked: ReadonlySet<string>;
-  /** Whether `require.main` is undefined, as in a program whose entry is an ES module. */
-  readonly entryIsEsModule: boolean;
+  /** What `require.main` is. Undefined where nothing runs a CommonJS file as the main one. */
+  readonly main?: MainModule;
   /** This file starts in an unmodified realm before any other user module can run. */
   readonly freshModule?: boolean;
   /** Guest filenames in a WASI command or a project with an instance-local filesystem. */
@@ -213,8 +231,37 @@ export function wrapperEdits(names: WrapperNames, paths: CommonJsLinks["paths"],
   return edits;
 }
 
+/** `require.main === module` answered, its filename where it has one; an abort for its other members. */
+function mainEdits(
+  { mainReads, comparesModule }: WrapperNames,
+  main: MainModule | undefined,
+  aborts: Aborts,
+): TextEdit[] {
+  return mainReads.map((read) => {
+    const parent = read.parent as ts.Expression;
+    const equals = comparesModule(read);
+    if (equals !== undefined) return replacement(parent, String(equals === (main?.isThisFile === true)));
+    if (!main) return replacement(read, "(void 0)");
+    const member = memberName(parent);
+    const isChanged = member !== undefined && (isStoreTarget(parent) || isDeleteOperand(parent));
+    if (main.filename === undefined || isChanged || (member !== undefined && member !== "filename"))
+      return replacement(read, aborts.call("require.main of a CommonJS entry"));
+    const filename = JSON.stringify(main.filename);
+    return member ? replacement(parent, filename) : replacement(read, `({ filename: ${filename} })`);
+  });
+}
+
+/** The text of a CommonJS entry that stays an ES module, with its reads of `require.main` answered. */
+export function withMainAnswered(source: ts.SourceFile, main: MainModule | undefined): string {
+  const names = source.text.includes("require") ? wrapperNames(source) : undefined;
+  if (!names?.mainReads.length) return source.text;
+  const aborts = new Aborts(source);
+  const text = applyEdits(source.text, mainEdits(names, main, aborts));
+  return [text, ...aborts.functions.values()].join("\n");
+}
+
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
-function linkSource(source: ts.SourceFile, { linked, entryIsEsModule, freshModule, paths }: CommonJsLinks) {
+function linkSource(source: ts.SourceFile, { linked, main, freshModule, paths }: CommonJsLinks) {
   const names = wrapperNames(source);
   const aborts = new Aborts(source);
   const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require");
@@ -225,9 +272,7 @@ function linkSource(source: ts.SourceFile, { linked, entryIsEsModule, freshModul
     ...thisEdits,
     ...calls.edits,
     ...wrapperEdits(names, paths, aborts),
-    ...names.mainReads.map((read) =>
-      replacement(read, entryIsEsModule ? "(void 0)" : aborts.call("require.main of a CommonJS entry")),
-    ),
+    ...mainEdits(names, main, aborts),
   ];
   const leavesRequire = names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
   const closed = names.moduleAlias === "closed" || (freshModule === true && names.moduleAlias === "fresh");

@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-29T09:32:37.697Z",
+  "timestamp": "2026-12-29T21:28:30.990Z",
   "howItWorks": {
     "fib": {
       "name": "fib",
@@ -27,13 +27,13 @@
       "wasmSizeGzip": 207,
       "hostJsGzip": 0,
       "wasmTotalGzip": 207,
-      "jsParseMs": 0.0006,
+      "jsParseMs": 0.0009,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0012,
-      "wasmCompileBatchSize": 4096,
+      "wasmCompileMs": 0.0016,
+      "wasmCompileBatchSize": 3211,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0012
+      "wasmTotalMs": 0.0016
     },
     {
       "name": "loop",
@@ -47,13 +47,13 @@
       "wasmSizeGzip": 95,
       "hostJsGzip": 0,
       "wasmTotalGzip": 95,
-      "jsParseMs": 0.0007,
+      "jsParseMs": 0.0011,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.001,
-      "wasmCompileBatchSize": 4096,
+      "wasmCompileMs": 0.0013,
+      "wasmCompileBatchSize": 3884,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.001
+      "wasmTotalMs": 0.0013
     },
     {
       "name": "string",
@@ -67,13 +67,13 @@
       "wasmSizeGzip": 702,
       "hostJsGzip": 0,
       "wasmTotalGzip": 702,
-      "jsParseMs": 0.0006,
+      "jsParseMs": 0.0009,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0032,
-      "wasmCompileBatchSize": 1563,
+      "wasmCompileMs": 0.0039,
+      "wasmCompileBatchSize": 1290,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0032
+      "wasmTotalMs": 0.0039
     },
     {
       "name": "array",
@@ -87,13 +87,13 @@
       "wasmSizeGzip": 139,
       "hostJsGzip": 0,
       "wasmTotalGzip": 139,
-      "jsParseMs": 0.0006,
+      "jsParseMs": 0.0009,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0011,
-      "wasmCompileBatchSize": 4096,
+      "wasmCompileMs": 0.0015,
+      "wasmCompileBatchSize": 3424,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0011
+      "wasmTotalMs": 0.0015
     },
     {
       "name": "dom",

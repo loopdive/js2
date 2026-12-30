@@ -3,26 +3,7 @@ import { describe, expect, it } from "vitest";
 import { typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { expected, runProgram } from "./helpers/prepared-program-answers.js";
 
-const render = `
-function render(x) {
-  var text = "", i, part;
-  if (typeof x === "string" || typeof x === "number") text += x;
-  else if (typeof x === "object") {
-    if (Array.isArray(x)) {
-      var n = x.length;
-      for (i = 0; i < n; i++) x[i] && (part = render(x[i])) && (text && (text += "|"), text += part);
-    } else for (part in x) x[part] && (text && (text += " "), text += part);
-  }
-  return text;
-}
-`;
-const join = `
-function join() {
-  var x, piece, i = 0, text = "", n = arguments.length;
-  for (; i < n; i++) (x = arguments[i]) && (piece = render(x)) && (text && (text += " / "), text += piece);
-  return text;
-}
-`;
+import { render, join } from "./helpers/nested-builders.js";
 
 const sample = 'return join(["𝕊", 0, ["a", 26]], [], false, {α:1, b:0}, "x", 123).length;';
 describe.each(["standalone", "linear"] as const)("nested length demand on %s", (target) => {

@@ -9,8 +9,13 @@
 import { calledUnit } from "../analysis/parameter-guesses.js";
 import type { IrUnitId } from "../identity.js";
 import { countFields } from "./count-fields.js";
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { calledIntrinsic, isKindQuestion, suspendsFunction } from "../core/node-questions.js";
+import {
+  calledIntrinsic,
+  isFullDataWord,
+  isKindQuestion,
+  literalStringText,
+  suspendsFunction,
+} from "../core/node-questions.js";
 import type { AllocSiteId, IrFunction, IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import { writeSlot } from "../core/statements.js";
 import { readInstruction } from "../packed/buffer-writer.js";
@@ -104,12 +109,12 @@ class FunctionFacts {
     while (definition !== NONE && this.packed.operationOf(definition) === Kind["coerce.to_externref"])
       definition = this.#definition[this.packed.operandOf(definition, 0)]!;
     const source = this.packed.sources[definition];
-    return source?.kind === "string.const" ? source.value : undefined;
+    return literalStringText(source);
   }
 
   isFullDataWord(value: number): boolean {
     const source = this.packed.sources[this.#definition[value]!];
-    return source?.kind === "const" && source.value.kind === "f64" && source.value.value === FULL_DATA_DESCRIPTOR;
+    return isFullDataWord(source);
   }
 }
 

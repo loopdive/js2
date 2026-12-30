@@ -10,12 +10,7 @@ module.exports = function readEnvironment({ library }) {
     delete env.JS2_WASI_EXEC_PATH;
     if (env.JS2_WASI_SPAWN_FD === "2147483646") library.spawnDescriptor = Number(env.JS2_WASI_SPAWN_FD);
     delete env.JS2_WASI_SPAWN_FD;
-    Object.defineProperty(library.process, "execPath", {
-      value: executable,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
+    library.process.execPath = executable;
     library.process.argv[0] = executable;
     library.process.argv0 = executable;
   }

@@ -58,23 +58,26 @@ export const objectField = (d: PlainObjectOperands, object: number, index: numbe
   get(object),
   recordGet(d.objectTypeIdx, index),
 ];
-export const entryField = (d: PlainObjectOperands, { entry }: EntryScanLocals, index: number): NeutralInstr[] => [
+type EntryType = Pick<PlainObjectOperands, "entryTypeIdx">;
+type EntryLocal = Pick<EntryScanLocals, "entry">;
+export const entryField = (d: EntryType, { entry }: EntryLocal, index: number): NeutralInstr[] => [
   get(entry),
   recordGet(d.entryTypeIdx, index),
 ];
-export const entryFlag = (d: PlainObjectOperands, at: EntryScanLocals, flag: number): NeutralInstr[] => [
+export const entryFlag = (d: EntryType, at: EntryLocal, flag: number): NeutralInstr[] => [
   ...entryField(d, at, PROP_ENTRY_FIELD.flags),
   n(flag),
   { op: "i32.and" },
 ];
-export const isObject = (d: PlainObjectOperands, object: number, global: number): NeutralInstr[] => [
+type Admission = Pick<PlainObjectOperands, "state" | "globalObject" | "objectTypeIdx" | "stringWrapperType">;
+export const isObject = (d: Pick<Admission, "objectTypeIdx">, object: number, global: number): NeutralInstr[] => [
   get(object),
   globalGet(global),
   ...asOrdinaryObject(d.objectTypeIdx),
   { op: "object.same" },
 ];
 /** The global object lists names its storage does not hold. */
-export const refuseGlobalObject = (d: PlainObjectOperands, object: number, depth: number): NeutralInstr[] =>
+export const refuseGlobalObject = (d: Admission, object: number, depth: number): NeutralInstr[] =>
   d.globalObject ? [...isObject(d, object, d.globalObject.object), { op: "br_if", depth }] : [];
 
 /** `body`, {@link SCAN_DEPTH} blocks deep, for every entry of `object`. */
@@ -105,7 +108,7 @@ export const passedObject = (index: number): NeutralInstr[] => [get(index), { op
  * `owner`.
  */
 export const admitPlainObject = (
-  d: PlainObjectOperands,
+  d: Admission,
   owner: number,
   object: readonly NeutralInstr[] = passedObject(0),
   allowed: number = PLAIN_MARKS,
@@ -137,12 +140,7 @@ export const admitPlainObject = (
  * In a scan: leaves the block around it for a property that is not enumerable, has a flag of `refused` or is a module's
  * binding. That one may have no value yet, and then even a question for its attributes throws.
  */
-export const refuseUnlessEnumerable = (
-  d: PlainObjectOperands,
-  at: EntryScanLocals,
-  depth: number,
-  refused = 0,
-): NeutralInstr[] => [
+export const refuseUnlessEnumerable = (d: EntryType, at: EntryLocal, depth: number, refused = 0): NeutralInstr[] => [
   ...entryFlag(d, at, flags.enumerable | flags.moduleBinding | refused),
   n(flags.enumerable),
   { op: "i32.ne" },
@@ -153,6 +151,12 @@ export const refuseUnlessEnumerable = (
 export const refuseUnlessData = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] =>
   refuseUnlessEnumerable(d, at, depth, flags.accessor);
 
+export const refuseSymbol = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [
+  ...entryField(d, at, PROP_ENTRY_FIELD.key),
+  objectIs(d.propertySymbolType),
+  { op: "br_if", depth },
+];
+
 /** Array indices precede names. A list that ignores symbols can skip just the current entry for them. */
 export const refuseUnlessName = (
   d: PlainObjectOperands,
@@ -160,9 +164,7 @@ export const refuseUnlessName = (
   depth: number,
   symbolDepth = depth,
 ): NeutralInstr[] => [
-  ...entryField(d, at, PROP_ENTRY_FIELD.key),
-  objectIs(d.propertySymbolType),
-  { op: "br_if", depth: symbolDepth },
+  ...refuseSymbol(d, at, symbolDepth),
   ...entryValue(d, at, PROP_ENTRY_FIELD.key),
   { op: "call", funcIdx: d.arrayIndex },
   { op: "i64.const", value: 0n },
