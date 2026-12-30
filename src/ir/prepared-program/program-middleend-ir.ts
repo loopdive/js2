@@ -307,8 +307,9 @@ function divideNumbers(functions: IrFunction[], ranges: ProgramRanges, { passes 
     if (fn.asyncPlan) return fn;
     const integers = ranges.rangesOf(fn);
     const next = passes.cleanedAfter(fn, (packed) => {
-      const hasMath = mathOfIntegers(packed, integers);
-      return divideIntegers(packed, integers) || hasMath;
+      // Division reads the original operands. Forward integer identities in the new divisions too.
+      const divided = divideIntegers(packed, integers);
+      return mathOfIntegers(packed, integers) || divided;
     });
     holds &&= next === fn;
     return next;
