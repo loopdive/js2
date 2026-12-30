@@ -1,0 +1,83 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Compile and run entire CPython test modules on the direct Python frontend.
+ * Only an exact match to a completed reference run earns a pass. */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.ts";
+import { PythonCompileError } from "../src/frontend/python/diagnostics.ts";
+import { ORIGINALS } from "../src/frontend/python/staged/standard/library.ts";
+import { finderFor } from "../tests/dogfood/python-stdlib-imports.ts";
+import { readLibrary, VERSION } from "../tests/dogfood/cpython/snapshot.mjs";
+import { compareTests, referenceRows } from "../tests/dogfood/cpython/direct.mjs";
+
+const {
+  values: { backend },
+  positionals: [root, report, ...selected],
+} = parseArgs({
+  allowPositionals: true,
+  options: { backend: { type: "string", default: "wasmgc" } },
+});
+if (!root || !report || !["wasmgc", "linear"].includes(backend))
+  throw new Error(
+    "Usage: node --import tsx scripts/check-cpython-aot.mjs <Lib> <reference.json> [--backend wasmgc|linear] [test.test_keyword ...]",
+  );
+const rows = referenceRows(JSON.parse(readFileSync(report, "utf8")), VERSION, selected);
+const raw = readLibrary(root);
+const files = new Map();
+for (const [path, data] of raw) if (path.endsWith(".py")) files.set(path, data.toString("latin1"));
+const find = finderFor(files);
+const driver = readFileSync(new URL("../tests/dogfood/cpython/direct.py", import.meta.url), "utf8");
+
+async function execute(row) {
+  const source = find(row.module);
+  if (!source?.text) throw new Error("Missing test source for " + row.module);
+  const loaded = new Set();
+  const resolve = (name) => {
+    if (name === "ast" || name === "unicodedata" || ORIGINALS.has(name)) return;
+    const file = find(name);
+    if (file) loaded.add(file.name);
+    return file && raw.has(file.name) ? { ...file, sourceBytes: file.text } : file;
+  };
+  const main = {
+    name: "<unittest>",
+    text: driver.replace("import MODULE as subject", "import " + row.module + " as subject"),
+  };
+  const sourceSHA256 = createHash("sha256").update(raw.get(source.name)).digest("hex");
+  try {
+    const binary = compileEvaluatedPython(main, resolve, { backend });
+    for (const file of [
+      source.name,
+      "unittest/__init__.py",
+      "unittest/case.py",
+      "unittest/loader.py",
+      "unittest/result.py",
+      "unittest/suite.py",
+    ])
+      if (!loaded.has(file)) throw new Error("Direct suite did not load " + file);
+    const { output, error } = await runPython(binary);
+    if (error !== undefined) return { sourceSHA256, status: "runtime-error", error };
+    return { sourceSHA256, ...compareTests(row, output) };
+  } catch (error) {
+    return {
+      sourceSHA256,
+      status: error instanceof PythonCompileError ? "refused" : "runner-error",
+      error: error.message,
+    };
+  }
+}
+
+for (const row of rows) {
+  const result = await execute(row);
+  console.log(
+    JSON.stringify({
+      version: VERSION,
+      engine: "direct-python",
+      backend,
+      module: row.module,
+      referenceTests: row.ran,
+      ...result,
+    }),
+  );
+  if (result.status !== "passed") process.exitCode = 1;
+}

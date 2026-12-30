@@ -12,10 +12,24 @@ int32_t js2___stdout_prepare(void);
 int32_t js2___stdout_char(int32_t);
 
 static int unit_at(int32_t at) { return js2___stdout_char(at) & 0xffff; }
-/* The units of UTF-16 as UTF-8. Python programs have no characters beyond one unit. */
+/* Decode within one stream. A pair cannot span the stdout/exception boundary. */
+static int next_point(int32_t *at, int32_t end) {
+  int high = unit_at((*at)++);
+  if (high < 0xd800 || high > 0xdfff) return high;
+  if (high <= 0xdbff && *at < end) {
+    int low = unit_at(*at);
+    if (low >= 0xdc00 && low <= 0xdfff) {
+      (*at)++;
+      return 0x10000 + ((high - 0xd800) << 10) + low - 0xdc00;
+    }
+  }
+  return 0xfffd;
+}
+
 static void write_units(FILE *to, int32_t at, int32_t end) {
-  for (; at < end; at++) {
-    int point = unit_at(at), more = (point >= 0x80) + (point >= 0x800);
+  while (at < end) {
+    int point = next_point(&at, end);
+    int more = (point >= 0x80) + (point >= 0x800) + (point >= 0x10000);
     putc(more ? (0xff00 >> (more + 1) & 0xff) | point >> 6 * more : point, to);
     while (more--) putc(0x80 | (point >> 6 * more & 0x3f), to);
   }

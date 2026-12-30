@@ -39,6 +39,34 @@ CPython's source loader compiles the corresponding installed sources without
 executing them again. As in a compiled program, only the cached files enter
 the snapshot. The test sources and the guest's import state are unchanged.
 
+## Direct Python compilation
+
+Generate a single-target reference report using the verified Lib tree. Run
+the same modules using the Python frontend, once per standalone backend.
+
+```sh
+pnpm -s run test:cpython "$lib" --target wasm test.test_abc test.test_keyword test.test_utf8source > .tmp/reference.json
+node --import tsx scripts/check-cpython-aot.mjs "$lib" .tmp/reference.json --backend wasmgc
+node --import tsx scripts/check-cpython-aot.mjs "$lib" .tmp/reference.json --backend linear
+```
+
+Append module names to select a subset of the report. Each selected reference
+module must have discovered and passed at least one test with no skips or other
+outcomes. A partial reference cannot establish parity. The direct driver
+uses CPython's original unittest loader, suite, case and result modules and
+loads the entire selected test source. It runs each compiled artifact on its
+own and writes one JSON record per module, including a digest of the original
+source bytes. A nonzero exit indicates a refusal, an incomplete result, or a
+runner error. A pass requires the same test IDs with the same multiplicities
+and matching discovery, execution and success counts. This preserves repeated
+IDs produced by class factories in test_abc. The direct target uses _py_abc
+for both factories because the optional C accelerator is unavailable.
+
+Known operations can run during staging. The counter measures successful
+execution through the direct compiler and cannot establish how much work
+remains in the emitted Wasm. Keep import-only probes, individual extracted
+methods and CPython interpreter results separate from these records.
+
 ## Offline data for test_hashlib
 
 Eight cases use CPython's `test.support.open_urlresource`. Supply the

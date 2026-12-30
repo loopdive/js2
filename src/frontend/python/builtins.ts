@@ -205,7 +205,7 @@ const written =
           args.map((value) => numberOf(body, value)),
           at,
         )!
-      : refuse(`math.${name} takes one number`, at);
+      : refuse(`math.${name} takes ${count === 1 ? "one number" : "two numbers"}`, at);
 
 const [LOG, LOG_TO] = [written("log"), written("_log_to", 2)];
 
@@ -215,6 +215,9 @@ const MATH: Readonly<Record<string, Builtin>> = {
   exp: written("exp"),
   fabs: written("fabs"),
   isfinite: written("isfinite"),
+  isnan: written("isnan"),
+  isinf: written("isinf"),
+  copysign: written("copysign", 2),
   log: (body, args, at) => (args.length === 2 ? LOG_TO : LOG)(body, args, at),
   log2: written("log2"),
   sin: ofAngle("sin"),

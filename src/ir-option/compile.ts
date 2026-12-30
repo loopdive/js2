@@ -502,7 +502,7 @@ async function prepareForIr(
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   const target = requestedCompileTarget(options);
-  if ((python.withKernels || python.image) && target !== "standalone") {
+  if (python.image && target !== "standalone") {
     const message = `The arrays and clocks of Python's libraries compile for WasmGC only, not for target "${target}"`;
     return failResult([entryRow(given.entry, message, "error")]);
   }

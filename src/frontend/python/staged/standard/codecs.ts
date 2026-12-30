@@ -10,6 +10,7 @@ import { type Evaluator, positional } from "../evaluator.js";
 import { isKnownTrue } from "../operators.js";
 import { type Signature, takes } from "../signatures.js";
 import { Cells, ListObject, ModuleObject, NONE, str, tuple, type Tuple, type Value } from "../values.js";
+import { WIDE_CODECS } from "./wide-codecs.js";
 import { CODEC_PRIMITIVES, codecErrorMessage } from "./codec-primitives.js";
 
 function known(value: Value, at: Node): string {
@@ -30,20 +31,7 @@ const ERRORS =
   "strict ignore replace xmlcharrefreplace backslashreplace namereplace surrogateescape surrogatepass".split(" ");
 
 /** Some modules bind these on a class without calling them. A call must refuse, even inside a try. */
-const OTHER = [
-  "escape",
-  "utf_7",
-  "utf_16",
-  "utf_16_le",
-  "utf_16_be",
-  "utf_32",
-  "utf_32_le",
-  "utf_32_be",
-  "unicode_escape",
-  "raw_unicode_escape",
-]
-  .flatMap((name) => [name + "_encode", name + "_decode"])
-  .concat("utf_16_ex_decode", "utf_32_ex_decode", "readbuffer_encode", "register_error", "unregister");
+const OTHER = ["utf_7_encode", "utf_7_decode", "register_error"];
 
 export function codecModule(run: Evaluator): ModuleObject {
   const functions = new ListObject([]);
@@ -121,6 +109,7 @@ export function codecModule(run: Evaluator): ModuleObject {
   const cells = new Cells(
     bind(() => run, {
       ...CODEC_PRIMITIVES,
+      ...WIDE_CODECS,
       _error_message: takes(5, (_, [encoding, input, start, end, reason], at) => {
         if (
           encoding?.kind !== "str" ||
@@ -137,6 +126,14 @@ export function codecModule(run: Evaluator): ModuleObject {
           return raise("TypeError", "argument must be callable", at);
         run.importModule("encodings", at);
         run.heap.change(functions, (all) => all.push(fn!));
+        return NONE;
+      }),
+      unregister: takes(1, (run, [fn]) => {
+        const i = functions.known!.indexOf(fn!);
+        if (i >= 0) {
+          run.heap.change(functions, (all) => all.splice(i, 1));
+          for (const key of [...cache.keys()]) run.heap.delete(cache, key);
+        }
         return NONE;
       }),
       lookup: takes(1, (_, [encoding], at) => lookup(encoding!, at).items[0]!),

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python at a prompt: each command runs at once, and what it leaves is there for the next one. */
-import { PythonCompileError } from "../diagnostics.js";
+import { PythonCompileError, PythonSyntaxError } from "../diagnostics.js";
 import { parsePython } from "../parser.js";
 import { raise, Raised } from "../staged/errors.js";
 import { type Evaluator, isStackOverflow } from "../staged/evaluator.js";
@@ -118,18 +118,25 @@ export class PythonSession {
       // The parser has refused a `break` and a `continue` that belong to no loop.
       return end ? { error: "SyntaxError: 'return' outside function" } : {};
     } catch (error) {
+      if (error instanceof PythonSyntaxError) return { error: `SyntaxError: ${error.detail}` };
       if (error instanceof PythonCompileError) return { error: `js2: ${error.message}` };
       if (isStackOverflow(error)) return { error: "js2: this command is nested too deeply" };
       if (error instanceof RangeError) return { error: "js2: a value of this size is not supported" };
       // The state is worth more than a clean end.
       if (!(error instanceof Raised)) return { error: `js2: internal error: ${String(error)}` };
-      if (error.exception === "SystemExit") return this.ended(error);
-      return { error: error.text ? `${error.exception}: ${error.text}` : error.exception };
+      try {
+        const rendered = error.describe?.();
+        const text = rendered?.kind === "str" ? rendered.value : error.text;
+        if (error.exception === "SystemExit") return this.ended(error, text);
+        return { error: text ? `${error.exception}: ${text}` : error.exception };
+      } catch {
+        return { error: `${error.exception}: <exception str() failed>` };
+      }
     }
   }
 
   /** `exit()` takes a number for the system, or a text that says what went wrong. */
-  private ended({ value, text }: Raised): Outcome {
+  private ended({ value }: Raised, text: string): Outcome {
     const args = value?.cells.get("args");
     const [code = NONE] = args?.kind === "tuple" ? args.items : [];
     if (code.kind === "none") return { exitCode: 0 };
