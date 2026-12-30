@@ -197,6 +197,16 @@ export const STANDALONE_PERF_LANES = [
   { lane: "standalone-dynamic", key: "standaloneDynamic", inputMode: "runtime-dynamic" },
 ];
 
+/** The single dynamic probe is native even when setup or driver resolution failed. */
+export function nativeOnlyTargets({ standalone, standaloneDynamic }) {
+  return {
+    standalone,
+    standaloneDynamic: skippedPerfLane("standalone", "runtime-dynamic"),
+    linearDynamic: skippedPerfLane("linear", "runtime-dynamic"),
+    nativeDynamic: { ...standaloneDynamic, placement: "native" },
+  };
+}
+
 /** A dynamic child returns all its targets together. A failed preparation prevents every target. */
 export function dynamicTargets({ standaloneDynamic, linearDynamic, nativeDynamic }) {
   const absent = (placement) =>
