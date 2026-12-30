@@ -7,7 +7,16 @@ export type ErrorNameValue =
   | { readonly kind: "global"; readonly index: number; readonly representation: "gc" | "externref" }
   | { readonly kind: "callable"; readonly handle: number; readonly representation: "gc" }
   | { readonly kind: "argument"; readonly index: number; readonly representation: "externref" }
-  | { readonly kind: "legacy-missing" };
+  /** Leaves the name as an externref. */
+  | { readonly kind: "instructions"; readonly instructions: readonly NeutralInstr[] };
+
+function nameInstrs(name: ErrorNameValue): readonly NeutralInstr[] {
+  if (name.kind === "instructions") return name.instructions;
+  if (name.kind === "argument") return [{ op: "local.get", index: name.index }];
+  const read: NeutralInstr =
+    name.kind === "global" ? { op: "global.get", index: name.index } : { op: "call", funcIdx: name.handle };
+  return name.representation === "gc" ? [read, { op: "value.from_object" }] : [read];
+}
 
 /**
  * (#6651 cluster C) The `message` slot producer.
@@ -33,15 +42,6 @@ export function buildErrorConstructorBody(
   /** Replaces the bare `local.get 0` read of the message argument. */
   messageSlot?: readonly NeutralInstr[],
 ): NeutralInstr[] {
-  const nameInstrs: NeutralInstr[] =
-    name.kind === "legacy-missing"
-      ? [{ op: "value.null" }]
-      : name.kind === "global"
-        ? [{ op: "global.get", index: name.index }]
-        : name.kind === "argument"
-          ? [{ op: "local.get", index: name.index }]
-          : [{ op: "call", funcIdx: name.handle }];
-  if (name.kind !== "legacy-missing" && name.representation === "gc") nameInstrs.push({ op: "value.from_object" });
   const messageInstrs: NeutralInstr[] =
     argCount > 0
       ? messageSlot !== undefined
@@ -51,7 +51,7 @@ export function buildErrorConstructorBody(
   return [
     { op: "i32.const", value: tagValue },
     ...messageInstrs,
-    ...nameInstrs,
+    ...nameInstrs(name),
     // Preserve the existing stack initializer and lazy property bag.
     { op: "value.null" },
     { op: "i32.const", value: -1 },

@@ -850,6 +850,7 @@ function operands(
     defineAccessorBody: owner.descriptorInventory.functions[1]!.handle,
     defineAttributes: owner.dependencies.descriptors.defineAttributes.handle,
     typeError: dd.errors.newTypeError.handle,
+    errorTypeIdx: dd.errors.type.typeIndex,
     createWithPrototype: dd.storage.createWithPrototype.handle,
     text: (text) => literal(text),
     rootProperties: pack.requests.requirements.root ?? [],

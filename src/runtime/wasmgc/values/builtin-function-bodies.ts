@@ -97,6 +97,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly defineAccessorBody: FuncHandle;
   readonly defineAttributes: FuncHandle;
   readonly typeError: FuncHandle;
+  /** The runtime's own record of an error, which a realm without the Error family throws. */
+  readonly errorTypeIdx: number;
   readonly exceptionTag: number;
   readonly lengthKey: readonly NeutralInstr[];
   readonly nameKey: readonly NeutralInstr[];

@@ -69,10 +69,10 @@ export function planNativeRealmLiterals(
       ...nativeSourceObjectLiterals(requirements.description.features),
       // (#7692) The keys the realm left out, where the program asks whether a key names one.
       ...(unheld ? [...unheld.error, ...unheld.boundFunction, ...unheld.objects.flatMap(({ keys }) => keys)] : []),
-      // (#7354 A1) The array define's messages, where the realm holds arrays.
-      ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
-      // (#7932) The buffer bodies' messages, where the realm holds the buffer family.
-      ...(heldIds.has(ARRAY_BUFFER_PROTOTYPE_ID) ? Object.values(REALM_BUFFER_LITERALS) : []),
+      // (#7354 A1) The array define's messages and the error it throws, where the realm holds arrays.
+      ...(heldRows.some((row) => row.array) ? [...REALM_ARRAY_LITERALS, "RangeError"] : []),
+      // (#7932) The buffer bodies' alike, where the realm holds the buffer family.
+      ...(heldIds.has(ARRAY_BUFFER_PROTOTYPE_ID) ? [...Object.values(REALM_BUFFER_LITERALS), "RangeError"] : []),
       ...(IMMUTABLE_BUFFER_IDS.some((id) => heldIds.has(id)) ? [IMMUTABLE_BUFFER_MESSAGE] : []),
       // (#7978) The TypedArray bodies' messages and tags, where the realm holds the TypedArrays.
       ...(heldIds.has(TYPED_ARRAY_PROTOTYPE_ID)

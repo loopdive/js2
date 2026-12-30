@@ -169,8 +169,13 @@ describe("WASI command versions", () => {
 });
 
 describe("the component", () => {
-  it("asks its host only for the WASI 0.3 interfaces its calls need", async () => {
-    const wit: string = await componentWit(await toPreview3Component(await compiled(`console.log("hello");`)));
+  // (#10639) Only a program that can throw or that sets its status ends through the host.
+  it.each([
+    ["prints", `console.log("hello");`, []],
+    ["throws", `console.log("hello"); throw new Error("no");`, ["cli/exit"]],
+    ["exits", `console.log("hello"); process.exit(3);`, ["cli/exit"]],
+  ])("asks its host only for the WASI 0.3 interfaces its calls need: one that %s", async (_what, source, exit) => {
+    const wit: string = await componentWit(await toPreview3Component(await compiled(source)));
     const imports = [...wit.matchAll(/^ {2}import (.*);$/gm)].map(([, name]) => name);
     // The event loop imports poll_oneoff, which can wait for either stdin or a clock.
     const interfaces = [
@@ -181,7 +186,7 @@ describe("the component", () => {
       "clocks/monotonic-clock",
       "clocks/system-clock",
     ];
-    expect(imports).toEqual([...interfaces, "cli/exit"].map((name) => `wasi:${name}@0.3.0`));
+    expect(imports).toEqual([...interfaces, ...exit].map((name) => `wasi:${name}@0.3.0`));
     expect(wit).toContain("export wasi:cli/run@0.3.0;");
   });
 
