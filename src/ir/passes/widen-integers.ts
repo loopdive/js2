@@ -3,13 +3,13 @@
  * Computes integers past int32 as i64 (#8964): `WideValues` says which numbers and variables of a function are one, and
  * this pass gives them that type. It follows `narrowIntegers`, which takes the ones that an i32 can hold.
  */
-import { numberComparisonOperator, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
+import { numberComparisonOperator } from "../../shared/contracts/number-comparisons.js";
 import { effectsOnlyRead } from "../analysis/effects.js";
 import { indexTestOf } from "../analysis/index-conversions.js";
 import { isWordOperator } from "../core/number-operators.js";
 import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
-import { mayHoldWideValues, WideValues } from "../analysis/wide-values.js";
+import { mayHoldWideValues, type WideRelation, WideValues } from "../analysis/wide-values.js";
 import { ARITHMETIC } from "../analysis/word-operations.js";
 import type { IrFunction, IrInstr, IrInstrBinary, IrValueId } from "../core/nodes.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
@@ -86,6 +86,7 @@ class IntegerWidening {
     const { packed, values } = this;
     const instr = packed.sources[row]!;
     const toWide = (value: IrValueId): IrValueId => this.wideOf(value, instr, out);
+    const relation = instr.kind === "binary" && values.wideRelationOf(instr.result!);
     const test = instr.result === null ? undefined : indexTestOf(instr.result, this.ranges.defs);
     // What the branch of an `if` does is done for a fraction too then.
     if (test && values.isWide(test.number) && (instr.kind !== "if" || effectsOnlyRead(this.effects.of(row)))) {
@@ -110,8 +111,8 @@ class IntegerWidening {
       const { rand, result, resultType, site } = instr;
       const word = values.isIndex(instr.result!) ? lowBits(toWide(rand)) : this.wordFrom(rand, instr, out);
       this.replace(row, { ...word, result, resultType, site } as IrInstr, out);
-    } else if (instr.kind === "binary" && values.wideRelationOf(instr.result!)) {
-      this.compare(row, instr, values.wideRelationOf(instr.result!)!, out);
+    } else if (instr.kind === "binary" && relation) {
+      this.compare(row, instr, relation, out);
     } else if (instr.kind === "if" && (values.isWide(instr.thenValue) || values.isWide(instr.elseValue))) {
       this.mapArms(row, (operand, arm) => this.numberOf(operand, instr, arm));
       out.add(row);
@@ -179,9 +180,16 @@ class IntegerWidening {
     this.changed = true;
   }
 
+  private ceilingOf(bound: IrValueId): IrValueId {
+    const rand = this.added.number({ kind: "unary", op: "f64.ceil", rand: bound }, {}, this.start);
+    return this.added.wide({ kind: "unary", op: "i64.trunc_sat_f64_s", rand }, {}, this.start);
+  }
+
   /** NaN is below every number: that answers for it as long as nothing asks whether it is below, or equal to another. */
-  private compare(row: number, instr: IrInstrBinary, relation: NumberRelation, out: BufferWriter): void {
-    const [lhs, rhs] = [this.wideOf(instr.lhs, instr, out), this.wideOf(instr.rhs, instr, out)];
+  private compare(row: number, instr: IrInstrBinary, test: WideRelation, out: BufferWriter): void {
+    const lhs = this.wideOf(instr.lhs, instr, out);
+    const rhs = test === "belowCeiling" ? this.ceilingOf(instr.rhs) : this.wideOf(instr.rhs, instr, out);
+    const relation = test === "belowCeiling" ? "lt" : test;
     const compared = { ...instr, op: numberComparisonOperator(relation, "int64"), lhs, rhs };
     const isBelow = relation === "lt" || relation === "le" ? "lhs" : "rhs";
     if (!this.values.canBeNaN(instr[isBelow])) {

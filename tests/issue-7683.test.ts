@@ -336,7 +336,7 @@ describe("#7683 narrowing pass on IR", () => {
   });
 });
 
-async function runPrepared(source: string): Promise<{ result: unknown; wat: string }> {
+async function runPrepared(source: string) {
   const compiled = await compile(source, {
     target: "standalone",
     fileName: "counter.ts",
@@ -345,7 +345,7 @@ async function runPrepared(source: string): Promise<{ result: unknown; wat: stri
   });
   if (!compiled.success) throw new Error(compiled.errors.map((error) => error.message).join("\n"));
   const { instance } = await WebAssembly.instantiate(compiled.binary, {});
-  return { result: (instance.exports.run as () => unknown)(), wat: compiled.wat };
+  return { run: instance.exports.run as (...args: number[]) => unknown, wat: compiled.wat };
 }
 
 describe("#7683 narrowing pass end to end (Prepared standalone)", () => {
@@ -384,16 +384,26 @@ describe("#7683 narrowing pass end to end (Prepared standalone)", () => {
       10,
     ],
   ])("%s computes what JavaScript computes, with an i32 counter", async (_name, body, expected) => {
-    const { result, wat } = await runPrepared(`export function run(): number { ${body} }`);
-    expect(result).toBe(expected);
+    const { run, wat } = await runPrepared(`export function run(): number { ${body} }`);
+    expect(run()).toBe(expected);
     expect(wat).toMatch(/\(local \$\$loop_i i32\)/);
   });
 
-  it("leaves a counter with an unproven bound in f64", async () => {
-    const { result, wat } = await runPrepared(`
-      function count(n: number): number { let c = 0; for (let i = 0; i < n; i = i + 1) { c = c + 1; } return c; }
-      export function run(): number { return count(7.5); }`);
-    expect(result).toBe(8);
+  it("uses a wide counter for a strict upper bound supplied at runtime", async () => {
+    const { run, wat } = await runPrepared(`
+      export function run(n: number): number { let c = 0; for (let i = 0; i < n; i = i + 1) { c = c + 1; } return c; }`);
+    expect(run(7.5)).toBe(8);
+    expect(run(7)).toBe(7);
+    expect(run(NaN)).toBe(0);
+    expect(run(-0.2)).toBe(0);
+    expect(run(Number.MIN_VALUE)).toBe(1);
+    expect(wat).toMatch(/f64\.ceil.*i64\.trunc_sat_f64_s.*\(loop.*i64\.lt_s/s);
+  });
+
+  it("leaves a counter with an unproven inclusive bound in f64", async () => {
+    const { run, wat } = await runPrepared(`
+      export function run(n: number): number { let c = 0; for (let i = 0; i <= n; i = i + 1) { c = c + 1; } return c; }`);
+    expect(run(7)).toBe(8);
     expect(wat).toMatch(/\(local \$\$loop_i f64\)/);
   });
 });
