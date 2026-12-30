@@ -65,3 +65,10 @@ One-time preparation took 159 ms versus 17 ms before the fix. These
 local timings include worker startup and are sensitive to other work.
 The four targeted test files passed all 36 checks. Type checking, lint,
 formatting and all seven project gates passed.
+
+## Permanent regression coverage
+
+The worker regressions live in
+`tests/issue-10463-python-wasi-workers.test.ts`. Run them alongside
+CPython's `test_struct` to cover both the memory operations and the
+original worker trap.
