@@ -83,3 +83,12 @@ it("Vite resolves the WASI component adapter's file reader in the browser build"
   const fs = await import(/* @vite-ignore */ file!);
   await expect(fs.readFile("adapter.wasm")).rejects.toThrow("not available in browser builds");
 });
+
+it("the browser cannot open or close native compiler diagnostics", async () => {
+  const { resolve } = await websiteConfig({ command: "build", mode: "production" });
+  const fs = await import(/* @vite-ignore */ resolve.alias["node:fs"]);
+  for (const name of ["openSync", "closeSync"]) {
+    expect(fs.default[name]).toBe(fs[name]);
+    expect(() => fs[name]()).toThrow(name + "() is not available in browser builds");
+  }
+});
