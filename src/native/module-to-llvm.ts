@@ -56,7 +56,7 @@ export interface NativeEntries {
 
 /**
  * `system` is the one that the clang which reads the text makes programs for, in its own words. `library` is the module
- * whose imports are functions of C, `js2_<library>_<name>`, that take the memory first and answer nothing.
+ * whose imports are C functions. Explicit scalar libm bindings use the system ABI.
  */
 export const moduleToLlvm = (
   bytes: Uint8Array,
@@ -275,15 +275,22 @@ interface HostFunction {
   readonly takesMemory: boolean;
 }
 
+function libraryFunction(from: string, name: string, { params, results }: Signature): HostFunction | undefined {
+  // Only an explicitly linked, known scalar signature may call the system library.
+  if (from === "libm" && results.length)
+    return name === "log" ? { symbol: "@log", params: ["f64"], results: ["f64"], takesMemory: false } : undefined;
+  return { symbol: `@js2_${from}_${name}`, params, results: [], takesMemory: true };
+}
+
 function hostFunction(
   imported: NativeModule["imports"][number],
-  { params: own }: Signature,
+  signature: Signature,
   library: string | undefined,
 ): HostFunction | undefined {
   if (isWasiSpawn(imported))
     return { symbol: "@js2_wasi_thread_spawn", params: ["i32"], results: ["i32"], takesMemory: false };
   const { module: from, name } = imported;
-  if (from === library) return { symbol: `@js2_${from}_${name}`, params: own, results: [], takesMemory: true };
+  if (from === library) return libraryFunction(from, name, signature);
   if (from === SHARED_BYTES_IMPORT && Object.hasOwn(SHARED_BYTES, name)) {
     const { params, results } = SHARED_BYTES[name as keyof typeof SHARED_BYTES];
     return { symbol: `@${SHARED_BYTES_PREFIX}${name}`, params, results, takesMemory: false };

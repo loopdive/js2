@@ -310,6 +310,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       // A name can hold a number of the program. The backend's own tell what the global is for.
       ...[this.#output.types, this.#output.globals.map((global, index) => (index < globals ? global.init : global))],
       ...[this.heap.reusedObject, this.types.answers(types), this.functions.answers, this.allocating.answers(indices)],
+      this.#image.textAnswers(),
       indices.map((index) => this.#atEnd.get(index)),
       ...[indices.filter((index) => this.#exportedFunctions.has(index)), indices.length - functions],
     ];
@@ -324,7 +325,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     room: number,
   ): ProgramState | undefined {
     const trace = (extensions?: ReadonlyMap<number, StartupExtension>) => {
-      const heap = new LiveHeap(this.types, this.layouts, memory, this.#image.start, this.#image.end, extensions);
+      const heap = new LiveHeap(this.types, this.layouts, memory, this.#image, extensions);
       const globals = new Map<number, number | bigint>();
       for (const { mutable, index, type } of this.#globals)
         if (mutable)

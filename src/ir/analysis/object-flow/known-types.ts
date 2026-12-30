@@ -184,6 +184,9 @@ function knownTypesOf(
   flow.work = work;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
+  // Both the declaration pass and the whole-program pass see the same standalone script.
+  const closedScript =
+    isScript && !index.hasExports && !index.isDynamic && !audit && !hasLibrary && suppliedGlobals.length === 0;
   let hasRunFromOutside = false;
   /** Whether the rounds went on until one added nothing. All walk all code for an audit, else the first where `isFull`. */
   const settle = (isFull: boolean): boolean => {
@@ -202,7 +205,7 @@ function knownTypesOf(
   const runFromOutside = (): boolean => {
     const before = flow.growth.count;
     flow.growth.round++;
-    flow.outside.callFromOutside();
+    flow.outside.callFromOutside(closedScript);
     hasRunFromOutside = true;
     if (before !== flow.growth.count) return false;
     for (const fn of functions) {

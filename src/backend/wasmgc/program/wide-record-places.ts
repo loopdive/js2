@@ -55,12 +55,10 @@ export const loadWideRecord = (d: WideLayout, owner: number, shape: number): Neu
   miss,
 ];
 
-/** The code that asks the place in parameter `place` for the row of the key in parameter 1 of the object in parameter 0. */
-export function placeAccess(d: WideLayout, place: number) {
-  const first = place + 1;
-  const { at, locals } = accessLocals(d, first);
-  const { at: own, locals: ownLocals } = localSlotTable(first + locals.length, {
-    shape: { name: "shape", type: nullableRef(d.shape) },
+/** Try the last two rows against the current shape. A different receiver
+ * may share the row, but the payload always comes from that receiver. */
+export function cachedRows(d: WideLayout, place: number, first: number, shape: number) {
+  const { at: own, locals } = localSlotTable(first, {
     keys: { name: "keys", type: nullableRef(d.values) },
     row: i32Local("row"),
   });
@@ -83,25 +81,38 @@ export function placeAccess(d: WideLayout, place: number) {
       ...hit,
     ]);
   return {
-    at: { ...at, shape: own.shape, row: own.row },
+    locals,
+    row: own.row,
+    /** Runs `hit`, which returns, with the row in `row` if one of the two is the key's. */
+    tryRows: (hit: readonly NeutralInstr[]): NeutralInstr[] => [
+      get(shape),
+      recordGet(d.shape, SHAPE.keys),
+      set(own.keys),
+      tryPlace(PLACE.last, hit),
+      tryPlace(PLACE.before, hit),
+    ],
+  };
+}
+
+/** The code that asks the place in parameter `place` for the row of the key in parameter 1 of the object in parameter 0. */
+export function placeAccess(d: WideLayout, place: number) {
+  const first = place + 1;
+  const { at, locals } = accessLocals(d, first);
+  const { at: own, locals: ownLocals } = localSlotTable(first + locals.length, {
+    shape: { name: "shape", type: nullableRef(d.shape) },
+  });
+  return {
+    at: { ...at, shape: own.shape },
     locals: [...locals, ...ownLocals],
     /** `access` returns or leaves to `general`. An object that is no record goes to `ordinary` without a second test. */
     body: (access: NeutralInstr[], general: NeutralInstr[], ordinary: NeutralInstr[]): NeutralInstr[] => [
       block([...loadWideRecord(d, at.owner, own.shape), ...access, ...general, { op: "return" }]),
       ...ordinary,
     ],
-    /** Runs `hit`, which returns, with the row in `at.row` if one of the two is the key's. */
-    tryRows: (hit: readonly NeutralInstr[]): NeutralInstr[] => [
-      get(own.shape),
-      recordGet(d.shape, SHAPE.keys),
-      set(own.keys),
-      tryPlace(PLACE.last, hit),
-      tryPlace(PLACE.before, hit),
-    ],
     remember: [
       ...hasRow(at.slot),
       ifEmpty<NeutralInstr>([
-        ...[get(place), ...rowIn(PLACE.last), recordSet(d.place, PLACE.before)],
+        ...[get(place), get(place), recordGet(d.place, PLACE.last), recordSet(d.place, PLACE.before)],
         ...[get(place), ...rowOf(at.slot), recordSet(d.place, PLACE.last)],
       ]),
     ] satisfies NeutralInstr[],

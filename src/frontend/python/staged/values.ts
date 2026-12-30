@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a Python expression is worth while the program is translated: a value known now, or a variable of the residual program. */
+import type { ByteArray, MemoryView } from "./buffers.js";
 import { refuse } from "../diagnostics.js";
 import { NeedsFirstPass, raise } from "./errors.js";
 import { expressionsIn, localNames } from "../names.js";
@@ -357,6 +358,8 @@ export interface AnnotationValue {
 }
 
 export type Value =
+  | ByteArray
+  | MemoryView
   | { readonly kind: "bytes"; readonly value: string }
   | Scalar
   | None
@@ -420,7 +423,7 @@ export const isSet = (value: Value): value is DictObject & { kind: "set" | "froz
   value.kind === "set" || value.kind === "frozenset";
 
 const TYPES: ReadonlySet<string> = new Set(
-  "NoneType bool bytes classmethod dict float frozenset int list property range set slice staticmethod str tuple type".split(
+  "NoneType bool bytearray bytes memoryview classmethod dict float frozenset int list property range set slice staticmethod str tuple type".split(
     " ",
   ),
 );

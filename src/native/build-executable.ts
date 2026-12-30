@@ -16,7 +16,8 @@ import {
   run,
   selectClang,
 } from "./clang.js";
-import { commandModules } from "./command-modules.js";
+
+import { programFiles } from "./program-units.js";
 import { compileRuntime } from "./compile-runtime.js";
 import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
 import { type NativeEntries, moduleToLlvm, translateModule } from "./module-to-llvm.js";
@@ -28,7 +29,6 @@ import { execFile } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { type DriverAnswer, nativeLevel, objectFlags, nativeToolchain } from "./clang.js";
 import type { BodyTranslation } from "./command-bodies.js";
-import { commandSources } from "./command-sources.js";
 import { nativeObjects, type ObjectTask } from "./object-store.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
@@ -61,6 +61,8 @@ export interface NativeOptions {
   readonly objects?: NativeObjectStore;
   /** Run an instrumented executable on representative inputs. Return raw LLVM profiles in the temporary folder. */
   readonly train?: (executable: string, folder: string) => readonly string[];
+  /** Opt-in limit on LLVM body text for automatic training. Larger bodies compile once at -O0. */
+  readonly maxTrainingBodyBytes?: number;
   /** clang's name of the processor. Without it the program is made for the one it is built on. */
   readonly cpu?: string;
   readonly compiler?: string;
@@ -112,7 +114,12 @@ function programParts(
   binary: Uint8Array,
   system: string,
   main: ProgramMain = COMMAND,
-  { webgpu, library, train }: Pick<NativeOptions, "webgpu" | "library" | "train"> = {},
+  {
+    webgpu,
+    library,
+    train,
+    maxTrainingBodyBytes,
+  }: Pick<NativeOptions, "webgpu" | "library" | "train" | "maxTrainingBodyBytes"> = {},
   translate?: BodyTranslation,
 ) {
   const module = translateModule(binary, main.entries, system, library?.module, translate);
@@ -122,9 +129,7 @@ function programParts(
     train || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
       ? "whole"
       : "incremental";
-  const parts = commandModules(module, undefined, layout);
-  const modules: Record<string, string> = parts.length ? {} : commandSources(module);
-  for (const [i, text] of parts.entries()) modules[i ? `program-${i}.ll` : "program.ll"] = text;
+  const modules = programFiles(module, layout, maxTrainingBodyBytes);
   const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
   const threaded = !!module.workers;
   const forks = uses("@js2_ask_threads(");
@@ -239,6 +244,7 @@ async function compileObject(compiler: string, task: ObjectTask) {
 function independent(binary: Uint8Array, options: NativeOptions) {
   return (
     !options.train &&
+    options.maxTrainingBodyBytes === undefined &&
     options.optimize !== false &&
     !options.library &&
     !options.webgpu &&
@@ -268,9 +274,12 @@ function prepare(binary: Uint8Array, output: string, options: NativeOptions, mai
     library,
     objects,
     train,
+    maxTrainingBodyBytes: budget,
     optimize = true,
   } = options;
 
+  if (budget !== undefined && (!train || !optimize || !Number.isSafeInteger(budget) || budget <= 0))
+    throw new NativeBuildError("a positive compiler budget requires automatic training and optimization");
   if (existsSync(output) && statSync(output).isDirectory())
     throw new NativeBuildError(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
@@ -301,6 +310,13 @@ function prepare(binary: Uint8Array, output: string, options: NativeOptions, mai
       return Object.entries(parts).map(([name, text]) => {
         const source = join(folder, name);
         if (parallel && source === runtime) return runtime + ".o";
+        if (budget !== undefined && name.startsWith("quick-")) {
+          // Link the identical object into the instrumented and the final program.
+          writeFileSync(source, text);
+          const object = source + ".o";
+          run(compiler, [...flags, "-O0", "-c", source, "-o", object]);
+          return object;
+        }
         return nativeInput(source, name, text, cache);
       });
     },

@@ -1271,7 +1271,6 @@ export function requireCompletedNativeRuntimeSlots(
           copyFour: intrinsicIndex("js.object.try-copy-four-own-data"),
           replace: intrinsicIndex("js.object.try-replace-data-pair"),
           fieldRead: intrinsicIndex("js.object.try-element-field-read"),
-          isProxy: intrinsicIndex("js.object.is-proxy"),
           ownElements: { keys: ownElements("keys"), values: ownElements("values") },
           set,
           define: element,
