@@ -25,7 +25,19 @@ it("rebuilds changed imports across saves, failed builds and changes of director
   writeFileSync(dependency, source(7));
   const child = spawn(
     process.execPath,
-    ["--import", "tsx", "src/cli.ts", entry, "--watch", "-O0", "--cache-dir", join(dir, "cache"), "-o", dir],
+    [
+      "--import",
+      "tsx",
+      "src/cli.ts",
+      entry,
+      "--standalone",
+      "--watch",
+      "-O0",
+      "--cache-dir",
+      join(dir, "cache"),
+      "-o",
+      dir,
+    ],
     { timeout: 110_000 },
   );
   child.stdout.resume();
