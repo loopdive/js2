@@ -7,12 +7,30 @@
 
 #include "files.h"
 
+#ifdef Py_CAN_START_THREADS
+#error "Python.h advertises threads but the guest's pthread_create returns ENOSYS"
+#endif
+
+PyMODINIT_FUNC PyInit__hashlib(void);
+PyMODINIT_FUNC PyInit_mmap(void);
 PyMODINIT_FUNC PyInit_zlib(void);
 PyMODINIT_FUNC PyInit__bz2(void);
 PyMODINIT_FUNC PyInit__lzma(void);
 PyMODINIT_FUNC PyInit__zstd(void);
 PyMODINIT_FUNC PyInit__ctypes(void);
 PyMODINIT_FUNC PyInit__sqlite3(void);
+
+static struct _inittab builtins[] = {
+  {"_hashlib", PyInit__hashlib},
+  {"mmap", PyInit_mmap},
+  {"zlib", PyInit_zlib},
+  {"_bz2", PyInit__bz2},
+  {"_lzma", PyInit__lzma},
+  {"_zstd", PyInit__zstd},
+  {"_ctypes", PyInit__ctypes},
+  {"_sqlite3", PyInit__sqlite3},
+  {NULL, NULL},
+};
 
 /** What libbz2 calls at a fault of its own. */
 void bz_internal_error(int code) { abort(); }
@@ -25,19 +43,9 @@ static void check(PyStatus status) {
 
 __attribute__((export_name("js2_allocate"))) void *js2_allocate(uint32_t size) { return malloc(size); }
 
-/** A part of a package in C, such as `regex._regex`, before the start. The name stays in use. */
-__attribute__((export_name("js2_add_extension"))) void js2_add_extension(const char *name, PyObject *(*initialize)(void)) {
-  PyImport_AppendInittab(name, initialize);
-}
-
 __attribute__((export_name("js2_start"))) void js2_start(void) {
   js2_add_folders();
-  PyImport_AppendInittab("zlib", PyInit_zlib);
-  PyImport_AppendInittab("_bz2", PyInit__bz2);
-  PyImport_AppendInittab("_lzma", PyInit__lzma);
-  PyImport_AppendInittab("_zstd", PyInit__zstd);
-  PyImport_AppendInittab("_ctypes", PyInit__ctypes);
-  PyImport_AppendInittab("_sqlite3", PyInit__sqlite3);
+  if (PyImport_ExtendInittab(builtins) < 0) check(PyStatus_NoMemory());
   // Python's default without a language of the system: files are UTF-8, not ASCII.
   PyPreConfig before;
   PyPreConfig_InitIsolatedConfig(&before);

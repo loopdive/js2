@@ -12,6 +12,39 @@ def attempt(call, *args):
 
 // What each program prints is what it prints in regular Python.
 describe("#10153 temporary files", { timeout: 60_000 }, () => {
+  it("#10401 makes bytecode built from packaged sources readable without making the source writable", async () => {
+    const program = `${START}
+import errno, importlib.resources, importlib.util, py_compile, stat
+source = pathlib.Path(importlib.resources.__file__)
+alias = p / "alias"
+alias.symlink_to(source)
+for path in [source, source.parent, alias, pathlib.Path("/dev/null")]:
+    fd = os.open(path, os.O_RDONLY)
+    modes = [stat.S_IMODE(path.stat().st_mode), stat.S_IMODE(os.fstat(fd).st_mode)]
+    os.close(fd)
+    print(*(oct(mode) for mode in modes), os.access(path, os.R_OK), os.access(path, os.W_OK))
+print(oct(stat.S_IMODE(alias.lstat().st_mode)))
+for fn, args in [(os.chmod, (source, 0o600)), (os.open, (alias, os.O_WRONLY))]:
+    try: fn(*args)
+    except OSError as exc: print(exc.errno == errno.EROFS)
+target = p / "module.pyc"
+py_compile.compile(source, target, doraise=True)
+print(oct(stat.S_IMODE(target.stat().st_mode)))
+code = importlib.util.spec_from_file_location("check", target).loader.get_code("check")
+print(code.co_filename == str(source))`;
+    expect(await linesOf(program)).toEqual([
+      "0o444 0o444 True False",
+      "0o555 0o555 True False",
+      "0o444 0o444 True False",
+      "0o666 0o666 True True",
+      "0o777",
+      "True",
+      "True",
+      "0o644",
+      "True",
+    ]);
+  });
+
   it("#10357 shares a file across links, renames and unlinked open handles", async () => {
     const program = `${START}
 a, b, c = p / "a", p / "b", p / "c"

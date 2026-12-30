@@ -2,45 +2,84 @@
 /** (#9835) Direct builder calls used only by a length read can return a number instead. */
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { useCountsOf } from "../analysis/function-uses.js";
-import { irUnitFuncRef } from "../callable-bindings.js";
-import { forEachBodyInstruction, isDirectUnitCall, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
+import { builderCall, builderUses } from "./builder-call.js";
+import {
+  calledIntrinsic,
+  forEachBodyInstruction,
+  isDirectUnitCall,
+  isPlainCarrier,
+  suspendsFunction,
+} from "../core/node-questions.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { mapArray, type IrFunction, type IrInstr } from "../nodes.js";
 import { fitsValueBudget } from "./copy-function.js";
-import { lengthVersion } from "./length-version.js";
+import { lengthChoice, type LengthPlan } from "./length-choice.js";
+import { nestedLengths } from "./nested-lengths.js";
+import { lengthVersion, projectKeyText, soleResult } from "./length-version.js";
+import { stringTails } from "./tail-version.js";
 import { rewriteBlocks } from "./rewriting.js";
 
-export function projectStringLengths(input: readonly IrFunction[], registry: AllocSiteRegistry, limit: number) {
+function lengthVersions(input: readonly IrFunction[], registry: AllocSiteRegistry, limit: number) {
   const sources = new Map(input.map((fn) => [fn.unitId, fn]));
-  const versions = new Map<IrUnitId, IrFunction | undefined>();
+  const versions = new Map<IrUnitId, LengthPlan | undefined>();
   const made: IrFunction[] = [];
   const derivedUnits: IrDerivedUnitProvenance[] = [];
-  function version(parentId: IrUnitId) {
+  function version(parentId: IrUnitId): LengthPlan | undefined {
     if (versions.has(parentId)) return versions.get(parentId);
     const fn = sources.get(parentId);
-    if (!fn || !fitsValueBudget(fn, limit)) return;
+    if (!fn) return;
+    // Typed builders drop carrier conversions. Bound the analysis before
+    // counting just the source values that survive in the copy.
+    const typed = fn.slots?.length && fn.resultTypes[0]?.kind === "string";
+    if (!fitsValueBudget(fn, typed ? 2 * limit : limit)) return;
+    const returned = soleResult(fn);
+    if (returned === undefined) return;
     const origin = { parentId, role: "string-length", ordinal: 0 } as const;
     const id = createDerivedIrUnitId(origin);
-    const copy = lengthVersion(fn, id, registry);
-    if (copy) {
-      made.push(copy);
-      derivedUnits.push({ ...origin, id });
-    }
-    versions.set(parentId, copy);
-    return copy;
+    // A forwarding entry may call builders, never another forwarding entry.
+    const build = fn.slots?.length
+      ? lengthVersion(fn, id, registry, returned, limit)
+      : lengthChoice(fn, id, registry, returned, (callee) =>
+          sources.get(callee)?.slots?.length ? version(callee) : undefined,
+        );
+    let copy: IrFunction | undefined;
+    const emit =
+      build &&
+      (() => {
+        if (copy) return copy;
+        copy = build();
+        made.push(copy);
+        derivedUnits.push({ ...origin, id });
+        return copy;
+      });
+    versions.set(parentId, emit);
+    return emit;
   }
-  const functions = mapArray(input, (fn) => {
+  return { version, made, derivedUnits, sources };
+}
+
+export function projectStringLengths(input: readonly IrFunction[], registry: AllocSiteRegistry, limit: number) {
+  const { version, made, derivedUnits, sources } = lengthVersions(input, registry, limit);
+  const tails = stringTails(sources, registry, limit);
+  const builders = new Set<IrUnitId>();
+  const projected = mapArray(input, (fn) => {
     if (suspendsFunction(fn) || fn.asyncRuntime) return fn;
+    let readsUnit = false;
     let readsLength = false;
+    let joins = false;
     let opaque = false;
-    forEachBodyInstruction(fn, ({ kind }) => {
+    forEachBodyInstruction(fn, (i) => {
+      const { kind } = i;
+      joins ||= kind === "for.loop" && !!i.joinsTruthyKeys;
+      readsUnit ||= kind === "call" && calledIntrinsic(i) === "js.object.flat-string-unit";
       readsLength ||= kind === "string.len";
       opaque ||= kind === "raw.wasm";
     });
-    if (!readsLength || opaque) return fn;
+    if (opaque) return fn;
+    if (joins) builders.add(fn.unitId);
+    if (!readsLength) return fn;
     // A call and its cast may have other consumers, including a return or a value carried around a loop.
-    let counts: ReturnType<typeof useCountsOf> | undefined;
+    let counts: ReturnType<typeof builderUses> | undefined;
     function project(len: IrInstr, out: IrInstr[]) {
       if (
         len.kind !== "string.len" ||
@@ -70,25 +109,31 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
         call.alloc !== undefined
       )
         return false;
-      counts ??= useCountsOf(fn);
+      counts ??= builderUses(fn);
       if (counts[cast.result] !== 1 || counts[call.result] !== 1) return false;
-      const copy = version(call.target.binding.unitId);
+      const copy = version(call.target.binding.unitId)?.();
       if (!copy) return false;
       out.pop();
-      out[position] = {
-        kind: "call",
-        target: irUnitFuncRef(copy),
-        args: call.args,
-        result: len.result,
-        resultType: len.resultType,
-        site: call.site,
-      };
+      out[position] = builderCall(call, copy, len.result);
       return true;
     }
+    const calls = readsUnit ? tails.calls(fn, (counts ??= builderUses(fn))) : undefined;
     const blocks = rewriteBlocks(fn, (i, out) => {
-      if (!project(i, out)) out.push(i);
+      if (!project(i, out)) out.push(calls?.get(i) ?? i);
     });
     return blocks === fn.blocks ? fn : { ...fn, blocks };
   });
-  return { functions: made.length ? [...functions, ...made] : input, derivedUnits };
+  const roots = made.length;
+  for (let i = 0; i < roots; i++) made[i] = nestedLengths(made[i]!, version, registry);
+  // A length clone can leave a cold reference to its original builder in the
+  // function table. Avoid retaining string tables for those builders.
+  for (const { parentId } of derivedUnits) builders.delete(parentId);
+  const functions = builders.size
+    ? mapArray(projected, (fn) => (builders.has(fn.unitId) ? projectKeyText(fn) : fn))
+    : projected;
+  for (const [fn, origin] of tails.copies) {
+    made.push(fn);
+    derivedUnits.push(origin);
+  }
+  return { functions: made.length ? [...functions, ...made] : functions, derivedUnits };
 }

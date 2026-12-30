@@ -17,11 +17,13 @@ import {
   selectClang,
 } from "./clang.js";
 import { llvmObjectStore, type NativeObjectStore } from "./llvm-objects.js";
-import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
-import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
-import { SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { moduleToLlvm, type NativeEntries, translateModule, wholeModule } from "./module-to-llvm.js";
+import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
+import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { threadWaitC } from "./thread-wait-c.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
+import { WASI_THREADS_C } from "./wasi-threads-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
 
 /** A processor with one instruction for a product and a sum would round once where JavaScript rounds twice. */
@@ -94,35 +96,49 @@ const sharedBytesToLlvm = (system: string): string =>
   moduleToLlvm(sharedBytesModule(), { names: Object.keys(SHARED_BYTES), prefix: SHARED_BYTES_PREFIX }, system);
 
 /** The files that make up the program for the system that clang names, by their names. */
-export function nativeSources(
+export const nativeSources = (...args: Parameters<typeof programParts>): Record<string, string> =>
+  programParts(...args).sources;
+
+function programParts(
   binary: Uint8Array,
   system: string,
   main: ProgramMain = COMMAND,
   { webgpu, library }: Pick<NativeOptions, "webgpu" | "library"> = {},
-): Record<string, string> {
-  const text = moduleToLlvm(binary, main.entries, system, library?.module);
-  const shares = text.includes(`@${SHARED_BYTES_PREFIX}`);
-  if (shares && system.includes("windows"))
+) {
+  const module = translateModule(binary, main.entries, system, library?.module);
+  const text = wholeModule(module);
+  const threaded = !!module.workers;
+  const forks = text.includes("@js2_ask_threads(");
+  if (threaded && forks) throw new NativeBuildError("cannot fork process workers in a program with WASI threads");
+  const threads = forks ? nativeThreads(binary, system) : undefined;
+  const modules = { "program.ll": text, ...threads?.modules };
+  const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
+  const shares = threads !== undefined || text.includes(`@${SHARED_BYTES_PREFIX}`);
+  const direct = uses("declare i32 @js2_atomic_");
+  const waits = shares || direct;
+  if ((waits || threaded) && system.includes("windows"))
     throw new NativeBuildError(
       "native programs that share memory between threads can be built on Linux and macOS, not on Windows yet",
     );
-  const threads = text.includes("@js2_ask_threads(") ? nativeThreads(binary, system) : undefined;
-  const modules = { "program.ll": text, ...threads?.modules };
-  if (webgpu === undefined && Object.values(modules).some((module) => module.includes("@js2_webgpu(")))
+  if (webgpu === undefined && uses("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
-  return {
+  const sources: Record<string, string> = {
     ...modules,
+    ...(module.workers === "guest" ? { "wasi-threads.c": WASI_THREADS_C } : {}),
     ...(shares ? { "shared-bytes.ll": sharedBytesToLlvm(system) } : {}),
     "runtime.c": [
       ...(threads ? [HAS_THREADS_C] : []),
-      RUNTIME_C,
+      threaded ? THREADED_RUNTIME_C : RUNTIME_C,
       WASI_RUNTIME_C,
       ...(shares ? [SHARED_BYTES_C] : []),
+      ...(direct ? [threadWaitC(shares)] : []),
+      ...(waits ? [ATOMIC_WAIT_C] : []),
       ...(threads ? [threads.host] : []),
       ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
       main.text,
     ].join("\n"),
   };
+  return { sources, threaded };
 }
 
 /**
@@ -150,19 +166,20 @@ export function buildExecutable(
   const chosen = selectClang(wanted);
   const { compiler } = chosen;
   const system = madeFor(compiler);
-  const parts = nativeSources(binary, system, main, { webgpu, library });
+  const { sources: parts, threaded } = programParts(binary, system, main, { webgpu, library });
   // Beside the result, so that it appears there finished or not at all.
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
   try {
-    const flags = [optimize ? "-O3" : "-O0", ...(webgpu ? webgpuFlags(webgpu, system) : [])];
+    const flags = [
+      optimize ? "-O3" : "-O0",
+      ...(threaded ? ["-pthread"] : []),
+      ...(webgpu ? webgpuFlags(webgpu, system) : []),
+    ];
     // Instrumented and profile-dependent objects cannot use the unprofiled cache.
     const cache =
       !train && objects
-        ? llvmObjectStore(objects, {
-            ...chosen,
-            flags: [...cpuFlags(cpu), ...flags, "-c"],
-          })
+        ? llvmObjectStore(objects, { ...chosen, flags: [...cpuFlags(cpu), ...flags, "-c"] })
         : undefined;
     const files = Object.entries(parts).map(([name, text]) => nativeInput(join(folder, name), name, text, cache));
     const inputs = [...files, ...(library?.link ?? [])];

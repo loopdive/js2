@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { greenBefore, message } from "../scripts/main-red-alarm.mjs";
+import { greenBefore, message, newlyRed } from "../scripts/main-red-alarm.mjs";
 
 const WORKFLOWS = resolve(import.meta.dirname, "../.github/workflows");
 const REPO = "loopdive/js2";
@@ -59,13 +59,48 @@ describe("#10391 when main turned red", () => {
   });
 });
 
-describe("#10391 the comment", () => {
-  const text = message(run(3, "failure", 10), ["build", "test"], run(1, "success", 0), REPO);
+describe("#10391 which job turned red", () => {
+  const JOBS: Record<number, Record<string, string>> = {
+    1: { tests: "failure", build: "success" },
+    2: { tests: "skipped", build: "success" },
+    3: { tests: "failure", build: "failure" },
+    4: { tests: "failure", fresh: "failure" },
+    5: {},
+  };
+  const jobsOf = ({ id }: { id: number }) =>
+    Object.entries(JOBS[id]!).map(([name, conclusion]) => ({ name, conclusion }));
+  const runs = [run(1, "failure", 0), run(2, "success", 300), run(3, "failure", 600)];
 
-  it("names the run, the jobs and the commits since the last green run", () => {
+  it("does not take a green run that skipped the job for a green job", () => {
+    expect(newlyRed(runs[2]!, runs, jobsOf).map(([name, green]) => [name, green?.id])).toEqual([["build", 2]]);
+  });
+
+  it("speaks of a job that never ran before", () => {
+    const red = run(4, "failure", 900);
+    expect(newlyRed(red, [...runs, red], jobsOf)).toEqual([["fresh", null]]);
+  });
+
+  it("judges a run without failed jobs as a whole", () => {
+    const red = run(5, "startup_failure", 310);
+    expect(newlyRed(red, [runs[1]!, red], jobsOf)).toEqual([["the run as a whole", runs[1]]]);
+  });
+});
+
+describe("#10391 the comment", () => {
+  const text = message(
+    run(3, "failure", 10),
+    [
+      ["build", run(1, "success", 0)],
+      ["fresh", null],
+    ],
+    REPO,
+  );
+
+  it("names the run, and for each job the commits since it was green", () => {
     expect(text).toContain(`https://github.com/${REPO}/actions/runs/3`);
-    expect(text).toContain("build, test");
+    expect(text).toContain(`- build: last green in https://github.com/${REPO}/actions/runs/1, since then`);
     expect(text).toContain(`https://github.com/${REPO}/compare/sha1...sha3`);
+    expect(text).toContain("- fresh: the last green run is not known");
   });
 });
 

@@ -6776,6 +6776,11 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/js-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-grants.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -6895,6 +6900,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/ir-option/js-host.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
       "path": "src/ir-option/direct-intl.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -6912,6 +6925,14 @@
     },
     {
       "path": "src/ir-option/page-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/page-scalars.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -8499,6 +8520,11 @@
     },
     {
       "path": "src/runtime/platform/embedder/direct-dom.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/embedder/js-host.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },

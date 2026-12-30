@@ -10,7 +10,7 @@ export const REQUEST_BYTES = 256;
 const LIBRARY = "python/lib/python3.14/";
 const asset = (name) => readFileSync(new URL("../../../third_party/cpython/" + name, import.meta.url));
 
-export function readLibrary(root) {
+function verifiedFiles(root, expected, label) {
   const paths = readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"))
@@ -24,33 +24,60 @@ export function readLibrary(root) {
     files.set(path, data);
   }
   const digest = hash.digest("hex");
-  if (digest !== "d3a847b3668312812f53316f112057baa699eb7792a520b7c03dda8e1c597b7c")
-    throw new Error(`Expected CPython ${VERSION} Lib/ (received ${files.size} files, ${digest})`);
+  if (digest !== expected) throw new Error(`Expected ${label} (received ${files.size} files, ${digest})`);
   return files;
 }
 
-/** The test extensions need two extra C symbols. Always load them with the matching interpreter. */
-export function testRuntime(directory) {
-  const extensions = new Map();
-  if (directory === undefined) return { binary: asset("interpreter.wasm"), extensions };
-  const read = (file) => readFileSync(join(directory, file));
-  const list = new URL("../../../scripts/cpython-interpreter/test-modules.txt", import.meta.url);
-  for (const name of readFileSync(list, "utf8").trim().split(/\s+/)) extensions.set(name, read(name + ".so"));
-  return { binary: read("interpreter.wasm"), extensions };
+export function readLibrary(root, hashlibData) {
+  const files = verifiedFiles(
+    root,
+    "d3a847b3668312812f53316f112057baa699eb7792a520b7c03dda8e1c597b7c",
+    `CPython ${VERSION} Lib/`,
+  );
+  // test.support.open_urlresource looks in test/data before it tries the network.
+  if (hashlibData !== undefined) {
+    const vectors = verifiedFiles(
+      hashlibData,
+      "523306b59336839419c1d5027194a2f51630c787e5a701c057e992e3e86ad583",
+      "pythontestdotnet www/hashlib/",
+    );
+    for (const [name, data] of vectors) files.set("test/data/" + name, data);
+  }
+  return files;
 }
 
-export async function snapshot(files, directory) {
-  const { binary, extensions } = testRuntime(directory);
+const digest = (data) => createHash("sha256").update(data).digest("hex");
+
+/** Load side modules only with their matching reactor. A prelinked build brings its own platform settings. */
+export function testRuntime(directory, interpreter) {
+  if (directory !== undefined && interpreter !== undefined)
+    throw new Error("Choose either --interpreter or --test-modules");
+  const folder = interpreter ?? directory;
+  const read = folder === undefined ? asset : (file) => readFileSync(join(folder, file));
+  const extensions = new Map();
+  if (directory !== undefined) {
+    const list = new URL("../../../scripts/cpython-interpreter/test-modules.txt", import.meta.url);
+    for (const name of readFileSync(list, "utf8").trim().split(/\s+/)) extensions.set(name, read(name + ".so"));
+  }
+  const binary = read("interpreter.wasm");
+  const library = (interpreter === undefined ? asset : read)("interpreter-library.json.br");
+  const prelinked =
+    interpreter === undefined ? undefined : { interpreterSha256: digest(binary), librarySha256: digest(library) };
+  return { binary, library, extensions, prelinked };
+}
+
+export async function snapshot(files, directory, interpreter) {
+  const { binary, library, extensions, prelinked } = testRuntime(directory, interpreter);
   const runtime = await RunningInterpreter.open(binary);
-  const bundled = JSON.parse(brotliDecompressSync(asset("interpreter-library.json.br")).toString());
+  const bundled = JSON.parse(brotliDecompressSync(library).toString());
   // Keep the configuration and platform modules that only the WASI build provides.
   for (const [path, text] of Object.entries(bundled)) {
     if (!files.has(path)) runtime.addFile(LIBRARY + path, Buffer.from(text));
   }
   for (const [path, data] of files) runtime.addFile(LIBRARY + path, data);
-  runtime.start(extensions);
+  runtime.start(new Map([...extensions].map(([name, data]) => [LIBRARY + name + ".so", data])));
   runtime.addFile("program/main.py", readFileSync(new URL("./driver.py", import.meta.url)));
   const address = runtime.addFile("program/request", new Uint8Array(REQUEST_BYTES));
   runtime.setMain("/program/main.py");
-  return { binary: runtime.stored(), address, testModules: [...extensions.keys()] };
+  return { binary: runtime.stored(), address, testModules: [...extensions.keys()], prelinked };
 }

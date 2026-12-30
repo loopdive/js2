@@ -596,11 +596,11 @@ const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIP
 const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
 
 /** The values a program that holds Object.prototype may take from it with no text that names them there. */
-function reserveRootValues(values: Set<string>, callsObject: boolean, listsOwnKeys: boolean): void {
+function reserveRootValues(values: Set<string>, callsObject: boolean, needsProto: boolean): void {
   // (#8249) A with call resolves the callee as a value, and `Object.prototype.constructor` is `Object`.
   if (callsObject) values.add("Object");
-  // (#9856) A copy of all own keys to another object calls the setter of `__proto__`.
-  if (listsOwnKeys) values.add(PROTO_KEY);
+  // A copy may call the setter and a legacy lookup may compute the name of the getter.
+  if (needsProto) values.add(PROTO_KEY);
 }
 
 /** (#8370, #8507, #8651) The statics of `Object` that walk a list of own keys without answering it. */
@@ -959,7 +959,8 @@ export function programObjects(
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws. (#8995) A `super(…)`
   // tests whether the parent is `Object`, which holds the root and the conversions that objects inherit from it.
-  if (rootless || derivedClasses || methods.reads(PROTO_KEY)) realmFamilies.add("object");
+  const looksUpAccessor = LOOKUP_METHODS.some((m) => methodNames.ofPrototypes.has(m));
+  if (rootless || derivedClasses || looksUpAccessor || methods.reads(PROTO_KEY)) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
   if (namesSharedBytes(identifiers)) realmFamilies.add("sharedBuffer");
@@ -973,12 +974,11 @@ export function programObjects(
     yieldsEntries: iterableCollections.has("Map") || memberNames.has("entries"),
   });
   if (parsesJson) reserveParsedJson(realmFamilies, methodValues);
-  present ||= parsesJson;
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
   functions ||= parsesJson || holdsDisposableStacks(realmFamilies);
   reserveIteratorDisposers(realmFamilies, symbolKeys, methodValues);
   const callsObject = readsObjectValue || memberNames.has("constructor") || withEnvironment;
-  if (realmFamilies.has("object")) reserveRootValues(methodValues, callsObject, listsOwnKeys);
+  if (realmFamilies.has("object")) reserveRootValues(methodValues, callsObject, listsOwnKeys || looksUpAccessor);
   // (#9202) A list's or a parameter's constructors take the same arguments, which may be a message where one iterates.
   iteratesString ||= [...newTargets.unnamed()].some(iteratesArgument);
   // (#8983) Reserved first, for its `next` read as a value.
@@ -1014,13 +1014,14 @@ export function programObjects(
   holdReadWrappers(wrappers, realmFamilies, callsStringMethods || iteratesString, readPrimitives);
   if (iterableCollections.size > 0) holdSetProtocol(realmFamilies, methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
-  present ||= functionValues.some(mayOwnPrototype);
+  present ||= parsesJson || functionValues.some(mayOwnPrototype);
   copiesProperties ||= heldStatics.has("assign") || realmFamilies.has("keyedPromise");
   if (functionPrototypes.mayLinkFunction(lane.needs?.mayInheritFromFunction)) realmFamilies.add("proxy");
-  readsDescriptors ||=
-    [...heldStatics].some(isDescriptorRead) || LOOKUP_METHODS.some((m) => methodNames.ofPrototypes.has(m));
+  readsDescriptors ||= [...heldStatics].some(isDescriptorRead) || looksUpAccessor;
   return {
     ...whereTrue({
+      localRecords: objects.localRecords,
+      mayFixNestedData: fixedDataSites >= 2,
       argumentsObjects,
       argumentLists,
       listsOwnKeys,
@@ -1057,7 +1058,6 @@ export function programObjects(
     wrappers,
     mayHoldStringObjects,
     staticValues: heldStatics,
-    ...(fixedDataSites >= 2 && { mayFixNestedData: true as const }),
     deletes,
     createsFromPrototype,
     // A key built at run time names it too, where an object that has it can be read by one.
@@ -1441,8 +1441,9 @@ function reserveArrayWrappers(
 
 function objectUseSurvey(readsObjectValue: boolean, wrappers: Set<PrimitiveObjectConstructor>) {
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
-  const survey = { staticValues: new Set<string>(), readsObjectValue, fixedDataSites: 0, note };
+  const survey = { staticValues: new Set<string>(), readsObjectValue, localRecords: false, fixedDataSites: 0, note };
   function note(node: ts.Node, read: RealmRead | undefined) {
+    survey.localRecords ||= ts.isObjectLiteralExpression(node) && !!ts.findAncestor(node, ts.isFunctionLike);
     if (read?.ctor?.family === "object") {
       const identifier = node as ts.Identifier;
       survey.readsObjectValue ||= !isInertIntrinsicUse(identifier) || isWrittenObject(identifier);

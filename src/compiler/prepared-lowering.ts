@@ -249,9 +249,9 @@ export function lowerPreparedProgram(
   const keepsPositions = options.sourceMap === true;
   const lowerToGc = (neutral: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
     const code = toGcModule(neutral);
-    const lowered = start ? evaluateStartup(code, start) : code;
     // Another module that is joined with this one has data of its own, or none.
-    return separate ? lowered : withStoredTexts(lowered, lowered !== code);
+    const lowered = start ? evaluateStartup(code, start, separate ? undefined : withStoredTexts) : code;
+    return separate || lowered !== code ? lowered : withStoredTexts(code, false);
   };
   // (#10080) The passes know functions by the shape of their code, and a frame is as large as its locals.
   const overflow = program.stackOverflow;

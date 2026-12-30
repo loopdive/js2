@@ -70,6 +70,9 @@ module.exports = {
   // js2 has no process id: that of the first process of a system stands for it.
   pid: 1,
   argv0: "node",
+  // The guest Linux installation has its own prefix. Never expose the compiler's executable.
+  execPath: "/usr/bin/node",
+  _eval: undefined,
   // No other process started this one, and no option limits it.
   channel: undefined,
   connected: undefined,
@@ -96,6 +99,23 @@ module.exports = {
     return hrtime;
   },
   uptime: () => requireBuiltin.library.internalBinding("process_methods").uptime(),
+  hasUncaughtExceptionCaptureCallback() {
+    const state = requireBuiltin.library.exceptionHandlerState;
+    return state !== undefined && state.captureFn !== null;
+  },
+  setUncaughtExceptionCaptureCallback(fn) {
+    if (fn !== null && typeof fn !== "function") {
+      const { ERR_INVALID_ARG_TYPE } = requireBuiltin("internal/errors").codes;
+      throw new ERR_INVALID_ARG_TYPE("fn", ["Function", "null"], fn);
+    }
+    // Node calls the callback on this private receiver. js2 has no diagnostic reports.
+    const state = (requireBuiltin.library.exceptionHandlerState ??= { captureFn: null, reportFlag: false });
+    if (fn !== null && state.captureFn !== null) {
+      const { ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET } = requireBuiltin("internal/errors").codes;
+      throw new ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET();
+    }
+    state.captureFn = fn;
+  },
   nextTick(...args) {
     nextTick ??= requireBuiltin("internal/process/task_queues").setupTaskQueue().nextTick;
     nextTick(...args);
@@ -132,7 +152,7 @@ Object.defineProperty(process, Symbol.toStringTag, { value: "process", configura
 
 // prettier-ignore
 absentValues(process, [
-  "_eval", "_preload_modules", "allowedNodeEnvironmentFlags", "debugPort", "execPath",
+  "_preload_modules", "allowedNodeEnvironmentFlags", "debugPort",
   "finalization", "moduleLoadList", "ppid", "report", "sourceMapsEnabled", "stdin", "title",
 ]);
 // prettier-ignore
@@ -148,8 +168,8 @@ absent(process, [
   "_linkedBinding", "_rawDebug", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback", "abort",
   "availableMemory", "binding", "chdir", "constrainedMemory", "cpuUsage", "dlopen", "execve", "exit",
   "getActiveResourcesInfo", "getBuiltinModule",
-  "hasUncaughtExceptionCaptureCallback", "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
-  "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setUncaughtExceptionCaptureCallback", "setegid",
+  "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
+  "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setegid",
   "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref",
 ]);
 for (const stream of [process.stderr, process.stdout]) absent(stream, ["getColorDepth", "hasColors", "write"]);

@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { withJsHost } from "../runtime/platform/embedder/js-host.js";
+import { joinJsHost } from "./js-host.js";
 import { planIntl } from "./direct-intl.js";
 import { joinDirectDom } from "./direct-dom.js";
 /**
@@ -52,7 +54,7 @@ import { defineText, type FileOrigin, type FileOrigins, type Locate, placeToThro
 import { withPythonModules } from "../compiler/python-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
-import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
+import { joinPage, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts, generateImportsHelper } from "../compiler/output.js";
 import { packageOfFile } from "../resolve/module-specifiers.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
@@ -596,8 +598,8 @@ async function prepareForIr(
     at: lack.at!,
     message: unsupportedInPackage(lack.what, packageOf(lack)!),
   }));
-  const intl =
-    options.directIntl &&
+  const canSpecialize =
+    (options.directIntl || options.jsHost) &&
     !isCommand &&
     !usesSes &&
     !options.component &&
@@ -610,9 +612,8 @@ async function prepareForIr(
     !options.freezeBuiltIns &&
     !options.guardKeys &&
     !stores.edits.size &&
-    isLoneText(program)
-      ? planIntl(ast)
-      : undefined;
+    isLoneText(program);
+  const intl = canSpecialize && options.directIntl ? planIntl(ast) : undefined;
   const edits = intl ? new Map([[ast.entryFile, intl.edits]]) : stores.edits;
   const plain = javaScriptProgram(program.files, program.entry, ast, edits, {
     resolutions: program.resolutions,
@@ -634,11 +635,27 @@ async function prepareForIr(
     !options.webgpu
       ? joinDirectDom(javaScript, page, options.domBatching ?? true, options.domCommandBuffer === true)
       : undefined;
-  if (page && !directPage) joinPage(javaScript, page, !!intl || options.jsStringBuiltins);
+  const script = isLoneText(program) && !isPython ? ast.entryFile : undefined;
+  const hostProgram =
+    canSpecialize &&
+    options.jsHost &&
+    !directPage &&
+    !intl &&
+    !options.webgpu &&
+    !options.besideNative &&
+    !options.besideLinear &&
+    (!options.platform || options.platform === "web") &&
+    !options.strictNoHostImports &&
+    !options.threads &&
+    !options.regExpLink
+      ? joinJsHost(javaScript)
+      : undefined;
+  const more =
+    page && !directPage && !hostProgram ? joinPage(javaScript, page, !!intl || options.jsStringBuiltins, script) : "";
   const runsLater = mayRunLater(ast);
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
   // await at its top level, and the top-level bindings of a script that another file runs have no storage.
-  const hasBridgeEntry = page !== undefined || (hasFunctions && ts.isExternalModule(ast.entryFile));
+  const hasBridgeEntry = !hostProgram && (page !== undefined || (hasFunctions && ts.isExternalModule(ast.entryFile)));
   // Behind a bridge the program is a module, so a Script keeps its goal only without one.
   const opened = openWholeFileFunction(javaScript.files[javaScript.entry]!, hasBridgeEntry);
   if (opened) javaScript.files[javaScript.entry] = opened.text;
@@ -649,13 +666,13 @@ async function prepareForIr(
         javaScript,
         targets,
         queues,
-        { callsMain, more: page && !directPage ? PAGE_ENTRY : "" },
+        { callsMain, more },
         intl ? { ...options, jsStringBuiltins: true } : options,
         component?.handles,
       )
     : { entry: javaScript.entry, scalarSignatures: undefined };
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
-  const fitsNone = !!intl || !fitsImage || isCommand || page !== undefined;
+  const fitsNone = !!hostProgram || !!intl || !fitsImage || isCommand || page !== undefined;
   const image = fitsNone || inLinearMemory ? undefined : imageFor(ast, options.libraryLink);
   // QuickJS and its library stand beside a whole program, not beside its parts.
   const isLinked = options.packageLink === "static" && !fitsNone && !evals;
@@ -682,6 +699,7 @@ async function prepareForIr(
     component: component?.finish,
     originalEntry: program.entry,
     directPage,
+    hostProgram,
     intlReceivers: intl?.kinds,
     checkedFile: ast.entryFile.fileName,
     scalarSignatures,
@@ -759,7 +777,7 @@ async function compileOne(
     return failResult([entryRow(given.entry, "A C reactor needs a WASI command", "error")]);
   const plan = await prepareForIr(given, options, thread, mayBeOnLibrary && !reactor);
   if ("success" in plan) return plan;
-  const { javaScript, entry, forms, undefine, texts } = plan;
+  const { javaScript, entry, forms, undefine, texts, hostProgram } = plan;
   const engine = texts?.engine;
   let hasEngine = false;
   const locate: Locate = (row) => userPlace(forms, row);
@@ -788,7 +806,10 @@ async function compileOne(
     ...(plan.globalNames && { globalNames: plan.globalNames }),
     joinSources: plan.joinSources,
     unsupportedCode: "throw",
-    exceptionKindExport: true,
+    exceptionKindExport: !hostProgram,
+    ...(hostProgram && {
+      completeModule: (module) => ({ module: withJsHost(module, hostProgram, !!options.deferTopLevelInit) }),
+    }),
     performanceReport: options.performanceReport ?? true,
     hostServices: true,
     directPage: plan.directPage,

@@ -64,6 +64,7 @@ export type IrSyntheticUnitRole =
   | "monomorphization-clone"
   | "parameter-guess"
   | "string-length"
+  | "string-tail"
   | "fixed-extras";
 export interface CreateDerivedIrUnitIdInput {
   readonly parentId: IrSourceId | IrLexicalOwnerId;

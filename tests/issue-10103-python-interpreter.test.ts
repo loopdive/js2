@@ -76,6 +76,21 @@ print(get("CC"), get("LDSHARED"))`;
     ]);
   });
 
+  it("#10393 reports single-threaded WASI and keeps thread-local state after a failed start", async () => {
+    const program = `import _thread, sys, threading
+local = threading.local()
+local.owner = threading.get_ident()
+print(sys.platform, sys.thread_info.name, threading.current_thread() is threading.main_thread())
+try:
+    _thread.start_new_thread(lambda: None, ())
+except RuntimeError:
+    print("cannot start a worker")
+print(local.owner == threading.get_ident(), threading.active_count())`;
+    const { output, error } = await run(program);
+    expect(error).toBeUndefined();
+    expect(output.trimEnd().split("\n")).toEqual(["wasi pthread-stubs True", "cannot start a worker", "True 1"]);
+  });
+
   it("runs what js2 does not compile", async () => {
     const program = `
 import functools, re
