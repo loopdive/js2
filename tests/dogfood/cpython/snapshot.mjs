@@ -71,8 +71,11 @@ export async function snapshot(files, directory, interpreter) {
   const runtime = await RunningInterpreter.open(binary);
   const bundled = JSON.parse(brotliDecompressSync(library).toString());
   // Keep the configuration and platform modules that only the WASI build provides.
-  for (const [path, text] of Object.entries(bundled)) {
-    if (!files.has(path)) runtime.addFile(LIBRARY + path, Buffer.from(text));
+  let tzdataVersion;
+  for (const [path, data] of Object.entries(bundled)) {
+    if (files.has(path)) continue;
+    if (/^tzdata-[^/]+\.dist-info\/METADATA$/.test(path)) tzdataVersion = /^Version: (.+)$/m.exec(data)?.[1];
+    runtime.addFile(LIBRARY + path, Buffer.from(data));
   }
   for (const [path, data] of files) runtime.addFile(LIBRARY + path, data);
   runtime.start(new Map([...extensions].map(([name, data]) => [LIBRARY + name + ".so", data])));
@@ -80,5 +83,5 @@ export async function snapshot(files, directory, interpreter) {
   const address = runtime.addFile("program/request", new Uint8Array(REQUEST_BYTES));
   runtime.setMain("/program/main.py");
   const saved = await runtime.withBytecode([]);
-  return { binary: saved.stored(), address, testModules: [...extensions.keys()], prelinked };
+  return { binary: saved.stored(), address, testModules: [...extensions.keys()], prelinked, tzdataVersion };
 }

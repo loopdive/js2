@@ -5,6 +5,20 @@ sources of CPython 3.14.6, SQLite, zlib, bzip2, XZ Utils, Zstandard, OpenSSL and
 into the work folder. The build needs `python3.14`, Perl and Node on the PATH. For the interpreter design see
 [ADR-0026](../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md).
 
+The package includes the [tzdata 2026.6 wheel](https://pypi.org/project/tzdata/2026.6/)
+(IANA 2026f). The packer checks its SHA-256 digest even when reusing the cached
+wheel. CPython's `zoneinfo` reads the original TZif resources offline via
+`importlib.resources`. A project's installed packages still precede the bundled
+library on the import path. This provides named zones independently of the
+C library's local time settings.
+
+CPython 3.14.6 froze its zoneinfo fixtures at IANA 2020a. For a separate
+build with those historical rules, set `JS2_TZDATA_VERSION=2020.1` when
+running the build script. This selects the matching release of the complete
+wheel for every program in that build. Keep the default for normal use.
+Report the version with each result. A test failure caused by later changes
+to historic rules remains visible with the current database.
+
 CPython's built-in docstrings include the signatures that `inspect.signature`
 uses for C functions. Both builds keep them. The packaged library includes the
 original `pydoc_data` help topics, module links and stylesheet. For example,
