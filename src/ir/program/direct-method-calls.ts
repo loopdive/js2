@@ -2,8 +2,7 @@
 /** Method reads that can be answered together with their only call, before member reads are grouped. */
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { OwnPropertyTest } from "../nodes.js";
-import { isOwnPropertyTest } from "../objects/object-statics.js";
+import { isOwnPropertyTest, type OwnPropertyTest } from "../core/own-property-tests.js";
 import { ownProperty, type Call } from "./builtin-method-algorithms.js";
 import { nativeStringMethod } from "./builtin-prototype-keys.js";
 import type { CallAnswer } from "./carrier-kind-flow.js";

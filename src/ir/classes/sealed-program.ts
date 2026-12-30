@@ -15,7 +15,7 @@ import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
 import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
-import { OWN_PROPERTY_TESTS } from "../objects/object-statics.js";
+import { OWN_PROPERTY_TESTS } from "../core/own-property-tests.js";
 import { leavesBuiltIns, ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
@@ -148,7 +148,7 @@ export function programObjectFacts(
     keepsOwnPropertyCalls:
       sourcesOfLibraries(sourceFiles).every(leavesBuiltIns) &&
       builtIns.keepsMethods("Function.prototype", ["call"]) &&
-      [...OWN_PROPERTY_TESTS].every(
+      OWN_PROPERTY_TESTS.every(
         (name) =>
           builtIns.keepsMethods("Object.prototype", [name]) &&
           builtIns.keepsMethods("Object.prototype." + name, ["call"]),

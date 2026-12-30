@@ -41,7 +41,7 @@ import {
 import { ts } from "../../ts-api.js";
 import type { IrBackendTargetCapability } from "../backend/legality.js";
 import type { IrPrimitiveExpressionFamily } from "../modules/module-bindings.js";
-import type { OwnPropertyTest } from "../nodes.js";
+import { isOwnPropertyTest, type OwnPropertyTest } from "../core/own-property-tests.js";
 import {
   descriptorMapDefinitions,
   isPrimitiveLiteral,
@@ -96,13 +96,6 @@ export type ObjectStaticName = keyof typeof OBJECT_STATICS;
 
 function isObjectStaticName(name: string): name is ObjectStaticName {
   return Object.hasOwn(OBJECT_STATICS, name);
-}
-
-/** (#7339) The one definition of the two own-property test names in `src/ir/`. */
-export const OWN_PROPERTY_TESTS: ReadonlySet<OwnPropertyTest> = new Set(["hasOwnProperty", "propertyIsEnumerable"]);
-
-export function isOwnPropertyTest(name: string): name is OwnPropertyTest {
-  return (OWN_PROPERTY_TESTS as ReadonlySet<string>).has(name);
 }
 
 /** The row a stored alias of `name` lowers as: its helper and its arity. */
