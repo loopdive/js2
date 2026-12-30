@@ -7,12 +7,13 @@ import { numberComparisonOperator, type NumberRelation } from "../../shared/cont
 import { int32Range } from "../analysis/integer-range.js";
 import { extremeRelationOf } from "../analysis/number-choices.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
+import { ROUNDINGS } from "../analysis/wide-values.js";
 import { WordOperations } from "../analysis/word-operations.js";
 import type { IrInstr, IrInstrIntrinsic, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
 import { Op } from "../packed/codes.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
-import { replaceInstruction, rewriteInstructions } from "../packed/edits.js";
+import { renameEverywhere, replaceInstruction, rewriteInstructions } from "../packed/edits.js";
 import type { NumberLists } from "../packed/number-lists.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { Users } from "../packed/users.js";
@@ -23,19 +24,25 @@ const BOOLEAN = irVal({ kind: "i32", boolean: true });
 /** Answers whether anything changed. */
 export function mathOfIntegers(packed: PackedFunction, ranges: IntegerRanges): boolean {
   const integers = new IntegerMath(packed, ranges);
+  const aliases = new Map<IrValueId, IrValueId>();
   let changed = false;
   rewriteInstructions(packed, (instr, out) => {
     const object = packed.sources[instr]!;
     const form = integers.formOf(object, out);
-    if (form) {
+    if (typeof form === "number") aliases.set(object.result!, aliases.get(form) ?? form);
+    else if (form) {
       const { result, resultType, site } = object;
       replaceInstruction(packed, instr, { ...form, result, resultType, site } as IrInstr);
       changed = true;
     }
     out.add(instr);
   });
-  return changed;
+  // The shared cleanup removes the unused definitions.
+  renameEverywhere(packed, aliases);
+  return changed || aliases.size > 0;
 }
+
+type Form = Computation | IrValueId | undefined;
 
 class IntegerMath {
   private readonly fresh: PackedNewValues;
@@ -53,9 +60,10 @@ class IntegerMath {
   }
 
   /** The integer form of `instr`, whose operands are added to `out`. */
-  formOf(instr: IrInstr, out: BufferWriter): Computation | undefined {
+  formOf(instr: IrInstr, out: BufferWriter): Form {
     if (instr.kind === "intrinsic") return this.extreme(instr, out);
     if (instr.kind !== "unary") return undefined;
+    if (ROUNDINGS.has(Op[instr.op])) return this.ranges.rangeOf(instr.rand) ? instr.rand : undefined;
     if (instr.op === "f64.neg") return this.negation(instr, out);
     return instr.op === "f64.abs" ? this.magnitude(instr, out) : undefined;
   }
@@ -69,7 +77,7 @@ class IntegerMath {
   private magnitude(instr: IrInstrUnary, out: BufferWriter): Computation | undefined {
     const { rand, result } = instr;
     // `abs(x) > 0` is one test of the word.
-    if (!this.isInt32(rand) || this.isOnlyTested(result!)) return undefined;
+    if (!int32Range(this.ranges.rangeOf(rand)) || this.isOnlyTested(result!)) return undefined;
     const zero = this.zero(instr, out);
     const negated = this.fresh.number({ kind: "binary", op: "f64.sub", lhs: zero, rhs: rand }, instr, out);
     return this.choice(["gt", rand, zero], negated, instr, out);
@@ -83,10 +91,17 @@ class IntegerMath {
     );
   }
 
-  private extreme(instr: IrInstrIntrinsic, out: BufferWriter): Computation | undefined {
+  private extreme(instr: IrInstrIntrinsic, out: BufferWriter): Form {
     const relation = extremeRelationOf(instr.id);
-    if (!relation || !instr.args.every(this.isInt32)) return undefined;
+    if (!relation || instr.provider || instr.args.length !== 2) return undefined;
     const [first, second] = instr.args as [IrValueId, IrValueId];
+    const left = this.ranges.rangeOf(first);
+    const right = this.ranges.rangeOf(second);
+    if (!left || !right) return undefined;
+    // A strict separation rules out ties between zeros with different signs.
+    if (left.max < right.min) return relation === "lt" ? first : second;
+    if (right.max < left.min) return relation === "lt" ? second : first;
+    if (!int32Range(left) || !int32Range(right)) return undefined;
     return this.choice([relation, first, second], second, instr, out);
   }
 
@@ -105,6 +120,4 @@ class IntegerMath {
   private zero(user: IrInstr, out: BufferWriter): IrValueId {
     return this.fresh.constantNumber(0, user, out);
   }
-
-  private readonly isInt32 = (value: IrValueId): boolean => int32Range(this.ranges.rangeOf(value)) !== undefined;
 }

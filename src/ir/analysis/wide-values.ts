@@ -24,7 +24,7 @@ import type { IntegerRanges } from "./value-ranges.js";
 import { ARITHMETIC } from "./word-operations.js";
 
 /** These operators answer an integer as it is, and NaN too. */
-const ROUNDINGS: ReadonlySet<number> = new Set([Op["f64.trunc"], Op["f64.floor"], Op["f64.ceil"]]);
+export const ROUNDINGS: ReadonlySet<number> = new Set([Op["f64.trunc"], Op["f64.floor"], Op["f64.ceil"]]);
 
 /**
  * How far one sum may move NaN. It starts 2^62 below zero and is found below the safe integers, so it takes millions
