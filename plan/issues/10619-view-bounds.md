@@ -37,12 +37,12 @@ indices beyond the byte window before dispatch. The Uint8 decoder needs no
 further check. Wider arms use their constant shifts. Only the fallback
 consults the packed width table. Writes keep their original element check.
 
-On macOS arm64 with ec2908891b plus the changes in PRs 10331 and 10341,
-the median paired time for two million reads fell by 7.3% on Uint8Array
-and 7.8% alternating between Array and Uint8Array. With Float64 second,
-the mixed Float64 case was flat and Uint32 cost 1.3% more. These are
-96 fresh process pairs per case across three comparisons. The standalone
-change had little effect on Uint8Array without loop inlining.
+On macOS arm64 against f2bac261ea, the median paired time for two
+million Uint8Array reads fell by 5.6% and Uint32Array by 5.1% (31 and
+35 wins in 36 pairs). Alternating ordinary arrays with Uint8Array saved
+1.7%. The Float64Array mix cost 1.7%. Trying Float64 second removed
+that cost but made Uint32Array 7.4% slower in all 36 pairs. Keep the
+original order. This comparison includes PR 10341 on both sides.
 
 The offset-view regression covers all direct widths on both backends.
 The shared read test now counts Float16's two uses of its two input bytes

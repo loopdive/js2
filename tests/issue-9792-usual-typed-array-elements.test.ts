@@ -22,8 +22,8 @@ copy(new Uint8Array(2), 0); copy([1, 2], 0); var out = "";`;
   expect(calls("typed-array-write-number")).toEqual(["__realm_buffer_typed-array-number-write"]);
   expect(calls("typed-array-set")).toEqual(["__realm_buffer_typed-array-number-write"]);
   expect(calls("typed-array-element-get")[0]).toBe("__realm_buffer_typed-array-element-read");
-  // Bytes read: Uint8, Float64, Int32 and Uint32 at the site; all ten Number types in the shared function.
-  expect(bytes("typed-array-read-number")).toBe(1 + 8 + 4 + 4);
+  // Bytes read: Uint8, Int32, Uint32 and Float64 at the site; all ten Number types in the shared function.
+  expect(bytes("typed-array-read-number")).toBe(1 + 4 + 4 + 8);
   // The byte bound suffices for Uint8. Only wider or unselected arms need to shift the length.
   expect(body("typed-array-read-number").split("array.get_u")[0]).not.toContain("i32.shr_u");
   // The Float16 decoder uses its two bytes twice, for the magnitude and for the exponent test.

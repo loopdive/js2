@@ -433,7 +433,7 @@ export interface NumberElementOperands extends RealmTypedArrayOperands {
  * The element types that the read at a site finds without a call: those that programs index one by one most. With an arm
  * for every type an engine would not inline the contract.
  */
-const DIRECT_READS = ["Uint8", "Float64", "Int32", "Uint32"] as const;
+const DIRECT_READS = ["Uint8", "Int32", "Uint32", "Float64"] as const;
 
 /**
  * Checks the brand and integer conversion. Each caller checks its own bound on `place`.
