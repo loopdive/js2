@@ -176,6 +176,8 @@ compile() { compile_as "" "$@"; }
 python=(-I"$source/Include" -I"$source/Include/internal" -I"$build" -DPy_BUILD_CORE_BUILTIN)
 # The upstream WASI configuration omits the standard subinterpreter modules.
 compile "$source"/Modules/{_interpreters,_interpqueues,_interpchannels}module.c -- "${python[@]}"
+# CPython's original UUID binding with the WASI clock and entropy adapter.
+compile "$source/Modules/_uuidmodule.c" "$here/uuid-time.c" -- "${python[@]}" -I"$here" -DHAVE_UUID_H=1
 # Both zlib and bzip2 have a compress.c.
 compile_as zlib- "$work/zlib/compress.c" --
 compile "$work"/zlib/{adler32,crc32,deflate,inffast,inflate,inftrees,trees,uncompr,zutil}.c --
