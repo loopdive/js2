@@ -152,13 +152,17 @@ sed 's/^#ifdef __wasilibc_unmodified_upstream$/#ifdef __wasi__/' \
   "$sdk/share/wasi-sysroot/include/wasm32-wasip2/netdb.h" >"$stage/netdb.h"
 install_header "$stage/netdb.h" "$build/netdb.h"
 install_header "$here/loopback.h" "$build/sys/socket.h"
+install_header "$here/copy-range.h" "$build/copy-range.h"
+pyconfig_line() {
+  grep -Fqx "$1" "$build/pyconfig.h" || printf '%s\n' "$1" >>"$build/pyconfig.h"
+}
+pyconfig_line '#include "copy-range.h"'
 # CPython disables vector I/O and fdopendir for older WASI hosts. Our guest
 # handles every iovec, and SDK 29 uses our fd_readdir for directory handles.
-for feature in READV WRITEV PREADV PWRITEV FDOPENDIR \
+for feature in READV WRITEV PREADV PWRITEV FDOPENDIR COPY_FILE_RANGE \
                SOCKET BIND LISTEN CONNECT GETSOCKNAME GETPEERNAME SETSOCKOPT SENDTO RECVFROM \
                NETDB_H ADDRINFO GETADDRINFO GETNAMEINFO GAI_STRERROR GETHOSTBYNAME GETHOSTBYADDR; do
-  define="#define HAVE_${feature} 1"
-  grep -Fqx "$define" "$build/pyconfig.h" || printf '%s\n' "$define" >>"$build/pyconfig.h"
+  pyconfig_line "#define HAVE_${feature} 1"
 done
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
 make -C "$build" -j "$jobs" \
@@ -281,7 +285,7 @@ compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.
 compile "$source/Modules/mmapmodule.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -DHAVE_MREMAP=1 -Dftruncate=js2_check_resize
 compile "$here/mappings.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -Wall
 compile "$here/program.c" -- "${python[@]}" -Wall
-compile "$here"/{blocks,datagrams,files,loopback,modes,paths,pipes,resolver,rust-calls,sockets,storage,streams,system,tree}.c -- "${python[@]}" -Wall
+compile "$here"/{blocks,copy-range,datagrams,files,loopback,modes,paths,pipes,resolver,rust-calls,sockets,storage,streams,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
@@ -308,7 +312,7 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
   cat "$stage/api.txt"
   nm --defined-only "${c[@]}" | awk '$2 ~ /[TWDBR]/ && ($3 !~ /^_/ || $3 ~ /^(_CLOCK|__wasilibc)_/) {print $3}'
   nm --defined-only "$compiled"/{files,rust-calls,sockets,system}.o | awk '$3 ~ /^wasi_snapshot/ {print $3}'
-  nm --defined-only "$compiled"/{datagrams,loopback,resolver,sockets}.o |
+  nm --defined-only "$compiled"/{copy-range,datagrams,loopback,resolver,sockets}.o |
     awk '$2 == "T" && $3 !~ /^(js2_|__wasi_|wasi_snapshot)/ {print $3}'
   # Names with an underscore are the C library's own, but its headers bring some into the library of C++.
   comm -12 <(nm --defined-only "${c[@]}" | awk '$2 ~ /[TW]/ && $3 ~ /^_/ {print $3}' | sort -u) \
