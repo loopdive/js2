@@ -211,21 +211,28 @@ export function wideAppend(d: WideLayout, typeIdx: number): WasmFunction<Neutral
     locals,
     body: [
       ...[get(next), recordGet(d.shape, SHAPE.slot), set(at.slot), ...hasRow(at.slot)],
-      ifEmpty<NeutralInstr>([
-        ...[...rowOf(at.slot), set(at.row)],
-        ...[...valuesOf(d, owner), tee(at.values), { op: "object.is_null" } as const],
-        ifEmpty<NeutralInstr>(
-          [
-            get(next),
-            recordGet(d.shape, SHAPE.room),
-            { op: "sequence.new_default", type: d.values },
-            set(at.values),
-            ...publishValues,
-          ],
-          [get(at.row), get(at.values), { op: "sequence.length" }, { op: "i32.ge_u" }, ifEmpty<NeutralInstr>(grow)],
-        ),
-      ]),
-      ...storeWideValue(d, owner, at.slot, value),
+      ifEmpty<NeutralInstr>(
+        [
+          ...[...rowOf(at.slot), set(at.row)],
+          ...[...valuesOf(d, owner), tee(at.values), { op: "object.is_null" } as const],
+          ifEmpty<NeutralInstr>(
+            [
+              get(next),
+              recordGet(d.shape, SHAPE.room),
+              { op: "sequence.new_default", type: d.values },
+              set(at.values),
+              ...publishValues,
+            ],
+            [get(at.row), get(at.values), { op: "sequence.length" }, { op: "i32.ge_u" }, ifEmpty<NeutralInstr>(grow)],
+          ),
+          // All three paths leave the current array in values, including growth.
+          get(at.values),
+          get(at.row),
+          get(value),
+          { op: "sequence.set", type: d.values },
+        ],
+        storeWideValue(d, owner, at.slot, value),
+      ),
       ...publishShape(d, owner, [get(next)]),
     ],
   };
