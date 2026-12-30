@@ -40,7 +40,11 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
  * realm root as its immediate, terminal parent. Check both live maps again
  * on every read. Even a tombstone or a collision uses the original getter.
  */
-export function primitiveBaseMiss(d: NativeReceiverSlots | undefined, first: number) {
+export function primitiveBaseMiss(
+  d: NativeReceiverSlots | undefined,
+  first: number,
+  site?: { base: number; hash: number; exit: NeutralInstr },
+) {
   const root = d?.records?.objectPrototype;
   if (!d?.records || root === undefined || forcesMiss()) return { locals: [], body: [] };
   const { at, locals } = localSlotTable(first, {
@@ -68,26 +72,32 @@ export function primitiveBaseMiss(d: NativeReceiverSlots | undefined, first: num
     eqz,
     miss,
   ];
+  const base = site?.base ?? 0;
+  const loadHash: NeutralInstr[] = site
+    ? [n(site.hash), set(at.hash)]
+    : [
+        get(1),
+        objectIs(d.hashedString),
+        eqz,
+        miss,
+        get(1),
+        objectAs(d.hashedString),
+        field(d.hashedString, HASHED_STRING_HASH_FIELD),
+        tee(at.hash),
+        eqz,
+        miss,
+      ];
   const proof = block([
     globalGet(d.state),
     n(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     miss,
-    get(0),
+    get(base),
     objectIs(d.object),
     eqz,
     miss,
-    get(1),
-    objectIs(d.hashedString),
-    eqz,
-    miss,
-    get(1),
-    objectAs(d.hashedString),
-    field(d.hashedString, HASHED_STRING_HASH_FIELD),
-    tee(at.hash),
-    eqz,
-    miss,
-    get(0),
+    ...loadHash,
+    get(base),
     objectAs(d.object),
     set(at.owner),
     ...emptyBucket(),
@@ -105,7 +115,7 @@ export function primitiveBaseMiss(d: NativeReceiverSlots | undefined, first: num
     miss,
     ...emptyBucket(),
     globalGet(d.records.undefinedGlobal),
-    { op: "return" },
+    site?.exit ?? { op: "return" },
   ]);
   return { locals, body: [proof] };
 }

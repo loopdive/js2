@@ -330,7 +330,7 @@ export function fusePropertyReads<
     ? compactRecords(
         fused,
         layout,
-        slots.get,
+        slots,
         helper,
         fast,
         rewriteChildren,

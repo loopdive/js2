@@ -38,7 +38,7 @@ import { specializeCompactRecordAppends } from "./compact-record-appends.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
 import { recordAccess, type CompactFields } from "./compact-record-access.js";
 import { listRecordFields } from "./compact-record-lists.js";
-import { inlineCompactRecordSites } from "./compact-record-inline.js";
+import { inlineCompactRecordSites, type PredicateAccess } from "./compact-record-inline.js";
 import { installParentAbsence } from "./compact-record-parents.js";
 import { allocateRecord, materializer, recordType, shapeType, tailType } from "./compact-record-storage.js";
 import type { NativeNumberSlots } from "./number-projection.js";
@@ -54,7 +54,7 @@ export function compactRecords<
 >(
   mod: M,
   slots: NativeReceiverSlots,
-  getter: number,
+  access: PredicateAccess,
   fused: number,
   fast: Block,
   children: RewriteChildren,
@@ -69,6 +69,7 @@ export function compactRecords<
   specializeReads?: (complete: M, publish?: (target: number) => void) => M;
   inlineSites?: (complete: M) => M;
 } {
+  const getter = access.get;
   const old = { module: mod, fast };
   const source = slots.records;
   if (!source || mod.imports.length) return old;
@@ -287,6 +288,14 @@ export function compactRecords<
         publish?.(target);
       }),
     inlineSites: (complete) =>
-      inlineCompactRecordSites(complete, d, fused, slotReaders, sites.factory, allocate, children),
+      inlineCompactRecordSites(
+        complete,
+        d,
+        { get: getter, normalize: access.normalize, fused },
+        slotReaders,
+        sites.factory,
+        allocate,
+        children,
+      ),
   };
 }

@@ -25,7 +25,7 @@ import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { runWasiModule } from "./helpers/wasi-command.js";
 import { importCount } from "../src/wasm/physical/validate-module.js";
 import { lastEmitted } from "./helpers/emitted-module.js";
@@ -234,15 +234,19 @@ const mutations = `
 `;
 
 // A missing wrapper or a deleted allocation must not look like a successful rejection.
+function directCalls(mod: WasmModule, body: Instr[]) {
+  const calls: number[] = [];
+  walkInstructionDag(body, (op) => {
+    // (#8731) A call in return position is a tail call.
+    if (op.op === "call" || op.op === "return_call") calls.push(absoluteFuncIndex(mod, op.funcIdx));
+  });
+  return calls;
+}
+
 function callsFrom(mod: WasmModule, name: string) {
   const fn = mod.functions.find((fn) => fn.name === name);
   if (!fn) throw new Error("Missing source wrapper " + name);
-  const calls = new Set<number>();
-  walkInstructionDag(fn.body, (op) => {
-    // (#8731) A call in return position is a tail call.
-    if (op.op === "call" || op.op === "return_call") calls.add(absoluteFuncIndex(mod, op.funcIdx));
-  });
-  return calls;
+  return new Set(directCalls(mod, fn.body));
 }
 
 function ordinaryFactory(mod: WasmModule) {
@@ -339,7 +343,11 @@ function checkAllocationSites(mod: WasmModule, receiverLayouts: boolean) {
       expect(calls.has(mod.functions.findIndex((f) => f.name === "__call:1:create")), name).toBe(true);
   }
   const shared = mod.functions.findIndex((fn) => fn.name === "__construct:1");
-  expect(callsFrom(mod, "make").has(shared), "make").toBe(true);
+  // Both make calls are inlined. The shared constructor must still run once per call.
+  const calls = mod.functions
+    .filter((fn) => fn.name.startsWith("__module_init"))
+    .flatMap((fn) => directCalls(mod, fn.body));
+  expect(calls.filter((target) => target === shared)).toHaveLength(2);
 }
 
 function counter(mod: WasmModule, name: string) {
@@ -781,6 +789,55 @@ it("localizes a repeated literal slot read and rechecks the live receiver and ke
   const { count } = runInstrumented(mod);
   expect(count("compactSlotHits")).toBe(3);
   expect(count("compactSlotMisses")).toBeGreaterThanOrEqual(6);
+}, 180_000);
+
+it("checks live primitive prototypes before a field predicate and preserves accessor receivers", async () => {
+  expect(nativeStringLiteralHash("amount") & 255).toBe(nativeStringLiteralHash("field329") & 255);
+  const body = `
+    ${withLayout}
+    function classify(o, again) {
+      if (again) return classify(o);
+      if (typeof o.amount === "string") return "text";
+      return "other";
+    }
+    var inner = createEntry("a"); note(classify(inner)); note(classify(createEntry(4)));
+    for (var i = 0; i < 50; i++) note(classify(i));
+    note(classify("x")); note(classify(true));
+    Number.prototype.field329 = "collision"; note(classify(3));
+    delete Number.prototype.field329;
+    Object.prototype.amount = "root"; note(classify(2));
+    Number.prototype.amount = 0; note(classify(2));
+    delete Number.prototype.amount; note(classify(2));
+    Object.defineProperty(Object.prototype, "amount", { configurable:true, get:function() {
+      note(typeof this); note(String(this)); note(classify(inner));
+      return this === 3 ? "yes" : false;
+    }});
+    note(classify(3)); note(classify("x")); note(classify(true));
+    delete Object.prototype.amount; note(classify(3));
+    Object.defineProperty(Number.prototype, "amount", {get:function() {throw this;}});
+    try { classify(7); } catch (e) { note(e); }
+    try { classify(null); } catch (e) { note(e.name); }
+  `;
+  const { captured } = await run(body);
+  const mod = structuredClone(captured);
+  const early = counter(mod, "primitiveMiss");
+  const fn = mod.functions.find((fn) => fn.name === "classify");
+  if (!fn) throw new Error("Missing field predicate");
+  expect(fn.locals.map((l) => l.name)).toContain("inlinePrimitiveBase");
+  walkInstructionDag(fn.body, (op) => {
+    if (op.op !== "block") return;
+    const end = op.body.at(-1);
+    if (end?.op === "br" && end.depth === 2 && op.body.at(-2)?.op === "global.get")
+      op.body.splice(-1, 0, ...early.increment);
+  });
+  const { count } = runInstrumented(mod);
+  expect(count("primitiveMiss")).toBeGreaterThanOrEqual(50);
+  await agreesWithNode(
+    withWrapper + body,
+    true,
+    { ...runnerOptions(), target: "linear", backend: "linear" },
+    freshRealmOut,
+  );
 }, 180_000);
 
 it("keeps live values and enumeration order through profiled reads and materialization", async () => {
