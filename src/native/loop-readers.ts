@@ -7,6 +7,9 @@ import type { NativeModule } from "./decode-module.js";
 const MAX_COPIES = 4;
 const READER_BYTES = 384;
 const LOAD_BYTES = 1024;
+// A direct call may occur at four independent sites. Reserve the full load allowance
+// for the inner call of a wrapper, which also charges for its own copy.
+const DIRECT_LOAD_BYTES = LOAD_BYTES / 2;
 
 class Reader {
   bytes = 0;
@@ -14,7 +17,19 @@ class Reader {
   readonly sites: number[] = [];
   probe?: { readonly reader: Reader; readonly site: number };
   eligible = true;
+  calledByReader = false;
   #canSkipCall = false;
+
+  isLoad(limit: number): boolean {
+    return this.eligible && !this.probe && this.loads && this.bytes <= limit;
+  }
+
+  // (#10632) Enlarging a load already used by a reader can displace the wrapper
+  // or duplicate its fast path. Keep the old budget for either side of that call.
+  canInline(): boolean {
+    if (this.probe) return this.eligible && this.bytes <= READER_BYTES;
+    return this.isLoad(this.calledByReader ? READER_BYTES : DIRECT_LOAD_BYTES);
+  }
 
   observe(op: number): void {
     // A branch after the probe can bypass the fallback. Without one, forcing a wrapper
@@ -62,6 +77,7 @@ export class LoopReaders {
     if (!reader) return;
     if (inLoop && reader.sites.length < MAX_COPIES) reader.sites.push(site);
     if (!caller) return;
+    reader.calledByReader = true;
     if (caller.probe) caller.eligible = false;
     else caller.probe = { reader, site };
   }
@@ -73,18 +89,18 @@ export class LoopReaders {
     const remaining = new Map<Reader, number>();
     const left = (reader: Reader) => remaining.get(reader) ?? MAX_COPIES;
     for (const reader of this.#readers.values()) {
-      if (!reader.eligible || reader.bytes > READER_BYTES) continue;
+      if (!reader.canInline()) continue;
       let copies = Math.min(reader.sites.length, left(reader));
       if (!copies) continue;
       const probe = reader.probe;
       if (probe) {
         const inner = probe.reader;
-        if (!inner.eligible || inner.probe || !inner.loads || inner.bytes > LOAD_BYTES) continue;
+        if (!inner.isLoad(LOAD_BYTES)) continue;
         copies = Math.min(copies, left(inner) - 1);
         if (copies <= 0) continue;
         remaining.set(inner, left(inner) - copies - 1);
         sites.add(probe.site);
-      } else if (!reader.loads) continue;
+      }
       remaining.set(reader, left(reader) - copies);
       for (let i = 0; i < copies; i++) sites.add(reader.sites[i]!);
     }
