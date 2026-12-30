@@ -8,11 +8,12 @@ export const ACORN_BENCHMARK_FILE = "benchmarks/results/acorn-benchmark.json";
 export const PARSE_OPTIONS = Object.freeze({ ecmaVersion: 2025, sourceType: "module" });
 
 /** The compiled program: Acorn as published, and exports that take the text to parse after the module was loaded. */
-export const acornProgram = (acornModule) => ({
+export const acornProgram = (acornModule, { driver = runtimeInputDriver, files = {} } = {}) => ({
   files: {
+    ...files,
     "acorn.mjs": acornModule,
     "entry.ts": `import { parse } from "./acorn.mjs";
-${runtimeInputDriver}
+${driver}
 export function parseSource(): number {
   const text = runtimeInputBuffer.source;
   const ast = parse(text, ${JSON.stringify(PARSE_OPTIONS)});
@@ -26,17 +27,20 @@ export function parseSource(): number {
 export const JAVASCRIPT_LANE = "JavaScript, Node.js";
 
 /**
- * The compiled lanes, in the order the charts show them. "trained" is the build for WasmGC compiled again with what js2
- * learned from sample runs, on other texts than the measured one (tests/dogfood/acorn-profiled-benchmark.mjs).
+ * Each trained build uses the same two external source files. A target can run on multiple hosts.
  */
 export const COMPILED_LANES = Object.freeze(
   [
     { name: "Native", target: "native", host: "native" },
+    { name: "Native, trained on sample runs", target: "native-trained", host: "native" },
     { name: "Linear memory, Wasmtime", target: "linear", host: "wasmtime" },
+    { name: "Linear memory, Wasmtime, trained on sample runs", target: "linear-trained", host: "wasmtime" },
     { name: "Linear memory, Node.js", target: "linear", host: "node" },
+    { name: "Linear memory, Node.js, trained on sample runs", target: "linear-trained", host: "node" },
     { name: "WasmGC, Node.js", target: "standalone", host: "node" },
     { name: "WasmGC, Node.js, trained on sample runs", target: "trained", host: "node" },
     { name: "WasmGC, Wasmtime", target: "standalone", host: "wasmtime" },
+    { name: "WasmGC, Wasmtime, trained on sample runs", target: "trained", host: "wasmtime" },
   ].map(Object.freeze),
 );
 

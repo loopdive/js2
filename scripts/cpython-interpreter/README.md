@@ -5,6 +5,15 @@ sources of CPython 3.14.6, SQLite, zlib, bzip2, XZ Utils, Zstandard, OpenSSL and
 into the work folder. The build needs `python3.14`, Perl and Node on the PATH. For the interpreter design see
 [ADR-0026](../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md).
 
+CPython's built-in docstrings include the signatures that `inspect.signature`
+uses for C functions. Both builds keep them. The packaged library includes the
+original `pydoc_data` help topics, module links and stylesheet. For example,
+`help("yield")` can display the language reference without network access.
+The compiler also installs bytecode for the sources of loaded frozen modules.
+This lets `pydoc.synopsis` read a module's summary from the standard cache
+when Python reloads the module from disk. Runtime writes stay disabled for
+the packaged library.
+
 The build reads the signatures of the C API from a temporary Wasm link of libpython using Node's
 `--experimental-wasm-type-reflection`. It never executes that module. The final interpreter has a sorted index of
 the guest's CPython functions and data for `ctypes.pythonapi`. No host libraries are available. Declare argument
@@ -94,8 +103,8 @@ are denied. No host files, processes or executable memory are involved.
 | `extension.py` | builds a package with parts in C, C++ or Rust |
 | `compiler.sh`, `exceptions.c` | clang as the build of a package calls it, and what C++ needs of its runtime |
 
-Use a fresh work folder after changing compiler flags. The build rejects older CPython
-Makefiles with absolute source paths because their cached objects expose the builder's directory.
+Use a fresh work folder after changing compiler flags. The build rejects older caches that
+omit built-in docstrings or embed absolute source paths in CPython's objects.
 
 Pass `--test-modules` after the work folder to build the interpreter and
 CPython's C test extensions in `<work folder>/test-modules`. This mode

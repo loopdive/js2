@@ -14,6 +14,7 @@ import {
   globalGet,
   i32Const as n,
   i32Local,
+  i32If,
   ifEmpty,
   localGet as get,
   localSet as set,
@@ -177,16 +178,16 @@ export const refuseUnlessName = (
 
 /**
  * An array cannot lose its length property. With one entry it has no other own name in
- * the table. Elements may still live outside it, so callers must exclude index keys.
+ * the table. For a computed name, rule out separately stored elements inside the
+ * array arm before testing the count. Symbol and non-index callers need no guard.
  */
-export function hasOnlyArrayLength(d: ObjectType, owner: number): NeutralInstr[] {
+export function hasOnlyArrayLength(
+  d: ObjectType,
+  owner: number,
+  excludeIndex: readonly NeutralInstr[] = [],
+): NeutralInstr[] {
   return [
     ...testBrand(objectField(d, owner, OBJECT_FIELD.flags), REALM_BRAND.array),
-    n(0),
-    { op: "i32.ne" },
-    ...objectField(d, owner, OBJECT_FIELD.count),
-    n(1),
-    { op: "i32.eq" },
-    { op: "i32.and" },
+    i32If([...excludeIndex, ...objectField(d, owner, OBJECT_FIELD.count), n(1), { op: "i32.eq" }], [n(0)]),
   ];
 }

@@ -235,6 +235,133 @@ it("forwards the flat input, committed cursor and writable position descriptor o
   expect(actual.independentDispatch()).toBe(128);
 });
 
+function viewFixture(mode: "flat" | "cold" | "mutable" | "overwrite" | "extraRead" | "sharedWrite") {
+  const mod = fixture();
+  const data = mod.types.push({ kind: "array", name: "Units", element: { kind: "i16" }, mutable: true }) - 1;
+  const units = { kind: "ref_null", typeIdx: data } as const;
+  const viewType = mod.types.length;
+  const view = { kind: "ref_null", typeIdx: viewType } as const;
+  mod.types.push(
+    {
+      kind: "struct",
+      name: "Slice",
+      role: "flat-string",
+      fields: [
+        { name: "length", type: i32, mutable: false },
+        { name: "offset", type: i32, mutable: mode === "mutable" },
+        { name: "data", type: units, mutable: false },
+      ],
+    },
+    { kind: "func", params: [flat], results: [view] },
+  );
+  // Give the direct and materialized inputs different backing data and slice offsets.
+  const slice = (offset: number, marker: number): NeutralInstr[] => [
+    n(offset),
+    ...Array.from({ length: 16 }, (_, i) => n(i === offset ? marker : 0)),
+    { op: "sequence.new_fixed", type: data, length: 16 },
+    { op: "record.new", type: viewType },
+  ];
+  const flatten = mod.functions[6]!;
+  flatten.typeIdx = viewType + 1;
+  flatten.body = [get(0), field(0, 0), ...slice(3, 90)];
+  const dispatch = mod.functions[0]!,
+    leaf = mod.functions[5]!;
+  const root = dispatch.body[0],
+    core = leaf.body[0];
+  if (root?.op !== "block" || core?.op !== "block") throw Error("Missing scanner blocks");
+  const guard = core.body[1];
+  if (guard?.op !== "if" || !guard.else) throw Error("Missing word guard");
+  const load = (input: number, data: number, offset: number) => [
+    get(input),
+    field(viewType, 2),
+    set(data),
+    get(input),
+    field(viewType, 1),
+    set(offset),
+  ];
+  dispatch.locals[0]!.type = view;
+  dispatch.locals.push(
+    { name: "source", type: flat },
+    { name: "codeUnits", type: units },
+    { name: "offset", type: i32 },
+  );
+  const save = tee(0);
+  root.body.splice(
+    0,
+    3,
+    ...newString(13),
+    set(3),
+    n(Number(mode !== "cold")),
+    {
+      op: "if",
+      blockType: empty,
+      then: [n(13), ...slice(2, 65), save, field(viewType, 0), { op: "drop" }],
+      // The same write instruction in a second array must have its own length read.
+      else: mode === "sharedWrite" ? [n(13), ...slice(2, 65), save, { op: "drop" }] : [],
+    },
+    get(0),
+    { op: "object.is_null" },
+    { op: "if", blockType: empty, then: [get(3), { op: "object.non_null" }, call(6), set(0)] },
+    ...load(0, 4, 5),
+  );
+  if (mode === "overwrite") root.body.splice(-2, 0, n(0), set(5));
+  const cursor = leafArity + 1,
+    length = leafArity + 4,
+    localFlat = length + 1;
+  const code = localFlat + 1,
+    offset = code + 1;
+  leaf.locals[localFlat - leafArity]!.type = view;
+  leaf.locals.push({ name: "codeUnits", type: units }, { name: "offset", type: i32 });
+  guard.then.push(n(2), set(length));
+  guard.else.push(n(5), set(length));
+  const saved = core.body.findIndex((op) => op.op === "local.set" && op.index === localFlat);
+  core.body.splice(saved + 1, 0, ...load(localFlat, code, offset));
+  if (mode === "extraRead") core.body.splice(-5, 0, get(localFlat), { op: "drop" });
+  core.body.splice(
+    -5,
+    5,
+    get(code),
+    get(offset),
+    { op: "sequence.get_unsigned", type: data },
+    get(length),
+    { op: "i32.add" },
+    get(cursor),
+    { op: "i32.add" },
+    ret,
+  );
+  const lowered = forwardAsciiWordValues(mod, [{ caller: 1, chain: [2, 3, 4, 5] }], [0]);
+  const clone = lowered.functions.at(-1)!;
+  expect(clone.name).toBe("dispatch__word_values");
+  const signature = lowered.types[clone.typeIdx];
+  if (signature?.kind !== "func") throw Error("Missing dispatch signature");
+  return { actual: instantiate(lowered), results: signature.results, units, view };
+}
+
+it("forwards the exact slice and length only while the live word proof holds", () => {
+  for (const mode of ["flat", "cold"] as const) {
+    const { actual, results, units } = viewFixture(mode);
+    expect(results).toEqual([i32, units, i32, descriptor, i32, i32]);
+    expect(actual.run(1)).toBe((mode === "flat" ? 65 : 90) + 13 + 7);
+    expect(actual.publishedPosition()).toBe(42);
+    expect(actual.positionLookups.value).toBe(0);
+    // A getter cleared the proof even though the forwarded data argument is non-null.
+    expect(actual.run(0)).toBe(90 + 5 + 3);
+    expect(actual.publishedPosition()).toBe(7);
+    expect(actual.independentWord(1)).toBe(90 + 2 + 4);
+    expect(actual.positionLookups.value).toBe(1);
+    expect(actual.independentDispatch()).toBe(128);
+  }
+});
+
+it("keeps the original flat reference when projecting its fields is unsafe", () => {
+  for (const mode of ["mutable", "overwrite", "extraRead", "sharedWrite"] as const) {
+    const { actual, results, view } = viewFixture(mode);
+    expect(results).toEqual([i32, view, i32, descriptor]);
+    expect(actual.run(1)).toBe(65 + 13 + 7);
+    expect(actual.run(0)).toBe(90 + 5 + 3);
+  }
+});
+
 it("extends direct and tail calls from independent callers with a wrapped function type", () => {
   for (const op of ["call", "return_call"] as const) {
     const mod = fixture();
