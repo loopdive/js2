@@ -34,6 +34,9 @@ by hand. The compiler must pick useful calls from the program alone.
   native programs on real inputs. Compare code size, time and checksums
   for numeric reads and object comparisons with and without the earlier
   numeric changes. Check for overexpansion before adopting a rule.
+- For the native comparison against Node, start collecting both streams
+  immediately. The first macOS CI run lost the final diagnostic while
+  waiting for stdout. Keep the full output and exit-code assertion.
 
 ## Result
 
