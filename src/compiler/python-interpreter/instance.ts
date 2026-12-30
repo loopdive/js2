@@ -74,8 +74,6 @@ export class RunningInterpreter {
    * their file path in the guest.
    */
   start(extensions: ReadonlyMap<string, Uint8Array>): void {
-    if (extensions.size && this.shared)
-      throw new Error("Threaded Python does not support dynamically linked C extensions");
     this.exports._initialize();
     if (extensions.size) this.loadExtensions(extensions);
     this.exports.js2_start();
@@ -83,6 +81,7 @@ export class RunningInterpreter {
 
   private loadExtensions(extensions: ReadonlyMap<string, Uint8Array>): void {
     const { memory, __indirect_function_table: table, js2_allocate: allocate } = this.exports;
+    if (!table) throw new Error("Python needs a function table for dynamically linked extensions");
     this.libraries = new SharedLibraries({
       exports: this.exports as unknown as WebAssembly.Exports,
       memory,
@@ -161,13 +160,16 @@ export class RunningInterpreter {
 
   /** A module that goes on from here. */
   stored(): Uint8Array {
+    // Linking can move the memory import behind the function imports.
+    const module = this.libraries?.joinedTo(this.module) ?? this.module;
+    const memory = module === this.module ? this.shared : interpreterMemory(module);
     // Allocating the permanent word may grow memory. Take the view afterwards.
-    const shared = this.shared && {
-      ...this.shared,
-      guard: (this.guard ??= this.shared.previous?.guard ?? this.exports.js2_allocate(4) >>> 0),
+    const shared = memory && {
+      ...memory,
+      guard: (this.guard ??= memory.previous?.guard ?? this.exports.js2_allocate(4) >>> 0),
     };
     return withStoredMemory(
-      this.libraries?.joinedTo(this.module) ?? this.module,
+      module,
       new Uint8Array(this.exports.memory.buffer),
       STACK_SIZE,
       (name) => EXPORTS_OF_A_PROGRAM.test(name),
