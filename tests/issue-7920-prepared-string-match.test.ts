@@ -8,7 +8,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
   abortBodies,
-  abortsAtRunTime,
   agreesWithNode,
   preparedOptions,
   runPrepared,
@@ -94,13 +93,11 @@ it(
 );
 
 it(
-  "a program that does not hold RegExp aborts at run time",
+  "a detached match without an explicit RegExp agrees with node",
   async () => {
-    await abortsAtRunTime(
-      `var s = "aa"; for (var c of s); function take(v) { var { match } = v; return match; } function call(f) { return f.call(s, "a"); } var out = String(call(take(s)));`,
-      deferred(),
-      "String.prototype.match in a program that does not hold RegExp",
-    );
+    const source = `var s = "aa"; for (var c of s); function take(v) { var { match } = v; return match; } function call(f) { return f.call(s, "a"); } var out = String(call(take(s)));`;
+    expect(await runPrepared(source, deferred())).toBe("returned");
+    await agreesWithNode(source, true, deferred());
   },
   SLOW,
 );

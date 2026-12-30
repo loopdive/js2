@@ -12,9 +12,9 @@ import type { FunctionOperationBuilders } from "./dynamic-function-operations.js
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { booleanConst, type Arm } from "./dynamic-value-chains.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { linksFunctionsToProxies, madeObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { BOOLEAN, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, booleanConst, statementIf } from "./dynamic-value-types.js";
 
 /** Whether an object may link a prototype of `kind` by the proxy carrier, which the program must hold. */
 export const linksByProxy = (kind: CarrierKind, proxies: ProxyArms | undefined): boolean =>

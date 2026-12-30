@@ -63,7 +63,6 @@ website/public/benchmarks/results/loadtime/binaryen.js
 .codex/agent-status/
 .codex/agent-context/
 .codex/nonces/
-.codex/ci-status/
 .codex/symphony/
 .codex/dispatch/
 .test262-cache
@@ -183,7 +182,6 @@ docs/publications/
 .claude/scheduled_tasks.lock
 
 # CI status snapshots and diff reports (generated, not committed)
-.claude/ci-status/*.bak
 test262-diff-branch-merged/
 test262-diff-main-merged/
 test262-diff-regressions-report/

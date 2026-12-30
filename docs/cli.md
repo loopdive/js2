@@ -7,8 +7,7 @@ emits a standalone WebAssembly GC module.
 Usage: js2wasm <input.ts> [options]
 ```
 
-This reference describes this checkout. [Release 0.72.0](release-notes/v0.72.0.md)
-defaults to standalone with an older compiler. It predates `--emit-wat` and `--beside-linear`. For the installed version, check
+This reference describes release 0.73.0. For the installed version, check
 `js2wasm --help`. See [Getting started](getting-started.md) for examples.
 
 ## Memory
@@ -29,8 +28,9 @@ A regular module build writes to the current directory or `--out <dir>`.
 |------|---------|-------------|
 | `<name>.wasm` | always | (binary is always emitted unless `--wat` is passed) |
 | `<name>.wat` | no | enable with `--emit-wat` |
-| `<name>.d.ts` | yes | `--no-dts` |
-| `<name>.imports.js` | yes | (always emitted) |
+| `<name>.d.ts` | yes | omitted with `--no-dts` or `--component` |
+| `<name>.imports.js` | yes | omitted with `--component` |
+| `<name>.wit` | no | `--wit` or `--wit-package` |
 | `<name>.performance.json` | when a report is available | disable with `--no-performance-report` |
 
 ## Output flags
@@ -148,6 +148,13 @@ edits, not for shipping: Acorn parses about 9 times slower linked than compiled 
 slower for linear memory. `-O0` leaves out Binaryen, which would
 optimize the joined program as a whole and take most of the time that linking saves.
 
+A module of more than about 375,000 characters, such as a bundle, is cut into parts too, unless it uses a direct `eval`,
+`with`, decorators, `import.meta` or a top-level `using`, or changes an exported variable late. A bundle of CommonJS packages
+has its code in a few large functions, which stay whole. After an edit of such a file all its parts are compiled again.
+
+The command compiles parts in several threads at the same time, as many as the computer has processors and free memory
+for. For WasmGC it compiles the last part meanwhile.
+
 This works for WasmGC (the default target) and for linear memory (`--target linear`), where the finished parts are kept
 before their objects get addresses. No library for linear memory is shipped, so the first such build on a computer
 compiles it, which takes about half a minute; it is kept for all later ones. A program for WASI is compiled whole. A program is also compiled whole, with a
@@ -168,7 +175,7 @@ js2wasm add.ts --wat | less
 ### `--emit-wat`
 
 Also write `<name>.wat`, the module as text, beside the other files. Up to
-0.72.0 every build wrote it. It is off now, because the text of a large program
+0.71.0 every build wrote it. It is off now, because the text of a large program
 costs time, memory and disk space.
 
 ### `--no-wat`
@@ -179,6 +186,92 @@ scripts that pass it keep working.
 ### `--no-dts`
 
 Skip the `<name>.d.ts` output.
+
+### `--component`
+
+Write a WebAssembly component to `<name>.wasm`. For a library, install TypeScript 5.9 to resolve the public types. The optional
+package jco supplies wasm-tools and the WASI adapter for component builds.
+
+```bash
+npm install --save-dev typescript@5.9.3 @bytecodealliance/jco@1.17.6
+js2wasm api.ts --component --wit-package demo:api@1.0.0 -o dist
+npx jco wit dist/api.wasm
+```
+
+For example, this `api.ts` exports `greet-all: func(names: list<string>) -> string`.
+
+```ts
+export function greetAll(names: string[]): string {
+  return "Hello " + names.join(", ");
+}
+```
+
+A standalone component exposes the entry module's functions, including re-exports.
+The host must support the Component Model and the core WasmGC features used by js2.
+There are no JavaScript host imports. At the boundary, values are copied.
+Names become kebab-case. Name collisions and unsupported signatures fail the build.
+
+| TypeScript | WIT |
+|---|---|
+| `number`, `boolean`, `string`, `void` | `f64`, `bool`, `string` (canonical UTF-16), no result |
+| `T[]`, `Array<T>` | `list<T>` |
+| `T \| null` or `T \| undefined` | `option<T>` |
+| Plain object type with required fields | `record` |
+| Union of `{ tag: "name", val: T }` or `{ tag: "name" }` cases | `variant` with up to 256 cases |
+| Two cases tagged `"ok"` and `"err"` | `result`, with the success payload first |
+
+Use explicit result cases for expected errors. Uncaught exceptions trap.
+The library boundary requires a fixed synchronous signature and a standalone core.
+Resources, recursive types, overloads, optional arguments, untagged unions of
+different data types and custom host imports are unsupported.
+
+For a **WASI command**, `--target wasi --component` defaults to Preview 2.
+Use [`--wasi-version`](#--wasi-version) to select the command format.
+
+In the API, `await compile(source, { component: true })` returns the component
+in `result.component`, its interface in `result.wit`, and the ordinary core
+module in `result.binary`. Check `result.success` before using the bytes.
+When WIT is extracted from a component, tools assign the outer names
+`root:component` and `root`. The library's WIT file preserves the chosen names.
+
+### `--wasi-version`
+
+Select the command format with `--target wasi`. One build writes one `.wasm` file.
+The optional peer `@bytecodealliance/jco@1.17.6` is needed for component builds only.
+
+| Version | Output |
+|---|---|
+| `0.1` or `0.1.0` | Preview 1 core module with `_start` and `wasi_snapshot_preview1` imports. Default for `--target wasi`. |
+| `0.2` | Preview 2 component using jco's command adapter (WIT 0.2.3). Same as `--target wasi --component`. |
+| `0.3` | Preview 3 component using 0.3.0 interfaces for compatibility with later 0.3 hosts. |
+| `0.3.0` through `0.3.3` | Preview 3 component with imports and `wasi:cli/run` pinned to that patch version. |
+| `latest` | The newest version supported by this compiler (0.3.3). Resolved locally at build time. |
+
+```bash
+npm install --save-dev @bytecodealliance/jco@1.17.6
+js2wasm main.ts --target wasi --wasi-version latest --wit -o dist
+wasmtime run dist/main.wasm
+```
+
+Versions 0.2 and 0.3 imply `--component`. Add `--wit` to write the actual component
+imports and exports. The adapter defines the world, so omit `--wit-package`.
+WASI 0.1 has no component world and rejects both `--component` and `--wit`.
+
+```ts
+const result = await compile(source, { target: "wasi", wasiVersion: "0.3" });
+if (!result.success) throw new Error(result.errors.map(e => e.message).join("\n"));
+await writeFile("main.wasm", result.component!);
+```
+
+`result.binary` always contains the underlying core module on success.
+See [WASI I/O](standalone-io.md#as-a-component-of-wasi-03) for the Preview 3 host requirements and supported calls.
+
+### `--wit` and `--wit-package <p>`
+
+Write the interface to `<name>.wit`. With a standalone library, `--wit` alone
+keeps the ordinary core module and requires only TypeScript 5.9.
+`--wit-package ns:name[@version]` implies `--wit` and overrides the default
+`js2wasm:<input-basename>`. The API also accepts a world name.
 
 ## Optimization flags
 
@@ -255,15 +348,19 @@ With `--target linear`: LLVM optimizes the finished module, then `wasm-opt` does
 faster and larger, and the build takes longer. Memory, exports and imports stay the same.
 
 It needs `clang` 18 or newer that can make WebAssembly (Debian and Ubuntu: `apt install clang`, macOS:
-`brew install llvm`; Apple's own clang cannot). The variable `CC` names another one. Without such a clang the
+install `llvm` with Homebrew if the installed clang lacks the `wasm32` target). The variable `CC` names another one. Without such a clang the
 build fails, as it does with `-O0`, `--prefer quick-build`, a source map or another target: LLVM is never left
-out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. `--cache-dir`
-keeps no finished program, because it does not know which clang made it. With the `compile()` API it is
+out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. With the `compile()` API it is
 `{ target: "linear", optimizer: "llvm" }`, which also turns `optimize` on.
 
 ```bash
-js2wasm app.js --target linear --optimizer llvm
+js2wasm app.js --target linear --optimizer llvm --prefer fast -O4 --cache-dir .js2-cache
 ```
+
+With `--cache-dir`, js2 checks the selected clang and its effective arguments before reusing a finished build.
+When only the data changes and the LLVM text stays identical, js2 can reuse clang's object and link it with
+the new data. Custom compiler commands that js2 cannot identify skip both caches. A working clang with
+WebAssembly support is still required.
 
 ## Target flags
 
@@ -274,7 +371,7 @@ What kind of module to emit; `--target=<t>` also works.
 | Value | Description |
 |-------|-------------|
 | `standalone` (default) | WasmGC without WASI. Programs can request host services such as clocks and timers. Same as `--standalone`. |
-| `wasi` | WasmGC that reads and writes through WASI Preview 1 (`fd_write`, `proc_exit`). |
+| `wasi` | WasmGC command using WASI 0.1 by default. See [`--wasi-version`](#--wasi-version) for components. |
 | `linear` | Linear-memory module (no WasmGC). |
 
 `web`, `node`, `deno` and `gc` name the former JS-host mode. It left `main` with
@@ -344,8 +441,8 @@ js2wasm render.js --target linear --threads
 
 ### `--ir`
 
-js2 has one compiler. Until release 0.71 there was an older one beside it, the direct path, which `--no-ir` (`ir: false`)
-chose. Both are an error now, and so is what only the older one had: `--wit`, `--link`, `--package-linking`,
+js2 has one compiler. Until release 0.71.0 there was an older one beside it, the direct path, which `--no-ir` (`ir: false`)
+chose. Both are an error now, and so is what only the older one had: `--link`, `--package-linking`,
 `--utf8-storage`, `--allocator`, `--no-host-imports`, `--allow-host-imports`, and in the API `compileToObject`, `instantiateLinkedProject`, `abi: "c"` and the `linear*` options. 0.71 is the last release with it.
 
 Where a program needs something js2 does not support yet, it stops with an error that names it and the place in the source.
@@ -579,20 +676,84 @@ costs](run-time-code.md).
 
 ### `--js-string-builtins`
 
-With `--target standalone`: a string that JavaScript passes to an export
-or gets from one is copied in one call, by the engine's own `wasm:js-string`
-functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`. Off by default, because the module then has two
-imports and runs only in an engine that has these functions, such as Chrome 130 or
-Node 22.24. The third argument is needed (`instantiateWasm` passes it itself):
+On `standalone` and `linear`, use JavaScript strings at the JS host boundary.
+This option is off by default. It requires a JS engine with `wasm:js-string`
+and WasmGC arrays, including for the linear adapter. Leave it off for native
+and WASI hosts. The default linear target still needs no GC arrays.
 
 ```js
-await WebAssembly.instantiate(bytes, imports, { builtins: ["js-string"] });
+const result = await compile(source, { target: "linear", jsStringBuiltins: true });
+const host = buildCompiledImports(result);
+const { instance } = await instantiateWasm(result.binary, host.env);
+host.setInstance(instance);
+const api = wrapCompiledExports(result, instance);
 ```
 
-It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs in
-Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
-they are. `--target linear` refuses the option: strings are always copied through its
-memory there, which needs no import.
+For fixed, required scalar signatures such as `join(a: string, b: string): string`,
+the Wasm export accepts and returns strings as `externref`. Use the wrapper for
+dynamic values, default arguments, nested strings and exception handling. Page
+calls and callbacks use `env.__page_text` for string payloads alongside the
+numeric protocol for headers and handles. The host still controls page access.
+
+`instantiateWasm` enables the engine builtins. With your own loader, pass
+`{ builtins: ["js-string"] }` to WebAssembly compilation or instantiation.
+The engine copies UTF-16 code units at the boundary. Internal string layouts
+stay unchanged. The linear adapter uses a temporary packed array and retains
+at most 128 KiB of array data per instance for reuse. Larger arrays are temporary.
+
+### Direct calls from the JavaScript API
+
+Use `jsHost: true` on either backend when JavaScript will instantiate the module.
+The playground enables it for single scripts. A direct console import prints
+synchronously. Give `buildCompiledImports` a `print` callback to receive the
+output instead of using the host console. For programs that use the general
+bridge, give the same callback to `wrapCompiledExports`.
+
+```js
+const result = await compile('document.body.textContent = "Hallo"; console.log(7);', {
+  target: "linear",
+  jsHost: true,
+  deferTopLevelInit: true,
+});
+const options = { domRoot: document.querySelector("#app"), print: (line) => console.log(line) };
+const imports = buildCompiledImports(result, undefined, options);
+const { instance } = await WebAssembly.instantiate(result.binary, imports);
+imports.setInstance(instance);
+wrapCompiledExports(result, instance, options).__module_init();
+```
+
+The compiler checks the whole script or a single exported procedure with no arguments.
+It handles numeric expressions, string literals, element creation and lookup,
+`appendChild`, text reads and writes, and direct throws of standard errors with
+literal messages. DOM references are scoped to the supplied mount. Leave the
+option off for page request observers. Reassigned methods, handlers and other
+dynamic uses keep the general bridge. Native and WASI builds ignore this option.
+
+### `--direct-intl`
+
+On JS hosts, `directIntl: true` enables direct constructor and method imports for
+`Intl.NumberFormat`, `Intl.DateTimeFormat` and `Intl.Collator`. Each declaration
+creates its own formatter in the host realm. A private Wasm `externref` global
+keeps it alive for repeated calls in that instance. The JS runtime supplies the
+imports through `buildCompiledImports`. Use `instantiateWasm` and
+`wrapCompiledExports` as above. The option enables the JS string adapter on
+specialized modules and needs the same engine support on both targets.
+
+```ts
+const amount = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+export function price(value: number): string {
+  return amount.format(value);
+}
+```
+
+The compiler specializes private top-level `const` declarations in single-file
+programs with literal locales and options. Calls must be `format(number)` or
+`compare(string, string)`. A receiver that escapes, a dynamic configuration,
+a different Intl method, or an unsupported use leaves the internal library in
+place. The optimization also skips programs with exception handlers, source
+maps, restricted clocks or hardened built-ins. Assume stable standard host
+methods. Locale data, defaults, time zones and errors come from the host.
+WASI and native builds ignore the option.
 
 ### `--hide-time`
 
@@ -615,6 +776,14 @@ nothing: arguments, environment, standard input, files and timers work as in a W
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
 directories.
 
+For a development build, use `--native -O0` or `--native --prefer quick-build`. Both skip Binaryen and
+use clang `-O0` for the program and runtime. For a production build, `--native --prefer fast -O4` uses
+Binaryen at level 4 and clang at the normal native level of `-O3`.
+
+With `--cache-dir`, js2 can reuse each native object compiled from unchanged LLVM text with the same clang,
+optimization level and processor settings. The C runtime is rebuilt against the current system headers and the executable
+is linked again.
+
 - Linux, macOS and Windows. It is tested on Linux and Windows with an x86-64 processor and on macOS with an ARM one.
 
   | System | clang |
@@ -634,7 +803,7 @@ directories.
   bundler.
 - An endless recursion stops the program with `call stack exhausted` and exit code 134, instead of a `RangeError` that
   `catch` sees. Output that was not written yet is lost.
-- It cannot be combined with `--target`, `--standalone`, `--wat`, `--emit-wat` or `--host-bridge`.
+- It cannot be combined with `--target`, `--standalone`, `--wat`, `--emit-wat`, `--component`, `--wit` or `--host-bridge`.
 - A program that prints objects has about 1.7 MB and takes about a minute to build.
 
 ### `--native-webgpu <dir>`
@@ -775,7 +944,7 @@ js2wasm app.ts --check-types
 Skip TypeScript's **semantic** checking. Syntax errors still fail the compile;
 only the type-diagnostic gate is skipped, and type *queries* keep working, so
 codegen is unaffected. It wins over `--check-types`. Without that flag type
-errors are not reported anyway, so only `--no-ir` builds need this one.
+errors are not reported anyway.
 
 A single JavaScript file does not need it for a variable that holds numbers,
 strings, booleans, `null` and `undefined` in turn (`var x = 1; x = "one";`), if

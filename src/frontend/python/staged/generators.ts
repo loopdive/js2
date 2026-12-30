@@ -5,6 +5,7 @@ import { expressionsIn } from "../names.js";
 import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
+import { handling } from "./exceptions.js";
 import { evaluate, truthOf } from "./expressions.js";
 import { counting, iteratorOf, valuesOf } from "./iteration.js";
 import { isKnownTrue } from "./operators.js";
@@ -67,9 +68,11 @@ function* stepsOf(run: Evaluator, scope: Scope, statements: readonly Statement[]
 
 type Step<K extends Statement["kind"]> = (run: Evaluator, scope: Scope, at: StatementOf<K>) => Steps;
 
-const STEPS: { readonly [K in "expression" | "assign" | "if" | "while" | "for"]: Step<K> } = {
+const STEPS: { readonly [K in "expression" | "assign" | "if" | "while" | "for" | "try"]: Step<K> } = {
   *expression(run, scope, { value }) {
-    yield given(run, scope, value);
+    if (value.kind === "yield" && value.isFrom && value.value)
+      yield* valuesOf(iteratorOf(run, evaluate(run, scope, value.value), value), value);
+    else yield given(run, scope, value);
     return undefined;
   },
   *assign(run, scope, { target, also = [], value }) {
@@ -77,6 +80,23 @@ const STEPS: { readonly [K in "expression" | "assign" | "if" | "while" | "for"]:
     // Nobody can send another value.
     for (const each of [target, ...also]) assign(run, scope, each, NONE);
     return undefined;
+  },
+  *try(run, scope, at) {
+    if (at.last.length || at.otherwise.length || hasYield(at.handlers))
+      return refuse("a generator only supports yield in a try body without else or finally", at);
+    const steps = stepsOf(run, scope, at.body);
+    for (;;) {
+      let yielded: Value | undefined;
+      // Suspend outside the handler so exceptions in the caller cannot enter this try.
+      const end = handling(run, scope, at, () => {
+        const step = steps.next();
+        if (step.done) return step.value;
+        yielded = step.value;
+        return undefined;
+      });
+      if (!yielded) return end;
+      yield yielded;
+    }
   },
   *if(run, scope, { condition, then, otherwise }) {
     return yield* stepsOf(run, scope, isTrue(run, scope, condition) ? then : otherwise);

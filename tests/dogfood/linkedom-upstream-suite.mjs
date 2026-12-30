@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// LinkeDOM's test/index.js requires each file as a single unit. Use the public worker
-// build once for the units that need no private CommonJS modules.
+// LinkeDOM's test/index.js requires each file as a single unit. Keep each
+// test with the build whose private modules it uses.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { commonjsBindings, commonjsFiles, withCommonjsPackage } from "./linkedom-commonjs.mjs";
 import { setupNpmCompatCatalogPackage } from "./npm-compat-catalog.mjs";
 import { setupNpmCompatUpstreamSource } from "./npm-compat-upstream-sources.mjs";
 import {
@@ -16,11 +17,6 @@ import {
   summarizeUpstreamRuns,
   writeUpstreamReport,
 } from "./upstream-suite-runner.mjs";
-
-const deferred = new Set([
-  "test/html/classes.js", // private MIME symbol
-  "test/html/document.js", // private DocumentFragment implementation
-]);
 
 // test/assert.js uses Object.is and exits the process on a mismatch. Remember
 // failure outside the body so a test's own try/catch cannot mask an assertion.
@@ -40,7 +36,7 @@ function linkedomUnit(file, required, body) {
       if (failure || !count) throw new Error(failure || "no assertions");
       if (required && count !== required) throw new Error("Expected " + required + " assertions, got " + count);
     }
-    if (required) return completion.then(check);
+    if (completion !== undefined) return completion.then(check);
     check();
   });
 }`;
@@ -59,7 +55,7 @@ function collectDefinitions(source) {
   return `let node;\n${body}\nreturn Promise.all([${pending.join(", ")}]);`;
 }
 
-function unit({ file, source }) {
+function unit({ file, source, required = 0 }) {
   let body = source
     .replace(/^const assert = require\('\.\.\/assert\.js'\)\.for\('[^']+'\);$/m, "")
     .replace("global[Symbol.for('linkedom')]", "linkedom");
@@ -67,7 +63,6 @@ function unit({ file, source }) {
     throw new Error(`Unexpected LinkeDOM test dependencies in ${file}`);
 
   // Pinned 0.18.15 assertion counts from test/assert.js, including late delivery.
-  let required = 0;
   if (file === "test/interface/custom-element-registry.js") {
     body = collectDefinitions(body);
     required = 34;
@@ -92,31 +87,39 @@ function one(run, index) {
   return { count: statuses.length, names: slice(run.names), statuses, errors: slice(run.errors) };
 }
 
-export async function runHarness({ quiet = false } = {}) {
-  const setup = setupNpmCompatCatalogPackage("linkedom");
-  const { root, pin, testFiles } = setupNpmCompatUpstreamSource("linkedom");
-  const selectedFiles = testFiles.filter((file) => !deferred.has(file));
-  const source = [
-    `import * as linkedom from "./${setup.pin.entryModule}";`,
-    UPSTREAM_TEST_SHIM,
-    linkedomUnits(selectedFiles.map((file) => ({ file, source: readFileSync(join(root, file), "utf8") }))),
-    UPSTREAM_TEST_EXPORTS,
-  ].join("\n");
-  const generatedPath = join(setup.root, "units.ts");
+async function runProgram(directory, filename, { imports, units }) {
+  const source = [imports, UPSTREAM_TEST_SHIM, linkedomUnits(units), UPSTREAM_TEST_EXPORTS].join("\n");
+  const generatedPath = join(directory, filename);
   const result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 300_000 });
-  const runs = selectedFiles.map((file, index) => {
+  const runs = units.map(({ file }, index) => {
     if (!result.native.fatal && result.native.names[index] !== file) throw new Error(`Missing LinkeDOM unit ${file}`);
     const native = one(result.native, index);
     const wasm = one(result.wasm, index);
     return { file, result: { native, wasm, compile: result.compile } };
   });
+  return { file: filename, result, runs };
+}
+
+export async function runHarness({ quiet = false } = {}) {
+  const setup = setupNpmCompatCatalogPackage("linkedom");
+  const { root, pin, testFiles } = setupNpmCompatUpstreamSource("linkedom");
+  const files = testFiles.map((file) => ({ file, source: readFileSync(join(root, file), "utf8") }));
+  const commonjs = commonjsBindings(files.filter(({ file }) => commonjsFiles.has(file)));
+  const worker = {
+    imports: `import * as linkedom from "./${setup.pin.entryModule}";`,
+    units: files.filter(({ file }) => !commonjsFiles.has(file)),
+  };
+  const programs = [
+    await runProgram(setup.root, "units.ts", worker),
+    await withCommonjsPackage(setup, root, (dir) => runProgram(dir, "commonjs.ts", commonjs)),
+  ];
   const report = summarizeUpstreamRuns({
     name: `linkedom@${setup.version}`,
-    pin: { ...pin, registrationSites: testFiles.length, selectedRegistrationSites: selectedFiles.length },
+    pin: { ...pin, registrationSites: testFiles.length, selectedRegistrationSites: testFiles.length },
     testFiles,
-    selectedFiles,
-    runs,
-    programs: [{ file: "units.ts", result }],
+    selectedFiles: testFiles,
+    runs: programs.flatMap(({ runs }) => runs),
+    programs,
   });
   writeUpstreamReport(join(import.meta.dirname, "report", "linkedom-upstream-suite.json"), report);
   if (!quiet) console.log(report.summary.headline);

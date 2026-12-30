@@ -7,6 +7,10 @@ import { buildNumberProgram, expectedNumber } from "./helpers/number-programs.js
 const BODIES: Record<string, string> = {
   "no keys": `return keys({}) + "|" + keys(Object.create(null));`,
   "names in creation order": `return keys({ c: 1, a: 2, b: 3 });`,
+  "literal names that resemble indices": `return keys({ a: 1, "01": 2, "-0": 3, "4294967295": 4, "": 5, "1.0": 6 });`,
+  "indices at both ends of the range": `return keys({ a: 1, "4294967294": 2, b: 3, "0": 4, "01": 5 });`,
+  "collisions, a hidden name and a symbol": `const o = { a: 1, i: 2, q: 3 }; const s = keys(o); Object.defineProperty(o, "i", { enumerable: false }); o[Symbol()] = 4; const t = keys(o); delete o.a; o.a = 5; return s + "|" + t + "|" + keys(o);`,
+  "hidden index becomes visible": `const o = { a: 1, "1": 2, b: 3 }; Object.defineProperty(o, "1", { enumerable: false }); const s = keys(o); Object.defineProperty(o, "1", { enumerable: true }); return s + "|" + keys(o);`,
   "indices before names": `return keys({ b: 1, 2: 1, a: 1, 1: 1 });`,
   "a Symbol is not listed": `return keys({ a: 1, [Symbol("s")]: 1, b: 1 });`,
   "deleted and made again": `const o = { a: 1, b: 2, c: 3 }; delete o.b; o.d = 1; o.b = 4; return keys(o);`,

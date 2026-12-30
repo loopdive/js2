@@ -6,11 +6,11 @@ import type { Node } from "../syntax.js";
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { enter, enterAll, keyName, missingKey } from "./dicts.js";
+import { enter, enterAll, keyName, memberName, missingKey } from "./dicts.js";
 import { hasKey, itemOf } from "./items.js";
-import { gathered } from "./iteration.js";
+import { gathered, nextItem } from "./iteration.js";
 import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
-import { isKnownTrue, negation, truth } from "./operators.js";
+import { comparison, isKnownTrue, negation, truth } from "./operators.js";
 import { accepts, checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
 import { textMethod } from "./text-methods.js";
 import { filled, joined, percentFormatted } from "./text.js";
@@ -20,6 +20,7 @@ import {
   bool,
   DictObject,
   int,
+  type IteratorObject,
   isNumber,
   ListObject,
   NONE,
@@ -42,7 +43,23 @@ const EDGES = new RegExp(`^${SPACE}|${SPACE}$`, "g");
 
 type TextMethods = Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "str" }>>>>>;
 
+function textCodec(method: "encode" | "decode"): Signature<MethodOf<Value>> {
+  return takes(
+    [0, 2],
+    (run, self, args, at, keywords) => {
+      const codecs = run.importModule("_codecs", at);
+      const result = run.callMethod(codecs, "_text_" + method, [self, ...args], at, keywords);
+      if (result.kind !== (method === "encode" ? "bytes" : "str"))
+        return refuse("a text codec must convert between str and bytes", at);
+      return result;
+    },
+    "encoding",
+    "errors",
+  );
+}
+
 const TEXT: TextMethods = {
+  encode: textCodec("encode"),
   "%": takes(1, (run, self, [values], at) => percentFormatted(run, self.value, values!, at)),
   format: takes(
     [0, Infinity],
@@ -52,7 +69,7 @@ const TEXT: TextMethods = {
   join: takes(1, (run, separator, [values], at) => {
     if (isNumber(values!) || values!.kind === "none") raise("TypeError", "can only join an iterable", at);
     // Python joins a set in its order.
-    const all = values!.kind === "set" ? tuple(run.iterate(values!, at)) : gathered(run, values!, at);
+    const all = gathered(run, values!, at, true);
     if (all.kind === "list" && !all.known) return joinedLater(run, separator, all, at);
     const texts = itemsOf(all, at).map((item, index) =>
       typeName(item) === "str"
@@ -94,7 +111,17 @@ function joinedLater(run: Evaluator, separator: Scalar, list: ListObject, at: No
 const view = (name: string, pick: View["pick"]): Signature<MethodOf<DictObject>> =>
   takes(0, (_, self) => ({ kind: "view", name, of: self, pick }));
 
-const DICT: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
+/** Dicts and sets use the same table. Mutations go through the heap so evaluation can undo them. */
+const TABLE: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
+  copy: takes(0, (run, self, _, at) => copyOf(run, self, at)),
+  clear: takes(0, (run, { cells }) => {
+    for (const name of [...cells.keys()]) run.heap.delete(cells, name);
+    return NONE;
+  }),
+};
+
+const DICT: typeof TABLE = {
+  ...TABLE,
   items: view("dict_items", (key, value) => tuple([key, value])),
   keys: view("dict_keys", (key) => key),
   values: view("dict_values", (_, value) => value),
@@ -123,11 +150,6 @@ const DICT: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
     },
     "**",
   ),
-  copy: takes(0, (run, self, _, at) => copyOf(run, self, at)),
-  clear: takes(0, (run, { cells }) => {
-    for (const name of [...cells.keys()]) run.heap.delete(cells, name);
-    return NONE;
-  }),
 };
 
 const ORDERED: typeof DICT = {
@@ -152,27 +174,30 @@ function copyOf(run: Evaluator, self: DictObject, at: Node): DictObject {
   return made;
 }
 
-function drop(run: Evaluator, set: DictObject, value: Value, at: Node): void {
+function drop(run: Evaluator, set: DictObject, value: Value, at: Node, required: boolean): Value {
+  const name = memberName(value, at);
+  if (!set.cells.has(name)) return required ? missingKey(run, value, at) : NONE;
   // The table of a set has eight places at least.
   if (value.kind !== "int" || value.value < 0 || value.value > 7) set.hadLarge = true;
-  run.heap.delete(set.cells, keyName(value, at));
+  run.heap.delete(set.cells, name);
+  return NONE;
 }
 
-const SET: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
+const CONTAINS: Signature<MethodOf<DictObject>> = takes(1, (run, self, [key], at) =>
+  comparison(run, "in", key!, self, at),
+);
+
+const FROZEN: typeof TABLE = { __contains__: CONTAINS, copy: takes(0, (_, self) => self) };
+
+const SET: typeof TABLE = {
+  ...TABLE,
+  __contains__: CONTAINS,
   add: takes(1, (run, self, [value], at) => {
     enter(self, value!, NONE, at, run.heap);
     return NONE;
   }),
-  discard: takes(1, (run, self, [value], at) => {
-    if (self.cells.has(keyName(value!, at))) drop(run, self, value!, at);
-    return NONE;
-  }),
-  remove: takes(1, (run, self, [value], at) => {
-    if (!self.cells.has(keyName(value!, at))) missingKey(run, value!, at);
-    drop(run, self, value!, at);
-    return NONE;
-  }),
-  copy: takes(0, (run, self, _, at) => copyOf(run, self, at)),
+  discard: takes(1, (run, self, [value], at) => drop(run, self, value!, at, false)),
+  remove: takes(1, (run, self, [value], at) => drop(run, self, value!, at, true)),
 };
 
 const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
@@ -184,6 +209,12 @@ const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
 };
 
 const BYTES: Readonly<Record<string, Signature<MethodOf<Extract<Value, { kind: "bytes" }>>>>> = {
+  decode: textCodec("decode"),
+  startswith: takes(1, (_, self, [prefix], at) =>
+    prefix?.kind === "bytes"
+      ? bool(self.value.startsWith(prefix.value))
+      : refuse("bytes.startswith needs a bytes prefix here", at),
+  ),
   hex: takes(0, (_, { value }) => str([...value].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join(""))),
 };
 
@@ -192,8 +223,10 @@ const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Si
   str: { ...TEXT, ...PLAIN_TEXT },
   list: LIST_METHODS,
   tuple: { count: COUNT, index: INDEX },
+  iterator: { __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)) },
   dict: DICT,
   set: SET,
+  frozenset: FROZEN,
 };
 
 const isPlain = (signature: Signature<unknown>, args: Arguments): boolean =>
@@ -214,5 +247,5 @@ export function methodOfBuiltin(run: Evaluator, self: Value, name: string): Valu
     checkArguments(name, signature, args, at);
     return signature.call(run, self, args.values, at, args.keywords);
   };
-  return { kind: "builtin", name, call };
+  return { kind: "builtin", name, call, self };
 }

@@ -17,7 +17,7 @@ export const PIN = JSON.parse(readFileSync(new URL("pin.json", import.meta.url),
 export const CHECKOUT = join(REPO_ROOT, ".node-tests-cache", PIN.commit);
 
 /** What a run reads of Node's repository, as git path specs. */
-const NEEDED = ["lib", "test/common", "test/parallel", "test/es-module", "test/fixtures"];
+const NEEDED = ["lib", "deps/minimatch/index.js", "test/common", "test/parallel", "test/es-module", "test/fixtures"];
 const NOT_NEEDED = ["test/fixtures/wpt"];
 
 /**
@@ -69,7 +69,7 @@ export function fetchPinned(dir, pin) {
   git(dir, "config", "remote.origin.url", pin.repo);
   git(dir, "config", "remote.origin.promisor", "true");
   git(dir, "config", "remote.origin.partialclonefilter", "blob:none");
-  const paths = [...NEEDED.map((path) => `/${path}/`), ...NOT_NEEDED.map((path) => `!/${path}/`)];
+  const paths = [...NEEDED.map((path) => `/${path}`), ...NOT_NEEDED.map((path) => `!/${path}/`)];
   git(dir, "sparse-checkout", "set", "--no-cone", ...paths);
   git(dir, "fetch", "-q", "--depth=1", "--filter=blob:none", "origin", pin.commit);
   git(dir, "checkout", "-q", "--detach", pin.commit);

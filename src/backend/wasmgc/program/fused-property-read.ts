@@ -88,7 +88,8 @@ function preparePropertyReads<
   const { module: folded, sloppyReceiver } = foldSloppyReceivers(lifted, slots);
   const closed =
     slots?.globalVariables && !folded.imports.length ? readVariablesFromCells(folded, slots.globalVariables) : folded;
-  const withoutSites = (mod: M = closed) => ({ kind: "complete", complete: finalize(mod) }) as const;
+  const withoutSites = (mod: M = closed, placeKeys?: (module: Packed<M>) => Packed<M>) =>
+    ({ kind: "complete", complete: finalize(mod), placeKeys }) as const;
   if (!slots || closed.imports.length) return withoutSites();
 
   const entries = indexPhysicalTypes(closed.types).entries;
@@ -97,7 +98,6 @@ function preparePropertyReads<
     const type = fn && entries[fn.typeIdx]?.definition;
     return type?.kind === "func" ? type : undefined;
   };
-  const getter = closed.functions[slots.get]!;
   const getterType = signature(slots.get);
   if (
     getterType?.params.length !== 3 ||
@@ -107,6 +107,8 @@ function preparePropertyReads<
   )
     return withoutSites();
 
+  const getter = closed.functions[slots.get]!;
+  const [fast, ...slow] = getter.body;
   // A direct Get retains its receiver and needs no normalization.
   const receiverReads = (mod: M, layout: NativeReceiverSlots | undefined, fused?: number, trackParents = false) =>
     layout && !layout.recordsOnly
@@ -119,10 +121,16 @@ function preparePropertyReads<
         : closed;
     const receivers = receiverReads(consumed, layout);
     layout = receivers?.slots ?? layout;
+    // A wide constructor keeps its layout even when every Get already carries its receiver.
+    const module = receivers?.module ?? consumed;
+    const recorded =
+      layout?.records && fast?.op === "block" && guardsOrdinaryBase(fast, layout.object)
+        ? wideRecords(module, layout, { get: slots.get }, fast)
+        : { module, placeKeys: undefined };
     const outlined = outlineBackwardArrayScans(
       outlineCursorSliceMisses(
         specializeScopeScanGuards(
-          specializeCursorGuards(receivers?.module ?? consumed, layout, rewriteChildren),
+          specializeCursorGuards(recorded.module, layout, rewriteChildren),
           layout,
           receivers?.scopeLayout,
         ),
@@ -130,7 +138,7 @@ function preparePropertyReads<
       ),
       layout?.cursor?.arrayScan,
     );
-    return withoutSites(receivers?.lowerReads(outlined) ?? outlined);
+    return withoutSites(receivers?.lowerReads(outlined) ?? outlined, recorded.placeKeys);
   };
   if (!("guard" in slots)) return direct(slots.receiverLayout);
 
@@ -143,7 +151,6 @@ function preparePropertyReads<
   )
     return withoutSites();
 
-  const [fast, ...slow] = getter.body;
   const guardBody = closed.functions[slots.guard]?.body;
   const [guardInput, objectTest] = guardBody ?? [];
   if (
@@ -298,7 +305,10 @@ export function fusePropertyReads<
     return project(profileOwnDataReads(module, { ...training, fingerprint }, sites));
   };
   const prepared = preparePropertyReads(original, lifted, !!training, finalize);
-  if (prepared.kind === "complete") return finish(prepared.complete, (module) => populate(pack(module)));
+  const fill = (module: Packed<M>, placeKeys?: (module: Packed<M>) => Packed<M>) =>
+    populate(placeKeys?.(module) ?? module);
+  if (prepared.kind === "complete")
+    return finish(prepared.complete, (module) => fill(pack(module), prepared.placeKeys));
   const { slots, helper, emitted, objectTest, receiverReads, fast, getter, owners } = prepared;
   let layout: NativeReceiverSlots | undefined = prepared.layout;
   const getters = [slots.get, helper, ...(slots.probes ?? [])];
@@ -346,7 +356,7 @@ export function fusePropertyReads<
       };
   // Where compact records leave the module as it is, objects of constructors can be wide records.
   const recorded =
-    result.module === fused && layout?.records && !layout.recordsOnly
+    result.module === fused && layout?.records
       ? wideRecords(fused, layout, { get: slots.get, fused: helper }, fast)
       : { ...result, placeKeys: undefined };
   const bound = receivers ? receivers.bindFields(recorded.module, identity) : recorded.module;
@@ -516,7 +526,7 @@ export function fusePropertyReads<
     });
     // Place keys after matching general operations. Populate every literal table
     // before changing the descriptor shape, including for the training fingerprint.
-    const filled = populate(recorded.placeKeys?.(complete) ?? complete);
+    const filled = fill(complete, recorded.placeKeys);
     return layout && inlineHeat?.size ? liveDataKeys(filled, layout.propEntry, layout.hashedString) : filled;
   };
   const sites = profiledHelpers &&

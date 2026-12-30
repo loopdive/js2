@@ -60,6 +60,8 @@ function loadBuiltin(library, id) {
       compiled(module.exports, library.require, module, library.process, library.internalBinding, library.primordials);
     // Node does this before a program starts (`internal/process/pre_execution.js`).
     if (id === "internal/util/debuglog") module.exports.initializeDebugEnv(library.process.env.NODE_DEBUG);
+    // Node's internal/bootstrap/web/exposed-window-or-worker installs these when it exposes URL.
+    if (compiled !== undefined && id === "internal/url") module.exports.installObjectURLMethods?.();
     module.loaded = true;
   } finally {
     module.loading = false;
@@ -86,6 +88,8 @@ module.exports = function createLoader(library, builtinIds) {
   library.modules.process = { exports: library.process, loaded: true };
   // `entry.js` does more here for a program that Node's modules run as a whole.
   library.runThrough = (part) => part();
+  // The hook binding distinguishes the scheduler's own promises from application resources.
+  library.internalJob = (schedule) => schedule();
   library.enter = (part) => {
     part();
     library.loadedBindings.task_queue?.exports.endEntry();

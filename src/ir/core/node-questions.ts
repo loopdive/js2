@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What several passes ask about an instruction or a function. */
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { bufferFields } from "./instruction-fields.js";
 import { KIND_QUESTIONS } from "./intrinsics.js";
@@ -9,11 +10,14 @@ import {
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
+  type IrInstrCall,
   type IrInstrCoerceFromExternref,
   type IrInstrCoerceToExternref,
   type IrInstrIf,
   type IrInstrIfStmt,
+  type IrInstrStringConcat,
   type IrTerminator,
+  type IrValueId,
 } from "./nodes.js";
 import {
   closureSignatureEquals,
@@ -45,9 +49,47 @@ export function matchesLiftedSignature(target: IrFunction, signature: IrClosureS
   );
 }
 
+/** A unit call whose arguments and target need no method dispatch. */
+export function isDirectUnitCall(
+  op: IrInstr | undefined,
+): op is IrInstrCall & { readonly target: { readonly binding: { readonly kind: "unit" } } } {
+  return (
+    op?.kind === "call" &&
+    op.target.binding.kind === "unit" &&
+    op.sharedMethodArity === undefined &&
+    op.prototypeMethod === undefined
+  );
+}
+
 /** The symbol of an intrinsic-bound call. */
 export function calledIntrinsic(instr: IrInstr): string | undefined {
   return instr.kind === "call" && instr.target.binding.kind === "intrinsic" ? instr.target.binding.symbol : undefined;
+}
+
+/** A concatenation that may be replaced before a backend takes ownership of it. */
+export function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConcat {
+  return (
+    instr?.kind === "string.concat" && (instr.concatMode ?? "immutable") === "immutable" && instr.provider === undefined
+  );
+}
+
+/** The single operand of an intrinsic that has no provider yet. */
+export const intrinsicInput = (i: IrInstr | undefined, id: string) =>
+  i?.kind === "intrinsic" && i.id === id && !i.provider && i.args.length === 1 ? i.args[0] : undefined;
+
+/** An ordinary data descriptor with every attribute present and enabled. */
+export function isFullDataWord(source: IrInstr | undefined): boolean {
+  return source?.kind === "const" && source.value.kind === "f64" && source.value.value === FULL_DATA_DESCRIPTOR;
+}
+
+/** A literal, possibly held in a carrier. Diagnostic text can change independently of the function (#9555). */
+export function literalStringText(i: IrInstr | undefined, defs?: Pick<ReadonlyMap<IrValueId, IrInstr>, "get">) {
+  const value = i?.kind === "coerce.to_externref" ? defs?.get(i.value) : i;
+  return value?.kind === "string.const" && !value.message ? value.value : undefined;
+}
+
+export function isEmptyString(i: IrInstr | undefined, defs: Pick<ReadonlyMap<IrValueId, IrInstr>, "get">) {
+  return literalStringText(i, defs) === "";
 }
 
 /** Whether it asks of what kind a value is, which is no for an ordinary object. */
@@ -95,3 +137,18 @@ export const isBranch = (instr: IrInstr): instr is IrInstrIf | IrInstrIfStmt =>
 
 export const isComparison = (instr: IrInstr): instr is IrInstrBinary =>
   instr.kind === "binary" && /\.(eq|ne|[lg][te])(_[su])?$/.test(instr.op);
+
+/** The value projected as a string after its type test, with only a literal on the other arm. */
+export function guardedStringInput(test: IrInstr, cast: IrInstrIf) {
+  const input = intrinsicInput(test, "js.value.is_string");
+  if (input === undefined || cast.cond !== test.result || cast.then.length !== 1 || cast.else.length !== 1) return;
+  const [yes] = cast.then;
+  const [no] = cast.else;
+  if (
+    intrinsicInput(yes, "js.value.as_string") === input &&
+    yes?.result === cast.thenValue &&
+    no?.kind === "string.const" &&
+    no.result === cast.elseValue
+  )
+    return input;
+}

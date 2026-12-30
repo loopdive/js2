@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
+import { O4_BR_ON_FLATTEN_OMISSION } from "../scripts/lib/npm-compat-perf.mjs";
 import {
   compilePreparedBenchmark,
   type PreparedBenchmarkOptions,
@@ -306,6 +307,30 @@ describe("#9752 WasmGC reference checks", () => {
 describe("#8977 optimizeBinaryAsync", () => {
   const input = fixture([get, when(call)]);
   const staticBranchHints = true;
+
+  it("retains the trained direction when Binaryen repeats the same BrOn failure", async () => {
+    const line = "Fatal: Unsupported instruction for Flatten: BrOn";
+    const run = (message: string, level: 3 | 4 = 4) =>
+      withFakeWasmOpt(
+        `if (!args.includes("--skip-pass=flatten")) {
+  process.stderr.write(${JSON.stringify(message)});
+  process.exit(1);
+}
+${copy}`,
+        () => optimizeBinaryAsync(input, { level, wasmBranchProfile: trained(input) }),
+      );
+    const repeated = [line, line, ""].join("\r\n");
+    for (const diagnostic of [repeated, line + line, line + line + "\n\n"]) {
+      const result = await run(diagnostic);
+      expect(result.optimized).toBe(true);
+      expect(result.warning).toBe(O4_BR_ON_FLATTEN_OMISSION);
+      expect(hintsOf(result.binary)).toEqual([[1, 1]]);
+    }
+    expect((await run(line + line + "Cast")).optimized).toBe(false);
+    expect((await run(repeated, 3)).optimized).toBe(false);
+    expect((await run(" " + repeated)).optimized).toBe(false);
+    expect((await run(line + "\n" + "x".repeat(241))).optimized).toBe(false);
+  });
 
   it("adds static hints, and a trained profile replaces them", async () => {
     await withFakeWasmOpt(copy, async () => {

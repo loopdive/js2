@@ -42,6 +42,15 @@ const IS_NEVER_NEGATIVE_ZERO = byOperator(
 /** The exact remainder, which has the sign of its dividend. */
 const REMAINDERS: ReadonlySet<string | undefined> = new Set([FMOD_FN, FMOD_EARLY_MAGNITUDE_FN]);
 
+export interface NumberAccesses {
+  readonly fn: IrFunction;
+  readonly reads: ReadonlySet<PlaceKey>;
+  readonly writes: ReadonlyMap<PlaceKey, IrValueId[]>;
+}
+
+// Keep the result bytes live through propagation without retaining the solver through its query.
+const zeroQuery = (told: Uint8Array) => (value: IrValueId) => told[value] !== 1;
+
 /** The numbers of one function. */
 class FunctionZeros {
   readonly reads = new Set<PlaceKey>();
@@ -81,7 +90,9 @@ class FunctionZeros {
   }
 
   /** Nobody can tell whether `value` is `-0` or `0`. */
-  readonly areAlike = (value: IrValueId): boolean => this.told[value] !== 1;
+  query(): (value: IrValueId) => boolean {
+    return zeroQuery(this.told);
+  }
 
   /** Someone who reads `place` tells its zeros apart. */
   tellWrites(place: PlaceKey): void {
@@ -288,13 +299,14 @@ class FunctionZeros {
 
 export class ProgramZeros {
   private readonly told = new Set<PlaceKey>();
-  private readonly functions = new WeakMap<IrFunction, FunctionZeros>();
+  private readonly functions = new WeakMap<IrFunction, (value: IrValueId) => boolean>();
 
   /** `known` are those of the `functions` of a program that run by its own calls only. The host reads the places `ofHost`. */
   constructor(
     functions: readonly IrFunction[],
     private readonly known: KnownFunctions,
     ofHost: ReadonlySet<PlaceKey>,
+    accesses?: NumberAccesses[],
   ) {
     const writers = new Map<PlaceKey, FunctionZeros[]>();
     const waiting: PlaceKey[] = [];
@@ -305,7 +317,8 @@ export class ProgramZeros {
     };
     for (const fn of functions) {
       const zeros = new FunctionZeros(fn, known, tellPlace);
-      this.functions.set(fn, zeros);
+      this.functions.set(fn, zeros.query());
+      accesses?.push({ fn, reads: zeros.reads, writes: zeros.writes });
       for (const place of zeros.writes.keys()) {
         const others = writers.get(place);
         if (others) others.push(zeros);
@@ -317,26 +330,21 @@ export class ProgramZeros {
       for (const writer of writers.get(place) ?? []) writer.tellWrites(place);
   }
 
-  /** What `fn` reads and writes, in the order in which it does. */
-  accessesOf(fn: IrFunction) {
-    const { reads, writes } = this.functions.get(fn)!;
-    return { reads, writes };
-  }
-
   /** Whether nobody can tell the two zeros of a value of `fn` apart. */
   of(fn: IrFunction): (value: IrValueId) => boolean {
-    return (this.functions.get(fn) ?? this.addRewritten(fn)).areAlike;
+    return this.functions.get(fn) ?? this.addRewritten(fn);
   }
 
   /** A function of the program that a pass has rewritten since: it reads and writes the same places. */
-  private addRewritten(fn: IrFunction): FunctionZeros {
+  private addRewritten(fn: IrFunction): (value: IrValueId) => boolean {
     const zeros = new FunctionZeros(fn, this.known, (place, writer) => {
       if (this.told.has(place)) return;
       this.told.add(place);
       writer.tellWrites(place);
     });
-    this.functions.set(fn, zeros);
     for (const place of zeros.writes.keys()) if (this.told.has(place)) zeros.tellWrites(place);
-    return zeros;
+    const query = zeros.query();
+    this.functions.set(fn, query);
+    return query;
   }
 }

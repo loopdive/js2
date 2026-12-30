@@ -10,7 +10,7 @@
  * not end when the program does, but keeps its side open.
  */
 export type ClientStep =
-  | { readonly send: string }
+  | { readonly send: string; readonly mayReset?: true }
   | { readonly until: string }
   | { readonly after: number; readonly stays?: true }
   | "end";

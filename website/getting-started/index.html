@@ -396,7 +396,7 @@ js2wasm --version</code></pre>
           <p>
             <code>js2wasm</code> is the command and <code>@loopdive/js2</code> is the npm package.
             If the compiler cannot find the optional optimizer, it can still emit a module.
-            Release 0.72.0 defaults to standalone and an older compiler, which the current source no longer has.
+            This guide needs release 0.73.0 or newer.
             Check the installed command with <code>js2wasm --help</code>.
           </p>
         </section>
@@ -514,7 +514,7 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
           <h3 id="data">Pass strings, arrays and objects</h3>
           <p>
             The loader imports <code>@loopdive/js2/runtime</code>. Match the CLI and local package versions.
-            For example, run <code>npm install @loopdive/js2@0.72.0</code> and use <code>npx js2wasm</code>
+            For example, run <code>npm install @loopdive/js2@0.73.0</code> and use <code>npx js2wasm</code>
             in that project. The 0.71 loader lacks this form of wrapped exports.
           </p>
           <p>Save this as <code>greet.ts</code> and run <code>npx js2wasm greet.ts --target standalone</code>.</p>
@@ -533,7 +533,7 @@ console.log(exports.greet(["Ada", "Grace"])); // { text: 'Hello, Ada and Grace',
 
         <section>
           <h2 id="flags"><span class="step">7</span>Common CLI flags</h2>
-          <p>The table reflects the current source. <code>--emit-wat</code> came after 0.72.0.</p>
+          <p>The table is for release 0.73.0.</p>
           <div class="table-wrap">
             <table>
               <thead>

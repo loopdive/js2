@@ -28,10 +28,19 @@
  */
 
 import type { RuntimeGroupFingerprint } from "./emit/canonical-recgroup.js";
+import type { WasiVersion } from "./shared/contracts/wasi-version.js";
 
 /** What a module asks of its embedder: the time, an alarm clock, random bits or its page. */
 export interface ImportIntent {
-  type: "date_now" | "monotonic_now" | "wake_after" | "random_bits" | "page_exchange";
+  type:
+    | "date_now"
+    | "monotonic_now"
+    | "wake_after"
+    | "random_bits"
+    | "page_exchange"
+    | "direct_dom"
+    | "direct_intl"
+    | "js_host";
 }
 
 /** One import of the compiled module that {@link buildImports} supplies. */
@@ -44,6 +53,7 @@ export interface ImportDescriptor {
   intent: ImportIntent;
 }
 
+export type { WasiVersion } from "./shared/contracts/wasi-version.js";
 export type { ExportBoundaryKind, ExportSignature } from "./ir/types.js";
 export type {
   HostImportInventoryEntry,
@@ -143,7 +153,9 @@ export interface CompileResult {
   explanation?: import("./compile-explain.js").CompileExplanationV1;
   /** (#9476) What the compiler could not prove and what that costs, by function. Only from the IR path. */
   performanceReport?: import("./ir/text/performance-report.js").PerformanceReport;
-  /** WIT interface definition (only from the whole-program entry, with its `wit` option) */
+  /** Encoded component when requested. `binary` remains the core module. */
+  component?: Uint8Array;
+  /** Interface definition with `wit` or `component`. */
   wit?: string;
   /** Whether the source declares an exported main() function */
   hasMain: boolean;
@@ -212,7 +224,7 @@ export type { WasmBranchProfile } from "./emit/branch-hints.js";
  * Options controlling a compile: target backend, string representation, optimization, diagnostics, host/platform
  * surface, and output artifacts. Every field is optional; the default is a standalone WasmGC module.
  *
- * `compile()` refuses `wit`, `link`, `hostBridge: "always"`, `exceptionKindExport`, `hostServices`, `utf8Storage`, `safe`,
+ * `compile()` refuses `link`, `hostBridge: "always"`, `exceptionKindExport`, `hostServices`, `utf8Storage`, `safe`,
  * `hardened`, `strictJsSyntax`, `scriptGoal`, `inferModuleStrictArguments: false`, `sharedExceptionTag` and the
  * `standalone…` options with an error that names them: only the whole-program entry of this repository's own tools
  * takes them. `OPTION_RULES` in `src/ir-option/options.ts` says what happens to each option.
@@ -259,8 +271,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   sourceMapUrl?: string;
   /** Compilation target: "standalone" (default since #8089; pure WasmGC, no JS
    *  host and no WASI runtime — #1470), "wasi" (WASI-compatible GC) or "linear"
-   *  (linear memory). Standalone implies `nativeStrings: true` and refuses any
-   *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
+   *  (linear memory). Standalone keeps its internal string layout even with
+   *  the optional JS boundary adapters. "gc" (the JS host mode) left main with #8057 and is
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
@@ -280,13 +292,23 @@ export interface CompileOptions extends PreparedProfileOptions {
    * the reason when it is reached. `false` asked for the older compiler and is an error (#8896). See docs/cli.md.
    */
   ir?: boolean;
-  /**
-   * (#9314) On the IR path with target `standalone`: copy each string that JavaScript passes or gets in one call, through
-   * the engine's `wasm:js-string` functions (default: false). It pays for long strings. The module then runs only in an
-   * engine that has them, instantiated with `{ builtins: ["js-string"] }` as the third argument; `instantiateWasm` passes
-   * it.
-   */
-  jsStringBuiltins?: boolean;
+  /** Opt into direct DOM imports for local operations on fresh elements. Requires a
+   * full document without page observers and stable standard DOM methods. The JS embedder
+   * binds individual method imports at instantiation. Leave off for dynamic overrides or scoped pages. */
+  directDom?: boolean;
+  /** Compile proven console, mounted DOM and throw operations as synchronous JS imports.
+   * Supply the page and optional print callback to buildCompiledImports. Direct DOM calls require
+   * a mount without page request observers. No effect on WASI or native builds. */
+  jsHost?: boolean;
+  /** Use host Intl for statically configured, private formatters in a JS engine.
+   * Implies JS string builtins for specialized modules. Native and WASI keep the internal library. */
+  directIntl?: boolean;
+  /** With directDom, combine consecutive operations synchronously (default true).
+   * Set false to emit one method import call per DOM operation. */
+  domBatching?: boolean;
+  /** Use byte-coded, synchronous batches for supported dynamic writes (requires directDom and domBatching).
+   * Call the import object's setInstance before running exports. */
+  domCommandBuffer?: boolean;
   /** Experimental Context-owned Script var storage. Requires standalone,
    * scriptGoal and an ownership-aware shared realm provider/exception tag.
    * Typed private slots are refused
@@ -467,6 +489,10 @@ export interface CompileOptions extends PreparedProfileOptions {
   checkTypes?: boolean;
   /** Skip semantic diagnostics for faster compilation (checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
+  /** WASI command format. 0.1 emits a core module. 0.2, 0.3 and latest also return a component and WIT. */
+  wasiVersion?: WasiVersion;
+  /** Build a standalone library or a WASI command component (default 0.2) with @bytecodealliance/jco. */
+  component?: boolean;
   /** Generate a WIT (WebAssembly Interface Types) file from exported functions.
    *  When set, the result will include a `wit` field with the WIT interface definition.
    *  Value can be true (derive package name from fileName/moduleName) or an object with

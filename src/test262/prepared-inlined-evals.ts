@@ -33,6 +33,7 @@ import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { RUN_TEXTS } from "../shared/contracts/engine-abi.js";
 import { globalEvalCallee } from "../eval-call-shape.js";
 import { ts } from "../ts-api.js";
+import { forModule } from "./prepared-module-linking.js";
 import type { Test262CompileOptions } from "./test262-prepared-entry.js";
 
 export interface Graph {
@@ -52,7 +53,7 @@ const runsScript = ({ expression }: ts.CallExpression): boolean =>
   harnessObject(expression.getSourceFile()) !== undefined;
 
 /** The fallback that the harness's `evalScript` has for an engine without a way to run a Script. */
-const isHostsEval = (node: ts.Node): boolean => {
+export const isHostsEval = (node: ts.Node): boolean => {
   if (!ts.isCallExpression(node) || !globalEvalCallee(node)?.direct) return false;
   const host = harnessObject(node.getSourceFile());
   return host !== undefined && ts.findAncestor(node, (ancestor) => ancestor === host) !== undefined;
@@ -163,6 +164,7 @@ export function withWrittenForms(
   ast: MultiTypedAST,
   analyze: Analyze,
   options: Test262CompileOptions,
+  importable: ReadonlySet<string>,
 ): Graph {
   // Rewrites replace text but keep the same keys. Keep the first spelling of a normalized path, as in the original scan.
   const sourceKeys = new Map<string, string>();
@@ -170,9 +172,13 @@ export function withWrittenForms(
     const path = normalizeMultiFileName(key);
     if (!sourceKeys.has(path)) sourceKeys.set(path, key);
   }
+  const goalOf = ({ fileName }: ts.SourceFile): Test262CompileOptions =>
+    importable.has(normalizeMultiFileName(fileName)) ? forModule(options) : options;
   const rewrite: Rewrite = (graph, editsOf) => {
     const made = written(graph, sourceKeys, editsOf, analyze);
-    return made?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, made.ast, options)) ? undefined : made;
+    return made?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, made.ast, goalOf(source)))
+      ? undefined
+      : made;
   };
   const facts = factsOf(ast, options);
   const inlined = withInlinedEvals({ files, ast, writtenOver: new Map() }, facts, rewrite);
@@ -189,14 +195,19 @@ export function withWrittenForms(
 }
 
 /**
- * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`). The texts join the program
- * there, so the result says whether code may replace the global `eval`; then each call asks for it where it runs, if the
- * program is one script or QuickJS runs its other texts: a module compares with the `eval` that it finds at its start.
+ * The inlined texts themselves may replace the global `eval`, so check the first result before adding guards.
+ * Track reads across all files, including calls left untouched. If no decision depended on this fact (e.g. only
+ * `Function(body)` was rewritten), changing it cannot change the edits.
  */
-function withInlinedEvals(asBefore: Graph, facts: Omit<InlineEvalFacts, "mayReplaceEval">, rewrite: Rewrite): Graph {
-  const inlined = (mayReplaceEval: boolean) =>
-    rewrite(asBefore, (source) => inlinedEvalEdits(source, { ...facts, mayReplaceEval })) ?? asBefore;
-  const plain = inlined(false);
-  if (!mayReplaceEval(plain.ast)) return plain;
-  return facts.isOnlyScript || facts.runTimeText ? inlined(true) : asBefore;
+function withInlinedEvals(asBefore: Graph, facts: ReturnType<typeof factsOf>, rewrite: Rewrite): Graph {
+  const inlined = (pass: InlineEvalFacts) => rewrite(asBefore, (source) => inlinedEvalEdits(source, pass)) ?? asBefore;
+  let consulted = false;
+  const plain = inlined({
+    ...facts,
+    get mayReplaceEval() {
+      consulted = true;
+      return false;
+    },
+  });
+  return consulted && mayReplaceEval(plain.ast) ? inlined({ ...facts, mayReplaceEval: true }) : plain;
 }

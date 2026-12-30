@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 
-import { createPackageEntryHarness } from "./package-entry-harness.mjs";
+import { createPackageEntryHarness, packageEntryLimits } from "./package-entry-harness.mjs";
 import {
   NPM_COMPAT_CATALOG_NAMES,
   npmCompatCatalogEntry,
@@ -13,7 +13,7 @@ export function createNpmCompatCatalogHarness(name) {
     name,
     issue: entry.issue ?? null,
     setup: () => setupNpmCompatCatalogPackage(name, { entryOnly: true }),
-    timeoutMs: entry.timeoutMs,
+    limits: packageEntryLimits(entry),
   });
 }
 

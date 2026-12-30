@@ -4,6 +4,7 @@
  * order V8 has for proxies: first the keys of the whole chain, enumerable or not, then for each key, right before its
  * visit, the first descriptor of that name on the chain. The realm's bodies answer for any other object.
  */
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { createDataProperty } from "./dynamic-array-like.js";
 import { descriptorFlag } from "./dynamic-descriptor-objects.js";
@@ -11,6 +12,7 @@ import { indexLoop } from "./dynamic-index-loop.js";
 import {
   objectOperation,
   objectOperationType,
+  ownOr,
   realmBodyOf,
   sharedObjectOperation,
 } from "./dynamic-object-operations.js";
@@ -131,4 +133,11 @@ const unlessBelowProxy =
   };
 
 export const ordinaryForInKeys = unlessBelowProxy("for-in-keys", proxyForInKeys);
-export const ordinaryForInVisits = unlessBelowProxy("for-in-visits", proxyForInVisits);
+const visitAlongChain = unlessBelowProxy("for-in-visits", proxyForInVisits);
+
+/** (#10539) An enumerable own property answers both visit rules, even with a proxy in the prototype chain.
+ * Test the live descriptor without calling its getter or speculating about the body. */
+export function ordinaryForInVisits(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, key: IrValueId): Arm {
+  const otherwise = visitAlongChain(b, instr, object, key);
+  return forcesMiss() ? otherwise : ownOr(b, object, key, "enumerable", otherwise);
+}

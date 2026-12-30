@@ -64,6 +64,6 @@ describe("#6851 a bounded lane child names its budget overrun and heap exhaustio
     const body = source.slice(source.indexOf("async function buildPreparedLaneBinary("));
     const buildFn = body.slice(0, body.indexOf("\n}\n"));
     expect(buildFn).toMatch(/\n {2}markLanePhase\("codegen"\);/);
-    expect(buildFn.indexOf('markLanePhase("codegen")')).toBeLessThan(buildFn.indexOf("compilePreparedBenchmark("));
+    expect(buildFn.indexOf('markLanePhase("codegen")')).toBeLessThan(buildFn.indexOf("await compileLane("));
   });
 });

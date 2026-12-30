@@ -14,7 +14,7 @@ import {
 } from "./decode-module.js";
 import { given, handedFor, handedVariables, received } from "./handed-arguments.js";
 import { functionReference, functionToLlvm, type ModuleNames } from "./function-to-llvm.js";
-import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
+import { escapedBytes, LLVM_TYPES, number, zero } from "./llvm-constants.js";
 import { defineFunction, defineVariable, type LlvmFunction, type LlvmVariable } from "./llvm-definitions.js";
 import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
@@ -25,16 +25,21 @@ import { parameters, resultType } from "./signature-text.js";
 import { StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { throwingFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
+import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
+import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { SHARED_BYTES, SHARED_BYTES_IMPORT } from "../shared/contracts/shared-bytes.js";
 import { THREAD_HOST_IMPORT } from "../shared/contracts/thread-host.js";
 import { SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { WASI_FUNCTIONS } from "./wasi-c.js";
+import { isWasiSpawn, wasiWorkerEntries, type WasiWorkers } from "./wasi-threads-c.js";
 
 const MOST_PAGES = 65536;
 
 /** What C beside the module can call, after `js2_initialize`. */
 export interface NativeEntries {
-  /** Exported functions, each of which becomes `js2_<name>`. */
+  /** Exported functions, each of which becomes `js2_<name>`. With shared memory, requesting
+   * `wasi_thread_start` gives each native thread one instance. Call `js2_initialize` on each
+   * new worker before its first entry. The parent reserves the shared memory once. */
   readonly names: readonly string[];
   /** The exported tag whose exceptions C reads from `js2_thrown`. Without it an exception that leaves an entry ends the program. */
   readonly thrown?: string;
@@ -61,6 +66,7 @@ export const wholeModule = ({ functions, variables, start, frame }: TranslatedMo
   ]);
 
 export interface TranslatedModule {
+  readonly workers: WasiWorkers | undefined;
   readonly functions: readonly LlvmFunction[];
   readonly variables: readonly LlvmVariable[];
   /** What C calls and reads. It names functions and variables of the module. */
@@ -71,13 +77,14 @@ export interface TranslatedModule {
 
 export function translateModule(
   bytes: Uint8Array,
-  entries: NativeEntries,
+  requested: NativeEntries,
   system = "",
   library?: string,
 ): TranslatedModule {
   const module = decodeModule(bytes);
+  const { entries, workers } = wasiWorkerEntries(module, requested);
   const names = moduleNames(module, (signatureId, changes) =>
-    nativeMachine(module, signatureId, handedFor(system, changes)),
+    nativeMachine(module, signatureId, handedFor(system, changes), !!workers),
   );
   const prefix = entries.prefix ?? "js2_";
   const host = hostFunctions(module, names, library);
@@ -85,17 +92,9 @@ export function translateModule(
   // Before the globals, which get their names here.
   const functions = module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn));
   return {
+    workers,
     functions: [...host.functions, ...functions],
-    variables: [
-      { name: "@thrown", kind: "global", type: "%exception", value: "zeroinitializer", align: 8 },
-      ...memories(module),
-      ...module.globals.map(({ type, mutable, init }, i): LlvmVariable => {
-        const kind = mutable ? "global" : "constant";
-        return { name: names.globals.of(i), kind, type: LLVM_TYPES[type], value: initial(names, type, init) };
-      }),
-      ...tables(module, names),
-      ...handedVariables(module.types, names.machine.handed),
-    ],
+    variables: instanceVariables(names, !!workers),
     start: [
       ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
       `@${prefix}memory_count = constant i32 ${module.memories.length}`,
@@ -112,9 +111,9 @@ export function translateModule(
         `%exception = type { i32, [${slots} x i64] }`,
         "declare void @js2_trap(i32) cold noreturn nounwind",
         "declare i32 @js2_memory_grow(ptr, i32) nounwind",
-        "declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)",
-        "declare void @llvm.memmove.p0.p0.i32(ptr, ptr, i32, i1)",
-        "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
+        "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)",
+        "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)",
+        "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)",
         ...host.declarations,
         ...libraryFor(text),
         text,
@@ -197,6 +196,26 @@ function aliasScopes({ memories }: NativeModule): string[] {
   ];
 }
 
+/** Each WASI worker has its own instance, including dropped segments and scratch space for calls.
+ * Only the shared memory descriptors and immutable initializers belong to the whole process. */
+function instanceVariables(names: ModuleNames, threaded: boolean): LlvmVariable[] {
+  const { module } = names;
+  const variables: LlvmVariable[] = [
+    { name: "@thrown", kind: "global", type: "%exception", value: "zeroinitializer", align: 8 },
+    ...memories(module),
+    ...module.globals.map(({ type, mutable, init }, i): LlvmVariable => {
+      const kind = mutable ? "global" : "constant";
+      return { name: names.globals.of(i), kind, type: LLVM_TYPES[type], value: initial(names, type, init) };
+    }),
+    ...tables(module, names),
+    ...handedVariables(module.types, names.machine.handed),
+  ];
+  if (!threaded) return variables;
+  return variables.map((variable) =>
+    variable.kind === "global" && variable.type !== "%memory" ? { ...variable, kind: "thread_local global" } : variable,
+  );
+}
+
 function memories({ memories, data }: NativeModule): LlvmVariable[] {
   return [
     ...memories.map(
@@ -209,13 +228,12 @@ function memories({ memories, data }: NativeModule): LlvmVariable[] {
       }),
     ),
     ...data.flatMap(({ bytes, offset }, i): LlvmVariable[] => [
-      { name: `@data${i}`, kind: "constant", type: `[${bytes.length} x i8]`, value: `c"${escaped(bytes)}"` },
+      { name: `@data${i}`, kind: "constant", type: `[${bytes.length} x i8]`, value: `c"${escapedBytes(bytes)}"` },
       // The start uses up a segment with an offset.
       { name: `@data${i}_size`, kind: "global", type: "i32", value: String(offset ? 0 : bytes.length) },
     ]),
   ];
 }
-const escaped = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex").replace(/../g, "\\$&");
 
 /** An initial value as a constant. What another global gives is known, because it never changes. */
 function initial(names: ModuleNames, type: ValueType, init: Initializer): string {
@@ -262,10 +280,13 @@ interface HostFunction {
 }
 
 function hostFunction(
-  { module: from, name }: NativeModule["imports"][number],
+  imported: NativeModule["imports"][number],
   { params: own }: Signature,
   library: string | undefined,
 ): HostFunction | undefined {
+  if (isWasiSpawn(imported))
+    return { symbol: "@js2_wasi_thread_spawn", params: ["i32"], results: ["i32"], takesMemory: false };
+  const { module: from, name } = imported;
   if (from === library) return { symbol: `@js2_${from}_${name}`, params: own, results: [], takesMemory: true };
   if (from === SHARED_BYTES_IMPORT && Object.hasOwn(SHARED_BYTES, name)) {
     const { params, results } = SHARED_BYTES[name as keyof typeof SHARED_BYTES];
@@ -273,6 +294,10 @@ function hostFunction(
   }
   if (from === THREAD_HOST_IMPORT)
     return { symbol: "@js2_ask_threads", params: ["f64", "f64", "f64"], results: ["f64"], takesMemory: false };
+  for (const service of [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_RANDOM]) {
+    if (from === service.module && name === service.name)
+      return { symbol: `@js2_${name}`, params: [], results: ["f64"], takesMemory: false };
+  }
   const params = from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
   return params && { symbol: `@js2_${name}`, params, results: name === "proc_exit" ? [] : ["i32"], takesMemory: true };
 }
@@ -333,7 +358,7 @@ function initialize(module: NativeModule, names: ModuleNames, prefix: string): s
     return [
       `  %base${i} = load ptr, ptr @memory${memory}`,
       `  %at${i} = getelementptr i8, ptr %base${i}, i64 ${at}`,
-      `  call void @llvm.memcpy.p0.p0.i32(ptr %at${i}, ptr @data${i}, i32 ${bytes.length}, i1 false)`,
+      `  call void @llvm.memcpy.p0.p0.i64(ptr %at${i}, ptr @data${i}, i64 ${bytes.length}, i1 false)`,
     ];
   });
   const start =

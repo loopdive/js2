@@ -94,8 +94,7 @@ async function runModule(body: (tag: string) => string): Promise<unknown> {
 }
 
 describe("runtime-eval global mirror in a module", () => {
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("lets the program redefine a global named like a top-level function", async () => {
+  it("lets the program redefine a global named like a top-level function", async () => {
     // The shim shape verbatim. On the parent commit the define throws inside
     // `__module_init`, so the entry point is never reached — reaching it is
     // the assertion.
@@ -112,8 +111,7 @@ export function run${t}() { return "init-ok"; }`,
     ).toBe("init-ok");
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("lets the program redefine several hook names at once", async () => {
+  it("lets the program redefine several hook names at once", async () => {
     expect(
       await runModule(
         (t) => `function beforeEach${t}(b) { return b; }
@@ -125,8 +123,7 @@ export function run${t}() { return "init-ok"; }`,
     ).toBe("init-ok");
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("lets the program redefine a global named like a top-level var", async () => {
+  it("lets the program redefine a global named like a top-level var", async () => {
     expect(
       await runModule(
         (t) => `var slot${t} = 1;

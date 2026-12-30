@@ -4,16 +4,18 @@
  * unchanged, as texts by the names of their modules. `--check` only tells whether it is up to date.
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const path = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 const FOLDER = path("third_party/cpython/Lib/");
 const TARGET = path("src/stdlib/generated/python-library.ts");
 
-const modules = readdirSync(FOLDER)
+const modules = readdirSync(FOLDER, { recursive: true })
+  .map((file) => file.split(sep).join("/"))
   .filter((file) => file.endsWith(".py"))
   .sort()
-  .map((file) => [file.slice(0, -3), readFileSync(FOLDER + file, "utf8")]);
+  .map((file) => [file.replace(/(\/__init__)?\.py$/, "").replaceAll("/", "."), file]);
 const linesOf = (text) =>
   text
     .split(/(?<=\n)/)
@@ -24,7 +26,12 @@ const text = `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WIT
 // Software Foundation). Do not edit.
 // prettier-ignore
 const LINES: Readonly<Record<string, readonly string[]>> = {
-${modules.map(([name, source]) => `  ${name}: [\n${linesOf(source)}  ],\n`).join("")}};
+${modules.map(([name, file]) => `  ${name.includes(".") ? JSON.stringify(name) : name}: [\n${linesOf(readFileSync(FOLDER + file, "utf8"))}  ],\n`).join("")}};
+
+/** Import names and source paths, including the package initializers. */
+// prettier-ignore
+export const pythonFiles: ReadonlyMap<string, string> = new Map([
+${modules.map((pair) => `  ${JSON.stringify(pair)},\n`).join("")}]);
 
 /** The text of a module of Python's library; undefined if it is not there. */
 export const pythonLibrary = (name: string): string | undefined =>

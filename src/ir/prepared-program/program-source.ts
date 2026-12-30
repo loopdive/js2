@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
+import { firstAppendedBy } from "./appended.js";
+import { type DynamicImports, programDynamicImports, type ProgramSources } from "../modules/dynamic-imports.js";
 import type { SourceJoin } from "./source-join.js";
 import { prepareSealedProgram, programObjectFacts } from "../classes/sealed-program.js";
 import { ownSources, sourcesOfLibraries, tries } from "../realm-library/program-parts.js";
@@ -816,9 +817,8 @@ function createSourceMapProjector(
   });
 }
 
-export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices {
+export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices, ProgramSources {
   readonly sourceMap?: IrSourceMapCaptureRequest;
-  readonly sourceFiles: readonly ts.SourceFile[];
   readonly entrySource: ts.SourceFile;
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
@@ -1255,10 +1255,7 @@ function finishSourceMapCatalog(
   rows: Map<IrUnitId, IrSourceMapDerivedSource>,
   derivedUnits: readonly ProgramAbiDerivedUnitRecord[],
 ): IrPreparedSourceMap {
-  const ordered = derivedUnits.flatMap((record) => {
-    const row = rows.get(record.id);
-    return row === undefined ? [] : [row];
-  });
+  const ordered = derivedUnits.flatMap(({ id }) => rows.get(id) ?? []);
   if (ordered.length !== rows.size) sourceMapCaptureInvalid("unused derived source row has no actual derived record");
   return freezePreparedIrRuntimeValue<IrPreparedSourceMap>({
     ...projector.sourceMap,
@@ -1554,9 +1551,10 @@ function prepareInitializedSources(
       imports,
     };
     refuseUnloweredImports(units, diagnostic);
+    const emitted = firstAppendedBy(functions, (fn) => fn.unitId);
     for (const unit of inventory.terminalUnits) {
       diagnostic.active = unit.id;
-      if (functions.some((fn) => fn.unitId === unit.id)) continue;
+      if (emitted(unit.id)) continue;
       const { lowered, functions: legalized } = lowerSourceUnit(units, unit);
       functions.push(...legalized);
       appendLiftedSourceProvenance(lowered.liftedUnitProvenance, identity.unitByUnitId, unit, derivedUnits);

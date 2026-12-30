@@ -6,14 +6,16 @@ import {
   type FreshRecordInitializer,
 } from "../../shared/contracts/ordinary-record-layout.js";
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
+import type { IrDefinitions as Definitions } from "../analysis/value-ranges.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { calledIntrinsic } from "../core/node-questions.js";
+import { literalEdits } from "./literal-edits.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { statementIf } from "./dynamic-value-types.js";
 import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
 
 type Write = Extract<IrInstr, { kind: "dyn.member_set" }>;
-type Definitions = ReadonlyMap<IrValueId, IrInstr>;
 
 /** A literal value's existing definition, underneath its optional boxing. */
 function literalValue(value: IrValueId, definitions: Definitions): IrValueId | undefined {
@@ -100,12 +102,21 @@ export function legalizeFreshOrdinaryRecordWrites(
   definitions: Definitions,
   fresh: () => IrValueId,
   lowerRun: (run: readonly IrInstr[]) => IrInstr[],
+  foldEdits = false,
 ): IrInstr[] {
   // Parts, not one array spread into: a run can be longer than an argument list may be.
   const parts: IrInstr[][] = [];
   let runStart = 0;
   for (let i = 0; i < buffer.length; ) {
     const first = buffer[i]!;
+    if (foldEdits && first.result !== null && calledIntrinsic(first) === "js.object.create-default") {
+      const edited = literalEdits(buffer, i, first.result, definitions);
+      if (edited) {
+        parts.push(lowerRun(buffer.slice(runStart, i)), lowerRun(edited.run));
+        i = runStart = edited.end;
+        continue;
+      }
+    }
     const group =
       first.kind === "dyn.member_set"
         ? (selectWriteGroup(buffer, i, first, definitions, SHARED_RECORD_INITIALIZER) ??

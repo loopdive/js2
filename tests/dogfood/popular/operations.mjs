@@ -15,6 +15,9 @@ function probe(sampleOp, samples, call, named = false) {
     samples,
   });
 }
+// Observe constructor arguments in a separate Node process. Keep the driver identical.
+const profiledProbe = (...args) => Object.freeze({ ...probe(...args), observeFunctions: true });
+
 export const popularSpecs = {
   semver: probe("semver.major(version)", ["3.2.1", "12.5.0", "1.0.0-beta.3"], (p, s) => p.major(s)),
   minimatch: probe(
@@ -48,12 +51,22 @@ export const popularSpecs = {
   "strip-ansi": probe("stripAnsi(text).length", ["\x1b[31mred\x1b[0m", "hello", "\x1b[1mX"], (p, s) => p(s).length),
   "ansi-regex": probe("ansiRegex().test(text)", ["\x1b[1m", "plain", "\x1b[32mgreen"], (p, s) => Number(p().test(s))),
   tslib: probe("__assign({}, object).n", ["x", "xx", "xxx"], (p, s) => p.__assign({}, { n: s.length }).n, true),
-  "supports-color": probe(
-    "createSupportsColor(stream)",
-    ["1", "0", "true"],
-    (p, s) => p.createSupportsColor({ isTTY: s === "1" }, { sniffFlags: false }).level || 0,
-    true,
-  ),
+  "supports-color": Object.freeze({
+    ...probe(
+      "createSupportsColor(stream)",
+      ["1", "0", "true"],
+      (p, s) => p.createSupportsColor({ isTTY: s === "1" }, { sniffFlags: false }).level || 0,
+      true,
+    ),
+    // GitHub Actions on a Unix terminal. Clear earlier overrides (including Azure Pipelines).
+    environment: Object.freeze({
+      CI: "true",
+      GITHUB_ACTIONS: "true",
+      TERM: "xterm",
+      FORCE_COLOR: null,
+      TF_BUILD: null,
+    }),
+  }),
   chalk: probe(
     "Chalk.red(text).length",
     ["fail", "log", "error"],
@@ -68,7 +81,7 @@ export const popularSpecs = {
   ),
   "emoji-regex": probe("emojiRegex().test(text)", ["🎉", "hello", "🐈"], (p, s) => Number(p().test(s))),
   "wrap-ansi": probe("wrapAnsi(text, 5).length", ["ab cd ef", "ab", "longer line"], (p, s) => p(s, 5).length),
-  ajv: probe("Ajv.validate(string schema)", ["a", "abc", "longer"], (p, s) =>
+  ajv: profiledProbe("Ajv.validate(string schema)", ["a", "abc", "longer"], (p, s) =>
     Number(new p().validate({ type: "string", minLength: 3 }, s)),
   ),
   "eslint-visitor-keys": probe(
@@ -102,20 +115,23 @@ export const popularSpecs = {
     },
     true,
   ),
-  "source-map": probe(
-    "SourceNode.toString().length",
-    ["x", "f()", "a+b;"],
-    (p, s) => new p.SourceNode(1, 0, "a.js", s).toString().length,
-    true,
-  ),
+  // The published entry initializes read-wasm.js, which requires fs even for SourceNode (#10279).
+  "source-map": Object.freeze({
+    platform: "node",
+    privateFs: true,
+    ...probe(
+      "SourceNode.toString().length",
+      ["x", "f()", "a+b;"],
+      (p, s) => new p.SourceNode(1, 0, "a.js", s).toString().length,
+      true,
+    ),
+  }),
   which: probe("which.sync(command, {nothrow:true})", ["node", "js2-nonexistent-xyz", "npm"], (p, s) =>
     Number(Boolean(p.sync(s, { nothrow: true }))),
   ),
   "react-is": probe("isValidElementType(type)", ["div", "", "main"], (p, s) => Number(p.isValidElementType(s || null))),
-  postcss: probe(
-    "postcss.parse(css).nodes.length",
-    ["a{}", "b{}c{}", "/* x */ a{} b{}"],
-    (p, s) => p.parse(s).nodes.length,
+  postcss: privateNodeSpec(
+    probe("postcss.parse(css).nodes.length", ["a{}", "b{}c{}", "/* x */ a{} b{}"], (p, s) => p.parse(s).nodes.length),
   ),
   zod: probe(
     "z.string().min(2).safeParse",
@@ -196,3 +212,8 @@ export const popularSpecs = {
     true,
   ),
 };
+
+/** Package entries and performance drivers share the same instance-local Node modules. */
+export function privateNodeSpec(spec) {
+  return Object.freeze({ ...spec, privateFs: true, platform: "node" });
+}

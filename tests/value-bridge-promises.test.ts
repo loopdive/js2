@@ -1,9 +1,42 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildCompiledImports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { splitValueBridge } from "../src/runtime/value-bridge.js";
 import { VALUE_KIND as K } from "../src/shared/contracts/value-bridge-abi.js";
+
+// (#10337) A thenable can expose a resolve function as its own `then`.
+describe.each(["standalone", "linear"] as const)("async exports on %s", (target) => {
+  async function load(source: string, fileName: string) {
+    const result = await compile(source, { fileName, target });
+    expect(result.success, JSON.stringify(result.errors)).toBe(true);
+    const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, result.importObject);
+    return wrapCompiledExports(result, instance);
+  }
+
+  it("returns an argument from a JavaScript async function", async () => {
+    const api = await load("export async function echo(value) { return value; }", "echo.js");
+    await expect(api.echo("hello")).resolves.toBe("hello");
+    await expect(api.echo(0)).resolves.toBe(0);
+    await expect(api.echo({ n: 1 })).resolves.toEqual({ n: 1 });
+  });
+
+  it("returns a typed argument and still follows promises, thenables and rejections", async () => {
+    const api = await load(
+      `
+      export async function echo(value: string): Promise<string> { return value; }
+      export async function ready() { return Promise.resolve(7); }
+      export async function later() { return { then(resolve: (x: number) => void) { resolve(8); } }; }
+      export async function fail() { return Promise.reject(9); }
+    `,
+      "typed.ts",
+    );
+    await expect(api.echo("world")).resolves.toBe("world");
+    await expect(api.ready()).resolves.toBe(7);
+    await expect(api.later()).resolves.toBe(8);
+    await expect(api.fail()).rejects.toBe(9);
+  });
+});
 
 describe.each(["standalone", "linear"] as const)("batched promise reads on %s", (target) => {
   it("observes each open watch once and releases the settled tail", async () => {
