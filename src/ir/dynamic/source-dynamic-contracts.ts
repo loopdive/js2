@@ -30,7 +30,7 @@
 import type { SealedFacts } from "../classes/sealed-facts.js";
 import { typedArrayStructs, type TypedArrayStructs } from "../classes/proven-typed-arrays.js";
 import { arrayShapes } from "../classes/sealed-shapes.js";
-import { convertedStructs, type SealedIdentity, unitOfShared } from "../classes/sealed-units.js";
+import { objectCarriers, convertedStructs, type SealedIdentity, unitOfShared } from "../classes/sealed-units.js";
 import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
@@ -1007,6 +1007,7 @@ export function programDynamicContracts(
       omitsFunctionSource: input.omitsFunctionSource,
       makesRealms: makesRealms(sourceFiles),
       realmCode,
+      objectCarriers: nativeDynamicLane(policy) && !tableMemory ? objectCarriers(sealedFacts, identity) : undefined,
       convertedStructs: sealedFacts && convertedStructs(sealedFacts, identity),
       guardsKeys: input.guardsKeys,
       freezesBuiltIns: input.freezesBuiltIns || libraryFreezesBuiltIns(sourceFiles),

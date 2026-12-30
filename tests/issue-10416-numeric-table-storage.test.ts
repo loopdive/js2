@@ -30,6 +30,7 @@ describe("#10416 numeric typed array tables", () => {
   it("keeps the table when general accesses outweigh specialization of the box", async () => {
     // The getter uses arguments, so the seven accesses on Cursor stay general beside a single box.table.
     const ir = await check(`
+      function object(v) { return typeof v === "object"; }
       class Cursor {
         constructor(end) { this.i = 0; this.end = end; }
         get index() { return this.i + arguments.length; }
@@ -43,6 +44,7 @@ describe("#10416 numeric typed array tables", () => {
           total = total + read(box, cursor.index);
           cursor.i++;
         }
+        if (!object(box.table) || object(total)) throw 1;
         return total;
       }`);
     expect(ir).not.toContain("func @read__body_0");
