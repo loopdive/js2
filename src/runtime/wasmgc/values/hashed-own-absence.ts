@@ -50,6 +50,20 @@ export const unequalKeyHash = (
   ];
 };
 
+/** Read the current slot for a full hash or a subsequent linear probe. */
+export function hashedBucket(mapType: number, map: number, probe: number): NeutralInstr[] {
+  return [
+    get(map),
+    get(probe),
+    get(map),
+    { op: "sequence.length" },
+    n(1),
+    { op: "i32.sub" },
+    { op: "i32.and" },
+    { op: "sequence.get", type: mapType },
+  ];
+}
+
 /** A null slot proves absence after a bounded run of unequal known hashes. An uncertain slot takes the full lookup. */
 export function proveHashedOwnAbsence(
   d: Pick<BuiltinFunctionPrototypeOperands, "entryTypeIdx" | "mapTypeIdx" | "hashedStringType">,
@@ -66,14 +80,7 @@ export function proveHashedOwnAbsence(
         op: "loop",
         blockType: empty,
         body: [
-          get(map),
-          get(probe),
-          get(map),
-          { op: "sequence.length" },
-          n(1),
-          { op: "i32.sub" },
-          { op: "i32.and" },
-          { op: "sequence.get", type: d.mapTypeIdx },
+          ...hashedBucket(d.mapTypeIdx, map, probe),
           localTee(entry),
           { op: "object.is_null" },
           { op: "br_if", depth: 1 },

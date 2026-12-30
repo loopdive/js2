@@ -4,3 +4,6 @@ _testmultiphase
 _testinternalcapi
 _testbuffer
 _testsinglephase
+xxlimited
+xxlimited_35
+_xxtestfuzz

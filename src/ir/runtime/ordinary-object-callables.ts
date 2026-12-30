@@ -138,6 +138,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-has-own": declaration("js.object.try-array-has-own", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-read-fixed-data": declaration("js.object.try-read-fixed-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-read-array-test": declaration("js.object.try-read-array-test", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#9153) It stores the value where the receiver itself has a writable data property of the key, and says so.
   "js.object.try-write-own-data": declaration(
     "js.object.try-write-own-data",
