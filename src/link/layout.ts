@@ -167,10 +167,12 @@ function importsBySpace(
   for (const entry of entries) {
     const targetModule = parsed.findIndex(({ name }) => name === entry.module);
     const exported = parsed[targetModule]?.exports.find(({ name, kind }) => name === entry.name && kind === entry.kind);
-    imports[IMPORT_SPACES[entry.kind]!].push({
-      entry,
-      target: exported && { targetModule, targetIndex: exported.index },
-    });
+    const space = imports[IMPORT_SPACES[entry.kind]!];
+    // An env module can re-export its own env.memory import. Keep the
+    // external binding for the reactor and resolve libraries to that slot.
+    const reexport = targetModule === module && exported?.index === space.length;
+    const target = exported && !reexport ? { targetModule, targetIndex: exported.index } : undefined;
+    space.push({ entry, target });
   }
   symbols.forEach((symbol, index) => {
     const space = SYMBOL_SPACES.get(symbol.kind);

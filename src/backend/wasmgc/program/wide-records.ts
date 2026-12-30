@@ -20,7 +20,7 @@ import { type Block, exposeMap, leaveRecord, mapReaders, profileProbe } from "./
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
 import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
-import { placedRead, wideKeyReader } from "./wide-record-key-reads.js";
+import { placedRead, wideKeyFallback, wideKeyReader } from "./wide-record-key-reads.js";
 import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
 import { type WideLayout, wideTypes } from "./wide-record-layout.js";
 import { allocateWideRecord, wideAppend, wideLoad, wideMaterializer, wideStore } from "./wide-record-values.js";
@@ -133,8 +133,9 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     const index = reads[kind];
     if (index === undefined) continue;
     const read = { kind, ...general(index) };
-    const reader = (type: number) => wideKeyReader(d, type, { slot: calls.slot, get: reads.get }, read);
-    placed.push(placedRead(read, add(reader, [any, any, place], any)));
+    const fallback = (type: number) => wideKeyFallback(d, type, { slot: calls.slot, get: reads.get }, read);
+    const slow = add(fallback, [any, any, place], any);
+    placed.push(placedRead(read, functions.push(wideKeyReader(d, functions[slow]!.typeIdx, slow)) - 1));
   }
   const set = general(source.set);
   const arrayWrite = arrays && add((type) => arrayKeyWriter(d, arrays, type), [any, key, any, place], i32);

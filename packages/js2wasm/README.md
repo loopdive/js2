@@ -36,7 +36,8 @@ mkdir -p out
 npx js2wasm input.ts --target standalone -o out
 ```
 
-The CLI writes `out/input.wasm`. For a WASI command, use `--target wasi`.
+This writes `out/input.wasm`. The `js2` command builds a native executable
+by default and needs clang 15 or newer. For a WASI command, use `--target wasi`.
 See [Getting started](https://github.com/loopdive/js2/blob/main/docs/getting-started.md)
 for examples of running each output.
 

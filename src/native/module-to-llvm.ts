@@ -94,7 +94,7 @@ export function translateModule(
   return {
     workers,
     functions: [...host.functions, ...functions],
-    variables: instanceVariables(names, !!workers),
+    variables: instanceVariables(names, !!workers, system),
     start: [
       ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
       `@${prefix}memory_count = constant i32 ${module.memories.length}`,
@@ -198,7 +198,7 @@ function aliasScopes({ memories }: NativeModule): string[] {
 
 /** Each WASI worker has its own instance, including dropped segments and scratch space for calls.
  * Only the shared memory descriptors and immutable initializers belong to the whole process. */
-function instanceVariables(names: ModuleNames, threaded: boolean): LlvmVariable[] {
+function instanceVariables(names: ModuleNames, threaded: boolean, system: string): LlvmVariable[] {
   const { module } = names;
   const variables: LlvmVariable[] = [
     { name: "@thrown", kind: "global", type: "%exception", value: "zeroinitializer", align: 8 },
@@ -208,7 +208,7 @@ function instanceVariables(names: ModuleNames, threaded: boolean): LlvmVariable[
       return { name: names.globals.of(i), kind, type: LLVM_TYPES[type], value: initial(names, type, init) };
     }),
     ...tables(module, names),
-    ...handedVariables(module.types, names.machine.handed),
+    ...handedVariables(module.types, names.machine.handed, system),
   ];
   if (!threaded) return variables;
   return variables.map((variable) =>

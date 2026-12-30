@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { measureCold } from "../benchmarks/cold/measure.mjs";
+import { textDriver, textModule } from "../src/benchmarks/text-input.js";
 import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.js";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { groupsFor } from "../website/components/benchmark-programs.js";
@@ -52,6 +53,17 @@ describe("native benchmark programs", () => {
     expect(cold.jsUs).toBeGreaterThan(0);
   });
 
+  it("rejects transient changes even when the last measured result would match", async () => {
+    const program = typedEntryProgram("let count = 0; export function run(n) { return ++count === 2 ? n + 1 : n; }", [
+      { name: "run", arity: 1 },
+    ]);
+    const native = join(folder, "unstable");
+    buildNativeBenchmark(await compiled(program, 3), native, { entry: "run", takesNumber: true, stableResult: true });
+    for (const warmup of [0, 1]) {
+      expect(() => runNativeBenchmark(native, { argument: 5, warmup, samples: 2 })).toThrow("result changed");
+    }
+  });
+
   it("time their export, warm and cold, and tell its result", async () => {
     const program = typedEntryProgram("export function run(n) { return n / 8; }", [{ name: "run", arity: 1 }]);
     const native = join(folder, "number");
@@ -77,6 +89,31 @@ export function check(): number { if (calls !== 3) throw new Error("not three ca
     buildNativeBenchmark(await compiled(program, 3), native, { entry: "size", takesText: true, last: "check" });
     expect(runNativeBenchmark(native, { textFile, samples: 2 })).toMatchObject({ result: "200", batchSize: 1 });
     expect(() => runNativeBenchmark(native, { textFile, samples: 1 })).toThrow("the program stopped");
+  });
+
+  it("copies runtime text into a reserved string including NUL and unpaired surrogates", async () => {
+    const entry = "entry.ts";
+    const source = `${textDriver}
+export function size(): number {
+  const s = runtimeInputBuffer.source;
+  return s.length === 0 ? 0 : s.length + s.charCodeAt(1) + s.charCodeAt(s.length - 1);
+}`;
+    const native = join(folder, "direct");
+    const textFile = join(folder, "input.utf16");
+    const binary = await compiled({ files: { ...textModule, [entry]: source }, entry }, 3);
+    buildNativeBenchmark(binary, native, { entry: "size", takesText: "utf16" });
+    for (const input of ["", "a\0😀\ud800", "A".repeat(150000) + "π"]) {
+      writeFileSync(textFile, input, "utf16le");
+      const expected = String(
+        input.length ? input.length + input.charCodeAt(1) + input.charCodeAt(input.length - 1) : 0,
+      );
+      expect(runNativeBenchmark(native, { textFile, samples: 2 })).toMatchObject({
+        result: expected,
+        sampleResult: expected,
+      });
+    }
+    writeFileSync(textFile, Buffer.of(1));
+    expect(() => runNativeBenchmark(native, { textFile })).toThrow(/invalid UTF-16/);
   });
 });
 

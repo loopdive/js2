@@ -32,7 +32,15 @@ import type { WasiVersion } from "./shared/contracts/wasi-version.js";
 
 /** What a module asks of its embedder: the time, an alarm clock, random bits or its page. */
 export interface ImportIntent {
-  type: "date_now" | "monotonic_now" | "wake_after" | "random_bits" | "page_exchange" | "direct_dom" | "direct_intl";
+  type:
+    | "date_now"
+    | "monotonic_now"
+    | "wake_after"
+    | "random_bits"
+    | "page_exchange"
+    | "direct_dom"
+    | "direct_intl"
+    | "js_host";
 }
 
 /** One import of the compiled module that {@link buildImports} supplies. */
@@ -147,6 +155,8 @@ export interface CompileResult {
   performanceReport?: import("./ir/text/performance-report.js").PerformanceReport;
   /** Encoded component when requested. `binary` remains the core module. */
   component?: Uint8Array;
+  /** Pass directly to jco.transpile when the component targets JSPI. */
+  componentJspi?: { asyncMode: "jspi"; asyncImports: string[]; asyncExports: string[] };
   /** Interface definition with `wit` or `component`. */
   wit?: string;
   /** Whether the source declares an exported main() function */
@@ -288,6 +298,10 @@ export interface CompileOptions extends PreparedProfileOptions {
    * full document without page observers and stable standard DOM methods. The JS embedder
    * binds individual method imports at instantiation. Leave off for dynamic overrides or scoped pages. */
   directDom?: boolean;
+  /** Compile proven console, mounted DOM and throw operations as synchronous JS imports.
+   * Supply the page and optional print callback to buildCompiledImports. Direct DOM calls require
+   * a mount without page request observers. No effect on WASI or native builds. */
+  jsHost?: boolean;
   /** Use host Intl for statically configured, private formatters in a JS engine.
    * Implies JS string builtins for specialized modules. Native and WASI keep the internal library. */
   directIntl?: boolean;
@@ -486,7 +500,14 @@ export interface CompileOptions extends PreparedProfileOptions {
   /** WASI command format. 0.1 emits a core module. 0.2, 0.3 and latest also return a component and WIT. */
   wasiVersion?: WasiVersion;
   /** Build a standalone library or a WASI command component (default 0.2) with @bytecodealliance/jco. */
-  component?: boolean;
+  component?:
+    | boolean
+    | {
+        /** Closed provider components by WIT import name. */
+        link?: Readonly<Record<string, Uint8Array>>;
+        /** Use UTF-8 and synchronous WIT signatures for hosts suspending through JSPI. */
+        jspi?: boolean;
+      };
   /** Generate a WIT (WebAssembly Interface Types) file from exported functions.
    *  When set, the result will include a `wit` field with the WIT interface definition.
    *  Value can be true (derive package name from fileName/moduleName) or an object with
@@ -792,6 +813,7 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 export { entryHasRelativeImports } from "./compiler.js";
 export { getBarePackageName, keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 export { getEntryExportNames, treeshake } from "./treeshake.js";
+export { bindComponentJspi } from "./runtime/component-jspi.js";
 export { generateWit } from "./wit-generator.js";
 export type { WitGeneratorOptions } from "./wit-generator.js";
 // (#4420) The single engine-validation primitive. Exported so scoreboards

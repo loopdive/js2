@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9360) The calls whose callee is one function whatever the program does: `f(…)`, where `f` is a function declared in
- * another function, or a `const` that holds a function literal, and nothing stores into `f`. Such a call names the
+ * another function, a named expression calling itself, or a `const` holding a function literal. An unwritten binding names the
  * function's code, so it needs no dispatcher. The syntax of the binding is the whole proof, so the function may be used
  * as a value elsewhere, and it keeps the all-dynamic contract every other caller expects.
  */
-import { identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { hasDynamicScope, identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { readsOwnCall } from "../../shared/body-references-own-this.js";
 import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
@@ -54,19 +54,25 @@ function constantFunction(name: ts.Identifier, checker: ts.TypeChecker): Constan
   const declarations = identifierValueSymbol(checker, name)?.declarations;
   if (declarations?.length !== 1) return undefined;
   const [declaration] = declarations as [ts.Declaration];
-  // In a parameter's default the checker finds the names of the body, which are not in scope there (§10.2.11).
-  const body = enclosingFunctionBody(declaration);
+  // A named expression binds its own name inside the function, even at module scope (§15.2.5).
+  const self = ts.isFunctionExpression(declaration);
+  const body = self ? declaration.body : enclosingFunctionBody(declaration);
+  if (self && enclosingFunctionBody(name) !== body) return undefined;
+  // The checker can resolve a parameter default to a declaration in the body, outside its scope (§10.2.11).
   if (!body || name.pos < body.pos) return undefined;
   let held = functions.get(declaration);
   if (held === undefined) {
-    const fn = heldFunction(declaration);
+    const fn = heldFunction(declaration, body);
     functions.set(declaration, (held = fn && ignoresItsCall(fn) ? fn : null));
   }
   return held ?? undefined;
 }
 
-function heldFunction(declaration: ts.Declaration): ConstantFunction | undefined {
-  const body = enclosingFunctionBody(declaration)!;
+function heldFunction(declaration: ts.Declaration, body: ts.Node): ConstantFunction | undefined {
+  if (ts.isFunctionExpression(declaration)) {
+    const { name, parameters } = declaration;
+    return name && !parameters.some(hasDynamicScope) && isUnwrittenFunction(name, body) ? declaration : undefined;
+  }
   if (ts.isFunctionDeclaration(declaration)) {
     const { name, parent } = declaration;
     // The function of a block is a variable of its function as well, which holds nothing before the block runs.

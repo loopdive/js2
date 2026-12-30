@@ -2,6 +2,7 @@
 /** (#8886, #8951) Programs about arrays of numbers: each runs compiled and in the JS engine. */
 import { createContext, runInContext } from "node:vm";
 import { expect } from "vitest";
+import type { Test262CompileOptions } from "../../src/test262/test262-prepared-entry.js";
 import { laneOptions } from "./backend-parity.js";
 import type { Backend } from "./neutral-programs.js";
 import { compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
@@ -13,7 +14,7 @@ export async function buildNumberProgram(
   source: string,
   backend: Backend,
   exceptionKindExport = false,
-  output: { emitWat?: boolean } = {},
+  output: Pick<Test262CompileOptions, "emitWat" | "forcedMisses"> = {},
 ) {
   const result = await compileMultiAfterRpc({ "main.js": source }, "main.js", {
     ...laneOptions(backend),

@@ -2,6 +2,10 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <wasi/api.h>
+
+// Preview 1 has no FIFO file type. Preserve the pipe device through wasi-libc's fstat.
+enum { JS2_PIPE_DEVICE = 3, JS2_SOCKET_DEVICE = 4 };
 
 struct output {
   uint8_t *data;
@@ -19,6 +23,9 @@ void js2_add_folders(void);
 struct inode;
 int js2_path_metadata(int fd, const char *path, bool follow, struct inode **inode);
 int js2_fd_metadata(int fd, struct inode **inode);
+
+bool js2_is_stream(__wasi_fd_t fd);
+bool js2_stream_event(const __wasi_subscription_t *request, __wasi_event_t *event);
 
 /** In nanoseconds since 1970. */
 uint64_t js2_now(void);

@@ -30,7 +30,7 @@ async function run(...flags: string[]): Promise<{ stdout: string; wat?: string; 
 
 describe("#9780 — the text of a module only on request", { timeout: 240_000 }, () => {
   it("--emit-wat adds the file and leaves the module as it is", async () => {
-    const [plain, asked] = await Promise.all([run(), run("--emit-wat")]);
+    const [plain, asked] = await Promise.all([run("--standalone"), run("--emit-wat")]);
     expect(plain.wat).toBeUndefined();
     expect(asked.wat).toMatch(/^\(module/);
     expect(plain.wasm).toEqual(asked.wasm);

@@ -386,9 +386,9 @@ export class BuiltIns {
   }
 
   /** (#10174) Whether the methods of the built-in object at `path` are those of the language whenever code runs. */
-  keepsMethods(path: string): boolean {
+  keepsMethods(path: string, names: readonly string[] = engineProperties(path)): boolean {
     const object = this.#object(path);
-    return engineProperties(path).every((name) => this.machine.outside.leaves(object, name));
+    return names.every((name) => this.machine.outside.leaves(object, name));
   }
 
   /** What a key that is not spelled gives: one object stands for all functions that the object at `path` holds. */

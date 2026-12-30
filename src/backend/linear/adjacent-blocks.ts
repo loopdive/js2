@@ -5,12 +5,8 @@ import type { BumpAllocator } from "./bump-allocator.js";
 import { PAGE_SIZE } from "./memory-image.js";
 import type { ModuleSink } from "./module-sink.js";
 import { call, i32, I32, op } from "./emit.js";
+import { type Construction, pairRepeatedRecords } from "./paired-records.js";
 import { align } from "./record-layout.js";
-
-interface Construction {
-  bytes: number | ((length: number) => number | undefined);
-  initialize: () => number;
-}
 
 interface Site {
   index: number;
@@ -21,6 +17,10 @@ interface Site {
 // Below a page, the first shortfall grows memory by the same number of
 // spare pages as a single request for the entire run.
 const LIMIT = PAGE_SIZE - 1;
+function blockSize(payload: number | undefined) {
+  if (payload === undefined || payload > LIMIT - BLOCK_HEADER.size) return;
+  return BLOCK_HEADER.size + align(payload, 8);
+}
 const transparent = new Set([
   "local.get",
   "local.set",
@@ -48,10 +48,14 @@ export class AdjacentBlocks {
 
   /** An ordinary constructor also knows how to initialize a reserved block.
    * In that version the address local becomes the final parameter. */
-  register(index: number, bytes: Construction["bytes"], params: ValType[], body: () => Instr[]) {
+  register(index: number, bytes: Construction["size"], params: ValType[], body: () => Instr[]) {
     if (this.#constructors.has(index)) return;
+    const size = typeof bytes === "number" ? blockSize(bytes) : (length: number) => blockSize(bytes(length));
+    if (size === undefined) return;
     this.#constructors.set(index, {
-      bytes,
+      index,
+      params,
+      size,
       initialize: () => this.#sink.helper(`__init_${index}`, [...params, I32], [I32], [], body),
     });
   }
@@ -68,15 +72,15 @@ export class AdjacentBlocks {
     const construction = this.#constructors.get(instr.funcIdx);
     if (!construction) return;
     const length = body[index - 1];
-    const { bytes } = construction;
-    const payload = typeof bytes === "number" ? bytes : length?.op === "i32.const" ? bytes(length.value) : undefined;
-    if (payload === undefined || payload > LIMIT - BLOCK_HEADER.size) return;
-    return { index, size: BLOCK_HEADER.size + align(payload, 8), construction };
+    const span = construction.size;
+    const size = typeof span === "number" ? span : length?.op === "i32.const" ? span(length.value) : undefined;
+    if (size !== undefined) return { index, size, construction };
   }
 
   /** No code in the run can observe the bump pointer or change it.
    * For later blocks subtract their remaining span from the new top. */
-  combine(body: Instr[]) {
+  combine(body: Instr[], inLoop: boolean) {
+    if (!inLoop) return pairRepeatedRecords(body, this.#constructors, this.#sink, this.#allocator);
     if (body.length < 2 || !this.#constructors.size) return body;
     const sites: Site[] = [];
     let total = 0;
