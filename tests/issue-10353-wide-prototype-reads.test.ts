@@ -103,6 +103,32 @@ it("reads live inherited data and keeps the receiver on misses", async () => {
   expect(count("general")).toBeLessThan(reads);
 }, 180_000);
 
+it.each(["linear", "wasmgc"] as const)(
+  "#10659 shares only empty element storage when property reads already carry the receiver (%s)",
+  async (backend) => {
+    const source = `"use strict";
+var out = "";
+
+function empty(again) { return again ? empty(false) : []; }
+var left = empty(true), right = empty(false), zero = new Array(-0), holes = new Array(4);
+left.push(17);
+right[2] = 23;
+zero[1] = 5;
+holes[3] = 9;
+out += [left !== right, left.length, left[0], right.length, 0 in right, right[2], zero.length, holes.length, holes[3]].join(":");
+Object.defineProperty(right, "length", {writable: false});
+try { right.push(11); } catch (e) { out += ":caught"; }
+out += ":" + left.push(8) + ":" + zero.push(7) + ":" + right.length;
+var proxy = new Proxy(left, { get(t, k) { out += ":" + k; return t[k]; } });
+out += proxy.length;
+`;
+    const { names, count } = await measuredReads(source, { empty: /^__create_empty_array$/ }, backend);
+    expect(names).not.toContain("__get_with_property_read_base");
+    expect(count("empty")).toBeGreaterThanOrEqual(2);
+  },
+  180_000,
+);
+
 it("#10443 keeps direct fields across ordinary reads and checks each changed receiver", async () => {
   const body =
     setup +

@@ -136,7 +136,8 @@ function preparePropertyReads<
       ),
       layout?.cursor?.arrayScan,
     );
-    return withoutSites(receivers?.lowerReads(outlined) ?? outlined, recorded.placeKeys);
+    const lowered = receivers?.lowerReads(outlined) ?? outlined;
+    return withoutSites(shareEmptyElements(lowered, layout?.arrays), recorded.placeKeys);
   };
   if (!("guard" in slots)) return direct(slots.receiverLayout);
 
@@ -505,7 +506,7 @@ export function fusePropertyReads<
       arrayScan === undefined ? undefined : moved?.cursors.get(arrayScan),
     );
     const lowered = receivers?.lowerReads(outlined, fieldReaders) ?? outlined;
-    const shared = layout?.arrays ? shareEmptyElements(lowered, layout.arrays) : lowered;
+    const shared = shareEmptyElements(lowered, layout?.arrays);
     const switches = forwardI32SwitchCalls(pack(shared), moved?.direct, numberProjection);
     const proven = inlineHeat && (new Map() as InlinedGuardSites);
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat, moved?.adapted);
