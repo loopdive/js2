@@ -1,6 +1,9 @@
 // Browser stand-ins for node:fs and the WASI component adapter's node:fs/promises import.
+function unavailable(name) {
+  throw new Error(name + "() is not available in browser builds");
+}
 export async function readFile() {
-  throw new Error("readFile() is not available in browser builds");
+  unavailable("readFile");
 }
 export function readFileSync() {
   return "";
@@ -22,8 +25,14 @@ export function realpathSync(p) {
 export function mkdtempSync(prefix) {
   return `${prefix}browser-stub`;
 }
+export function openSync() {
+  unavailable("openSync");
+}
+export function closeSync() {
+  unavailable("closeSync");
+}
 export function renameSync() {
-  throw new Error("renameSync() is not available in browser builds");
+  unavailable("renameSync");
 }
 export function rmSync() {}
 export default {
@@ -35,6 +44,8 @@ export default {
   statSync,
   realpathSync,
   mkdtempSync,
+  openSync,
+  closeSync,
   renameSync,
   rmSync,
 };

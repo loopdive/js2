@@ -3,7 +3,7 @@
 // The machine's own clang, which turns LLVM's text into code.
 
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { availableParallelism } from "node:os";
 
@@ -51,19 +51,31 @@ export class NativeBuildError extends Error {
 export const isClangDriver = (compiler: string) =>
   (!/\s/.test(compiler) || existsSync(compiler)) && /^(?:clang|cc)(?:-\d+)?(?:\.exe)?$/i.test(basename(compiler));
 
-function start(compiler: string, args: readonly string[]) {
+function start(compiler: string, args: readonly string[], diagnostics?: string) {
   // A name may bring options along, but on Windows a folder has a space in its name.
   const [command, ...own] = existsSync(compiler) ? [compiler] : compiler.split(/\s+/);
-  return spawnSync(command!, [...own, ...args], { encoding: "utf8" });
+  const argv = [...own, ...args];
+  if (!diagnostics) return spawnSync(command!, argv, { encoding: "utf8" });
+  // LLVM can warn once per changed function, beyond spawnSync's pipe buffer.
+  const file = openSync(diagnostics, "w");
+  try {
+    const result = spawnSync(command!, argv, { encoding: "utf8", stdio: ["ignore", "pipe", file] });
+    return { ...result, stderr: readFileSync(diagnostics, "utf8") };
+  } finally {
+    closeSync(file);
+  }
 }
 
-export const clangFailure = (compiler: string, stderr: string) =>
-  new NativeBuildError(`${compiler} failed:\n${stderr.slice(0, 4000)}`);
+export const clangFailure = (compiler: string, stderr: string) => {
+  const message = stderr.length > 4000 ? `${stderr.slice(0, 2000)}\n…\n${stderr.slice(-2000)}` : stderr;
+  return new NativeBuildError(`${compiler} failed:\n${message}`);
+};
 
-export function run(compiler: string, args: readonly string[]): void {
-  const { error, status, stderr } = start(compiler, args);
+export function run(compiler: string, args: readonly string[], diagnostics?: string): string | undefined {
+  const { error, status, stderr } = start(compiler, args, diagnostics);
   if (error) throw new NativeBuildError(`cannot run ${compiler}: ${error.message}`);
   if (status !== 0) throw clangFailure(compiler, stderr);
+  if (diagnostics) return stderr;
 }
 
 /** Ask the selected driver for its own profile reader, including versioned LLVM installations. */
@@ -116,7 +128,12 @@ export function selectClang(wanted: string | undefined, { oldest, target, missin
 export const findClang = (wanted: string | undefined, needs = NATIVE): string => selectClang(wanted, needs).compiler;
 // A processor with one instruction for a product and a sum would round once where JavaScript rounds twice.
 const processorFlag = process.arch === "x64" ? "-march" : "-mcpu";
-export const machineFlags = (cpu: string) => ["-w", "-ffp-contract=off", `${processorFlag}=${cpu}`];
+/** A fused product and sum would round once where JavaScript rounds twice. */
+export const machineFlags = (cpu: string, quiet = true) => [
+  ...(quiet ? ["-w"] : []),
+  "-ffp-contract=off",
+  `${processorFlag}=${cpu}`,
+];
 export const nativeLevel = "-O3";
 export const objectFlags = (cpu: string) => [...machineFlags(cpu), nativeLevel];
 
