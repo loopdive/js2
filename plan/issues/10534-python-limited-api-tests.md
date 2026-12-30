@@ -42,3 +42,10 @@ The single-threaded build also passed all 17 new cases. A control on the
 same single-threaded interpreter with the previous six libraries produced
 the same four pending-call errors in test_capi because that configuration
 cannot create threads. Those errors are absent with the threaded build.
+
+## Permanent regression coverage
+
+`tests/issue-10323-cpython-reports.test.ts` checks that the standard
+runtime excludes test libraries and rejects an incomplete test build.
+Run `test_xxlimited` and `test_xxtestfuzz` through the CPython runner
+with the rebuilt manifest to exercise the three added libraries.
