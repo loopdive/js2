@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "codex/python-write-bytecode-dec30",
-  "reserved_at": "2026-12-30T00:21:51Z",
-  "claimed_at": "2026-12-30T00:21:51Z",
-  "updated_at": "2026-12-30T00:21:51Z",
-  "write_id": "86184-uhbl8qts",
-  "pr_scan": "ok"
+  "branch": "codex/10544-python-write-bytecode",
+  "claimed_at": "2026-12-30T01:24:10Z",
+  "updated_at": "2026-12-30T01:24:10Z",
+  "write_id": "73090-gjdun9uz"
 }
