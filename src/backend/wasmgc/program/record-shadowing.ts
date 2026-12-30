@@ -1,6 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
   ifEmpty,
+  unlessSame,
+  block,
+  eqz,
+  globalGet,
+  i32Local,
+  miss,
+  objectAs,
+  objectIs,
   localSet as set,
   localSlotTable,
   i32Const as n,
@@ -13,13 +21,94 @@ import {
   guardOrdinaryObject,
   guardRecordPrototypes,
 } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
-import { proveHashedOwnAbsence } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
+import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { BUILTIN_IDENTITY_ONLY_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
+import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { hashedBucket, proveHashedOwnAbsence } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { ParentAbsence } from "./compact-record-parents.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+/**
+ * (#10615) Only after normalizing a non-object in the fused literal reader.
+ * A function stays a function. An ordinary base here is a primitive's
+ * prototype (constantRead excludes the virtual string keys). Require the
+ * realm root as its immediate, terminal parent. Check both live maps again
+ * on every read. Even a tombstone or a collision uses the original getter.
+ */
+export function primitiveBaseMiss(d: NativeReceiverSlots | undefined, first: number) {
+  const root = d?.records?.objectPrototype;
+  if (!d?.records || root === undefined || forcesMiss()) return { locals: [], body: [] };
+  const { at, locals } = localSlotTable(first, {
+    owner: { name: "primitiveBase", type: nullable(d.object) },
+    map: { name: "prototypeMap", type: nullable(d.propMap) },
+    hash: i32Local("literalHash"),
+  });
+  const isNull = { op: "object.is_null" } as const;
+  const read = (index: number) => [get(at.owner), field(d.object, index)];
+  const emptyBucket = (): NeutralInstr[] => [
+    ...read(O.flags),
+    n(BUILTIN_IDENTITY_ONLY_FLAG),
+    { op: "i32.and" },
+    miss,
+    ...read(O.props),
+    tee(at.map),
+    isNull,
+    miss,
+    get(at.map),
+    { op: "sequence.length" },
+    eqz,
+    miss,
+    ...hashedBucket(d.propMap, at.map, at.hash),
+    isNull,
+    eqz,
+    miss,
+  ];
+  const proof = block([
+    globalGet(d.state),
+    n(BUILTIN_REALM_INITIALIZED),
+    { op: "i32.ne" },
+    miss,
+    get(0),
+    objectIs(d.object),
+    eqz,
+    miss,
+    get(1),
+    objectIs(d.hashedString),
+    eqz,
+    miss,
+    get(1),
+    objectAs(d.hashedString),
+    field(d.hashedString, HASHED_STRING_HASH_FIELD),
+    tee(at.hash),
+    eqz,
+    miss,
+    get(0),
+    objectAs(d.object),
+    set(at.owner),
+    ...emptyBucket(),
+    ...read(O.proto),
+    tee(at.owner),
+    isNull,
+    miss,
+    get(at.owner),
+    globalGet(root),
+    { op: "object.as", type: d.object, nullable: true },
+    ...unlessSame,
+    ...read(O.proto),
+    isNull,
+    eqz,
+    miss,
+    ...emptyBucket(),
+    globalGet(d.records.undefinedGlobal),
+    { op: "return" },
+  ]);
+  return { locals, body: [proof] };
+}
 
 // The full hash is stable for the lifetime of the evaluated key. Table contents are not.
 export interface RecordKey {
@@ -48,7 +137,6 @@ export function parentGuard(
   at: ReturnType<typeof parentLocals>["at"],
 ): NeutralInstr[] {
   const types = { entryTypeIdx: d.propEntry, mapTypeIdx: d.propMap, hashedStringType: d.hashedString };
-  const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
   const checkAt = (index: number, fullLookup: NeutralInstr[]): NeutralInstr[] => {
     const hash = keys[index]!.keyHash;
     return [

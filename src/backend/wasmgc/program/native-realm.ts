@@ -1268,6 +1268,7 @@ export function requireCompletedNativeRuntimeSlots(
           set,
           define: element,
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
+          objectPrototype: k && tx.physicalIndex(k.kernel.globals.objectPrototype),
         }
       : undefined;
   const layouts = pack && layoutOpportunities(tx, pack, intrinsicIndex);
