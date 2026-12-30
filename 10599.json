@@ -1,11 +1,10 @@
 {
   "id": "10599",
-  "assignee": "",
+  "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
-  "status": "reserved",
-  "branch": "",
-  "reserved_at": "2026-12-30T06:51:28Z",
-  "updated_at": "2026-12-30T06:51:28Z",
-  "write_id": "14225-xhyb7trp",
-  "pr_scan": "ok"
+  "status": "in-progress",
+  "branch": "codex/commonjs-child-10591",
+  "claimed_at": "2026-12-30T06:51:56Z",
+  "updated_at": "2026-12-30T06:51:56Z",
+  "write_id": "14661-19112dvh"
 }
