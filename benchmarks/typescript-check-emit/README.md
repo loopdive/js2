@@ -135,3 +135,31 @@ timings. The job limit applies within each LLVM stage. The two executables
 share the same program order and the same prebuilt objects for large bodies.
 Their compilation and timing are separate. More jobs can increase peak
 memory. Keep the measurement machine idle for the comparison.
+
+## Retry after an interrupted native build
+
+A fresh `build` always compiles the program. It writes `checkpoint.json`
+beside `raw.wasm` after validating the Linear module and before invoking
+LLVM. If the native build fails, wait for the process to exit and use a
+**new** output directory. For a ranked build, supply the original ranking
+directory again. For example, choose the matching retry below.
+
+```sh
+node --max-old-space-size=12288 --import tsx "$driver" resume .tmp/static-retry .tmp/ts-static
+node --max-old-space-size=12288 --import tsx "$driver" resume .tmp/ranked-retry .tmp/ts-ranked .tmp/ts-fields
+```
+
+Use `fixture-resume` with the same arguments for the small fixture. Keep
+the checkout, dependencies, host, Node and clang unchanged. The retry
+replays any field training and checks the compiler commit, benchmark files,
+resolved worker input including options, reference answer, module bytes
+and recorded timings. It repeats the full Wasm checks, then builds and
+checks both executables from scratch. No partial native output is reused.
+Only trusted local files may be used. The checks detect accidental changes.
+
+`build.json` retains the original graph and compile times. On a retry,
+`resume.from` identifies the source directory and `resume.validationMs`
+covers resolving the graph through saving the rechecked module. It excludes
+the reference run and field replay. Use the finished directory with
+`compare` as usual. A lone module, ranking, incomplete checkpoint or
+successful build cannot be resumed.

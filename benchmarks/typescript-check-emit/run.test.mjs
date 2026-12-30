@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkpointInputs, saveCheckpoint, readCheckpoint } from "./checkpoint.mjs";
 import { checked, order, reference, requireMatchingBuilds, summary } from "./run.mjs";
 
 test("the pinned compiler produces Build 418's diagnostic summary and emitted JS", () => {
@@ -106,15 +110,17 @@ test("reject fixture results and differences in toolchain, budget or compile opt
   }
 });
 
+function scratch(t) {
+  const dir = mkdtempSync(join(tmpdir(), "js2-checker-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
 test("field training replays one validated run and rejects mixed evidence", { timeout: 180000 }, async (t) => {
-  const { mkdtempSync, readFileSync, writeFileSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
   const { hash } = await import("node:crypto");
   const { compileModule, checkWasm } = await import("./build.mjs");
   const { replay } = await import("./run.mjs");
-  const dir = mkdtempSync(join(tmpdir(), "js2-train-fields-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = scratch(t);
   const order = { schema: "wasmgc-field-order-v1", layouts: [], wideFields: "instrument" };
   const result = await compileModule(dir, "OK🌐", true, order);
   assert.deepEqual(result.profile.wideFields.slice().sort(), ["x", "y"]);
@@ -139,4 +145,49 @@ test("parallel LLVM training is opt-in and rejects invalid limits before code ge
   assert.equal(requestedJobs("3"), 3);
   for (const value of ["", "0", "-3", "1.5", "3x", " 2", "9007199254740992"])
     assert.throws(() => requestedJobs(value), /JS2_LLVM_JOBS/);
+});
+
+test("only the exact interrupted Linear compile can feed a retry", (t) => {
+  const dir = scratch(t);
+  const identity = { fixture: true, commit: "a", host: { cpu: "m" }, sources: { harness: "v1" } };
+  const training = { profile: { wideFields: ["y", "x"] } };
+  const program = { files: { "a.mjs": "export default 1" }, resolutions: new Map([["a", "a.mjs"]]) };
+  const options = { target: "linear", fieldOrderProfile: training.profile };
+  const tool = { compiler: "clang", version: "22" };
+  const inputs = () => checkpointInputs({ identity, training }, program, options, "OK🌐", tool);
+  const original = inputs();
+  const metrics = { graphMs: 1, compilerProcessMs: 3, compileMs: 2, abortSites: 0 };
+  const binary = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+  const raw = join(dir, "raw.wasm");
+  const manifest = join(dir, "checkpoint.json");
+  const resume = (input = original) => readCheckpoint(dir, input);
+  writeFileSync(raw, binary);
+  assert.throws(() => resume(), { code: "ENOENT" });
+  saveCheckpoint(dir, original, binary, metrics);
+  assert.throws(() => saveCheckpoint(dir, original, binary, metrics), { code: "EEXIST" });
+  assert.deepEqual(resume(inputs()), { binary, ...metrics });
+  for (const mismatch of [
+    { ...original, identity: { ...identity, fixture: false } },
+    { ...original, identity: { ...identity, commit: "b" } },
+    { ...original, identity: { ...identity, host: { cpu: "n" } } },
+    { ...original, identity: { ...identity, sources: {} } },
+    { ...original, tool: { ...tool, version: "21" } },
+    { ...original, training: null },
+    checkpointInputs({ identity, training }, program, options, "NO🌐", tool),
+    checkpointInputs({ identity, training }, program, { target: "linear" }, "OK🌐", tool),
+  ])
+    assert.throws(() => resume(mismatch), /inputs changed/);
+  program.resolutions.clear();
+  assert.throws(() => resume(inputs()), /inputs changed/);
+  writeFileSync(raw, binary.subarray(1));
+  assert.throws(() => resume(), /module or metrics changed/);
+  writeFileSync(raw, binary);
+  const record = JSON.parse(readFileSync(manifest));
+  writeFileSync(manifest, JSON.stringify({ ...record, metrics: { ...metrics, compileMs: 1 } }));
+  assert.throws(() => resume(), /module or metrics changed/);
+  writeFileSync(manifest, "{");
+  assert.throws(() => resume(), SyntaxError);
+  writeFileSync(manifest, JSON.stringify(record));
+  writeFileSync(join(dir, "build.json"), "{}");
+  assert.throws(() => resume(), /already built/);
 });

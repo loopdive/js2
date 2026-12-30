@@ -6,10 +6,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 
+import { fingerprint } from "./checkpoint.mjs";
+
 const here = import.meta.dirname;
 const caller = join(here, "measure.mjs");
 const answer = "bc938e475e3dc3c8fa7937f879adcbb99ccd122a151044ff6c0026ce77e2d80c";
-const inputs = ["workload.mjs", "entry.mjs", "measure.mjs", "native.c", "run.mjs", "build.mjs"];
+const inputs = ["workload.mjs", "entry.mjs", "measure.mjs", "native.c", "run.mjs", "build.mjs", "checkpoint.mjs"];
 const artifacts = ["plain", "trained", "raw.wasm"];
 const host = () => ({
   cpu: cpus()[0].model,
@@ -18,9 +20,6 @@ const host = () => ({
   node: process.version,
   v8: process.versions.v8,
 });
-function fingerprint(data) {
-  return { bytes: data.length, sha256: hash("sha256", data) };
-}
 
 function fingerprints(dir, names) {
   return Object.fromEntries(
@@ -123,7 +122,7 @@ export async function replay(trainingDir, identity, expected) {
   return record;
 }
 
-async function build(dir, fixture, rank, trainingDir) {
+async function build(dir, fixture, rank, trainingDir, resume) {
   const expected = fixture ? "OK🌐" : reference().text;
   const commit = compilerCommit();
   const sources = fingerprints(here, inputs);
@@ -131,12 +130,23 @@ async function build(dir, fixture, rank, trainingDir) {
   const { compileModule } = await import("./build.mjs");
   const order = { schema: "wasmgc-field-order-v1", layouts: [], wideFields: "instrument" };
   const training = trainingDir ? await replay(trainingDir, identity, expected) : undefined;
+  const assertCurrent = () => {
+    assert.deepEqual(fingerprints(here, inputs), sources);
+    assert.equal(compilerCommit(), commit);
+  };
   mkdirSync(dir);
-  const metrics = await compileModule(dir, expected, fixture, rank ? order : training?.profile);
+  const { raw, ...metrics } = await compileModule(dir, expected, fixture, rank ? order : training?.profile, {
+    identity,
+    training,
+    resume,
+    assertCurrent,
+  });
   const original = fingerprints(dir, rank ? ["raw.wasm"] : artifacts);
-  if (!rank) for (const name of ["plain", "trained"]) sample([join(dir, name)], true, expected);
-  assert.deepEqual(fingerprints(here, inputs), sources);
-  assert.equal(compilerCommit(), commit);
+  if (!rank) {
+    assert.deepEqual(original["raw.wasm"], raw, "module changed during native build");
+    for (const name of ["plain", "trained"]) sample([join(dir, name)], true, expected);
+  }
+  assertCurrent();
   const result = rank
     ? { identity, artifacts: original, ...metrics }
     : { ...identity, artifacts: original, ...metrics, training };
@@ -210,6 +220,8 @@ if (import.meta.main) {
     console.log(await build(resolve(out), mode === "fixture-rank", true));
   else if (out && (mode === "build" || mode === "fixture") && folders.length <= 1)
     console.log(await build(resolve(out), mode === "fixture", false, folders[0]));
+  else if (out && (mode === "resume" || mode === "fixture-resume") && [1, 2].includes(folders.length))
+    console.log(await build(resolve(out), mode === "fixture-resume", false, folders[1], resolve(folders[0])));
   else if (mode === "compare" && out && folders.length)
     console.log(
       compare(
@@ -219,6 +231,6 @@ if (import.meta.main) {
     );
   else
     throw new Error(
-      "expected reference | [fixture-]rank DIR | fixture DIR [RANK_DIR] | build DIR [RANK_DIR] | compare REPORT_DIR BUILD_DIR [...]",
+      "expected reference | [fixture-]rank DIR | fixture DIR [RANK_DIR] | build DIR [RANK_DIR] | [fixture-]resume NEW_DIR PARTIAL_DIR [RANK_DIR] | compare REPORT_DIR BUILD_DIR [...]",
     );
 }
