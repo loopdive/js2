@@ -185,7 +185,7 @@ import {
 import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { carrierKindFlow } from "./carrier-kind-flow.js";
-import { directMethodCalls } from "./direct-method-calls.js";
+import { directMethodCalls, literalFieldQuery } from "./direct-method-calls.js";
 import { numberSlots } from "./number-slots.js";
 import { dynamicPrototypeMethodCall, sharedMethodCall } from "./dynamic-prototype-methods.js";
 import { sharedPrimitiveGet } from "./dynamic-member-reads.js";
@@ -860,11 +860,7 @@ export function legalizeDynamicValues(
   const count = program.objects.emulatesUndefined ? undefined : enumerableCount(fn, memberAccess, mapBuffer);
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, count ?? mapBuffer),
-    // The closed Array iteration proof includes the unmodified Object.prototype above it.
-    // Reading descriptors also covers a legacy lookup of the __proto__ getter by a computed name.
-    ...(count && program.arrayIterationIsRealms && !program.objects.readsDescriptors && fn.params.length === 1
-      ? { countsLiteralFields: true }
-      : {}),
+    ...literalFieldQuery(fn, program, !!count, methods),
     valueCount: builders.valueCount(),
     ...(slots.length > 0 ? { slots: numbers.slotTypes(slots) } : {}),
   };
