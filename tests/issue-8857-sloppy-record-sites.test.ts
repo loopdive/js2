@@ -280,7 +280,15 @@ describe("#8857 named sites of sloppy compact records", () => {
       const added = ["__sloppy_receiver", "__create_compact_record", "__fill_property_site", "__missed_owner_read"];
       expect(watFunctionNames(wat)).toEqual(expect.arrayContaining(added));
       expect(watCallTargets(wat, wat).filter((name) => name === "__bind_this")).toHaveLength(1);
-      expect(watCallTargets(wat, wat).filter((name) => name === "__sloppy_receiver").length).toBeGreaterThan(5);
+      // Three constructors and the two reachable name methods normalize once each.
+      const receivers = watFunctionNames(wat).flatMap((name) =>
+        watCallTargets(wat, watFunction(wat, name))
+          .filter((target) => target === "__sloppy_receiver")
+          .map(() => name),
+      );
+      expect(receivers).toEqual(expect.arrayContaining(["A", "B", "C"]));
+      expect(receivers).toHaveLength(5);
+      expect(new Set(receivers).size).toBe(5);
     },
     SLOW,
   );
