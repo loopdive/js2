@@ -37,8 +37,9 @@ It links libcrypto and libssl statically. WASI supplies locks and thread-local s
 pool, locked pages, dynamic providers or host configuration files. Entropy comes through
 `getentropy` and the existing host random service. A missing random word returns an I/O error.
 
-CPython's original `Modules/socketmodule.c` uses private IPv4 loopback sockets. Each interpreter
-has its own TCP listeners, UDP ports and bounded buffers. Bind to `127.0.0.1` or the guest wildcard.
+CPython's original `Modules/socketmodule.c` uses private IPv4 loopback sockets. Subinterpreters
+in the same WASI guest share its TCP listeners, UDP ports and bounded buffers.
+Bind to `127.0.0.1` or the guest wildcard.
 `localhost` names the guest. The resolver accepts numeric IPv4 addresses and the HTTP and HTTPS
 service names. Connections and datagrams can reach only that guest's loopback range. There is no
 host DNS lookup, host socket, external network access or IPv6 transport.
@@ -56,6 +57,13 @@ Before retrying a blocking operation, CPython's `PySSL_select` checks the curren
 because `os.set_blocking` on a duplicate can leave the socket object's timeout unchanged.
 The guest cannot access the host trust store. Supply trusted certificates to a verifying context
 with `load_verify_locations` or `create_default_context(cadata=...)`.
+
+The build compiles CPython's original `_interpreters`, `_interpqueues` and `_interpchannels` modules.
+`concurrent.interpreters.create()` gives a program a separate Python namespace and module state.
+Use `Interpreter.exec()` or `Interpreter.call()` to run code synchronously, exchange values through
+`create_queue()` and close the interpreter when finished. Queues and channels support nonblocking
+operations. The guest filesystem and descriptors belong to the process and remain shared.
+A subinterpreter does not provide a new security boundary or the ability to start a thread.
 
 WASI SDK 29 supplies pthread headers, locks and thread-local storage even in a single-threaded build.
 The guest's `pthread_create` always returns `ENOSYS`. The build adjusts CPython's `Include/pyport.h`

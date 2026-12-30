@@ -18,6 +18,7 @@ import {
   isLogicalAssignmentTarget,
   isStoreTarget,
   occurrenceIsWriteTarget,
+  outermostParenthesized,
   skipOuterExpressions,
   storedValue,
 } from "../../shared/binding-writes.js";
@@ -37,6 +38,17 @@ import {
   type KeyValues,
   type NameKnowledge,
 } from "../objects/key-values.js";
+
+/** (#8812) Whether `node` is the object of a member written or deleted there (`Object.extend = f`, `(Math).pow = f`). */
+export function writesMember(node: ts.Identifier): boolean {
+  const use = outermostParenthesized(node);
+  const access = use.parent;
+  return (
+    (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) &&
+    access.expression === use &&
+    occurrenceIsWriteTarget(access)
+  );
+}
 
 /** One store or definition: its receiver, its key and its value, each `undefined` where the source does not spell it. */
 interface MemberStore {
@@ -373,6 +385,8 @@ const namesWriter = (value: KeyValue): boolean => typeof value === "string" && i
 const namesPrototypeWriter = (value: KeyValue): boolean => typeof value === "string" && PROTOTYPE_WRITERS.has(value);
 
 interface RealmMemberFacts extends ComputedReadFacts {
+  /** Reaching stores before computed reads widen the set to include calls to unknown writers. */
+  readonly storeKeys?: ReadonlySet<string>;
   /** (#8890) An array that a constructor made is written by a key the source does not spell. */
   readonly writesArraysByKey: boolean;
 }
@@ -514,7 +528,11 @@ export function realmMemberFacts(
         keys.has("undefined") ||
         writes.some((write) => "replacesPrototype" in write || ("key" in write && write.key === "__proto__"));
       const missing = inheritsUnseen ? undefined : storedValues(stores.filter(mayStoreMissing));
-      return { ...computedReadFacts(computedKeys, bindings, keys, isTypedArray, missing), writesArraysByKey };
+      return {
+        ...computedReadFacts(computedKeys, bindings, keys, isTypedArray, missing),
+        storeKeys: keys,
+        writesArraysByKey,
+      };
     }
     rebound.forEach((name) => fresh.delete(name));
     replaced.forEach((name) => makers.delete(name));

@@ -8,7 +8,7 @@
     <title>js2wasm — npm package compatibility</title>
     <meta
       name="description"
-      content="Which real, pinned npm packages compile with js2wasm, how many of their tests pass, and how the compiled Wasm performs head-to-head against the same package running natively under Node."
+      content="Which pinned npm packages compile with js2wasm, how many tests pass, and how native executables, WasmGC and linear-memory WebAssembly compare with Node."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -201,11 +201,12 @@
       </div>
       <div>
         <h2>Performance</h2>
-        Charts show Wasm speed relative to the same pinned package in Node on a linear scale; the
+        The speed columns compare a native executable, WasmGC and linear-memory WebAssembly with the same package in
+        Node. Dynamic inputs arrive after compilation. A speed above
         <strong>Node 1×</strong>
-        line is the baseline. Every module runs without JavaScript code around it. Precompilation adds
-        compile-time-static inputs, which may be optimized away; with it off, inputs arrive after compilation. Static
-        and dynamic results stay separate. Values are medians of 9 warmed-up rounds.
+        means the compiled program ran faster. The charts show how that comparison changed over time. Turn on
+        precompilation to see separate WasmGC results for inputs known at compile time, which the compiler may optimize
+        away. Speed values are medians of nine warmed-up rounds.
       </div>
       <div>
         <h2>Divergences</h2>
