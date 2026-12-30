@@ -41,6 +41,7 @@ import {
 /** What a function has to know about the module around it. */
 export interface ModuleNames {
   readonly module: NativeModule;
+  readonly inlineSites: ReadonlySet<number> | undefined;
   readonly machine: Machine;
   /** How functions with this signature are called. */
   readonly convention: (type: number) => "fastcc" | "tailcc";
@@ -470,7 +471,8 @@ class FunctionTranslation {
     }
     const own = given(signature, operands, this.#machine.handed);
     own.lines.forEach((line) => this.#emit(line));
-    const call = `call ${convention} ${type} ${callee}(${own.text})`;
+    const inline = this.#names.inlineSites?.has(this.#code.pos) ? " alwaysinline" : "";
+    const call = `call ${convention} ${type} ${callee}(${own.text})${inline}`;
     let result = "";
     if (results.length) result = this.#define(call);
     else this.#emit(call);

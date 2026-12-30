@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { primitiveBaseMiss } from "./record-shadowing.js";
 import { liveDataKeys } from "./live-data-keys.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
-import {
-  guardsOrdinaryBase,
-  normalizedOwnRead,
-  type OwnDataReadSites,
-  profileOwnDataReads,
-} from "./inline-own-data-read.js";
-import { isLocalAccess, walkInstructionDag, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
+import { guardsOrdinaryBase, type OwnDataReadSites, profileOwnDataReads } from "./inline-own-data-read.js";
+import { isLocalAccess, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -44,7 +40,7 @@ import { inlineGuardedMethods, type InlinedGuardSites } from "./inline-guarded-m
 import { shareEmptyElements, specializeArrayReads } from "./array-reads.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
-import { localGet as local } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localGet as local, localTee } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { codeRows, contains, LOCAL_READS, mayContain, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
 
 interface ReadSlots {
@@ -108,7 +104,7 @@ function preparePropertyReads<
     return withoutSites();
 
   const getter = closed.functions[slots.get]!;
-  const [fast, ...slow] = getter.body;
+  const [fast] = getter.body;
   // A direct Get retains its receiver and needs no normalization.
   const receiverReads = (mod: M, layout: NativeReceiverSlots | undefined, fused?: number, trackParents = false) =>
     layout && !layout.recordsOnly
@@ -163,12 +159,6 @@ function preparePropertyReads<
     return withoutSites();
 
   if (!guardsOrdinaryBase(fast, objectTest.type)) return withoutSites();
-
-  let fastUsesReceiver = false;
-  walkInstructionDag<NeutralInstr>([fast], (op) => {
-    if (isLocalAccess(op) && op.index === 2) fastUsesReceiver = true;
-  });
-  if (fastUsesReceiver) return withoutSites();
 
   const helper = closed.functions.length;
   const helperType = entries.length;
@@ -249,15 +239,14 @@ function preparePropertyReads<
   // Parameter two is the mark of a fused read. Its former receiver moves to the first local.
   const shift = (ops: NeutralInstr[]): NeutralInstr[] =>
     ops.map((op) => (isLocalAccess(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
+  const absent = primitiveBaseMiss(layout, 4 + getter.locals.length);
   functions.push({
     name: "__get_with_property_read_base",
     typeIdx: helperType,
-    locals: [{ name: "originalReceiver", type: anyref }, ...getter.locals],
+    locals: [{ name: "originalReceiver", type: anyref }, ...getter.locals, ...absent.locals],
     body: [
-      ...shift([fast]),
       local(0),
-      { op: "local.set", index: 3 },
-      local(0),
+      localTee(3),
       objectTest,
       { op: "i32.eqz" },
       {
@@ -268,11 +257,12 @@ function preparePropertyReads<
           local(1),
           { op: "call", funcIdx: slots.normalize },
           { op: "local.set", index: 0 },
-          // The selected base can now have an own data hit. Keep the receiver in local 3.
-          ...shift(normalizedOwnRead(fast, getter)),
+          ...absent.body,
         ],
       },
-      ...shift(slow),
+      // The selected base can have inherited data or prove absence up to the realm root.
+      // The complete getter keeps the original receiver in local 3 for accessors.
+      ...shift(getter.body),
     ],
     exported: false,
   });
@@ -285,7 +275,7 @@ function preparePropertyReads<
   return { kind: "fused" as const, slots, helper, emitted, objectTest, receiverReads, layout, fast, getter, owners };
 }
 
-/** Move the source read's receiver selection behind the ordinary data-descriptor fast path. */
+/** Fuse receiver selection with the live data and prototype checks of the ordinary reader. */
 export function fusePropertyReads<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(

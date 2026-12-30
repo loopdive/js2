@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // WASI preview 1 has file types but no permission bits. Keep those on the guest inode and let
 // wasi-libc translate all other fields. stat, lstat and fstatat share the same underlying call.
+#include "streams.h"
 #include "files.h"
 #include "tree.h"
 
@@ -14,6 +15,7 @@
 static mode_t mask = 0022;
 
 __attribute__((export_name("umask"))) mode_t umask(mode_t mode) {
+  JS2_DESCRIPTORS();
   mode_t old = mask;
   mask = mode & 0777;
   return old;
@@ -50,6 +52,7 @@ int fchmodat(int fd, const char *path, mode_t mode, int flags) {
   char buffer[4096];
   fd = relative_to(fd, &path, buffer);
   if (fd < 0) return -1;
+  JS2_DESCRIPTORS();
   struct inode *inode = NULL;
   int error = js2_path_metadata(fd, path, !(flags & AT_SYMLINK_NOFOLLOW), &inode);
   return set_mode(error, inode, mode);
@@ -58,17 +61,19 @@ int fchmodat(int fd, const char *path, mode_t mode, int flags) {
 int chmod(const char *path, mode_t mode) { return fchmodat(AT_FDCWD, path, mode, 0); }
 
 int fchmod(int fd, mode_t mode) {
+  JS2_DESCRIPTORS();
   struct inode *inode = NULL;
   int error = js2_fd_metadata(fd, &inode);
   return set_mode(error, inode, mode);
 }
 
-/** WASI drops the creation mode. In this single-threaded guest the name cannot change between
- * the lookup and open. O_CREAT on an existing file must preserve its permissions. */
+/** Keep the lookup and open together. WASI drops the creation mode, and
+ * O_CREAT on an existing file must preserve its permissions. */
 static int open_file(int fd, const char *path, int flags, va_list args) {
   char buffer[4096];
   fd = relative_to(fd, &path, buffer);
   if (fd < 0) return -1;
+  JS2_DESCRIPTORS();
   struct inode *inode;
   bool creating = (flags & O_CREAT) && js2_path_metadata(fd, path, true, &inode) == ENOENT;
   int file = __wasilibc_nocwd_openat_nomode(fd, path, flags);
@@ -93,6 +98,7 @@ int open(const char *path, int flags, ...) {
 }
 
 int mkdirat(int fd, const char *path, mode_t mode) {
+  JS2_DESCRIPTORS();
   char buffer[4096];
   fd = relative_to(fd, &path, buffer);
   if (fd < 0 || __wasilibc_nocwd_mkdirat_nomode(fd, path) < 0) return -1;
@@ -117,6 +123,7 @@ static void report_mode(struct stat *info, int error, const struct inode *inode)
 int __real___wasilibc_nocwd_fstatat(int, const char *, struct stat *, int);
 __attribute__((export_name("__wasilibc_nocwd_fstatat")))
 int __wrap___wasilibc_nocwd_fstatat(int fd, const char *path, struct stat *info, int flags) {
+  JS2_DESCRIPTORS();
   int result = __real___wasilibc_nocwd_fstatat(fd, path, info, flags);
   if (!result) {
     struct inode *inode = NULL;
@@ -129,6 +136,7 @@ int __wrap___wasilibc_nocwd_fstatat(int fd, const char *path, struct stat *info,
 int __real_fstat(int, struct stat *);
 __attribute__((export_name("fstat")))
 int __wrap_fstat(int fd, struct stat *info) {
+  JS2_DESCRIPTORS();
   int result = __real_fstat(fd, info);
   if (!result) {
     struct inode *inode = NULL;

@@ -40,26 +40,51 @@ type Operands = Pick<BuiltinFunctionPrototypeOperands, "objectTypeIdx" | "entryT
 const NO: NeutralInstr[] = [i32Const(0), { op: "return" }];
 const refuseUnless = (test: readonly NeutralInstr[]): NeutralInstr[] => [...test, { op: "i32.eqz" }, ifEmpty(NO)];
 
-/** The property still holds the method. A deleted property stays unknown, whatever is written under its key later. */
-function requireMethod(d: Operands, { prototype, method, key, entry: kept }: WatchedMethod, entry: number) {
-  const search: NeutralInstr[] = [
-    globalGet(prototype),
-    ...asOrdinaryObject(d.objectTypeIdx),
-    ...key,
-    { op: "call", funcIdx: d.findOrdinary },
-    localTee(entry),
-    globalSet(kept),
-    localGet(entry),
-    { op: "object.is_null" },
-    ifEmpty(NO),
-  ];
+/** Entry identity survives rehashing. A delete marks the old entry even on reinsertion. */
+function liveDataEntry(
+  d: Operands,
+  kept: GlobalHandle,
+  entry: number,
+  find: readonly NeutralInstr[],
+  miss: NeutralInstr[],
+): NeutralInstr[] {
   return [
     globalGet(kept),
     localTee(entry),
     { op: "object.is_null" },
-    ifEmpty(search),
+    ifEmpty([...find, localTee(entry), globalSet(kept), localGet(entry), { op: "object.is_null" }, ifEmpty(miss)]),
     ...maskOwnDataEntryFlags(d.entryTypeIdx, entry),
-    ifEmpty(NO),
+    ifEmpty(miss),
+  ];
+}
+
+/** All callers read the same own key of this realm's Array constructor.
+ * Keep the entry, never its value. A null result retries the normal Get. */
+export function buildArrayTestRead(d: BuiltinFunctionPrototypeOperands, kept: GlobalHandle) {
+  const miss: NeutralInstr[] = [{ op: "value.null" }, { op: "return" }];
+  if (d.makesRealms) return { locals: [], body: miss };
+  const entry = 2;
+  const find: NeutralInstr[] = [localGet(0), localGet(1), { op: "call", funcIdx: d.findOwn }];
+  return {
+    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }] satisfies LocalDef[],
+    body: [
+      ...liveDataEntry(d, kept, entry, find, miss),
+      localGet(entry),
+      recordGet(d.entryTypeIdx, PROP_ENTRY_FIELD.value),
+      { op: "value.from_object" },
+    ] satisfies NeutralInstr[],
+  };
+}
+
+function requireMethod(d: Operands, { prototype, method, key, entry: kept }: WatchedMethod, entry: number) {
+  const find: NeutralInstr[] = [
+    globalGet(prototype),
+    ...asOrdinaryObject(d.objectTypeIdx),
+    ...key,
+    { op: "call", funcIdx: d.findOrdinary },
+  ];
+  return [
+    ...liveDataEntry(d, kept, entry, find, NO),
     ...refuseUnless([
       localGet(entry),
       recordGet(d.entryTypeIdx, PROP_ENTRY_FIELD.value),

@@ -1,7 +1,7 @@
 {
-  "generated": "2026-12-29",
+  "generated": "2026-12-30",
   "threshold": 1500,
-  "totalCeiling": 658154,
+  "totalCeiling": 662132,
   "files": {
     "src/compiler/early-errors/node-checks.ts": 1968,
     "src/frontend/python/staged/numpy/generated/sources.ts": 7118,
@@ -13,7 +13,7 @@
     "src/ir/prepared-program/program-source.ts": 1607,
     "src/ir/propagate.ts": 1517,
     "src/ir/runtime/manifest.ts": 2252,
-    "src/node-library/generated/node-files.ts": 2151,
+    "src/node-library/generated/node-files.ts": 2153,
     "src/runtime/contracts/native-realm-catalog.ts": 2288,
     "src/stdlib/generated/intl-library.ts": 1589,
     "src/stdlib/generated/python-library.ts": 5196

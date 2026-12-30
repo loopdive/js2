@@ -515,8 +515,8 @@ function defineEmitChar(E: RxEnv): void {
   });
 }
 
-// The queue emits a closed body through MATCH. A nested assertion has its own queued body,
-// so decline it here, along with captures, progress slots and every unfamiliar opcode.
+// A closed body through MATCH may contain an assertion proved independently.
+// Reject captures, progress slots and every unfamiliar opcode.
 const readOnlyOps = [
   ReOp.CHAR,
   ReOp.CHARI,
@@ -526,12 +526,13 @@ const readOnlyOps = [
   ReOp.BOL,
   ReOp.EOL,
   ReOp.WBOUND,
+  ReOp.LOOKAROUND,
   ReOp.SPLIT,
   ReOp.JMP,
   ReOp.MATCH,
 ].reduce((mask, op) => mask | (1 << op), 0);
 
-function markReadOnly(E: RxEnv, owner: X, L: Locals): X {
+function markReadOnly(E: RxEnv, owner: X, end: X, L: Locals): X {
   const pc = L.add("pc"),
     op = L.add("opcode"),
     mask = L.add("starts");
@@ -543,13 +544,16 @@ function markReadOnly(E: RxEnv, owner: X, L: Locals): X {
     sg(E, F_CTAB),
     mul(start, c(INSTR_WIDTH)),
     { cursor: pc, resume: L.add("resume"), budget: L.add("budget"), mask, ranges: op },
-    "lookahead",
+    { outer: L.add("outer") },
   );
   return block("unproven", [
     ...set(pc, start),
-    ...whileLoop("proof", lt(get(pc), sg(E, F_PC)), [
+    ...whileLoop("proof", lt(get(pc), end), [
       ...set(op, progGet(E, get(pc), 0)),
       ...brIf("unproven", or(geU(get(op), c(32)), eqz(and(c(readOnlyOps), shl(c(1), get(op)))))),
+      ...if_(eq(get(op), c(ReOp.LOOKAROUND)), [
+        ...brIf("unproven", eqz(and(progGet(E, get(pc), 2), c(LOOKAROUND_READ_ONLY)))),
+      ]),
       ...inc(pc),
     ]),
     ...set(mask, c(0)),
@@ -644,7 +648,19 @@ function defineDrain(E: RxEnv, prepared: boolean): void {
     const I = L.add("i");
     const SAVED = L.add("saved");
     const pend = (k: number): X => ag(E, sg(E, F_PEND), add(get(I), c(k)));
-    const proof = prepared ? markReadOnly(E, pend(1), L) : [];
+    // Each child was queued after its parent. In reverse order its flags are
+    // final, and the next body's start is the exclusive end of this one.
+    const proof = prepared
+      ? [
+          ...set(SAVED, sg(E, F_PC)),
+          ...whileLoop("proofs", get(I), [
+            ...inc(I, -3),
+            ...markReadOnly(E, pend(1), get(SAVED), L),
+            ...set(SAVED, progGet(E, pend(1), 1)),
+          ]),
+          ...markExcludedStarts(E, L),
+        ]
+      : [];
     return [
       ...whileLoop("queue", lt(get(I), sg(E, F_PENDLEN)), [
         ...patch(E, pend(1), 1, sg(E, F_PC)),
@@ -652,11 +668,10 @@ function defineDrain(E: RxEnv, prepared: boolean): void {
         ...restore(E, pend(2)),
         ...call(fn.emitNode, ST, pend(0)),
         ...emitV(E, ReOp.MATCH),
-        ...proof,
         ...restore(E, get(SAVED)),
         ...inc(I, 3),
       ]),
-      ...(prepared ? markExcludedStarts(E, L) : []),
+      ...proof,
     ];
   });
 }

@@ -16,8 +16,12 @@ const paths = readdirSync(folder, { recursive: true })
   .filter((path) => /\.(?:py|txt|css)$/.test(path) && !LEFT_OUT.test(path))
   .sort();
 const library = Object.fromEntries(paths.map((path) => [path, readFileSync(`${folder}/${path}`, "utf8")]));
-const settings = fileURLToPath(new URL("build_settings.py", import.meta.url));
-Object.assign(library, JSON.parse(execFileSync("python3.14", ["-I", settings, build], { encoding: "utf8" })));
+function generated(script, directory) {
+  const path = fileURLToPath(new URL(script, import.meta.url));
+  const options = { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 };
+  return JSON.parse(execFileSync("python3.14", ["-I", path, directory], options));
+}
+Object.assign(library, generated("build_settings.py", build), generated("package_tzdata.py", resolve(build, "..")));
 const text = Buffer.from(JSON.stringify(library));
 const { BROTLI_PARAM_LGWIN, BROTLI_PARAM_SIZE_HINT } = constants;
 const params = { [BROTLI_PARAM_LGWIN]: 24, [BROTLI_PARAM_SIZE_HINT]: text.length };

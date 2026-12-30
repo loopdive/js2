@@ -11,7 +11,8 @@ const signatures = new Map();
 // Three bits per value, result first. See scalar() in foreign-calls.c.
 const kinds = ["", "i32", "i64", "f32", "f64", "void"];
 for (const { name, kind, type } of WebAssembly.Module.exports(module)) {
-  if (kind === "memory") continue;
+  // The threaded SDK exports its worker entry even for this intermediate link.
+  if (kind === "memory" || (kind === "function" && name === "wasi_thread_start")) continue;
   if (!/^_?Py\w+$/.test(name) || !["function", "global"].includes(kind)) throw new Error(`Unexpected export ${name}`);
   symbols.push([name, kind === "function" ? "FUNCTION" : "DATA", type]);
   if (kind !== "function") continue;

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9659) Puts a check in front of a loop, and a copy of the loop behind each of its answers. */
-import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { type AllocSiteRegistry, forkAllocInInstr } from "../analysis/alloc-registry.js";
 import { LabelRanges, LoopCopy, OwnSlots, type CopyLabels, withoutInstructions } from "../analysis/loop-copies.js";
 import type { IrLoop } from "../analysis/slot-ssa.js";
 import type { StringFill } from "../analysis/string-fill.js";
@@ -16,7 +16,6 @@ import {
   type IrSlotDef,
 } from "../core/nodes.js";
 import { statementIf } from "../core/statements.js";
-import { forkAllocInInstr } from "./alloc-discipline.js";
 import type { EmitCheck } from "./bound-checks.js";
 import { fillString } from "./fill-string.js";
 import { renameInstrOperands } from "./inline-small.js";

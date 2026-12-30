@@ -328,7 +328,7 @@ function addBridge(
   queues: (word: RegExp) => boolean,
   { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
-  handles?: ReadonlySet<string>,
+  component?: import("../compiler/component/wrap.js").ComponentPlan["bridge"],
 ): { entry: string; scalarSignatures: CompileResult["exportSignatures"] } {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const linear = requestedCompileTarget(options) === "linear";
@@ -338,8 +338,9 @@ function addBridge(
     queues,
     options.jsStringBuiltins ? (linear ? "linearMailbox" : "mailbox") : linear ? "memory" : "packs",
     callsMain,
-    handles,
+    component,
   );
+  if (component?.declarations) program.files[program.entry] += "\n" + component.declarations;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
   const file = `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
   program.files[file] = entry + more;
@@ -584,7 +585,11 @@ async function prepareForIr(
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
   // A command has no page: what it asks of one is an error, not a call that no host answers.
   const { joined: page, warnings }: PageUse = isCommand ? { warnings: [] } : pageUse(ast, options.platform === "web");
-  const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
+  const provides = [
+    ...(component?.bridge?.names ?? []),
+    ...(library?.library.globals ?? []),
+    ...(program.onGlobalObject ?? []),
+  ];
   const joined = { page: page?.globals, library: provides };
   const unbridged = hasBridge(options) ? lost.filter(isFunction) : [];
   const lacks = options.ir ? [] : programLacks(ast, unbridged, joined, libraries);
@@ -668,7 +673,7 @@ async function prepareForIr(
         queues,
         { callsMain, more },
         intl ? { ...options, jsStringBuiltins: true } : options,
-        component?.handles,
+        component?.bridge,
       )
     : { entry: javaScript.entry, scalarSignatures: undefined };
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
@@ -746,7 +751,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     return componentFailure(given.entry, "WASI 0.1 is a core module and cannot provide a component or WIT");
   if (component && options.component === false)
     return componentFailure(given.entry, "WASI 0.2 and 0.3 require a component");
-  return compileWithThreads(given, { ...options, component }, compileOne);
+  return compileWithThreads(given, { ...options, component: options.component ?? component }, compileOne);
 }
 
 /** The API and generated helper both see the original Boolean slots of the bridge's numeric entry. */

@@ -16,7 +16,7 @@
 import { ASYNC_RUNTIME_FEATURES } from "../async-runtime-providers.js";
 import { asAsyncHandlerId, asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "../analysis/async-plan.js";
 import { asyncPlanLiveIn, handlerLiveValues, suspendLiveValues } from "../analysis/async-plan-graph.js";
-import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { type AllocSiteRegistry, forkAllocInInstr } from "../analysis/alloc-registry.js";
 import { generatorAbi, generatorRuntimeIntents } from "../analysis/generator-plan-abi.js";
 import { irAsyncPlanAwaitsNumber, type PlanCrossings } from "../analysis/promise-plan-abi.js";
 import { PLAN_FUNC_KIND, type IrAsyncHandler, type IrAsyncPlan } from "../core/async-plan.js";
@@ -24,7 +24,6 @@ import { frameFieldType, isNativeFrameValue } from "../core/frame-forms.js";
 import { overFrameFields } from "../core/frame-held-values.js";
 import { withOwnNumbers } from "../core/own-numbers.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
-import { forkAllocInInstr } from "../passes/alloc-discipline.js";
 import { inCarrierTypes } from "../program/dynamic-carrier-types.js";
 import {
   buildStateGraph,

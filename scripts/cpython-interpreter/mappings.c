@@ -2,6 +2,7 @@
 // Back the original CPython mmap module with guest memory. A shared region takes the place of
 // the corresponding range in the inode until its last view closes. No OS address is exposed.
 #define _GNU_SOURCE 1
+#include "streams.h"
 #include "mappings.h"
 
 #include <errno.h>
@@ -129,6 +130,7 @@ static void *failed(int error) {
 }
 
 void *mmap(void *hint, size_t size, int prot, int flags, int fd, off_t offset) {
+  JS2_DESCRIPTORS();
   if (!size || offset < 0 || offset % sysconf(_SC_PAGESIZE)) return failed(EINVAL);
   if ((flags & MAP_TYPE) != MAP_PRIVATE && (flags & MAP_TYPE) != MAP_SHARED) return failed(EINVAL);
   if (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) return failed(ENOTSUP);
@@ -170,6 +172,7 @@ static int flush(struct region *r) {
 }
 
 int msync(void *address, size_t size, int flags) {
+  JS2_DESCRIPTORS();
   if ((uintptr_t)address % sysconf(_SC_PAGESIZE) == 0) {
     for (struct mapping *v = mappings; v; v = v->next) {
       uintptr_t start = (uintptr_t)address - (uintptr_t)v->bytes;
@@ -187,6 +190,7 @@ static struct mapping **find_mapping(void *address, size_t size) {
 }
 
 int munmap(void *address, size_t size) {
+  JS2_DESCRIPTORS();
   struct mapping **slot = find_mapping(address, size);
   struct mapping *view = *slot;
   if (!view) {
@@ -216,6 +220,7 @@ int munmap(void *address, size_t size) {
 /** Only mmapmodule.c uses this in place of its pre-remap ftruncate. Check the descriptor
  * here but defer changing the file until we know the new window can be installed. */
 int js2_check_resize(int fd, off_t size) {
+  JS2_DESCRIPTORS();
   struct file *entry;
   int error = size < 0 ? EINVAL : js2_mapping_file(fd, true, &entry);
   if (!error) return 0;
@@ -224,6 +229,7 @@ int js2_check_resize(int fd, off_t size) {
 }
 
 void *mremap(void *address, size_t old, size_t size, int flags, ...) {
+  JS2_DESCRIPTORS();
   struct mapping *view = *find_mapping(address, old);
   if (!size || !view || flags != MREMAP_MAYMOVE) return failed(EINVAL);
   struct region *r = view->shared;

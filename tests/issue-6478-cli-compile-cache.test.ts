@@ -15,7 +15,7 @@ function runCli(env: Record<string, string | undefined>): Uint8Array {
   const dir = mkdtempSync(join(tmpdir(), "js2wasm-6478-"));
   const input = join(dir, "sample.ts");
   writeFileSync(input, SOURCE);
-  execFileSync(process.execPath, [CLI, input, "-O0", "-o", dir, "-q"], {
+  execFileSync(process.execPath, [CLI, input, "--standalone", "-O0", "-o", dir, "-q"], {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, ...env } as NodeJS.ProcessEnv,
     timeout: 120_000,

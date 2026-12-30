@@ -9,29 +9,13 @@
 //
 // `retireAllocsIn` walks an instr (and its nested control-flow bodies) and
 // retires every `alloc` id it carries. It is the workhorse for rule 3; the
-// clean-up passes use `dropInstruction` of the packed form for it. `forkAllocsIn` is the inline/monomorphize
+// clean-up passes use `dropInstruction` of the packed form for it. `forkAllocInInstr` is the inline/monomorphize
 // path: a statically-duplicated allocation is a genuinely distinct runtime
 // allocation, so a clone gets a FRESH id (kind/type copied from the source
 // site) rather than sharing the original's id.
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { type AllocSiteId, type IrInstr, forEachNestedBuffer } from "../nodes.js";
-
-/**
- * Inline/monomorphize path — a statically-duplicated allocation is a distinct
- * runtime allocation, so its clone gets a FRESH id (kind/type copied from the
- * source site). Returns `instr` unchanged when there is no registry or the
- * instr carries no `alloc`. This forks only the current instruction's site.
- * A pass copying an instruction tree calls it once per copied instruction.
- */
-export function forkAllocInInstr(instr: IrInstr, registry: AllocSiteRegistry | undefined): IrInstr {
-  if (!registry) return instr;
-  if (instr.alloc === undefined) return instr;
-  const site = registry.resolve(instr.alloc);
-  if (site === null) return instr; // retired/aliased — leave as-is, checker will flag if truly wrong
-  const fresh = registry.fresh(site.kind, site.type, site.origin);
-  return { ...instr, alloc: fresh };
-}
 
 /** Walk an instr + nested bodies, yielding every `alloc` id present. */
 export function* allocIdsIn(instr: IrInstr): Iterable<AllocSiteId> {

@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Canonical memory ↔ the IR value bridge's numeric handles. No host calls. */
 import { VALUE_BRIDGE_PREFIX as B, VALUE_KIND, VALUES_END } from "../../shared/contracts/value-bridge-abi.js";
-import { layout, tuple } from "./layout.js";
-import type { Value } from "./world.js";
+import { layout, tuple, load, store } from "./layout.js";
+import { UTF8 } from "./utf8.js";
+import type { Value } from "./types.js";
 
 export function coreImport(name: string, local: string, count: number, result = true): string {
   return `(import "__main_module__" "${name}" (func $${local} (param ${"f64 ".repeat(count)}) ${result ? "(result f64)" : ""}))`;
@@ -15,6 +16,18 @@ export const BRIDGE_IMPORTS = [
     coreImport(B + n, n, 1),
   ),
   ...["get", "at"].map((n) => coreImport(B + n, n, 2)),
+  ...["low", "high", "watch_task", "completed", "settle", "next_item", "char", "codepoint"].map((n) =>
+    coreImport(B + n, n, 1),
+  ),
+  coreImport(B + "wide", "wide", 2),
+  coreImport(B + "failure", "failure", 2),
+  coreImport(B + "acquire", "acquire", 3),
+  coreImport(B + "transfer", "transfer", 3),
+  coreImport(B + "publish", "publish", 1),
+  coreImport(B + "lookup", "lookup", 1),
+  coreImport(B + "destroy", "destroy", 1, false),
+  coreImport(B + "mark", "mark", 0),
+  coreImport(B + "remaining", "remaining", 0),
   coreImport(VALUES_END, "release", 1, false),
   coreImport(B + "text_start", "text_start", 1, false),
   coreImport(B + "text_put", "text_put", 2, false),
@@ -32,8 +45,32 @@ const each = (body: string) => `
     (local.set $i (i32.add (local.get $i) (i32.const 1)))
     (br $more)))`;
 
+function bridgeKind(type: Value) {
+  switch (type.kind) {
+    case "char":
+    case "enum":
+      return "string";
+    case "numeric":
+      return type.name.endsWith("64") ? "bigint" : "number";
+    case "tuple":
+    case "list":
+      return "array";
+    case "handle":
+    case "flags":
+    case "record":
+    case "variant":
+      return "object";
+    default:
+      return type.kind;
+  }
+}
+
 /** One reader and writer per value shape. A list invokes the element functions in a loop. */
 export class ValueCode {
+  constructor(
+    private readonly guest: ReadonlySet<string>,
+    private readonly utf8: boolean,
+  ) {}
   readonly functions: string[] = [];
   private readonly names = new Map<Value | string, number>();
 
@@ -56,8 +93,7 @@ export class ValueCode {
     const id = this.names.size;
     this.names.set(type, id);
     const [read, write] = this.bodies(type);
-    const kind =
-      type.kind === "record" || type.kind === "variant" ? "object" : type.kind === "list" ? "array" : type.kind;
+    const kind = bridgeKind(type);
     const check =
       kind === "option"
         ? ""
@@ -71,6 +107,77 @@ export class ValueCode {
 
   private bodies(type: Value): [string, string] {
     switch (type.kind) {
+      case "char":
+        return [
+          "(call $char (f64.convert_i32_u (i32.load (local.get $p))))",
+          "(i32.store (local.get $p) (i32.trunc_f64_u (call $codepoint (local.get $v))))",
+        ];
+      case "flags": {
+        const read = ["(local.set $v (call $object))"];
+        const write = [`(memory.fill (local.get $p) (i32.const 0) (i32.const ${layout(type).size}))`];
+        for (const [i, field] of type.fields.entries()) {
+          const ptr = at(Math.floor(i / 8));
+          const mask = 1 << (i % 8);
+          const key = this.key(field.key);
+          const byte = `(i32.load8_u ${ptr})`;
+          read.push(
+            `(call $set (local.get $v) ${key} (call $from_boolean (f64.convert_i32_u (i32.and ${byte} (i32.const ${mask})))))`,
+          );
+          const bit = `(call $number (call $get (local.get $v) ${key}))`;
+          write.push(
+            `(i32.store8 ${ptr} (i32.or ${byte} (select (i32.const ${mask})(i32.const 0)(f64.eq ${bit} (f64.const 1)))))`,
+          );
+        }
+        return [read.join(" ") + " (local.get $v)", write.join(" ")];
+      }
+      case "numeric": {
+        const { size, slots } = layout(type);
+        const signed = type.name.startsWith("s");
+        const core = slots[0]!;
+        if (core === "i64")
+          return [
+            `(call $wide (f64.convert_i32_${signed ? "s" : "u"} (i32.load offset=4 (local.get $p))) (f64.convert_i32_u (i32.load (local.get $p))))`,
+            `(i32.store (local.get $p) (i32.trunc_f64_u (call $low (local.get $v))))
+           (i32.store offset=4 (local.get $p) (i32.trunc_f64_u (call $high (local.get $v))))`,
+          ];
+        const lift = core === "f32" ? "f64.promote_f32" : signed ? "f64.convert_i32_s" : "f64.convert_i32_u";
+        const lower = core === "f32" ? "f32.demote_f64" : signed ? "i32.trunc_f64_s" : "i32.trunc_f64_u";
+        return [
+          `(call $from_number (${lift} (${load(core, size, signed)} (local.get $p))))`,
+          `(${store(core, size)} (local.get $p) (${lower} (call $number (local.get $v))))`,
+        ];
+      }
+      case "handle": {
+        if (this.guest.has(type.name)) {
+          const handle = "(i32.load (local.get $p))";
+          const rep = type.borrow ? handle : `(call $rep${type.id} ${handle})`;
+          return [
+            `(call $lookup (f64.convert_i32_u ${rep})) ${type.borrow ? "" : "(call $drop" + type.id + " " + handle + ")"}`,
+            `(i32.store (local.get $p) (call $newResource${type.id} (i32.trunc_f64_u (call $publish (local.get $v)))))`,
+          ];
+        }
+        const id = `(f64.const ${type.id})`,
+          borrow = `(f64.const ${Number(type.borrow)})`;
+        return [
+          `(call $acquire ${id} (f64.convert_i32_u (i32.load (local.get $p))) ${borrow})`,
+          `(i32.store (local.get $p) (i32.trunc_f64_u (call $transfer (local.get $v) ${id} ${borrow})))`,
+        ];
+      }
+      case "tuple": {
+        const { offsets } = tuple(type.items);
+        const read = ["(local.set $v (call $array))"];
+        const write = [
+          `(if (f64.ne (call $count (local.get $v)) (f64.const ${type.items.length})) (then unreachable))`,
+        ];
+        type.items.forEach((item, i) => {
+          const ptr = at(offsets[i]!);
+          const id = this.id(item);
+          read.push(`(call $push (local.get $v) (call $read${id} ${ptr}))`);
+          write.push(`(call $write${id} ${ptr} (call $at (local.get $v) (f64.const ${i})))`);
+        });
+        return [read.join(" ") + " (local.get $v)", write.join(" ")];
+      }
+
       case "number":
         return [
           "(call $from_number (f64.load (local.get $p)))",
@@ -92,15 +199,23 @@ export class ValueCode {
             (else (i32.store8 (local.get $p) (i32.const 1)) (call $write${id} ${payload} (local.get $v))))`,
         ];
       }
+      case "enum":
       case "variant": {
         const payload = at(layout(type).alignment);
-        const tagKey = this.key("tag");
-        const valKey = this.key("val");
-        const read = ["(local.set $v (call $object))"];
-        const write = [`(local.set $n (i32.trunc_f64_u (call $text_open (call $get (local.get $v) ${tagKey}))))`];
+        const enumeration = type.kind === "enum";
+        const tagKey = enumeration ? "" : this.key("tag");
+        const valKey = enumeration ? "" : this.key("val");
+        const read = enumeration ? [] : ["(local.set $v (call $object))"];
+        const tag = enumeration ? "(local.get $v)" : `(call $get (local.get $v) ${tagKey})`;
+        const write = [`(local.set $n (i32.trunc_f64_u (call $text_open ${tag})))`];
         for (const [i, arm] of type.cases.entries()) {
           const id = arm.payload && this.id(arm.payload);
-          read.push(`(if (i32.eq (i32.load8_u (local.get $p)) (i32.const ${i})) (then
+          if (enumeration)
+            read.push(
+              `(if (i32.eq (i32.load8_u (local.get $p)) (i32.const ${i})) (then (return ${this.key(arm.tag)})))`,
+            );
+          else
+            read.push(`(if (i32.eq (i32.load8_u (local.get $p)) (i32.const ${i})) (then
             (call $set (local.get $v) ${tagKey} ${this.key(arm.tag)})
             ${id === undefined ? "" : `(call $set (local.get $v) ${valKey} (call $read${id} ${payload}))`}
             (return (local.get $v))))`);
@@ -133,6 +248,10 @@ export class ValueCode {
       }
       case "list":
       case "string": {
+        if (type.kind === "string" && this.utf8) {
+          if (!this.functions.includes(UTF8)) this.functions.push(UTF8);
+          return ["(call $decode (local.get $p))", "(call $encode (local.get $p) (local.get $v))"];
+        }
         // Canonical UTF-16 counts code units, exactly what text_start and text_open use.
         const string = type.kind === "string";
         const stride = string ? 2 : layout(type.element).size;

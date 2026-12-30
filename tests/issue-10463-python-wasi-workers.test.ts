@@ -13,8 +13,8 @@ const MEMORY = '(import "env" "memory" (memory 1 4 shared))';
 const SPAWN = '(import "wasi" "thread-spawn" (func $spawn (param i32) (result i32)))';
 const WAIT = "(drop (memory.atomic.wait32 (i32.const 0) (i32.const 0) (i64.const -1)))";
 
-function program(main: string, thread: string) {
-  return `(module ${MEMORY} ${SPAWN}
+function program(main: string, thread: string, fields = "") {
+  return `(module ${MEMORY} ${SPAWN} ${fields}
     (export "memory" (memory 0))
     (func (export "__module_init") ${main})
     (func (export "wasi_thread_start") (param $id i32) (param $arg i32) ${thread})
@@ -43,7 +43,7 @@ const NESTED = program(
 );
 
 // Run with the same TypeScript loader as scripts/check-cpython.mjs. A leaked worker keeps this process alive.
-async function run(wat: string, { timeout = 10000, twice = false, preload = "" } = {}) {
+async function run(wat: string | Uint8Array, { timeout = 10000, twice = false, preload = "" } = {}) {
   const script = `
     (async()=>{
       const {wasmRunner} = await import("./tests/dogfood/cpython/targets.mjs");
@@ -56,7 +56,7 @@ async function run(wat: string, { timeout = 10000, twice = false, preload = "" }
   const args = ["--import", "tsx"];
   if (preload) args.push("--import", "data:text/javascript," + encodeURIComponent(preload));
   const result = spawnSync(process.execPath, [...args, "-e", script], {
-    input: await assemble(wat),
+    input: typeof wat === "string" ? await assemble(wat) : wat,
     encoding: "utf8",
     timeout: 20000,
     killSignal: "SIGKILL",
@@ -68,6 +68,91 @@ async function run(wat: string, { timeout = 10000, twice = false, preload = "" }
 
 it("starts a grandchild while the root waits and isolates consecutive invocations", async () => {
   expect(await run(NESTED, { twice: true })).toBe("2238\n2238");
+}, 30000);
+
+// The root stays in Wasm while its peer grows the shared memory. A blocking
+// wait can refresh the engine's bounds and hide the stale-page problem.
+function afterGrowth(main: string) {
+  return program(
+    `(local $count i32)
+     (drop (call $spawn (i32.const 0)))
+     (loop $spin (br_if $spin (i32.eqz (i32.atomic.load (i32.const 0)))))
+     ${main}`,
+    `(if (i32.ne (memory.grow (i32.const 1)) (i32.const 1)) (then unreachable))
+     (i32.store8 (i32.const 65540) (i32.const 6))
+     (i32.atomic.store (i32.const 0) (i32.const 1))`,
+    '(data "\\08\\01")',
+  );
+}
+
+it.each([
+  ["size", "(i32.store8 (i32.const 4) (memory.size))", "2000"],
+  ["copy source", "(memory.copy (i32.const 4) (i32.const 65540) (i32.const 1))", "6000"],
+  [
+    "copy destination",
+    `
+    (i32.store8 (i32.const 5) (i32.const 3))
+    (memory.copy (i32.const 131071) (i32.const 5) (i32.const 1))
+    (i32.store8 (i32.const 4) (i32.load8_u (i32.const 131071)))`,
+    "3300",
+  ],
+  [
+    "fill",
+    `
+    (memory.fill (i32.const 65535) (i32.const 7) (i32.const 3))
+    (memory.copy (i32.const 65536) (i32.const 65535) (i32.const 4))
+    (memory.copy (i32.const 4) (i32.const 65536) (i32.const 4))`,
+    "7770",
+  ],
+  [
+    "passive data",
+    `
+    (memory.init 0 (i32.const 65536) (i32.const 0) (i32.const 2))
+    (memory.copy (i32.const 4) (i32.const 65536) (i32.const 2))`,
+    "8100",
+  ],
+])(
+  "observes a worker's new page in %s without another host call",
+  async (_, body, expected) => {
+    expect(await run(afterGrowth(body))).toBe(expected);
+  },
+  30000,
+);
+
+it("evaluates operands once and checks even an empty range against the actual end", async () => {
+  const wat = afterGrowth(`
+    (memory.copy (i32.const 4) (i32.const 65540)
+      (local.tee $count (i32.add (local.get $count) (i32.const 1))))
+    (i32.store8 (i32.const 5) (local.get $count))
+    (memory.fill (i32.const 131072) (i32.const 0) (i32.const 0))`);
+  expect(await run(wat)).toBe("6100");
+  expect(await run(wat.replace("131072", "131073"))).toContain("out of bounds");
+  const pastEnd = afterGrowth("(memory.copy (i32.const 131071) (i32.const 0) (i32.const 2))");
+  expect(await run(pastEnd)).toContain("out of bounds");
+}, 30000);
+
+it("keeps scratch locals separate from parameters and existing locals", async () => {
+  const wat = program(
+    `(drop (call $spawn (i32.const 5))) ${WAIT}`,
+    `(local $value i64)
+     (local.set $value (i64.const 3))
+     (memory.fill (i32.const 4) (i32.const 1) (i32.const 4))
+     (i32.store8 (i32.const 4) (local.get $id))
+     (i32.store8 (i32.const 5) (local.get $arg))
+     (i32.store8 (i32.const 6) (i32.wrap_i64 (local.get $value)))
+     (i32.atomic.store (i32.const 0) (i32.const 1))
+     (drop (memory.atomic.notify (i32.const 0) (i32.const 1)))`,
+  );
+  expect(await run(wat)).toBe("2531");
+}, 30000);
+
+it("rejects a guest access to what would become a scratch local", async () => {
+  const wat = program("(local i32) (memory.fill (i32.const 4) (local.get 0) (i32.const 1))", "");
+  const binary = Buffer.from(await assemble(wat));
+  const read = binary.indexOf(Buffer.from([0x20, 0, 0x41, 1, 0xfc, 11]));
+  expect(read).toBeGreaterThan(0);
+  binary[read + 1] = 1;
+  expect(await run(binary)).toContain("Invalid shared WASI program");
 }, 30000);
 
 it("propagates a worker trap even if the root is blocked", async () => {

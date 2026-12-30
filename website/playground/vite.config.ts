@@ -6,6 +6,7 @@ import { compilerBundlePlugin } from "./vite-plugin-compiler-bundle.js";
 import { adrPlugin } from "./vite-plugin-adr.js";
 import { dashboardPlugin } from "./vite-plugin-dashboard.js";
 import { oneWorkerAtATime } from "./vite-plugin-one-worker-at-a-time.js";
+import { workerScriptAlone } from "./vite-plugin-worker-script-alone.js";
 
 const projectRoot = resolve(import.meta.dirname, "../..");
 const websiteRoot = resolve(import.meta.dirname, "..");
@@ -72,7 +73,7 @@ export default defineConfig(async () => {
         ],
       },
     },
-    worker: { format: "es", plugins: () => [oneWorkerAtATime()] },
+    worker: { format: "es", plugins: () => [oneWorkerAtATime(), workerScriptAlone()] },
     build: {
       // Absolute so the artifact lands at <repo-root>/dist/playground even
       // though `root` is website/ (dist/ stays at the repo root).
@@ -83,6 +84,7 @@ export default defineConfig(async () => {
         input: {
           index: resolve(import.meta.dirname, "../index.html"),
           gettingStarted: resolve(websiteRoot, "getting-started/index.html"),
+          python: resolve(websiteRoot, "python/index.html"),
           playground: resolve(import.meta.dirname, "index.html"),
           packageSandbox: resolve(websiteRoot, "demos/package-sandbox/index.html"),
           notebook: resolve(websiteRoot, "demos/notebook/index.html"),
