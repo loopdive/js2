@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
+import { arrayBrand } from "./builtin-method-algorithms.js";
 import { brandedRecord } from "./dynamic-builtin-methods.js";
 import { tagOr } from "./dynamic-object-tag.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -32,7 +32,7 @@ export function proxyTag(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValue
   const builtinTag = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind === "function") return named("Function")(r);
     const array = b.fresh();
-    return [...arrayBrandOfKind(b, base, kind)(array), b.branch(array, named("Array"), unlessArray, r, CARRIER)];
+    return [...arrayBrand(b, base, [kind])(array), b.branch(array, named("Array"), unlessArray, r, CARRIER)];
   };
   const ordinaryGet =
     (key: IrValueId) =>

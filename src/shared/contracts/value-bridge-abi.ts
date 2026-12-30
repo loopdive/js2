@@ -40,6 +40,9 @@ export const FREEZE_BUILT_INS = `${VALUE_BRIDGE_PREFIX}freeze_built_ins`;
 export const MARK_HARDENED = `${VALUE_BRIDGE_PREFIX}mark_hardened`;
 export const UNMARK_HARDENED = `${VALUE_BRIDGE_PREFIX}unmark_hardened`;
 
+/** (#10336) Defines an own enumerable data field of a new record without calling an inherited setter. */
+export const DEFINE_RECORD_FIELD = `${VALUE_BRIDGE_PREFIX}set`;
+
 /** (#9300) The IR path lowers calls of these names as the realm's operations on the units of a string. */
 export const TEXT_CALLS = {
   /** `(length) -> string`: a string that is still to be filled. */

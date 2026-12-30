@@ -39,6 +39,7 @@ function linkedPart(library, modules) {
 const LIBRARIES = {
   console: {
     CONSOLE_TASKS: ["tasks"],
+    CONSOLE_ASSERT: ["assert"],
     CONSOLE_INSPECTION: [
       ...[
         "text",
@@ -120,6 +121,7 @@ const LIBRARIES = {
     PLACES: ["places"],
     FILES: ["files"],
     ENVIRONMENT: ["environment"],
+    EXIT_COMMAND: ["exit-command"],
     ENDING: ["ending"],
     OUTPUT: ["output"],
     INPUT: ["input"],

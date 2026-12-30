@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 
+import { NPM_COMPAT_PERF_SPECS } from "./npm-compat-perf-specs.mjs";
 import { STANDALONE_COMPILE_OVERRIDES } from "./upstream-standalone-lane.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -75,6 +76,13 @@ export const PACKAGE_ENTRY_COMPILE_OPTIONS = Object.freeze({
   performanceReport: false,
 });
 
+/** Use the same isolated storage for entry, workload and performance probes. */
+export function packageEntryCompileOptions(name, privateFs = true) {
+  return NPM_COMPAT_PERF_SPECS[name]?.privateFs === true
+    ? { ...PACKAGE_ENTRY_COMPILE_OPTIONS, privateFs, platform: NPM_COMPAT_PERF_SPECS[name].platform }
+    : PACKAGE_ENTRY_COMPILE_OPTIONS;
+}
+
 /** `hostBridge: "off"` leaves out the exports that JavaScript would call with objects. The suites import them. */
 const NOT_EXPORTED = /^js2 does not export /;
 
@@ -84,10 +92,24 @@ export const PACKAGE_ENTRY_LIMITS = Object.freeze({
   nodeArgs: Object.freeze(["--max-old-space-size=12288", "--stack-size=4000"]),
 });
 
-export function createPackageEntryHarness({ name, setup, issue = null, timeoutMs = PACKAGE_ENTRY_LIMITS.timeoutMs }) {
+/**
+ * (#10484) V8 collects garbage only as the heap nears its limit, and the compiler keeps up to 4 GB outside of that heap:
+ * for the largest package that is more than a CI runner of 16 GB has. This holds garbage at 15% of what is alive, and
+ * the compile takes about a sixth longer.
+ */
+const TIGHT_HEAP = "--heap-growing-percent=15";
+
+/** The limits of a package, whose catalog entry may ask for more time or for a tight heap. */
+export function packageEntryLimits({ timeoutMs = PACKAGE_ENTRY_LIMITS.timeoutMs, tightHeap = false } = {}) {
+  const { nodeArgs } = PACKAGE_ENTRY_LIMITS;
+  return { timeoutMs, nodeArgs: tightHeap ? [...nodeArgs, TIGHT_HEAP] : nodeArgs };
+}
+
+export function createPackageEntryHarness({ name, setup, issue = null, limits = PACKAGE_ENTRY_LIMITS }) {
+  const { timeoutMs, nodeArgs } = limits;
   return async function runHarness({ quiet = false } = {}) {
     const log = quiet ? () => {} : (...values) => console.log(...values);
-    const { entryModulePath, entryExists = true, version, pin } = setup();
+    const { entryModulePath, entryExists = true, version, pin, privateFs } = setup();
     const started = performance.now();
     log(`[dogfood] ${name}@${version} — compileProject(${pin.entryModule}) with ${timeoutMs}ms budget`);
 
@@ -95,12 +117,12 @@ export function createPackageEntryHarness({ name, setup, issue = null, timeoutMs
       ? spawnSync(
           process.execPath,
           [
-            ...PACKAGE_ENTRY_LIMITS.nodeArgs,
+            ...nodeArgs,
             "--import",
             "tsx",
             COMPILE_PROJECT_PROBE,
             entryModulePath,
-            JSON.stringify(PACKAGE_ENTRY_COMPILE_OPTIONS),
+            JSON.stringify(packageEntryCompileOptions(name, privateFs)),
           ],
           {
             cwd: join(HERE, "../.."),

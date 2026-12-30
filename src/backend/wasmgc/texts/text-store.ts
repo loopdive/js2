@@ -32,8 +32,8 @@ export function storeTexts(texts: Iterable<string>): TextStore {
   return { bytes, places };
 }
 
-/** Texts are compared by pieces of this length first. */
-const PIECE = 32;
+/** Texts are compared by pieces of this length first, so a text that is part of another has to be twice as long to be found. */
+const PIECE = 16;
 /** A piece that a text repeats is looked at in so many places. A text that is not found is only stored twice. */
 const MOST_PLACES = 64;
 

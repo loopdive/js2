@@ -68,7 +68,7 @@ classic endpoint (`gh api repos/loopdive/js2wasm/branches/main/protection`) answ
 | Check name                          | Workflow file                           | What it gates                                                                                                                                                                                                                                                                                |
 | ----------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cheap gate (main-ancestor + lint)` | `.github/workflows/test262-sharded.yml` | fast pre-flight: lint + typecheck on the PR branch (cheap reject before running the test262 matrix)                                                                                                                                                                                          |
-| `merge shard reports`               | `.github/workflows/test262-sharded.yml` | **merge queue (#7551):** the current-edition gate — fails on any pass → not-pass of the editions through `gatedThrough` against the base commit's measurement (a first `compile_timeout` is listed, not gated, #7537). Not produced on push, schedule and dispatch — see §3 |
+| `merge shard reports`               | `.github/workflows/test262-sharded.yml` | **Merge queue (#7551, #10335)** checks every numbered ES edition against the base commit's measurement. A confirmed pass → non-pass fails the gate. First compile timeouts go on watch (#7537). See §3. |
 | `quality`                           | `.github/workflows/ci.yml`              | lint, format check, typecheck, source ratchets, planning-artifact regen, issue integrity (#1616) on the merged tree; merge queue and push only (#7558 — the stale-base dup-ID check #2530 moved to the pre-push hook); runs as parallel `quality-lane` jobs that `quality` aggregates (#7563)                         |
 | `equivalence-gate`                  | `.github/workflows/ci.yml`              | merges the equivalence shards and fails if the shard baseline regresses                                                                                                                                                                                                                      |
 | `check for test262 regressions`     | `.github/workflows/test262-sharded.yml` | green no-op since the JS-host Test262 lane retired (#8057). It stays required and always publishes its context; the gate is `merge shard reports` |
@@ -90,10 +90,41 @@ only (detected after merge). A failure here does not block a merge.
 | ---------------------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `linear-tests`                                             | `.github/workflows/ci.yml`                    | Runs the linear-backend (`tests/linear-*.test.ts`) and SIMD (`tests/simd*.test.ts`) suites — the 20 files that had no CI job before #2139. **Documented as required until 2026-08-01 while never being in the ruleset (#3934).** `ci.yml`'s own `changes` job already treats it as optional (it skips it on docs-only PRs). If it should gate, promote it deliberately — ruleset and this document together.                                                                                          |
 | `issue-tests`                                              | `.github/workflows/ci.yml`                    | #4448 — runs the `tests/issue-*.test.ts` and `tests/ir/*.test.ts` files the PR itself touches, plus the pinned set in `scripts/select-changed-issue-tests.mjs`. Until this existed, NO check ran that suite at all: `equivalence-gate` runs `tests/equivalence/`, `quality` runs lint/ratchets/named files, the test262 jobs run conformance, `linear-tests` runs the linear subset. A file could therefore be **born red** (#4430's `issue-3529-selector-preclaim` was) or go red later (`6203320a` reddened three of its tests, invisibly, for two days). Not required, and split in two: the **pinned** step is fatal (those files are verified green on main, so a failure is a real regression), the **changed** step is `continue-on-error` because the suite is **not clean on main today** (a #4448 sample found 8 pre-existing failures across `issue-3522-ir-class-compile-once`, `issue-3529-dataflow-outcomes`, `issue-3529-integration-preflight`) and a red non-required check makes the PR `UNSTABLE`, which `auto-enqueue` skips outright (#3878/#3904) — stranding a PR behind an already-red test would be worse than the gap being closed. Grow the pinned list as files are verified green; promote the job to required once the suite is clean. **#3521 R2-T1** added `tests/ir/*.test.ts` to the advisory selector and pinned six R2-named files there (`fnctor-abi`, `fnctor-admission`, `fnctor-argument-projection`, `fnctor-producer`, `inline-small`, `phase3c` — 44.8 s together, measured 2026-09-02); the directory had no selector match at all, which is how `cb733cde37` and `0f42c1fde4` reddened two files unseen. Both of those commits are src-only, so it is the **pinned** half that catches that shape; the advisory half selects on changed *test* paths, so a src-only PR that reddens one of the 13 unpinned green files is still invisible. It stays non-required: `tests/ir/counted-string-append-provenance.test.ts` (13/29, #3518) is still red on main. **#6783** supersedes both halves once `scripts/issue-tests-baseline.json` is seeded: `issue-tests-gate` (next row) runs every one of these files fatally; until then the changed step stays advisory.                                     |
-| `root-suite / issue-tests-gate` (+ `issue-tests-shard (1..12)`) | `.github/workflows/root-suite.yml`, called by `ci.yml` | #6783 — the **whole** root suite (`tests/*.test.ts` minus `linear-*`/`c-abi`/`simd*`, the test262 chunk/shard runners and issue-6915, which runs only under its provenance parent from `scripts/hooks/changed-root-tests.sh` when a change touches it, plus `tests/ir/*.test.ts`; ~4,400 files) as a per-file known-failures ratchet, `scripts/known-failures-gate.mjs` against `scripts/issue-tests-baseline.json`. Sharded 12 ways (#7860; `equivalence-gate` style, #6785); a missing, duplicated, cross-commit or incomplete partial, or a file that reached no report, fails it, in seed mode too, on a push to main (#7860; advisory in the merge queue, where a failure would auto-park the PR). **When it runs (#8546):** on main one run at a time, a waiting merge is replaced by a newer one; in the merge queue only once the baseline is seeded. **REQUIRED-AFTER-SEEDING** — see §7: until the post-merge bank seeds the baseline it runs in seed mode (prints the proposed red list and exits 0 unless the run cannot be scored; the shard step is `continue-on-error`), so it cannot make a PR `UNSTABLE`; from the first seeded commit it enforces. |
+| `root-suite / issue-tests-gate` | `.github/workflows/root-suite.yml`, called by `ci.yml` | #6783, #10427 — `scripts/known-failures-gate.mjs` scores the whole root suite against `scripts/issue-tests-baseline.json`. On main one run is active and only the newest merge waits. The queue runs the suite after the first complete baseline. See §7 for coverage, deadlines and enforcement. |
 | `test262 PR stub — detect relevance`                       | `.github/workflows/test262-pr-stub.yml`       | Decides which workflow owns the three test262-sharded context names on this PR. Not required — but note a non-green NON-required check still blocks merge indirectly by making the PR `UNSTABLE`; see §1's "Reading a PR's check state".                                                                                                                                                                                                                                                                                          |
 | `test262 standalone shard 1..102` | `.github/workflows/test262-sharded.yml`       | Individual shard results feed into `merge shard reports`, which is the required check. Individual shard failures are visible for diagnosis but the aggregated signal is what gates.                                                                                                                                                                                                                                                                                                                                               |
 | `measure-and-gate`                                         | `.github/workflows/benchmark-refresh.yml`     | Same-run benchmark regression gate. Currently informational at the branch-protection level, but the workflow itself fails on substantial PR regressions (§6 below). Promote to required once the expanded suite has a longer stable signal window.                                                                                                                                                                                                                                                                                |
+
+### When main turns red (#10391)
+
+When a workflow turns from green to red on `main`, `.github/workflows/main-red-alarm.yml` writes a comment into the
+standing draft PR [10177](https://github.com/loopdive/js2/pull/10177): the link to the run, the failed jobs and the
+commits since the last green run. One Claude cloud session subscribes to that PR (`subscribe_pr_activity`) and gets each
+comment as a message, also while it is idle.
+
+- **The session** checks that `main` is still red and that nobody fixes it already. When one PR is clearly the cause and
+  the Claude session that opened it can be reached (its link ends the PR's description), it hands the alarm to that
+  session. Otherwise it starts one subagent.
+- **Whoever takes it** finds the cause and opens a fix PR, never weakens a test, and never merges, enqueues or reverts.
+- Only one session can subscribe to a PR. When it is archived, the next lead session subscribes.
+- The alarm goes by the job: a merge that skips a job is green, but does not count as a green run of that job.
+- A row of red runs raises one alarm, and a check that keeps flipping raises the next one only after three hours
+  without red.
+- A new workflow that runs on `main` belongs in the list of the alarm workflow. The test262 workflows have an alarm of
+  their own (§3).
+- By hand, for a workflow that has been red for long: `gh workflow run main-red-alarm.yml -f run_id=<red run>`.
+
+### Codex PRs that failed in the queue (#10395)
+
+A Codex session cannot subscribe to its PR, and it may be out of budget for days. So once a day
+`.github/workflows/parked-codex-prs.yml` comments on the same PR 10177: the open `codex/` PRs that the queue parked, and
+since when each has waited (its last park or its last commit, whichever is later). No comment means that none is parked.
+
+- **Only wait:** nobody but Codex works on the PR.
+- **Take over**, after seven days without a push: the session starts one subagent for each PR. The subagent looks once
+  more for a new push, says in a comment that it takes the PR, and fixes it on the same branch, so there is one PR and
+  not two. Its first push takes the PR off the list.
+- A PR that Codex holds itself, without a failure in the queue, is not listed.
 
 ### Reading a PR's check state — three facts that have each caused a wrong call
 
@@ -203,7 +234,7 @@ contexts are green no-ops, and since #7558 the same holds for every check but
 The test262 workflows:
 
 - **`test262-sharded.yml` is the authoritative gate, in the merge queue.** The required
-  check is `merge shard reports`, the current-edition gate (see "The
+  check is `merge shard reports`, the gate for all ES editions (see "The
   merge-queue test262 gate" below). The full corpus runs daily.
   - Queue model: every PR is validated on its own `merge_group` ref, against
     the measurement of the group's base commit.
@@ -399,16 +430,16 @@ For one-off sharded runs outside the normal PR/merge_group path,
 `workflow_dispatch` is the supported entry point. A dispatch measures the full
 corpus on the given ref and writes nothing but its artifacts.
 
-### The merge-queue test262 gate: current edition (#7551)
+### The merge-queue test262 gate for all numbered editions (#7551, #10335)
 
-Owner decision, 2026-11-26.
+Owner decisions on 2026-11-26 and 2026-12-28.
 
 **Per event, what runs:**
 
 | Event | test262 work | `merge shard reports` (required) |
 |---|---|---|
 | `pull_request` | none | green no-op |
-| `merge_group` | standalone, every edition through `gatedThrough` (`scripts/test262-current-edition.json`: ES5 and ES2015, 80 shards, #8864, #9012) | **gate**: fails when a test of those editions went pass → not-pass against the measurement of the group's `base_sha` |
+| `merge_group` | standalone, all numbered editions including the draft, 100 shards (`gatedThrough: "all"` in `scripts/test262-current-edition.json`) | A confirmed regression against the measurement of the group's `base_sha` fails the gate |
 | `push` to main | the edition measurement, only when the queue did not measure this SHA | not produced |
 | `schedule` (**daily**, 21:17 UTC) / dispatch | the full corpus, at `max-parallel: 100` (#9061) | not produced; the job `check the full IR measurement` applies the high-water floor and the edition ratchet |
 | dispatch, every two hours from `test262-ir-site-refresh.yml` (#9060) | the full corpus for WasmGC, at `max-parallel: 100`. With `linear_memory` (#9668) also for linear memory: each program is prepared once and lowered twice, in 256 shards. The refresh sets it when `src/backend/linear` changed since the last measurement of linear memory, and otherwise once a day, with the first measurement after midnight UTC (#9811, project-lead decision, 2026-12-26). The site keeps showing the last linear figures with their commit. Two artifacts, `test262-ir-standalone-measurement` and `test262-ir-linear-measurement`, which the site publishes: its last job starts the refresh again, because GitHub starts no `workflow_run` for the end of a run that `GITHUB_TOKEN` dispatched (#9881). The compile time of both is in the rows of WasmGC (`compile_ms`), so do not compare it with that of other runs | not produced; the same check of WasmGC as above |
@@ -421,9 +452,15 @@ Owner decision, 2026-11-26.
 - The baseline is the measurement of `base_sha` (the predecessor group or
   the main tip). Failing that, it is the nearest first-parent ancestor with
   one, at most 25 commits back.
-- With no comparable baseline, the summary says **"No baseline — not
-  compared"** and the gate passes. That happens on the first run, after an
-  edition switch, or after an eval-engine change.
+- A narrower or expired edition baseline triggers a lookup of previous passes
+  in the protected list and any newer full measurements of main. Measured
+  verdicts and the timeout watch take precedence. At the transition every
+  numbered test on the unchanged pin must have a comparison. Missing history
+  fails the check as an infrastructure error.
+- The site uses the separate `edition` field for its fresh figure. The gate
+  automatically includes new numbered editions in the classifier. At pin
+  `3bdf15a6` it covers 42,862 of 54,111 files. A full measurement can reuse
+  those exact rows of the same commit and run the remaining 11,249.
 - Every pass → not-pass is gated, **except a first pass → `compile_timeout`**
   (#7537, owner 2026-11-27), which is listed and goes on the measurement's
   `timeoutWatch` (`timeout-watch.json` in the artifact: file, first commit,
@@ -464,9 +501,9 @@ Owner decision, 2026-11-26.
   instead of parking.
 
 **The protected lane after the merge (#8864).** A test that was ever green
-stays green. The queue gates that through ES2015; `test262-protected.yml`
-measures the ever-green tests of everything else (later editions, proposals,
-unclassified files) on main, on the same IR path:
+stays green. The queue checks all numbered editions. On main,
+`test262-protected.yml` checks previous passes among proposals, staging,
+ECMA-402 and unclassified files on the same IR path.
 
 - The ever-green list holds every
   file that passed in any full IR measurement of main or in this lane
@@ -570,8 +607,10 @@ inline gate from #1951). Its rule is:
 > _positively_ fresh. Everything else proceeds.
 
 With `--wait-minutes` (#9610, used by `benchmark-refresh.yml`) a push past the
-staleness floor waits until the oldest merge group is at most two minutes old, which
-is right after a round has landed. On 2026-12-25 at 22:49Z a push in the middle of a
+staleness floor waits until the oldest merge group has at most two minutes of checks
+to lose. Use the first check suite on each current group head. GitHub keeps the
+original enqueue time on the commit even after rebuilding a group.
+On 2026-12-25 at 22:49Z a push in the middle of a
 round threw away 15 minutes of checks of eight PRs. When no such moment comes, the
 push is left to the next run (#9804), unless the artifact is older than twice the floor.
 
@@ -782,8 +821,8 @@ See #3584 and the follow-up experiment in #3906.
 
 | Row's edition | Where | Rule |
 | --- | --- | --- |
-| through `gatedThrough` (ES2015) | merge queue, `merge shard reports` | no pass → not-pass against the base commit |
-| any row that was ever green | after the merge, `test262-protected.yml` | a loss labels the merged PR |
+| every numbered ES edition including the draft | merge queue, `merge shard reports` | no pass → not-pass against the base commit |
+| any other row that was ever green | after the merge, `test262-protected.yml` | a loss labels the merged PR |
 | every edition of the ratchet baseline | daily full run, `check the full IR measurement` | a **completed** edition (ES5) passes every row except its `exceptions` (each with a reason); any other ratcheted edition's pass count may not fall |
 | the whole corpus | daily full run, `check the full IR measurement` | the standalone high-water floor (#2097) |
 
@@ -805,8 +844,7 @@ growth of uncatchable traps per category, #3189). No CI job runs it.
 - **`squash` is allowed** — used for small fixup PRs where the branch
   history is noise.
 - **`rebase` is disabled** — rebase-merging rewrites the PR commit SHAs at
-  merge time, which breaks `.claude/ci-status/pr-<N>.json` (the file keys on
-  the head SHA) and makes the per-commit CI history harder to follow.
+  merge time, which makes the per-commit CI history harder to follow.
 
 Concretely: in the GitHub repo Settings → General → Pull Requests:
 
@@ -974,7 +1012,7 @@ gh api repos/loopdive/js2wasm/rules/branches/main \
 | Required check                      | Workflow              | What it protects against                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ----------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cheap gate (main-ancestor + lint)` | `test262-sharded.yml` | fast pre-flight reject: lint + typecheck. The only code check a PR runs (#7558); it runs again in the queue, next to the test262 shards (#8796).                                                                                                                                                                                                                                                                                                   |
-| `merge shard reports`               | `test262-sharded.yml` | **in the merge queue:** the IR-path current-edition per-test gate (#7551) — each PR validated on its own merge_group ref against the measurement of the commit its group was built on. **On the daily full run:** the legacy standalone lane's aggregate and gates (#1897, #2097, edition ratchet), not a merge gate — see §3. |
+| `merge shard reports`               | `test262-sharded.yml` | In the merge queue the IR path checks each test of every numbered ES edition against the group's base commit (#7551, #10335). The daily full run checks the standalone aggregate and edition ratchet (#1897, #2097). See §3. |
 | `quality`                           | `ci.yml`              | merge queue and push only — `skipped` on a PR (#7558). Source quality regressions: lint, formatting, typecheck failures, IR fallback budget exceeded (#1376), the change-scoped ratchets, issue integrity, **the dogfood emitted-binary validation floor (#5336)** and, in the queue, the root test files the queued PR adds or modifies (#3008). Since #7563 these run as parallel `quality-lane` matrix jobs; `quality` fails unless all succeeded.                                                                              |
 | `equivalence-gate`                  | `ci.yml`              | merge queue and push only — `skipped` on a PR (#7558). Semantic equivalence regressions across the sharded equivalence suite after the shard partials are merged. Each of the 8 shards runs its files in one fork per runner core (#7565) and logs its slowest files, with a warning for any file over 150 s: one file that slow sets the queue's clock, so split it.                                                                                                                                                                                                                                                                                                                                                                            |
 | `check for test262 regressions`     | `test262-sharded.yml` | green no-op since the JS-host lane retired (#8057); publishes its context only. |
@@ -1042,9 +1080,8 @@ The CODEOWNERS file gates **who** can approve. The required checks gate
 ### REQUIRED-AFTER-SEEDING: `issue-tests-gate` (#6783) — not yet a seventh context
 
 `issue-tests-gate` (`root-suite.yml`, called by `ci.yml`; its check name is
-`root-suite / issue-tests-gate`) is the known-failures ratchet over the ~4,400
-root test files no required check ran (`tests/*.test.ts` minus the linear and
-test262-runner files, plus `tests/ir/`). It scores each file red or green
+`root-suite / issue-tests-gate`) covers `tests/*.test.ts` except the linear, C ABI,
+SIMD and Test262 runner files, plus `tests/ir/*.test.ts`. It scores each file red or green
 against `scripts/issue-tests-baseline.json` — the files red on main — so it can
 be required while main still carries red files:
 
@@ -1060,6 +1097,12 @@ be required while main still carries red files:
 A status change against the baseline only counts once a serial re-run of that
 file reproduces it, so a flaky file neither fails a PR nor banks a premature
 fix.
+
+The matrix splits the sorted file list round-robin across 24 shards (#10427).
+At most six run together on a push and twelve in the queue. Each invocation of
+Vitest gets up to 75 files and 30 minutes. The gate stops after 85 minutes so
+it can write its report within the 100-minute step. Missing files prevent the
+first baseline as well as later updates.
 
 **Rollout is two-phase, because nothing can measure the suite before CI does.**
 
@@ -1152,8 +1195,8 @@ or the corpus are measured. It runs in the queue, not on main; all packages run 
 
 ### Temporal, Intl, libraries and linear memory in the queue (#9796) — two lanes, not new contexts
 
-The queue's test262 run ends at ES2015 and measures WasmGC only. Two lanes cover a fixed sample of the rest, for entries
-that change `src/` or what runs the sample. They run in the queue, not on main:
+The queue measures all numbered ES editions on WasmGC. Two additional queue lanes cover a fixed sample of
+library and linear memory behavior for entries that change `src/` or what runs the sample.
 
 - `quality-lane (library)` compiles the Temporal and Intl library ahead, as the full runs do, and runs the test262 files
   of `scripts/library-guard/compiled-library.txt` on it. Those of `both-memories.txt` run on WasmGC and linear memory.
@@ -1218,23 +1261,12 @@ gh api repos/loopdive/js2wasm/rules/branches/main \
 
 ## 9. Relationship to the `dev-self-merge` skill
 
-`.claude/skills/dev-self-merge/SKILL.md` defines a hook-based gate that reads
-`.claude/ci-status/pr-<N>.json` and decides whether an agent invokes
-`gh pr merge <N> --admin --merge`.
+`.claude/skills/dev-self-merge/SKILL.md` is a self-check for the agent that opened a PR. It reads the checks API and
+says whether the agent can stand down (**MERGE**) or needs the tech lead (**ESCALATE**). It decides nothing: the
+required checks of §1 and the merge queue do, and `auto-enqueue.yml` puts the PR into the queue.
 
-Once GitHub enforces the required checks listed in §1, the dev-self-merge
-gate becomes a **UX layer**, not the merge authority:
-
-- The skill still inspects per-PR ci-status JSON for agent-friendly
-  summaries (net per-test deltas, bucket counts, regressions vs.
-  improvements).
-- The skill still escalates to the tech lead on bucket >50 / ratio >10% /
-  catastrophic regressions.
-- The skill no longer bears the responsibility of being the only hard
-  block — GitHub's branch protection does that.
-
-See #1391 (staleness escalation) for the prior state where the skill was
-the sole hard-block path.
+Agents do not wait for CI and do not poll it (#10392). A cloud session subscribes to its PR and gets failed checks,
+comments and reviews as messages. `auto-park` comments on a PR that failed in the queue.
 
 ---
 
@@ -1249,7 +1281,7 @@ if the tag and `package.json` versions disagree. Full flow: [releasing.md](relea
 A `release:` PR is validated like any other: in the merge queue (#7558).
 
 **Before tagging, the full test262 run must be green on the release commit
-(#7551).** The merge queue only gates the current edition; the full run
-is daily. Dispatch it by hand on `main` with
+(#7551).** The merge queue checks the numbered editions. The full run also
+covers files outside those editions. Dispatch it by hand on `main` with
 `gh workflow run test262-sharded.yml --ref main`, then wait for `merge complete IR
 standalone measurement` and `check the full IR measurement` to pass.

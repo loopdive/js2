@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { LibraryFiles } from "../../src/node-library/library-file.ts";
 
+import { idnaBinding } from "./idna.mts";
 import { stdlibBinding, stdlibBindings } from "./stdlib-bindings.mts";
 
 export { COMPUTED_SPECIFIER, type LibraryFile, libraryFacts } from "../../src/node-library/library-file.ts";
@@ -41,11 +42,12 @@ export class NodeLibrary extends LibraryFiles {
   }
 
   runtime(name: string): string | undefined {
+    if (name === "bindings/idna") return idnaBinding();
     return read(join(RUNTIME, `${name}.js`)) ?? stdlibBinding(name);
   }
 
   bindingNames(): string[] {
-    return [...scripts(join(RUNTIME, "bindings")), ...stdlibBindings()];
+    return [...scripts(join(RUNTIME, "bindings")), "idna", ...stdlibBindings()];
   }
 
   /** The parts of js2 in the directory `path`. */

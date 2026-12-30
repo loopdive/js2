@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** How the front end writes the divisions of integers: `Math.floor(a / b)`, `Math.trunc(a / b)` and `a % b` (#9224). */
-import type { IrValueId } from "../core/nodes.js";
+import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
+import { calledIntrinsic } from "../core/node-questions.js";
+import type { IrValueId, IrInstr, IrInstrIf, IrInstrCall } from "../core/nodes.js";
 import { Op } from "../packed/codes.js";
 import type { Definitions } from "../packed/definitions.js";
 
@@ -21,4 +23,16 @@ export function signedRemainderOf(value: IrValueId, defs: Definitions): IrValueI
   if (remainder === undefined || defs.operationOf(remainder) !== Op["i64.rem_s"]) return undefined;
   const dividend = defs.operandUnder(Op["i64.trunc_f64_s"], defs.operandOf(remainder, 0));
   return dividend === defs.operandOf(value, 1) ? remainder : undefined;
+}
+
+export function isRemainderCall(instr: IrInstr): instr is IrInstrCall {
+  if (instr.kind !== "call") return false;
+  const symbol = calledIntrinsic(instr);
+  return symbol === FMOD_FN || symbol === FMOD_EARLY_MAGNITUDE_FN;
+}
+
+/** The slow arm must answer just the native remainder. */
+export function remainderFallback(instr: IrInstrIf) {
+  const [fallback] = instr.else;
+  if (instr.else.length === 1 && fallback?.result === instr.elseValue && isRemainderCall(fallback)) return fallback;
 }

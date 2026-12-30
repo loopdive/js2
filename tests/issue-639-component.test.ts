@@ -468,13 +468,14 @@ describe("Component Model on the IR path", () => {
   });
 
   it.each([
+    [{ target: "wasi" as const, wasiVersion: "0.3" as const, component: { jspi: true } }, "their own imports"],
     [{ libraryLink: "dynamic" as const }, "separate"],
     [{ target: "linear" as const }, "--target standalone"],
     [{ regExpLink: "separate" as const }, "separate"],
     [{ wit: { packageName: "bad/name:pkg" } }, "Invalid WIT package"],
     [{ target: "wasi" as const, wit: { worldName: "abc" } }, "its own WIT"],
   ] as const)("refuses incompatible requests %o", async (options, message) => {
-    const result = await compile("export function f(): void {}", { ...options, component: true });
+    const result = await compile("export function f(): void {}", { component: true, ...options });
     expect(result.success).toBe(false);
     expect(result.errors[0]?.message).toContain(message);
     expect(result.component).toBeUndefined();

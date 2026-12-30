@@ -15,20 +15,25 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { callersOf } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { asciiTokenRegionOperand } from "../../../shared/contracts/ascii-token-region.js";
-import { descriptorUse, ordinaryOwnerBefore } from "./own-layout-read.js";
 import { checkedMap } from "./literal-field-tests.js";
 import { oneBlockDeeper } from "../../../wasm/model/branch-targets.js";
-import { nestedPredicateHit, proofHit, reserveNestedProof, type NestedProof } from "./nested-field-proof.js";
+import {
+  nestedPredicateHit,
+  proofHit,
+  reserveNestedInteger,
+  reserveNestedProof,
+  type NestedProof,
+} from "./nested-field-proof.js";
 import type { ReceiverFieldOwner } from "./receiver-field-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
+import { type CursorRoot, cursorProbes, cursorOwnerPrefix, integerConsumer } from "./nested-value-consumers.js";
 import { boundRead } from "./receiver-written-values.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
@@ -506,9 +511,11 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
                       else: [n(0)],
                     });
                   } else if (!predicate) proof.live.add(key.index);
+                  const word = !predicate && proof.integer?.key === key.index ? proof.integer.word : undefined;
+                  const use = word === undefined ? undefined : integerConsumer(ops, end + 1, word);
                   out.push(...prefix, ...guard, {
                     op: "if",
-                    blockType: { kind: "val", type: predicate ? i32 : anyref },
+                    blockType: use?.blockType ?? { kind: "val", type: predicate ? i32 : anyref },
                     // The original root Get supplies both locals, even on a
                     // predicate hit. Either can remain live after the branch.
                     then: [
@@ -516,10 +523,14 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
                       value,
                       tee(read.cached),
                       save,
-                      ...(predicate ? [n(0)] : [...loadSlot(read.view, slot), value]),
+                      ...(use?.hit ?? (predicate ? [n(0)] : [...loadSlot(read.view, slot), value])),
                     ],
-                    else: [...original, ...fallback],
+                    else: [...original, ...fallback, ...(use?.miss ?? [])],
                   });
+                  if (use) {
+                    i = use.end - 1;
+                    continue;
+                  }
                 } else out.push(...original, ...prefix, ...fallback);
                 i = end;
                 continue;
@@ -540,74 +551,6 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
   return helpers.size ? { ...mod, functions, types } : mod;
 }
 
-type CursorRoot = { end: number; key: number; use: { save: { index: number } } };
-type Probe = { at: number; save: { index: number } };
-
-/** A checked root descriptor must feed this exact ordinary owner test.
- * Only two scratch assignments disappear. The first payload overwrites
- * raw, and the second probe will consume the saved cell instead of base. */
-function cursorOwnerPrefix(
-  ops: NeutralInstr[],
-  s: Pick<NativeReceiverSlots, "object" | "propEntry">,
-  root: CursorRoot,
-  first: Probe,
-  last: Probe,
-  base: number,
-) {
-  if (root.end + 11 !== first.at) return false;
-  const prefix = ordinaryOwnerBefore(ops, first.at, s.object, base);
-  if (!prefix || prefix.raw.index === base || prefix.miss.depth !== 0 || prefix.reject.depth !== 0) return false;
-  const [get, value] = ops.slice(root.end, root.end + 2);
-  const [cell, payload, overwrite] = ops.slice(first.at + 15, first.at + 18);
-  const readsValue = (op: NeutralInstr | undefined) =>
-    op?.op === "record.get" && op.type === s.propEntry && op.field === PROP_ENTRY_FIELD.value;
-  if (
-    get?.op !== "local.get" ||
-    get.index !== root.use.save.index ||
-    !readsValue(value) ||
-    cell?.op !== "local.get" ||
-    cell.index !== first.save.index ||
-    !readsValue(payload) ||
-    overwrite?.op !== "local.set" ||
-    overwrite.index !== prefix.raw.index
-  )
-    return false;
-  let privateOwner = true;
-  walkInstructionDag([...ops.slice(first.at + 15, last.at), ...ops.slice(last.at + 15)], (op) => {
-    if (op.op === "local.get" && op.index === base) privateOwner = false;
-  });
-  return privateOwner;
-}
-
-// The registered native dispatch returns -1 on either descriptor miss.
-// Check the original prefix, including all arms of the truth tests. In
-// particular never hoist a miss above a write or a call that can invoke JS.
-const dispatchPrefix = new Set([
-  "local.get",
-  "local.set",
-  "local.tee",
-  "global.get",
-  "record.get",
-  "integer.unbox",
-  "i32.const",
-  "i32.and",
-  "i32.eqz",
-  "i32.ne",
-  "i32.ge_u",
-  "i32.gt_u",
-  "i32.lt_s",
-  "object.is",
-  "object.as",
-  "object.is_null",
-  "object.non_null",
-  "object.same",
-  "value.from_object",
-  "value.to_object",
-  "br_if",
-  "br",
-  "if",
-  "block",
-]);
 export function nestedCursorSites(
   mod: PhysicalModuleStorage<NeutralInstr>,
   s: NativeReceiverSlots,
@@ -620,55 +563,9 @@ export function nestedCursorSites(
   root?: CursorRoot,
 ) {
   const match = directCallMatcher(mod);
-  const fields = ["locations", "version"] as const;
-  const mask = flags.accessor | flags.tombstone;
-  const probes: { at: number; slot: number; key: number; save: Extract<NeutralInstr, { op: "local.set" }> }[] = [];
-  if (keys.get(asciiTokenRegionOperand("options")) !== plan.root) return;
-  let owner: number | undefined;
-  for (let at = 0; at < ops.length && probes.length < fields.length; at++) {
-    const base = ops[at],
-      arg = ops[at + 2];
-    if (
-      base?.op !== "local.get" ||
-      base.index === receiver ||
-      ops[at + 1]?.op !== "object.non_null" ||
-      arg?.op !== "local.get" ||
-      arg.index !== asciiTokenRegionOperand(fields[probes.length]!) ||
-      !match(ops[at + 3], s.findOwn)
-    )
-      continue;
-    const key = keys.get(arg.index);
-    const slot = key === undefined ? undefined : plan.fields.get(key);
-    const use = descriptorUse(ops, at + 4, s.propEntry);
-    if (
-      key === undefined ||
-      slot === undefined ||
-      !use ||
-      use.slow.some((o) => o.op === "br_if" && o.depth !== 1) ||
-      use.check[1]?.op !== "i32.const" ||
-      use.check[1].value !== mask ||
-      use.check[3]?.op !== "i32.const" ||
-      use.check[3].value !== 0 ||
-      (owner !== undefined && owner !== base.index)
-    )
-      return;
-    owner = base.index;
-    probes.push({ at, slot, key, save: use.save });
-  }
-  if (probes.length !== 2 || owner === undefined) return;
-  const first = probes[0]!,
-    last = probes[1]!,
-    base = owner;
-  let safe = true;
-  walkInstructionDag(ops.slice(0, last.at), (o) => {
-    if (o.op === "call") {
-      if (!match(o, s.findOwn) && (s.fieldTest === undefined || !match(o, s.fieldTest.truth))) safe = false;
-    } else if (!dispatchPrefix.has(o.op)) safe = false;
-  });
-  walkInstructionDag(ops.slice(first.at, last.at), (o) => {
-    if ((o.op === "local.tee" || o.op === "local.set") && o.index === base) safe = false;
-  });
-  if (!safe) return;
+  const selected = cursorProbes(ops, s, match, keys, plan, receiver);
+  if (!selected) return;
+  const { probes, first, last, base, uses } = selected;
   const refill = appendNestedRefill(mod, s, plan, sentinel);
   const cells = probes.map(() => local(nullableRef(s.propEntry)));
   const load = (view: number, slot: number): NeutralInstr[] => [
@@ -699,7 +596,7 @@ export function nestedCursorSites(
           { op: "record.get", type: s.propEntry, field: PROP_ENTRY_FIELD.flags },
         ]),
         { op: "i32.or" },
-        n(mask),
+        n(flags.accessor | flags.tombstone),
         { op: "i32.and" },
         { op: "i32.or" },
         ifEmpty([
@@ -729,6 +626,29 @@ export function nestedCursorSites(
   if (share) {
     const proof = reserveNestedProof(mod, s, plan);
     for (const { key } of probes) proof.live.add(key);
+    if (uses && reserveNestedInteger(mod, proof, last)) {
+      proof.predicates.add(first.key);
+      // bind already rejects a missing second cell before inspecting
+      // the context. Its payload test is equally pure and has the same
+      // miss edge. Neither intervening lookup can enter JS, and both
+      // scratch slots are overwritten before their next use.
+      sites.set(root.end, (view) => [
+        ...proofHit(proof, view),
+        { op: "i32.eqz" },
+        ifEmpty(
+          oneBlockDeeper([
+            ...ops.slice(root.end, first.at),
+            ...bind(view),
+            ...ops.slice(first.payload, uses.firstEnd),
+            get(cells[1]!),
+            last.save,
+            ...ops.slice(last.payload, uses.lastEnd),
+          ]),
+        ),
+      ]);
+      sites.set(last.at, () => []);
+      return { sites, refill, end: (at: number) => (at === last.at ? uses.lastEnd : uses.firstEnd) };
+    }
     sites.set(root.end, (view) => [
       ...proofHit(proof, view),
       ifEmpty(
@@ -738,5 +658,5 @@ export function nestedCursorSites(
     ]);
   } else sites.set(first.at, bind);
   sites.set(last.at, () => [get(cells[1]!), last.save]);
-  return { sites, refill, end: (at: number) => (at === last.at ? last : first).at + 15 };
+  return { sites, refill, end: (at: number) => (at === last.at ? last : first).payload };
 }

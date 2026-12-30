@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * (#9168) The page's side of `page-abi.ts`: does on the page what a program asks for. A program reaches the element
- * its embedder gave it and what is in there, not the document around it. That keeps programs apart that mean well. It
- * is no protection from a hostile one, which can add a `<script>` to its element. A program whose root is a document
- * reaches all of its window.
- */
+/** The host end of page@1. Only trusted programs may use native page objects directly. */
+import { checkGrantRequest, PageGrants } from "./page-grants.js";
 import {
   CALL_BACK,
   DOCUMENT,
@@ -17,7 +13,7 @@ import {
 } from "../shared/contracts/page-abi.js";
 import { type ElementDescription, ProgramElements } from "./page-elements.js";
 import { PageErrors } from "./page-errors.js";
-import { pageExchange } from "./page-line.js";
+import { pageExchange, type PageStrings } from "./page-line.js";
 import {
   bytesAfter,
   bytesOf,
@@ -49,9 +45,11 @@ export type PageRoot = Element | ShadowRoot | Document | PageFacade;
 export type PageGlobals = Readonly<Record<string, unknown>>;
 
 export interface PageOptions {
+  /** Default: explicit capabilities. "trusted" enables the legacy, unrestricted JS bridge. */
+  pageAccess?: "ocap" | "trusted";
   /** The program's element, or the document. Without one the program has no `document`. */
   domRoot?: PageRoot;
-  /** (#9298) Globals of the page, such as `fetch` or `localStorage`, for a program whose `domRoot` is an element. */
+  /** Explicit global functions and data. In ocap mode supply narrow facades for native APIs. */
   pageGlobals?: PageGlobals;
   /** (#9909) Sees each request of the program before the page does. If it throws, that is the answer. */
   onRequest?: (request: PageRequest) => void;
@@ -111,6 +109,7 @@ type CallRequest = Extract<PageRequest, readonly ["call" | "new", ...unknown[]]>
 const isCall = (request: PageRequest): request is CallRequest => request[0] === "call" || request[0] === "new";
 
 export class PageHost {
+  private readonly grants?: PageGrants;
   private readonly document: Holder | undefined;
   /** The window of the page, or only what the embedder gave where there is no page. */
   private readonly window: Holder;
@@ -135,10 +134,27 @@ export class PageHost {
   private answering = 0;
 
   constructor(
-    { domRoot: root, pageGlobals: globals = {}, onRequest }: PageOptions,
+    options: PageOptions,
     private readonly exports: ProgramExports,
+    strings?: PageStrings,
   ) {
-    this.onRequest = onRequest;
+    this.exchange = pageExchange((request) => this.answer(request), strings);
+    const root = Object.hasOwn(options, "domRoot") ? options.domRoot : undefined;
+    const globals = Object.hasOwn(options, "pageGlobals") ? (options.pageGlobals ?? {}) : {};
+    this.onRequest = Object.hasOwn(options, "onRequest") ? options.onRequest : undefined;
+    if (!Object.hasOwn(options, "pageAccess") || options.pageAccess !== "trusted") {
+      this.grants = new PageGrants(root, globals);
+      this.isWhole = false;
+      this.document = this.grants.document;
+      this.window = this.given = this.grants.window;
+      this.numberOf(this.document ?? Object.create(null));
+      this.numberOf(this.window);
+      // Reserve stable ABI numbers without making a guessed id usable before its grant.
+      for (const view of this.grants.objects()) {
+        if (!this.numbers.has(view)) this.numbers.set(view, this.objects.length++);
+      }
+      return;
+    }
     if (root && "nodeType" in root) {
       this.part = new DomSubtree(root);
       this.isWhole = this.part.isDocument;
@@ -161,12 +177,16 @@ export class PageHost {
   }
 
   /** The import. */
-  readonly exchange = pageExchange((request) => this.answer(request));
+  readonly exchange: ReturnType<typeof pageExchange>;
 
   private answer(request: PageRequest): PageReply {
     this.answering++;
     try {
       this.onRequest?.(request);
+      if (this.grants) {
+        if (request[0] === "prototype") return { value: null };
+        checkGrantRequest(request);
+      }
       return isCall(request) ? this.run(request) : { value: this.perform(request) };
     } catch (error) {
       return { error: this.toProgram(error) };
@@ -185,7 +205,13 @@ export class PageHost {
         }
       case "settle": {
         const [, id, , resolve, reject] = request;
-        (this.object(id) as Promise<unknown>).then(this.fromProgram(resolve) as any, this.fromProgram(reject) as any);
+        if (this.grants) {
+          const promise = this.objects[id];
+          if (!Object.hasOwn(this.objects, id) || !(promise instanceof Promise))
+            throw new TypeError("Unknown page promise");
+          Promise.prototype.then.call(promise, this.fromProgram(resolve) as any, this.fromProgram(reject) as any);
+        } else
+          (this.object(id) as Promise<unknown>).then(this.fromProgram(resolve) as any, this.fromProgram(reject) as any);
         return null;
       }
       case "arguments":
@@ -261,7 +287,7 @@ export class PageHost {
   }
 
   private read(id: number, member: string): Wire {
-    const value = this.receiver(id, member)[keyOf(member)];
+    const value = this.receiver(id, member)[this.grants ? member : keyOf(member)];
     const isMethod = typeof value === "function" && !this.functionNumbers.has(value);
     return isMethod ? { o: id, m: member } : this.toProgram(value);
   }
@@ -270,11 +296,11 @@ export class PageHost {
     const [operation, id, selection] = request;
     const member = typeof selection === "string" ? selection : selection.m;
     const receiver = this.receiver(id, member);
-    const key = keyOf(member);
+    const key = this.grants ? member : keyOf(member);
     const args: unknown[] = [];
     for (let i = 3; i < request.length; i++) args.push(this.fromProgram(request[i]!));
     if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
-    if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
+    if (this.body && MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
     let method;
     if (typeof selection === "string") method = receiver[key];
     else {
@@ -309,6 +335,7 @@ export class PageHost {
    * the element answers the rest, such as `querySelector`.
    */
   private receiver(id: number, member: string): Holder {
+    if (this.grants) return this.object(id);
     if (id === WINDOW)
       return Object.hasOwn(this.given, member) || !(this.isWhole || PART_OF_WINDOW.test(member))
         ? this.given
@@ -320,9 +347,11 @@ export class PageHost {
 
   /** The object the program knows as `id`, which the page may have moved since. */
   private object(id: number): Holder {
+    if (this.grants && !Object.hasOwn(this.objects, id)) throw new TypeError("Unknown page capability");
     const object = this.objects[id]!;
     if (object instanceof Unreadable) throw object.reason;
-    if (!this.isReachable(object)) throw new Error("The page has moved this node out of the program's element");
+    if (this.grants) this.grants.check(object);
+    else if (!this.isReachable(object)) throw new Error("The page has moved this node out of the program's element");
     return object;
   }
 
@@ -331,7 +360,7 @@ export class PageHost {
     if (number === undefined) {
       number = this.objects.push(object) - 1;
       this.numbers.set(object, number);
-    }
+    } else if (!Object.hasOwn(this.objects, number)) this.objects[number] = object;
     return number;
   }
 
@@ -348,6 +377,21 @@ export class PageHost {
     }
     if (typeof value === "bigint") return { n: String(value) };
     if (!isHolder(value)) return typeof value === "symbol" ? String(value) : (value as Wire);
+    if (this.grants) {
+      if (this.grants.isView(value)) return { o: this.numberOf(value) };
+      if (Array.isArray(value))
+        return Array.from({ length: value.length }, (_, index) =>
+          this.toProgram(Object.getOwnPropertyDescriptor(value, index)?.value),
+        );
+      if (value instanceof Promise) return { p: this.numberOf(value) };
+      if (value instanceof Error) return { e: this.errors.toProgram(value, false) };
+      if (value instanceof Uint8Array || value instanceof ArrayBuffer) return bytesOf(value);
+      const view = this.grants.project(value);
+      if (!view) return null;
+      if (this.numbers.has(view) || Object.values(view).some((entry) => typeof entry === "function"))
+        return { o: this.numberOf(view) };
+      return this.recordToProgram(view);
+    }
     const tag = Array.isArray(value) ? undefined : tagOf(value);
     if (tag === undefined || isPageList(tag))
       return Array.from(value as unknown as unknown[], (entry) => this.toProgram(entry));
@@ -360,17 +404,23 @@ export class PageHost {
     if (!this.numbers.has(value)) {
       // An event can name the page's storage. A tag alone never grants access.
       if (!this.isWhole && tag === "Storage") return null;
-      if (isRecord(value))
-        return { r: Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, this.toProgram(entry)])) };
+      if (isRecord(value)) return this.recordToProgram(value);
     }
     return this.isReachable(value) ? { o: this.numberOf(value) } : null;
+  }
+
+  private recordToProgram(value: Holder): Wire {
+    return { r: Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, this.toProgram(entry)])) };
   }
 
   private fromProgram(wire: Wire): unknown {
     if (wire === null || typeof wire !== "object") return wire;
     if ("o" in wire) return this.object(wire.o as number);
     if ("f" in wire) return this.functionOf(wire.f as number);
-    if ("l" in wire) return (this.listeners[wire.l] ??= { handleEvent: this.functionOf(wire.l) as EventListener });
+    if ("l" in wire) {
+      if (!Number.isSafeInteger(wire.l) || wire.l < 0) throw new TypeError("Invalid listener id");
+      return (this.listeners[wire.l] ??= { handleEvent: this.functionOf(wire.l) as EventListener });
+    }
     if ("e" in wire) return this.errors.fromProgram(wire.e);
     if ("n" in wire) return BigInt(wire.n);
     if ("b" in wire) return wire.b;
@@ -388,16 +438,17 @@ export class PageHost {
         { value: this.fromProgram(wire), enumerable: isEntry, writable: true, configurable: true },
       ] as const;
     });
-    return Object.defineProperties({}, Object.fromEntries(descriptors));
+    return Object.defineProperties(this.grants ? Object.create(null) : {}, Object.fromEntries(descriptors));
   }
 
   /** The same function each time, so that `removeEventListener` finds it. */
   private functionOf(number: number): Function {
     const known = this.functions[number];
     if (known) return known;
+    const { grants } = this;
     const call = (args: unknown[]): unknown => this.callProgram(number, args);
     return this.know(function (this: unknown, ...args: unknown[]): unknown {
-      return call([this, ...args]);
+      return call([grants && !(isHolder(this) && grants.isView(this)) ? undefined : this, ...args]);
     }, number);
   }
 

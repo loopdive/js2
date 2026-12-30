@@ -1,56 +1,18 @@
-import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./standalone-helpers.js";
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { describe, it } from "vitest";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Symbol typeof and uniqueness", () => {
-  it("typeof Symbol() returns 'symbol'", async () => {
-    const exports = await compileToWasm(`
-      export function test(): boolean {
-        const s = Symbol();
-        return typeof s === "symbol";
-      }
-    `);
-    expect(exports.test()).toBe(1); // i32 boolean: 1 = true
-  });
-
-  it("typeof Symbol('desc') returns 'symbol'", async () => {
-    const exports = await compileToWasm(`
-      export function test(): boolean {
-        const s = Symbol("test");
-        return typeof s === "symbol";
-      }
-    `);
-    expect(exports.test()).toBe(1);
-  });
-
-  it("Symbol() creates unique values", async () => {
-    const exports = await compileToWasm(`
-      export function test(): boolean {
-        const s1 = Symbol();
-        const s2 = Symbol();
-        return s1 !== s2;
-      }
-    `);
-    expect(exports.test()).toBe(1); // also where TypeScript reports the comparison as an error (TS2367)
-  });
-
-  it("same Symbol is identical to itself", async () => {
-    const exports = await compileToWasm(`
-      export function test(): boolean {
-        const s = Symbol();
-        return s === s;
-      }
-    `);
-    expect(exports.test()).toBe(1);
-  });
-
-  it("Symbol with same description are still unique", async () => {
-    const exports = await compileToWasm(`
-      export function test(): boolean {
-        const s1 = Symbol("x");
-        const s2 = Symbol("x");
-        return s1 !== s2;
-      }
-    `);
-    expect(exports.test()).toBe(1); // also where TypeScript reports the comparison as an error (TS2367)
+  it.each([
+    ["typeof Symbol() returns 'symbol'", 'const s = Symbol(); return typeof s === "symbol";'],
+    ["typeof Symbol('desc') returns 'symbol'", 'const s = Symbol("test"); return typeof s === "symbol";'],
+    ["Symbol() creates unique values", "const s1 = Symbol(); const s2 = Symbol(); return s1 !== s2;"],
+    ["same Symbol is identical to itself", "const s = Symbol(); return s === s;"],
+    [
+      "Symbol with same description are still unique",
+      'const s1 = Symbol("x"); const s2 = Symbol("x"); return s1 !== s2;',
+    ],
+  ])("%s", async (_name, body) => {
+    await assertEquivalent(`export function test(): boolean { ${body} }`, [{ fn: "test", args: [] }]);
   });
 });

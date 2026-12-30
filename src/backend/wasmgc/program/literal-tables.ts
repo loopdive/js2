@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { arrayIndexOfKey } from "../../../shared/contracts/array-index.js";
 import { localGet, localSet, i32Const } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -14,26 +16,37 @@ import {
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { CodeEntry, Packed, PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import type { CodeEntry, Packed, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { stackEffects } from "../../../wasm/physical/stack-effect.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { LiteralKeyLists } from "./literal-key-lists.js";
 import { literalName } from "./literal-property-key.js";
 import {
   freshDefinitions,
   type FreshLiteral,
   isFullDescriptor,
   type LiteralReader,
-  MAX_DEFINITIONS,
 } from "./fresh-literal-definitions.js";
 
 export interface LiteralTableSlots {
+  readonly set?: number;
   readonly literal?: number;
   readonly define?: number;
   readonly element?: number;
   readonly boxNumber?: number;
   readonly undefinedValue?: number;
   readonly stringWrapper?: number;
+  readonly keyLists?: {
+    readonly target: number;
+    readonly deleted: ReadonlySet<string>;
+    readonly text?: {
+      readonly target: number;
+      readonly separator: number;
+      readonly truth: number;
+      readonly strings: NativeStringLayout;
+    };
+  };
   readonly createWithPrototype: number;
   readonly object: number;
   readonly fields: number;
@@ -48,18 +61,22 @@ const BLOCK: NeutralInstr = { op: "block", blockType: EMPTY, body: [] };
 
 /** `key` is the row that pushes the key. */
 type Entry = { readonly text: string; readonly key: number };
-/** The entries of one new table, and its capacity: the one that defining them one after the other ends with. */
-type Table = { readonly entries: readonly Entry[]; readonly size: number };
 
-function tableOf(entries: readonly Entry[]): Table {
-  let size: number = capacity;
-  for (let count = 1; count <= entries.length; count++) if (count * 10 >= size * 7) size *= 2;
-  return { entries, size };
+/** The runtime grows a table when the next insertion reaches 7/10 capacity. */
+const entriesBeforeGrowth = (size: number) => Math.ceil((size * 7) / 10) - 1;
+const MAX_LITERAL_ENTRIES = entriesBeforeGrowth(256);
+// Class fields also emit the original definitions for a guard miss.
+const MAX_FIELDS = 32;
+
+function tableSize(count: number, size: number): number {
+  while (count > entriesBeforeGrowth(size)) size *= 2;
+  return size;
 }
 
 /** What stays the same for all functions of a module. */
 interface LiteralPass {
   readonly d: LiteralTableSlots;
+  readonly lists?: LiteralKeyLists;
   /** Whether a row calls the function `target`, if there is one. */
   readonly calls: (row: number, target: number | undefined) => boolean;
   readonly reader: LiteralReader;
@@ -93,7 +110,7 @@ function fieldRun(pass: LiteralPass, start: number, to: number) {
   const owner = code.word(start, 0);
   const entries: (Entry & { value: readonly [from: number, to: number] })[] = [];
   let end = start;
-  while (entries.length < MAX_DEFINITIONS && end + 1 < to) {
+  while (entries.length < MAX_FIELDS && end + 1 < to) {
     if (end !== start && !code.is(end, "local.get", owner)) break;
     const key = end + 1;
     const text = reader.keyText(key);
@@ -103,7 +120,7 @@ function fieldRun(pass: LiteralPass, start: number, to: number) {
     entries.push({ text, key, value: [key + 1, word] });
     end = word + 2;
   }
-  if (entries.length >= 4) return { start, end, owner, ...tableOf(entries), entries };
+  if (entries.length >= 4) return { start, end, owner, entries };
 }
 
 type FieldRun = NonNullable<ReturnType<typeof fieldRun>>;
@@ -111,8 +128,14 @@ type FieldRun = NonNullable<ReturnType<typeof fieldRun>>;
 const rowsBetween = (from: number, to: number): number[] => Array.from({ length: to - from }, (_, at) => from + at);
 
 /** The property table of `entries`, whose values are in the locals from `first` on. */
-const literalTable = ({ d, reader: { code } }: LiteralPass, { entries, size }: Table, first: number): NeutralInstr[] =>
-  knownPropertyTable(
+function literalTable(
+  { d, lists, reader: { code } }: LiteralPass,
+  entries: readonly Entry[],
+  first: number,
+  minimum: number = capacity,
+): NeutralInstr[] {
+  const size = tableSize(entries.length, minimum);
+  return knownPropertyTable(
     { entryTypeIdx: d.propEntry, mapTypeIdx: d.propMap },
     size,
     entries.map(
@@ -122,12 +145,14 @@ const literalTable = ({ d, reader: { code } }: LiteralPass, { entries, size }: T
           d.propEntry,
           [code.instruction(key) as NeutralInstr, { op: "object.as", type: COMPARABLE_OBJECT }],
           [localGet(first + seq)],
-          plain,
+          lists && arrayIndexOfKey(text) === undefined ? plain | flags.literalName : plain,
           seq,
         ),
       ],
     ),
+    lists?.observe(code, entries, size),
   );
+}
 
 /** Evaluates the values in source order, then gives the empty object in the local `target` its table. */
 function fillFields(pass: LiteralPass, run: FieldRun, first: number, target: number): CodeEntry[] {
@@ -139,7 +164,7 @@ function fillFields(pass: LiteralPass, run: FieldRun, first: number, target: num
   ];
   return [
     ...run.entries.flatMap(({ value }, seq) => [...rowsBetween(...value), localSet(first + seq)]),
-    ...put(OBJECT_FIELD.props, literalTable(pass, run, first)),
+    ...put(OBJECT_FIELD.props, literalTable(pass, run.entries, first)),
     ...put(OBJECT_FIELD.nextSeq, count),
     ...put(OBJECT_FIELD.count, count),
   ];
@@ -183,13 +208,26 @@ function initializeFields(pass: LiteralPass, run: FieldRun, first: number): Code
   return [...(code.is(start, "local.tee") ? [localSet(owner)] : []), { of: BLOCK, nested: [both] }];
 }
 
-/** The lists of the function `root` whose exceptions a handler of it can catch. */
-function guardedLists(code: PackedCode, root: number): ReadonlySet<number> {
+/** Collect the lists covered by handlers and the storage hints in the same walk.
+ * Count definitions between literal allocations, including a trailing computed key.
+ * Calls and aliases can still add keys and trigger ordinary growth. */
+function bodyFacts({ reader, calls, d, allocates }: LiteralPass, root: number) {
+  const { code } = reader;
   const guarded = new Set<number>();
+  const small = capacity / 2;
+  const limit = entriesBeforeGrowth(small);
+  let fields = false;
+  let minimum = small;
+  let definitions = 0;
   code.walk(root, (row) => {
     if (code.is(row, "try_table")) for (const list of code.nestedIn(row)) code.innerFirst(list, guarded);
+    if (!code.is(row, "call")) return;
+    if (calls(row, d.element)) fields = true;
+    if (minimum === capacity) return;
+    if (allocates(row)) definitions = 0;
+    else if (calls(row, d.set) || (reader.defines(row) && ++definitions > limit)) minimum = capacity;
   });
-  return guarded;
+  return { guarded, fields, minimum };
 }
 
 function literalReader(mod: PackedStorage, d: LiteralTableSlots, calls: LiteralPass["calls"]): LiteralReader {
@@ -218,11 +256,15 @@ type Rewritten = { readonly entries: readonly CodeEntry[]; readonly temps: numbe
  * The list `root` with its tables built in one step, as a new list if there are any. The new locals begin at `first`:
  * `target` for the object with the fields, where the function defines some, and `temps` ones for values.
  */
-function populateBody(pass: LiteralPass, root: number, first: number, fields: boolean) {
+function populateBody(
+  pass: LiteralPass,
+  root: number,
+  first: number,
+  { guarded, fields, minimum }: ReturnType<typeof bodyFacts>,
+) {
   const { d, reader, allocates, isSought, prototype } = pass;
   const { code } = reader;
   const values = fields ? first + 1 : first;
-  const guarded = guardedLists(code, root);
   // How many locals for values each list uses, those inside it included. A literal around it uses the next ones.
   const rewritten = new Map<number, { readonly list: number; readonly temps: number }>();
 
@@ -237,7 +279,7 @@ function populateBody(pass: LiteralPass, root: number, first: number, fields: bo
     const entries: CodeEntry[] = [
       ...parts.flatMap(({ before, value }, seq) => [...before.entries, ...value.entries, localSet(first + seq)]),
       ...prototype,
-      ...filledStorageFields(literalTable(pass, tableOf(definitions), first), definitions.length, d.fields, 0),
+      ...filledStorageFields(literalTable(pass, definitions, first, minimum), definitions.length, d.fields, 0),
       { op: "record.new", type: d.object },
       localSet(owner),
     ];
@@ -255,7 +297,9 @@ function populateBody(pass: LiteralPass, root: number, first: number, fields: bo
     const entries: CodeEntry[] = [];
     let temps = 0;
     for (let row = from; row < to; ) {
-      const literal = allocates(row) ? freshDefinitions(reader, row + 1, to, isGuarded) : undefined;
+      const literal = allocates(row)
+        ? freshDefinitions(reader, row + 1, to, isGuarded, MAX_LITERAL_ENTRIES)
+        : undefined;
       const run = fields && !literal ? fieldRun(pass, row, to) : undefined;
       const part = literal
         ? rewriteLiteral(literal, isGuarded)
@@ -298,6 +342,7 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
   if (literal === undefined && d.element === undefined) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
   const pass: LiteralPass = {
+    lists: d.keyLists && new LiteralKeyLists(d.keyLists),
     d,
     calls,
     reader: literalReader(mod, d, calls),
@@ -305,13 +350,12 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
     isSought: code.holding((row) => calls(row, d.element) || calls(row, literal)),
     prototype: maker.slice(0, 2),
   };
-  const setsElements = code.holding((row) => calls(row, d.element));
   const functions = mod.functions.map((fn, index) => {
     if (!program.has(index) || !pass.isSought(fn.list)) return fn;
     const sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return fn;
-    const fields = setsElements(fn.list);
-    const populated = populateBody(pass, fn.list, sig.params.length + fn.locals.length, fields);
+    const facts = bodyFacts(pass, fn.list);
+    const populated = populateBody(pass, fn.list, sig.params.length + fn.locals.length, facts);
     if (!populated) return fn;
     const locals = Array.from({ length: populated.temps }, (_, i) => ({
       name: "literalValue" + i,
@@ -322,10 +366,12 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
       list: populated.list,
       locals: [
         ...fn.locals,
-        ...(fields ? [{ name: "fieldTarget", type: { kind: "ref_null" as const, typeIdx: d.object } }] : []),
+        ...(facts.fields ? [{ name: "fieldTarget", type: { kind: "ref_null" as const, typeIdx: d.object } }] : []),
         ...locals,
       ],
     };
   });
-  return { ...mod, functions };
+  const result = { ...mod, functions };
+  pass.lists?.install(result, d);
+  return result;
 }

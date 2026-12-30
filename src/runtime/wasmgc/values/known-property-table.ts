@@ -19,6 +19,7 @@ export function knownPropertyTable(
   { entryTypeIdx, mapTypeIdx }: TableTypes,
   capacity: number,
   entries: readonly KnownEntry[],
+  placements?: number[],
 ): NeutralInstr[] {
   const places = new Map<number, readonly NeutralInstr[]>();
   for (const [text, entry] of entries) {
@@ -26,6 +27,8 @@ export function knownPropertyTable(
     while (places.has(place)) place = (place + 1) & (capacity - 1);
     places.set(place, entry);
   }
+  // The insertion order of this map is also the creation order of the names.
+  if (placements) placements.push(...places.keys());
   const free: readonly NeutralInstr[] = [{ op: "object.null", type: entryTypeIdx }];
   return [
     ...Array.from({ length: capacity }, (_, place) => places.get(place) ?? free).flat(),

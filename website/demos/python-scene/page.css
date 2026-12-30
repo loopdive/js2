@@ -1,4 +1,5 @@
 @import "../../public/shared/demo.css";
+@import "./scene-view.css";
 
 header,
 main,
@@ -14,43 +15,13 @@ footer {
 }
 scene-view,
 code-editor {
+  border: 1px solid var(--line);
+}
+code-editor {
   position: relative;
   display: block;
   overflow: hidden;
   min-width: 0;
-  border: 1px solid var(--line);
-}
-scene-view canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  cursor: grab;
-  touch-action: pan-y;
-}
-scene-view canvas:active {
-  cursor: grabbing;
-}
-.labels {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.labels span {
-  position: absolute;
-  top: 0;
-  left: 0;
-  padding: 2px 8px;
-  background: rgba(6, 10, 20, 0.72);
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  pointer-events: auto;
-  user-select: text;
-  will-change: transform;
-}
-.labels span[hidden] {
-  display: none;
 }
 .no-picture {
   padding: 24px;

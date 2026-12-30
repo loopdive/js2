@@ -134,5 +134,6 @@ export function textTransfer(exports: Record<string, any>): TextTransfer {
   const [memory, mailbox] = [TEXT_MEMORY, MAILBOX].map(helper);
   if (memory) return byMemory(helper, memory);
   if (mailbox) return byMailbox(helper, mailbox);
+  if (helper("text_receive")) return { write: helper("text_receive"), read: helper("text_send") };
   return helper("text_pack") ? byPack(helper) : byUnit(helper);
 }

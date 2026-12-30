@@ -227,12 +227,13 @@ export function emitWat(program: FinishedModule, opts?: { onlyFunctions?: Set<st
 
   // Exports
   for (const exp of mod.exports) {
-    lines.push(`${indent(1)}(export "${escapeWatString(exp.name)}" (${exp.desc.kind} ${exp.desc.index}))`);
+    const index = exp.desc.kind === "func" ? resolveFuncIdx(exp.desc.index) : exp.desc.index;
+    lines.push(`${indent(1)}(export "${escapeWatString(exp.name)}" (${exp.desc.kind} ${index}))`);
   }
 
   // Start function (#907)
   if (mod.startFuncIdx !== undefined) {
-    lines.push(`${indent(1)}(start ${mod.startFuncIdx})`);
+    lines.push(`${indent(1)}(start ${resolveFuncIdx(mod.startFuncIdx)})`);
   }
 
   // Data segments (active, and passive since #4540, for linear memory)

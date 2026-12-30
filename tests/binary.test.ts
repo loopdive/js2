@@ -59,6 +59,47 @@ describe("WasmEncoder", () => {
     expect(result[2]).toBe(0x42); // content
   });
 
+  it("keeps nested section bytes independent of later writes and snapshots", () => {
+    const sub = new WasmEncoder();
+    const payload = new Uint8Array(16384).fill(7);
+    sub.section(1, (s) => s.bytes(payload));
+    const enc = new WasmEncoder();
+    enc.byte(42);
+    expect(enc.sized(sub, 10)).toBe(5);
+    sub.byte(99);
+    payload.fill(0);
+    const first = enc.finish();
+    expect([...first.subarray(0, 9)]).toEqual([42, 10, 0x84, 0x80, 1, 1, 0x80, 0x80, 1]);
+    expect(first.subarray(9).every((b) => b === 7)).toBe(true);
+    first.fill(0);
+    enc.section(11, (s) => s.byte(8));
+    expect(enc.sectionCount).toBe(2);
+    expect(enc.position).toBe(16384 + 12);
+    expect([...enc.finish().subarray(-4)]).toEqual([7, 11, 1, 8]);
+  });
+
+  it("repeats bytes and moves hints across a section boundary", () => {
+    const enc = new WasmEncoder();
+    enc.section(1, (s) => s.bytes(new Uint8Array(2048).fill(9)));
+    const boundary = enc.position;
+    enc.byte(42);
+    enc.branchHints.push({ offset: boundary, usually: 1 });
+    enc.repeat({ from: boundary - 1, to: boundary + 1, firstHint: 0, endHint: 1 });
+    expect([...enc.finish().subarray(-4)]).toEqual([9, 42, 9, 42]);
+    expect(enc.branchHints.at(-1)).toEqual({ offset: boundary + 2, usually: 1 });
+  });
+
+  it("copies caller-owned bytes and counts only section headers", () => {
+    const enc = new WasmEncoder();
+    const body = new Uint8Array(128).fill(7);
+    expect(enc.sized(body)).toBe(2);
+    body.fill(0);
+    expect(enc.sectionCount).toBe(0);
+    expect([...enc.finish().subarray(0, 3)]).toEqual([0x80, 1, 7]);
+    expect(() => enc.sized(enc)).toThrow("inside itself");
+    expect(enc.length).toBe(130);
+  });
+
   it("encodes vector", () => {
     const enc = new WasmEncoder();
     enc.vector([1, 2, 3], (item, e) => e.byte(item));

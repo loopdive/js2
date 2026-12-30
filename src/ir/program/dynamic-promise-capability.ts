@@ -15,19 +15,12 @@ import { REGEXP_ID, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { getNamedV } from "./dynamic-member-reads.js";
+import { pendingPromise } from "./dynamic-host-callbacks.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
-import {
-  argumentOf,
-  callbackCall,
-  namedKey,
-  realmCall,
-  setElement,
-  typeErrorAnswer,
-  vectorOf,
-} from "./dynamic-realm-calls.js";
+import { argumentOf, callbackCall, namedKey, setElement, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { mayDefineUnder, readSpecies } from "./dynamic-symbol.js";
@@ -46,11 +39,16 @@ export const capabilityOf = (
 ): { readonly value: IrValueId; readonly instrs: IrInstr[] } => argumentOf(b, capability, CAPABILITY[field]);
 
 /** %Promise%'s capability: a new pending promise and its resolving functions. */
-function intrinsicCapability(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
+function intrinsicCapability(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  result: IrValueId,
+  parent?: IrValueId,
+): IrInstr[] {
   const promise = b.fresh();
   const resolving = createResolvingFunctions(b, instr, promise);
   return [
-    realmCall("js.object.create-promise", [], promise),
+    ...pendingPromise(b, instr, promise, parent),
     ...resolving.instrs,
     ...vectorOf(b, [promise, resolving.resolve, resolving.reject], result),
   ];
@@ -96,10 +94,11 @@ export const newPromiseCapability = (
   instr: IrInstr,
   ctor: IrValueId,
   result: IrValueId,
+  parent?: IrValueId,
 ): IrInstr[] =>
   builtinMethodChain(
     b,
-    [() => identityTest(b, instr, PROMISE_ID, ctor, (r) => intrinsicCapability(b, instr, r))],
+    [() => identityTest(b, instr, PROMISE_ID, ctor, (r) => intrinsicCapability(b, instr, r, parent))],
     (r) => constructedCapability(b, instr, ctor, r),
     CARRIER,
   )(result);

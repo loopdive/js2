@@ -1,17 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #639. Plan the boundary before erasing TypeScript, link it after core optimization. */
 import type { MultiTypedAST } from "../../checker/index.js";
-import { COMPONENT_ADAPTER } from "../../shared/contracts/value-bridge-abi.js";
-import { compose } from "./compose.js";
-import { componentBridge } from "./bridge.js";
-import { adapterFor } from "./adapter.js";
-import { clockAdapter, isClock, type ClockAdapter } from "./clocks.js";
-
-import { componentWorld, type ComponentWorld } from "./world.js";
 import type { CompileOptions, CompileResult } from "../../index.js";
+import { COMPONENT_ADAPTER } from "../../shared/contracts/value-bridge-abi.js";
+import { type Preview3Version, wasiFormat } from "../../shared/contracts/wasi-version.js";
 import { isWasiCommand, requestedCompileTarget } from "../../target-profile.js";
 import type { ts } from "../../ts-api.js";
 import type { BridgedExport } from "../../value-bridge-exports.js";
+import { adapterFor } from "./adapter.js";
+import { componentBridge } from "./bridge.js";
+import { clockAdapter, isClock, type ClockAdapter } from "./clocks.js";
+import { compose } from "./compose.js";
+import { type ComponentWorld, componentWorld } from "./world.js";
 
 export interface ComponentPlan {
   bridge?: ReturnType<typeof componentBridge>;
@@ -33,12 +33,7 @@ export function planComponent(
     options.regExpLink === "separate"
   )
     throw new Error("requires one self-initializing module without separate imports");
-  if (isWasiCommand(options)) {
-    if (typeof options.component === "object") throw new Error("WASI commands define their own imports");
-    if (!options.component) throw new Error("use --component --wit to describe a WASI Preview 2 command");
-    if (typeof options.wit === "object") throw new Error("the WASI command defines its own WIT package and world");
-    return { finish: (binary) => wrapComponent(binary, "wasi") };
-  }
+  if (isWasiCommand(options)) return planWasiCommand(options);
   if (requestedCompileTarget(options) !== "standalone")
     throw new Error("use --target standalone for libraries or --target wasi for commands");
   const settings = typeof options.component === "object" ? options.component : undefined;
@@ -73,6 +68,16 @@ export function planComponent(
   };
 }
 
+/** Link existing Preview 1 commands, including the upstream WASI test programs, just like compiler output. */
+export function planWasiCommand(options: CompileOptions): ComponentPlan {
+  if (typeof options.component === "object") throw new Error("WASI commands define their own imports");
+  if (!options.component) throw new Error("use --component --wit to describe a WASI Preview 2 command");
+  if (typeof options.wit === "object") throw new Error("the WASI command defines its own WIT package and world");
+  const format = wasiFormat(options.wasiVersion ?? "0.2");
+  if (format === "0.1") throw new Error("WASI 0.1 is a core module");
+  return { finish: (binary) => wrapComponent(binary, format) };
+}
+
 function asyncNames(functions: ComponentWorld["functions"], scope?: string) {
   return functions
     .filter((fn) => fn.async)
@@ -99,19 +104,21 @@ function checkImports(binary: Uint8Array, command: boolean, linked = false) {
 
 async function wrapComponent(
   binary: Uint8Array,
-  world: "wasi" | (ComponentWorld & { clock: ClockAdapter; links?: Readonly<Record<string, Uint8Array>> }),
+  world:
+    | "0.2"
+    | Preview3Version
+    | (ComponentWorld & { clock: ClockAdapter; links?: Readonly<Record<string, Uint8Array>> }),
 ): Promise<{ component: Uint8Array; wit: string }> {
   // Like Binaryen, jco is an optional tool. Keep its Wasm files out of the compiler bundles.
   const specifier = "@bytecodealliance/jco";
   const jco: typeof import("@bytecodealliance/jco") = await import(/* @vite-ignore */ specifier).catch((cause) => {
     throw new Error(`--component requires @bytecodealliance/jco@1.17.6 (${cause.message})`);
   });
-  if (world === "wasi") {
-    checkImports(binary, true);
-    // The existing Preview 1 command owns _start. Use the same adapter as scripts/wasi-p2-component.mjs.
-    const { readFile } = await import("node:fs/promises");
-    const command = await readFile(jco.preview1AdapterCommandPath());
-    const component = await jco.componentNew(binary, [["wasi_snapshot_preview1", command]]);
+  if (typeof world === "string") {
+    const component =
+      world === "0.2"
+        ? await preview2Command(binary, jco)
+        : await (await import("./preview3/command.js")).preview3Command(binary, jco.parse, world);
     return { component, wit: await jco.componentWit(component) };
   }
   const { wat, core } = adapterFor(world, world.clock, binary);
@@ -123,4 +130,12 @@ async function wrapComponent(
   const component = await jco.componentNew(core, [[COMPONENT_ADAPTER.module, adapter]]);
   if (world.links) return compose(jco, world, component, world.links);
   return { component, wit: world.wit };
+}
+
+async function preview2Command(binary: Uint8Array, jco: typeof import("@bytecodealliance/jco")) {
+  checkImports(binary, true);
+  // The existing Preview 1 command owns _start. Use the same adapter as scripts/wasi-p2-component.mjs.
+  const { readFile } = await import("node:fs/promises");
+  const command = await readFile(jco.preview1AdapterCommandPath());
+  return jco.componentNew(binary, [["wasi_snapshot_preview1", command]]);
 }

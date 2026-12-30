@@ -574,6 +574,8 @@ const WIT_KEYWORDS = new Set([
 const KNOWN_IMPORT_PARAM_NAMES = new Map<string, string[]>([
   ["wasi_snapshot_preview1.fd_write", ["fd", "iovs", "iovs-len", "nwritten"]],
   ["wasi_snapshot_preview1.fd_read", ["fd", "iovs", "iovs-len", "nread"]],
+  ["wasi_snapshot_preview1.fd_pread", ["fd", "iovs", "iovs-len", "offset", "nread"]],
+  ["wasi_snapshot_preview1.fd_pwrite", ["fd", "iovs", "iovs-len", "offset", "nwritten"]],
   ["wasi_snapshot_preview1.proc_exit", ["code"]],
   ["wasi_snapshot_preview1.random_get", ["buf", "buf-len"]],
   ["wasi_snapshot_preview1.poll_oneoff", ["in", "out", "nsubscriptions", "nevents"]],

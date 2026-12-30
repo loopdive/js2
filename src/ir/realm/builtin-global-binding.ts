@@ -16,6 +16,7 @@ import { IrUnsupportedError } from "../outcomes.js";
 import { cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { resolvesToNonGlobalBinding, resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { isTypeofOperand } from "../bindings/identifier-read.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -74,6 +75,7 @@ import {
   patternKeys,
   replacesByName,
 } from "./global-names-by-key.js";
+import { memberIsRealms, prototypesArePristine } from "./pristine-prototypes.js";
 import { isMathUnreached } from "./unreached-math.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { globalsReplacedAround, libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
@@ -394,19 +396,29 @@ function builtinGlobalFacts(
   let mathIsUnreached: boolean | undefined;
   const isUnreached = (name: string): boolean =>
     name === "Math" && (mathIsUnreached ??= isMathUnreached(sourceFiles, stored));
-  const keepsMember = (name: string, member: ts.PropertyAccessExpression): boolean =>
-    writtenKeys?.has(member.name.text) === false &&
-    !escaped.has(name) &&
-    (!(written.has(name) || writesArraysByKey) || isDirectMathCallee(member));
+  // (#10446) Computed reads can obscure the written keys. Array.isArray
+  // can also fold if no read exposes the constructor and no writer can name the method.
+  let keepsArrayTest: boolean | undefined;
+  const keepsMember = (name: string, member: ts.PropertyAccessExpression): boolean => {
+    if (escaped.has(name)) return false;
+    const untouched = writtenKeys?.has(member.name.text) === false && !written.has(name) && !writesArraysByKey;
+    if (name === "Array" && member.name.text === "isArray")
+      return (keepsArrayTest ??= untouched
+        ? !sourceFiles.some((file) => sourceRunsUnseenCode(file))
+        : writtenKeys === undefined &&
+          !written.has(name) &&
+          memberIsRealms("isArray", sourceFiles, () => false) &&
+          prototypesArePristine("Array", sourceFiles, () => false));
+    return untouched || (writtenKeys?.has(member.name.text) === false && isDirectMathCallee(member));
+  };
   const hasBinding = (id: ts.Identifier): boolean => {
     const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
     // (#10105) TypeScript invents a declarationless symbol for an unbound JS require call.
-    // In an ES module function the name is looked up at execution. Top-level imports still need linking.
+    // (#10307) Inside a function and under typeof, in modules and scripts alike, the name is looked up at execution.
+    // Other top-level uses still need linking.
     if (!symbol.declarations?.length)
-      return (
-        symbol.name !== "require" || !isModuleSourceFile(id.getSourceFile()) || !ts.findAncestor(id, ts.isFunctionLike)
-      );
+      return symbol.name !== "require" || !(isTypeofOperand(id) || ts.findAncestor(id, ts.isFunctionLike));
     return symbol.declarations.some((d) => {
       const file = d.getSourceFile();
       if (file.isDeclarationFile || isGlobalPropertyWrite(d, id.text)) return false;

@@ -9,6 +9,26 @@ unchanged and trains as clang's program does.
 Run a file: `pnpm run c <file.c> [-D NAME=value]`. `--out <file.wasm>` writes
 the WASI command, `--native <program>` a native program.
 
+The default is `--compiler js2`. For a comparison, `--compiler clang`
+builds the same source directly. For a native program it uses the host
+Clang selected by the native backend (`CC` can name it). To run a Wasm
+command or write one with `--out`, set `WASI_SDK_PATH` to an unpacked
+WASI SDK. Both forms use `-O2 -fwrapv -ffp-contract=off`. The native
+program uses the host's data sizes. The WASI command targets
+`wasm32-wasip1` and links the SDK's C and math libraries.
+
+```sh
+pnpm run c tests/fixtures/c/exits.c --compiler clang --native ./exits
+WASI_SDK_PATH=/path/to/wasi-sdk pnpm run c tests/fixtures/c/exits.c --compiler clang --out exits.wasm
+WASI_SDK_PATH=/path/to/wasi-sdk node tests/dogfood/c-cpython-kernels.mjs /path/to/Python-3.13.18
+```
+
+The last command takes the bodies of `math_isclose_impl` and
+`_statistics__normal_dist_inv_cdf_impl` from trusted CPython sources.
+It compiles and runs the same checks with each compiler and each target.
+An error flag stands in for `PyErr_SetString`. Loading an entire extension
+also needs the Python C API and module initialization.
+
 ## How C fits the IR
 
 | C                                          | In the IR                                                        |

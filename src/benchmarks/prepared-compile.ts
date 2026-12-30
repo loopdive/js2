@@ -29,6 +29,7 @@ import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import type { LaneWidth, ModuleOptimizer } from "../shared/contracts/build-preference.js";
+import { DOM_CALLS, DOM_LITERALS } from "../shared/contracts/direct-dom.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { transpileModule } from "../type-checker.js";
 import { ts } from "../ts-api.js";
@@ -40,10 +41,13 @@ export type PreparedBenchmarkTarget = "standalone" | "linear" | "wasi";
 
 /** A source graph and its entry file, as `compileMulti` takes them. */
 export interface PreparedBenchmarkProgram {
+  /** The source graph has already installed its private files. Give its modules guest URLs. */
+  readonly privateFs?: boolean;
   readonly files: Readonly<Record<string, string>>;
   readonly entry: string;
   /** A package graph resolved on disk keeps its import edges (`keyedProjectGraph`): bare specifiers need them. */
   readonly projectResolutions?: ProjectModuleResolutions;
+  readonly guestFiles?: Readonly<Record<string, string>>;
   /** Argument strings observed in a training run, never the result of a call. */
   readonly observedFunctionTexts?: readonly (readonly string[])[];
 }
@@ -61,9 +65,12 @@ export interface PreparedBenchmarkOptions extends BenchmarkProfiles {
   readonly target: PreparedBenchmarkTarget;
   /**
    * (#9449) The program uses `document`. What joins its page to it is in the package's own compile, which takes the
-   * same path. The module then has one import, the exchange with the page.
+   * same path. Closed DOM operations use direct imports. Other requests use the page exchange.
    */
   readonly usesPage?: boolean;
+  /** Compare direct method imports with synchronous DOM batching. */
+  readonly domBatching?: boolean;
+  readonly domCommandBuffer?: boolean;
   /** (#10176) `CompileOptions.optimizer`. A page's module keeps js2's own code: LLVM refuses its import. */
   readonly optimizer?: ModuleOptimizer;
   /**
@@ -71,6 +78,8 @@ export interface PreparedBenchmarkOptions extends BenchmarkProfiles {
    * and does not refuse the program. For a harness that checks the program's answers.
    */
   readonly unsupportedCode?: "throw";
+  /** A standalone comparison reads the guest error while the instance still owns its payload. */
+  readonly exceptionKindExport?: boolean;
   /** wasm-opt level; omitted, wasm-opt does not run. */
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
@@ -169,7 +178,17 @@ function firstError(errors: readonly { severity?: string; message: string }[]): 
 function hostImports(binary: Uint8Array, { target, usesPage }: PreparedBenchmarkOptions): string[] {
   return WebAssembly.Module.imports(new WebAssembly.Module(binary as BufferSource))
     .filter((i) => !(target === "wasi" && i.module === "wasi_snapshot_preview1"))
-    .filter((i) => !(usesPage && i.name === EMBEDDER_PAGE.name))
+    .filter(
+      (i) =>
+        !(
+          usesPage &&
+          ((i.module === "env" &&
+            i.kind === "function" &&
+            (i.name === EMBEDDER_PAGE.name || Object.hasOwn(DOM_CALLS, i.name))) ||
+            (i.module === DOM_LITERALS && i.kind === "global") ||
+            (i.module === "wasm:js-string" && (i.name === "length" || i.name === "concat") && i.kind === "function"))
+        ),
+    )
     .map((i) => `${i.module}.${i.name}:${i.kind}`);
 }
 
@@ -215,11 +234,19 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     target,
     prefer,
     laneWidth,
+    ...(program.privateFs ? { privateFs: true, guestFiles: program.guestFiles } : {}),
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     ...(forcedMisses ? { forcedMisses } : {}),
     ...(performanceReport ? { performanceReport } : {}),
   };
-  if (options.usesPage) return compileProject({ ...program.files }, program.entry, { ...common, ir: true });
+  if (options.usesPage)
+    return compileProject({ ...program.files }, program.entry, {
+      ...common,
+      ir: true,
+      directDom: true,
+      domBatching: options.domBatching,
+      domCommandBuffer: options.domCommandBuffer,
+    });
   const wholeProgram = { kind: "prepared-program-required", version: 1 } as const;
   return compileMulti({ ...program.files }, program.entry, {
     ...common,
@@ -228,6 +255,7 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     ...(options.truthinessProfiling ? { truthinessProfiling: options.truthinessProfiling } : {}),
     ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
     ...(options.unsupportedCode ? { unsupportedCode: options.unsupportedCode } : {}),
+    ...(options.exceptionKindExport ? { exceptionKindExport: true } : {}),
   });
 }
 

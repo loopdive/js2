@@ -97,7 +97,6 @@ export function prepareSourceDirectCalls(
     return (
       declaration !== undefined &&
       ts.isFunctionDeclaration(declaration) &&
-      declaration.name !== undefined &&
       (callReadsBinding(checker, declaration) ||
         contracts.declaresGlobalProperty(declaration) ||
         (declarationValues.has(declaration) &&

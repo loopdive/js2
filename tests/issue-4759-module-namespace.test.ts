@@ -118,18 +118,8 @@ describe("#4759 module namespace self-import linking", () => {
     await expect(runEmptySelfNamespace(target)).resolves.toBeUndefined();
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails.each(["standalone"] as const)(
-    "executes the literal Test262 row in %s",
-    async (target) => {
-      const result = await runTest262File(
-        LITERAL_SELF_NAMESPACE_ROW,
-        "issue-4759-literal",
-        120_000,
-        target === "standalone" ? target : undefined,
-      );
-      expect(result.status, result.error ?? `${result.file} did not pass`).toBe("pass");
-    },
-    180_000,
-  );
+  it("executes the literal Test262 row in standalone", async () => {
+    const result = await runTest262File(LITERAL_SELF_NAMESPACE_ROW, "issue-4759-literal", 120_000, "standalone");
+    expect(result.status, result.error ?? `${result.file} did not pass`).toBe("pass");
+  }, 180_000);
 });

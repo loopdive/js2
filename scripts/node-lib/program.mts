@@ -19,6 +19,7 @@ import {
 const OWN_FUNCTIONS = {
   __js2wasm_async_context: (): undefined => undefined,
   __js2wasm_has_slot: (): boolean => false,
+  __js2wasm_promise_hooks: (): void => {},
   __js2wasm_run_jobs: (): void => {},
   __js2wasm_slot: (): undefined => undefined,
   __js2wasm_track_rejections: (): void => {},
@@ -77,11 +78,16 @@ export function checkMembers(library: LibraryFiles, files: readonly LibraryFile[
   if (unknown.length > 0) throw new Error(`js2's bindings say nothing about ${unknown.join(", ")}`);
 }
 
+/** Load the same library text as the build and keep any missing operations visible to the caller. */
+export function loadForInspection(library: LibraryFiles, id: string, gaps: string[] = []): object {
+  const program = runInNewContext(`(${libraryText(library, wholeModules([id]), () => true)})`, { ...OWN_FUNCTIONS });
+  return (program as (gaps: string[], cwd: string) => (id: string) => object)(gaps, "/")(id);
+}
+
 /** The members of the module `id` that can be read, from loading it here; undefined where it does not load. */
 export function moduleMembers(library: LibraryFiles, id: string): string[] | undefined {
   try {
-    const program = runInNewContext(`(${libraryText(library, wholeModules([id]), () => true)})`, { ...OWN_FUNCTIONS });
-    const module = (program as (gaps: string[], cwd: string) => (id: string) => object)([], "/")(id);
+    const module = loadForInspection(library, id);
     return Object.keys(module).filter((name) => {
       try {
         Reflect.get(module, name);
@@ -96,19 +102,20 @@ export function moduleMembers(library: LibraryFiles, id: string): string[] | und
   }
 }
 
-const provided = new WeakMap<LibraryFiles, Map<string, boolean>>();
+const provided = new WeakMap<LibraryFiles, Map<string, readonly string[] | undefined>>();
 
 /**
  * Whether a program's own files get the module `id` from here: all that it loads is known and there, and it does load.
  */
-export function provides(library: LibraryFiles, id: string): boolean {
+export function providedMembers(library: LibraryFiles, id: string): readonly string[] | undefined {
   let known = provided.get(library);
   if (!known) provided.set(library, (known = new Map()));
-  const before = known.get(id);
-  if (before !== undefined) return before;
+  if (known.has(id)) return known.get(id);
   const isComplete = missingParts(library, id).length === 0;
   if (isComplete) checkMembers(library, libraryFiles(library, [id]));
-  const answer = isComplete && moduleMembers(library, id) !== undefined;
+  const answer = isComplete ? moduleMembers(library, id) : undefined;
   known.set(id, answer);
   return answer;
 }
+
+export const provides = (library: LibraryFiles, id: string): boolean => providedMembers(library, id) !== undefined;
