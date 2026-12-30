@@ -31,10 +31,15 @@ const loadMs = performance.now() - start;
 const statements = parse();
 const coldMs = performance.now() - start;
 
-for (let i = 0; i < Number(warmup); i++) parse();
+function check(result) {
+  if (result !== statements) throw new Error("statement count changed between parses");
+}
+for (let i = 0; i < Number(warmup); i++) check(parse());
 const warmMs = Array.from({ length: Number(measured) }, () => {
   const before = performance.now();
-  parse();
-  return performance.now() - before;
+  const result = parse();
+  const elapsed = performance.now() - before;
+  check(result);
+  return elapsed;
 });
 console.log(JSON.stringify({ loadMs, coldMs, warmMs, statements }));

@@ -65,6 +65,29 @@ describe("native command objects", { timeout: 60000 }, () => {
     expect(readFileSync(file, "utf8")).toBe("previous");
   });
 
+  it("keeps ordinary objects and the previous executable out of a failed training run", async () => {
+    const objects = { read: vi.fn(), write: vi.fn() };
+    const separate = vi.spyOn(runtime, "compileRuntime");
+    // Isolate driver selection from platform availability of the LLVM profiling runtime.
+    const driver = vi.spyOn(clang, "run").mockImplementation(() => {});
+    const train = vi.fn(() => []);
+    writeFileSync(file, "previous");
+    await expect(buildCommand(await command(), file, { objects, train })).rejects.toThrow("no training profiles");
+    expect(train).toHaveBeenCalledOnce();
+    expect(driver).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.arrayContaining([
+        "-fprofile-generate",
+        expect.stringMatching(/runtime\.c$/),
+        expect.stringMatching(/program\.ll$/),
+      ]),
+    );
+    expect(separate).not.toHaveBeenCalled();
+    expect(objects.read).not.toHaveBeenCalled();
+    expect(objects.write).not.toHaveBeenCalled();
+    expect(readFileSync(file, "utf8")).toBe("previous");
+  });
+
   it("preserves the previous output when clang rejects a CPU", async () => {
     writeFileSync(file, "previous");
     await expect(buildCommand(await command(), file, { cpu: "abacus" })).rejects.toThrow(clang.NativeBuildError);

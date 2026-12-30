@@ -6511,6 +6511,11 @@
       "layer": "wasm-physical"
     },
     {
+      "path": "src/wasm/physical/startup-records.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
       "path": "src/wasm/physical/function-types.ts",
       "state": "clean",
       "layer": "wasm-physical"
@@ -7521,6 +7526,14 @@
       "destination": "compiler",
       "owner": "3525-prepared-presentation",
       "nextBoundary": "Separate TypeScript/safe-mode frontend validation and diagnostic capture from source-free prepared output-profile association before compiler-layer activation."
+    },
+    {
+      "path": "src/benchmarks/text-input.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Keep the benchmark text driver and C host paired with native-program until the compiler layer is active."
     },
     {
       "path": "src/benchmarks/native-program.ts",

@@ -24,6 +24,7 @@ export const UNITS_ADDRESS = "units-address";
 export const ADDRESS_CALL = `${VALUE_BRIDGE_PREFIX}address_of_text`;
 /** The memory's name behind `VALUE_BRIDGE_PREFIX`. */
 export const TEXT_MEMORY = "memory";
+export const TEXT_MEMORY_EXPORT = VALUE_BRIDGE_PREFIX + TEXT_MEMORY;
 
 /** The IR path lowers calls of these names as the two that use the mailbox. */
 export const MAILBOX_CALLS = {

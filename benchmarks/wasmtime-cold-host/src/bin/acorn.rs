@@ -90,14 +90,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             let load_ms = milliseconds(start);
             let statements = parser.parse(&source)?;
             let cold_ms = milliseconds(start);
+            let check = |count| {
+                if count == statements {
+                    Ok(())
+                } else {
+                    Err("statement count changed between parses")
+                }
+            };
             for _ in 0..warmup.parse()? {
-                parser.parse(&source)?;
+                check(parser.parse(&source)?)?;
             }
             let mut samples = Vec::new();
             for _ in 0..measured.parse()? {
                 let start = Instant::now();
-                parser.parse(&source)?;
+                let count = parser.parse(&source)?;
                 samples.push(milliseconds(start));
+                check(count)?;
             }
             println!(
                 "{{\"loadMs\":{load_ms},\"coldMs\":{cold_ms},\"warmMs\":{samples:?},\"statements\":{statements}}}"

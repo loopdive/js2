@@ -189,8 +189,9 @@ export class MemoryRegions {
       ...start,
       op("i32.lt_u"),
       op("i32.or"),
+      // A caller or an older object already keeps this region alive. No global can change the decision.
+      when([i32(0), op("return")]),
       ...this.#isInGlobal(start),
-      op("i32.or"),
       when([i32(0), op("return")]),
       ...this.#caches.forget(start),
       ...this.#allocator.release(start),

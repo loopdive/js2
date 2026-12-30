@@ -20,6 +20,7 @@ import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/was
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
 import { artifactHash } from "./artifact-hash.js";
+import { startupProjection } from "../backend/wasmgc/startup/own-data-rows.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
@@ -120,7 +121,11 @@ interface LinearLowering {
 }
 
 function lowerToLinear(neutral: NeutralProgram, { library, ...settings }: LinearLowering): FinishedModule {
-  const lowered = lowerToLinearMemory(neutral, { ...settings, library: library && libraryPart(library) });
+  const lowered = lowerToLinearMemory(neutral, {
+    ...settings,
+    projection: settings.start && !library ? startupProjection(neutral) : undefined,
+    library: library && libraryPart(library),
+  });
   const module =
     contractPosition(lowered, UNITS_ADDRESS) === undefined ? lowered : withTextMemory(gcProgram(unpacked(lowered)));
   const kept = library?.bodies?.kept;
