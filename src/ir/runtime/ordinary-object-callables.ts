@@ -701,7 +701,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.for-in-keys": declaration("js.object.for-in-keys", [EXTERNAL], [EXTERNAL]),
   "js.object.key-list-create": declaration("js.object.key-list-create", [], [EXTERNAL]),
   "js.object.key-list-push": declaration("js.object.key-list-push", [EXTERNAL, EXTERNAL], []),
-  // A negative result leaves the entire enumeration to the ordinary loop.
+  // A sum misses with NaN, a count with a negative integer. Both resume the original loop.
+  "js.object.try-sum-integers": declaration("js.object.try-sum-integers", [EXTERNAL], [FLAGS]),
   "js.object.try-count-truthy": declaration("js.object.try-count-truthy", [EXTERNAL], [I32]),
   "js.object.try-joined-key-length": declaration("js.object.try-joined-key-length", [EXTERNAL, I32], [I32]),
   "js.object.try-joined-keys": declaration("js.object.try-joined-keys", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
