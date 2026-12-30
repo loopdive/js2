@@ -314,6 +314,9 @@ class Outliner {
         addUse(uses.modules, specifierOf(child), this.modules.imported(child));
         return;
       }
+      // The inner name in `const Process = function process() {}` belongs to the function alone.
+      const { parent } = child;
+      if ((ts.isFunctionExpression(parent) || ts.isClassExpression(parent)) && parent.name === child) return;
       const module = ts.isExpression(child) ? this.modules.moduleOf(child) : undefined;
       if (module !== undefined && !isAssignment(child))
         addUse(uses.modules, module, this.modules.taken(child as ts.Expression, module));
