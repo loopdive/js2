@@ -97,7 +97,7 @@ export function nativeWtf16LiteralData(global: GlobalDef<NeutralInstr> | undefin
     )
   )
     return;
-  return { data, chars };
+  return { data, chars, hash };
 }
 
 type KeyModule = { readonly globals: readonly GlobalDef<NeutralInstr>[] };

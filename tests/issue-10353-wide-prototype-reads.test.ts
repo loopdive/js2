@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { afterEach, expect, it, vi } from "vitest";
+import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
+import { PLACE } from "../src/backend/wasmgc/program/wide-record-layout.js";
 import * as emitter from "../src/emit/binary.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { lastEmitted } from "./helpers/emitted-module.js";
@@ -81,7 +83,7 @@ async function measuredReads(source: string, counters: Record<string, RegExp>) {
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
   (exports.__module_init as () => void)();
   const count = (name: string) => (exports[name] as WebAssembly.Global).value as number;
-  return { count, names: mod.functions.map((fn) => fn.name) };
+  return { mod, count, names: mod.functions.map((fn) => fn.name) };
 }
 
 it("reads live inherited data and keeps the receiver on misses", async () => {
@@ -181,12 +183,24 @@ show(new Proxy(x, { get(t, k, r) { calls++; return t[k] + 1; } }));
 out += calls;`;
 
 it("#10590 loads a live own entry and preserves wide and effectful misses", async () => {
-  const { count } = await measuredReads(tableReads, {
+  const { mod, count } = await measuredReads(tableReads, {
     entered: /^__read_wide_key$/,
     slow: /^__module_cold_chunk_wide_key$/,
   });
   expect(count("slow")).toBeGreaterThanOrEqual(reads);
   expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(reads);
+
+  // #10638 A wrong slot can never turn another property's value into the answer.
+  const hash = nativeStringLiteralHash("score");
+  const place = mod.globals.find(({ name, init }) => {
+    const hint = init[PLACE.hash];
+    return name === "widePlace" && hint?.op === "i32.const" && hint.value === hash;
+  });
+  expect(place).toBeDefined();
+  place!.init[PLACE.hash] = { op: "i32.const", value: hash ^ 1 };
+  const altered = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
+  (altered.exports.__module_init as () => void)();
+  expect((altered.exports.slow as WebAssembly.Global).value).toBeGreaterThanOrEqual(count("slow") + reads);
 }, 180_000);
 
 it("#10590 keeps literal table reads in agreement with Node in linear memory", async () => {

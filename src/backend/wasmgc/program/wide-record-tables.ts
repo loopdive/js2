@@ -24,7 +24,7 @@ import { OBJECT_FIELD as O, PROP_ENTRY_FIELD as E } from "../../../runtime/wasmg
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { liveField } from "./literal-field-tests.js";
-import { hashOf, type WideLayout } from "./wide-record-layout.js";
+import { hashOf, PLACE, type WideLayout } from "./wide-record-layout.js";
 
 const and = { op: "i32.and" } as const;
 const [OBJECT, KEY] = [0, 1];
@@ -100,18 +100,13 @@ function inheritedData(d: WideLayout, at: TableLocals) {
   };
 }
 
-const firstSlot = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
-  get(KEY),
-  objectAs(d.hashedString),
-  hashOf(d),
-  get(at.mask),
-  and,
-];
+const firstSlot = (at: TableLocals, hash: NeutralInstr[]): NeutralInstr[] => [...hash, get(at.mask), and];
 
 /** A wide record publishes its table only after retiring its shape. A miss can
  * still be a live record, a collision or an accessor, so leave all inputs alone. */
-export function firstTableRead(d: WideLayout) {
+export function firstTableRead(d: WideLayout, place: number) {
   const { at, locals } = localSlotTable(3, tableLocals(d));
+  const index = firstSlot(at, [get(place), recordGet(d.place, PLACE.hash)]);
   const body = block([
     get(OBJECT),
     objectIs(d.object),
@@ -121,7 +116,7 @@ export function firstTableRead(d: WideLayout) {
     objectAs(d.object),
     set(at.owner),
     ...loadTable(d, at),
-    ...liveField(d, { map: at.map, cell: at.entry }, KEY, miss, firstSlot(d, at)),
+    ...liveField(d, { map: at.map, cell: at.entry }, KEY, miss, index),
     { op: "return" },
   ]);
   return { locals, body };
@@ -159,7 +154,7 @@ export function tableKeyRead(d: WideLayout, first: number) {
       objectIs(d.object),
       ifEmpty<NeutralInstr>([get(OBJECT), objectAs(d.object), set(at.owner)], functionTable),
       ...loadTable(d, at),
-      ...firstSlot(d, at),
+      ...firstSlot(at, [get(KEY), objectAs(d.hashedString), hashOf(d)]),
       set(at.slot),
       searchTable(d, at, [
         ...flagsAre(d, at, flags.accessor | flags.tombstone, 0, GENERAL),

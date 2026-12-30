@@ -20,7 +20,7 @@ const [OBJECT, KEY, KEY_PLACE] = [0, 1, 2];
 
 /** (object, key, place): Get of a literal key. */
 export function wideKeyReader(d: WideLayout, typeIdx: number, slow: number): WasmFunction<NeutralInstr> {
-  const { locals, body } = firstTableRead(d);
+  const { locals, body } = firstTableRead(d, KEY_PLACE);
   return {
     name: "__read_wide_key",
     typeIdx,
