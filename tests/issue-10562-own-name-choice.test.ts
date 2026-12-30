@@ -29,6 +29,7 @@ it("invokes the predicate without looking up either method on a closed chain", a
   for (const fn of ["owns", "listed"]) {
     const calls = watCallTargets(wat!, watFunction(wat!, fn));
     expect(calls).not.toContain("__get_with_property_read_base");
+    expect(calls.some((name) => name.endsWith(":builtins:objectPrototype"))).toBe(false);
     expect(calls.some((name) => name.includes("__borrowed:"))).toBe(false);
     expect(
       calls.some((name) => name.endsWith(fn === "owns" ? "js.object.try-array-has-own" : "js.object.has-own")),
@@ -49,6 +50,25 @@ it("retains the lookup when the predicate can lose Function.prototype", async ()
 }, 90000);
 
 const cases = {
+  "keeps numeric and empty names in ordinary tables while arrays use separate elements": `
+    var data = {"0":undefined, "02":2, "":3, "1x":4, get 5(){throw 1}}, out = "";
+    var a = [1,,3];
+    a[""] = true;
+    a["02"] = 2;
+    var plain = Object.create(null);
+    plain[2] = undefined;
+    for (var o of [data, a, plain, Object("xy"), new Uint8Array(2), Array.prototype]) {
+      for (var k of ["", "0", "1", "2", "02", "1x", "5", "length", "4294967295"])
+        out += owns(o,k) + ",";
+    }
+    out += Object.getPrototypeOf(data) === Object.prototype;`,
+  "keeps explicit prototype reads while using a borrowed predicate": `
+    var out = "";
+    function check(v,k) {
+      var root = Object.prototype;
+      return [root.hasOwnProperty.call(v,k), root === Object.getPrototypeOf(v), root === Object.prototype].join();
+    }
+    out += check(item,"id") + check({},"id");`,
   "distinguishes length, equal text, indices and added entries on arrays": `
     var a = [1,,3], out = "";
     class Items extends Array {}
