@@ -15,6 +15,15 @@
 
 const ES_EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 + index), "ESNext"];
 
+// Current reports key measurements by lane. History groups them by target and input mode.
+const DYNAMIC = [
+  { target: "native", label: "Native", color: "#4dd5cb" },
+  { target: "standalone", label: "WasmGC", color: "#8ba4ff" },
+  { target: "linear", label: "Linear memory", column: "Linear", color: "#fbbf24" },
+].map((item) => ({ column: item.label, ...item, lane: `${item.target}Dynamic`, key: "dynamic" }));
+const STATIC = { target: "standalone", label: "Static", color: "#4ade80", lane: "standalone", key: "static" };
+const SPEEDS = [...DYNAMIC, STATIC];
+
 // A missing worker report used to carry false compile flags and a synthetic measurement date.
 const noReport = (pkg) => pkg.tests?.status === "refresh-failed";
 const runtimeReports = (packages) => packages.filter((pkg) => !noReport(pkg) && pkg.shape !== "declarations");
@@ -330,8 +339,9 @@ class NpmCompatChart extends HTMLElement {
         packages.filter((pkg) => !sampleOnly(pkg)),
       ),
       metric("all sampled inputs matched", met, packages.filter(sampleOnly)),
-      metric("dynamic speed", (pkg) => this._laneRatio(pkg.perf?.lanes?.standaloneDynamic) != null),
-      metric("static speed", (pkg) => this._laneRatio(pkg.perf?.lanes?.standalone) != null),
+      ...SPEEDS.map(({ column, lane, key }) =>
+        metric(`${column ?? key} speed`, (pkg) => this._laneRatio(pkg.perf?.lanes?.[lane]) != null),
+      ),
     ].join(" ");
   }
 
@@ -368,18 +378,34 @@ class NpmCompatChart extends HTMLElement {
     return "Not measured";
   }
 
-  _laneDetails(label, lane, stale) {
-    const prefix = stale ? "Previous " + label.toLowerCase() : label;
+  _speedTable(pkg) {
+    const value = ({ lane, target, key }) => {
+      const result = pkg.perf?.lanes?.[lane];
+      const ratio = this._laneRatio(result);
+      const speed = this._speedFactor(ratio);
+      return `<span class="speed-${target}-${key} ${speed.cls}">${ratio == null ? this._speedReason(result) : speed.text}</span>`;
+    };
+    const title = pkg.refresh?.status === "stale" ? "Previous dynamic speed" : "Dynamic speed";
+    return `<table class="speed-factor">
+      <caption>${title} vs Node</caption>
+      <thead><tr>${DYNAMIC.map(({ column }) => `<th scope="col">${column}</th>`).join("")}</tr></thead>
+      <tbody><tr>${DYNAMIC.map((item) => `<td>${value(item)}</td>`).join("")}</tr></tbody>
+      <tfoot><tr><td colspan="3">WasmGC · static input &nbsp;${value(STATIC)}</td></tr></tfoot>
+    </table>`;
+  }
+
+  _laneDetails({ label, target }, lane, stale) {
+    const prefix = stale ? "Previous " + label : label;
     const row = (title, value) =>
       `<div class="lane-detail"><span>${this._esc(title)}</span><span>${this._esc(value)}</span></div>`;
     const ratio = this._laneRatio(lane);
     if (ratio == null) return row(prefix, this._speedReason(lane));
 
     const us = (n) => n.toLocaleString("en-US", { maximumSignificantDigits: 4 });
-    const target = lane.placement === "native" ? "Native" : "Wasm";
+    const compiledLabel = target === "native" ? "Native" : "Wasm";
     const pair = (compiled, node) =>
       [compiled, node].every((n) => Number.isFinite(n) && n > 0)
-        ? `${target} ${us(compiled)} µs · Node ${us(node)} µs`
+        ? `${compiledLabel} ${us(compiled)} µs · Node ${us(node)} µs`
         : null;
     const warm = pair(lane.wasmUs, lane.nodeUs);
     const cold = !lane.coldDiagnostic && pair(lane.coldWasmUs, lane.coldNodeUs);
@@ -391,23 +417,12 @@ class NpmCompatChart extends HTMLElement {
     // so other packages can still publish. Do not append that old measurement
     // as if it were a point from the current refresh.
     if (pkg?.refresh?.status === "stale") return null;
-    const perf = pkg.perf;
-    if (!perf) return null;
-    const lanes = perf.lanes ?? {};
-    const standaloneStatic = this._laneRatio(lanes.standalone);
-    const standaloneDynamic = this._laneRatio(lanes.standaloneDynamic);
-    const linearDynamic = this._laneRatio(lanes.linearDynamic);
-    const nativeDynamic = this._laneRatio(lanes.nativeDynamic);
-    if ([standaloneStatic, standaloneDynamic, linearDynamic, nativeDynamic].every((ratio) => ratio == null))
-      return null;
-    return {
-      standalone: {
-        ...(standaloneStatic == null ? {} : { static: standaloneStatic }),
-        ...(standaloneDynamic == null ? {} : { dynamic: standaloneDynamic }),
-      },
-      ...(linearDynamic == null ? {} : { linear: { dynamic: linearDynamic } }),
-      ...(nativeDynamic == null ? {} : { native: { dynamic: nativeDynamic } }),
-    };
+    const snapshot = {};
+    for (const { lane, target, key } of SPEEDS) {
+      const ratio = this._laneRatio(pkg.perf?.lanes?.[lane]);
+      if (ratio != null) (snapshot[target] ??= {})[key] = ratio;
+    }
+    return Object.keys(snapshot).length ? snapshot : null;
   }
 
   _historyPoints(pkg, history) {
@@ -463,27 +478,15 @@ class NpmCompatChart extends HTMLElement {
     return date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   }
 
-  _speedChart(pkg, history, includePrecompiled = false) {
-    const historyPoints = this._historyPoints(pkg, history);
+  _speedChart(pkg, historyPoints, includePrecompiled = false) {
     const lanes = pkg.perf?.lanes;
     // A previous static workload cannot represent one that now requires runtime input.
     // Keep the reason in the details, but exclude the incompatible series from the axis and legend.
     const showStatic = includePrecompiled && !this._requiresRuntimeInput(lanes?.standalone);
-    const hasLinear = lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear);
-    const hasNative = lanes?.nativeDynamic || historyPoints.some((point) => point.snapshot.native);
-    const comparesBackends = hasLinear || hasNative;
-    const definitions = [
-      ...(showStatic ? [{ target: "standalone", key: "static", label: "Static", color: "#4ade80" }] : []),
-      ...(hasLinear ? [{ target: "linear", key: "dynamic", label: "Linear memory", color: "#fbbf24" }] : []),
-      ...(hasNative ? [{ target: "native", key: "dynamic", label: "Native", color: "#4dd5cb" }] : []),
-      {
-        target: "standalone",
-        key: "dynamic",
-        label: comparesBackends ? "WasmGC" : "Dynamic",
-        color: "#8ba4ff",
-        filled: true,
-      },
-    ];
+    const dynamic = DYNAMIC.filter(
+      ({ lane, target }) => lanes?.[lane] || historyPoints.some((point) => point.snapshot[target]?.dynamic != null),
+    );
+    const definitions = showStatic ? [...dynamic, STATIC] : dynamic;
     const series = definitions.map((definition) => ({
       ...definition,
       points: historyPoints
@@ -495,13 +498,10 @@ class NpmCompatChart extends HTMLElement {
     }));
     const measuredSeries = series.filter((item) => item.points.length > 0);
     const stale = pkg.refresh?.status === "stale";
-    const details = [
-      this._laneDetails(comparesBackends ? "WasmGC" : "Dynamic", lanes?.standaloneDynamic, stale),
-      ...(hasLinear ? [this._laneDetails("Linear memory", lanes?.linearDynamic, stale)] : []),
-      ...(hasNative ? [this._laneDetails("Native", lanes?.nativeDynamic, stale)] : []),
-      ...(includePrecompiled ? [this._laneDetails("Static", lanes?.standalone, stale)] : []),
-    ].join("");
-    if (measuredSeries.length === 0) return `<div class="chart-empty">${details}</div>`;
+    const details = (includePrecompiled ? [...dynamic, STATIC] : dynamic)
+      .map((item) => this._laneDetails(item, lanes?.[item.lane], stale))
+      .join("");
+    if (measuredSeries.length === 0) return `<div class="chart-empty">${details || "Not measured"}</div>`;
 
     const W = 520;
     const H = 202;
@@ -558,14 +558,15 @@ class NpmCompatChart extends HTMLElement {
         for (const segment of segments.slice(1)) switches.set(segment[0].time, segment[0].path);
         const path = segments.map(segmentLine).join(" ");
         const dynamic = item.key === "dynamic";
-        const fillPath = item.filled
-          ? segments
-              .map(
-                (segment) =>
-                  `${segmentLine(segment)} L ${x(segment.at(-1).time)} ${pad.top + plotH} L ${x(segment[0].time)} ${pad.top + plotH} Z`,
-              )
-              .join(" ")
-          : "";
+        const fillPath =
+          dynamic && item === measuredSeries[0]
+            ? segments
+                .map(
+                  (segment) =>
+                    `${segmentLine(segment)} L ${x(segment.at(-1).time)} ${pad.top + plotH} L ${x(segment[0].time)} ${pad.top + plotH} Z`,
+                )
+                .join(" ")
+            : "";
         const dots = item.points
           .map(
             (point) => `
@@ -575,7 +576,7 @@ class NpmCompatChart extends HTMLElement {
               </circle>`,
           )
           .join("");
-        return `${item.filled ? `<path d="${fillPath}" fill="url(#primary-speed-fill)"/>` : ""}
+        return `${fillPath ? `<path d="${fillPath}" fill="${item.color}" opacity="0.1"/>` : ""}
           <path d="${path}" fill="none" stroke="${item.color}" stroke-width="${dynamic ? 2.5 : 1}"
             opacity="${dynamic ? 1 : 0.68}" stroke-linecap="round" stroke-linejoin="round"/>${dots}`;
       })
@@ -601,8 +602,7 @@ class NpmCompatChart extends HTMLElement {
     const legend = series
       .map((item) => {
         const latest = item.points.at(-1);
-        const key = item.key === "static" ? "standalone" : `${item.target}Dynamic`;
-        const historical = latest && (stale || this._laneRatio(lanes?.[key]) == null);
+        const historical = latest && (stale || this._laneRatio(lanes?.[item.lane]) == null);
         const result = latest ? this._perfLabel(latest.ratio) : { text: "not measured", cls: "muted" };
         const date = historical ? ` · history at ${this._esc(this._fmtDate(latest.generatedAt))}` : "";
         return `<span class="chart-legend-item ${latest ? "" : "unavailable"}">
@@ -618,12 +618,6 @@ class NpmCompatChart extends HTMLElement {
         <svg viewBox="0 0 ${W} ${H}" role="img"
           aria-label="${this._esc(`${pkg.name} relative speed versus Node over time`)}">
           <title>${this._esc(`${pkg.name}: compiled speed relative to Node.js at 1×`)}</title>
-          <defs>
-            <linearGradient id="primary-speed-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#8ba4ff" stop-opacity="0.22"/>
-              <stop offset="100%" stop-color="#8ba4ff" stop-opacity="0"/>
-            </linearGradient>
-          </defs>
           ${grid}
           <text x="${W - pad.right - 4}" y="${baselineY - 6}" text-anchor="end"
             fill="rgba(255,255,255,0.62)" font-size="9" font-family="monospace">Node 1×</text>
@@ -682,21 +676,6 @@ class NpmCompatChart extends HTMLElement {
     const issueLink = pkg.issue
       ? `<a class="issue" href="${this._issueUrl(pkg.issue)}" target="_blank" rel="noopener">#${pkg.issue}</a>`
       : "";
-    const lanes = pkg.perf?.lanes ?? {};
-    const speedFactor = (lane) => {
-      const ratio = this._laneRatio(lane);
-      if (ratio == null) return `<span class="speed-value muted">${this._speedReason(lane)}</span>`;
-      const value = this._speedFactor(ratio);
-      return `<span class="speed-value ${value.cls}">${pkg.refresh?.status === "stale" ? "previous speed" : "speed"} ${value.text}</span>`;
-    };
-    const speed = declarations
-      ? ""
-      : `
-      <span class="speed-factor mono">
-        <span class="speed-standalone-dynamic">${speedFactor(lanes.standaloneDynamic)}</span>
-        <span class="speed-standalone-static">${speedFactor(lanes.standalone)}</span>
-      </span>`;
-
     const badge = (ok, label) =>
       `<span class="badge ${ok === true ? "ok" : ok === false ? "bad" : ""}">${this._esc(label)}</span>`;
 
@@ -800,14 +779,15 @@ class NpmCompatChart extends HTMLElement {
       perf = this._row("perf vs node", `<span class="muted">not measured</span>`);
     } else {
       const operation = this._operationLabel(pkg.perf.sampleOp);
+      const points = this._historyPoints(pkg, history);
       perf = `
         <div class="perf-block">
           <div class="section-title">
             <span>Relative speed over time</span>
             ${operation ? `<span class="operation" title="${this._esc(pkg.perf.sampleOp)}">${this._esc(operation)}</span>` : ""}
           </div>
-          <div class="perf-view standalone-dynamic-chart">${this._speedChart(pkg, history)}</div>
-          <div class="perf-view standalone-precompiled-chart">${this._speedChart(pkg, history, true)}</div>
+          <div class="perf-view standalone-dynamic-chart">${this._speedChart(pkg, points)}</div>
+          <div class="perf-view standalone-precompiled-chart">${this._speedChart(pkg, points, true)}</div>
         </div>`;
     }
 
@@ -829,7 +809,6 @@ class NpmCompatChart extends HTMLElement {
           <a class="name" href="${npmPackageUrl}" target="_blank" rel="noopener"
             title="View ${this._esc(pkg.name)} ${this._esc(pkg.version)} on npm">${this._esc(pkg.name)}</a>
           <span class="ver mono">v${this._esc(pkg.version)}</span>
-          ${speed}
           ${issueLink}
         </div>
         <div class="badges">${badge(compiles, compileLabel)}${badge(validates, validationLabel)}${this._editionBadge(pkg)}${
@@ -842,6 +821,7 @@ class NpmCompatChart extends HTMLElement {
             ? `<span class="badge" title="The published entry module only re-exports other packages, so these badges describe the barrel — see the tests row for the real implementation.">entry is a barrel</span>`
             : ""
         }</div>
+        ${!declarations && pkg.perf ? this._speedTable(pkg) : ""}
         <div class="rows">${refreshNotice}${correctness}${tests}${this._firstFailure(pkg)}${perf}${bugs}</div>
         <div class="card-links">
           ${
@@ -1140,7 +1120,7 @@ class NpmCompatChart extends HTMLElement {
           padding: 16px;
           min-width: 0;
         }
-        .card-top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+        .card-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 10px; }
         .card-top .name {
           color: inherit;
           font-size: 15px;
@@ -1149,15 +1129,24 @@ class NpmCompatChart extends HTMLElement {
         }
         .card-top .name:hover { text-decoration: underline; }
         .card-top .ver { font-size: 11px; color: var(--text-muted, rgba(255,255,255,0.46)); }
-        .speed-factor > span { display: none; }
-        .speed-value {
-          font-size: 10px;
-          white-space: nowrap;
+        .speed-factor {
+          width: 100%;
+          table-layout: fixed;
+          border-collapse: collapse;
+          margin-bottom: 8px;
+          background: var(--surface, rgba(255,255,255,.05));
+          text-align: center;
+          font-size: 11px;
+          font-variant-numeric: tabular-nums;
+          overflow-wrap: anywhere;
         }
-        .chart-dashboard[data-precompilation="off"] .speed-standalone-dynamic,
-        .chart-dashboard[data-precompilation="on"] .speed-standalone-static {
-          display: inline;
-        }
+        .speed-factor caption { text-align: left; padding-bottom: 4px; color: var(--fg-soft, #aaa); }
+        .speed-factor th { padding: 5px 2px 0; font-weight: 500; }
+        .speed-factor td { padding: 2px 3px 6px; vertical-align: top; }
+        .speed-factor :is(th, td) + :is(th, td) { border-left: 1px solid var(--border, #333); }
+        .speed-factor tbody :is(.good, .bad) { font-size: 13px; font-weight: 600; }
+        .speed-factor tfoot td { padding: 5px; border-top: 1px solid var(--border, #333); }
+        .chart-dashboard[data-precompilation="off"] .speed-factor tfoot { display: none; }
         .card-top .issue {
           margin-left: auto;
           font-size: 11px;
@@ -1166,7 +1155,7 @@ class NpmCompatChart extends HTMLElement {
         }
         .card-top .issue:hover { text-decoration: underline; }
 
-        .badges { display: flex; gap: 6px; margin-bottom: 10px; }
+        .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
         .badge {
           font-size: 10px;
           text-transform: uppercase;

@@ -199,7 +199,7 @@ export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations) {
     expect(source).not.toMatch(/"js-host"/);
     const failed = source.slice(source.indexOf("function failedLane("));
     expect(failed.slice(0, failed.indexOf("\n}\n"))).toContain("compilerPath: PREPARED_COMPILER_PATH");
-    const measured = source.slice(source.indexOf("async function measurePreparedLane("));
+    const measured = source.slice(source.indexOf("async function measureBuilt("));
     expect(measured.slice(0, measured.indexOf("\n}\n"))).toContain("compilerPath: PREPARED_COMPILER_PATH");
   });
 });

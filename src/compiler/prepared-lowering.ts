@@ -13,12 +13,14 @@ import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";
+import { COMPONENT_INVOKE } from "../shared/contracts/value-bridge-abi.js";
 import { DOM_BUFFER } from "../shared/contracts/direct-dom.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
 import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
 import { artifactHash } from "./artifact-hash.js";
+import { startupProjection } from "../backend/wasmgc/startup/own-data-rows.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
@@ -108,7 +110,7 @@ type LoweringOptions = PreparedProfileOptions & Pick<CompileOptions, "prefer" | 
 
 /** Whether what the program calls may call it in turn, before it answers. */
 const hasNestedCalls = (program: NeutralProgram): boolean =>
-  [PAGE_EXCHANGE, ENGINE].some((contract) => askedPosition(program, contract) !== undefined);
+  [PAGE_EXCHANGE, ENGINE, COMPONENT_INVOKE].some((contract) => askedPosition(program, contract) !== undefined);
 
 interface LinearLowering {
   readonly start?: StartModule;
@@ -119,7 +121,11 @@ interface LinearLowering {
 }
 
 function lowerToLinear(neutral: NeutralProgram, { library, ...settings }: LinearLowering): FinishedModule {
-  const lowered = lowerToLinearMemory(neutral, { ...settings, library: library && libraryPart(library) });
+  const lowered = lowerToLinearMemory(neutral, {
+    ...settings,
+    projection: settings.start && !library ? startupProjection(neutral) : undefined,
+    library: library && libraryPart(library),
+  });
   const module =
     contractPosition(lowered, UNITS_ADDRESS) === undefined ? lowered : withTextMemory(gcProgram(unpacked(lowered)));
   const kept = library?.bodies?.kept;

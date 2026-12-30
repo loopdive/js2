@@ -6,6 +6,7 @@ import { basename, dirname, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { ensureHeapFor } from "./cli-heap.js";
 import { isWasiVersion, wasiFormat, type WasiVersion } from "./shared/contracts/wasi-version.js";
+import { requestsModule, wasmCommand } from "./cli/output.js";
 import { sourceFilePath } from "./cli/source-file.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
@@ -42,6 +43,7 @@ function getCliVersion(): string {
 }
 
 const args = process.argv.slice(2);
+const wasm = wasmCommand(process.argv[1] ?? process.execPath);
 let explainMode: "text" | "json" | undefined;
 if (args[0] === "explain") {
   args.shift();
@@ -90,16 +92,18 @@ if (args.includes("--version") || args.includes("-V")) {
 }
 
 if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
-  console.log(`Usage: js2wasm <input.ts> [options]
-       js2wasm explain <input.ts> [--json] [options]
+  console.log(`Usage: js2 <input.ts> [options]
+       js2wasm <input.ts> [options]
+       js2 explain <input.ts> [--json] [options]
 
-Compile a TypeScript file to WebAssembly (GC proposal).
+Compile JavaScript or TypeScript. js2 builds a native executable by default.
+js2wasm defaults to standalone WasmGC, like js2 --standalone.
 
 Options:
   -o, --out <dir>   Output directory (default: the current working directory).
                     Also accepts --out=<dir>.
   --target <t>      Host/output target — the single host axis (#2736):
-                      standalone (default) pure WasmGC, no JS host, no WASI;
+                      standalone  pure WasmGC, no JS host, no WASI;
                       wasi  WASI command (default 0.1, see --wasi-version);
                       linear  the linear-memory backend.
                     The JS host mode (web, node, deno, gc) left main with #8057
@@ -148,10 +152,9 @@ Options:
                     runs, and it cannot use a web page. This makes Spectre
                     attacks harder, it does not prevent them: keep secrets in
                     another process.
-  --native          Write a program for this machine in place of the .wasm file:
+  --native          Write a program for this machine (the default for js2):
                     linear memory, LLVM. Building needs clang 15 or
-                    newer (CC names another one); running needs nothing. Linux
-                    and macOS.
+                    newer (CC names another one). Linux, macOS and Windows.
   --native-cpu <c>  The processor a native program is for, by clang's name, such
                     as x86-64-v2. The default is the one it is built on.
   --native-webgpu <dir>
@@ -186,6 +189,8 @@ Options:
                     With --target wasi, select 0.1 (core), 0.2, 0.3 or latest
                     (component). For 0.3, a patch release can also be selected.
   --component       Write a WebAssembly component (WASI 0.2 by default for commands).
+  --component-jspi  Build for jco with JS Promise Integration. Implies --component.
+  --component-link <name=file>  Bind a WIT import to a component. Implies --component.
   --wit             Write the WIT interface alongside the binary.
   --wit-package <p> Set the WIT package (ns:name[@version]). Implies --wit.
   -v, --verbose     Accepted without effect
@@ -257,6 +262,7 @@ Options:
   -h, --help        Show this help
 
 Output files:
+  <name>            Native executable (.exe on Windows)
   <name>.wasm       Core module, or component with --component or WASI 0.2+
   <name>.wit        Interface with --wit or --wit-package
   <name>.wat        WebAssembly text format, with --emit-wat
@@ -274,6 +280,9 @@ let outDir: string | undefined;
 let emitWat = false;
 let emitDts = true;
 let component = false;
+let componentJspi = false;
+const providers = new Map<string, Uint8Array>();
+const providerFiles = new Map<string, Uint8Array>();
 let wasiVersion: WasiVersion | undefined;
 let wit: boolean | { packageName: string } = false;
 let emitPerformanceReport = true;
@@ -310,8 +319,8 @@ let hideTime = false;
 let besideLinear = false;
 let besideNative = false;
 let threads = false;
-// (#9357) Build an executable instead of a module.
 let native = false;
+const flags: string[] = [];
 let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
 // Where builds keep what later builds can use again.
 let cacheDirectory: string | undefined;
@@ -331,6 +340,7 @@ let checkTypes = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i]!;
+  if (arg.startsWith("-")) flags.push(arg);
   if (arg === "-o" || arg === "--out" || arg.startsWith("--out=")) {
     outDir = arg.startsWith("--out=") ? arg.slice("--out=".length) : args[++i];
   } else if (arg === "--target" || arg.startsWith("--target=")) {
@@ -371,6 +381,8 @@ for (let i = 0; i < args.length; i++) {
     emitWat = arg === "--emit-wat";
   } else if (arg === "--no-dts") {
     emitDts = false;
+  } else if (arg === "--component-jspi") {
+    component = componentJspi = true;
   } else if (arg === "--wasi-version" || arg.startsWith("--wasi-version=")) {
     const value = arg === "--wasi-version" ? args[++i] : arg.slice("--wasi-version=".length);
     if (!isWasiVersion(value)) {
@@ -379,6 +391,29 @@ for (let i = 0; i < args.length; i++) {
     }
     wasiVersion = value;
   } else if (arg === "--component") {
+    component = true;
+  } else if (arg === "--component-link" || arg.startsWith("--component-link=")) {
+    const pair = arg === "--component-link" ? args[++i] : arg.slice("--component-link=".length);
+    const split = pair?.indexOf("=") ?? -1;
+    if (
+      !pair ||
+      split < 1 ||
+      split === pair.length - 1 ||
+      pair.startsWith("-") ||
+      providers.has(pair.slice(0, split))
+    ) {
+      console.error("error: --component-link requires a unique name=file");
+      process.exit(1);
+    }
+    const path = resolve(pair.slice(split + 1));
+    try {
+      const data = providerFiles.get(path) ?? readFileSync(path);
+      providers.set(pair.slice(0, split), data);
+      providerFiles.set(path, data);
+    } catch (error) {
+      console.error("error: --component-link: " + String(error));
+      process.exit(1);
+    }
     component = true;
   } else if (arg === "--wit") {
     wit ||= true;
@@ -563,20 +598,25 @@ if (!inputPath) {
   process.exit(1);
 }
 
+const moduleFlag = flags.find((arg) =>
+  /^--(target|standalone|wat|emit-wat|component|wit|host-bridge|optimizer)\b/.test(arg),
+);
 native ||= !besideNative && Object.keys(nativeOptions).length > 0;
-
-if (native) {
-  const other = args.find((arg) =>
-    /^--(target|standalone|wat|emit-wat|component|wit|host-bridge|optimizer)\b/.test(arg),
-  );
-  if (other || explainMode !== undefined) {
-    console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
-    process.exit(1);
-  }
+if (native && (moduleFlag || explainMode)) {
+  console.error(`error: --native cannot be combined with ${moduleFlag ?? "explain"}`);
+  process.exit(1);
 }
+native ||= !(
+  wasm ||
+  moduleFlag ||
+  explainMode ||
+  besideNative ||
+  libraryLink === "dynamic" ||
+  flags.some(requestsModule)
+);
 
 if (besideNative) {
-  const other = args.find((arg) => /^--(native|native-webgpu|wat)(=|$)/.test(arg));
+  const other = flags.find((arg) => /^--(native|native-webgpu|wat)(=|$)/.test(arg));
   if (other || explainMode !== undefined) {
     console.error(`error: --beside-native cannot be combined with ${other ?? "explain"}`);
     process.exit(1);
@@ -644,7 +684,12 @@ if (explainMode !== undefined || cpuProfile) {
 
 const compileOptions: CompileOptions = {
   regExpLink,
-  ...(component && { component }),
+  ...(component && {
+    component:
+      providers.size || componentJspi
+        ? { jspi: componentJspi, link: providers.size ? Object.fromEntries(providers) : undefined }
+        : true,
+  }),
   ...(wasiVersion && { wasiVersion }),
   ...(wit && { wit }),
   emitWat: emitWat || watOnly,
@@ -818,12 +863,12 @@ if (watOnly) {
 mkdirSync(dir, { recursive: true });
 /** Builds the program for this machine from its module. */
 async function writeProgram(binary: Uint8Array): Promise<void> {
-  const { buildExecutable } = await import("./native/build-executable.js");
+  const { buildCommand } = await import("./native/build-executable.js");
   const { NativeBuildError } = await import("./native/clang.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
     const { preparedValidationEnabled } = await import("./shared/contracts/prepared-validation.js");
-    const { compiler } = buildExecutable(binary, programPath, {
+    const { compiler } = await buildCommand(binary, programPath, {
       ...nativeOptions,
       optimize: !isDevelopmentBuild,
       objects:
@@ -851,6 +896,11 @@ if (!bytes) {
 }
 writeFileSync(emittedWasmPath, bytes);
 console.log(`${emittedWasmPath}  (${bytes.byteLength} bytes)`);
+if (result.componentJspi) {
+  const path = resolve(dir, `${name}.jspi.json`);
+  writeFileSync(path, JSON.stringify(result.componentJspi, null, 2) + "\n");
+  console.log(path);
+}
 if (result.regExpModule) {
   const enginePath = resolve(dir, `${name}.regexp.wasm`);
   writeFileSync(enginePath, result.regExpModule);
@@ -912,10 +962,12 @@ if (ownModule) await writeProgram(ownModule.binary);
 // configuration" and exits before running anything (#2511). Suppress with
 // --quiet for scripted use.
 const { libraryModule } = result;
-// A program beside its library asks its host through that.
-const imported = libraryModule
-  ? result.imports
-  : WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource));
+// A component links core imports internally. Its external dependencies are in its WIT.
+const imported = component
+  ? []
+  : libraryModule
+    ? result.imports
+    : WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource));
 const toProvide = imported
   .filter(({ module }) => module !== "wasi_snapshot_preview1")
   .map(({ module, name }) => `${module}.${name}`);

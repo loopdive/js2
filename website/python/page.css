@@ -1,0 +1,362 @@
+/* What only /python/ has. The rest of its look is that of the homepage, components/landing.css. */
+:root {
+  --accent: #6c8aff;
+  --red: #f87171;
+}
+#why .features-grid {
+  grid-template-columns: repeat(3, 1fr);
+}
+.how-sub a {
+  color: var(--fg-soft);
+}
+#program {
+  margin-top: 48px;
+}
+.part {
+  margin-top: 72px;
+}
+:is(.part, #python-tests) > h3 {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 32px);
+  letter-spacing: -0.035em;
+}
+.part > p {
+  max-width: 760px;
+  margin: 12px 0 24px;
+  line-height: 1.65;
+  color: var(--fg-soft);
+}
+#program pre {
+  max-height: 560px;
+}
+#transformer pre {
+  height: 420px;
+}
+#scene scene-view {
+  background: #070b1a center / cover;
+}
+
+#speed-cards {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin: 52px 0 16px;
+  border: 1px solid var(--line);
+  border-width: 1px 0 0 1px;
+}
+#speed-cards article {
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-width: 0 1px 1px 0;
+}
+#speed-cards .drawn {
+  grid-column: span 2;
+  padding: 34px;
+}
+#speed-cards strong {
+  font-size: 32px;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+#speed-cards .drawn strong {
+  font-size: clamp(56px, 7vw, 96px);
+  line-height: 1;
+}
+#speed-cards h3 {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--fg-soft);
+}
+#speed-cards ul {
+  display: grid;
+  gap: 14px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--fg-soft);
+}
+#speed-cards b {
+  float: right;
+  font-weight: 500;
+  color: var(--fg);
+}
+#speed-cards i {
+  display: block;
+  min-width: 2px;
+  height: 8px;
+  margin-top: 6px;
+  background: #4ade80;
+}
+#speed-cards .cpython {
+  background: var(--fg-faint);
+}
+
+/* The demos bring controls without a look: here they get that of the editable programs. */
+:is(.part, #scene) button {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--fg-soft);
+  font: 12px/1.5 var(--mono);
+  cursor: pointer;
+}
+:is(.part, #scene) button:hover {
+  color: var(--fg);
+  border-color: var(--fg-soft);
+}
+:is(.part, #scene) button:is(.run, [aria-pressed="true"]) {
+  background: var(--fg);
+  color: var(--bg);
+}
+:is(.part, #scene) button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.error {
+  color: var(--red);
+}
+#scene pre {
+  font: 13px/1.5 var(--mono);
+  white-space: pre-wrap;
+}
+#notebook .bar p {
+  margin: 0;
+  font-size: 14px;
+}
+#notebook .cells {
+  max-height: 620px;
+  padding: 20px 24px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+}
+#notebook .live {
+  position: static;
+}
+#notebook .live img {
+  display: block;
+  width: 100%;
+}
+#notebook .cell {
+  max-width: none;
+  padding: 0;
+}
+#notebook .cell h2 {
+  margin: 0;
+  font-size: 20px;
+}
+#notebook .cell h3 {
+  font: 500 12px var(--mono);
+}
+#notebook .cell p {
+  margin: 8px 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+#notebook .printed {
+  margin: 0;
+  padding: 10px 14px;
+  overflow: auto;
+  border-left: 2px solid var(--line-strong);
+  font: 13px/1.5 var(--mono);
+}
+.panes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: 24px;
+}
+.panes > div {
+  min-width: 0;
+}
+.panes h3 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 500;
+}
+.panes pre {
+  overflow-x: auto;
+  margin: 12px 0 0;
+  padding: 24px 28px;
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.facts {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--fg-faint);
+}
+.scroll,
+.table {
+  overflow-x: auto;
+}
+#compatibility .compare-table,
+:is(#solutions, #figures) table {
+  width: 100%;
+  min-width: 620px;
+  max-width: 1040px;
+  margin-top: 40px;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--fg-soft);
+}
+:is(#solutions, #figures) table {
+  max-width: none;
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+#compatibility .compare-table :is(th, td),
+:is(#solutions, #figures) :is(th, td) {
+  padding: 14px 24px 14px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+@media (min-width: 721px) {
+  #compatibility .compare-table tbody td {
+    width: 42%;
+  }
+}
+:is(#compatibility, #solutions, #figures) th {
+  font-weight: 500;
+  color: var(--fg);
+}
+:is(#solutions, #figures) :is(th, td) span {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--fg-faint);
+}
+#python-tests {
+  margin-top: 72px;
+}
+.test-results {
+  display: grid;
+  grid-template-columns: 420px minmax(0, 1fr);
+  gap: 48px;
+  align-items: start;
+  margin-top: 24px;
+}
+#python-tests p {
+  max-width: 960px;
+  line-height: 1.65;
+  color: var(--fg-soft);
+}
+.test-bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  margin: 28px 0 16px;
+}
+.test-bar span,
+.test-legend li::before {
+  background: var(--kind);
+}
+.test-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0 0 24px;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  color: var(--fg-soft);
+}
+.test-legend li::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+}
+.test-modules summary {
+  cursor: pointer;
+}
+.test-modules ul {
+  columns: 3 260px;
+  column-gap: 32px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.test-modules li {
+  break-inside: avoid;
+  margin-bottom: 8px;
+  padding-left: 10px;
+  border-left: 3px solid var(--kind);
+  overflow-wrap: anywhere;
+}
+.test-modules li span {
+  display: block;
+  color: var(--fg-faint);
+}
+@media (max-width: 980px) {
+  .test-results {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #speed-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #speed-cards article {
+    padding: 24px 16px;
+  }
+  #speed-cards .drawn {
+    grid-column: 1 / -1;
+    padding: 24px;
+  }
+  #why .features-grid {
+    grid-template-columns: 1fr;
+  }
+  #why .feature-card {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+  #why .feature-card:last-child {
+    border-bottom: none;
+  }
+}
+@media (max-width: 720px) {
+  /* Each row of the comparison becomes a block, with the head of the column above every cell. */
+  #compatibility .compare-table {
+    min-width: 0;
+  }
+  #compatibility .compare-table thead {
+    display: none;
+  }
+  #compatibility .compare-table :is(tbody, tr, th, td) {
+    display: block;
+  }
+  #compatibility .compare-table :is(tbody th, td:not(:last-child)) {
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+  #compatibility .compare-table td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 13px;
+    color: var(--fg-faint);
+  }
+  :is(#solutions, #figures) table {
+    min-width: 560px;
+    font-size: 14px;
+  }
+  :is(#solutions, #figures) :is(th, td) {
+    padding-right: 16px;
+  }
+  :is(#solutions, #figures) th:first-child {
+    width: 130px;
+  }
+}

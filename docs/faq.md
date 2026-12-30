@@ -2,9 +2,9 @@
 
 ## Why is a language superset or subset insufficient?
 
-**js2** compiles JavaScript and TypeScript ahead of time to WebAssembly.
-The default backend uses WasmGC. A second backend stores objects in linear
-memory. Both aim to preserve ECMAScript behaviour.
+**js2** compiles JavaScript and TypeScript ahead of time. The `js2` command
+defaults to a native executable with linear memory. The `js2wasm` command and
+the library API default to WasmGC. Both backends aim to preserve ECMAScript behaviour.
 
 - **Bundled interpreters** package a JavaScript interpreter into the Wasm module
   and run the user's program inside it. That can provide broad compatibility,

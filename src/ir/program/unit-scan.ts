@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10329) Prove a unit-stride loop over a fixed parameter. Only immutable
  * primitive string comparisons and scalar calculations may be duplicated. */
+import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { incrementsSlot } from "../analysis/loop-slots.js";
 import { forEachInstrDeep, type IrInstr, type IrInstrForLoop, type IrValueId } from "../core/nodes.js";
 import { asVal } from "../core/types.js";
 
 /** The counter advances by one after each pass. The initializer has already
  * run. Check the starting position at run time before reading a unit. */
-function scanHead(loop: IrInstrForLoop) {
+export function scanHead(loop: IrInstrForLoop, knownLength = false) {
   if (loop.params?.length || loop.cond.length !== 6) return;
   const [index, name, key, get, size, test] = loop.cond;
   if (
@@ -17,9 +18,11 @@ function scanHead(loop: IrInstrForLoop) {
     name.value !== "length" ||
     key?.kind !== "box" ||
     key.value !== name.result ||
+    (knownLength && (key.toType.kind !== "dynamic" || key.toType.tag !== JS_TAG_IDS.String || name.message)) ||
     get?.kind !== "dyn.member_get" ||
     get.key !== key.result ||
-    size?.kind !== "dyn.to_number" ||
+    (size?.kind !== "dyn.to_number" &&
+      !(knownLength && size?.kind === "unbox" && size.tagId === JS_TAG_IDS.NumberF64)) ||
     size.value !== get.result ||
     test?.kind !== "binary" ||
     test.op !== "f64.lt" ||

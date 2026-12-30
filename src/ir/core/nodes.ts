@@ -2104,8 +2104,8 @@ export interface IrParam {
 }
 
 export interface IrFunction extends IrFunctionIdentity {
-  /** (#10470) For a plain literal this unary reduction counts its own truthy fields. The realm root stays pristine. */
-  readonly countsLiteralFields?: true;
+  /** For closed data literals only, this body counts truthy fields or tests an own enumerable name. */
+  readonly literalFieldQuery?: "count" | "owns";
   readonly params: readonly IrParam[];
   readonly resultTypes: readonly IrType[];
   /** Entry block is always `blocks[0]`. */

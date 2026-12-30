@@ -9,6 +9,8 @@ import {
   localSlotTable,
   i32Const as n,
   ifEmpty,
+  miss,
+  eqz,
   nullableRef,
   recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -31,8 +33,6 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const miss: NeutralInstr = { op: "br_if", depth: 0 };
-const eqz: NeutralInstr = { op: "i32.eqz" };
 const ret: NeutralInstr = { op: "return" };
 type FieldTest = NonNullable<NativeReceiverSlots["fieldTest"]>;
 
@@ -42,7 +42,7 @@ export function checkedMap(
   map: number,
   ordinaryOnly = false,
   realmChecked = false,
-  decline = miss,
+  decline: NeutralInstr = miss,
   missingMap: NeutralInstr[] = [decline],
 ): NeutralInstr[] {
   const flagMask: NeutralInstr[] = ordinaryOnly ? [] : [n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }];
@@ -80,11 +80,12 @@ export function hintedPropertyCell(
   { propMap, propEntry, hashedString }: NativeReceiverSlots,
   at: { map: number; cell: number },
   key: number,
-  decline = miss,
+  decline: NeutralInstr = miss,
+  index = buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "sequence.length" }, n(1), { op: "i32.sub" }]),
 ): NeutralInstr[] {
   return [
     get(at.map),
-    ...buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "sequence.length" }, n(1), { op: "i32.sub" }]),
+    ...index,
     { op: "sequence.get", type: propMap },
     tee(at.cell),
     { op: "object.is_null" },
@@ -99,11 +100,12 @@ export function liveField(
   s: NativeReceiverSlots,
   at: { map: number; cell: number },
   key: number,
-  decline = miss,
+  decline: NeutralInstr = miss,
+  index?: NeutralInstr[],
 ): NeutralInstr[] {
   const { propEntry } = s;
   return [
-    ...hintedPropertyCell(s, at, key, decline),
+    ...hintedPropertyCell(s, at, key, decline, index),
     ...maskOwnDataEntryFlags(propEntry, at.cell),
     decline,
     get(at.cell),

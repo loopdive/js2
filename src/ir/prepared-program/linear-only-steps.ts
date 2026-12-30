@@ -8,7 +8,7 @@ import { searchInRuns } from "../passes/search-in-runs.js";
 import { widenLoops } from "../passes/widen-loops.js";
 import type { FunctionPassChoices } from "./function-passes.js";
 
-export type LinearOnlyStep = "wide loops" | "searches in runs" | "temporary objects";
+export type LinearOnlyStep = "wide loops" | "searches in runs";
 export type TellLinearOnlyStep = (step: LinearOnlyStep) => void;
 
 /** Which steps over loops a program for linear memory takes. One for WasmGC takes none of them. */
