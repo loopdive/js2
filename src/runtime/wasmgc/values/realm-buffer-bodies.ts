@@ -100,6 +100,8 @@ export interface RealmBufferOperands {
   readonly viewByteLength?: FuncHandle;
   /** (#9725) The realm can make an immutable buffer. */
   readonly immutables?: boolean;
+  /** (#10627) No transfer or explicit detach can clear the buffer's data. */
+  readonly alwaysAttached?: boolean;
   /** (#10122) Where the shared buffers lie in a memory with other programs: `shared-memory-bodies.ts`. */
   readonly shared?: SharedMemoryAccess;
   readonly throwTypeError: (message: string) => NeutralInstr[];
@@ -113,7 +115,7 @@ const I64: ValType = { kind: "i64" };
 /** What an access to the carrier's slots needs: its type, where they start and the size of what `element` names. */
 export type CarrierOperands = Pick<
   RealmBufferOperands,
-  "bufferTypeIdx" | "firstSlot" | "elementSizes" | "viewByteLength" | "immutables" | "shared"
+  "bufferTypeIdx" | "firstSlot" | "elementSizes" | "viewByteLength" | "alwaysAttached" | "immutables" | "shared"
 >;
 
 /** The carrier the externref in `local` is, as a non-null reference. */
@@ -159,10 +161,10 @@ export const viewedBuffer = (d: CarrierOperands, view: NeutralInstr[]): NeutralI
  * detached, or (#8692) where a buffer may be resizable, the buffer shrank below its window. Pass the raw
  * result of viewLength as `bytes` to check the same snapshot used for the element count.
  */
-export const viewOutOfBounds = (d: CarrierOperands, view: NeutralInstr[], bytes?: NeutralInstr[]): NeutralInstr[] =>
-  d.viewByteLength === undefined
-    ? detached(d, viewedBuffer(d, view))
-    : [...(bytes ?? viewLength(d, view)), i32(0), { op: "i32.lt_s" }];
+export const viewOutOfBounds = (d: CarrierOperands, view: NeutralInstr[], bytes?: NeutralInstr[]): NeutralInstr[] => {
+  if (d.viewByteLength !== undefined) return [...(bytes ?? viewLength(d, view)), i32(0), { op: "i32.lt_s" }];
+  return d.alwaysAttached ? [i32(0)] : detached(d, viewedBuffer(d, view));
+};
 /** The byte length (an i32) of the buffer carrier `buffer` pushes. */
 export const byteLengthOf = (d: CarrierOperands, buffer: NeutralInstr[]): NeutralInstr[] => [
   ...buffer,

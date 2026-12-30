@@ -316,6 +316,7 @@ export interface NativeRealmBuffers {
   readonly viewByteLength?: FunctionReservation;
   /** (#9725) The realm holds a function that makes an immutable buffer. */
   readonly immutables: boolean;
+  readonly alwaysAttached: boolean;
   /** (#10122) Where the program shares its buffers' bytes with others. */
   readonly shared?: SharedMemoryFunctions;
 }
@@ -351,6 +352,7 @@ export function reserveNativeRealmBuffers(
   const holdsTypedArrays = holds(TYPED_ARRAY_PROTOTYPE_ID);
   const holdsBigIntArrays = holds(BIGINT_ARRAY_PROTOTYPE_ID);
   const immutables = holds(...IMMUTABLE_BUFFER_IDS);
+  const transfers = holds(...BUFFER_TRANSFER_IDS) || immutables;
   const uint8ArrayText = holds(...UINT8_ARRAY_FUNCTION_IDS);
   const bytes = tx.reserveType(key + ":buffers:bytes", {
     kind: "array",
@@ -378,7 +380,7 @@ export function reserveNativeRealmBuffers(
     ...BUFFER_CONTRACTS,
     ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS.filter(reached) : []),
     ...(holds(SHARED_ARRAY_BUFFER_PROTOTYPE_ID) ? SHARED_BUFFER_CONTRACTS : []),
-    ...(holds(...BUFFER_TRANSFER_IDS) || immutables ? BUFFER_TRANSFER_CONTRACTS : []),
+    ...(transfers ? BUFFER_TRANSFER_CONTRACTS : []),
     ...(immutables ? IMMUTABLE_BUFFER_CONTRACTS : []),
     ...(holdsBigIntArrays ? BIGINT_ARRAY_CONTRACTS : []),
     ...[
@@ -413,6 +415,7 @@ export function reserveNativeRealmBuffers(
       ),
     ),
     immutables,
+    alwaysAttached: !transfers && !features.includes("js.object.detach-array-buffer"),
     ...(varies && {
       viewByteLength: reserve("view-byte-length", [viewType], [I32]),
     }),
@@ -477,6 +480,7 @@ export const realmBufferCarrier = (buffers: NativeRealmBuffers): CarrierOperands
   elementSizes: elementSizesOf(buffers),
   viewByteLength: buffers.viewByteLength?.handle,
   immutables: buffers.immutables,
+  alwaysAttached: buffers.alwaysAttached,
   shared: buffers.shared && realmSharedAccess(buffers.shared),
 });
 
