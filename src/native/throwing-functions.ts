@@ -2,6 +2,8 @@
 //
 // Which functions an exception can leave. Calls of all others need no test behind them.
 
+import type { LoopReaders } from "./loop-readers.js";
+import { OP } from "../emit/opcodes.js";
 import { CodeReader } from "./code-reader.js";
 import type { DecodedFunction, NativeModule } from "./decode-module.js";
 import { blockType, catchClause, walk } from "./immediates.js";
@@ -13,7 +15,9 @@ interface Escapes {
   readonly types: readonly number[];
 }
 
-export function throwingFunctions(module: NativeModule): ReadonlySet<number> {
+/** Read the instructions once for escaping exceptions, tail call conventions and numeric loop calls. */
+export function analyzeFunctions(module: NativeModule, signatures: readonly number[], readers?: LoopReaders) {
+  const changing = new Set<number>();
   const keys = module.types.map(({ key }) => key);
   const imported = module.imports.length;
   const throwing = new Set<number>();
@@ -26,7 +30,12 @@ export function throwingFunctions(module: NativeModule): ReadonlySet<number> {
   };
   const pending: number[] = [];
   module.functions.forEach((fn, i) => {
-    const { throws, callees, types } = escapes(module, fn);
+    const caller = signatures[fn.type]!;
+    const tail = (type: number) => {
+      const callee = signatures[type]!;
+      if (caller !== callee) changing.add(caller).add(callee);
+    };
+    const { throws, callees, types } = escapes(module, fn, tail, imported + i, readers);
     if (throws) pending.push(imported + i);
     for (const callee of callees) note(callee, imported + i);
     for (const type of types) note(keys[type]!, imported + i);
@@ -37,25 +46,35 @@ export function throwingFunctions(module: NativeModule): ReadonlySet<number> {
     // Any function counts as one that a reference can name.
     pending.push(...(callers.get(index) ?? []), ...(callers.get(keys[module.functionTypes[index]!]!) ?? []));
   }
-  return throwing;
+  return { throwing, changing, inlineSites: readers?.inlineSites() };
 }
 
-function escapes(module: NativeModule, fn: DecodedFunction): Escapes {
+function escapes(
+  module: NativeModule,
+  fn: DecodedFunction,
+  tail: (type: number) => void,
+  index: number,
+  readers?: LoopReaders,
+): Escapes {
   const code = new CodeReader(module.bytes, fn.start);
   const callees = new Set<number>();
   const types = new Set<number>();
   let throws = false;
+  let loop = 0;
+  const reader = readers?.reader(index);
   /** For every open block, whether it or one around it catches everything. */
   const caught = [false];
   walk(code, (op) => {
     const inside = caught.at(-1)!;
+    reader?.observe(op);
     switch (op) {
-      case 0x02:
-      case 0x03:
-      case 0x04:
+      case OP.block:
+      case OP.loop:
+      case OP.if:
         caught.push(inside);
+        if (op === OP.loop && loop === 0) loop = caught.length;
         break;
-      case 0x1f: {
+      case OP.try_table: {
         blockType(code, module.types);
         let all = inside;
         code.repeat(() => {
@@ -64,31 +83,37 @@ function escapes(module: NativeModule, fn: DecodedFunction): Escapes {
         caught.push(all);
         return true;
       }
-      case 0x0b:
+      case OP.end:
+        if (caught.length === loop) loop = 0;
         caught.pop();
         break;
-      case 0x08:
-      case 0x0a:
+      case OP.throw:
+      case OP.throw_ref:
         throws ||= !inside;
         break;
-      case 0x10:
-      case 0x12: {
+      case OP.call:
+      case OP.return_call: {
         // A tail call leaves the handlers around it.
         const callee = code.u32();
-        if (!inside || op === 0x12) callees.add(callee);
+        if (op === OP.return_call) tail(module.functionTypes[callee]!);
+        else if (reader || loop) readers?.call(reader, callee, code.pos, loop !== 0);
+        if (!inside || op === OP.return_call) callees.add(callee);
         return true;
       }
-      case 0x11:
-      case 0x13:
-      case 0x14:
-      case 0x15: {
+      case OP.call_indirect:
+      case OP.return_call_indirect:
+      case OP.call_ref:
+      case OP.return_call_ref: {
         const type = code.u32();
-        if (op < 0x14) code.u32();
-        if (!inside || op === 0x13 || op === 0x15) types.add(type);
+        if (op === OP.call_indirect || op === OP.return_call_indirect) code.u32();
+        const leaves = op === OP.return_call_indirect || op === OP.return_call_ref;
+        if (leaves) tail(type);
+        if (!inside || leaves) types.add(type);
         return true;
       }
     }
     return false;
   });
+  if (reader) reader.bytes = code.pos - fn.start;
   return { throws, callees: [...callees], types: [...types] };
 }
