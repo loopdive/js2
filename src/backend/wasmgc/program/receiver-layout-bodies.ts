@@ -72,6 +72,7 @@ export interface NativeReceiverSlots {
     readonly objectPrototype?: number;
   };
   readonly recordsOnly?: boolean;
+  readonly holdsCollections?: boolean;
   /** (#9045) The places that make instances of sealed constructors, which are no records. */
   readonly sealedAllocations?: number;
   readonly cursor?: {

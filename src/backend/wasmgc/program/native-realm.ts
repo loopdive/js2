@@ -1352,6 +1352,7 @@ export function requireCompletedNativeRuntimeSlots(
       usesLayout && {
         receiverLayout: {
           records: receiver ? records : undefined,
+          holdsCollections: !!k.collections,
           recordsOnly,
           ...(hintedLookups.length > 0 && { hintedLookups }),
           ...(receiver &&

@@ -21,7 +21,11 @@ import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-la
 import { guardOrdinaryObject } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { searchByIdentity } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD as E } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  PLAIN_MARKS,
+} from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { liveField } from "./literal-field-tests.js";
 import { hashOf, PLACE, type WideLayout } from "./wide-record-layout.js";
@@ -102,11 +106,62 @@ function inheritedData(d: WideLayout, at: TableLocals) {
 
 const firstSlot = (at: TableLocals, hash: NeutralInstr[]): NeutralInstr[] => [...hash, get(at.mask), and];
 
+function readEntry(d: WideLayout, at: TableLocals) {
+  return searchTable(d, at, [
+    ...flagsAre(d, at, flags.accessor | flags.tombstone, 0, GENERAL),
+    get(at.entry),
+    recordGet(d.propEntry, E.value),
+    { op: "return" },
+  ]);
+}
+
+/** An array counts its permanent length entry. Map and Set entries live outside the property table.
+ * Only method names reach this probe. A missed identity check alone cannot exclude equal string keys.
+ * After selecting the immediate prototype, leave to the original getter on every failed guard. */
+function collectionParent(d: WideLayout, at: TableLocals): NeutralInstr[] {
+  const field = (index: number) => [get(at.owner), recordGet(d.object, index)];
+  const brand = (mark: number): NeutralInstr[] => [...field(O.flags), n(mark), { op: "i32.eq" }];
+  const decline = { op: "br_if", depth: 1 } as const;
+  return [
+    ...brand(REALM_BRAND.array),
+    ifEmpty<NeutralInstr>(
+      [...field(O.count), n(1), { op: "i32.ne" }, decline],
+      [
+        ...field(O.count),
+        decline,
+        ...brand(REALM_BRAND.Map),
+        ...brand(REALM_BRAND.Set),
+        { op: "i32.or" },
+        eqz,
+        decline,
+      ],
+    ),
+    ...field(O.proto),
+    tee(at.owner),
+    { op: "object.is_null" },
+    miss,
+    ...guardOrdinaryObject(
+      { objectType: d.object, stringWrapperType: d.stringWrapper },
+      at.owner,
+      miss,
+      PLAIN_MARKS | flags.arrayExotic,
+    ),
+  ];
+}
+
 /** A wide record publishes its table only after retiring its shape. A miss can
  * still be a live record, a collision or an accessor, so leave all inputs alone. */
-export function firstTableRead(d: WideLayout, place: number) {
+export function firstTableRead(d: WideLayout, place: number, method = false) {
   const { at, locals } = localSlotTable(3, tableLocals(d));
   const index = firstSlot(at, [get(place), recordGet(d.place, PLACE.hash)]);
+  const direct: NeutralInstr[] = [
+    ...loadTable(d, at),
+    ...liveField(d, { map: at.map, cell: at.entry }, KEY, miss, index),
+    { op: "return" },
+  ];
+  const probe: NeutralInstr[] = method
+    ? [block(direct), ...collectionParent(d, at), ...loadTable(d, at), ...index, set(at.slot), readEntry(d, at)]
+    : direct;
   const body = block([
     get(OBJECT),
     objectIs(d.object),
@@ -115,9 +170,7 @@ export function firstTableRead(d: WideLayout, place: number) {
     get(OBJECT),
     objectAs(d.object),
     set(at.owner),
-    ...loadTable(d, at),
-    ...liveField(d, { map: at.map, cell: at.entry }, KEY, miss, index),
-    { op: "return" },
+    ...probe,
   ]);
   return { locals, body };
 }
@@ -156,12 +209,7 @@ export function tableKeyRead(d: WideLayout, first: number) {
       ...loadTable(d, at),
       ...firstSlot(at, [get(KEY), objectAs(d.hashedString), hashOf(d)]),
       set(at.slot),
-      searchTable(d, at, [
-        ...flagsAre(d, at, flags.accessor | flags.tombstone, 0, GENERAL),
-        get(at.entry),
-        recordGet(d.propEntry, E.value),
-        { op: "return" },
-      ]),
+      readEntry(d, at),
     ]),
   };
 }
