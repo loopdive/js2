@@ -271,7 +271,7 @@ compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.
 # performs ftruncate immediately before mremap. All other code uses the ordinary libc call.
 compile "$source/Modules/mmapmodule.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -DHAVE_MREMAP=1 -Dftruncate=js2_check_resize
 compile "$here/mappings.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -Wall
-compile "$here"/{datagrams,files,loopback,modes,paths,pipes,program,resolver,rust-calls,sockets,storage,system,tree}.c -- "${python[@]}" -Wall
+compile "$here"/{blocks,datagrams,files,loopback,modes,paths,pipes,program,resolver,rust-calls,sockets,storage,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.

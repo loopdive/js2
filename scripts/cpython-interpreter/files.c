@@ -544,12 +544,9 @@ __wasi_errno_t __wasi_fd_pwrite(__wasi_fd_t fd, const __wasi_ciovec_t *parts, si
   }
   if (discards || !*written) return 0;
   if (offset > INT64_MAX - *written) return __WASI_ERRNO_FBIG;
-  error = js2_reserve_write(file->inode, offset, *written);
-  if (error) return error;
-  touch(file);
-  for (size_t i = 0; i < count; offset += parts[i++].buf_len)
-    js2_write_bytes(file->inode, offset, parts[i].buf, parts[i].buf_len);
-  return 0;
+  error = js2_write_buffers(file, offset, parts, count, *written);
+  if (!error) touch(file);
+  return error;
 }
 
 __wasi_errno_t __wasi_fd_write(__wasi_fd_t fd, const __wasi_ciovec_t *parts, size_t count, __wasi_size_t *written) {
