@@ -1,0 +1,12 @@
+{
+  "id": "10632",
+  "assignee": "codex/v8",
+  "requested_by": "codex/v8",
+  "status": "in-progress",
+  "branch": "codex/direct-loop-loads",
+  "reserved_at": "2026-12-30T12:47:26Z",
+  "claimed_at": "2026-12-30T12:47:26Z",
+  "updated_at": "2026-12-30T12:47:26Z",
+  "write_id": "65762-3sdjylet",
+  "pr_scan": "ok"
+}
