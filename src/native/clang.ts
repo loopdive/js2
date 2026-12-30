@@ -2,7 +2,7 @@
 //
 // The machine's own clang, which turns LLVM's text into code.
 
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 
@@ -56,22 +56,13 @@ function start(compiler: string, args: readonly string[]) {
   return spawnSync(command!, [...own, ...args], { encoding: "utf8" });
 }
 
-const failed = (compiler: string, stderr: string) =>
+export const clangFailure = (compiler: string, stderr: string) =>
   new NativeBuildError(`${compiler} failed:\n${stderr.slice(0, 4000)}`);
-
-export function runInBackground(compiler: string, args: readonly string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    execFile(compiler, args, (error, _, stderr) => {
-      if (error) reject(failed(compiler, stderr || error.message));
-      else resolve();
-    });
-  });
-}
 
 export function run(compiler: string, args: readonly string[]): void {
   const { error, status, stderr } = start(compiler, args);
   if (error) throw new NativeBuildError(`cannot run ${compiler}: ${error.message}`);
-  if (status !== 0) throw failed(compiler, stderr);
+  if (status !== 0) throw clangFailure(compiler, stderr);
 }
 
 /** The major version of a clang; undefined for anything else, such as gcc. Apple's 14.0.3 is LLVM 15. */

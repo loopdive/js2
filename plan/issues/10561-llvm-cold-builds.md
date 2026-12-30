@@ -46,3 +46,7 @@ Cold production spent less time in the native step in six of six pairs. Cold dev
 Four suites passed locally (30 tests, one Linux x64 case skipped on macOS), including CLI file operations and timers, CPU and cache invalidation, and a changed header on a warm build. A failed object read waits for the runtime and preserves the previous executable. TypeScript 7 type checking passed.
 
 For a separate native comparison I captured each mode's exact Wasm input once. I alternated the synchronous and parallel builders eight times each, with a fresh in-memory object store per cold/warm pair. All 64 executables passed. Development medians were 394 → 351.5 ms cold (6/8 faster) and 252 → 203 ms warm (8/8). Production medians were 1559 → 1433.5 ms cold (8/8) and 326 → 239 ms warm (8/8).
+
+## Browser regression check
+
+The first merge group failed the required browser bundle guard. The shared clang helpers imported execFile, which the website does not export. The runtime compiler now owns that import in a native-only module. All three browser bundle tests and all eight LLVM cache and command tests passed together. Fresh CLI builds still overlapped both optimization levels and printed the expected line.

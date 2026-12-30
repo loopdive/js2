@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildCommand } from "../src/native/build-executable.js";
 import * as clang from "../src/native/clang.js";
+import * as runtime from "../src/native/compile-runtime.js";
 import { assemble } from "./native-helpers.js";
 
 let folder: string;
@@ -44,11 +45,11 @@ describe("native command objects", { timeout: 60000 }, () => {
   });
 
   it("joins the runtime before cleaning up a failed LLVM job", async () => {
-    const run = clang.runInBackground;
+    const run = runtime.compileRuntime;
     const steps: string[] = [];
-    vi.spyOn(clang, "runInBackground").mockImplementation(async (compiler, args) => {
+    vi.spyOn(runtime, "compileRuntime").mockImplementation(async (...args) => {
       steps.push("start");
-      await run(compiler, args);
+      await run(...args);
       steps.push("done");
     });
     const objects = {

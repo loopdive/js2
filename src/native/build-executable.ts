@@ -6,15 +6,8 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, wr
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
-import {
-  type LlvmObjects,
-  NativeBuildError,
-  isClangDriver,
-  madeFor,
-  run,
-  runInBackground,
-  selectClang,
-} from "./clang.js";
+import { type LlvmObjects, NativeBuildError, isClangDriver, madeFor, run, selectClang } from "./clang.js";
+import { compileRuntime } from "./compile-runtime.js";
 import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
 import { type NativeEntries, moduleToLlvm, translateModule, wholeModule } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
@@ -210,8 +203,7 @@ function prepare(binary: Uint8Array, output: string, options: NativeOptions, mai
   return {
     compiler,
     runtime() {
-      writeFileSync(runtime, parts["runtime.c"]);
-      return runInBackground(compiler, [...tool.flags, runtime, "-o", runtime + ".o"]);
+      return compileRuntime(tool, runtime, parts["runtime.c"]);
     },
     inputs(parallel = false) {
       const cache = objects && llvmObjectStore(objects, tool);
