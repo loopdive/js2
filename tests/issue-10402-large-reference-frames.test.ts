@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
+import { lowerPreparedProgram } from "../src/compiler/prepared-lowering.js";
+import { resolveCompileTargetProfile } from "../src/target-profile.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { SOURCE_POS, type ValType } from "../src/wasm/model/instructions.js";
@@ -21,8 +23,9 @@ const repeat = <T>(n: number, x: T): T[] => Array.from({ length: n }, () => x);
 const long = repeat<NeutralInstr>(65_536, { op: "nop" });
 const many = repeat(4096, box);
 
-function program(types: ValType[], body: NeutralInstr[]) {
-  const mod = neutralProgram(createEmptyModule());
+function source(types: ValType[], body: NeutralInstr[]) {
+  const module = createEmptyModule();
+  const mod = neutralProgram(module);
   mod.types.push(
     {
       kind: "rec",
@@ -36,7 +39,11 @@ function program(types: ValType[], body: NeutralInstr[]) {
   const locals = types.map((type, i) => ({ name: "v" + i, type }));
   mod.functions.push({ name: "f", typeIdx: 2, exported: true, locals, body });
   mod.exports.push({ name: "f", desc: { kind: "func", index: 0 } });
-  return packModule(mod, true, "neutral");
+  return module;
+}
+
+function program(types: ValType[], body: NeutralInstr[]) {
+  return packModule(neutralProgram(source(types, body)), true, "neutral");
 }
 
 function execute(mod: ReturnType<typeof program>) {
@@ -132,12 +139,34 @@ it("keeps abstract anyref and eqref groups distinct and initialized to null", ()
   expect(execute(compact)(4)).toBe(-1);
 });
 
-it("keeps all simultaneously live references distinct after slot reuse", () => {
+it("shares slots only in oversized functions of a quick WASI build", () => {
+  const body: NeutralInstr[] = [...long];
+  for (let i = 1; i <= many.length; i++)
+    body.push(num(i), { op: "record.new", type: 0 }, set(i), get(i), { op: "record.get", type: 0, field: 0 }, set(0));
+  body.push(get(0));
+  const mod = source(many, body);
+  const small = source([box, box], [get(0)]).functions[0]!;
+  mod.functions.push({ ...small, name: "small" });
+  mod.exports.push({ name: "small", desc: { kind: "func", index: 1 } });
+  const result = lowerPreparedProgram(mod, resolveCompileTargetProfile({ target: "wasi" }), { prefer: "quick-build" });
+  const lengths = new Map(result.module.functions.map((fn) => [fn.name, fn.locals.length]));
+  expect(lengths.get("f")).toBe(1);
+  expect(lengths.get("small")).toBe(2);
+  const exports = runCommand(result.module);
+  expect((exports.f as (n: number) => number)(0)).toBe(many.length);
+  expect((exports.small as (n: number) => number)(7)).toBe(7);
+});
+
+function simultaneousReads() {
   const body: NeutralInstr[] = [...long];
   for (let i = 1; i <= many.length; i++) body.push(num(i), { op: "record.new", type: 0 }, set(i));
   body.push(get(0));
   for (let i = 1; i <= many.length; i++) body.push(get(i), { op: "record.get", type: 0, field: 0 }, { op: "i32.add" });
-  const mod = program(many, body);
+  return body;
+}
+
+it("keeps all simultaneously live references distinct after slot reuse", () => {
+  const mod = program(many, simultaneousReads());
   mod.functions.push({ ...mod.functions[0]!, name: "same", exported: false });
   const compact = compactReferenceFrames(shareLocals(mod));
   expect(compact.types).toHaveLength(3); // one recursive group, the signature and one shared array type
@@ -189,3 +218,29 @@ it("leaves small frames, short bodies and numeric slots untouched", () => {
   ])
     expect(compactReferenceFrames(mod)).toBe(mod);
 });
+
+it.each([undefined, "quick-build"] as const)("compacts the WASI frame before wrapping the command (%s)", (prefer) => {
+  const target = resolveCompileTargetProfile({ target: "wasi" });
+  const result = lowerPreparedProgram(source(many, simultaneousReads()), target, { prefer });
+  expect(result.started).toBe(false);
+  expect(result.module.functions.find((fn) => fn.name === "f")?.locals).toHaveLength(2);
+  const exports = runCommand(result.module);
+  const f = exports.f as (seed: number) => number;
+  const sum = (4096 * 4097) / 2;
+  expect([f(3), f(9)]).toEqual([sum + 3, sum + 9]);
+});
+
+function runCommand(command: Parameters<typeof emitBinary>[0]) {
+  const module = new WebAssembly.Module(emitBinary(command));
+  const wasi = Object.fromEntries(
+    WebAssembly.Module.imports(module).map(({ name }) => [
+      name,
+      () => {
+        throw new Error(name);
+      },
+    ]),
+  );
+  const { exports } = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi });
+  (exports._start as () => void)();
+  return exports;
+}

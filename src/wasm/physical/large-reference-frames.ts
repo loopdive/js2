@@ -14,7 +14,7 @@ import {
   withChangedLists,
 } from "./packed-code.js";
 import { accessedLocal } from "./packed-lists.js";
-import { slotKind } from "./shared-locals.js";
+import { shareFunctionLocals, slotKind } from "./shared-locals.js";
 import { indexPhysicalTypes, physicalFunctionSignatures } from "./type-layout.js";
 
 // The startup replay in #10402 measured the trade-off between extra accesses and a smaller frame.
@@ -146,7 +146,7 @@ function reducedFrame(
 }
 
 /** For the closed WasmGC program, before counting stack depth and trying its start. */
-export function compactReferenceFrames<M extends PackedStorage>(module: M): M {
+export function compactReferenceFrames<M extends PackedStorage>(module: M, reuseLargeSlots = false): M {
   const large = (fn: PackedFunction) => fn.locals.length >= LARGE_FRAME;
   if (!module.functions.some(large)) return module;
   const { entries } = indexPhysicalTypes(module.types);
@@ -162,8 +162,16 @@ export function compactReferenceFrames<M extends PackedStorage>(module: M): M {
     arrays.push({ kind: "array", name: "frame_" + index, element, mutable: true });
     return index;
   };
-  const functions = module.functions.map((fn) =>
-    large(fn) ? reducedFrame(module.code, fn, signature(fn.typeIdx).params.length, arrayOf) : fn,
-  );
-  return arrays.length ? { ...module, types: [...module.types, ...arrays], functions } : module;
+  let changed = false;
+  const functions = module.functions.map((fn) => {
+    if (!large(fn)) return fn;
+    const parameters = signature(fn.typeIdx).params.length;
+    // Quick builds skip the module-wide slot pass. Sharing just this frame can already make it small enough.
+    const shared = reuseLargeSlots ? shareFunctionLocals(module.code, fn, parameters) : fn;
+    const result = large(shared) ? reducedFrame(module.code, shared, parameters, arrayOf) : shared;
+    changed ||= result !== fn;
+    return result;
+  });
+  if (!changed) return module;
+  return { ...module, types: arrays.length ? [...module.types, ...arrays] : module.types, functions };
 }

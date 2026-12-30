@@ -289,7 +289,8 @@ export function lowerPreparedProgram(
       const reserved = command ? hostAreaEnd(neutral) : buffered ? DOM_BUFFER.end : undefined;
       return lowerToLinear(neutral, { start, keepsPositions, reserved, nestedCalls });
     }
-    const framed = environment === "none" ? compactReferenceFrames(shared) : shared;
+    // Closed WASI commands can have the same oversized startup frames as a standalone module.
+    const framed = command || environment === "none" ? compactReferenceFrames(shared, command && !optimizes) : shared;
     return lowerToGc(
       overflow !== undefined ? packModule(counted(unpackModule(framed)), keepsPositions, "neutral") : framed,
       start,
