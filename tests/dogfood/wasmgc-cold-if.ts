@@ -97,7 +97,12 @@ function inspect(bytes: Uint8Array) {
 }
 
 type Edge = { then: number[]; otherwise: number[] };
-export type EdgeRow = { j: number; name: string; bodySha256?: string; edges: Edge[] };
+export type EdgeRow = {
+  j: number;
+  name: string;
+  bodySha256?: string;
+  edges: Edge[];
+};
 
 export function coldRegionProfile(training: Uint8Array, evaluation: Uint8Array, rows: readonly EdgeRow[]) {
   const from = inspect(training),
@@ -401,15 +406,23 @@ const externalAcornInputs = [
   ["axios/dist/axios.js", "f8128957fe65003ecff648f68c75861e2dd174684ccda980c1909b76de840f13", 1],
 ] as const;
 
-export function externalAcornWorkloads(
+export function externalAcornSamples(
   readInput: (file: string) => Uint8Array = (file) =>
     readFileSync(new URL("../../node_modules/" + file, import.meta.url)),
-  entry: "parseSelf" | "parseSource" = "parseSelf",
-): Run[] {
+) {
   return externalAcornInputs.map(([file, digest, bodyCount]) => {
     const bytes = readInput(file);
     assert.equal(sha(bytes), digest, `training input digest differs for ${file}`);
     const source = Buffer.from(bytes).toString("utf8");
+    return { file, source, bodyCount };
+  });
+}
+
+export function externalAcornWorkloads(
+  readInput?: (file: string) => Uint8Array,
+  entry: "parseSelf" | "parseSource" = "parseSelf",
+): Run[] {
+  return externalAcornSamples(readInput).map(({ file, source, bodyCount }) => {
     return (exports) => {
       const parse = exports[entry];
       assert(typeof parse === "function", `missing runtime ${entry} export`);

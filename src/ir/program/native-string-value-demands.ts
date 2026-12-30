@@ -120,10 +120,12 @@ export interface NativeStringValueOwner {
   readonly projectedFunction: PreparedIrFunction;
 }
 
-/** The census looked up by owner: its row, and its occurrence indices in ascending order (both views, maybe none). */
+/** The census visits [start, projection) then [projection, end) for each owner. Either view can be empty. */
+type OwnerRange = Readonly<{ start: number; projection: number; end: number }>;
+
 export interface NativeStringValueOwnerIndex {
   readonly owners: ReadonlyMap<IrUnitId, NativeStringValueOwner>;
-  readonly occurrences: ReadonlyMap<IrUnitId, readonly number[]>;
+  readonly ranges: ReadonlyMap<IrUnitId, OwnerRange>;
 }
 
 export interface NativeStringValueDemands {
@@ -207,10 +209,10 @@ export function* occurrencesOfKind<Kind extends IrInstr["kind"]>(
   const numbers = demands.occurrences.kinds;
   const isWanted = new Uint8Array(INSTRUCTION_KINDS.length);
   for (const kind of kinds) isWanted[kindNumber(kind)] = 1;
-  const own = unitId === undefined ? undefined : indexNativeStringValueOwners(demands).occurrences.get(unitId)!;
-  const count = own ? own.length : numbers.length;
-  for (let position = 0; position < count; position++) {
-    const occurrence = own ? own[position]! : position;
+  const range = unitId === undefined ? undefined : indexNativeStringValueOwners(demands).ranges.get(unitId);
+  if (unitId !== undefined && !range) return;
+  const end = range?.end ?? numbers.length;
+  for (let occurrence = range?.start ?? 0; occurrence < end; occurrence++) {
     if (isWanted[numbers[occurrence]!])
       yield occurrenceAt(demands, occurrence) as NativeStringValueOccurrence & {
         readonly instruction: Extract<IrInstr, { readonly kind: Kind }>;
@@ -269,17 +271,28 @@ export function indexNativeStringValueOwners(demands: NativeStringValueDemands):
 
 function buildOwnerIndex(demands: NativeStringValueDemands): NativeStringValueOwnerIndex {
   const owners = new Map<IrUnitId, NativeStringValueOwner>();
-  const occurrences = new Map<IrUnitId, number[]>();
-  for (const owner of demands.owners)
-    if (!owners.has(owner.unitId)) {
-      owners.set(owner.unitId, owner);
-      occurrences.set(owner.unitId, []);
+  const ranges = new Map<IrUnitId, OwnerRange>();
+  // (#10538) Check the walk order once. Nested buffers can interleave with their parent, but never cross views.
+  const count = demands.occurrences.bufferIndices.length;
+  let at = 0;
+  function consume(unit: IrUnitId, view: NativeStringValueView): number {
+    while (at < count) {
+      const buffer = occurrenceBuffer(demands, at);
+      if (!buffer || buffer.ownerUnitId !== unit || buffer.view !== view) break;
+      at++;
     }
-  // A row whose owner has no row is left out, so the caller that meets it fails with its own message.
-  for (const [occurrence, bufferIndex] of demands.occurrences.bufferIndices.entries())
-    occurrences.get(demands.buffers[bufferIndex]!.ownerUnitId)?.push(occurrence);
-  for (const list of occurrences.values()) Object.freeze(list);
-  return Object.freeze({ owners, occurrences });
+    return at;
+  }
+  for (const owner of demands.owners) {
+    const unit = owner.unitId;
+    if (owners.has(unit)) fail("duplicate owner");
+    owners.set(unit, owner);
+    const start = at;
+    const projection = consume(unit, "program");
+    ranges.set(unit, Object.freeze({ start, projection, end: consume(unit, "projection") }));
+  }
+  if (at !== count) fail("missing or out-of-order census owner or view");
+  return Object.freeze({ owners, ranges });
 }
 
 /** Whether strings are the program's own data there, not the host's. */

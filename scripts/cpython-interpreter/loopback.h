@@ -11,6 +11,7 @@ extern "C" {
 #define SOMAXCONN 128
 #define SO_REUSEADDR 2
 #define SO_ERROR 4
+#define SO_LINGER 13
 #define SO_ACCEPTCONN 30
 #define SO_PROTOCOL 38
 #define SO_DOMAIN 39

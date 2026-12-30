@@ -1,87 +1,8 @@
 @import "../../public/shared/demo.css";
-@import "./scene-view.css";
+@import "./scene-demo.css";
 
 header,
 main,
 footer {
   max-width: 1600px;
-}
-.stage {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: 16px;
-  height: clamp(420px, 68vh, 860px);
-  margin-top: 16px;
-}
-scene-view,
-code-editor {
-  border: 1px solid var(--line);
-}
-code-editor {
-  position: relative;
-  display: block;
-  overflow: hidden;
-  min-width: 0;
-}
-.no-picture {
-  padding: 24px;
-  color: var(--fg-soft);
-}
-code-editor pre,
-code-editor textarea {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-height: none;
-  margin: 0;
-  padding: 12px;
-  border: 0;
-  background: transparent;
-  font: 13px/20px var(--mono);
-  tab-size: 4;
-  white-space: pre;
-  overflow-wrap: normal;
-}
-code-editor pre {
-  right: auto;
-  width: max-content;
-  height: max-content;
-  overflow: visible;
-}
-code-editor textarea {
-  overflow: auto;
-  resize: none;
-  color: transparent;
-  caret-color: var(--fg);
-}
-code-editor .line-mark {
-  position: absolute;
-  right: 0;
-  left: 0;
-  height: 20px;
-  background: rgba(248, 113, 113, 0.28);
-}
-#error {
-  margin-top: 16px;
-}
-.status {
-  min-height: 20px;
-  margin-top: 12px;
-  color: var(--fg-soft);
-  font-variant-numeric: tabular-nums;
-}
-.edits {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 16px;
-}
-@media (max-width: 900px) {
-  .stage {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 380px 380px;
-    height: auto;
-  }
 }

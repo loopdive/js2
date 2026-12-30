@@ -12,4 +12,6 @@ under the [license of that version](objects.LICENSE).
 [liblzma from XZ Utils 5.8.4](https://github.com/tukaani-project/xz/releases/tag/v5.8.4),
 [Zstandard 1.5.7](https://github.com/facebook/zstd/releases/tag/v1.5.7),
 [libcrypto and libssl from OpenSSL 3.5.7](https://github.com/openssl/openssl/releases/tag/openssl-3.5.7), zlib, bzip2 and parts of libffi.
-`scripts/cpython-interpreter/build.sh` makes them.
+The packed library includes the Python project's [tzdata 2026.6](https://pypi.org/project/tzdata/2026.6/)
+with the wheel's license files in `tzdata-2026.6.dist-info/licenses/`.
+`scripts/cpython-interpreter/build.sh` makes these files.

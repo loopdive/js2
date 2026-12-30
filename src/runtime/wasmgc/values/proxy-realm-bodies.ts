@@ -11,6 +11,7 @@ import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 import {
+  answerAtProxy,
   byFunctionLink,
   functionLink,
   inheritsFromProxy,
@@ -69,14 +70,21 @@ export function buildIsProxyDefinition(
   slotted: SlottedTypes,
   links?: ProxyLinkOperands,
 ): Definition {
-  if (links === undefined) return { locals: [], body: holds(proxyTypeIdx, 0) };
+  const direct = holds(proxyTypeIdx, 0);
+  if (links === undefined) return { locals: [], body: direct };
   const cursor = 1;
+  // Test the live realm flag before branching on a value's type. Until the first
+  // link the complete answer is the tag test, even for an actual Proxy.
   return {
     locals: [{ name: "cursor", type: { kind: "ref_null", typeIdx: links.objectTypeIdx } }],
     body: [
-      ...holds(proxyTypeIdx, 0),
-      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
-      ...inheritsFromProxy(links, slotted, 0, cursor),
+      { op: "global.get", index: links.linked },
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "i32" } },
+        then: [...answerAtProxy(links, 0, 1), ...inheritsFromProxy(links, slotted, 0, cursor)],
+        else: direct,
+      },
     ],
   };
 }

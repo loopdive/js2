@@ -56,6 +56,16 @@ describe("#8530 a literal whose every use is known", () => {
     expect(verifyIrFunction(fn)).toEqual([]);
   });
 
+  it("a discarded view never contributes a negative alias id", () => {
+    const fn = withLiteral((_b, _o, value) => value);
+    const block = fn.blocks[0]!;
+    const view = block.instrs.at(-1)!;
+    expect(view.kind).toBe("coerce.to_externref");
+    const instrs = [...block.instrs.slice(0, -1), { ...view, result: null, resultType: null }];
+    const dropped = { ...fn, blocks: [{ ...block, instrs }] };
+    expect(scalarizeRecords(dropped)).toBe(dropped);
+  });
+
   it("a field that is written is a slot, and the write succeeds", () => {
     const fn = scalarizeRecords(
       withLiteral((b, o) => {

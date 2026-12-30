@@ -7,7 +7,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import { codeOf } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
-import { headerShape } from "./sealed-shapes.js";
+import { arrayShapes, headerShape } from "./sealed-shapes.js";
 
 export type SealedIdentity = Pick<
   IrPlanningIdentityContext,
@@ -39,3 +39,19 @@ export const convertedStructs = (
   { convertsStructs }: Pick<SealedFacts, "convertsStructs">,
   identity: SealedIdentity,
 ): IrClassShape | undefined => (convertsStructs ? headerShape(unitOfShared(identity)) : undefined);
+
+/** Structs share a header, while a fixed array has only its elements. */
+export function objectCarriers(
+  facts: SealedFacts | undefined,
+  identity: SealedIdentity,
+): () => readonly IrClassShape[] {
+  let shapes: IrClassShape[] | undefined;
+  return () => {
+    if (shapes) return shapes;
+    if (!facts) return (shapes = []);
+    const { header, arrayOf } = arrayShapes(unitOfShared(identity));
+    shapes = [header];
+    for (const elements of facts.fixedElements()) shapes.push(arrayOf({ form: "fixed", elements }).shape);
+    return shapes;
+  };
+}

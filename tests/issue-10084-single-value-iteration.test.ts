@@ -18,6 +18,39 @@ const BODIES: Record<string, string> = {
   "no iterator in the realm": `${SAVED} let s = ""; delete P[I]; try { each(1); } catch (e) { s += e instanceof TypeError; } Object.defineProperty(P, I, saved); return s + each(1);`,
   "an iterator changed inside the loop": `${SAVED} let s = ""; for (const x of [id(1)]) { s += x; P[I] = function* () { yield "in"; }; } s += each(1); P[I] = saved.value; return s + each(1);`,
   "leaving early": `let s = ""; const f = (v) => { for (const x of Array.isArray(v) ? v : [v]) { if (x === 1) continue; if (x === 2) break; if (x === 3) return "r"; s += x; } return "e"; }; s += f(1) + f(2) + f(3) + f(4) + f([1, 4, 3]); try { for (const x of [id(5)]) throw x; } catch (e) { s += "c" + e; } return s;`,
+  "continue after a recursive walk": `let s = "";
+    function walk(v) {
+      outer: for (const x of Array.isArray(v) ? v : [v]) {
+        try {
+          if (x === 3) { walk(1); continue outer; }
+          if (x === 2) break;
+          s += x;
+        } finally { s += "!"; }
+      }
+    }
+    walk([3, 4, 2, 5]); walk(3); walk(2); return s;`,
+  "changing the guard on reentry": `${SAVED} let s = "";
+    function visit(v) {
+      for (const x of Array.isArray(v) ? v : [v]) {
+        s += x;
+        if (x === 1) {
+          P[I] = function* () { try { yield 2; yield 3; } finally { s += "c"; } };
+          visit(4);
+          P[I] = saved.value;
+        }
+      }
+    }
+    visit(1); visit(5); return s;`,
+  "a throwing call closes the fallback once": `${SAVED} let s = "";
+    function fail(x) { s += x; throw "t"; }
+    function visit(v) {
+      try { for (const x of Array.isArray(v) ? v : [v]) fail(x); }
+      catch (e) { s += e; }
+    }
+    visit(1);
+    P[I] = function* () { try { yield 2; yield 3; } finally { s += "c"; } };
+    visit(4); P[I] = saved.value; visit(5);
+    return s;`,
   "loops in loops": `let s = ""; for (const a of [id(1)]) for (const b of id(1) ? [a + 1] : a) for (const c of [b, a]) s += a + b + c + ","; return s;`,
   "the value changed in the loop": `let v = 1, s = ""; for (const x of [v]) { v = 2; s += x + v; } const o = { n: 1 }; for (const x of id(1) ? [o] : 0) { x.n++; s += o.n; } return s;`,
   "closures over the variable": `const all = []; for (const v of [1, [2, 3], 4]) for (const x of Array.isArray(v) ? v : [v]) all.push(() => x); return all.map((f) => f()).join();`,

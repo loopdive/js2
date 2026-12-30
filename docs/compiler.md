@@ -20,7 +20,7 @@ export function price(unit: number, count: number): number {
 }
 EOF_TS
 
-node --import tsx src/cli.ts .tmp/tour/price.ts -O0 --emit-wat --beside-linear -o .tmp/tour/out
+node --import tsx src/cli.ts .tmp/tour/price.ts --target standalone -O0 --emit-wat --beside-linear -o .tmp/tour/out
 ```
 
 The main output uses WasmGC. `--beside-linear` asks for a second module using
@@ -95,10 +95,10 @@ A target selects a storage backend and a runtime environment. The
 
 | Request | Storage | How to run it |
 | --- | --- | --- |
-| `--target standalone` (default) | WasmGC | Call numeric exports as above. Check imports before instantiation. |
+| `--target standalone` (default for `js2wasm` and the API) | WasmGC | Call numeric exports as above. Check imports before instantiation. |
 | `--target linear` | Linear memory | Use the matching loader for data exchange. The API also supports `{ target: "linear", environment: "wasi" }` for a command. |
 | `--target wasi` | WasmGC | A [WASI Preview 1](standalone-io.md) runtime supplies system calls and starts the command at `_start`. |
-| [`--native`](cli.md#--native) | Linear memory | The [native builder](../src/native/build-executable.ts) uses LLVM IR and clang to build an executable. Run it as a local program with the user's permissions. |
+| [`--native`](cli.md#--native) (default for `js2`) | Linear memory | The [native builder](../src/native/build-executable.ts) uses LLVM IR and clang to build an executable. Run it as a local program with the user's permissions. |
 
 A standalone module can still request services such as a clock, timers or random
 numbers. Inspect `WebAssembly.Module.imports(module)` for the actual list.

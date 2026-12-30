@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { numberHit, returnHit } from "./return-numbers.js";
 import type { IrFunction } from "../core/nodes.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
 import { Kind } from "../packed/codes.js";
@@ -17,8 +18,20 @@ import { onPacked, readingOf } from "../packed/reading.js";
  */
 export function sinkBoxedNumbers(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
-  const moves = new BoxPlaces(readingOf(fn)).moves();
-  return moves.length === 0 ? fn : onPacked(fn, (packed) => sink(packed, moves));
+  const packed = readingOf(fn);
+  const order = packed.inOrder();
+  const boxes: number[] = [];
+  for (const row of order) if (packed.operationOf(row) === NUMBER_BOX) boxes.push(row);
+  if (!boxes.length) return fn;
+  const moves = new BoxPlaces(packed, order, boxes).moves();
+  const hit = numberHit(packed);
+  if (!moves.length && hit === NONE) return fn;
+  return onPacked(fn, (body) => {
+    // Place boxes before removing an arm. Its miss may itself receive a box.
+    if (moves.length) sink(body, moves);
+    if (hit !== NONE) returnHit(body, hit);
+    return true;
+  });
 }
 
 interface Move {
@@ -28,7 +41,7 @@ interface Move {
 }
 
 /** Each box goes to the front of its arm, behind those that came there before it. */
-function sink(packed: PackedFunction, moves: readonly Move[]): true {
+function sink(packed: PackedFunction, moves: readonly Move[]): void {
   const leaving = new Set(moves.map(({ box }) => box));
   rewriteInstructions(packed, (instr, out) => {
     if (!leaving.has(instr)) out.add(instr);
@@ -40,7 +53,6 @@ function sink(packed: PackedFunction, moves: readonly Move[]): true {
     boxes.add(box);
   }
   for (const [arm, boxes] of arriving) packed.firsts[arm] = join(packed, boxes.first, packed.firsts[arm]!);
-  return true;
 }
 
 /**
@@ -58,25 +70,21 @@ class BoxPlaces {
   /** The outermost list that arms alone lead up to. */
   readonly #region: number[] = [];
 
-  /** The boxes in program order. */
-  readonly #boxes: number[] = [];
   // One row for each value; `NONE` where it is no box, or nothing is known yet.
   readonly #usesLeft: Int32Array;
   readonly #home: Int32Array;
   /** The deepest list that holds all uses so far. */
   readonly #target: Int32Array;
 
-  constructor(private readonly packed: PackedFunction) {
+  constructor(
+    private readonly packed: PackedFunction,
+    order: Int32Array,
+    private readonly boxes: readonly number[],
+  ) {
     this.#usesLeft = new Int32Array(packed.valueRange).fill(NONE);
     this.#home = new Int32Array(packed.valueRange).fill(NONE);
     this.#target = new Int32Array(packed.valueRange).fill(NONE);
-    const order = packed.inOrder();
-    for (const instr of order) {
-      if (packed.operationOf(instr) !== NUMBER_BOX) continue;
-      this.#boxes.push(instr);
-      this.#usesLeft[packed.result[instr]!] = 0;
-    }
-    if (this.#boxes.length === 0) return;
+    for (const instr of boxes) this.#usesLeft[packed.result[instr]!] = 0;
     for (const instr of order) this.#countUses(packed.uses[instr]!, packed.useCount[instr]!);
     for (let block = 0; block < packed.blockCount; block++) {
       this.#countUses(packed.blockUses[block]!, packed.blockUseCount[block]!);
@@ -87,7 +95,7 @@ class BoxPlaces {
   /** The boxes that move, in program order. */
   moves(): readonly Move[] {
     const moves: Move[] = [];
-    for (const box of this.#boxes) {
+    for (const box of this.boxes) {
       const value = this.packed.result[box]!;
       const home = this.#home[value]!;
       const target = this.#sparing(this.#target[value]!, home);

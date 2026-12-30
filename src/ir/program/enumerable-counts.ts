@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** A for-in that counts truthy entries without exposing any key or intermediate value. */
+/** Whole-loop reductions without exposing any key or intermediate value. */
+import { enumerableSum, initializedAtZero } from "./enumerable-numbers.js";
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { unitIncrement } from "../analysis/loop-slots.js";
 import { calledIntrinsic } from "../core/node-questions.js";
@@ -79,12 +80,9 @@ function reduction(fn: IrFunction) {
   const { instrs, terminator } = fn.blocks[0]!;
   if (instrs.length !== 8 && instrs.length !== 9) return;
   const [zero, init, keys, len, start, index, loop, read, box] = instrs;
+  const slot = initializedAtZero(zero!, init!);
   if (
-    zero?.kind !== "const" ||
-    zero.value.kind !== "f64" ||
-    !Object.is(zero.value.value, 0) ||
-    init?.kind !== "slot.write" ||
-    init.value !== zero.result ||
+    slot === undefined ||
     keys?.kind !== "call" ||
     calledIntrinsic(keys) !== "js.object.for-in-keys" ||
     keys.result === null ||
@@ -97,10 +95,10 @@ function reduction(fn: IrFunction) {
     start.value.value !== 0 ||
     index?.kind !== "slot.write" ||
     index.value !== start.result ||
-    index.slotIndex === init.slotIndex ||
+    index.slotIndex === slot ||
     loop?.kind !== "for.loop" ||
     read?.kind !== "slot.read" ||
-    read.slotIndex !== init.slotIndex ||
+    read.slotIndex !== slot ||
     (box && (box.kind !== "box" || box.value !== read.result)) ||
     terminator.kind !== "return" ||
     terminator.values.length !== 1 ||
@@ -111,32 +109,44 @@ function reduction(fn: IrFunction) {
   if (
     !fn.params.some((p) => p.value === owner) ||
     !walksList(loop, index.slotIndex, len.result, keys.result) ||
-    !countsEntry(loop, owner, init.slotIndex)
+    !countsEntry(loop, owner, slot)
   )
     return;
-  return { owner, loop, slot: init.slotIndex, end: instrs.indexOf(read) };
+  return { owner, loop, slot, boxed: false, end: instrs.indexOf(read) };
 }
 
-export function enumerableCount(fn: IrFunction, b: MemberAccessBuilders, lower: Lower): Lower | undefined {
-  const plan = reduction(fn);
+export function enumeration(fn: IrFunction, b: MemberAccessBuilders, lower: Lower) {
+  const count = reduction(fn);
+  const plan = count ?? enumerableSum(fn);
   if (!plan || forcesMiss()) return;
-  return (run) => {
-    const [count, zero, hit, number] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-    return [
-      ...atPlaceOf(plan.loop, [
-        realmCall("js.object.try-count-truthy", [plan.owner], count),
+  const expand: Lower = (run) => {
+    const number = b.fresh();
+    const hit = b.fresh();
+    const probe: IrInstr[] = [];
+    const success: IrInstr[] = [];
+    if (count) {
+      const [value, zero] = [b.fresh(), b.fresh()];
+      probe.push(
+        realmCall("js.object.try-count-truthy", [plan.owner], value),
         i32Const(0, zero),
-        booleanOf("i32.ge_s", count, zero, hit),
-        statementIf(
-          hit,
-          [
-            { kind: "unary", op: "f64.convert_i32_s", rand: count, result: number, resultType: F64 },
-            writeSlot(plan.slot, number),
-          ],
-          lower(run.slice(0, plan.end)),
-        ),
-      ]),
+        booleanOf("i32.ge_s", value, zero, hit),
+      );
+      success.push({ kind: "unary", op: "f64.convert_i32_s", rand: value, result: number, resultType: F64 });
+    } else {
+      probe.push(
+        realmCall("js.object.try-sum-integers", [plan.owner], number),
+        booleanOf("f64.eq", number, number, hit),
+      );
+    }
+    if (plan.boxed) {
+      // Let the regular slot lowering decide whether this carrier stays boxed.
+      const boxed = b.fresh();
+      success.push(b.intrinsic(plan.loop, "js.number.box", [number], boxed), ...lower([writeSlot(plan.slot, boxed)]));
+    } else success.push(writeSlot(plan.slot, number));
+    return [
+      ...atPlaceOf(plan.loop, [...probe, statementIf(hit, success, lower(run.slice(0, plan.end)))]),
       ...lower(run.slice(plan.end)),
     ];
   };
+  return count ? { count: expand } : { sum: expand };
 }

@@ -3,6 +3,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import * as knownTypes from "../src/ir/analysis/object-flow/known-types.js";
 import { compileOnIrPath } from "../src/ir-option/compile.js";
+import { js2Exports } from "./helpers/both-answers.js";
 
 vi.mock("../src/ir/analysis/object-flow/known-types.js", async (original) => {
   const module = await original<typeof knownTypes>();
@@ -51,4 +52,22 @@ it("a function that no code calls puts a text together in a variable that starts
   const { errors, success } = await compileOnIrPath({ files: { "m.js": report }, entry: "m.js" }, { ir: true });
   expect(errors).toEqual([]);
   expect(success).toBe(true);
+});
+
+it.each([
+  ["key", 0],
+  ["Object.keys(o)[0]", 1],
+] as const)("audits Object.keys only for a source use (%s)", async (index, expected) => {
+  const api = await js2Exports(`
+    export function read(key: string): any {
+      const o: any = { a: 1, b: 2 };
+      const C = o[["con", "structor"].join("")];
+      let hits = 0;
+      C.extra = o;
+      Object.defineProperty(C.extra, "a", { get() { hits++; return 7; } });
+      return o[${index}] + hits;
+    }`);
+  expect(api.read!("a")).toBe(8);
+  const calls = vi.mocked(knownTypes.knownTypesInTime).mock.calls;
+  expect(calls.filter(([, , options]) => options.audit)).toHaveLength(expected);
 });

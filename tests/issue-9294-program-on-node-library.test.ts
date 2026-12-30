@@ -130,7 +130,7 @@ describe("a program that imports a module of Node", { timeout: 240_000 }, () => 
     writeFileSync(input, `import { basename } from "node:path"; console.log(basename("a/b.txt", ".txt"));`);
     openCacheDirectory(cache, "libraries").write(NODE_LIBRARY, compiled);
     const cli = join(import.meta.dirname, "../src/cli.ts");
-    const flags = ["--ir", "-O0", "--cache-dir", cache, "-o", directory];
+    const flags = ["--standalone", "--ir", "-O0", "--cache-dir", cache, "-o", directory];
     await promisify(execFile)(process.execPath, ["--import", "tsx", cli, input, ...flags]);
     const binary = readFileSync(join(directory, "program.wasm"));
     expect(binary.length).toBeGreaterThan(1_000_000);

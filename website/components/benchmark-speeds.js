@@ -1,9 +1,10 @@
-// <benchmark-speeds series="acorn|octane|npm|small|wasmtime" view="near-v8|median">
+// <benchmark-speeds series="acorn|octane|npm|small|wasmtime|python" view="near-v8|median" results="./benchmarks/results/">
 //
 // The homepage's summary of a series: speed of compiled programs relative to V8, cold beside warm. All figures come from
 // the files CI publishes (benchmark-speed-data.js). Without a view it lists every row, a failed one with the reason. While
 // no program is near V8, the view "near-v8" has nothing to show and the element is `hidden`, so that the page can leave
-// out its group. <benchmark-targets> chooses which lanes it shows.
+// out its group. <benchmark-targets> chooses which lanes it shows, except of a series that always shows all. `results`
+// is the folder of the published files, seen from the page.
 import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
 import {
   comparable,
@@ -49,6 +50,7 @@ const STYLE = `
     tr { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
     * + th, * + td { padding-left: 0; }
     thead th.names { display: none; }
+    :host([series="python"]) .scale span:first-child { transform: translateX(-75%); }
     .problem { grid-column: 1 / -1; }
     tbody th { grid-column: 1 / -1; padding-bottom: 0; }
     td.build { grid-column: 1 / -1; padding-left: 0; }
@@ -56,7 +58,8 @@ const STYLE = `
   }
 `;
 
-const scenarioTitle = (scenario) => element("th", "", element("span", "title", `${scenario} speed`), speedScale("JS"));
+const scenarioTitle = (scenario, baseline) =>
+  element("th", "", element("span", "title", `${scenario} speed`), speedScale(baseline));
 
 function speedCells({ problem, ...speeds }) {
   if (speeds.warm !== null) return SCENARIOS.map((kind) => element("td", "", speedBar(kind, speeds[kind])));
@@ -75,12 +78,12 @@ function programBody([program, builds]) {
   return element("tbody", "", ...rows);
 }
 
-function table(rows) {
+function table(rows, baseline) {
   const columns = element("colgroup", "", element("col", "program"), element("col", "build"));
   columns.append(...SCENARIOS.map(() => element("col")));
   const names = element("th", "names", element("span", "title", "Program"));
   names.colSpan = 2;
-  const titles = [names, ...SCENARIOS.map(scenarioTitle)];
+  const titles = [names, ...SCENARIOS.map((scenario) => scenarioTitle(scenario, baseline))];
   for (const title of titles) title.scope = "col";
   const programs = [...groupBy(rows, ({ program }) => program)];
   return element(
@@ -101,11 +104,16 @@ class BenchmarkSpeeds extends HTMLElement {
     whenChosen(async (choice) => this._show(content, await loaded, choice));
   }
 
+  get _series() {
+    return SERIES[this.getAttribute("series")];
+  }
+
   /** The rows, or a message in their place. */
   async _load() {
-    const { file, rows } = SERIES[this.getAttribute("series")];
+    const { file, rows } = this._series;
+    const folder = this.getAttribute("results") ?? "./benchmarks/results/";
     try {
-      const response = await fetch(`./benchmarks/results/${file}`, { cache: "no-store" });
+      const response = await fetch(folder + file, { cache: "no-store" });
       if (response.status === 404) return { rows: [] };
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return { rows: rows(await response.json()) };
@@ -117,13 +125,14 @@ class BenchmarkSpeeds extends HTMLElement {
   _show(content, { rows, message }, choice) {
     const view = this.getAttribute("view") ?? "all";
     if (!rows?.length) return content.replaceChildren(element("p", "message", message ?? "Not measured yet."));
-    const measured = lanesFor(choice, rows);
+    const { baseline = "JS", showsAll = false } = this._series;
+    const measured = showsAll ? rows : lanesFor(choice, rows);
     const shown = VIEWS[view](measured);
     // "near-v8" says nothing about a series that has no program there.
     this.hidden = shown.length === 0 && view === "near-v8" && measured.length > 0;
-    const lacking = shown.length === 0 || lacksChosen(choice, rows);
+    const lacking = !showsAll && (shown.length === 0 || lacksChosen(choice, rows));
     content.replaceChildren(
-      ...(shown.length > 0 ? [table(shown)] : []),
+      ...(shown.length > 0 ? [table(shown, baseline)] : []),
       ...(lacking ? [element("p", "message", `${notMeasured(choice)}.`)] : []),
     );
   }

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Usage: build.sh <work folder> [--test-modules]. See README.md for the two output locations.
+# The two test builds leave the interpreter bundled with the compiler untouched.
 set -euo pipefail
-if [[ $# != 1 && ( $# != 2 || ${2-} != --test-modules ) ]]; then
-  echo "Usage: build.sh <work folder> [--test-modules]" >&2
+mode=${2-}
+if [[ $# != 1 && ( $# != 2 || ( $mode != --test-modules && $mode != --threads ) ) ]]; then
+  echo "Usage: build.sh <work folder> [--test-modules | --threads]" >&2
   exit 2
 fi
 PYTHON=3.14.6
@@ -14,15 +15,25 @@ here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$1"
 work=$(cd "$1" && pwd -P)
 out=$here/../../third_party/cpython
-tests=false
-if [[ ${2-} == --test-modules ]]; then
-  tests=true
-  out=$work/test-modules
-  mkdir -p "$out"
-fi
 source=$work/cpython-$PYTHON
 sdk=$work/wasi-sdk
 build=$work/interpreter
+target=wasm32-wasip1
+threads=false
+case $mode in
+  --test-modules) out=$work/test-modules ;;
+  --threads)
+    # CPython embeds __DATE__ and __TIME__ when compiling getbuildinfo.c.
+    export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
+    threads=true
+    target=wasm32-wasip1-threads
+    build=$work/interpreter-threads
+    out=$work/threaded
+    ;;
+esac
+options="--target=$target"
+if $threads; then options+=" -pthread"; fi
+clang="$sdk/bin/clang $options"
 # Cached objects can retain absolute paths or omit the Argument Clinic signatures.
 if [[ -f "$build/Makefile" ]] && {
   grep -Eq '^srcdir[[:space:]]*=[[:space:]]*/' "$build/Makefile" ||
@@ -83,8 +94,8 @@ for header in "$source"/Include/internal/pycore_{emscripten_trampoline,object}.h
   fi
 done
 
-# wasi-libc has pthread.h and working thread-local storage, but system.c cannot create a thread.
-# Keep the SDK's ABI for extensions. CPython's own pthread_stubs.h would replace its TLS implementation.
+# Both builds use the SDK's thread-local storage. Only the single-threaded build
+# suppresses thread creation, without including CPython's own pthread_stubs.h.
 python3.14 - "$source" <<'PY'
 from pathlib import Path
 import sys
@@ -104,12 +115,11 @@ adapt("Python/thread.c", "#   if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTE
       "#   if !defined(Py_CAN_START_THREADS)")
 PY
 
-mkdir -p "$build" "$compiled"
-clang="$sdk/bin/clang --target=wasm32-wasip1"
+mkdir -p "$build" "$compiled" "$out"
 if [ ! -e "$build/Makefile" ]; then
   # Keep the host's libraries out of configure and absolute build paths out of __FILE__.
   (cd "$build" && PKG_CONFIG_LIBDIR=/nonexistent CONFIG_SITE=$source/Tools/wasm/wasi/config.site-wasm32-wasi CC=$clang \
-    CPP="$sdk/bin/clang-cpp --target=wasm32-wasip1" AR=$sdk/bin/llvm-ar RANLIB=$sdk/bin/ranlib "../cpython-$PYTHON/configure" \
+    CPP="$sdk/bin/clang-cpp $options" AR=$sdk/bin/llvm-ar RANLIB=$sdk/bin/ranlib "../cpython-$PYTHON/configure" \
     --host=wasm32-wasip1 --build="$(uname -m)-linux-gnu" --with-build-python="$(command -v python3.14)" \
     --without-mimalloc --with-ensurepip=no --disable-test-modules >configure.log 2>&1)
   # In files.c.
@@ -122,7 +132,7 @@ if ! grep -q '^#define HAVE_UMASK 1$' "$build/pyconfig.h"; then
   printf 'unsigned umask(unsigned);\n' >>"$build/pyconfig.h"
 fi
 # Keep the capability in the interpreter's configuration, including when rebuilding a cached SDK.
-if ! grep -q '^#define JS2_WASI_PTHREAD_STUBS 1$' "$build/pyconfig.h"; then
+if ! $threads && ! grep -q '^#define JS2_WASI_PTHREAD_STUBS 1$' "$build/pyconfig.h"; then
   printf '#define JS2_WASI_PTHREAD_STUBS 1\n' >>"$build/pyconfig.h"
 fi
 # CPython's os.pipe uses the guest descriptor table in files.c, including in cached builds.
@@ -200,7 +210,7 @@ verified_source "$openssl" "https://github.com/openssl/openssl/releases/download
 (
   cd "$openssl"
   export PATH="$sdk/bin:$PATH" SOURCE_DATE_EPOCH=0
-  CC="clang --target=wasm32-wasip1" AR=llvm-ar RANLIB=llvm-ranlib \
+  CC="clang $options" AR=llvm-ar RANLIB=llvm-ranlib \
     CFLAGS="-Oz -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS" \
     perl Configure gcc threads --with-rand-seed=getrandom --prefix=/python \
       no-asm no-shared no-dso no-module no-engine no-autoload-config no-async no-sock \
@@ -268,7 +278,8 @@ compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.
 # performs ftruncate immediately before mremap. All other code uses the ordinary libc call.
 compile "$source/Modules/mmapmodule.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -DHAVE_MREMAP=1 -Dftruncate=js2_check_resize
 compile "$here/mappings.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -Wall
-compile "$here"/{datagrams,files,loopback,modes,paths,pipes,program,resolver,rust-calls,sockets,storage,system,tree}.c -- "${python[@]}" -Wall
+compile "$here/program.c" -- "${python[@]}" -Wall
+compile "$here"/{datagrams,files,loopback,modes,paths,pipes,resolver,rust-calls,sockets,storage,streams,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
@@ -276,13 +287,20 @@ nm() { "$sdk/bin/llvm-nm" --extern-only "$@" 2>/dev/null; }
 # Inspect the archive's signatures without linking the rest of the guest. The final link still resolves all dependencies.
 nm --defined-only "$build/libpython3.14.a" | awk '$2 ~ /[TDBRS]/ && $3 ~ /^_?Py/ {print $3}' | sort -u >"$stage/api.txt"
 sed 's/^/--export=/' "$stage/api.txt" >"$stage/api-exports.txt"
-"$sdk/bin/wasm-ld" --no-entry --allow-undefined "@$stage/api-exports.txt" "$build/libpython3.14.a" -o "$stage/api.wasm"
+libraries=$sdk/share/wasi-sysroot/lib/$target
+api=(--no-entry --allow-undefined "@$stage/api-exports.txt" "$build/libpython3.14.a")
+reactor=(-mexec-model=reactor)
+if $threads; then
+  # Even this intermediate link needs the thread-local definition of errno.
+  api+=(--shared-memory --import-memory --max-memory=4294967296 "$libraries/libc.a")
+  reactor+=(-Wl,--shared-memory,--import-memory,--export-memory,--max-memory=4294967296,--export=__tls_base,--export=__errno_location)
+fi
+"$sdk/bin/wasm-ld" "${api[@]}" -o "$stage/api.wasm"
 # Wasm types alone cannot distinguish a variadic argument block from an ordinary pointer.
 echo '#include <Python.h>' | $clang "${python[@]}" -fsyntax-only -Xclang -ast-dump=json -x c - >"$stage/api.json"
 node --experimental-wasm-type-reflection "$here/api.mjs" "$stage"
 $clang -mreference-types -c "$stage/ffi-calls.s" -o "$compiled/ffi-calls.o"
 compile "$here/symbols.c" -- -I"$stage" -Wall
-libraries=$sdk/share/wasi-sysroot/lib/wasm32-wasip1
 c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 {
   cat "$stage/api.txt"
@@ -293,33 +311,21 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
   # Names with an underscore are the C library's own, but its headers bring some into the library of C++.
   comm -12 <(nm --defined-only "${c[@]}" | awk '$2 ~ /[TW]/ && $3 ~ /^_/ {print $3}' | sort -u) \
     <(nm --undefined-only "$libraries/libc++.a" "$libraries/libc++abi.a" | awk '{print $2}' | sort -u)
-  if $tests; then printf '%s\n' __assert_fail raise; fi
-} | sort -u | sed 's/^/--export=/' >"$work/interpreter-exports.txt"
+  if [[ -n $mode ]]; then printf '%s\n' __assert_fail raise; fi
+} | sort -u | sed 's/^/--export=/' >"$build-exports.txt"
 
 # The first definition of a function counts, so files.c and system.c take the place of wasi-libc's calls to a host.
-$clang -mexec-model=reactor "$compiled"/*.o "$xz/src/liblzma/.libs/liblzma.a" "$build/libpython3.14.a" \
+$clang "${reactor[@]}" "$compiled"/*.o "$xz/src/liblzma/.libs/liblzma.a" "$build/libpython3.14.a" \
   "$build"/Modules/_decimal/libmpdec/libmpdec.a \
   "$openssl/libssl.a" "$openssl/libcrypto.a" "$build"/Modules/_hacl/*.a "$build/Modules/expat/libexpat.a" \
   -lc-printscan-long-double -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \
-  -Wl,--wrap=__wasilibc_nocwd_fstatat,--wrap=fstat \
+  -Wl,--wrap=__wasilibc_nocwd_fstatat,--wrap=fstat,--wrap=pselect \
   -Wl,--gc-sections,--allow-multiple-definition,--stack-first,-z,stack-size=16777216,--strip-all \
-  "-Wl,--growable-table,--export-table,--export=__stack_pointer,@$work/interpreter-exports.txt" \
+  "-Wl,--growable-table,--export-table,--export=__stack_pointer,@$build-exports.txt" \
   -o "$out/interpreter.wasm"
 
-# Use CPython's release-specific lists. Several modules have translation units with the same basename.
-test_module() {
-  local name=$1 file files=()
-  while read -r file; do files+=("$source/Modules/$file"); done < <(
-    awk -v name="$name" '$1 ~ ("@" name "$") { for (i=2; i<=NF; i++) if ($i ~ /\.c$/) print $i }' "$source/Modules/Setup.stdlib.in"
-  )
-  if [[ ${#files[@]} == 0 ]]; then echo "Missing CPython sources for $name" >&2; exit 1; fi
-  bash "$here/compiler.sh" "$work" clang -I"$source/Include" -I"$source/Include/internal" -I"$build" \
-    "-fmacro-prefix-map=$source/=" -I"$source/Modules" -shared "${files[@]}" -o "$out/$name.so"
-}
-
-if $tests; then
-  while read -r module; do test_module "$module"; done < "$here/test-modules.txt"
-else
-  node "$here/library.mjs" "$source/Lib" "$out/interpreter-library.json.br"
+if [[ -n $mode ]]; then source "$here/test-modules.sh"; fi
+if [[ $mode != --test-modules ]]; then
+  node "$here/library.mjs" "$source/Lib" "$out/interpreter-library.json.br" "$build"
 fi
 ls -l "$out"/interpreter*
