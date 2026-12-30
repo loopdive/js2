@@ -260,14 +260,12 @@ export function buildLinkProxyDefinition(
  * own: it and its heirs are ordinary objects. `HasProperty` goes on at the proxy (`hasAboveTypedArray`), any other walk of
  * the realm aborts there.
  */
-export function inheritsFromProxy(
-  d: ProxyLinkOperands,
-  slotted: SlottedTypes,
-  value: number,
-  cursor: number,
-): NeutralInstr[] {
+export function inheritsFromProxy(d: ProxyLinkOperands, slotted: SlottedTypes): Definition {
+  const value = 0,
+    cursor = 1;
   const start: NeutralInstr[] = [get(value), { op: "value.to_object" }];
-  return [
+  const body: NeutralInstr[] = [
+    ...answerAtProxy(d, value, 1),
     ...skipFunctions(d, value),
     ...start,
     { op: "object.is", type: d.objectTypeIdx },
@@ -297,4 +295,5 @@ export function inheritsFromProxy(
     when([{ op: "unreachable" }]),
     { op: "i32.const", value: 1 },
   ];
+  return { locals: [{ name: "cursor", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } }], body };
 }

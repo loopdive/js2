@@ -131,7 +131,7 @@ Object.setPrototypeOf(child, parent); child[0] = 9;
 out += parent[0] + ":" + child[0] + ":" + Object.hasOwn(child, "0");`;
   const { count, names } = await measuredReads(body, {
     proxy: /:js\.object\.is-proxy$/,
-    walk: /^__module_cold_chunk_proxy_link$/,
+    walk: /helper:proxy-walk$/,
     append: /^__wide_append$/,
     fixed: /^__read_fixed_field_/,
     wide: /^__read_wide_key$/,
