@@ -35,7 +35,7 @@ import {
   withChangedLists,
 } from "../../../wasm/physical/packed-code.js";
 import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { literalKeyRows, literalName, nativeWtf16LiteralData } from "./literal-property-key.js";
+import { literalOperands, literalName, nativeWtf16LiteralData } from "./literal-property-key.js";
 import { type KeyRow, setKeyRows } from "./operand-start.js";
 import { accessLocals } from "./wide-record-access.js";
 import { comparable, hasRow, matchesReference, PLACE, rowOf, SHAPE, type WideLayout } from "./wide-record-layout.js";
@@ -146,6 +146,8 @@ export interface PlacedKey {
   readonly place: number;
   read: number;
   write: number;
+  /** Storage hint only. Even these sites may hand the record to an unknown writer. */
+  numeric?: "i32" | "f64";
 }
 
 /** Resolve each alternate once per module. Fixed fields must see both ordinary and alternate calls. */
@@ -180,11 +182,12 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: Packed<M>,
   d: WideLayout,
   accesses: readonly PlacedAccess[],
+  boxNumber?: number,
 ): { readonly module: Packed<M>; readonly keys: ReadonlyMap<number, PlacedKey>; readonly allAccesses: PlacedAccess[] } {
   const { code } = mod;
   const calls = rowCallMatcher(mod);
   const { finders, allAccesses, added } = accessTargets(mod, accesses);
-  const literalKeys = literalKeyRows(mod, d.hashedString);
+  const operands = literalOperands(mod, d.hashedString);
   const globals = [...mod.globals];
   const keys = new Map<number, PlacedKey>();
   const placeOf = (key: number): PlacedKey => {
@@ -208,7 +211,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   const isSought = code.holding((row) => accesses.some(({ index }) => calls(row, index)));
   const functions = mod.functions.map((fn, index) => {
     if (own.has(index) || !isSought(fn.list)) return fn;
-    const literalKey = literalKeys(fn);
+    const { key: literalKey, producer } = operands(fn);
     const list = withChangedLists(code, fn.list, isSought, (list, keep) => {
       const [start, end] = [code.start(list), code.end(list)];
       const out: CodeEntry[] = [];
@@ -224,6 +227,14 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
         }
         const placed = placeOf(key);
         placed[access.kind]++;
+        if (access.kind === "write" && placed.numeric !== "f64") {
+          // setKeyRows requires a one-row receiver after the value.
+          const value = producer(row - 2);
+          if (value !== undefined) {
+            if (code.is(value, "integer.box")) placed.numeric = "i32";
+            else if (boxNumber !== undefined && calls(value, boxNumber)) placed.numeric = "f64";
+          }
+        }
         out.pop();
         const call: NeutralInstr = { op: "call", funcIdx };
         out.push(globalGet(placed.place), atPosition(call, code.position(row)));

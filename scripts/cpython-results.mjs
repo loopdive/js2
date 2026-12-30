@@ -3,10 +3,11 @@
  * Writes what the page /python/ (#10567) shows of CPython's own test suite, from the reports of scripts/check-cpython.mjs for
  * WebAssembly. The suite may come in parts, which can run side by side.
  *
- *   node scripts/cpython-results.mjs [--commit <sha>] <cases.txt> <report.jsonl>...
+ *   node scripts/cpython-results.mjs [--commit <sha>] [--cases <cases.txt>] <report.jsonl>...
  *
- * `cases.txt` names the cases of the whole suite, one in a line, as regular Python lists them: a module that is skipped
- * doesn't say how many it has. It comes from a build of the same version on Linux: `./python -m test -u all --list-cases`.
+ * A module that is skipped doesn't say how many cases it has. cpython-case-counts.json has the numbers of regular Python.
+ * For another version, `--cases` writes them anew from the names of all cases, one in a line, as a build of that version on
+ * Linux lists them: `./python -m test -u all --list-cases`.
  *
  * In website/public/benchmarks/results/, cpython-tests.json has the newest results and cpython-history.json the pass rate
  * over time. With `--commit` the reports are from that earlier commit and only the history changes.
@@ -18,14 +19,15 @@ import { parseArgs } from "node:util";
 
 const RESULTS = join(import.meta.dirname, "../website/public/benchmarks/results");
 const HISTORY = join(RESULTS, "cpython-history.json");
+const COUNTS = join(import.meta.dirname, "cpython-case-counts.json");
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const write = (file, content) => writeFileSync(file, `${JSON.stringify(content, null, 1)}\n`);
 const sum = (values) => values.reduce((total, value) => total + value, 0);
 
 const {
-  values: { commit: earlier },
-  positionals: [casesFile, ...reportFiles],
-} = parseArgs({ allowPositionals: true, options: { commit: { type: "string" } } });
+  values: { commit: earlier, cases: casesFile },
+  positionals: reportFiles,
+} = parseArgs({ allowPositionals: true, options: { commit: { type: "string" }, cases: { type: "string" } } });
 const reports = reportFiles.map((file) => JSON.parse(readFileSync(file, "utf8")));
 const [{ version, available, timeout }] = reports;
 if (reports.some((report) => report.target !== "wasm" || report.version !== version))
@@ -42,12 +44,19 @@ function moduleOf(name) {
   while (module && !names.has(module)) module = module.slice(0, Math.max(module.lastIndexOf("."), 0));
   return module;
 }
-const listed = Map.groupBy(readFileSync(casesFile, "utf8").trim().split("\n"), moduleOf);
+if (casesFile) {
+  const listed = Object.groupBy(readFileSync(casesFile, "utf8").trim().split("\n"), moduleOf);
+  const counts = [...names].map((name) => [name, listed[name]?.length ?? 0]);
+  write(COUNTS, { version, modules: Object.fromEntries(counts) });
+}
+const listed = JSON.parse(readFileSync(COUNTS, "utf8"));
+if (listed.version !== version)
+  throw new Error(`cpython-case-counts.json is for CPython ${listed.version}, use --cases`);
 
 const modules = rows.map(({ module, status, discovered = 0, passed = [], skip, error }) => ({
   name: module.replace(/^test\./, ""),
   status,
-  total: Math.max(discovered, listed.get(module)?.length ?? 0),
+  total: Math.max(discovered, listed.modules[module]),
   passed: passed.length,
   ...(skip && { reason: skip }),
   ...(error && { reason: error.trim().split("\n").at(-1).slice(0, 200) }),
