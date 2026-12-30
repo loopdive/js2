@@ -1,8 +1,9 @@
-import { popularNames } from "./popular/setup.mjs";
+import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { popularNames } from "./popular/setup.mjs";
 import { isolatedPackage, setupPinnedPackage } from "./setup-pinned-package.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -115,6 +116,14 @@ export function setupNpmCompatCatalogPackage(name, options = {}) {
   const hoistedNodeModulesPath = wirePnpmHoistFallback(setup.dependencyNodeModulesPath);
   // Our compiler's TypeScript installation would otherwise supply cosmiconfig's optional peer.
   const entry = name === "stylelint" ? isolatedPackage(setup) : setup;
+  if (name === "jsdom") {
+    // The entry starts at package/lib, the API and performance drivers at the extraction root.
+    // Read one member of the verified tarball, never a path from the guest or an extraction symlink.
+    const asset = "package/lib/jsdom/browser/default-stylesheet.css";
+    const guest = options.entryOnly ? posix.relative(posix.dirname(pin.entryModule), asset) : asset;
+    const css = execFileSync("tar", ["-xOf", join(HERE, pin.tarball), asset], { encoding: "utf8" });
+    entry.privateFs = { ["/" + guest]: css };
+  }
   if (name === "stylelint") {
     // FileCache reads the manifest relative to its own module. Use only the verified payload.
     entry.privateFs = {

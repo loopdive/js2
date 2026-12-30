@@ -2,6 +2,8 @@
 // The prefix stays contiguous for packaged files, compiled bytecode and ordinary sequential writes.
 // The first distant write fixes the prefix length until all sparse pages have been truncated.
 #include "storage.h"
+#include "mappings.h"
+#include "files.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -46,6 +48,7 @@ static void shrink_pages(struct inode *file, uint64_t size) {
 }
 
 void js2_truncate(struct inode *file, uint64_t size) {
+  if (file->regions) js2_resize_mappings(file, size);
   if (size > file->size && file->size < file->capacity) {
     uint32_t end = size < file->capacity ? size : file->capacity;
     memset(file->data + file->size, 0, end - file->size);
@@ -126,16 +129,17 @@ int js2_reserve_write(struct inode *file, uint64_t offset, uint32_t bytes) {
 }
 
 /** A missing page reads as zeros. Writes have already reserved every affected page. */
-static void transfer(struct inode *file, uint64_t offset, uint8_t *out, const uint8_t *in, uint32_t bytes) {
+static void transfer(struct inode *file, uint64_t offset, uint8_t *out, const uint8_t *in, uint32_t bytes, bool mapped) {
   struct page_index *index = file->pages;
   uint32_t done = 0;
   while (done < bytes) {
-    uint8_t *data = NULL;
-    uint64_t available;
-    if (offset < file->capacity) {
+    uint32_t chunk = bytes - done;
+    uint8_t *data = mapped && file->regions ? js2_mapped_bytes(file, offset, &chunk, in != NULL) : NULL;
+    uint64_t available = chunk;
+    if (!data && offset < file->capacity) {
       data = file->data + offset;
       available = file->capacity - offset;
-    } else {
+    } else if (!data) {
       uint32_t i = locate(index, offset);
       struct page *page = index && i < index->count ? index->items[i] : NULL;
       if (page && page->start <= offset) {
@@ -143,9 +147,10 @@ static void transfer(struct inode *file, uint64_t offset, uint8_t *out, const ui
         available = page->start + PAGE_BYTES - offset;
       } else available = page ? page->start - offset : bytes - done;
     }
-    uint32_t chunk = available < bytes - done ? available : bytes - done;
-    if (in) memcpy(data, in + done, chunk);
-    else if (data) memcpy(out + done, data, chunk);
+    if (available < chunk) chunk = available;
+    // A caller can pass a memoryview into the same mapped range.
+    if (in) memmove(data, in + done, chunk);
+    else if (data) memmove(out + done, data, chunk);
     else memset(out + done, 0, chunk);
     offset += chunk;
     done += chunk;
@@ -153,9 +158,35 @@ static void transfer(struct inode *file, uint64_t offset, uint8_t *out, const ui
 }
 
 void js2_read_bytes(struct inode *file, uint64_t offset, uint8_t *out, uint32_t bytes) {
-  transfer(file, offset, out, NULL, bytes);
+  uint32_t split = file->regions ? js2_transfer_split(file, offset, bytes, out, false) : 0;
+  transfer(file, offset + split, out + split, NULL, bytes - split, true);
+  if (split) transfer(file, offset, out, NULL, split, true);
 }
 
 void js2_write_bytes(struct inode *file, uint64_t offset, const uint8_t *in, uint32_t bytes) {
-  transfer(file, offset, NULL, in, bytes);
+  uint32_t split = file->regions ? js2_transfer_split(file, offset, bytes, in, true) : 0;
+  transfer(file, offset + split, NULL, in + split, bytes - split, true);
+  if (split) transfer(file, offset, NULL, in, split, true);
+}
+
+/** A writable exported view can change without a call into the filesystem. Only
+ * persist changed pages. Merely opening a view must not alter mtime or fill holes. */
+int js2_write_back(struct inode *file, uint64_t offset, const uint8_t *in, uint32_t bytes) {
+  uint8_t before[PAGE_BYTES];
+  bool changed = false;
+  while (bytes) {
+    uint32_t chunk = bytes < PAGE_BYTES ? bytes : PAGE_BYTES;
+    transfer(file, offset, before, NULL, chunk, false);
+    if (memcmp(before, in, chunk)) {
+      int error = js2_reserve_write(file, offset, chunk);
+      if (error) return error;
+      transfer(file, offset, NULL, in, chunk, false);
+      changed = true;
+    }
+    offset += chunk;
+    in += chunk;
+    bytes -= chunk;
+  }
+  if (changed) file->modified = file->changed = js2_now();
+  return 0;
 }

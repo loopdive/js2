@@ -3,6 +3,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// Preview 1 has no FIFO file type. Preserve the pipe device through wasi-libc's fstat.
+enum { JS2_PIPE_DEVICE = 3 };
+
 struct output {
   uint8_t *data;
   uint32_t size, capacity;

@@ -197,8 +197,13 @@ export function guardedDataRows(
     },
     "js.object.try-array-has-own": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-      body: ({ kernel, flatten }, tx) =>
-        buildArrayOwnKeyTest(nativeBuiltinFunctionOperands(tx, kernel), flatten.stringPack.layout),
+      literals: ["length"],
+      body: (deps, tx) =>
+        buildArrayOwnKeyTest(
+          nativeBuiltinFunctionOperands(tx, deps.kernel),
+          deps.flatten.stringPack.layout,
+          literalKey(tx, deps)("length"),
+        ),
     },
     "js.object.data-property": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },

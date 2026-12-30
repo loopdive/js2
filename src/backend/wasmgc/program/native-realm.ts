@@ -8,7 +8,8 @@ import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { GlobalVariableSlots } from "./global-variable-cells.js";
 import { globalVariableSlots } from "./global-variable-slots.js";
 import { stringMethodSlots } from "./string-method-slots.js";
-import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots, type RecordField } from "./receiver-layout-bodies.js";
+import { layoutOpportunities } from "./layout-opportunities.js";
+import type { NativeReceiverSlots, RecordField } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -1147,18 +1148,6 @@ export function requireCompletedNativeRealmBootstrap(
   requireCompletedNativeSourceObjects(tx, owner.kernel.sourceObjects);
   return pack;
 }
-// Counting lowered Set instructions overstates the opportunity because each source
-// write can have several dispatch arms. Use distinct keys from the existing IR analysis.
-// A large prototype populated with computed keys alone deliberately stays generic.
-function hasLayoutOpportunity(realm: NativeRealmRequirements): boolean {
-  const keys = new Set<string>();
-  for (const { feature, constantKey } of realm.access.uses) {
-    if (feature === "js.object.set" && constantKey !== undefined && keys.add(constantKey).size >= MIN_PROTOTYPE_SIZE)
-      return true;
-  }
-  return false;
-}
-
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
 export interface EmittedNativeRealmSlots {
   readonly inspection?: readonly { readonly name: string; readonly index: number }[];
@@ -1281,7 +1270,8 @@ export function requireCompletedNativeRuntimeSlots(
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
         }
       : undefined;
-  const methods = pack && hasLayoutOpportunity(pack.requirements);
+  const layouts = pack && layoutOpportunities(tx, pack, intrinsicIndex);
+  const methods = layouts?.methods;
   const cursors = intrinsicIndices(cursorFeatures);
   const hintedLookups = intrinsicIndices(hintedLookupFeatures);
   const receiver = invocation?.receiver;
@@ -1322,12 +1312,13 @@ export function requireCompletedNativeRuntimeSlots(
               ...storage,
               literal,
               define,
-              forIn: intrinsicIndex("js.object.for-in-keys") !== undefined,
+              set,
               fields: firstSlot(k.layouts.object),
               element: batchElement,
               boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
               undefinedValue: dynamic?.undefinedValue && tx.physicalIndex(dynamic.undefinedValue),
               stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
+              keyLists: layouts?.keyLists,
             },
           }),
         state: tx.physicalIndex(k.kernel.globals.state),

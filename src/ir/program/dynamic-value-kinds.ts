@@ -496,6 +496,8 @@ export interface LegalizationProgram {
   readonly objects: ProgramObjects;
   /** (#8624) A String.prototype method read off a string is the realm's (`pristine-prototypes.ts`). */
   readonly stringMethodsArePristine?: boolean;
+  /** The flow proves the two predicates and their call properties unchanged. */
+  readonly keepsOwnPropertyCalls?: boolean;
   /** (#9598) Every array is iterated by index, as the realm iterates it (`pristine-prototypes.ts`). */
   readonly arrayIterationIsRealms?: boolean;
   /** (#8624) No object of the program has a member of this name but the ones the realm made. */

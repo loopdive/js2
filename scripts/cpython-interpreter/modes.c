@@ -101,14 +101,28 @@ int mkdirat(int fd, const char *path, mode_t mode) {
 
 int mkdir(const char *path, mode_t mode) { return mkdirat(AT_FDCWD, path, mode); }
 
+/** WASI supplies the type for every path. Read-only packages and implicit directories
+ * report EROFS to mutation requests but still need readable stat results. */
+static void report_mode(struct stat *info, int error, const struct inode *inode) {
+  mode_t type = info->st_mode & S_IFMT;
+  if (!error) info->st_mode = type | inode->mode;
+  else if (error == EROFS) {
+    if (type == S_IFREG) info->st_mode = type | 0444;
+    else if (type == S_IFDIR) info->st_mode = type | 0555;
+    else if (type == S_IFCHR) info->st_mode = type | 0666; // /dev/null
+  }
+}
+
 // wasm-ld also redirects --export to the wrapper. Keep the public libc names for guest extensions.
 int __real___wasilibc_nocwd_fstatat(int, const char *, struct stat *, int);
 __attribute__((export_name("__wasilibc_nocwd_fstatat")))
 int __wrap___wasilibc_nocwd_fstatat(int fd, const char *path, struct stat *info, int flags) {
   int result = __real___wasilibc_nocwd_fstatat(fd, path, info, flags);
-  struct inode *inode;
-  if (!result && !js2_path_metadata(fd, path, !(flags & AT_SYMLINK_NOFOLLOW), &inode))
-    info->st_mode = (info->st_mode & S_IFMT) | inode->mode;
+  if (!result) {
+    struct inode *inode = NULL;
+    int error = js2_path_metadata(fd, path, !(flags & AT_SYMLINK_NOFOLLOW), &inode);
+    report_mode(info, error, inode);
+  }
   return result;
 }
 
@@ -116,7 +130,11 @@ int __real_fstat(int, struct stat *);
 __attribute__((export_name("fstat")))
 int __wrap_fstat(int fd, struct stat *info) {
   int result = __real_fstat(fd, info);
-  struct inode *inode;
-  if (!result && !js2_fd_metadata(fd, &inode)) info->st_mode = (info->st_mode & S_IFMT) | inode->mode;
+  if (!result) {
+    struct inode *inode = NULL;
+    int error = js2_fd_metadata(fd, &inode);
+    if (info->st_dev == JS2_PIPE_DEVICE) info->st_mode = S_IFIFO;
+    report_mode(info, error, inode);
+  }
   return result;
 }
