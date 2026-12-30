@@ -33,8 +33,8 @@ export const UNKNOWN_OWN_KEY = 2;
 
 /**
  * (#9695) `js.object.try-array-has-own(object, key)`: 1 where a plain object or array owns the name, 0 where it has
- * none, else {@link UNKNOWN_OWN_KEY}. The key has to be a text that knows its hash and begins with no digit: an array
- * keeps its elements outside of its table.
+ * none, else {@link UNKNOWN_OWN_KEY}. The key has to be a text that knows its hash and, for arrays alone,
+ * cannot be an index. Ordinary objects hold even numeric names in their table.
  */
 export function buildArrayOwnKeyTest(
   d: BuiltinFunctionPrototypeOperands,
@@ -73,16 +73,18 @@ export function buildArrayOwnKeyTest(
           ...flatStringField(at.key, d.hashedStringType, HASHED_STRING_HASH_FIELD),
           tee(at.hash),
           ...unless,
-          ...length,
-          ...unless,
-          ...flatStringStart(at.key, d.hashedStringType),
-          { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx },
-          n(48),
-          { op: "i32.sub" },
-          n(10),
-          { op: "i32.lt_u" },
-          unknown,
-          ...hasOnlyArrayLength(d, at.owner),
+          ...hasOnlyArrayLength(d, at.owner, [
+            ...length,
+            { op: "i32.eqz" },
+            { op: "br_if", depth: 1 },
+            ...flatStringStart(at.key, d.hashedStringType),
+            { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx },
+            n(48),
+            { op: "i32.sub" },
+            n(10),
+            { op: "i32.lt_u" },
+            { op: "br_if", depth: 1 },
+          ]),
           ifEmpty([
             ...length,
             n("length".length),

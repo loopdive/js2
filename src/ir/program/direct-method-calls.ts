@@ -37,7 +37,8 @@ function ownTest(
   definitions: Definitions,
   uses: Uses,
   receiver: IrValueId,
-): OwnPropertyTest | undefined {
+  method: IrValueId,
+) {
   if (
     !program.keepsOwnPropertyCalls ||
     program.objects.setsPrototypeOf ||
@@ -45,7 +46,6 @@ function ownTest(
     program.makesRealms
   )
     return;
-  const method = uncoerced(receiver, definitions);
   const read = definitions.get(method);
   if (read?.kind !== "dyn.member_get" || uses.get(method) !== 2 || (receiver !== method && uses.get(receiver) !== 1))
     return;
@@ -59,7 +59,7 @@ function ownTest(
     program.memberIsRealms?.(name) &&
     program.memberIsRealms("call")
   )
-    return name;
+    return { name, root: read.recv };
 }
 
 export function directMethodCalls(
@@ -82,9 +82,11 @@ export function directMethodCalls(
     const property = constantKeyOf(definitions, read.key);
     if (property === undefined) continue;
     if (property === "call" && instr.args.length === 4) {
-      const predicate = ownTest(b.program, definitions, uses, instr.args[0]!);
+      const predicate = ownTest(b.program, definitions, uses, instr.args[0]!, read.recv);
       if (!predicate) continue;
-      predicates.set(instr.result!, predicate);
+      predicates.set(instr.result!, predicate.name);
+      // The realm's Object.prototype is a fixed data property. A shared read still needs its value.
+      if (uses.get(predicate.root) === 1) skipped.add(predicate.root);
       skipped.add(read.recv);
       skipped.add(read.result!);
     } else if (stringReads) {
