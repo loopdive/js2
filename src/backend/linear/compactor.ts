@@ -2,7 +2,7 @@
 //
 // (#10191) Moves what is in use together without room for copies of it, for the collector (`collector.ts`).
 //
-// It goes twice over everything that refers to an object that may move. The first time marks the objects in use: a bitmap
+// It visits the references to objects that may move twice. The first time marks the objects in use: a bitmap
 // has a bit for each eight bytes of the heap, and those of an object in use are set. Then the place of each object is
 // known: the bytes in use before it. So the second time writes the new addresses, and moves each object down in the order
 // of the addresses, over what is not in use any more.
@@ -41,13 +41,15 @@ export interface Heap {
   readonly from: () => Instr;
   /** `[block] -> [next block]`: `__move` for what the block refers to. */
   readonly follow: () => Instr;
-  /** `[] -> []`: the same for all blocks that do not move, with `then` behind each. */
-  readonly followOlder: (block: number, then: Instr[]) => Instr[];
+  /** Where the first older block begins. */
+  readonly start: number;
+  /** Visit all blocks from first up to but excluding end. */
+  readonly followRange: (block: number, first: Instr, end: Instr) => Instr[];
   /** `[] -> [bytes]`: the size of the block in the local. */
   readonly size: (block: number) => Instr[];
 }
 
-type Variable = "phase" | "bitmap" | "table" | "stack" | "stackEnd" | "missed";
+type Variable = "phase" | "bitmap" | "table" | "stack" | "stackEnd" | "missed" | "sawReference" | "gapStart" | "gapEnd";
 
 export class Compactor {
   readonly #sink: ModuleSink;
@@ -108,7 +110,8 @@ export class Compactor {
     const body = (): Instr[] => [
       ...isMarking,
       when(
-        [...block, this.#mark(), get(address)],
+        // Even a target already marked through another root needs its address updated here.
+        [i32(1), this.#own.write("sawReference"), ...block, this.#mark(), get(address)],
         [...block, this.#place(), i32(BLOCK_HEADER.size), op("i32.add")],
         I32,
       ),
@@ -193,19 +196,42 @@ export class Compactor {
     ];
     return call(this.#sink.helper("__compact_mark_from_stack", [], [], [], body));
   }
+  /** Remember the longest interval of older blocks with no references to the moving heap.
+   * Check each block before tracing its children. The stack is empty on entry to each block.
+   * The second walk can skip this interval since the first walk has already cleared its weak caches. */
+  #markOlder(block: number): Instr[] {
+    const [next, start, left, right] = [2, 3, 4, 5];
+    const consider = (): Instr[] => [
+      ...[get(block), get(start), op("i32.sub"), get(right), get(left), op("i32.sub"), op("i32.gt_u")],
+      when([get(start), set(left), get(block), set(right)]),
+    ];
+    return [
+      ...[i32(this.#heap.start), tee(block), tee(start), tee(left), set(right)],
+      loop([
+        ...[get(block), this.#heap.from(), op("i32.ge_u"), LEAVE],
+        ...[i32(0), this.#own.write("sawReference")],
+        ...[get(block), this.#heap.follow(), set(next)],
+        this.#own.read("sawReference"),
+        when([...consider(), get(next), set(start), this.#markFromStack()]),
+        ...[get(next), set(block)],
+      ]),
+      ...consider(),
+      ...[get(left), this.#own.write("gapStart"), get(right), this.#own.write("gapEnd")],
+    ];
+  }
   /** `[] -> []` */
   #markAll(): Instr {
     const [block, size] = [0, 1];
     const missed = this.#own.read("missed");
     const body = (): Instr[] => [
       this.#markFromStack(),
-      ...this.#heap.followOlder(block, [this.#markFromStack()]),
+      ...this.#markOlder(block),
       loop([
         ...[missed, op("i32.eqz"), LEAVE, i32(0), this.#own.write("missed")],
         ...this.#eachMarked(block, size, [get(block), this.#heap.follow(), op("drop"), this.#markFromStack()]),
       ]),
     ];
-    return call(this.#sink.helper("__compact_mark_all", [], [], [I32, I32], body));
+    return call(this.#sink.helper("__compact_mark_all", [], [], [I32, I32, I32, I32, I32, I32], body));
   }
   /** `[] -> []`: `each` for the marked blocks in the order of their addresses, whose size is in the local `size`. */
   #eachMarked(block: number, size: number, each: readonly Instr[]): Instr[] {
@@ -237,7 +263,8 @@ export class Compactor {
   #moveAll(): Instr {
     const [block, size, end] = [0, 1, 2];
     const body = (): Instr[] => [
-      ...this.#heap.followOlder(block, []),
+      ...this.#heap.followRange(block, i32(this.#heap.start), this.#own.read("gapStart")),
+      ...this.#heap.followRange(block, this.#own.read("gapEnd"), this.#heap.from()),
       ...[this.#heap.from(), set(end)],
       ...this.#eachMarked(block, size, [
         ...[get(block), this.#heap.follow(), op("drop")],
