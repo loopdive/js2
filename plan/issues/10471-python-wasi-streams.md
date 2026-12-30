@@ -67,3 +67,10 @@ round trips after warm-up, the median CPU time was 227.5 ms compared with
 222.2 ms before. Startup measured 37.6 vs 37.0 ms. These timings overlap
 under concurrent load and do not establish a speedup. The combined
 main verification passed type checking, all seven gates and 163 tests.
+
+## Permanent regression coverage
+
+`tests/issue-10403-python-guest-pipes.test.ts` and
+`tests/issue-10417-python-loopback.test.ts` cover descriptor lifetime,
+readiness and guest I/O. Run `tests/dogfood/cpython/streams.mjs` with
+the threaded guest for the blocking cases.
