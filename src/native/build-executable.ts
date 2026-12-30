@@ -16,9 +16,10 @@ import {
   run,
   selectClang,
 } from "./clang.js";
+import { commandModules } from "./command-modules.js";
 import { compileRuntime } from "./compile-runtime.js";
 import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
-import { type NativeEntries, moduleToLlvm, translateModule, wholeModule } from "./module-to-llvm.js";
+import { type NativeEntries, moduleToLlvm, translateModule } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
 import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { sharedBytesModule } from "./shared-bytes-module.js";
@@ -115,18 +116,18 @@ function programParts(
   translate?: BodyTranslation,
 ) {
   const module = translateModule(binary, main.entries, system, library?.module, translate);
-  const parts =
-    system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
-      ? { "program.ll": wholeModule(module) }
-      : commandSources(module);
-  const text = Object.values(parts).join("\n");
+  const layout =
+    system.includes("windows") || webgpu || library || main !== COMMAND || module.workers ? "whole" : "incremental";
+  const parts = commandModules(module, undefined, layout);
+  const modules: Record<string, string> = parts.length ? {} : commandSources(module);
+  for (const [i, text] of parts.entries()) modules[i ? `program-${i}.ll` : "program.ll"] = text;
+  const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
   const threaded = !!module.workers;
-  const forks = text.includes("@js2_ask_threads(");
+  const forks = uses("@js2_ask_threads(");
   if (threaded && forks) throw new NativeBuildError("cannot fork process workers in a program with WASI threads");
   const threads = forks ? nativeThreads(binary, system) : undefined;
-  const modules = { ...parts, ...threads?.modules };
-  const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
-  const shares = threads !== undefined || text.includes(`@${SHARED_BYTES_PREFIX}`);
+  Object.assign(modules, threads?.modules);
+  const shares = threads !== undefined || uses(`@${SHARED_BYTES_PREFIX}`);
   const direct = uses("declare i32 @js2_atomic_");
   const waits = shares || direct;
   if ((waits || threaded) && system.includes("windows"))

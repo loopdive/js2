@@ -30,6 +30,7 @@ export function commandInputs(binary: Uint8Array) {
     });
   }
   return {
+    hasData: segments.length !== 0,
     code: keep(binary.length).digest("hex"),
     data: data.digest("hex"),
     source: () => segments.map((bytes, i) => defineVariable(dataConstant(bytes, i), "hidden")).join("\n"),

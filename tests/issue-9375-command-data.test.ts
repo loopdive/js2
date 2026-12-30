@@ -3,11 +3,12 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { withCustomSection } from "../src/emit/wasm-sections.js";
 import { nativeSources } from "../src/native/build-executable.js";
 import { commandInputs } from "../src/native/command-data.js";
 import { dataConstant } from "../src/native/llvm-definitions.js";
+import * as commands from "../src/native/command-modules.js";
 import { nativeObjects } from "../src/native/object-store.js";
 import { assemble } from "./native-helpers.js";
 
@@ -61,7 +62,12 @@ it("keeps the active memory index and the distinction between active and passive
   expect(() => commandInputs(Uint8Array.from([...body, 11, 3, 1, 1, 5]))).toThrow(/truncated data/);
 });
 
-it("skips LLVM translation for data edits and repairs missing objects in their original link positions", async () => {
+it.each(["separate", "embedded"])("keeps updated data in link order with %s payloads", async (layout) => {
+  const split = commands.commandModules;
+  const forceSplit =
+    layout === "embedded"
+      ? vi.spyOn(commands, "commandModules").mockImplementation((module) => split(module, 1))
+      : undefined;
   const folder = mkdtempSync(join(tmpdir(), "js2-plan-"));
   const files = new Map<string, Uint8Array>();
   const store = {
@@ -87,12 +93,28 @@ it("skips LLVM translation for data edits and repairs missing objects in their o
       .slice(0, -1)
       .map((path) => readFileSync(path, "utf8"));
     const expected = nativeSources(binary, system);
-    expect(linked).toEqual([expected["program.ll"], expected["data.ll"]]);
+    expect(linked).toEqual(
+      Object.entries(expected)
+        .filter(([name]) => name.endsWith(".ll"))
+        .map(([, text]) => text),
+    );
     return { translations, writes };
   };
   try {
     const first = await program();
     const edited = await program("X", "YZ");
+    if (forceSplit) {
+      expect(build(first).writes.length).toBeGreaterThan(2);
+      const next = build(edited);
+      expect(next.translations).toBe(1);
+      const before = nativeSources(first, system);
+      const after = nativeSources(edited, system);
+      const changed = Object.keys(after).filter((name) => after[name] !== before[name]);
+      expect(changed.length).toBeGreaterThan(0);
+      expect(next.writes).toEqual(changed);
+      expect(build(first).writes).toEqual([]);
+      return;
+    }
     expect(build(first)).toEqual({ translations: 1, writes: ["program.ll", "data.ll"] });
     expect(build(edited)).toEqual({ translations: 0, writes: ["data.ll"] });
     expect(build(first)).toEqual({ translations: 0, writes: [] });
@@ -102,6 +124,7 @@ it("skips LLVM translation for data edits and repairs missing objects in their o
     expect(build(edited)).toEqual({ translations: 1, writes: ["program.ll"] });
     expect(build(await program("X", "YZ", 7))).toEqual({ translations: 1, writes: ["program.ll"] });
   } finally {
+    forceSplit?.mockRestore();
     rmSync(folder, { recursive: true, force: true });
   }
 });

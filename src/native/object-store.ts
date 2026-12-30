@@ -117,7 +117,10 @@ export function nativeObjects(
       return object(key);
     },
     inputs(runtime: string) {
-      if (!previous) write(store, question, Buffer.from(JSON.stringify(plan)));
+      // Large modules can embed data in code objects. Only a separate data slot
+      // lets a plan keyed by layout survive edits to the payload.
+      if (!previous && (!inputs.hasData || plan.modules.includes(null)))
+        write(store, question, Buffer.from(JSON.stringify(plan)));
       return [...modules, runtime];
     },
   };
