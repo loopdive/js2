@@ -1348,7 +1348,7 @@ function materializePhysicalProgram(
   const realmInventory = realm ? nativeRealmReservationInventory(reservations, realm) : undefined;
   const inspection =
     accepted.options.exceptionKindExport && role !== "library"
-      ? reserveExceptionReader(reservations, realm, kernel, exceptionTag)
+      ? reserveExceptionReader(reservations, nativePack, realm, kernel, exceptionTag)
       : undefined;
   const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows], nativeFunctions, [
     ...invocationFunctions,
@@ -1462,8 +1462,7 @@ function materializePhysicalProgram(
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
   const slotsWithoutInspection = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
-  const realmSlots =
-    inspection && slotsWithoutInspection ? inspection.complete(slotsWithoutInspection) : slotsWithoutInspection;
+  const realmSlots = inspection ? inspection.complete(slotsWithoutInspection) : slotsWithoutInspection;
   if (nativePack) requireCompletedNativeStringValues(reservations, nativePack);
   else if (strings) requireCompletedNativeStringLiterals(reservations, strings);
   if (formatterPack) requireCompletedNativeNumberFormat(reservations, formatterPack);

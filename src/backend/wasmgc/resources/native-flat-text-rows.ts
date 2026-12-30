@@ -45,7 +45,7 @@ function flatStringBindings({ kernel, flatten }: NativeSourceObjectDependencies,
 /** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
 const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): NativeSourceObjectRow => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
-  literals: [URI_MALFORMED],
+  literals: [URI_MALFORMED, "URIError"],
   body: (dependencies, tx) => {
     const { kernel } = dependencies;
     const malformed = realmErrorThrow("URIError")(nativeBuiltinFunctionOperands(tx, kernel), kernel);
