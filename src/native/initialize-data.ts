@@ -19,7 +19,7 @@ export function initializeData(module: NativeModule, address: (offset: Initializ
       copies: segments.flatMap(({ i, memory, at, length }) => [
         `  %base${i} = load ptr, ptr @memory${memory}`,
         `  %at${i} = getelementptr i8, ptr %base${i}, i64 ${at}`,
-        `  call void @llvm.memcpy.p0.p0.i32(ptr %at${i}, ptr @data${i}, i32 ${length}, i1 false)`,
+        `  call void @llvm.memcpy.p0.p0.i64(ptr %at${i}, ptr @data${i}, i64 ${length}, i1 false)`,
       ]),
     };
 
@@ -43,7 +43,8 @@ export function initializeData(module: NativeModule, address: (offset: Initializ
       "  %base = load ptr, ptr %memory",
       "  %address = zext i32 %offset to i64",
       "  %dest = getelementptr i8, ptr %base, i64 %address",
-      "  call void @llvm.memcpy.p0.p0.i32(ptr %dest, ptr %source, i32 %size, i1 false)",
+      "  %length = zext i32 %size to i64",
+      "  call void @llvm.memcpy.p0.p0.i64(ptr %dest, ptr %source, i64 %length, i1 false)",
       "  %next = add i64 %i, 1",
       `  %done = icmp eq i64 %next, ${entries.length}`,
       "  br i1 %done, label %finished, label %copy",

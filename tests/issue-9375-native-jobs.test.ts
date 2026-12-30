@@ -7,12 +7,20 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { buildCommand, buildExecutable } from "../src/native/build-executable.js";
 import { findClang, inspectDriver, nativeToolchain, NativeBuildError } from "../src/native/clang.js";
+import { moduleToLlvm } from "../src/native/module-to-llvm.js";
 import { assemble } from "./native-helpers.js";
 
 const pieces = Array.from({ length: 64 }, (_, i) => `(data (i32.const ${i + 1}) "ab")`).join("\n");
 const command = () =>
   assemble(`(module (memory (export "memory") 1) ${pieces}
     (func (export "_start") (if (i32.ne (i32.load8_u (i32.const 65)) (i32.const 98)) (then unreachable))))`);
+
+it("widens unsigned segment sizes for native copies from the segment table", async () => {
+  const text = moduleToLlvm(await command(), { names: ["_start"] });
+  expect(text).toContain("zext i32 %size to i64");
+  expect(text).toContain("call void @llvm.memcpy.p0.p0.i64(ptr %dest, ptr %source, i64 %length, i1 false)");
+  expect(text).not.toContain("@llvm.memcpy.p0.p0.i32(");
+});
 
 it.skipIf(process.platform === "win32")(
   "links parallel object builds in the same order as a fresh build",
