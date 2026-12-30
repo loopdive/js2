@@ -818,12 +818,12 @@ if (watOnly) {
 mkdirSync(dir, { recursive: true });
 /** Builds the program for this machine from its module. */
 async function writeProgram(binary: Uint8Array): Promise<void> {
-  const { buildExecutable } = await import("./native/build-executable.js");
+  const { buildCommand } = await import("./native/build-executable.js");
   const { NativeBuildError } = await import("./native/clang.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
     const { preparedValidationEnabled } = await import("./shared/contracts/prepared-validation.js");
-    const { compiler } = buildExecutable(binary, programPath, {
+    const { compiler } = await buildCommand(binary, programPath, {
       ...nativeOptions,
       optimize: !isDevelopmentBuild,
       objects:

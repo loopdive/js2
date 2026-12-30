@@ -1,0 +1,78 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildCommand } from "../src/native/build-executable.js";
+import * as clang from "../src/native/clang.js";
+import { assemble } from "./native-helpers.js";
+
+let folder: string;
+let file: string;
+const command = () => assemble('(module (memory 1) (func (export "_start")))');
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "js2 native build-"));
+  file = join(folder, "program" + clang.PROGRAM_SUFFIX);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+describe("native command objects", { timeout: 60000 }, () => {
+  it("uses the current headers even when LLVM supplies the same object", async () => {
+    vi.stubEnv("CPATH", folder);
+    const binary = await command();
+    const cache = new Map<string, Uint8Array>();
+    const objects = {
+      read: vi.fn((id: string) => cache.get(id)),
+      write: vi.fn((id: string, value: Uint8Array) => cache.set(id, value)),
+    };
+    await buildCommand(binary, file, { objects, optimize: false });
+    expect(spawnSync(file).status).toBe(0);
+    const previous = readFileSync(file);
+    writeFileSync(join(folder, "stdio.h"), '#error "changed runtime header"\n');
+    await expect(buildCommand(binary, file, { objects, optimize: false })).rejects.toThrow("changed runtime header");
+    expect(objects.read).toHaveBeenCalledTimes(2);
+    expect(objects.write).toHaveBeenCalledTimes(1);
+    expect(readFileSync(file).equals(previous)).toBe(true);
+  });
+
+  it("joins the runtime before cleaning up a failed LLVM job", async () => {
+    const run = clang.runInBackground;
+    const steps: string[] = [];
+    vi.spyOn(clang, "runInBackground").mockImplementation(async (compiler, args) => {
+      steps.push("start");
+      await run(compiler, args);
+      steps.push("done");
+    });
+    const objects = {
+      read() {
+        steps.push("read");
+        throw new Error("failed object read");
+      },
+      write: vi.fn(),
+    };
+    writeFileSync(file, "previous");
+    await expect(buildCommand(await command(), file, { objects })).rejects.toThrow("failed object read");
+    expect(steps).toEqual(["start", "read", "done"]);
+    expect(readFileSync(file, "utf8")).toBe("previous");
+  });
+
+  it("preserves the previous output when clang rejects a CPU", async () => {
+    writeFileSync(file, "previous");
+    await expect(buildCommand(await command(), file, { cpu: "abacus" })).rejects.toThrow(clang.NativeBuildError);
+    expect(readFileSync(file, "utf8")).toBe("previous");
+    expect(readdirSync(folder)).toHaveLength(1);
+  });
+
+  it("links a production command without a cache", async () => {
+    await buildCommand(await command(), file, {});
+    expect(spawnSync(file).status).toBe(0);
+  });
+});
