@@ -58,11 +58,4 @@ time. 21 modules, most of them for other systems, have no cases on Linux either 
 Compiled Python against CPython, warm: WasmGC from 57 times as fast (n-body) to 0.75 times (counting words), linear memory 40
 to 0.52 times, native 54 to 1.0 times. With each target eight of nine programs are at least 1.8 times as fast.
 
-The figures are taken by hand:
-
-```sh
-npx tsx scripts/python-benchmarks/build.mts
-pnpm -s run test:cpython "$lib" --all --target wasm --timeout-ms 300000 > .tmp/cpython.jsonl
-./python -m test -u all --list-cases > .tmp/cases.txt  # in a build of CPython's source
-node scripts/cpython-results.mjs .tmp/cases.txt .tmp/cpython.jsonl
-```
+`docs/python-page.md` says how the figures are taken.
