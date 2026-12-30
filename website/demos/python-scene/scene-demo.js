@@ -58,8 +58,7 @@ export class SceneDemo {
   async start(id) {
     this.#swap.textContent = "Loading the compiler …";
     try {
-      const device = await this.#view.open();
-      device.lost.then(({ message }) => (this.#swap.textContent = `The graphics processor stopped: ${message}`));
+      await this.#view.open();
       this.#program = new LiveProgram({
         onError: (error) => this.#showError(error),
         onSwap: (version) => {
@@ -78,15 +77,9 @@ export class SceneDemo {
       const named = SCENES.findIndex((scene) => scene.id === id);
       all.press(Math.max(named, 0));
       await this.#run();
-    } catch ({ message }) {
+    } catch (error) {
       this.#swap.textContent = "";
-      this.#editBar.remove();
-      this.#view.replaceChildren(
-        element("p", {
-          className: "no-picture",
-          textContent: `${message} The scenes need WebGPU: a current Chrome, Edge or Safari, or Firefox on Windows and Macs.`,
-        }),
-      );
+      this.#showError(error);
     }
   }
 
@@ -164,6 +157,7 @@ export class SceneDemo {
   #reportSpeed(count, { update, read, frames, since }, now) {
     this.#speed.textContent =
       `${count.toLocaleString("en-US")} things, ${Math.round((frames * 1000) / (now - since))} frames per second. ` +
-      `For each frame Python calculates ${(update / frames).toFixed(2)} ms, and the page reads the result in ${(read / frames).toFixed(2)} ms.`;
+      `For each frame Python calculates ${(update / frames).toFixed(2)} ms, and the page reads the result in ${(read / frames).toFixed(2)} ms.` +
+      (this.#view.hasGpu ? "" : " This browser offers no WebGPU here, so the picture is simpler and has no shadows.");
   }
 }

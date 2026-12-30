@@ -1,6 +1,7 @@
 // <scene-view>: the picture of a scene, with its texts as HTML elements that stay at their places in the scene.
 import { element } from "../../public/shared/element.js";
 import { Camera } from "./camera.js";
+import { CanvasRenderer } from "./canvas-renderer.js";
 import { Renderer } from "./renderer.js";
 
 const DENSEST = 2;
@@ -13,6 +14,7 @@ export class SceneView extends HTMLElement {
   #labels = element("div", { className: "labels" });
   #pointer;
   #isHeld = false;
+  #isClosed = false;
 
   connectedCallback() {
     if (this.#canvas.parentNode === this) return;
@@ -44,19 +46,34 @@ export class SceneView extends HTMLElement {
     );
   }
 
+  /** Draws with WebGPU, and without it where the browser has none or takes it away. */
   async open() {
-    this.renderer = await Renderer.create(this.#canvas);
-    return this.renderer.device;
+    try {
+      this.renderer = await Renderer.create(this.#canvas);
+      void this.renderer.device.lost.then(() => this.#drawWithoutGpu());
+      if (this.#isClosed) this.close();
+    } catch {
+      this.#drawWithoutGpu();
+    }
+  }
+
+  close() {
+    this.#isClosed = true;
+    this.renderer?.device?.destroy();
+  }
+
+  get hasGpu() {
+    return this.renderer instanceof Renderer;
   }
 
   /** A canvas that has been used for WebGPU cannot change to a 2D context. */
-  useCanvas(Renderer2D) {
-    this.renderer?.device?.destroy();
+  #drawWithoutGpu() {
+    if (this.#isClosed) return;
     const canvas = element("canvas", { tabIndex: 0 });
     this.#canvas.replaceWith(canvas);
     this.#canvas = canvas;
     this.#bindCanvas();
-    this.renderer = new Renderer2D(canvas);
+    this.renderer = new CanvasRenderer(canvas);
   }
 
   /** Where the pointer is in the scene, and 1; or zeros. */
