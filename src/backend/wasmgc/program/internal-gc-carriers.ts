@@ -86,7 +86,7 @@ function runPasses<M extends ClosedProjection>(
   const targetProfile = preparedCallTargets(mod.types);
   const realm = registeredBuiltinRealm(mod.types);
   const populate = (module: Packed<M>) => {
-    const reads = realm ? readBuiltinsInPlace(module, realm) : module;
+    const reads = realm ? readBuiltinsInPlace(module, realm, closed.functions) : module;
     return realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
   };
   const finish = (literals: Packed<M>) => {
