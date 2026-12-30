@@ -11,6 +11,7 @@ import {
   bool,
   type Builtin,
   Cells,
+  float,
   type FunctionObject,
   int,
   isConstant,
@@ -81,11 +82,14 @@ function requireWhole(value: Value, at: Node): void {
 type Part = string | number;
 
 /** What the typed frontend has in `runtime-calls.ts`. */
-const PARTS: Readonly<Record<string, (...args: never[]) => Part | boolean>> = {
+const PARTS: Readonly<Record<string, (...args: never[]) => Part | boolean | Scalar>> = {
   _code_at: (text: string, place: number) => text.charCodeAt(place),
   _index_of: (text: string, part: string, start: number) => text.indexOf(part, start),
   _last_index_of: (text: string, part: string, start: number) => text.lastIndexOf(part, start),
   _lower: (text: string) => text.toLowerCase(),
+  _number_of: (text: string) => float(Number(text)),
+  _with_sign: (value: number, sign: number) =>
+    float(sign < 0 || Object.is(sign, -0) ? -Math.abs(value) : Math.abs(value)),
   _part_of: (text: string, start: number, stop: number) => text.slice(start, stop),
   _repeat: (text: string, count: number) => text.repeat(count),
   _starts_with: (text: string, part: string, place: number) => text.startsWith(part, place),
@@ -99,8 +103,14 @@ const PARTS: Readonly<Record<string, (...args: never[]) => Part | boolean>> = {
   _upper_alone: () => BORDERS.upper,
 };
 
-const scalar = (part: Part | boolean): Scalar =>
-  typeof part === "string" ? str(part) : typeof part === "boolean" ? bool(part) : int(part);
+const scalar = (part: Part | boolean | Scalar): Scalar =>
+  typeof part === "object"
+    ? part
+    : typeof part === "string"
+      ? str(part)
+      : typeof part === "boolean"
+        ? bool(part)
+        : int(part);
 
 export function textPartsModule(): ModuleObject {
   const calls = Object.entries(PARTS).map(([name, make]): Builtin => {

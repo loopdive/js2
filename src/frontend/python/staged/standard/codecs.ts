@@ -3,6 +3,7 @@
 import { refuse } from "../../diagnostics.js";
 import type { Node } from "../../syntax.js";
 import { findAttribute } from "../attributes.js";
+import { MemoryView, snapshot } from "../buffers.js";
 import { bind, type Call } from "../builtins.js";
 import { raise } from "../errors.js";
 import { type Evaluator, positional } from "../evaluator.js";
@@ -94,14 +95,16 @@ export function codecModule(run: Evaluator): ModuleObject {
         }
         const fn = contents(entry)!.items[index]!;
         // bytes.decode passes a memoryview to custom Python decoders. codecs.decode passes its input unchanged.
-        if (
+        const custom =
           textOnly &&
           index === 1 &&
           fn.kind !== "builtin" &&
-          items[1] !== run.importModule("encodings", at).cells.get("search_function")
-        )
-          return refuse("a custom text decoder needs memoryview", at);
-        const result = run.call(fn, errors ? positional(input!, errors) : positional(input!), at);
+          items[1] !== run.importModule("encodings", at).cells.get("search_function");
+        const data =
+          custom && (input?.kind === "bytes" || input?.kind === "bytearray")
+            ? new MemoryView(snapshot(input, at), 0, input.value.length, 1, true, NONE)
+            : input!;
+        const result = run.call(fn, errors ? positional(data, errors) : positional(data), at);
         const pair = contents(result);
         if (pair?.items.length !== 2)
           return raise(

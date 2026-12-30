@@ -33,6 +33,10 @@ function markedName(key: Value, at: Node): string {
     case "float":
     case "bool":
       return Number.isNaN(key.value) ? identityOf(key) : `number ${Number(key.value)}`;
+    case "memoryview":
+      if (!key.check(at).readOnly) return raise("ValueError", "cannot hash writable memoryview object", at);
+      if (key.source.kind === "bytearray") return unhashable(key.source, at);
+      return "bytes " + key.read(at);
     case "bytes":
     case "str":
       return `${key.kind} ${key.value}`;
@@ -55,6 +59,7 @@ function markedName(key: Value, at: Node): string {
     case "class":
     case "function":
       return identityOf(key);
+    case "bytearray":
     case "list":
     case "dict":
     case "set":
