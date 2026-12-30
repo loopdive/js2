@@ -32,7 +32,7 @@ const WORDS: Partial<Record<keyof typeof SETTINGS, string>> = {
 
 type Settings = typeof SETTINGS;
 
-interface RequestOptions extends Partial<Settings> {
+export interface RequestOptions extends Partial<Settings> {
   readonly method?: string;
   readonly headers?: unknown;
   readonly body?: unknown;
@@ -86,7 +86,7 @@ function referrerOf(value: string): string {
 const follow = (source: AbortSignal | null | undefined): AbortSignal =>
   source ? AbortSignal.any([source]) : new AbortController().signal;
 
-class Request extends Body {
+export class Request extends Body {
   readonly #url: string;
   readonly #method: string;
   readonly #signal: AbortSignal;

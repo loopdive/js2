@@ -6,6 +6,7 @@ export const LIBRARY_FILE = "<node-library>.js";
 export const moduleFile = (id: string): string => `<node-module ${id.replaceAll("/", "-")}>.js`;
 
 export const VM_FILE = moduleFile("vm");
+export const OBJECT_URL_FILE = moduleFile("object-urls");
 
 /** Whether the compiler added the file `name` to the program for its imports of Node's modules. */
 export const isNodeLibraryFile = (name: string): boolean => /^<node-(library|module [\w-]+)>\.js$/.test(name);

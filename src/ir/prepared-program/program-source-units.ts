@@ -34,6 +34,7 @@ import {
 import { generatorLoweringOption, suspendsAtAwait } from "../async/generator-selection.js";
 import type { IrVecLowering } from "../backend/handles.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
+import type { VirtualLocation } from "../../shared/contracts/virtual-filename.js";
 import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
@@ -90,7 +91,7 @@ export interface SourceUnitLowering {
     readonly sourceFiles: readonly ts.SourceFile[];
     readonly freezesBuiltIns?: boolean;
     readonly guardsKeys?: boolean;
-    readonly virtualFilenames?: ReadonlyMap<string, string>;
+    readonly virtualFilenames?: ReadonlyMap<string, VirtualLocation>;
   };
   readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
   readonly allocations: AllocSiteRegistry;
@@ -254,8 +255,9 @@ function lowerUnitOnce(
   const importMetaHome = (module: ts.SourceFile): ImportMetaHome | undefined => {
     const declaration = importMetaDeclaration(module);
     const home = declaration && homeOf(declaration);
-    const filename = input.virtualFilenames?.get(module.fileName);
-    return home && filename ? { ...home, filename } : home;
+    const location = input.virtualFilenames?.get(module.fileName);
+    if (!home || !location) return home;
+    return typeof location === "string" ? { ...home, filename: location } : { ...home, ...location };
   };
   const instantiates = (declaration: ts.Declaration): boolean =>
     lowering.instantiatingUnit(declaration.getSourceFile()) === unit.id;

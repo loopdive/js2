@@ -158,6 +158,7 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
       "internal/url",
       [
         { asker: "url" },
+        { asker: "module" },
         { asker: "internal/blob", words: ["resolveObjectURL"] },
         // A Node script can use the global URL without importing the public module.
         { asker: "internal/url", words: ["createObjectURL", "revokeObjectURL"] },

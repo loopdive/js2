@@ -41,7 +41,7 @@ function percentEncode(text, set) {
 function cut(text, isEnd) {
   let index = 0;
   while (index < text.length && !isEnd(text[index])) index++;
-  return [text.slice(0, index), text.slice(index)];
+  return { before: text.slice(0, index), rest: text.slice(index) };
 }
 
 /** A part of an IPv4 address, decimal, octal or hexadecimal; NaN for what is no number. */
@@ -193,7 +193,7 @@ function setPort(url, digits) {
 
 function setAuthority(url, text) {
   const at = text.lastIndexOf("@");
-  const [username, password] = cut(text.slice(0, Math.max(at, 0)), (char) => char === ":");
+  const { before: username, rest: password } = cut(text.slice(0, Math.max(at, 0)), (char) => char === ":");
   url.username = percentEncode(username, USERINFO);
   url.password = percentEncode(password.slice(1), USERINFO);
   const [host, port = ""] = splitPort(text.slice(at + 1));
@@ -211,7 +211,8 @@ function shortenPath(url) {
 /** Adds the segments of `text` to the path. */
 function addToPath(url, text) {
   const segments = isSpecial(url.scheme) ? text.split(/[/\\]/) : text.split("/");
-  for (const [index, segment] of segments.entries()) {
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index];
     const isLast = index === segments.length - 1;
     const dots = segment.replace(/%2e/gi, ".");
     if (dots === "..") shortenPath(url);
@@ -235,13 +236,13 @@ const setQuery = (url, text) => {
 
 /** The parts of `text` before and after its question mark, whose query, if any, `url` gets. */
 function takeQuery(url, text) {
-  const [before, query] = cut(text, (char) => char === "?");
+  const { before, rest: query } = cut(text, (char) => char === "?");
   if (query !== "") setQuery(url, query.slice(1));
   return before;
 }
 
 function parseAuthorityAndPath(url, text) {
-  const [authority, rest] = cut(text, (char) => char === "?" || isSlash(url, char));
+  const { before: authority, rest } = cut(text, (char) => char === "?" || isSlash(url, char));
   if (!setAuthority(url, authority)) return false;
   setPath(url, takeQuery(url, rest));
   return true;
@@ -264,7 +265,7 @@ function addRelativePath(url, text, base) {
   const before = takeQuery(url, text);
   if (isSlash(url, before[0])) setPath(url, before);
   else {
-    url.path = [...base.path];
+    url.path = base.path.slice();
     if (text === "") url.query = base.query;
     if (before === "") return;
     shortenPath(url);
@@ -276,7 +277,7 @@ function parseFile(url, text, base) {
   url.scheme = "file";
   url.host = "";
   if (isSlash(url, text[0]) && isSlash(url, text[1])) {
-    const [host, rest] = cut(text.slice(2), (char) => char === "?" || isSlash(url, char));
+    const { before: host, rest } = cut(text.slice(2), (char) => char === "?" || isSlash(url, char));
     if (isDriveLetter(host)) setPath(url, takeQuery(url, text.slice(2)));
     else {
       url.host = parseFileHost(host);
@@ -318,7 +319,7 @@ function parseAfterScheme(url, text, base) {
 /** The record of `input`, or null. `base` is a record or null. */
 function parseRecord(input, base) {
   const trimmed = withoutTabs(input.replace(/^[\0-\x20]+/, "").replace(/[\0-\x20]+$/, ""));
-  const [text, fragment] = cut(trimmed, (char) => char === "#");
+  const { before: text, rest: fragment } = cut(trimmed, (char) => char === "#");
   const url = {
     scheme: "",
     username: "",
@@ -387,7 +388,7 @@ function updateProtocol(url, value) {
 
 function updateHost(url, value, withPort) {
   if (typeof url.path === "string") return false;
-  const [text] = cut(withoutTabs(value), (char) => char === "?" || char === "#" || isSlash(url, char));
+  const { before: text } = cut(withoutTabs(value), (char) => char === "?" || char === "#" || isSlash(url, char));
   const isFile = url.scheme === "file";
   const [name, port] = isFile ? [text] : splitPort(text);
   if (port !== undefined && (!withPort || name === "")) return false;

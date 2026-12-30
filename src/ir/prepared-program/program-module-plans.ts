@@ -3,7 +3,7 @@
  * What the shared functions of module evaluation read of the program: (#8894) the modules its `import()` calls reach,
  * and (#9209) its graph of modules that await, with the unit that stores the `undefined` its globals start from.
  */
-import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
+import { isJsonFileModule, moduleTypeOf, type ModuleType } from "../../shared/contracts/typed-module.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
@@ -21,7 +21,7 @@ export const sourceIndex = (
 ): number => inventory.sources.findIndex(({ id }) => id === sourceIdBySourceFile.get(source));
 
 /** The program's modules as its `import()` functions reach them. The refusals admit none without a namespace. */
-export function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLowering): ImportCallPlan {
+export function importCallPlan({ identity, imports, globalByDeclaration, input }: SourceUnitLowering): ImportCallPlan {
   const sourceAt = (index: number) => identity.sourceFileBySourceId.get(identity.inventory.sources[index]!.id)!;
   const indexOf = (module: ts.SourceFile) => sourceIndex(identity, module);
   const homeOf = (declaration: ts.Node) => globalByDeclaration.get(declaration)!.binding;
@@ -41,8 +41,14 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
   const below = (module: ts.SourceFile) => graph!.reachableFrom(module).map(requested);
   return {
     importsOf: (source, phase) => {
-      const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!.get(phase)!;
-      const names = ({ module, specifiers }: ImportTarget) => ({ specifiers, type: moduleTypeOf(module.fileName) });
+      const owner = sourceAt(source);
+      const { targets, unloadable, takeOptions } = imports.sitesOf.get(owner)!.get(phase)!;
+      const nodeLoader =
+        phase === "evaluation" && typeof input.virtualFilenames?.get(input.entrySource.fileName) === "object";
+      const names = ({ module: { fileName }, specifiers }: ImportTarget) => {
+        const type: ModuleType | undefined = nodeLoader && isJsonFileModule(fileName) ? "json" : moduleTypeOf(fileName);
+        return { specifiers, type };
+      };
       const modules = targets.map((target) => {
         const { module } = target;
         if (phase === "defer") {
@@ -54,7 +60,7 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
           : imports.evaluationOrder(module).map(indexOf);
         return { ...names(target), namespace: homeOf(target.sourceBinding ?? module), evaluates };
       });
-      return { modules, unloadable: unloadable.map(names), takeOptions };
+      return { modules, unloadable: unloadable.map(names), takeOptions, nodeLoader };
     },
     deferredModule: (source) => {
       const module = sourceAt(source);

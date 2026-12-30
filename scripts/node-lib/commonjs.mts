@@ -3,10 +3,13 @@
  * A CommonJS program as one script: its files unmodified, each in the function Node wraps it in, behind Node's own
  * modules (`src/node-library/`). The Prepared path has no CommonJS loader (#8573), so the program brings one.
  */
+import { FILE_PARAMETERS } from "../../src/compiler/commonjs-wrapper.ts";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { jsonInitializer } from "../../src/shared/json-initializer.ts";
+import { missingModule, throwRequestError, type RequestError } from "../../src/resolve/cjs-request-error.ts";
 import type { LibraryFile, Mentions } from "../../src/node-library/library-file.ts";
 import type { NodeLibrary } from "./lib-source.mts";
 import {
@@ -19,32 +22,52 @@ import {
   wrap,
 } from "../../src/node-library/library-text.ts";
 import { globalsOf, type NodeGlobal } from "./globals.mts";
+import { OUTPUT_MODULE, outputSetup, runnerParts } from "./output.mts";
 import { checkMembers } from "./program.mts";
 import type { StartupOptions } from "./startup-options.mts";
 
 /** What a `require` names: another file of the program, or one of Node's modules. */
-export type RequireTarget = { readonly file: string } | { readonly builtin: string };
+export type RequireTarget =
+  | { readonly file: string; readonly denied?: { syntax: boolean; manifest?: string } }
+  | { readonly builtin: string };
 
 /** A path from require.resolve alone must never authorize loading a module. */
-export type RequireResolution = RequireTarget | { readonly pathOnly: string };
-export type RequireGraph = ReadonlyMap<string, ReadonlyMap<string, RequireResolution>>;
+export type RequireResolution = RequireTarget | { readonly pathOnly: string } | { readonly invalid: RequestError };
+export type Searches = { written?: string; search?: string; lookupPaths?: string; runtimeLookup?: boolean };
+type Targets = ReadonlyMap<string, RequireResolution> & Searches;
+export type RequireGraph = ReadonlyMap<string, Targets>;
 
-const FILE_PARAMETERS = "exports, require, module, __filename, __dirname";
-
-function contentsOf(file: string, esModule: boolean): [string, string] {
-  if (esModule) return ["url", JSON.stringify(pathToFileURL(file).href)];
-  const text = readFileSync(file, "utf8");
-  return file.endsWith(".json")
-    ? ["json", JSON.stringify(text)]
-    : ["compiled", wrap(FILE_PARAMETERS, text.replace(/^#!.*/, ""))];
+interface ModuleFiles {
+  readonly keys: ReadonlyMap<string, string>;
+  readonly wrappers: ReadonlyMap<string, string>;
 }
 
-function fileRecord(file: string, targets: ReadonlyMap<string, RequireResolution>, esModule: boolean): string {
+function contentsOf(file: string, modules?: ModuleFiles): [string, string] {
+  if (modules?.keys.has(file)) return ["url", JSON.stringify(pathToFileURL(file).href)];
+  const text = modules?.wrappers.get(file) ?? readFileSync(file, "utf8");
+  if (!file.endsWith(".json")) return ["compiled", wrap(FILE_PARAMETERS, text.replace(/^#!.*/, ""))];
+  // Initialize only on load. A retry or cache eviction must get a fresh object or SyntaxError.
+  const { helpers, value } = jsonInitializer(text, file);
+  const factory = wrap("", `return ${value};`);
+  return ["json", helpers ? `(function(){${helpers}return ${factory};})()` : factory];
+}
+
+function fileRecord(file: string, targets: Targets, modules?: ModuleFiles): string {
   // Computed keys keep even "__proto__" a specifier. No inherited property can authorize a load.
-  const entries = [...targets].map(([name, target]) => `[${JSON.stringify(name)}]:${JSON.stringify(target)}`);
+  const entries = [...targets].map(([name, target]) => {
+    const key = `[${JSON.stringify(name)}]`;
+    if (!("invalid" in target)) return `${key}:${JSON.stringify(target)}`;
+    const fail = target.invalid.code === "MODULE_NOT_FOUND" ? "" : `, fail() { ${throwRequestError(target.invalid)} }`;
+    return `${key}:{invalid:true${fail}}`;
+  });
   return table([
     ["directory", JSON.stringify(dirname(file))],
-    contentsOf(file, esModule),
+    contentsOf(file, modules),
+    ...(modules ? [["imports", "true"] as [string, string]] : []),
+    ...(targets.runtimeLookup ? [["runtimeLookup", "true"] as [string, string]] : []),
+    ...(["search", "lookupPaths", "written"] as const).flatMap((key): [string, string][] =>
+      targets[key] ? [[key, targets[key]]] : [],
+    ),
     ["resolved", `{ __proto__: null, ${entries.join(",")} }`],
   ]);
 }
@@ -71,18 +94,16 @@ export interface NodeParts {
 /** What is in the file system of a program when it starts: by name, the bytes as the characters of a string. */
 export type GivenFiles = Readonly<Record<string, string>>;
 
-const filesTable = (graph: RequireGraph, modules?: ReadonlySet<string>): string =>
-  table([...graph].map(([file, resolved]) => [file, fileRecord(file, resolved, !!modules?.has(file))]));
+const filesTable = (graph: RequireGraph, modules?: ModuleFiles): string =>
+  table([...graph].map(([file, resolved]) => [file, fileRecord(file, resolved, modules)]));
 
 const originsOf = (globals: readonly NodeGlobal[]): string =>
   JSON.stringify(Object.fromEntries(globals.map(({ name, origin }) => [name, origin])));
 
-const RUNNER_PARTS = ["entry", "globals"];
-
 /** Whether the selected bindings, including indirect dependencies, need the host's secure source. */
 export function needsRandomHost(library: NodeLibrary, { builtins, mentions }: NodeParts): boolean {
   if (!builtins.length) return false;
-  const { bindings } = shippedFiles(library, wholeModules(builtins), mentions, RUNNER_PARTS);
+  const { bindings } = shippedFiles(library, wholeModules(builtins), mentions, runnerParts(builtins));
   return bindings.some(({ name }) => name === "cryptography/random");
 }
 
@@ -95,7 +116,7 @@ function runnerText(library: NodeLibrary, builtins: readonly string[], mentions:
   const [requireBuiltin, parts] =
     builtins.length > 0
       ? [
-          `(${libraryText(library, wholeModules(builtins), mentions, RUNNER_PARTS)})(gaps, ${JSON.stringify(cwd)})`,
+          `(${libraryText(library, wholeModules(builtins), mentions, runnerParts(builtins))})(gaps, ${JSON.stringify(cwd)})`,
           table([
             ["createEntry", own(library, "entry")],
             ["defineGlobals", own(library, "globals")],
@@ -112,24 +133,24 @@ const textOf = (error) => {
   }
 };
 const runMain = ${own(library, "commonjs")};
+const loader = ${own(library, "commonjs-load")};
+const notFound = ${missingModule("parents ? parents.get(cursor) : cursor.parent")};
 const requireBuiltin = ${requireBuiltin};
 const parts = ${parts};
 const onEnd = (exitCode, ...errors) => {
-  const [reason = null] = [
-    ...(gaps.length > 0 ? ["not provided: " + gaps.join(", ")] : []),
-    ...errors.map(textOf),
-    ...(exitCode ? ["exit code " + exitCode] : []),
-  ];
+  const reason = gaps.length ? "not provided: " + gaps.join(", ")
+    : errors.length ? textOf(errors[0]) : exitCode ? "exit code " + exitCode : null;
   log(${JSON.stringify(END)} + JSON.stringify(reason));
 };
 let log;
-return (print, files, main, globals, givenFiles, startup, totalMemory, argv1) => {
+return (print, files, main, globals, givenFiles, startup, totalMemory, argv1, streams) => {
   log = print;
   if (parts !== undefined) {
     requireBuiltin.library.givenFiles = givenFiles;
     requireBuiltin.library.totalMemory = totalMemory;
+    ${outputSetup(library, builtins)}
   }
-  return runMain({ files, main, globals, requireBuiltin, parts, onEnd, startup, argv1 });
+  return runMain({ loader, files, main, globals, requireBuiltin, parts, onEnd, startup, argv1, notFound });
 };
 })()`;
 }
@@ -142,9 +163,9 @@ return (print, files, main, globals, givenFiles, startup, totalMemory, argv1) =>
 const programArguments = (
   graph: RequireGraph,
   main: string,
-  { globals, startup, totalMemory, argv1 }: NodeParts,
+  { globals, startup, totalMemory, argv1, builtins }: NodeParts,
   given: GivenFiles,
-  modules?: ReadonlySet<string>,
+  modules?: ModuleFiles,
 ): string =>
   [
     "(line) => console.log(`${line}`)",
@@ -155,6 +176,7 @@ const programArguments = (
     JSON.stringify(startup),
     String(totalMemory),
     JSON.stringify(argv1 ?? main),
+    String(builtins.includes(OUTPUT_MODULE)),
   ].join(", ");
 
 /** What the files of `graph` take of `library`; throws where one of Node's files asks js2 for what it does not know. */
@@ -176,6 +198,10 @@ export function nodePartsOf(
   ];
   const words = new Set(sources.flatMap((text) => text.match(/[\w$]+/g) ?? []));
   const mentions = (name: string): boolean => words.has(name);
+  if ((mentions("stdout") || mentions("stderr") || builtins.includes("test")) && library.file(OUTPUT_MODULE, true)) {
+    if (!builtins.includes(OUTPUT_MODULE)) builtins.push(OUTPUT_MODULE);
+    if (!builtins.includes("timers") && library.file("timers")) builtins.push("timers");
+  }
   const modules = libraryFiles(library, builtins, mentions);
   checkMembers(library, modules);
   return { startup, globals, builtins, mentions, modules };
@@ -209,7 +235,7 @@ export const programOnNodeLibrary = (
   main: string,
   parts: NodeParts,
   given: GivenFiles = {},
-  modules?: ReadonlySet<string>,
+  modules?: ModuleFiles,
 ): string =>
   `(() => {
 const run = globalThis.${RUNNER};

@@ -558,6 +558,21 @@ exports.codes = {
     }
   });
 
+  it("reads total memory even when os loads before command startup", () => {
+    const { require, gaps } = load(
+      {
+        a: `exports.totalmem = internalBinding('os').getTotalMem;
+          exports.start = bytes => { require.library.totalMemory = bytes; };`,
+      },
+      "a",
+    );
+    const os = require("a");
+    expect(() => os.totalmem()).toThrow("internalBinding('os').getTotalMem");
+    expect(gaps).toEqual(["internalBinding('os').getTotalMem"]);
+    os.start(2 ** 34);
+    expect(os.totalmem()).toBe(2 ** 34);
+  });
+
   it("answers for the system what `process` names, and nothing it cannot know", () => {
     const os = binding("os");
     const [type, version, release, machine] = os.getOSInformation({});

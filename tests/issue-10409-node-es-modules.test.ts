@@ -16,6 +16,11 @@ const files = {
   ...ES_LIBRARY,
   "lib/os.js": "exports.totalmem = internalBinding('os').getTotalMem;",
   "lib/timers.js": "exports.setImmediate = cb => internalBinding('timers').completer()(cb);",
+  "test/lazy.mjs":
+    "import {sep} from 'node:path'; import x from './entry.cjs'; if (!sep || x.value !== 2) throw Error('dependency'); globalThis.order += ':lazy'; export default 7;",
+  "test/dir/lazy.mjs": "export default 8;",
+  "test/dir/load.cjs": "'use strict'; module.exports = () => import('./lazy.mjs');",
+  "test/names.cjs": "'use strict'; exports.get = () => './values.mjs';",
   "test/values.mjs": "export let x = 1; export function inc() { x++; }",
   "test/entry.cjs": "'use strict'; exports.value = 2; exports.main = require.main;",
   "test/dir/index.js": "'use strict'; module.exports = 1;",
@@ -63,6 +68,29 @@ describe("ES module resolution", () => {
     expect(graph("import 'node:path' with {type:'json'};").unverified).not.toEqual([]);
   });
 
+  it("bounds file URLs to the checkout and keeps unsupported imports visible", () => {
+    const file = join(root, "test/urls.cjs");
+    function load(code: string) {
+      writeFileSync(file, "'use strict'; const {pathToFileURL: toURL} = require('node:url'); " + code);
+      return loadTestGraph(file, root, library);
+    }
+    const supported = load("import(toURL(__dirname + '/values.mjs'));");
+    expect(supported.sources).toContain(join(root, "test/values.mjs"));
+    for (const code of [
+      "import('./entry.cjs')",
+      "import('./values.mjs?x')",
+      "import('./values.mjs', {with:{type:'json'}})",
+      "import(globalThis.path)",
+      "function f(toURL){ import(toURL(__dirname + '/values.mjs')); }",
+      "import(toURL(__dirname + '/values.mjs', {windows: true}))",
+      "import('./values')",
+      "import('./dir')",
+    ]) {
+      const result = load(code);
+      expect(result.unverified.join(), code).toContain("dynamic import");
+    }
+  });
+
   it("keeps dynamic imports, unbound names and unknown metadata visible", () => {
     for (const code of ["if (true) import('./values.mjs')", "typeof require", "import.meta.resolve('path')"])
       expect(graph("import 'node:path';" + code).unverified).not.toEqual([]);
@@ -86,6 +114,48 @@ describe("ES entry on the same compiled Node library", () => {
     if (invoked !== file) symlinkSync(file, invoked);
     return runner.compare(root, name, fresh);
   }
+
+  async function common(source: string) {
+    writeFileSync(join(root, "test/main.cjs"), "'use strict';\n" + source);
+    return runner.compare(root, "main.cjs");
+  }
+
+  it("loads ES imports lazily from each CommonJS caller and retains namespace identity", async () => {
+    const observation = await common(`
+      let calls = 0, done = false;
+      process.emit = (event) => {
+        if (event === "exit" && !done) throw Error("missing callback");
+        return false;
+      };
+      if (require.cache[require.resolve("./entry.cjs")]) throw Error("early cache");
+      function name() { calls++; return "./lazy.mjs"; }
+      globalThis.order = "start";
+      const pending = import(name());
+      if (calls !== 1 || globalThis.order !== "start" || require.main !== module) throw Error("entry");
+      globalThis.order += ":sync";
+      Promise.all([pending, import("./l%61zy.mjs"), require("./dir/load.cjs")()]).then(([a,b,c]) => {
+        if (a !== b || a.default !== 7 || c.default !== 8 || globalThis.order !== "start:sync:lazy") throw Error("load");
+        done = true;
+      });
+    `);
+    expect(observation, observation.stderr || observation.row.reason).toMatchObject({
+      exitCode: 0,
+      phases: ["compile", "run"],
+      row: { status: "pass" },
+    });
+  }, 300_000);
+
+  it("reports an unexpected computed import even if the caller handles the rejection", async () => {
+    const observation = await common(`
+      const names = require("./names.cjs");
+      names.get = () => "./entry.cjs";
+      import(names.get()).catch(() => {});
+    `);
+    expect(observation).toMatchObject({
+      exitCode: 0,
+      row: { status: "fail", reason: "not provided: dynamic import ./entry.cjs" },
+    });
+  }, 300_000);
 
   it("shares live imports, built-ins and the CommonJS cache, including across two URLs", async () => {
     const name = process.platform === "win32" ? "main.mjs" : "alias.mjs";

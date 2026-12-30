@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** A command may restart exactly its own Wasm bytes, once per call, with fresh WASI state. */
+/** Each approved entry runs its own Wasm bytes with fresh WASI state. */
+import { prepareLaunch, type LaunchRequest } from "./command-launch.js";
+import { commandChildren } from "./command-children.js";
 import type { CommandSurroundings } from "./wasi-command.js";
 
 const DESCRIPTOR = 0x7fff_fffe;
@@ -8,40 +10,9 @@ const MAX_TIME = 30_000;
 
 export interface CommandPort {
   readonly descriptor: number;
+  readonly family?: "parent" | "child";
+  close?(): void;
   readonly calls: (memory: () => WebAssembly.Memory) => WebAssembly.ModuleImports;
-}
-
-interface Request {
-  file: string;
-  args: string[];
-  envPairs: string[];
-  timeout?: number;
-  maxBuffer?: number;
-}
-
-const texts = (items: unknown): items is string[] =>
-  Array.isArray(items) && items.every((s) => typeof s === "string" && !s.includes("\0"));
-
-/** Guest names and values go to WASI only, never the executable, flags or environment of the host. */
-function childCommand(request: Request, executable: string, entry: string): CommandSurroundings | undefined {
-  if (
-    !request ||
-    request.file !== executable ||
-    !texts(request.args) ||
-    request.args[0] !== executable ||
-    request.args[1] !== entry ||
-    !texts(request.envPairs)
-  )
-    return undefined;
-  const env: Record<string, string> = Object.create(null);
-  for (const pair of request.envPairs) {
-    const split = pair.indexOf("=");
-    if (split < 1) return undefined;
-    const key = pair.slice(0, split);
-    if (key !== "JS2_WASI_SPAWN_FD") env[key] = pair.slice(split + 1);
-  }
-  env.JS2_WASI_EXEC_PATH = executable;
-  return { args: request.args.slice(1), env };
 }
 
 /** Read metadata first, then each binary stream without a text conversion. */
@@ -54,10 +25,15 @@ function response(
   return [Buffer.from(header), stdout, stderr].filter((part) => part.length);
 }
 
-/** Use the one-vector reads and writes of the WASI library. Only the opted-in parent gets this endpoint. */
-function endpoint(exchange: (request: Uint8Array) => Uint8Array[]): CommandPort {
+/** One-vector reads and writes of the WASI library. Also serialized into the child launcher. */
+export function endpoint(
+  exchange: (request: Uint8Array) => Uint8Array[],
+  descriptor: number,
+  family?: CommandPort["family"],
+): CommandPort {
   return {
-    descriptor: DESCRIPTOR,
+    descriptor,
+    family,
     calls(memory) {
       let pending: Uint8Array[] = [];
       const transfer = (writing: boolean) => (_fd: number, vectors: number, count: number, size: number) => {
@@ -94,42 +70,51 @@ function endpoint(exchange: (request: Uint8Array) => Uint8Array[]): CommandPort 
 type Load = (name: string) => unknown;
 
 export function commandPort(
-  binary: Uint8Array,
+  root: Uint8Array,
   command: CommandSurroundings,
   bootstrap: string,
   load: Load,
 ): CommandPort {
-  const executable = command.selfSpawn!;
-  const entry = command.args?.[0];
-  if (!executable.startsWith("/") || !entry?.startsWith("/") || executable.includes("\0") || entry.includes("\0"))
-    throw new TypeError("selfSpawn requires absolute guest executable and entry paths");
+  const prepare = prepareLaunch(root, command);
   const { spawnSync } = load("node:child_process") as typeof import("node:child_process");
   const { execPath } = load("node:process") as typeof import("node:process");
+  const children = command.allowAsyncSpawn ? commandChildren(load, execPath, bootstrap, MAX_TIME, command) : undefined;
   const exchange = (bytes: Uint8Array): Uint8Array[] => {
-    let request: Request;
+    if (children && bytes[0] === 255) return [children.packet(bytes)];
+    let request: LaunchRequest;
     try {
       request = JSON.parse(Buffer.from(bytes).toString());
     } catch {
       return response({ denied: true });
     }
-    const child = childCommand(request, executable, entry);
-    if (!child) return response({ denied: true });
+    if (request?.op === "poll") return response(children?.poll(request.id) ?? { denied: true });
+    if (request?.op === "kill") return response(children?.kill(request.id, request.signal) ?? { denied: true });
+    const input = prepare(request);
+    if (!input) return response({ denied: true });
+    if (typeof input !== "function") return response(input);
+    if (request.op === "start")
+      return response(children?.start(input, request.streams, request.ipc === true) ?? { denied: true });
+    if (request.op !== undefined) return response({ denied: true });
     const { timeout = 0, maxBuffer = MAX_OUTPUT } = request;
     if (!Number.isSafeInteger(timeout) || timeout < 0 || !Number.isSafeInteger(maxBuffer) || maxBuffer < 0)
       return response({ denied: true });
-    const header = Buffer.from(JSON.stringify(child) + "\n");
     const result = spawnSync(execPath, ["--no-warnings", "--input-type=commonjs", "-e", bootstrap], {
       env: {},
-      input: Buffer.concat([header, binary]),
+      input: input(),
       timeout: Math.min(timeout || MAX_TIME, MAX_TIME),
       maxBuffer: Math.min(maxBuffer || MAX_OUTPUT, MAX_OUTPUT),
     });
     const { status, signal, pid, error, stdout, stderr } = result;
+    // Keep the numeric field for older guests. New guests resolve the portable name in their own libuv table.
+    const failure = error as NodeJS.ErrnoException | undefined;
     return response(
-      { status, signal, pid, error: (error as NodeJS.ErrnoException | undefined)?.errno },
+      { status, signal, pid, error: failure?.errno, errorCode: failure?.code },
       stdout ?? undefined,
       stderr ?? undefined,
     );
   };
-  return endpoint(exchange);
+  return {
+    ...endpoint(exchange, DESCRIPTOR, children && command.allowChildTCP ? "parent" : undefined),
+    close: children?.close,
+  };
 }

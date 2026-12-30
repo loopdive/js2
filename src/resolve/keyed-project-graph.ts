@@ -4,6 +4,8 @@
 
 import * as path from "path";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { invalidRequire } from "./cjs-request-error.js";
+import { getDefaultEnvironment } from "../env.js";
 import type { ModuleResolver } from "../resolve.js";
 import { virtualFilename } from "../shared/contracts/virtual-filename.js";
 
@@ -17,6 +19,7 @@ export function projectGuestPaths(
   rootDir: string,
   resolver: ModuleResolver,
   dependencies?: { reserve(filename: string): void },
+  command = false,
 ) {
   let canonical: string | undefined;
   return (file: string, text?: string) => {
@@ -25,16 +28,43 @@ export function projectGuestPaths(
     const root = (canonical ??= resolver.canonicalize(rootDir));
     const filename = projectGuestFilename(root, file);
     if (!filename) return;
-    const resolve = (relative: string) => {
+    const resolve = (name: string) => {
+      if (command && invalidRequire(name)) return null;
+      const relative = request(name);
+      if (relative === undefined) return;
+      if (!/^\.\.?\//.test(relative)) {
+        if (!command || path.isAbsolute(relative) || relative.startsWith("\\")) return;
+        if (getDefaultEnvironment().module?.isBuiltin(relative)) return relative;
+        if (relative.startsWith("node:")) return;
+      }
       // Check both the request and its destination after package and symlink resolution.
       const candidate = path.posix.join(path.posix.dirname(filename.slice(1)), relative);
       if (candidate === ".." || candidate.startsWith("../")) return;
-      const target = resolver.resolveRequire(relative, file);
-      const guest = target === null ? undefined : projectGuestFilename(root, target);
+      const target = resolver.lookupRequire(relative, file);
+      if (target == null) return command ? target : undefined;
+      const guest = projectGuestFilename(root, target);
       if (guest) dependencies?.reserve(guest);
       return guest;
     };
-    return { filename, resolve };
+    // A computed absolute request names a guest file. Rebase without dropping
+    // a trailing slash or terminal "..", both meaningful to the Node loader.
+    const request = (name: string) => {
+      if (!name.startsWith("/")) return name;
+      if (!command || /[\\:\0]/.test(name)) return;
+      const parent = path.posix.relative(path.posix.dirname(filename), "/");
+      return (parent ? parent + "/" : "./") + name.replace(/^\/+/, "");
+    };
+    const search = (id: string, dirs: string[]) => {
+      if (!command || /[\\:\0]/.test(id) || id.startsWith("/") || dirs.some((dir) => /[\\:\0]/.test(dir))) return;
+      if (id.startsWith(".") && dirs.some((dir) => /^\.\.(\/|$)/.test(path.posix.join(dir.slice(1), id)))) return;
+      const target = resolver.lookupRequire(
+        id,
+        file,
+        dirs.map((dir) => path.join(root, path.posix.resolve("/", dir).slice(1))),
+      );
+      return target == null ? target : projectGuestFilename(root, target);
+    };
+    return { filename, resolve, command, request, search };
   };
 }
 

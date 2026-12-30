@@ -4,7 +4,8 @@
  * thread, whose code is the text of functions (`CODE` below), which may use nothing from outside. Every thread is a host for those that it starts, because the one that started it may be asleep.
  */
 import { getSyncNodeLoader } from "../env.js";
-import { type CommandPort, commandPort } from "./command-port.js";
+import { childPackets } from "./command-mailbox.js";
+import { type CommandPort, commandPort, endpoint } from "./command-port.js";
 import { SHARED_BYTES_IMPORT, SHARED_BYTES_PAGES } from "../shared/contracts/shared-bytes.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
@@ -124,11 +125,11 @@ function hostThreads(own: Thread, load: Load): HostedThreads {
   /** The last that a host does with the record. */
   const leaveRecord = (record: number): void => void Atomics.store(word(record + at.left), 0, 1);
 
-  const start = (record: number, program: number): number => {
+  const start = (record: number, program: number, command = own.command): number => {
     if (!enter(record)) return 0;
     const module = (modules[program] ??= new WebAssembly.Module(programs[program]!));
     const number = Atomics.add(family, 0, 1) + 1;
-    const workerData: Thread = { ...own, module, record, number };
+    const workerData: Thread = { ...own, module, record, number, command };
     // The options of this process may name another kind of code (`--input-type=module`), or code to load first.
     const worker = new Worker(own.code, { eval: true, execArgv: [], workerData });
     workers.set(record, worker);
@@ -159,10 +160,42 @@ function hostThreads(own: Thread, load: Load): HostedThreads {
     noteEnd(record, { exitCode });
   };
 
+  /** Only the arguments travel from the guest. The host supplies code and preopens. */
+  const startFile = (record: number, address: number): number => {
+    const length = word(address)[0]!;
+    if (length <= 0 || length > 2 ** 22) return 0;
+    const { program, filename, cwd, argv, execArgv, env } = JSON.parse(
+      Buffer.from(memory.buffer, address + 4, length * 2).toString("utf16le"),
+    );
+    if (
+      !Number.isInteger(program) ||
+      !programs[program] ||
+      typeof filename !== "string" ||
+      !filename.startsWith("/") ||
+      !Array.isArray(argv)
+    )
+      return 0;
+    const parent = own.command.env;
+    const variables: Record<string, string> = Object.create(null);
+    for (const [key, value] of Object.entries(env ?? parent ?? {}))
+      if (!key.startsWith("JS2_WASI_")) variables[key] = String(value);
+    variables.JS2_WASI_EXEC_PATH = own.command.selfSpawn ?? parent?.JS2_WASI_EXEC_PATH ?? "/usr/bin/node";
+    variables.JS2_WASI_CWD = cwd;
+    variables.JS2_WASI_EXEC_ARGV =
+      execArgv === undefined ? (parent?.JS2_WASI_EXEC_ARGV ?? "[]") : JSON.stringify(execArgv);
+    return start(record, program, {
+      args: [filename, ...argv.map(String)],
+      env: variables,
+      preopens: own.command.preopens,
+      totalMemory: own.command.totalMemory,
+    });
+  };
+
   const ask = (asked: number, thread: number, value: number): number => {
     if (asked === question.self) return own.record;
     if (asked === question.number) return own.number;
     if (asked === question.start) return start(thread, value);
+    if (asked === question.startFile) return startFile(thread, value);
     if (asked === question.end) terminate(thread, value);
     if (asked === question.release) {
       forget(thread);
@@ -232,6 +265,7 @@ function runRoot(
   try {
     ended = run(root, threads?.imports ?? {}, load, port);
   } finally {
+    port?.close?.();
     threads?.end(ended);
   }
   return ended.exitCode;
@@ -277,16 +311,21 @@ function firstThread(
     family: new Int32Array(new SharedArrayBuffer(4 * (1 + 2 * config.limit))),
     record: 0,
     number: 0,
-    command,
+    // Only the root's command port can start children. Keep their images out of workerData.
+    command:
+      command.childPrograms || command.childEvaluations || command.childScripts
+        ? { ...command, childPrograms: undefined, childEvaluations: undefined, childScripts: undefined }
+        : command,
     errorStream: config.errorStream,
     code,
   };
 }
 
-/** Fixed launcher source. The command header and Wasm travel as data on stdin. */
+/** Fixed launcher source. The command header and Wasm travel as data on stdin or a separate pipe. */
 function childBootstrap(): string {
   return `const __name = value => value;
-const input = require("node:fs").readFileSync(0);
+const family = process.argv[1] === "family";
+const input = require("node:fs").readFileSync(family || process.argv[1] === "upload" ? 3 : 0);
 const split = input.indexOf(10);
 const command = JSON.parse(input.subarray(0, split).toString());
 const program = new WebAssembly.Module(input.subarray(split + 1));
@@ -294,5 +333,6 @@ const config = ${JSON.stringify(CONFIG)};
 const own = (${firstThread})(program, command, config, ${JSON.stringify(CODE)});
 const threads = own && (${hostThreads})(own, require);
 const root = { module: program, command, errorStream: config.errorStream };
-process.exitCode = (${runRoot})(root, threads, require, ${runWasiCommand});`;
+const port = family ? (${endpoint})((${childPackets})(require), 2147483646, "child") : undefined;
+process.exitCode = (${runRoot})(root, threads, require, ${runWasiCommand}, port);`;
 }

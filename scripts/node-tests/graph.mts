@@ -4,12 +4,17 @@
  * not provide, and what a clean finish of the program would leave unproven.
  */
 import { readFileSync, realpathSync } from "node:fs";
-import { builtinModules, createRequire, isBuiltin as isNodeModule } from "node:module";
+import { builtinModules, isBuiltin as isNodeModule } from "node:module";
 import { totalmem } from "node:os";
-import { resolve, sep } from "node:path";
+import * as paths from "node:path";
+import { dirname, resolve, sep } from "node:path";
 
 import type { ProjectModuleResolutions } from "../../src/checker/multi-file-paths.ts";
 import { libraryFacts } from "../../src/node-library/library-file.ts";
+import { parseModule } from "../../src/resolve/module-specifiers.ts";
+import { searchFunction, type SearchCall } from "../../src/resolve/cjs-search.ts";
+import type { RequestContext } from "../../src/resolve/cjs-request-values.ts";
+import { invalidRequire } from "../../src/resolve/cjs-request-error.ts";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../src/resolve.ts";
 import {
   commonJsProgram,
@@ -17,15 +22,24 @@ import {
   nodePartsOf,
   programOnNodeLibrary,
   type RequireResolution,
+  type Searches,
   type RequireTarget,
 } from "../node-lib/commonjs.mts";
-import { importedFile, importsCreator, type ImportLink, modulesOnNodeLibrary } from "../node-lib/es-modules.mts";
+import {
+  importedFile,
+  importsCreator,
+  type ImportLink,
+  type DynamicLinks,
+  modulesOnNodeLibrary,
+} from "../node-lib/es-modules.mts";
 import { COMPUTED_SPECIFIER, type NodeLibrary } from "../node-lib/lib-source.mts";
+import { OUTPUT_MODULE } from "../node-lib/output.mts";
 import { provides, unknownOfProcess } from "../node-lib/program.mts";
-import { startupOptions } from "../node-lib/startup-options.mts";
+import { startupOptions, type StartupOptions } from "../node-lib/startup-options.mts";
+import { readsWrittenModule, writtenModules, isFileRequest } from "./written-modules.mts";
 import { givenFiles } from "./given-files.mts";
 import { flagsOf, type ModuleReference, sourceFacts } from "./source-facts.mts";
-import { lacksName, SEEN_AT_END, unverifiedInLibrary } from "./unverified.mts";
+import { deniedModule, lacksName, SEEN_AT_END, unverifiedInLibrary } from "./unverified.mts";
 
 /** Node's module that counts what a program still has to do, and hears of its rejections. */
 const TASK_QUEUES = "internal/process/task_queues";
@@ -60,16 +74,6 @@ export interface TestGraph {
   readonly sources: readonly string[];
 }
 
-/** Node tries fewer extensions than the compiler. Keep lookup-only results inside the same checkout. */
-function nodeFilename(specifier: string, file: string, root: string): string | undefined {
-  try {
-    const name = realpathSync(createRequire(file).resolve(specifier));
-    if (name.startsWith(root + sep)) return name;
-  } catch {
-    return undefined;
-  }
-}
-
 /** A Node module's name without its scheme; a missing file keeps its specifier. */
 const moduleName = (specifier: string): string => specifier.replace(/^node:/, "");
 
@@ -83,8 +87,11 @@ function linkedProgram(start: string, root: string, resolver: ModuleResolver): T
 }
 
 /** What Node's files and `process` in a script, whose own files are `sources`, leave unverified. */
-function doubtsOf(library: NodeLibrary, sources: readonly string[], { modules }: NodeParts): string[] {
-  const unknown = sources.flatMap((file) => unknownOfProcess(library, libraryFacts(file, readFileSync(file, "utf8"))));
+function doubtsOf(library: NodeLibrary, sources: readonly string[], { modules, builtins }: NodeParts): string[] {
+  const streams = builtins.includes(OUTPUT_MODULE);
+  const unknown = sources.flatMap((file) =>
+    unknownOfProcess(library, libraryFacts(file, readFileSync(file, "utf8")), streams),
+  );
   return [
     ...modules.flatMap((file) => [...unverifiedInLibrary(file)]),
     ...unknown.map((member) => `js2's process says nothing about ${member}`),
@@ -104,49 +111,131 @@ function collectRequests(
   root: string,
   library: NodeLibrary,
   resolver: ModuleResolver,
-  exposesInternals: boolean,
+  options: StartupOptions["values"],
 ) {
   const missing: Absent = new Map();
   const conditional: Absent = new Map();
   const unverified = new Set<string>();
   /** The files of the graph, each with what its specifiers name. */
-  const files = new Map<string, Map<string, RequireResolution>>();
+  const files = new Map<string, Map<string, RequireResolution> & Searches>();
+  const searches = new Map<string, readonly SearchCall[]>();
+  const directories = new Set([root]);
   /** Conditional references, followed only once everything the program always loads is known. */
   const deferred: { readonly reference: ModuleReference; readonly file: string }[] = [];
   const modules = new Map<string, ImportLink[]>();
+  const dynamic: DynamicLinks = new Map();
   const withoutLoader = new Set<string>();
   const sloppy = new Set<string>();
   const imports = new Set<string>();
   const isBuiltin = (specifier: string): boolean =>
-    isNodeModule(specifier) || (exposesInternals && specifier.startsWith("internal/"));
+    isNodeModule(specifier) || (options["--expose-internals"] === true && specifier.startsWith("internal/"));
+  // A provably invalid CommonJS name has a complete answer at the call site.
+  // Never clear a missing implementation or an unresolved ES import this way.
+  const linkFailure = (name: string, file: string): boolean => {
+    const invalid = invalidRequire(name);
+    if (!invalid) return false;
+    files.get(file)!.set(name, { invalid });
+    return true;
+  };
+  const nodeFilename = (specifier: string, file: string, bases?: string[]) => {
+    if (isNodeModule(specifier)) return;
+    if (
+      bases &&
+      bases.some(
+        (dir) =>
+          (dir !== root && !dir.startsWith(root + sep)) ||
+          (specifier.startsWith(".") && !resolve(dir, specifier).startsWith(root + sep)),
+      )
+    )
+      return;
+    const target = resolver.lookupRequire(specifier, file, bases);
+    if (target) return target.startsWith(root + sep) ? target : undefined;
+    if (
+      specifier.startsWith("internal/") ||
+      specifier.startsWith("#") ||
+      (specifier.startsWith(".") && !resolve(dirname(file), specifier).startsWith(root + sep))
+    )
+      return;
+    return target;
+  };
+  const recordMiss = (file: string, name: string) =>
+    files.get(file)!.set(name, { invalid: { code: "MODULE_NOT_FOUND", message: "Cannot find module '" + name + "'" } });
+  const reads = new Set<string>();
+  const builders = new Map<string, ReturnType<typeof parseModule>>();
+  const requests: RequestContext = {
+    paths,
+    cwd: root,
+    filename: (file) => file,
+    resolve: (file, name, dirs) => (isNodeModule(name) ? name : (nodeFilename(name, file, dirs) ?? undefined)),
+    readJson: (file, name) => {
+      const target = nodeFilename(name, file);
+      return target?.endsWith(".json") ? readFileSync(target, "utf8") : undefined;
+    },
+    source: (file, name) => {
+      const target = nodeFilename(name, file);
+      if (!target || !/\.c?js$/.test(target)) return;
+      if (!builders.has(target)) builders.set(target, parseModule(target, readFileSync(target, "utf8")));
+      return builders.get(target);
+    },
+  };
   let usesNode = false;
-  const follow = ({ specifier, required, declaration }: ModuleReference, file: string, absent: Absent): void => {
+  // Use the same Node lookup for a literal and a computed require. A TypeScript
+  // lookup can normalize away a trailing slash or choose a declaration file.
+  const targetOf = ({ specifier, required, declaration, dynamic }: ModuleReference, file: string) => {
+    if (declaration || dynamic) return importedFile(file, specifier);
+    if (specifier === COMPUTED_SPECIFIER) return;
+    if (!required) return resolver.resolve(specifier, file);
+    const target = nodeFilename(specifier, file);
+    if (target === null) return null;
+    if (target && (/\.(?:c?js|json)$/.test(target) || resolver.resolve(specifier, file) === target)) return target;
+  };
+  const follow = (ref: ModuleReference, file: string, absent: Absent): void => {
+    const { specifier, required, declaration } = ref;
+    if (required && linkFailure(specifier, file)) return;
+    if (ref.computed && files.get(file)!.written) return;
     const link = (target: RequireTarget) => {
       if (declaration) modules.get(file)!.push({ declaration, target });
       else if (required) files.get(file)!.set(specifier, target);
     };
-    const target = declaration
-      ? importedFile(file, specifier)
-      : specifier === COMPUTED_SPECIFIER
-        ? null
-        : resolver.resolve(specifier, file);
+    const target = targetOf(ref, file);
+    if (ref.dynamic && target?.startsWith(root + sep) && !target.endsWith(".json") && provides(library, "process")) {
+      visit(target, absent);
+      if (modules.has(target)) {
+        const choices = dynamic.get(ref.dynamic) ?? new Map<string, string>();
+        choices.set(specifier, target);
+        dynamic.set(ref.dynamic, choices);
+        usesNode = true;
+        return;
+      }
+    }
     if (!declaration && !required) unverified.add(`dynamic import: ${specifier}`);
-    if (target?.startsWith(root + sep) && (!required || nodeFilename(specifier, file, root) === target)) {
+    if (target?.startsWith(root + sep)) {
       if (declaration && (target.endsWith(".json") || declaration.attributes))
         unverified.add(`unverified ES request: ${specifier}`);
+      if (required && options["--require-module"] === false) {
+        const denied = deniedModule(target);
+        if (denied) {
+          imports.add("internal/errors");
+          usesNode = true;
+          link({ file: target, denied });
+          return;
+        }
+      }
       link({ file: target });
       visit(target, absent);
       if (required && modules.has(target)) unverified.add("require of an ES module");
       return;
     }
+    // Retain the graph's missing-module inventory. When a conditional
+    // load does run, throw the guest error with the calling module's stack.
+    if (required && target === null && !isBuiltin(specifier)) {
+      recordMiss(file, specifier);
+      if (files.get(file)!.written && isFileRequest(specifier)) return;
+    }
     const builtin = moduleName(specifier);
     const creator = builtin === "module" && declaration !== undefined && importsCreator(declaration);
     const provided =
-      creator ||
-      (builtin !== "module" &&
-        (required || declaration !== undefined) &&
-        isBuiltin(specifier) &&
-        provides(library, builtin));
+      creator || ((required || declaration !== undefined) && isBuiltin(specifier) && provides(library, builtin));
     if (declaration?.attributes) unverified.add(`import attributes on ${specifier}`);
     if (provided) {
       link({ builtin });
@@ -157,17 +246,43 @@ function collectRequests(
   };
   const visit = (file: string, absent: Absent): void => {
     if (files.has(file)) return;
-    const resolved = new Map<string, RequireResolution>();
+    const resolved: Map<string, RequireResolution> & Searches = new Map();
     files.set(file, resolved);
     if (file.endsWith(".json")) return;
-    const facts = sourceFacts(file, readFileSync(file, "utf8"));
+    const facts = sourceFacts(file, readFileSync(file, "utf8"), requests);
+    if (readsWrittenModule(facts) && provides(library, "fs")) {
+      const written = writtenModules(library, facts.writes);
+      if (written) {
+        resolved.written = written;
+        imports.add("path");
+        usesNode = true;
+      }
+    }
+    if (facts.computedLookup && facts.writes.size && !resolved.written) unverified.add(lacksName("require.resolve"));
     // Fill these first. A real require of the same name replaces the path with a loadable target.
     for (const name of facts.lookups) {
+      if (linkFailure(name, file)) continue;
       const builtin = isNodeModule(name) || (isBuiltin(name) && library.ids().includes(name));
-      const pathOnly = builtin ? name : nodeFilename(name, file, root);
-      if (pathOnly === undefined) unverified.add(`${lacksName("require.resolve")} for ${JSON.stringify(name)}`);
+      const pathOnly = builtin ? name : nodeFilename(name, file);
+      if (pathOnly === null) recordMiss(file, name);
+      else if (pathOnly === undefined) unverified.add(`${lacksName("require.resolve")} for ${JSON.stringify(name)}`);
       else resolved.set(name, { pathOnly });
     }
+    if (facts.runtimeLookup) {
+      if (provides(library, "module")) {
+        imports.add("module");
+        usesNode = true;
+        resolved.runtimeLookup = true;
+      } else unverified.add(lacksName("require.resolve"));
+    }
+    if (facts.searches.length) searches.set(file, facts.searches);
+    for (const dir of facts.changes)
+      for (const base of [...directories]) {
+        if (directories.size >= 64) break;
+        const next = resolve(base, dir);
+        if (next.startsWith(root + sep)) directories.add(next);
+      }
+    for (const read of facts.reads) reads.add(read);
     if (facts.esModule) modules.set(file, []);
     else if (!facts.strict) sloppy.add(file);
     for (const reason of facts.withoutLoader) withoutLoader.add(reason);
@@ -179,7 +294,17 @@ function collectRequests(
   };
   visit(start, missing);
   for (const { reference, file } of deferred) follow(reference, file, conditional);
-  const nodeEntry = modules.has(start) && usesNode && provides(library, "process");
+  for (const [file, calls] of searches) {
+    for (const key of ["search", "lookupPaths"] as const) {
+      if (key === "lookupPaths" && files.get(file)!.runtimeLookup) continue;
+      const selected = calls.filter((c) => (c.lists !== undefined) === (key === "search"));
+      if (!selected.length) continue;
+      const code = searchFunction(selected, file, [...directories], (id, dirs) => nodeFilename(id, file, dirs));
+      if (code) files.get(file)![key] = code;
+      else unverified.add(lacksName("require.resolve"));
+    }
+  }
+  const nodeEntry = (modules.has(start) || dynamic.size > 0) && usesNode && provides(library, "process");
   if (nodeEntry) {
     imports.add("process");
     // ES evaluation can reject even if the source never reads a global. As for Node globals,
@@ -198,7 +323,7 @@ function collectRequests(
     sources: [...files.keys()].filter((file) => !file.endsWith(".json")),
   };
   if (plain) for (const reason of withoutLoader) unverified.add(reason);
-  return { files, modules, imports, known, unverified, plain, nodeEntry };
+  return { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads };
 }
 
 /** Leave plain ES programs on their existing compiler path. Node entries share the library and entry lifecycle. */
@@ -209,23 +334,23 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   const externals = builtinModules.flatMap((name) => [name, `node:${name}`]);
   const resolver = new ModuleResolver(root, { allowJs: true, target: "standalone", externals });
   const { startup, unsupported } = startupOptions(flagsOf(readFileSync(start, "utf8"))?.split(/\s+/) ?? []);
-  const { files, modules, imports, known, unverified, plain, nodeEntry } = collectRequests(
+  const { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads } = collectRequests(
     start,
     root,
     library,
     resolver,
-    startup.values["--expose-internals"] === true,
+    startup.values,
   );
   if (plain) return { ...known, linked: linkedProgram(start, root, resolver), unverified: [...unverified] };
   for (const flag of unsupported) unverified.add(`unsupported Node argument: ${flag}`);
   const parts = { ...nodePartsOf(library, files, startup, imports), totalMemory: totalmem(), argv1: resolve(entry) };
   const entryKey = "./test.js";
-  const given = givenFiles([...files.keys()], root);
+  const given = givenFiles([...files.keys()], root, reads);
   const doubts = [...new Set([...unverified, ...doubtsOf(library, known.sources, parts)])].filter(isUnseen(parts));
   if (nodeEntry)
     return {
       ...known,
-      modules: { parts, onLibrary: () => modulesOnNodeLibrary(library, files, start, parts, given, modules) },
+      modules: { parts, onLibrary: () => modulesOnNodeLibrary(library, files, start, parts, given, modules, dynamic) },
       unverified: doubts,
     };
   return {

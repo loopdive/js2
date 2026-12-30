@@ -6,7 +6,7 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "7fe624b42be21ae8", // timers
   "8f3b1026c10efcd8", // microtasks
   "e653cecb663ec899", // performance
-  "38f19ae6441b94f4", // text-decoder
+  "6089e24449778118", // text-decoder
   "4a1843cf32eda212", // text-encoder
   "30feba6fd8df131c", // console-tasks
   "38f0da2ebc2f029d", // console-assert
@@ -47,13 +47,13 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "00a309985f3e9f7e", // web-urls
   "920ef8af838dbb25", // web-headers
   "a9cf22e4de56cad0", // web-exception
-  "f02dc0174e70f2e6", // web-base64
+  "d7c77c6a1554f485", // web-base64
   "4725ec8e6080c920", // web-events
   "70c62418f45dcc3d", // web-abort
   "2db158d3a968f41c", // web-stream-queue
   "de9fde83aab16995", // web-streams
   "4d6329d767ddc580", // web-blobs
   "bf1963950fcfa3a7", // web-forms
-  "7ee62247608d13b6", // web-messages
+  "66cbf568561ddfdc", // web-messages
   "8fcd266a3d91f7a8", // web-crypto
 ]);

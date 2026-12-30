@@ -15,22 +15,26 @@ function missing(library, what) {
 }
 
 /** Runs `source`, js2's own part of Node named `owner`, which declares what that part of Node has and js2 lacks. */
-function runPart(library, owner, source, module, ...given) {
+function runPart(library, owner, source, module, requireBuiltin) {
+  // A lazy binding can initialize after guest code has replaced the array iterator.
   const absent = (object, members) => {
-    for (const member of members)
+    for (let i = 0; i < members.length; i++) {
+      const member = members[i];
       // No arrow function: some of them are classes.
       object[member] = function () {
         missing(library, `${owner}.${member}`);
       };
+    }
   };
   // For what is no function: reading or assigning it is what fails.
   const absentValues = (object, members, path = "") => {
-    for (const member of members) {
+    for (let i = 0; i < members.length; i++) {
+      const member = members[i];
       const fail = () => missing(library, `${owner}.${path}${member}`);
       Object.defineProperty(object, member, { get: fail, set: fail, configurable: true });
     }
   };
-  source(module, absent, absentValues, ...given);
+  source(module, absent, absentValues, requireBuiltin);
   return module.exports;
 }
 
@@ -62,6 +66,7 @@ function loadBuiltin(library, id) {
     if (id === "internal/util/debuglog") module.exports.initializeDebugEnv(library.process.env.NODE_DEBUG);
     // Node's internal/bootstrap/web/exposed-window-or-worker installs these when it exposes URL.
     if (compiled !== undefined && id === "internal/url") module.exports.installObjectURLMethods?.();
+    if (id === "module") library.internalBinding("modules").initialize(module.exports, library.builtinIds);
     module.loaded = true;
   } finally {
     module.loading = false;
@@ -72,11 +77,12 @@ function loadBuiltin(library, id) {
 module.exports = function createLoader(library, builtinIds) {
   library.loadedBindings = { __proto__: null };
   library.fileMask = 0o22;
+  library.builtinIds = builtinIds;
   library.modules = { __proto__: null };
   library.internalBinding = (name) => loadBinding(library, name);
   library.require = (id) => loadBuiltin(library, id);
   library.require.library = library;
-  library.process = runPart(library, "process", library.process, { exports: {} }, library.require, library.cwd);
+  library.process = runPart(library, "process", library.process, { exports: {} }, library.require);
   library.modules["internal/bootstrap/realm"] = {
     exports: {
       internalBinding: library.internalBinding,

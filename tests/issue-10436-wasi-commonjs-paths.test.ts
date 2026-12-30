@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import { compileProject, ModuleResolver } from "../src/index.js";
 import { resolveProject } from "../src/project-resolution.js";
@@ -42,32 +42,52 @@ it("looks up the physical root only once and only for a module that can read a p
   expect(lookup).toHaveBeenCalledTimes(1);
 });
 
-it.each(["wasi", "linear"] as const)(
-  "matches Node relative to the project root in a %s command",
-  async (target) => {
-    const native = execFileSync(process.execPath, [entry], { encoding: "utf8" })
-      .replaceAll(root + sep, "/")
-      .replaceAll(root, "/")
-      .replaceAll(sep, "/");
-    expect(native).toBe("/ /main.cjs /lib:/lib/nested.cjs /lib/only.js\n");
-    const options = {
-      target,
-      environment: "wasi",
-      ir: true,
-      skipSemanticDiagnostics: true,
-      prefer: "quick-build",
-    } as const;
-    const { fileKeys, failures } = resolveProject(entry, options);
-    expect(failures).toEqual([]);
-    expect(fileKeys.has(join(root, "lib", "only.js"))).toBe(false);
-    await yieldToRpc();
-    const result = await compileProject(entry, options);
-    expect(result.errors.filter((error) => error.severity === "error")).toEqual([]);
-    expect(Buffer.from(result.binary).includes(Buffer.from(root))).toBe(false);
-    expect(printed(result.binary)).toBe(native);
-  },
-  120_000,
+const nested = write("lib/entry.mjs", 'import paths from "../common.cjs"; console.log(paths());');
+const helper = write(
+  "common.cjs",
+  'module.exports = () => [__filename, __dirname, require.resolve("./lib/only")].join(" ");',
 );
+
+function nodeOutput(file: string) {
+  return execFileSync(process.execPath, [file], { encoding: "utf8" })
+    .replaceAll(root + sep, "/")
+    .replaceAll(root, "/")
+    .replaceAll(sep, "/");
+}
+
+for (const target of ["wasi", "linear"] as const) {
+  const options = {
+    target,
+    environment: "wasi",
+    ir: true,
+    skipSemanticDiagnostics: true,
+    prefer: "quick-build",
+  } as const;
+  const cases = [
+    { file: entry, expected: "/ /main.cjs /lib:/lib/nested.cjs /lib/only.js\n", build: options },
+    {
+      file: nested,
+      expected: "/common.cjs / /lib/only.js\n",
+      build: { ...options, platform: "node" as const, resolve: { projectRoot: relative(process.cwd(), root) } },
+    },
+  ];
+  it.each(cases)(
+    `matches Node paths on ${target} for $file`,
+    async ({ file, expected, build }) => {
+      const native = nodeOutput(file);
+      expect(native).toBe(expected);
+      const { fileKeys, failures } = resolveProject(file, build);
+      expect(failures).toEqual([]);
+      expect(fileKeys.has(join(root, "lib", "only.js"))).toBe(false);
+      await yieldToRpc();
+      const result = await compileProject(file, build);
+      expect(result.errors.filter((error) => error.severity === "error")).toEqual([]);
+      expect(Buffer.from(result.binary).includes(Buffer.from(root))).toBe(false);
+      expect(printed(result.binary)).toBe(native);
+    },
+    120_000,
+  );
+}
 
 it("reads escaped wrapper names even without a require and respects lexical bindings", () => {
   const file = write(
@@ -99,4 +119,41 @@ it("keeps a path lookup outside the project unresolved and out of the graph", ()
   const { program, fileKeys } = resolveProject(file, { target: "wasi" });
   expect(fileKeys.has(outside)).toBe(false);
   expect(program.files[program.entry]).toContain('"/outside.cjs", require.resolve("../other")');
+});
+
+it("uses the canonical root for private files and leaves the implicit boundary unchanged", () => {
+  const alias = join(temp, "alias");
+  symlinkSync(root, alias, "junction");
+  const options = { target: "standalone", privateFs: true } as const;
+  const implicit = resolveProject(nested, options);
+  expect(implicit.program.guestFiles?.[implicit.fileKeys.get(helper)!]).toBeUndefined();
+  const { program, fileKeys, failures } = resolveProject(nested, { ...options, resolve: { projectRoot: alias } });
+  expect(failures).toEqual([]);
+  expect(program.guestFiles?.[program.entry]).toBe("/lib/entry.mjs");
+  expect(program.guestFiles?.[fileKeys.get(helper)!]).toBe("/common.cjs");
+  expect(fileKeys.has(join(root, "lib", "only.js"))).toBe(false);
+});
+
+it("rejects a root that excludes the physical entry before walking imports", async () => {
+  const alias = join(root, "lib", "alias.cjs");
+  symlinkSync(helper, alias, "file");
+  const options = { target: "wasi", resolve: { projectRoot: join(root, "lib") } } as const;
+  expect(resolveProject(alias, options).fileKeys.size).toBe(0);
+  const result = await compileProject(alias, options);
+  expect(result.success).toBe(false);
+  expect(result.errors[0]?.message).toContain("resolve.projectRoot");
+});
+
+it("uses the declared project directory to resolve tsconfig paths from a nested entry", () => {
+  const projectRoot = join(root, "typed");
+  mkdirSync(join(projectRoot, "bin"), { recursive: true });
+  write("typed/tsconfig.json", JSON.stringify({ compilerOptions: { paths: { "@shared": ["./shared.ts"] } } }));
+  const shared = write("typed/shared.ts", "export const answer = 42;");
+  const file = write("typed/bin/main.ts", 'import { answer } from "@shared"; console.log(answer);');
+  for (const consumerDrivenBarrels of [false, true]) {
+    const graph = resolveProject(file, { resolve: { projectRoot, consumerDrivenBarrels } });
+    expect(graph.failures).toEqual([]);
+    expect(graph.program.entry).toBe("./bin/main.ts");
+    expect(graph.fileKeys.get(shared)).toBe("./shared.ts");
+  }
 });

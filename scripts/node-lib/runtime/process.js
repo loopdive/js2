@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// The `process` that Node's own modules see. The build names `cwd`: a js2 program has no working directory. What js2
-// lacks of Node 24's `process` is declared below. A CommonJS program (`commonjs.js`) gets this object as its `process`.
+// Node modules and the CommonJS application share the process object and its current directory.
 let nextTick;
 // Node's `process` is an EventEmitter from the start (`setupProcessObject`, `setupWarningHandler`), and so are its outputs.
 // Here each becomes one when its first listener or event comes, so that a program without any does not load `events`.
@@ -31,8 +30,8 @@ module.exports = {
   platform: "linux",
   arch: "x64",
   version: "v24.24.0",
-  // js2 has none of those without a value. Node has no such key then either, but the build asks for a word on each one
-  // read. Its `crypto` answers as one over this OpenSSL, in a program that has it: Node's files go by that.
+  // No ICU is linked (v8_enable_i18n_support is 0). Leave its version key absent for feature checks.
+  // The crypto binding reports the OpenSSL version expected by Node’s files.
   versions: {
     node: "24.24.0",
     amaro: undefined,
@@ -80,13 +79,14 @@ module.exports = {
   permission: undefined,
   send: undefined,
   argv: [],
+  mainModule: undefined,
   execArgv: [],
   exitCode: undefined,
   // The module `domain` sets it.
   domain: undefined,
   // `entry.js` sets it.
   _exiting: false,
-  cwd: () => cwd,
+  cwd: () => requireBuiltin.library.cwd,
   // Its only user is root (`bindings/fs/files.js`).
   getuid: () => 0,
   geteuid: () => 0,
@@ -138,8 +138,7 @@ module.exports = {
   removeAllListeners: firstCall("removeAllListeners"),
   removeListener: firstCall("removeListener"),
   setMaxListeners: firstCall("setMaxListeners"),
-  // Only a WASI command has streams behind these (`wasi/process/output.js`); Node's modules ask whether one is a terminal,
-  // to color their messages. They have those of the methods above that the program holds (`module-files.ts`).
+  // WASI and the standalone runner can install lazy streams. Until then, Node can still query terminal capabilities.
   stderr: { isTTY: false, columns: undefined, ...firstCalls },
   stdout: { isTTY: false, columns: undefined, ...firstCalls },
 };
@@ -157,7 +156,7 @@ absentValues(process, [
 ]);
 // prettier-ignore
 absentValues(process.versions, [
-  "acorn", "ada", "ares", "brotli", "cldr", "icu", "llhttp", "merve", "modules", "napi", "nbytes", "ncrypto", "nghttp2",
+  "acorn", "ada", "ares", "brotli", "cldr", "llhttp", "merve", "modules", "napi", "nbytes", "ncrypto", "nghttp2",
   "nghttp3", "ngtcp2", "simdjson", "simdutf", "tz", "undici", "unicode", "uv", "uvwasi", "v8", "zlib", "zstd",
 ], "versions.");
 absentValues(process.release, ["headersUrl", "lts", "sourceUrl"], "release.");

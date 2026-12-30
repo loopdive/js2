@@ -2,11 +2,12 @@
 //
 // #9227 — `import … from "node:path"` in an ordinary compile, and what is left of Node's files for it.
 
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { NodeLibrary, standInsHash } from "../scripts/node-lib/lib-source.mts";
 import { cutFiles } from "../src/node-library/cut-files.js";
-import { RUNTIME, STAND_INS_HASH } from "../src/node-library/generated/node-files.js";
+import { RUNTIME } from "../src/node-library/generated/node-files.js";
 import { libraryFacts } from "../src/node-library/library-file.js";
 import { wholeModules } from "../src/node-library/library-text.js";
 import { joinNodeModules } from "../src/node-library/module-files.js";
@@ -132,7 +133,10 @@ describe("#9227 the files that join a program", () => {
   it("ships the current runtime scripts and bindings built from the standard library", () => {
     const library = new NodeLibrary("/none");
     for (const [name, text] of Object.entries(RUNTIME)) expect(text, name).toBe(library.runtime(name));
-    expect(STAND_INS_HASH, "npx tsx scripts/build-node-library.mts").toBe(standInsHash());
+    const file = new URL("../src/node-library/generated/node-files.ts", import.meta.url);
+    expect(readFileSync(file, "utf8"), "npx tsx scripts/build-node-library.mts").toContain(
+      `// scripts/node-lib/runtime/lib SHA-256: ${standInsHash()}`,
+    );
   });
 
   it("leaves a program alone that imports none of them, and an import that something else answers", () => {

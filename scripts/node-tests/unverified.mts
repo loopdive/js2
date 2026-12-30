@@ -34,7 +34,7 @@ const PROMISE_METHODS = new Set(["then", "catch", "finally"]);
 /** The names a CommonJS file gets from Node, and those of their members that js2's loader has (`runtime/commonjs.js`). */
 const MODULE_SCOPE: ReadonlyMap<string, ReadonlySet<string> | undefined> = new Map([
   ["require", new Set(["main", "cache"])],
-  ["module", new Set(["id", "path", "exports", "filename", "loaded", "children"])],
+  ["module", new Set(["id", "path", "exports", "filename", "loaded", "children", "parent"])],
   ["exports", undefined],
   ["__filename", undefined],
   ["__dirname", undefined],
@@ -78,14 +78,26 @@ const isAsyncSyntax = (node: ts.Node): boolean =>
   (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.AwaitUsing) === ts.NodeFlags.AwaitUsing) ||
   (node.kind === ts.SyntaxKind.ImportKeyword && ts.isCallExpression(node.parent));
 
-/** Whether Node loads `source` as an ES module. */
-export function isEsModule(source: ts.SourceFile): boolean {
-  if (ts.isExternalModule(source) || source.fileName.endsWith(".mjs")) return true;
-  const manifest = source.fileName.endsWith(".js") && findPackageJSON(pathToFileURL(source.fileName));
+/** The package that explicitly puts this .js file in ES module scope. */
+function modulePackage(file: string): string | undefined {
+  const manifest = file.endsWith(".js") && findPackageJSON(pathToFileURL(file));
   // Without a package.json, Node 22 answers undefined and Node 25 the file it was asked about.
-  return manifest && basename(manifest) === "package.json"
-    ? JSON.parse(readFileSync(manifest, "utf8")).type === "module"
-    : false;
+  if (manifest && basename(manifest) === "package.json" && JSON.parse(readFileSync(manifest, "utf8")).type === "module")
+    return manifest;
+}
+
+export function isEsModule(source: ts.SourceFile): boolean {
+  return ts.isExternalModule(source) || source.fileName.endsWith(".mjs") || !!modulePackage(source.fileName);
+}
+
+/** With require(esm) disabled, .mjs and files explicitly marked by their
+ * package are rejected before evaluation. The error text depends on syntax. */
+export function deniedModule(file: string) {
+  if (file.endsWith(".mjs")) return { syntax: true };
+  const manifest = modulePackage(file);
+  if (!manifest) return;
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  return { manifest, syntax: ts.isExternalModule(source) };
 }
 
 /** What `node`, in an ES module or not, makes a program do that the runner cannot see the end of, or undefined. */

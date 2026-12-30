@@ -12,6 +12,7 @@ import { recordLegacyGvnCountersOnce } from "../passes/gvn.js";
 import { prepareTypedIrProgram, realizeRegExpLiteralCalls } from "./program-prepare-ir.js";
 import { preparedIrDataMismatch } from "../program/data.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
+import type { VirtualLocation } from "../../shared/contracts/virtual-filename.js";
 import type { IrProgramPreparationResult } from "../program/prepared-contracts.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import type { RuntimeManifestPolicy } from "../runtime-manifest.js";
@@ -25,7 +26,7 @@ import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
   /** Guest paths indexed by the checker name. Never derived from a normalized host path. */
-  readonly virtualFilenames?: ReadonlyMap<string, string>;
+  readonly virtualFilenames?: ReadonlyMap<string, VirtualLocation>;
   /** Internal resolved projection requests; all consume the same semantic module. */
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
   readonly inlineProfile?: {
