@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildCommand } from "../src/native/build-executable.js";
+import { buildCommand, nativeSources } from "../src/native/build-executable.js";
 import * as clang from "../src/native/clang.js";
 import * as runtime from "../src/native/compile-runtime.js";
 import { assemble } from "./native-helpers.js";
@@ -60,7 +60,10 @@ describe("native command objects", { timeout: 60000 }, () => {
       write: vi.fn(),
     };
     writeFileSync(file, "previous");
-    await expect(buildCommand(await command(), file, { objects })).rejects.toThrow("failed object read");
+    // Only the unoptimized driver starts the runtime before reading cached LLVM objects.
+    await expect(buildCommand(await command(), file, { objects, optimize: false })).rejects.toThrow(
+      "failed object read",
+    );
     expect(steps).toEqual(["start", "read", "done"]);
     expect(readFileSync(file, "utf8")).toBe("previous");
   });
@@ -70,9 +73,17 @@ describe("native command objects", { timeout: 60000 }, () => {
     const separate = vi.spyOn(runtime, "compileRuntime");
     // Isolate driver selection from platform availability of the LLVM profiling runtime.
     const driver = vi.spyOn(clang, "run").mockImplementation(() => {});
-    const train = vi.fn(() => []);
+    const input = await assemble('(module (memory 1) (data (i32.const 0) "abc") (func (export "_start")))');
+    const train = vi.fn((_executable: string, directory: string) => {
+      expect(readdirSync(directory).filter((name) => name.endsWith(".ll"))).toEqual(["program.ll"]);
+      expect(readFileSync(join(directory, "program.ll"), "utf8")).toContain("@data");
+      return [];
+    });
+    const system = "aarch64-linux-gnu";
+    expect(nativeSources(input, system)).toHaveProperty(["data.ll"]);
+    expect(nativeSources(input, system, undefined, { train })).not.toHaveProperty(["data.ll"]);
     writeFileSync(file, "previous");
-    await expect(buildCommand(await command(), file, { objects, train })).rejects.toThrow("no training profiles");
+    await expect(buildCommand(input, file, { objects, train })).rejects.toThrow("no training profiles");
     expect(train).toHaveBeenCalledOnce();
     expect(driver).toHaveBeenCalledWith(
       expect.any(String),
