@@ -24,7 +24,7 @@ import type { LoweredGlobal } from "./function-lowering.js";
 import type { MemoryAtEnd } from "./memory-at-end.js";
 import type { ModuleSink } from "./module-sink.js";
 import { OwnGlobals } from "./own-globals.js";
-import { HEADER_COUNT, HEADER_TYPE, type Layouts, load, store } from "./record-layout.js";
+import { HEADER_COUNT, HEADER_TYPE, type FieldLayout, type Layouts, load, store } from "./record-layout.js";
 import { REGION_SIZE, type StaticImage } from "./static-image.js";
 import { TypeSwitch } from "./type-switch.js";
 import { isAddress, unboxAddress } from "./value-code.js";
@@ -145,7 +145,7 @@ export class Collector {
     this.#own = new OwnGlobals(sink, "heap", (name) => START[name](image.end));
     this.#compactor = new Compactor(sink, allocator, {
       from: () => this.#own.read("from"),
-      follow: () => call(this.#follow()),
+      follow: () => call(this.#block("follow")),
       followOlder: (block, then) => this.#followAll(block, i32(image.start), this.#own.read("from"), then),
       size: (block) => this.#blockSize([get(block), i32(BLOCK_HEADER.size), op("i32.add")]),
     });
@@ -370,7 +370,10 @@ export class Collector {
   #followAll(block: number, first: Instr, end: Instr, then: readonly Instr[] = []): Instr[] {
     return [
       ...[first, set(block)],
-      loop([...[get(block), end, op("i32.ge_u"), LEAVE], ...[get(block), call(this.#follow()), set(block), ...then]]),
+      loop([
+        ...[get(block), end, op("i32.ge_u"), LEAVE],
+        ...[get(block), call(this.#block("follow")), set(block), ...then],
+      ]),
     ];
   }
   /**
@@ -432,7 +435,7 @@ export class Collector {
   }
   /** `[] -> [bytes]`: the size of the block of the object whose address `address` pushes, with the header. */
   #blockSize(address: readonly Instr[]): Instr[] {
-    return [...address, call(this.#size()), ...blockEnd(), i32(BLOCK_HEADER.size), op("i32.add")];
+    return [...address, call(this.#block("size")), ...blockEnd(), i32(BLOCK_HEADER.size), op("i32.add")];
   }
   /** `[jsvalue] -> [jsvalue]`. */
   #moveValue(): number {
@@ -450,31 +453,22 @@ export class Collector {
     ]);
   }
 
-  /** `[block] -> [next block]`: what the block refers to moves. */
-  #follow(): number {
-    const address = 0;
-    return this.#sink.helper("__follow", [I32], [I32], [], () => [
-      ...[get(address), i32(BLOCK_HEADER.size), op("i32.add"), set(address)],
-      ...this.#ofType(address, (type) => this.#references(type, address)),
-      ...[get(address), get(address), call(this.#size()), op("i32.add")],
-      ...blockEnd(),
-    ]);
-  }
-  /** `[] -> []`: `codeOf` the type of the block in `address`, and nothing for the block of a region, which has none. */
-  #ofType(address: number, codeOf: (type: number) => Instr[]): Instr[] {
-    const type = [get(address), ...load(HEADER_TYPE)];
-    return [...type, when(this.#blocks.on(type, codeOf))];
-  }
   /** `[] -> []`: the references of the block of `type` in `address` move. A cache loses them. */
   #references(type: number, address: number): Instr[] {
     if (this.#types.definition(type).kind === "array") return this.#elements(type, address);
     if (this.#types.role(type) === "cache") return this.#caches.empty(type, address);
-    return this.#layouts
-      .references(type)
-      .flatMap(({ type: field, at }) => [
-        ...[get(address), get(address), ...load(at)],
-        ...[...this.#moved(field), ...store(at)],
-      ]);
+    return this.#layouts.references(type).flatMap(({ type: field, at }) => this.#followField(address, field, at));
+  }
+  /** An address no higher than the start stays put, even in a tagged value. The low word alone can rule out a move. */
+  #followField(address: number, field: ValType, at: FieldLayout): Instr[] {
+    const move = [get(address), get(address), ...load(at), ...this.#moved(field), ...store(at)];
+    return [
+      get(address),
+      ...load({ storage: "i32", offset: at.offset }),
+      this.#own.read("from"),
+      op("i32.gt_u"),
+      when(move),
+    ];
   }
   #elements(type: number, address: number): Instr[] {
     const { element } = this.#types.sequence(type);
@@ -485,25 +479,36 @@ export class Collector {
       ...[get(at), get(at), ...load(length), i32(elementSize), op("i32.mul"), op("i32.add"), set(end)],
       loop([
         ...[get(at), get(end), op("i32.eq"), LEAVE],
-        ...[get(at), get(at), ...load(elements), ...this.#moved(element), ...store(elements)],
+        ...this.#followField(at, element, elements),
         ...[get(at), i32(elementSize), op("i32.add"), set(at)],
       ]),
     ]);
     return [get(address), call(each)];
   }
 
-  /** `[address] -> [bytes behind the header]`. */
-  #size(): number {
-    const address = 0;
-    return this.#sink.helper("__size_of", [I32], [I32], [I32], () => {
-      const size = 1;
-      const sizeOf = (type: number): Instr[] => {
-        if (this.#types.definition(type).kind !== "array") return [i32(this.#layouts.record(type).size), set(size)];
-        const { elements, elementSize, length } = this.#layouts.sequence(type);
-        const bytes = [get(address), ...load(length), i32(elementSize), op("i32.mul")];
-        return [...bytes, i32(elements.offset), op("i32.add"), set(size)];
-      };
-      return [...[i32(REGION_SIZE), set(size)], ...[...this.#ofType(address, sizeOf), get(size)]];
+  /** Size takes a payload address and returns its byte length. Follow walks a block and returns the next header. */
+  #block(mode: "size" | "follow"): number {
+    const follow = mode === "follow";
+    const [address, size] = [0, 1];
+    return this.#sink.helper(follow ? "__follow" : "__size_of", [I32], [I32], [I32], () => {
+      const tag = [get(address), ...load(HEADER_TYPE)];
+      const visit = (type: number) => [
+        ...(follow ? this.#references(type, address) : []),
+        ...this.#payloadBytes(type, address),
+        set(size),
+      ];
+      return [
+        ...(follow ? [get(address), i32(BLOCK_HEADER.size), op("i32.add"), set(address)] : []),
+        // A region has type zero and no references.
+        ...[i32(REGION_SIZE), set(size), ...tag, when(this.#blocks.on(tag, visit))],
+        ...(follow ? [get(address), get(size), op("i32.add"), ...blockEnd()] : [get(size)]),
+      ];
     });
+  }
+
+  #payloadBytes(type: number, address: number): Instr[] {
+    if (this.#types.definition(type).kind !== "array") return [i32(this.#layouts.record(type).size)];
+    const { elements, elementSize, length } = this.#layouts.sequence(type);
+    return [get(address), ...load(length), i32(elementSize), op("i32.mul"), i32(elements.offset), op("i32.add")];
   }
 }
