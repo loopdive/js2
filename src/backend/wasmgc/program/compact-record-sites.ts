@@ -8,6 +8,8 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import { fixedStartupLayout } from "../startup/own-data-rows.js";
 import { callOperands, type CallOperands } from "./call-operands.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
+import { numericRecordLoops } from "./numeric-record-loops.js";
+import type { NativeNumberSlots } from "./number-projection.js";
 import { receiverPrologue } from "./receiver-helper-sites.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { constructorsPassedTo } from "./shared-constructions.js";
@@ -124,6 +126,7 @@ function writtenKeys(
   { mod, calls, slots, writes }: ReceiverReader,
   part: ConstructorPart,
   minimum = 0,
+  numeric?: NativeNumberSlots,
 ): number[] | undefined {
   const fn = mod.functions[part.index]!;
   const rows = rowsOf(fn.body, writes);
@@ -133,6 +136,11 @@ function writtenKeys(
   for (const row of rows) {
     const { ops, i: at, op } = siteAt(row);
     if (calls.target(op) !== part.write) continue;
+    if (numeric) {
+      const value = origin(ops, calls.operand(ops, at, 2));
+      if (value?.op !== "integer.box" && (numeric.boxNumber === undefined || calls.target(value) !== numeric.boxNumber))
+        continue;
+    }
     const object = calls.operand(ops, at, 4);
     // A compact layout must account for possible writes. A lower bound counts only proven ones.
     if (object === undefined ? minimum > 0 : !part.isReceiver(origin(ops, object))) continue;
@@ -149,18 +157,25 @@ export function hasWideReceiver(
   mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   source: RecordSlots,
+  numeric?: { fused: number; numbers: NativeNumberSlots },
 ): boolean {
-  // The added helpers have a fixed cost. Look for enough names to fill even a doubled property table.
-  const minimum = 2 * NATIVE_OBJECT_INITIAL_CAPACITY;
   const prologue = receiverPrologue(mod, slots);
   if (!prologue) return false;
+  const calls = callOperands(mod);
+  const groups = numeric && numericRecordLoops(mod, calls, numeric.fused, numeric.numbers);
+  if (groups?.length === 0) return false;
+  // Either enough keys to outgrow a doubled table, or two numeric fields read together in a loop.
+  const minimum = groups ? 2 : 2 * NATIVE_OBJECT_INITIAL_CAPACITY;
   const writes = seek([], mod, { calls: [source.set] });
-  const reader = { mod, slots, source, prologue, writes, calls: callOperands(mod) };
+  const reader = { mod, slots, source, prologue, writes, calls };
   for (const index of mod.functions.keys()) {
     const part = receiverPart(reader, index);
     if (!part) continue;
-    const keys = writtenKeys(reader, part, minimum);
-    if (keys && new Set(keys).size >= minimum) return true;
+    const keys = writtenKeys(reader, part, minimum, numeric?.numbers);
+    if (!keys || keys.length < minimum) continue;
+    if (!groups) {
+      if (new Set(keys).size >= minimum) return true;
+    } else if (groups.some((group) => new Set(keys.filter((key) => group.has(key))).size >= minimum)) return true;
   }
   return false;
 }

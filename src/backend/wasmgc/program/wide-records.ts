@@ -13,10 +13,14 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { NativeReceiverSlots, ReceiverReadTargets } from "./receiver-layout-bodies.js";
+import type { PredicateAccess } from "./compact-record-inline.js";
+import { compactRecords } from "./compact-records.js";
 import { hasWideReceiver } from "./compact-record-sites.js";
 import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation.js";
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
 import { type Block, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
+import type { NativeNumberSlots } from "./number-projection.js";
+import { expectedFields } from "./wide-record-expected.js";
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
 import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
@@ -62,16 +66,18 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   slots: NativeReceiverSlots,
   reads: ReceiverReadTargets,
   fast: Block,
+  numbers?: NativeNumberSlots,
+  numericLoop = false,
 ): {
   readonly module: M;
   readonly fast: Block;
-  readonly placeKeys?: (complete: Packed<M>) => Packed<M>;
+  readonly placeKeys?: (complete: Packed<M>, projection?: number) => Packed<M>;
 } {
   const old = { module: mod, fast };
   const source = slots.records;
   const object = indexPhysicalTypes(mod.types).entries[slots.object]?.definition;
   if (!source || mod.imports.length || object?.kind !== "struct" || object.final) return old;
-  if (slots.recordsOnly && !hasWideReceiver(mod, slots, source)) return old;
+  if (slots.recordsOnly && !numericLoop && !hasWideReceiver(mod, slots, source)) return old;
   const guarded = profileProbe(fast, slots.object);
   const creator = mod.functions[source.create]!;
   const ordinary = ordinaryAllocation(creator, mod, slots);
@@ -163,12 +169,13 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     rewrite(index, (fn, { params }) => wideAccess(fn, params.length, d, calls, access));
   for (const index of [source.replace, source.copy, source.copyFour, ...slots.initializers])
     rewrite(index, (fn, type) => leaveRecord(fn, type, d));
-  functions[source.create] = createWideRecord(creator, ordinary, d, root);
+  const allocate = (layout: WideLayout) => createWideRecord(creator, ordinary, layout, root);
+  functions[source.create] = allocate(d);
   return {
     module: { ...mod, types, functions, globals },
     fast: guarded,
-    placeKeys: (complete) => {
-      const { module, keys, allAccesses } = usePlaces(complete, d, placed);
+    placeKeys: (complete, projection) => {
+      const { module, keys, allAccesses } = usePlaces(complete, d, placed, numbers?.boxNumber);
       const runs = assignmentRuns(module, d, {
         write,
         initializers: new Set(slots.initializers),
@@ -176,7 +183,31 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
         undefinedGlobal: source.undefinedGlobal,
       });
       const fixed = chooseFixedKeys(keys, new Set(runs.flatMap((run) => run?.keys ?? [])), shapeGlobals.fixedKeys);
-      return useFixedFields(fillRecords(module, d, runs, fixed), d, allAccesses, keys, fixed, shapeGlobals.fixedKeys);
+      const storage = { object, expand, allocate, create: source.create };
+      const selected = expectedFields(module, d, storage, keys, fixed, numbers);
+      const filled = fillRecords(selected.module, selected.layout, runs, fixed);
+      return useFixedFields(filled, selected.layout, allAccesses, keys, fixed, shapeGlobals.fixedKeys, projection);
     },
   };
+}
+
+/** A small record with repeated numeric reads can use the typed slots directly. Otherwise
+ * let the compact representation take known constructors first, as before. */
+export function recordsForReads<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: M,
+  layout: NativeReceiverSlots | undefined,
+  access: PredicateAccess,
+  fused: number,
+  fast: Block,
+  numbers?: NativeNumberSlots,
+  retire?: number,
+): ReturnType<typeof compactRecords<M>> & ReturnType<typeof wideRecords<M>> {
+  if (!layout?.records) return { module: mod, fast };
+  const reads = { get: access.get, fused };
+  if (layout.recordsOnly && numbers && hasWideReceiver(mod, layout, layout.records, { fused, numbers })) {
+    const typed = wideRecords(mod, layout, reads, fast, numbers, true);
+    if (typed.module !== mod) return typed;
+  }
+  const compact = compactRecords(mod, layout, access, fused, fast, rewriteChildren, retire, numbers);
+  return compact.module === mod ? wideRecords(mod, layout, reads, fast, numbers) : compact;
 }
