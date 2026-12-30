@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "codex/ir-b-unproven-dec29",
-  "reserved_at": "2026-12-29T18:47:17Z",
-  "claimed_at": "2026-12-29T18:47:17Z",
-  "updated_at": "2026-12-29T18:47:17Z",
-  "write_id": "44033-9qbzo00e",
-  "pr_scan": "ok"
+  "branch": "codex/10511-octane-cli-repro",
+  "claimed_at": "2026-12-30T21:17:32Z",
+  "updated_at": "2026-12-30T21:17:32Z",
+  "write_id": "45453-a8kins5g"
 }
