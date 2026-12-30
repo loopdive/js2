@@ -5,6 +5,7 @@
  * `Object.assign` (`plain-own-assign.ts`) share. An entry holds the number it was created by. Names have the order of
  * these numbers, which have gaps where a property was deleted.
  */
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArgumentVectorTypes } from "./argument-vector-bodies.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
@@ -29,6 +30,7 @@ import {
   asOrdinaryObject,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   PLAIN_MARKS,
+  testBrand,
 } from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
 
@@ -54,7 +56,8 @@ export const entryValue = (d: PlainObjectOperands, at: EntryScanLocals, index: n
   ...entryField(d, at, index),
   { op: "value.from_object" },
 ];
-export const objectField = (d: PlainObjectOperands, object: number, index: number): NeutralInstr[] => [
+type ObjectType = Pick<PlainObjectOperands, "objectTypeIdx">;
+export const objectField = (d: ObjectType, object: number, index: number): NeutralInstr[] => [
   get(object),
   recordGet(d.objectTypeIdx, index),
 ];
@@ -171,3 +174,19 @@ export const refuseUnlessName = (
   { op: "i64.ge_s" },
   { op: "br_if", depth },
 ];
+
+/**
+ * An array cannot lose its length property. With one entry it has no other own name in
+ * the table. Elements may still live outside it, so callers must exclude index keys.
+ */
+export function hasOnlyArrayLength(d: ObjectType, owner: number): NeutralInstr[] {
+  return [
+    ...testBrand(objectField(d, owner, OBJECT_FIELD.flags), REALM_BRAND.array),
+    n(0),
+    { op: "i32.ne" },
+    ...objectField(d, owner, OBJECT_FIELD.count),
+    n(1),
+    { op: "i32.eq" },
+    { op: "i32.and" },
+  ];
+}

@@ -15,7 +15,8 @@ import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
 import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
-import { ownSources } from "../realm-library/program-parts.js";
+import { OWN_PROPERTY_TESTS } from "../objects/object-statics.js";
+import { leavesBuiltIns, ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { arrayTypes } from "../dynamic/source-number-vectors.js";
@@ -101,6 +102,8 @@ export interface ProgramObjectFacts {
   readonly needs?: RealmNeeds;
   /** (#10174) Whether the program's own code leaves the methods of `String.prototype` as they are. */
   readonly keepsStringMethods?: boolean;
+  /** Both own-property tests still inherit the realm's call method, subject to the prototype-link check. */
+  readonly keepsOwnPropertyCalls?: boolean;
 }
 
 type WholeProgramInput = Pick<
@@ -137,10 +140,19 @@ export function programObjectFacts(
   const becomesText = known.types.flow.conversions.textsOfFunctions();
   const own = new Set(ownSources(sourceFiles));
   const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
+  const { builtIns } = known.types.flow;
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
     needs: realmNeeds(known.types, sourceFiles),
-    keepsStringMethods: known.types.flow.builtIns.keepsMethods("String.prototype"),
+    keepsStringMethods: builtIns.keepsMethods("String.prototype"),
+    keepsOwnPropertyCalls:
+      sourcesOfLibraries(sourceFiles).every(leavesBuiltIns) &&
+      builtIns.keepsMethods("Function.prototype", ["call"]) &&
+      [...OWN_PROPERTY_TESTS].every(
+        (name) =>
+          builtIns.keepsMethods("Object.prototype", [name]) &&
+          builtIns.keepsMethods("Object.prototype." + name, ["call"]),
+      ),
   };
   if (!known.hasLayouts) return uses;
   const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
