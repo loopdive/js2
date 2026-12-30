@@ -1,0 +1,251 @@
+{
+  "date": "2026-12-30",
+  "engine": "Node 22.24.0, Python 3.14.6",
+  "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "samples": 15,
+  "programs": [
+    {
+      "id": "mandelbrot",
+      "title": "Mandelbrot set",
+      "gzipBytes": {
+        "standalone": 940,
+        "linear": 4097,
+        "native": 239464
+      },
+      "times": {
+        "cpython": {
+          "cold": 17.6,
+          "warm": 4490
+        },
+        "standalone": {
+          "cold": 0.921,
+          "warm": 138
+        },
+        "linear": {
+          "cold": 1,
+          "warm": 137
+        },
+        "native": {
+          "cold": 4.57,
+          "warm": 125
+        }
+      }
+    },
+    {
+      "id": "spectral_norm",
+      "title": "Spectral norm",
+      "gzipBytes": {
+        "standalone": 1415,
+        "linear": 5324,
+        "native": 243689
+      },
+      "times": {
+        "cpython": {
+          "cold": 19.8,
+          "warm": 6550
+        },
+        "standalone": {
+          "cold": 1.76,
+          "warm": 302
+        },
+        "linear": {
+          "cold": 1.65,
+          "warm": 355
+        },
+        "native": {
+          "cold": 4.51,
+          "warm": 225
+        }
+      }
+    },
+    {
+      "id": "nbody",
+      "title": "N-body simulation",
+      "gzipBytes": {
+        "standalone": 2741,
+        "linear": 6824,
+        "native": 243528
+      },
+      "times": {
+        "cpython": {
+          "cold": 15.5,
+          "warm": 2060
+        },
+        "standalone": {
+          "cold": 0.887,
+          "warm": 36.4
+        },
+        "linear": {
+          "cold": 1.15,
+          "warm": 52.1
+        },
+        "native": {
+          "cold": 4.57,
+          "warm": 38.5
+        }
+      }
+    },
+    {
+      "id": "fibonacci",
+      "title": "Recursive Fibonacci",
+      "gzipBytes": {
+        "standalone": 517,
+        "linear": 3058,
+        "native": 237419
+      },
+      "times": {
+        "cpython": {
+          "cold": 13.8,
+          "warm": 1430
+        },
+        "standalone": {
+          "cold": 0.831,
+          "warm": 85.9
+        },
+        "linear": {
+          "cold": 0.836,
+          "warm": 122
+        },
+        "native": {
+          "cold": 4.47,
+          "warm": 88.1
+        }
+      }
+    },
+    {
+      "id": "trees",
+      "title": "Binary trees",
+      "gzipBytes": {
+        "standalone": 1522,
+        "linear": 4477,
+        "native": 238700
+      },
+      "times": {
+        "cpython": {
+          "cold": 16.2,
+          "warm": 2820
+        },
+        "standalone": {
+          "cold": 2.03,
+          "warm": 136
+        },
+        "linear": {
+          "cold": 1.06,
+          "warm": 190
+        },
+        "native": {
+          "cold": 4.42,
+          "warm": 121
+        }
+      }
+    },
+    {
+      "id": "queens",
+      "title": "N queens",
+      "gzipBytes": {
+        "standalone": 1434,
+        "linear": 5186,
+        "native": 242478
+      },
+      "times": {
+        "cpython": {
+          "cold": 12.8,
+          "warm": 164
+        },
+        "standalone": {
+          "cold": 0.997,
+          "warm": 16.9
+        },
+        "linear": {
+          "cold": 0.99,
+          "warm": 23.5
+        },
+        "native": {
+          "cold": 4.63,
+          "warm": 12.2
+        }
+      }
+    },
+    {
+      "id": "sieve",
+      "title": "Prime sieve",
+      "gzipBytes": {
+        "standalone": 1325,
+        "linear": 5111,
+        "native": 242731
+      },
+      "times": {
+        "cpython": {
+          "cold": 14.4,
+          "warm": 2220
+        },
+        "standalone": {
+          "cold": 1.87,
+          "warm": 609
+        },
+        "linear": {
+          "cold": 2.74,
+          "warm": 681
+        },
+        "native": {
+          "cold": 4.59,
+          "warm": 522
+        }
+      }
+    },
+    {
+      "id": "sorting",
+      "title": "Sorting numbers",
+      "gzipBytes": {
+        "standalone": 1488,
+        "linear": 5686,
+        "native": 245343
+      },
+      "times": {
+        "cpython": {
+          "cold": 14,
+          "warm": 1190
+        },
+        "standalone": {
+          "cold": 1.97,
+          "warm": 545
+        },
+        "linear": {
+          "cold": 2.18,
+          "warm": 657
+        },
+        "native": {
+          "cold": 4.62,
+          "warm": 485
+        }
+      }
+    },
+    {
+      "id": "words",
+      "title": "Counting words",
+      "gzipBytes": {
+        "standalone": 9700,
+        "linear": 16408,
+        "native": 257760
+      },
+      "times": {
+        "cpython": {
+          "cold": 12.4,
+          "warm": 162
+        },
+        "standalone": {
+          "cold": 2.17,
+          "warm": 216
+        },
+        "linear": {
+          "cold": 2.43,
+          "warm": 310
+        },
+        "native": {
+          "cold": 4.44,
+          "warm": 162
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="../js2logo.svg" type="image/svg+xml" />
+    <title>JS² — Ahead-of-time Python to WebAssembly compiler</title>
+    <meta
+      name="description"
+      content="js2 compiles Python to small WebAssembly modules that start fast, run in a sandbox and share one module with JavaScript and TypeScript."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="js2wasm" />
+    <meta property="og:url" content="https://js2.loopdive.com/python/" />
+    <meta property="og:title" content="JS² — Python, compiled to WebAssembly" />
+    <meta
+      property="og:description"
+      content="Small WebAssembly modules from Python, in a sandbox, in one module with JavaScript and TypeScript."
+    />
+    <meta property="og:image" content="https://js2.loopdive.com/og-image.png" />
+    <link rel="stylesheet" href="../components/landing.css" />
+    <link rel="stylesheet" href="../public/shared/code.css" />
+    <link rel="stylesheet" href="../demos/notebook/notebook-view.css" />
+    <link rel="stylesheet" href="../demos/python-scene/scene-demo.css" />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <canvas class="puzzle-bg" aria-hidden="true"></canvas>
+    <site-nav
+      base="../"
+      links='[{"label":"Home","href":"../"},{"label":"Speed","href":"#speed"},{"label":"With JavaScript","href":"#javascript"},{"label":"PyTorch","href":"#pytorch"},{"label":"Live 3D","href":"#scene"},{"label":"Compatibility","href":"#compatibility"},{"label":"Benchmarks","href":"#benchmarks"},{"label":"FAQ","href":"#faq"}]'
+    ></site-nav>
+
+    <main>
+      <div class="hero-wrap">
+        <section class="hero">
+          <img class="hero-logo" src="../js2logo-squaring-the-circle-white.svg" alt="JS2 logo" />
+          <h1
+            id="hero-title"
+            data-texts='["An ahead-of-time Python compiler.", "Compile Python to small, fast WebAssembly modules.",
+            "Run Python in a sandbox.", "Import Python into TypeScript like any other module."]'
+          >
+            <span class="hero-title-shell">
+              <span class="hero-title-measure" aria-hidden="true"></span>
+              <span class="hero-title-type"></span>
+            </span>
+          </h1>
+          <p class="hero-sub">
+            JS
+            <sup>2</sup>
+            compiles Python too. The compiler that turns JavaScript into WebAssembly has a second front end for Python.
+            It is an open-source research preview, developed at Loopdive.
+          </p>
+          <div class="hero-actions">
+            <a class="btn-solid" href="../playground/?example=python/primes.py">Try it in the playground</a>
+            <a class="btn-outline" href="#compatibility">See what works today</a>
+          </div>
+        </section>
+      </div>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="why">
+        <div class="intro">
+          <h2>Why Python?</h2>
+          <p>
+            Data analysis, machine learning and much of the code that AI writes is Python. Getting it into a browser, an
+            edge server or a JavaScript application usually means bringing a whole Python interpreter along. js2
+            compiles the program instead.
+          </p>
+        </div>
+        <div class="features-grid">
+          <article class="feature-card">
+            <h3>Speed</h3>
+            <p>
+              Regular Python looks up what every step means while the program runs. js2 works out the types beforehand,
+              and the engine turns the result into machine code. In
+              <a class="ocap-link" href="#benchmarks">our benchmarks</a>
+              <span id="speed-summary">most programs run several times as fast as regular Python.</span>
+            </p>
+          </article>
+          <article class="feature-card">
+            <h3>Sandbox</h3>
+            <p>
+              A compiled program is a WebAssembly module with a memory of its own. It has no files, no network and no
+              access to the page or the server, unless you pass that in. That suits plugins, formulas from users and
+              code written by AI.
+            </p>
+          </article>
+          <article class="feature-card">
+            <h3>Integration with JavaScript</h3>
+            <p>
+              TypeScript imports a
+              <code>.py</code>
+              file like any other module. Both languages end up in one WebAssembly module, so there is no second runtime
+              to load and no messages to pass.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="speed">
+        <div class="intro">
+          <h2>Faster than regular Python.</h2>
+          <p>
+            The same Python files, without type annotations: in CPython, the regular Python, and compiled by js2 to
+            WebAssembly and to a native program. The bars show how long one run takes, so shorter is better.
+          </p>
+        </div>
+        <div id="speed-cards"></div>
+        <p class="facts" id="speed-source"></p>
+        <p class="how-sub">
+          <a class="ocap-link" href="#benchmarks">All targets, the first run, and other ways to run Python</a>
+        </p>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="javascript">
+        <div class="intro">
+          <h2>Python and TypeScript, one module.</h2>
+          <p>
+            The Python file needs no type annotations: js2 works out the types from the code. TypeScript sees typed
+            functions and classes, and a Python exception arrives as a JavaScript error. Change both files and run them
+            here. The compiler runs in your browser.
+          </p>
+        </div>
+        <div id="program"></div>
+        <div class="part">
+          <h3>One method, compiled</h3>
+          <p>Every field has a type, so an instance is a structure, and reading a field is a single instruction.</p>
+          <div id="method"></div>
+        </div>
+        <div class="part">
+          <h3>What crossing the languages costs</h3>
+          <p>
+            One round summarizes and smooths 1,000 readings. With the list in TypeScript js2 hands it to Python without
+            a copy where neither side can notice.
+          </p>
+          <div class="actions">
+            <button id="measure" type="button" disabled>Measure in this browser</button>
+            <span id="measure-status" class="facts" role="status"></span>
+          </div>
+          <div id="figures"></div>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="pytorch">
+        <div class="intro">
+          <h2>PyTorch and transformers.</h2>
+          <p>
+            js2 compiles PyTorch programs to one WebAssembly module, without a Python interpreter and without a server.
+            It takes PyTorch’s own
+            <code>torch.nn</code>
+            files and brings the tensors, gradients and optimizers. The work runs on your graphics processor where the
+            browser offers WebGPU, else on the CPU.
+          </p>
+        </div>
+        <div class="part">
+          <h3>Train a model</h3>
+          <p>
+            Python trains a classifier, and a TypeScript cell draws what it has learned. The slider changes the learning
+            rate during the training. Change any cell and run it again.
+          </p>
+          <div id="notebook"></div>
+        </div>
+        <div class="part">
+          <h3>Run a transformer</h3>
+          <p>
+            <a class="ocap-link" href="https://github.com/karpathy/nanoGPT">nanoGPT’s</a>
+            <code>model.py</code>
+            is unchanged. Nobody has trained this small model, so its letters mean nothing.
+          </p>
+          <div id="transformer"></div>
+        </div>
+        <div class="part">
+          <h3>Hugging Face Transformers</h3>
+          <p>
+            The library’s configurations and tokenizers run in the CPython interpreter that js2 puts into the module,
+            with the output of regular Python (checked on 27 December 2026). Such a module has 131 MB and starts in 2.8
+            seconds. The library’s models need all of PyTorch and don’t run yet.
+          </p>
+          <div id="huggingface"></div>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="scene">
+        <div class="intro">
+          <h2>Change Python while it runs.</h2>
+          <p>
+            A 3D scene in Python: js2 compiles each edit here in your browser, and the new version goes on where the old
+            one was. Python moves the things, WebGPU draws them. Regular Python runs the same file.
+          </p>
+        </div>
+        <div id="scene-demo"></div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="compatibility">
+        <div class="intro">
+          <h2>Compiled where possible, interpreted where not.</h2>
+          <p>
+            js2 compiles a part of Python today. For the rest, the
+            <code>pnpm run python</code>
+            command of the js2 repository puts CPython itself, the regular Python interpreter, into the module. It never
+            does so silently: it names the line that it could not compile and why. The playground and imports from
+            TypeScript have no such fallback yet and report an error instead.
+          </p>
+        </div>
+        <div class="scroll">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <td></td>
+                <th scope="col">Compiled by js2</th>
+                <th scope="col">In CPython’s interpreter</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">What runs</th>
+                <td data-label="Compiled by js2">
+                  Functions, simple classes, lists, dictionaries, sets, strings, numbers, generators, exceptions and a
+                  few standard modules such as
+                  <code>math</code>
+                  and
+                  <code>json</code>
+                </td>
+                <td data-label="In CPython’s interpreter">
+                  Nearly all of Python 3.14, and packages such as NumPy, pydantic, Jinja2 and SymPy
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Size, compressed</th>
+                <td data-label="Compiled by js2">From about 1 kB</td>
+                <td data-label="In CPython’s interpreter">About 7 MB, more with packages</td>
+              </tr>
+              <tr>
+                <th scope="row">Speed</th>
+                <td data-label="Compiled by js2">Mostly faster than regular Python</td>
+                <td data-label="In CPython’s interpreter">About 2.5 times slower than regular Python</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="python-tests">
+          <h3>Python’s official test suite</h3>
+          <div class="test-results">
+            <div id="tests-donut"></div>
+            <div>
+              <p>
+                CPython comes with its own tests of the language and the standard library. We run them unchanged against
+                the interpreter that js2 puts into its modules. They say nothing about the part of Python that js2
+                compiles, which can’t load these tests yet.
+              </p>
+              <p>
+                Most of what is skipped needs something that a sandboxed module doesn’t have: other processes, threads,
+                network connections, a screen or Windows. CPython’s tests decide that themselves.
+              </p>
+              <p id="tests-status" role="status">Loading the results…</p>
+              <div id="tests"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="benchmarks">
+        <div class="intro">
+          <h2>How fast compiled Python runs.</h2>
+          <p>
+            Every figure compares a compiled program with the same program in regular Python (CPython): 1× is as fast,
+            4× takes a quarter of the time.
+          </p>
+          <p>
+            <strong>Cold</strong>
+            (blue) is the first run: start the program and get the first result. For CPython and the native programs
+            that includes starting the process.
+            <strong>Warm</strong>
+            (red) is the speed once the program has run often enough to be optimized.
+          </p>
+        </div>
+        <div class="speed-groups">
+          <article>
+            <h3>Small programs</h3>
+            <p>
+              Ordinary Python without type annotations. Only the word count declares one, for its empty dictionary. js2
+              compiles it to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear memory, or to a
+              native program.
+            </p>
+            <benchmark-speeds series="python" results="../benchmarks/results/"></benchmark-speeds>
+            <p class="facts" id="benchmark-source"></p>
+            <a href="https://github.com/loopdive/js2/tree/main/scripts/python-benchmarks/programs">The programs →</a>
+          </article>
+          <article>
+            <h3>Other ways to run Python in WebAssembly</h3>
+            <p>
+              One round summarizes and smooths 1,000 readings. js2 and Waspy compile a part of Python. The others bring
+              an interpreter along and run far more of the language.
+            </p>
+            <div id="solutions"></div>
+            <p class="facts" id="solutions-source"></p>
+          </article>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="faq">
+        <div class="intro">
+          <h2 id="faq-title">Frequently asked questions.</h2>
+        </div>
+        <div class="approach-faq" aria-labelledby="faq-title">
+          <div class="approach-faq-list">
+            <details>
+              <summary><span class="approach-faq-question">Is the Python compiler production ready?</span></summary>
+              <div class="approach-faq-answer">
+                <p>
+                  No. It is younger than the JavaScript compiler and compiles only a part of Python. Expect missing
+                  features and changes between versions. The sandbox has had no outside security review, so don’t make
+                  it your only protection against hostile code.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary><span class="approach-faq-question">Does my code need type annotations?</span></summary>
+              <div class="approach-faq-answer">
+                <p>
+                  Mostly not. js2 follows the values through the program. Where the code leaves a type open, for example
+                  an empty dictionary, it names the line and asks for an annotation.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary><span class="approach-faq-question">Can I use NumPy and other packages?</span></summary>
+              <div class="approach-faq-answer">
+                <p>
+                  In the interpreter, yes: 29 of 32 small programs that each use one popular package printed the same as
+                  in regular Python on 27 December 2026. Packages with parts in C, C++ or Rust have to be built for it
+                  once. The module grows with its packages. js2 can’t compile these packages to small modules yet.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary><span class="approach-faq-question">How does this differ from Pyodide?</span></summary>
+              <div class="approach-faq-answer">
+                <p>
+                  Pyodide brings all of CPython into the browser and interprets your program there. It runs far more
+                  packages than js2. js2 compiles the program itself, so a small one stays a few kilobytes and doesn’t
+                  wait for an interpreter to start.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary><span class="approach-faq-question">What differs from regular Python?</span></summary>
+              <div class="approach-faq-answer">
+                <p>
+                  In a file that TypeScript imports, an
+                  <code>int</code>
+                  is exact up to 2
+                  <sup>53</sup>
+                  − 1. Beyond that the program raises an
+                  <code>OverflowError</code>
+                  instead of giving a wrong number. The
+                  <a href="https://github.com/loopdive/js2/blob/main/src/frontend/python/README.md">
+                    description of the Python front end
+                  </a>
+                  lists what is supported and every known difference.
+                </p>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad cta" id="try">
+        <h2>Try it.</h2>
+        <p>The demos run in your browser, the compiler included.</p>
+        <div class="cta-actions">
+          <a class="btn-solid" href="../playground/?example=python/primes.py">Python in the playground</a>
+          <a class="btn-outline" href="../demos/python-import/">Python import</a>
+          <a class="btn-outline" href="../demos/notebook/">PyTorch notebook</a>
+          <a class="btn-outline" href="../demos/python-scene/">3D scene</a>
+          <a class="btn-outline" href="../demos/package-sandbox/">Packages in a sandbox</a>
+          <a class="btn-outline" href="https://github.com/loopdive/js2">View source</a>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="footer-brand">
+        <img src="../js2logo-squaring-the-circle-white.svg" alt="JS² logo" />
+        <p>
+          <a class="ocap-link" href="../">JS²</a>
+          compiles JavaScript, TypeScript and Python to WebAssembly.
+        </p>
+      </div>
+    </footer>
+
+    <script type="module" src="../components/site-nav.js"></script>
+    <script type="module" src="../components/landing.js"></script>
+    <script type="module" src="../components/benchmark-speeds.js"></script>
+    <script type="module" src="../components/t262-charts.js"></script>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>
