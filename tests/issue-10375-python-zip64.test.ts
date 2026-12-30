@@ -3,6 +3,70 @@ import { describe, expect, it } from "vitest";
 import { linesOf } from "./helpers/python-interpreter.js";
 
 describe("#10375 sparse temporary files in CPython", { timeout: 60_000 }, () => {
+  it("appends more than 4 GiB without aliasing repeated buffers or overwriting adjacent headers", async () => {
+    const program = `from tempfile import TemporaryFile
+with TemporaryFile("w+b", buffering=0) as f:
+    data = bytearray(range(256)) * 4096 + b"tail"
+    step = len(data) + 3
+    for i in range(4097):
+        f.write(b"hdr")
+        f.write(data)
+    print(f.tell() == step * 4097 > 2**32)
+    data[-1] = 33
+    f.write(b"hdr")
+    f.write(data)
+    data[0] = 99
+    f.seek(3 + 4096 * step)
+    print(f.read(4).hex())
+    f.seek(-step-4, 2)
+    print(f.read(7))
+    f.seek(-4, 2)
+    print(f.read())
+    f.seek(step - 2)
+    f.write(b"edit!!")
+    f.seek(step - 4)
+    print(f.read(10).hex())
+    f.seek(2*step - 4)
+    print(f.read(10).hex())`;
+    expect(await linesOf(program)).toEqual([
+      "True",
+      "00010203",
+      "b'tailhdr'",
+      "b'tai!'",
+      "74616564697421210102",
+      "7461696c686472000102",
+    ]);
+  });
+
+  it("copies backing bytes into dirty pages and never exposes a truncated suffix", async () => {
+    const program = `import mmap, os
+path = "/tmp/blocks"
+with open(path, "w+b", buffering=0) as f:
+    os.link(path, path+"2")
+    data = b"x" * (2**20 + 77)
+    f.write(data)
+    f.write(data)
+    with mmap.mmap(f.fileno(), 8192) as m:
+        m[4094:4098] = b"ABCD"
+    with open(path+"2", "r+b", buffering=0) as peer:
+        peer.seek(4092)
+        print(peer.read(8))
+        peer.seek(len(data) + 4092)
+        print(peer.read(8))
+        peer.seek(len(data) - 2)
+        print(os.writev(peer.fileno(), [b"123", b"45"]))
+    f.seek(len(data) - 4)
+    print(f.read(9))
+    f.truncate(len(data)+10000)
+    f.truncate(3*len(data))
+    f.seek(len(data)+9998)
+    print(f.read(6).hex())
+    f.truncate(0)
+    f.seek(0)
+    print(f.read())`;
+    expect(await linesOf(program)).toEqual(["b'xxABCDxx'", "b'xxxxxxxx'", "5", "b'xx12345xx'", "787800000000", "b''"]);
+  });
+
   it("reads across holes and page boundaries at offsets beyond 4 and 8 GiB", async () => {
     const program = `import os
 from tempfile import TemporaryFile

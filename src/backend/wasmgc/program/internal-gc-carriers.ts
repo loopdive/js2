@@ -56,9 +56,9 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
   program: M,
   keepsPositions: boolean,
   profiling?: PropertyReadTrainingRequest<Packed<M>>,
-  compactRecordParentCache = false,
+  options: PassOptions = {},
 ): Packed<M> {
-  return forgettingCode(() => runPasses(program, keepsPositions, profiling, compactRecordParentCache));
+  return forgettingCode(() => runPasses(program, keepsPositions, profiling, options));
 }
 
 /**
@@ -68,11 +68,16 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
 export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M, code: PackedCode): Packed<M> =>
   forgettingCode(() => replaceTailFrames(packInto(code, copyRealms(program))));
 
+interface PassOptions {
+  readonly compactRecordParentCache?: boolean;
+  readonly backend?: "linear" | "wasmgc";
+}
+
 function runPasses<M extends ClosedProjection>(
   program: M,
   keepsPositions: boolean,
   request: PropertyReadTrainingRequest<Packed<M>> | undefined,
-  compactRecordParentCache: boolean,
+  { compactRecordParentCache = false, backend }: PassOptions,
 ): Packed<M> {
   const pack = (module: M) => packModule(module, keepsPositions, "neutral");
   const mod = copyRealms(program);
@@ -113,7 +118,9 @@ function runPasses<M extends ClosedProjection>(
       }),
     compactRecordParentCache,
     targetProfile?.size || targetProfile?.callbackTraining ? targetProfile : undefined,
-    preparedGuardedCallHeat(mod.types),
+    // Profiled method inlining may introduce type-indexed blocks with multiple results.
+    // Linear cannot lower them. Keep the separately authenticated callback targets above.
+    backend === "linear" ? undefined : preparedGuardedCallHeat(mod.types),
   );
   // Last, because the passes above find the reads of methods by their calls.
   return finish(readStringMethodsFromCells(projected, realm?.stringMethods));

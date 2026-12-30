@@ -228,7 +228,14 @@ export async function compilePreparedBenchmark(
   }
 }
 
-function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenchmarkOptions, besideLinear = false) {
+interface SharedSettings extends Pick<
+  PreparedBenchmarkOptions,
+  "unsupportedCode" | "callTargetProfiling" | "truthinessProfiling"
+> {
+  readonly linearPropertyReadProfiling?: BenchmarkProfiles["propertyReadProfiling"];
+}
+
+function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenchmarkOptions, shared?: SharedSettings) {
   const { target, prefer, laneWidth, forcedMisses, performanceReport } = options;
   const common = {
     allowJs: true,
@@ -260,7 +267,8 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
     ...(options.unsupportedCode ? { unsupportedCode: options.unsupportedCode } : {}),
     ...(options.exceptionKindExport ? { exceptionKindExport: true } : {}),
-    ...(besideLinear && { besideLinear }),
+    ...(shared && { besideLinear: true }),
+    ...(shared?.linearPropertyReadProfiling && { linearPropertyReadProfiling: shared.linearPropertyReadProfiling }),
   });
 }
 
@@ -313,10 +321,13 @@ async function buildPrepared(
 }
 
 /** One source preparation, two host-free modules. Native consumes the linear module after optimization. */
-export async function compileSharedBenchmark(program: PreparedBenchmarkProgram) {
+export async function compileSharedBenchmark(
+  program: PreparedBenchmarkProgram,
+  settings: SharedSettings = { unsupportedCode: "throw" },
+) {
   const started = performance.now();
-  const options = { target: "standalone", unsupportedCode: "throw" } as const;
-  const result = await compileProgram(program, options, true);
+  const options = { ...settings, target: "standalone" } as const;
+  const result = await compileProgram(program, options, settings);
   const linear = sharedLinearEmission(result);
   const sharedCompileMs = performance.now() - started;
   const finish = async (target: "standalone" | "linear", module?: typeof result): Promise<PreparedBenchmarkBuild> => {
