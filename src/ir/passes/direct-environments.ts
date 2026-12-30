@@ -2,10 +2,13 @@
 /**
  * (#10433) A direct call already names its code. Its closure can be just an environment.
  * Give local functions one environment when they already retain each other, or capture
- * exactly the same bindings. Each invocation of the declaring function gets a fresh one.
+ * exactly the same bindings, or have the same escaping holders (#10570).
+ * Each invocation of the declaring function gets a fresh one.
  */
-import { strongComponents } from "../../shared/contracts/strong-components.js";
+import { orderEnvironments } from "./environment-order.js";
+import { groupsOf } from "./environment-groups.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+
 import { mapDirectUses } from "../core/instruction-fields.js";
 import {
   mapArray,
@@ -15,86 +18,116 @@ import {
   type IrType,
   type IrValueId,
 } from "../nodes.js";
-import { preparedIrTypeKey, signatureKey } from "../program/abi-signatures.js";
-import { ClosureUses, declarationsAtEntry, type LocalFunction } from "./closure-uses.js";
+import { preparedIrTypeKey } from "../program/abi-signatures.js";
+import { ClosureUses, declarationsAtEntry, type LocalFunction, type Capture, type CellEdge } from "./closure-uses.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 import { deadCode } from "./dead-code.js";
 import { rewriteBlocks } from "./rewriting.js";
-
-/** Each body names the layout in its contract. Bound the total cost of describing the enlarged layouts. */
-const MAX_FIELDS = 128;
-
-function groupsOf(locals: Map<IrValueId, LocalFunction>): LocalFunction[][] {
-  const edges = ({ make }: LocalFunction) => make.captures.flatMap((value) => locals.get(value) ?? []);
-  const groups = new Map<string, LocalFunction[]>();
-  const ready: LocalFunction[][] = [];
-  for (const component of strongComponents(locals.values(), edges)) {
-    for (const member of component) {
-      if (!member.privateCalls || member.make.captures.length > MAX_FIELDS) continue;
-      const lifetime = component.length > 1 ? component[0]!.cell : member.make.captures;
-      const key = JSON.stringify([signatureKey(member.make.signature), lifetime]);
-      const group = groups.get(key) ?? [];
-      group.push(member);
-      groups.set(key, group);
-    }
-  }
-  for (const group of groups.values()) {
-    let members: LocalFunction[] = [];
-    let fields = 0;
-    for (const member of group) {
-      if (fields + member.make.captures.length > MAX_FIELDS) {
-        if (members.length > 1) ready.push(members);
-        members = [];
-        fields = 0;
-      }
-      fields += member.make.captures.length;
-      members.push(member);
-    }
-    if (members.length > 1) ready.push(members);
-  }
-  return ready;
-}
 
 interface Layout {
   readonly fields: readonly IrType[];
   readonly indices: readonly number[];
 }
 
-/** One store to the earliest cell, at the last creation where all capture operands are in scope. */
+/** Plan using original instructions. An inner factory can itself own a group,
+ * so finish planning every scope before editing any capture layout. */
 class Environments {
-  readonly #alias = new Map<IrValueId, IrValueId>();
+  readonly reads = new Map<IrFunction, Map<IrValueId, IrValueId>>();
+  readonly #aliases = new Map<IrFunction, Map<IrValueId, IrValueId>>();
+  readonly #extra = new Map<IrInstrClosureNew, CellEdge>();
   readonly #omit = new Set<IrInstr>();
+  readonly #batches: { owner: IrFunction; group: Capture[]; last: Capture }[] = [];
   readonly #shared = new Map<IrInstrClosureNew, IrInstrClosureNew>();
-  readonly #rename = (value: IrValueId) => this.#alias.get(value) ?? value;
+  readonly #values = new Map<IrInstrClosureNew, Map<IrValueId, { id: IrValueId; type: IrType }>>();
 
-  constructor(fn: IrFunction, groups: LocalFunction[][], layouts: Map<IrFunction, Layout>) {
-    const order = new Map<IrValueId, number>();
-    for (const i of fn.blocks[0]!.instrs) if (i.result !== null) order.set(i.result, order.size);
-    for (const group of groups) {
-      const first = group.reduce((a, b) => (order.get(a.cell)! < order.get(b.cell)! ? a : b));
-      for (const member of group) this.#alias.set(member.cell, first.cell);
+  plan(fn: IrFunction, locals: Map<IrValueId, LocalFunction>): IrFunction {
+    const order = new Map<IrInstr, number>();
+    const cells = new Map<IrValueId, number>();
+    for (const i of fn.blocks[0]!.instrs) {
+      order.set(i, order.size);
+      if (i.kind === "refcell.new") cells.set(i.result!, order.size);
     }
+    const groups = groupsOf(locals);
+    const alias = new Map<IrValueId, IrValueId>();
+    if (groups.length) this.#aliases.set(fn, alias);
     for (const group of groups) {
-      const last = group.reduce((a, b) => (order.get(a.make.result!)! > order.get(b.make.result!)! ? a : b));
-      this.#combine(group, last, layouts);
+      const first = group.reduce((a, b) => (cells.get(a.cell)! < cells.get(b.cell)! ? a : b));
+      for (const member of group) alias.set(member.cell, first.cell);
     }
+    const batches = groups.concat([...locals.values()].filter((m) => !alias.has(m.cell)).map((m) => [m]));
+    const targets = new Map<IrInstrClosureNew, LocalFunction>();
+    for (const group of batches) {
+      const last = group.reduce((a, b) => (order.get(a.make)! > order.get(b.make)! ? a : b));
+      this.#batches.push({ owner: fn, group, last });
+      for (const m of group) {
+        targets.set(m.make, last);
+        if (m !== last) this.#omit.add(m.store);
+        if (m.privateCalls) for (const call of m.metadata) this.#omit.add(call);
+      }
+    }
+    const scheduled = orderEnvironments(fn, locals, targets, order);
+    const reads = new Map<IrValueId, IrValueId>();
+    const needed = new Set<LocalFunction>();
+    for (const member of locals.values()) {
+      const source = targets.get(member.make)!;
+      // Every owner read follows the entire declaration prefix. Capturing
+      // an uninitialized binding is possible earlier, reading it is not.
+      if (member.readInOwner) {
+        if (source.make.resultType?.kind === "closure") reads.set(member.cell, source.make.result!);
+        else needed.add(source);
+      }
+      for (const edge of member.edges) {
+        const holder = targets.get(edge.first)?.make ?? edge.first;
+        // The entry prefix ends before any branch. Every creation outside
+        // the entry block is dominated by the last allocation in that prefix. An immutable
+        // binding cannot be read until initialization is complete.
+        if (source.make.resultType?.kind !== "closure" || (order.get(holder) ?? Infinity) <= order.get(source.make)!) {
+          needed.add(source);
+          continue;
+        }
+        let values = this.#values.get(edge.make);
+        if (!values) {
+          this.#values.set(edge.make, (values = new Map()));
+          this.#extra.set(edge.make, edge);
+        }
+        // Keep the actual closure reference across every level. On linear
+        // memory a tagged JS value would need twice the storage.
+        values.set(edge.cell, {
+          id: edge.first === edge.make ? source.make.result! : edge.cell,
+          type: source.make.resultType,
+        });
+      }
+    }
+    if (reads.size) this.reads.set(fn, reads);
+    for (const last of targets.values()) if (!needed.has(last)) this.#omit.add(last.store);
+    return scheduled;
   }
 
-  #combine(group: LocalFunction[], last: LocalFunction, layouts: Map<IrFunction, Layout>): void {
+  finish(layouts: Map<IrFunction, Layout>): void {
+    for (const { owner, group, last } of this.#batches) {
+      if (group.length > 1 || this.#values.has(last.make)) this.#combine(owner, group, last, layouts);
+      for (const m of group) this.#extra.delete(m.make);
+    }
+    for (const m of this.#extra.values()) this.#combine(m.owner, [m], m, layouts);
+  }
+
+  #combine(owner: IrFunction, group: Capture[], last: Capture, layouts: Map<IrFunction, Layout>): void {
     const fields: IrType[] = [];
     const captures: IrValueId[] = [];
     const positions = new Map<IrValueId, number>();
     for (const member of group) {
-      const { make, body, store, metadata } = member;
-      if (member !== last) this.#omit.add(store);
-      for (const call of metadata) this.#omit.add(call);
+      const { make, body } = member;
+      const values = this.#values.get(make);
       const indices = make.captures.map((value, index) => {
-        const id = this.#rename(value);
+        const forwarded = values?.get(value);
+        const id = forwarded?.id ?? this.#aliases.get(owner)?.get(value) ?? value;
+        const type = forwarded?.type ?? make.captureFieldTypes[index]!;
         let at = positions.get(id);
-        if (at === undefined || preparedIrTypeKey(fields[at]!) !== preparedIrTypeKey(make.captureFieldTypes[index]!)) {
+        if (at === undefined || preparedIrTypeKey(fields[at]!) !== preparedIrTypeKey(type)) {
           at = fields.length;
           positions.set(id, at);
           captures.push(id);
-          fields.push(make.captureFieldTypes[index]!);
+          fields.push(type);
         }
         return at;
       });
@@ -103,29 +136,49 @@ class Environments {
     this.#shared.set(last.make, { ...last.make, captures, captureFieldTypes: fields });
   }
 
-  update(i: IrInstr): IrInstr | undefined {
+  update(fn: IrFunction, i: IrInstr): IrInstr | undefined {
     if (this.#omit.has(i)) return undefined;
     if (i.kind === "closure.new") {
       const made = this.#shared.get(i);
       if (made) return made;
     }
-    return mapDirectUses(i, this.#rename);
+    const aliases = this.#aliases.get(fn);
+    return aliases ? mapDirectUses(i, (v) => aliases.get(v) ?? v) : i;
   }
 }
 
 /** A lifted body may in turn make a family of its own. Rewrite both views from the original instructions. */
 function withEnvironments(
   fn: IrFunction,
-  changes: Environments | undefined,
+  changes: Environments,
   layout: Layout | undefined,
   registry: AllocSiteRegistry,
+  scheduled: IrFunction,
 ): IrFunction {
-  const blocks = rewriteBlocks(fn, (i, out) => {
-    if (layout && i.kind === "closure.cap") {
-      out.push({ ...i, index: layout.indices[i.index]! });
+  // Nested closures receive the same typed reference. Only a read
+  // of the binding needs the original JavaScript representation.
+  const forward = changes.reads.get(fn) ?? new Map<IrValueId, IrValueId>();
+  if (layout)
+    forEachBodyInstruction(fn, (i) => {
+      if (
+        i.kind === "closure.cap" &&
+        i.resultType?.kind === "boxed" &&
+        layout.fields[layout.indices[i.index]!]?.kind === "closure"
+      )
+        forward.set(i.result!, i.result!);
+    });
+  const blocks = rewriteBlocks(scheduled, (i, out) => {
+    if (i.kind === "refcell.get" && forward.has(i.cell)) {
+      const { cell, ...read } = i;
+      out.push({ ...read, kind: "coerce.to_externref", value: forward.get(cell)! });
       return;
     }
-    const next = changes ? changes.update(i) : i;
+    if (layout && i.kind === "closure.cap") {
+      const index = layout.indices[i.index]!;
+      out.push({ ...i, index, resultType: forward.has(i.result!) ? layout.fields[index]! : i.resultType });
+      return;
+    }
+    const next = changes.update(fn, i);
     if (next) out.push(next);
   });
   const result = {
@@ -133,7 +186,7 @@ function withEnvironments(
     blocks,
     ...(layout && { closureSubtype: { ...fn.closureSubtype!, captureFieldTypes: layout.fields } }),
   };
-  return changes ? deadCode(result, registry) : result;
+  return deadCode(result, registry);
 }
 
 export function shareDirectEnvironments(
@@ -141,7 +194,8 @@ export function shareDirectEnvironments(
   registry: AllocSiteRegistry,
   validate: (fn: IrFunction) => IrFunction,
 ): readonly IrFunction[] {
-  const owners = new Map<IrFunction, Environments>();
+  const owners = new Map<IrFunction, IrFunction>();
+  const edits = new Environments();
   const layouts = new Map<IrFunction, Layout>();
   let uses: ClosureUses | undefined;
   for (const fn of functions) {
@@ -149,17 +203,20 @@ export function shareDirectEnvironments(
     if (declarations.length < 2) continue;
     uses ??= new ClosureUses(functions);
     const locals = new Map<IrValueId, LocalFunction>();
+
     for (const decl of declarations) {
       const local = uses.inspect(fn, decl);
-      if (local) locals.set(local.cell, local);
+      if (!local) continue;
+      locals.set(local.cell, local);
     }
-    const groups = groupsOf(locals);
-    if (groups.length) owners.set(fn, new Environments(fn, groups, layouts));
+    if (!locals.size) continue;
+    owners.set(fn, edits.plan(fn, locals));
   }
+  edits.finish(layouts);
   if (!owners.size) return functions;
   return mapArray(functions, (fn) => {
     const layout = layouts.get(fn);
-    const changes = owners.get(fn);
-    return layout || changes ? validate(withEnvironments(fn, changes, layout, registry)) : fn;
+    if (!layout && !owners.has(fn)) return fn;
+    return validate(withEnvironments(fn, edits, layout, registry, owners.get(fn) ?? fn));
   });
 }
