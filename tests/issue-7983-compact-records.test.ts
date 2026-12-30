@@ -1377,11 +1377,11 @@ it("beside compact records, keeps an array dense until something asks for the pr
     "try-array-push-one": { hits: elements + 9, misses: 2 },
     "try-array-pop": { hits: sizes.length, misses: 1 },
     "try-array-tail-read": { hits: 2 * sizes.length, misses: 1 },
-    // The constant reads a[3] and a[8] hit before hasOwnProperty("1") exposes the elements.
-    // The last a[3] misses the dense probe and reads its descriptor.
-    "dense-element": { hits: 2, misses: 1 },
-    // `keys` reads nine names. The slow pop and tail read miss. The sum reads numbers directly (#9074).
-    "get-index": { hits: 9, misses: 2 },
+    // Two constant reads and the nine names in keys hit. After exposure,
+    // a[3] and the fallback in Cursor.peek both miss the dense probe.
+    "dense-element": { hits: 11, misses: 2 },
+    // The slow pop and tail read miss. The sum reads numbers directly (#9074).
+    "get-index": { hits: 0, misses: 2 },
     // The two slow pushes also write by index.
     "set-index": { hits: sizes.length + 1, misses: 2 },
   };

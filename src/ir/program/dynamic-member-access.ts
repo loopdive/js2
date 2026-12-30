@@ -232,7 +232,7 @@ type Call = Extract<IrInstr, { kind: "call" }>;
  * written; or a delete, a `false` answer a TypeError in strict code.
  */
 type AccessMode =
-  | { readonly kind: "read"; readonly receiver?: IrValueId }
+  | { readonly kind: "read"; readonly receiver?: IrValueId; readonly denseMiss?: true }
   | {
       readonly kind: "write";
       readonly value: IrValueId;
@@ -670,7 +670,7 @@ const hasElementArm = (b: MemberAccessBuilders, { recv, key, mode }: MemberSite)
 
 /**
  * (#8954) The element of an ordinary object at an integer index into `result`, or `other`. It is the most frequent access
- * by far that has a Number for a key, so nothing but a TypedArray's element (#9058) is asked before it.
+ * by far with a Number key. Dense and typed probes can answer before this general index lookup.
  */
 function elementOr(b: MemberAccessBuilders, site: MemberSite, other: Arm, result: IrValueId): IrInstr[] {
   if (!hasElementArm(b, site)) return other(result);
