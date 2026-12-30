@@ -3,6 +3,8 @@
 import { refuse } from "../diagnostics.js";
 import { RANDOM_MODULE } from "../library.js";
 import type { Node } from "../syntax.js";
+import type { ByteArray } from "./buffers.js";
+import { ARRAY_METHODS, HEX_METHOD, JOIN_METHOD, VIEW_METHODS } from "./buffer-methods.js";
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
@@ -208,18 +210,21 @@ const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
   ),
 };
 
-const BYTES: Readonly<Record<string, Signature<MethodOf<Extract<Value, { kind: "bytes" }>>>>> = {
+const BYTES: Readonly<Record<string, Signature<MethodOf<ByteArray | Extract<Value, { kind: "bytes" }>>>>> = {
   decode: textCodec("decode"),
   startswith: takes(1, (_, self, [prefix], at) =>
-    prefix?.kind === "bytes"
+    prefix?.kind === "bytes" || prefix?.kind === "bytearray"
       ? bool(self.value.startsWith(prefix.value))
       : refuse("bytes.startswith needs a bytes prefix here", at),
   ),
-  hex: takes(0, (_, { value }) => str([...value].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join(""))),
+  hex: HEX_METHOD,
+  join: JOIN_METHOD,
 };
 
 const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Signature<MethodOf<never>>>>>>> = {
   bytes: BYTES,
+  bytearray: { ...BYTES, ...ARRAY_METHODS },
+  memoryview: VIEW_METHODS,
   str: { ...TEXT, ...PLAIN_TEXT },
   list: LIST_METHODS,
   tuple: { count: COUNT, index: INDEX },

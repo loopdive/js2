@@ -72,7 +72,47 @@ codecs.register(lambda name: (None, decoder, None, None))
 `;
     const generic = await runPython(build(define + "print(codecs.decode(b'abc', 'custom'))"));
     expect(generic.output).toBe("bytes\n");
-    expect(() => build(define + "b'abc'.decode('custom')")).toThrow("needs memoryview");
+    const text = await runPython(build(define + "print(b'abc'.decode('custom'))"));
+    expect(text).toMatchObject({ output: "memoryview\n", error: undefined });
+  });
+  it("uses a read-only view for text codecs and preserves the input to generic codecs", async () => {
+    const result = await runPython(
+      build(String.raw`import codecs
+def decoder(data):
+    print(type(data).__name__, len(data), data[0], data[-1])
+    if isinstance(data, memoryview):
+        print(data.obj is None, data.readonly, data.tobytes())
+    return ("ok",len(data))
+codecs.register(lambda name: (None, decoder, None, None))
+print(b"abc".decode("custom"))
+print(bytearray(b"XYZ").decode("custom"))
+print(codecs.decode(b"def","custom"))
+print(codecs.decode(bytearray(b"uvw"),"custom"))
+print(codecs.ascii_decode(memoryview(b"_ABC_")[1:4]))
+print(codecs.utf_8_decode(bytearray(b"a\xc3\xa4")))
+try:
+    print(codecs.ascii_decode(memoryview(b"abc")[::2]))
+except BufferError as e:
+    print(str(e))
+`),
+    );
+    expect(result).toMatchObject({
+      output: `memoryview 3 97 99
+True True b'abc'
+ok
+memoryview 3 88 90
+True True b'XYZ'
+ok
+bytes 3 100 102
+ok
+bytearray 3 117 119
+ok
+('ABC', 3)
+('aä', 3)
+memoryview: underlying buffer is not C-contiguous
+`,
+      error: undefined,
+    });
   });
   it("refuses unsupported operations before a different codec can be selected", () => {
     expect(() =>

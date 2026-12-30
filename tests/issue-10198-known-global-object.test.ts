@@ -4,27 +4,10 @@
  * the language, and what is stored in it, by any way, is what its names give.
  */
 import { describe, expect, it } from "vitest";
-import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
 import { objectsOf } from "../src/ir/analysis/object-flow/known.js";
-import { ts } from "../src/ts-api.js";
 import { exportsInNode, expectScriptCompletes } from "./helpers/answers-as-node.js";
+import { flowOver } from "./helpers/script-flow.js";
 import { runAll } from "./helpers/number-vector-programs.js";
-
-const FILE = "/program.js";
-const OPTIONS: ts.CompilerOptions = { allowJs: true, noLib: true, noResolve: true, target: ts.ScriptTarget.Latest };
-
-/** What the flow over the program `text` knows, and its last expression. */
-function flowOver(text: string) {
-  const source = ts.createSourceFile(FILE, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  const host: ts.CompilerHost = {
-    ...ts.createCompilerHost(OPTIONS),
-    fileExists: (name) => name === FILE,
-    getSourceFile: (name) => (name === FILE ? source : undefined),
-  };
-  const checker = ts.createProgram([FILE], OPTIONS, host).getTypeChecker();
-  const { expression } = source.statements.at(-1) as ts.ExpressionStatement;
-  return { known: knownTypes(source, checker, { isCompiled: true }), last: expression };
-}
 
 const keepsStringMethods = (text: string): boolean =>
   flowOver(text).known.flow.builtIns.keepsMethods("String.prototype");

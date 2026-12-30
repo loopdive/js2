@@ -4,6 +4,8 @@
  * uses. The functions it calls and does not define are those of `runtime-calls.ts`. `T` is any type a list can hold: a
  * program gets one function for each that it uses.
  */
+import { NUMBER_TEXT } from "./number-text.js";
+
 export const PRELUDE = `
 class Exception:
     def __init__(self, name: str, message: str) -> None:
@@ -33,6 +35,9 @@ def _other_type(wanted: str) -> None:
 
 def _unsupported(what: str) -> None:
     raise _UnionLimit(f"{what} is not supported")
+
+def _conversion_error(message: str) -> None:
+    raise TypeError(message)
 
 def _no_exception() -> None:
     raise TypeError("exceptions must derive from BaseException")
@@ -246,7 +251,7 @@ def _str_repr(text: str) -> str:
 def _hex(digit: int) -> str:
     return "0123456789abcdef"[digit]
 
-def _has_property(code: int, borders: str) -> bool:
+def _past_border(code: int, borders: str) -> int:
     low = 0
     high = len(borders)
     while low < high:
@@ -255,7 +260,10 @@ def _has_property(code: int, borders: str) -> bool:
             high = middle
         else:
             low = middle + 1
-    return low % 2 == 1
+    return low
+
+def _has_property(code: int, borders: str) -> bool:
+    return _past_border(code, borders) % 2 == 1
 
 def _bound(place: int, length: int) -> int:
     return max(0, place + length) if place < 0 else min(place, length)
@@ -362,78 +370,7 @@ def _strip(text: str) -> str:
         stop -= 1
     return _part_of(text, start, stop)
 
-def _digits_end(text: str, start: int) -> int:
-    # Behind the digits from start on, between which single underscores can stand.
-    place = start
-    size = len(text)
-    while place < size and 48 <= _code_at(text, place) <= 57:
-        place += 1
-        if place + 1 < size and _code_at(text, place) == 95 and 48 <= _code_at(text, place + 1) <= 57:
-            place += 1
-    return place
-
-def _after_sign(text: str, start: int) -> int:
-    return start + 1 if start < len(text) and (text[start] == "-" or text[start] == "+") else start
-
-def _require_ascii_digits(text: str) -> None:
-    for place in range(len(text)):
-        if _code_at(text, place) > 127 and _has_property(_code_at(text, place), _decimal()):
-            _unsupported("a number in digits other than 0 to 9")
-
-def _int_of_text(text: str) -> int:
-    digits = _strip(text)
-    start = _after_sign(digits, 0)
-    if start == len(digits) or _digits_end(digits, start) != len(digits):
-        _require_ascii_digits(digits)
-        raise ValueError("invalid literal for int() with base 10: " + repr(text))
-    number = 0
-    for place in range(start, len(digits)):
-        if digits[place] != "_":
-            number = number * 10 + (_code_at(digits, place) - 48)
-    return -number if digits[0] == "-" else number
-
-def _float_of_text(text: str) -> float:
-    digits = _strip(text)
-    start = _after_sign(digits, 0)
-    size = len(digits)
-    sign = -1.0 if start == 1 and digits[0] == "-" else 1.0
-    if _is_word(digits, start, "infinity") or _is_word(digits, start, "inf"):
-        return sign * 1e999
-    if _is_word(digits, start, "nan"):
-        return _with_sign(1e999 - 1e999, sign)
-    place = _digits_end(digits, start)
-    count = place - start
-    if place < size and digits[place] == ".":
-        end = _digits_end(digits, place + 1)
-        count += end - place - 1
-        place = end
-    if count > 0 and place < size and (digits[place] == "e" or digits[place] == "E"):
-        exponent = _after_sign(digits, place + 1)
-        place = _digits_end(digits, exponent)
-        if place == exponent:
-            count = 0
-    if count == 0 or place != size:
-        _require_ascii_digits(digits)
-        raise ValueError("could not convert string to float: " + repr(text))
-    return _number_of(_without_underscores(digits))
-
-def _is_word(text: str, start: int, word: str) -> bool:
-    if len(text) - start != len(word):
-        return False
-    for place in range(len(word)):
-        code = _code_at(text, start + place)
-        if code != _code_at(word, place) and code != _code_at(word, place) - 32:
-            return False
-    return True
-
-def _without_underscores(text: str) -> str:
-    if "_" not in text:
-        return text
-    result = ""
-    for char in text:
-        if char != "_":
-            result += char
-    return result
+${NUMBER_TEXT}
 
 def _ord(char: str) -> int:
     if len(char) != 1:

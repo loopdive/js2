@@ -4,7 +4,7 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { askAny, hasAny, withMethod } from "./any.js";
 import { SUMS } from "./any-code.js";
-import { boundArguments, refuseKeywords } from "./arguments.js";
+import { boundArguments, builtinArguments, refuseKeywords } from "./arguments.js";
 import { canBeTooLong, combined } from "./bits.js";
 import type { Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, type LibraryModule, print } from "./builtins.js";
@@ -488,8 +488,7 @@ function callNamed(
     if (value.type === OBJECT) return callBuiltin(body, name, objectArguments(body, name, at));
     return { type: "bool", id: isOfType(body, value, test.matches) };
   }
-  if (name !== "print") refuseKeywords(at);
-  const args = at.args.map((arg) => lowerExpression(body, arg));
+  const args = builtinArguments(name, at).map((arg) => lowerExpression(body, arg));
   if (name === "print") {
     const keywords = at.keywords.map(
       ({ name, value }) =>

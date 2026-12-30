@@ -21,19 +21,31 @@ static void write_units(FILE *to, int32_t at, int32_t end) {
   }
 }
 
-`;
+/* An exception ends the text with its message, a mark and its length. */
+static int raised_range(int32_t *start, int32_t *end) {
+  int32_t size = js2___stdout_prepare(), mark = size;
+  while (mark > 0 && unit_at(mark - 1) != MARK) --mark;
+  if (!mark || mark == size) return 0;
+  int64_t length = 0;
+  for (int32_t at = mark; at < size; at++) {
+    int digit = unit_at(at) - '0';
+    if ((unsigned)digit > 9 || (length = 10 * length + digit) >= mark) return 0;
+  }
+  *end = mark - 1;
+  *start = *end - (int32_t)length;
+  return 1;
+}
+`.replace("MARK", String(RAISED_MARK.charCodeAt(0)));
 
 const MAIN_C =
   PYTHON_OUTPUT_C +
   String.raw`
-/* The last thing in the text of a program that an exception ended: what was raised, the mark and the length of that. */
 static void report_raised(void) {
-  int32_t end = js2___stdout_prepare(), mark = end, length = 0;
-  while (mark > 0 && unit_at(--mark) != MARK) {}
-  for (int32_t at = mark + 1; at < end; at++) length = 10 * length + unit_at(at) - '0';
-  write_units(stdout, 0, mark - length);
+  int32_t start, end;
+  if (!raised_range(&start, &end)) return;
+  write_units(stdout, 0, start);
   fflush(stdout);
-  write_units(stderr, mark - length, mark);
+  write_units(stderr, start, end);
   putc('\n', stderr);
   system_exit(1);
 }
@@ -45,7 +57,7 @@ int main(int argc, char **argv) {
   write_units(stdout, 0, js2___stdout_prepare());
   return fflush(stdout) ? 1 : 0;
 }
-`.replace("MARK", String(RAISED_MARK.charCodeAt(0)));
+`;
 
 /** Starts a Python program, for `buildExecutable`. */
 export const PYTHON_MAIN: ProgramMain = {

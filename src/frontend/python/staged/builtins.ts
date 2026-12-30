@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's built-in functions and the modules of its library that evaluated programs use. */
 import { refuse } from "../diagnostics.js";
+import { bufferConstructor, isBuffer, snapshot, VIEW_CONSTRUCTOR } from "./buffers.js";
+import { conversion } from "./number-conversions.js";
 import type { Node } from "../syntax.js";
 import {
   attributeOf,
@@ -11,7 +13,7 @@ import {
   setAttribute,
 } from "./attributes.js";
 import { chosen } from "./branches.js";
-import { exact, type NumberConstant, summed, toInteger } from "./arithmetic.js";
+import { type NumberConstant, summed } from "./arithmetic.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
@@ -21,15 +23,13 @@ import { indexOf } from "./items.js";
 import { counting, gathered, iteratorOf, iterValue, nextValue, valuesOf } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
-import { calledLater, repeated } from "./scalars.js";
+import { calledLater } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { hasKeyFunction, keyBy, sorted } from "./sorting.js";
-import { fixed, formatted, joined, reprOf, textOf } from "./text.js";
+import { fixed, formatted, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
   bool,
-  bytes,
-  byteUnit,
   type Builtin,
   type Descriptor,
   DictObject,
@@ -211,15 +211,6 @@ function requireEnd(iterators: readonly IteratorObject[], ended: number, at: Nod
   raise("ValueError", `zip() argument ${longer + 1} is longer than ${others}`, at);
 }
 
-const requireDigits = (text: string, at: Node): void => {
-  if (/(?![0-9])\p{Nd}/u.test(text)) refuse("a number in digits other than 0 to 9 is not supported", at);
-};
-
-const textWith = (run: Evaluator, text: string, value: Value, at: Node): Scalar =>
-  joined(run, [str(text), reprOf(run, value, at)]);
-
-const FLOAT = /^[-+]?([0-9]+(_[0-9]+)*\.?([0-9]+(_[0-9]+)*)?|\.[0-9]+(_[0-9]+)*)(e[-+]?[0-9]+(_[0-9]+)*)?$/;
-
 const setConstructor = (kind: "set" | "frozenset"): Signature<Call> =>
   takes([0, 1], (run, [values], at) => {
     if (kind === "frozenset" && values?.kind === "frozenset") return values;
@@ -277,8 +268,10 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     [0, 3],
     (run, [value = str(""), ...args], at, keywords) => {
       if (!args.length && !keywords.size) return textOf(run, value, at);
-      if (value.kind !== "bytes") return refuse("str with an encoding needs bytes here", at);
-      return run.callMethod(value, "decode", args, at, keywords);
+      if (!isBuffer(value)) return refuse("str with an encoding needs bytes here", at);
+      if (value.kind === "memoryview" && !value.check(at).contiguous)
+        return raise("TypeError", "decoding to str: need a bytes-like object, memoryview found", at);
+      return run.callMethod(snapshot(value, at), "decode", args, at, keywords);
     },
     "encoding",
     "errors",
@@ -293,43 +286,14 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       : refuse("only a number known at compile time is supported here", at),
   ),
   ord: takes(1, (_, [value], at) => {
-    const letters = [...(value?.kind === "bytes" ? value.value : name(value, at))];
+    const letters = [...(value?.kind === "bytes" || value?.kind === "bytearray" ? value.value : name(value, at))];
     if (letters.length !== 1)
       raise("TypeError", `ord() expected a character, but string of length ${letters.length} found`, at);
     return int(letters[0]!.codePointAt(0)!);
   }),
   repr: takes(1, (run, [value], at) => reprOf(run, value!, at)),
-  int: takes(
-    [0, 1],
-    orMethod("int", (run, [value], at) => {
-      if (value?.kind === "str") {
-        requireDigits(value.value, at);
-        if (!/^\s*[-+]?[0-9]+(_[0-9]+)*\s*$/.test(value.value))
-          return run.raiseText("ValueError", textWith(run, "invalid literal for int() with base 10: ", value, at), at);
-        return exact(Number(value.value.replaceAll("_", "")), at);
-      }
-      const given = number("int()", value, at);
-      if (isConstant(given)) return toInteger(Number(given.value), Math.trunc, at);
-      return typeName(given) === "int" ? given : calledLater(run.residual, "int", "int", [given]);
-    }),
-  ),
-  float: takes(
-    [0, 1],
-    orMethod("float", (run, [value = int(0)], at) => {
-      if (value.kind === "str") {
-        requireDigits(value.value, at);
-        const text = value.value.trim().toLowerCase();
-        const [, sign, name] = /^([-+]?)(inf|infinity|nan)$/.exec(text) ?? [];
-        const known = name && (name === "nan" ? NaN : sign === "-" ? -Infinity : Infinity);
-        if (known === undefined && !FLOAT.test(text))
-          return run.raiseText("ValueError", textWith(run, "could not convert string to float: ", value, at), at);
-        return float((known as number | undefined) ?? Number(text.replaceAll("_", "")));
-      }
-      const given = number("float()", value, at);
-      if (isConstant(given)) return float(Number(given.value));
-      return typeName(given) === "float" ? given : calledLater(run.residual, "float", "float", [given]);
-    }),
-  ),
+  int: conversion("int"),
+  float: conversion("float"),
   bool: takes([0, 1], (run, [value = NONE], at) => truth(run, value, at)),
   abs: takes(
     1,
@@ -465,31 +429,9 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
           ) ?? refuse(`type() of a ${typeName(value!)} is not supported`, at)),
   ),
   NoneType: takes(0, () => NONE),
-  bytes: takes(
-    [0, 3],
-    (run, [source, ...args], at, keywords) => {
-      if (args.length || keywords.size) {
-        if (source?.kind !== "str" || (!args.length && !keywords.has("encoding")))
-          return refuse("bytes with an encoding needs a string here", at);
-        return run.callMethod(source, "encode", args, at, keywords);
-      }
-      if (!source) return bytes("");
-      if (source.kind === "bytes") return source;
-      if (source.kind === "str") return raise("TypeError", "string argument without an encoding", at);
-      if (source.kind === "int" || source.kind === "bool") {
-        if (Number(source.value) < 0) return raise("ValueError", "negative count", at);
-        return bytes(repeated("\0", source.value, at));
-      }
-      const units = run.iterate(source, at).map((item) => {
-        if (item.kind !== "int" && item.kind !== "bool") return refuse("bytes needs known integers here", at);
-        return byteUnit(item.value, "bytes", at);
-      });
-      return bytes(units.join(""));
-    },
-    "encoding",
-    "errors",
-  ),
-  bytearray: takes(0, (_, __, at) => refuse("bytearray() is not supported", at)),
+  bytes: bufferConstructor(false),
+  bytearray: bufferConstructor(true),
+  memoryview: VIEW_CONSTRUCTOR,
   issubclass: takes(2, (run, [type, wanted], at) => bool(isSubclassOf(run, type!, wanted!, at))),
   divmod: takes(2, (run, [left, right], at) =>
     tuple([operated(run, "//", left!, right!, at), operated(run, "%", left!, right!, at)]),

@@ -13,7 +13,7 @@
  */
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { literalStringText } from "../core/node-questions.js";
-import { probeElement, probeRead, type ReadProbe } from "./dynamic-read-probes.js";
+import { probeElement, probeRead, probeStringKey, type ReadProbe } from "./dynamic-read-probes.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -655,19 +655,6 @@ function primitivePinnedGet(
 const wellKnownKeyOf = (b: MemberAccessBuilders, { key, wellKnown }: MemberSite): WellKnownSymbolName | undefined =>
   wellKnown ?? wellKnownSymbolOf(key, b.definitions, (name) => constantKeyOf(b.definitions, name));
 
-/**
- * Whether the shared functions take the operands of `site`. The site itself writes the access with a well-known symbol,
- * which only it knows, by its definition, and the short one that a receiver or a key of a known kind leaves, whose kinds
- * the function would test again. (#8954) A key that is a Number leaves no short one: its site has the element of an
- * ordinary object ({@link elementOr}) and the function the rest.
- */
-const sharesOperands = (b: MemberAccessBuilders, site: MemberSite): boolean =>
-  b.sharesComputedAccess &&
-  (site.guarded ?? false) === b.guardsKeys &&
-  b.kindsOf(site.recv).length > 1 &&
-  (b.kindsOf(site.key).length > 1 || hasElementArm(b, site)) &&
-  wellKnownKeyOf(b, site) === undefined;
-
 /** Whether `site` may name an element of an ordinary object by a Number, and no proxy and no TypedArray's element. */
 const hasElementArm = (b: MemberAccessBuilders, { recv, key, mode }: MemberSite): boolean =>
   b.kindsOf(key).includes("number") &&
@@ -699,26 +686,30 @@ export const computedMemberAccess = (b: MemberAccessBuilders, site: MemberSite, 
 
 function generalAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] {
   const { instr, recv, key, mode } = site;
+  const local = (probe = false) => writtenMemberAccess(b, site, probe)(result);
+  if (
+    !b.sharesComputedAccess ||
+    (site.guarded ?? false) !== b.guardsKeys ||
+    b.kindsOf(recv).length < 2 ||
+    wellKnownKeyOf(b, site) !== undefined
+  )
+    return local();
+
+  const kinds = b.kindsOf(key);
+  const probe = probeStringKey(b, site, kinds);
+  // A numeric key keeps its ordinary element arm before the shared access.
+  if (kinds.length < 2 && !hasElementArm(b, site)) return local(probe);
   const call = (shared: OrdinaryMemberAccess, ...value: IrValueId[]) => {
     const other: Arm = (r) => [sharedMemberCall(instr, shared, [recv, key, ...value], r)];
-    // A likely word lookup can avoid dispatching on a numeric index. The
-    // normal probe checks the current string and ordinary data property.
-    const kinds = b.kindsOf(key);
-    const word =
-      kinds.includes("string") &&
-      (b.testedKey?.(key) || kinds.every((kind) => kind === "string" || kind === "undefined"));
-    if (shared === "get" && !site.guarded && word)
-      return probeRead(b, "js.object.try-read-own-data", recv, key, other)(result);
+    if (probe) return probeRead(b, "js.object.try-read-own-data", recv, key, other)(result);
     return kinds.length === 1 ? elementOr(b, site, other, result) : other(result);
   };
-  if (sharesOperands(b, site)) {
-    if (mode.kind === "read" && mode.receiver === undefined) return call("get");
-    if (mode.kind === "write" && mode.failure !== "answer") return call(`set_${mode.failure}`, mode.value);
-  }
-  return writtenMemberAccess(b, site)(result);
+  if (mode.kind === "read" && mode.receiver === undefined) return call("get");
+  if (mode.kind === "write" && mode.failure !== "answer") return call(`set_${mode.failure}`, mode.value);
+  return local();
 }
 
-/** On the shared read, try an ordinary receiver and a key already represented by a string.
+/** On an early probe, try an ordinary receiver and a key already represented by a string.
  * On a miss keep key conversion, excluded-name checks and the prototype walk in the fallback. */
 function writtenMemberAccess(b: MemberAccessBuilders, site: MemberSite, early = false): Arm {
   const full: Arm = (r) => memberAccess(b, site, computedAccess(b, site, early), r);
