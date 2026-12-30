@@ -1,10 +1,11 @@
 {
   "id": "10539",
   "assignee": "ttraenkler/codex",
-  "requested_by": "ttraenkler/codex",
-  "status": "in-progress",
+  "requested_by": "git@thomas.traenkler.com",
+  "status": "done",
   "branch": "codex/10539-enumeration",
   "claimed_at": "2026-12-29T23:20:56Z",
-  "updated_at": "2026-12-29T23:20:56Z",
-  "write_id": "29107-imoctjm5"
+  "updated_at": "2026-12-30T00:42:53Z",
+  "write_id": "83199-x8rjidp2",
+  "released_at": "2026-12-30T00:42:53Z"
 }
