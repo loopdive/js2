@@ -138,6 +138,7 @@ export interface SealedView {
 }
 
 export interface SealedFacts extends SealedView {
+  readonly fixedElements: ProvenArrays["fixedElements"];
   readonly constructors: readonly SealedConstructor[];
   /** The code that a direct call, `new`, the read of a getter or the store of a setter runs, each with what holds in its body. */
   readonly bodies: ReadonlyMap<SealedCallable, SealedView>;
@@ -454,6 +455,7 @@ function factsWith(
   const areWorthStructs = !uses.areAll && (hasStructs || arrays.exist) && general.length <= mostGeneral;
   return {
     ...all,
+    fixedElements: arrays.fixedElements,
     constructors: constructors.all,
     bodies,
     holdsScalar(local) {
