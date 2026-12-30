@@ -89,6 +89,11 @@ guest thread would be waiting for itself. WASI polling can report queued data, r
 space and hangup. No host pipe is opened. CPython's vector I/O functions are enabled here
 because both the file and pipe implementations support multiple buffers in one request.
 
+`os.listdir(fd)` and `os.scandir(fd)` enumerate a guest directory through SDK 29's
+`fdopendir` and the guest's `fd_readdir`. CPython duplicates the descriptor, so
+closing the iterator leaves the caller's handle open. This also enables
+`os.fwalk` and the descriptor-based implementation of `shutil.rmtree`.
+
 The guest builds CPython's original `Modules/mmapmodule.c`. Anonymous and private
 maps have independent memory. Shared views of a file use ordinary guest storage
 outside the mapped ranges. Inside a range all file descriptors and contained
