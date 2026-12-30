@@ -537,7 +537,7 @@ type RealmErrorContract = RealmTypeErrorContract | typeof REALM_RANGE_ERROR | Re
  * A realm error's message: a constant, or (#7732) the instructions that write a message computed at run time into the
  * string value they are given.
  */
-type RealmErrorMessage = string | ((text: IrValueId) => IrInstr[]);
+export type RealmErrorMessage = string | ((text: IrValueId) => IrInstr[]);
 
 /** The error `contract` builds, with the string `text` as its message, into `error`. */
 function realmErrorValue(
@@ -599,7 +599,7 @@ export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
   realmError(b, REALM_TYPE_ERROR, message);
 
 /** A RangeError with `message` ({@link realmError}). */
-export const rangeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
+export const rangeError = (b: RealmErrorBuilders, message: RealmErrorMessage): IrInstr[] =>
   realmError(b, REALM_RANGE_ERROR, message);
 
 /** An Error with `message` ({@link realmError}). */
