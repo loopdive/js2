@@ -11,11 +11,6 @@
 scene-view {
   border: 1px solid var(--line);
 }
-.no-picture {
-  padding: 24px;
-  background: var(--bg);
-  color: var(--fg-soft);
-}
 .stage + .error {
   margin-top: 16px;
 }

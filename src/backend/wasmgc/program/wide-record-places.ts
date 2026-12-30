@@ -28,7 +28,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { type CodeEntry, type Packed, type PackedCode, withChangedLists } from "../../../wasm/physical/packed-code.js";
 import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { literalKeyRows, literalName } from "./literal-property-key.js";
+import { literalKeyRows, literalName, nativeWtf16LiteralData } from "./literal-property-key.js";
 import { type KeyRow, setKeyRows } from "./operand-start.js";
 import { accessLocals } from "./wide-record-access.js";
 import { comparable, hasRow, matchesReference, PLACE, rowOf, SHAPE, type WideLayout } from "./wide-record-layout.js";
@@ -146,6 +146,8 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
       n(0),
       objectNull(d.shape),
       objectNull(d.shape),
+      // A hint only. The reader always checks the live key and flags, even for an unknown initial hash.
+      nativeWtf16LiteralData(mod.globals[key], d.hashedString)?.hash ?? n(0),
       { op: "record.new", type: d.place },
     ];
     const place = globals.push({ name: "widePlace", type: nullableRef(d.place), mutable: false, init }) - 1;

@@ -9,8 +9,8 @@
   {
     "name": "Linear memory",
     "path": "fib",
-    "value": 114,
-    "label": "0.1 kB",
+    "value": 250,
+    "label": "0.3 kB",
     "jsUs": 98
   },
   {
@@ -93,8 +93,8 @@
   {
     "name": "Linear memory",
     "path": "string-hash",
-    "value": 11093,
-    "label": "11.1 kB",
+    "value": 11225,
+    "label": "11.2 kB",
     "jsUs": 238
   },
   {

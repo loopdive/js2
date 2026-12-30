@@ -54,7 +54,7 @@ export const FIXED = 18;
  * The two rows where the key was found last, the shape that an object got with the key last, and what is remembered of
  * the prototypes of arrays that lack the key: a root shape, of which only those fields count (`wide-record-array-keys.ts`).
  */
-export const PLACE = { last: 0, before: 1, next: 2, array: 3 } as const;
+export const PLACE = { last: 0, before: 1, next: 2, array: 3, hash: 4 } as const;
 
 /**
  * The shape a new record has, the one that gives its first row (the last one if none does), the last one it gets, what
@@ -173,6 +173,7 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
         field("before", i32, true),
         field("next", shape, true),
         field("array", shape, true),
+        field("hash", i32),
       ],
     },
     {

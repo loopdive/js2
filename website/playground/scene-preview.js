@@ -2,7 +2,6 @@
 import { ScenePlayer } from "../demos/python-scene/scene-player.js";
 import { SceneView } from "../demos/python-scene/scene-view.js";
 import "../demos/python-scene/scene-view.css";
-import { CanvasRenderer } from "./canvas-renderer.js";
 
 export class ScenePreview {
   #view = new SceneView();
@@ -18,7 +17,7 @@ export class ScenePreview {
     this.#notice.className = "scene-error";
     this.#notice.setAttribute("role", "alert");
     panel.replaceChildren(view, this.#notice);
-    this.#ready = this.#open();
+    this.#ready = view.open();
     this.#ready
       .then(() =>
         this.#player.play(
@@ -35,20 +34,6 @@ export class ScenePreview {
       });
   }
 
-  async #open() {
-    const view = this.#view;
-    const useCanvas = () => {
-      if (!this.#stopped) view.useCanvas(CanvasRenderer);
-    };
-    try {
-      const device = await view.open();
-      if (this.#stopped) device.destroy();
-      else device.lost.then(useCanvas);
-    } catch {
-      useCanvas();
-    }
-  }
-
   notice(text) {
     this.#notice.textContent = text;
   }
@@ -62,7 +47,7 @@ export class ScenePreview {
   stop() {
     this.#stopped = true;
     this.#player.stop();
-    this.#view.renderer?.device?.destroy();
+    this.#view.close();
     this.#view.remove();
     this.#notice.remove();
   }

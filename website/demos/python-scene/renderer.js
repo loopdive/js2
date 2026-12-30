@@ -30,15 +30,20 @@ export class Renderer {
   static async create(canvas) {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error("This browser has no WebGPU here.");
-    return new Renderer(canvas, await adapter.requestDevice());
+    const device = await adapter.requestDevice();
+    // Safari on an iPhone gave a device, but no context (#10567).
+    const context = canvas.getContext("webgpu");
+    if (context) return new Renderer(context, device);
+    device.destroy();
+    throw new Error("This browser has no WebGPU for a canvas.");
   }
 
-  constructor(canvas, device) {
-    this.canvas = canvas;
+  constructor(context, device) {
+    this.canvas = context.canvas;
     this.device = device;
-    this.context = canvas.getContext("webgpu");
+    this.context = context;
     this.format = navigator.gpu.getPreferredCanvasFormat();
-    this.context.configure({ device, format: this.format, alphaMode: "opaque" });
+    context.configure({ device, format: this.format, alphaMode: "opaque" });
     this.frame = device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.shadows = this.#texture([SHADOW_SIZE, SHADOW_SIZE], DEPTH);
     this.smooth = device.createSampler({ magFilter: "linear", minFilter: "linear" });
