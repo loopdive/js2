@@ -758,3 +758,12 @@ footer {
     gap: 12px;
   }
 }
+.diagram-title {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-faint);
+  margin: 0 0 28px;
+}

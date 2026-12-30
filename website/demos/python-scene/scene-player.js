@@ -55,6 +55,9 @@ export class ScenePlayer {
   #running;
   /** After an error of its own the program stands still, and the next version goes on from there. */
   #isHalted = false;
+  /** Its first frame is drawn even out of view, so that the picture is there when somebody comes back. */
+  #isNew = false;
+
   /** The things of the next frame, or undefined if there is no program or its answer came too late. */
   async frame(moment, buffer) {
     const runner = this.#running;
@@ -88,6 +91,7 @@ export class ScenePlayer {
       this.#running?.stop();
       this.#running = runner;
       this.#isHalted = false;
+      this.#isNew = true;
       this.#texts = new Map(started.texts);
       this.#look = { isBox: started.box, isLitFromMiddle: started.middle };
       return started;
@@ -97,26 +101,36 @@ export class ScenePlayer {
     }
   }
 
-  /** Keep the clock and camera across swaps. A hidden tab resumes where it left off. */
+  /**
+   * Keep the clock and camera across swaps. A hidden tab, and a view that is scrolled away, resumes where it left off.
+   * `onFrame` gets the frame and a clock that stands still meanwhile.
+   */
   async play(view, isGround, onFrame) {
     let buffer = new ArrayBuffer(0);
     let before = performance.now();
     let time = 0;
+    let rested = 0;
     while (!this.#stopped) {
       const now = await new Promise(requestAnimationFrame);
-      const step = Math.min(Math.max(now - before, 0) / 1000, 1 / 20);
+      const passed = Math.max(now - before, 0);
       before = now;
-      if (!view.clientWidth || !view.clientHeight || !this.#running || this.#isHalted) continue;
+      const isSeen = view.clientWidth && view.clientHeight && (view.isInView || this.#isNew);
+      if (!isSeen || !this.#running || this.#isHalted) {
+        rested += passed;
+        continue;
+      }
+      const step = Math.min(passed / 1000, 1 / 20);
       time += step;
       const frame = await this.frame({ time, step, pointer: view.pointerIn(isGround()) }, buffer);
       // A runner that was replaced has taken the buffer with it.
       buffer = frame?.buffer ?? new ArrayBuffer(0);
       if (!frame) continue;
+      this.#isNew = false;
       if (!frame.error) {
         for (const [place, text] of frame.texts) this.#texts.set(place, text);
         view.show(frame, this.#texts, this.#look, step);
       }
-      onFrame(frame, now);
+      onFrame(frame, now - rested);
     }
   }
 

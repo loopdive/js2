@@ -7,7 +7,7 @@ import { type NativeModule, NativeUnsupportedError } from "../decode-module.js";
 import { functionToLlvm, type ModuleNames } from "../function-to-llvm.js";
 import { LLVM_TYPES } from "../llvm-constants.js";
 import { defineFunction } from "../llvm-definitions.js";
-import { BRANCH_WEIGHTS, libraryFor } from "../llvm-library.js";
+import { branchWeights, libraryFor } from "../llvm-library.js";
 import { resultType } from "../signature-text.js";
 import { WASI_FUNCTIONS } from "../wasi-c.js";
 import { exceptionCells } from "./border.js";
@@ -53,7 +53,7 @@ export function moduleText(
     functions,
     ...tailCalls.text(),
     WIDE_PRODUCT,
-    ...BRANCH_WEIGHTS,
+    ...branchWeights(2000),
   ].join("\n")}\n`;
   return { text, cells };
 }
