@@ -18,7 +18,7 @@ import { getDefaultEnvironment } from "../env.js";
 import { ts } from "../ts-api.js";
 import type { PackageErrors } from "./package-errors.js";
 import { searchArguments, searchFunction, type SearchCall } from "./cjs-search.js";
-import { throwRequestError } from "./cjs-request-error.js";
+import { throwRequestError } from "../shared/cjs-request-error.js";
 import { CACHE_SPECIFIER, ModuleCache } from "./cjs-module-cache.js";
 import { requestValues, type RequestContext } from "./cjs-request-values.js";
 import { parseModule } from "./module-specifiers.js";

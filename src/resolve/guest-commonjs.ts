@@ -12,8 +12,8 @@ import {
   GUEST_PACKAGES,
   WRITTEN_MODULES,
 } from "../node-library/generated/commonjs.js";
-import { projectGuestFilename } from "../resolve/keyed-project-graph.js";
-import { parseModule } from "../resolve/module-specifiers.js";
+import { projectGuestFilename } from "./keyed-project-graph.js";
+import { parseModule } from "./module-specifiers.js";
 import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 import { commonJsWrapper } from "./commonjs-wrapper.js";
 import { embeddedModules } from "./guest-data.js";

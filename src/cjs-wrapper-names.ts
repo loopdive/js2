@@ -80,6 +80,24 @@ export function memberName(node: ts.Node): string | undefined {
   return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
 }
 
+export function isAccess(node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
+  return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+}
+
+export function pathsAccess(access: ts.Node) {
+  const member = access.parent;
+  if (isAccess(member) && member.expression === access && memberName(member) === "paths" && !ts.isOptionalChain(member))
+    return member;
+}
+
+/** A direct paths call reads resolve without escaping or replacing it. */
+export function searchAccess({ what, node, isCallee }: UnsupportedUse) {
+  if (what !== "require.resolve") return;
+  if (isCallee) return ts.isCallExpression(node.parent) && node.parent.arguments.length === 2 ? node : undefined;
+  const member = pathsAccess(node.parent);
+  if (member && isComputedCall(member)) return node.parent;
+}
+
 /** Whether `node` is the wrapper's `name`, or the file's own `var` for it. */
 export function isWrapperName(node: ts.Node, name: WrapperName, source: ts.SourceFile): node is ts.Identifier {
   if (!ts.isIdentifier(node) || node.text !== name || isNonReferenceName(node)) return false;

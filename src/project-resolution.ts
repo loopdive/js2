@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as path from "path";
-import { guestCommonJs } from "./compiler/guest-commonjs.js";
+import { guestCommonJs } from "./resolve/guest-commonjs.js";
 import type { CompileOptions } from "./index.js";
 import type { PackageFailure } from "./resolve/package-errors.js";
 import { projectGuestFilename } from "./resolve/keyed-project-graph.js";

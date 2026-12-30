@@ -69,3 +69,5 @@ Arbitrary runtime discovery, native addons and general resolver options
 remain outside these checks. Multiple createRequire calls in the same ES
 file currently share its synthetic record. The test runner implements its
 own parent property and does not model the full Module prototype.
+
+Regression coverage for parent chains and cache eviction in parents.cjs lives in `tests/issue-10547-commonjs-cache.test.ts`.

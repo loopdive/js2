@@ -65,3 +65,5 @@ the entry cycle, extra argument effects and a created require in an ES module.
 A static control program emitted byte-identical Wasm on both targets. With
 the compact HTTP loader from issue 10545, both workerd builds matched Node
 on all 17 requests, including alternating handlers with independent state.
+
+Regression coverage for computed requests and argument effects in computed.cjs lives in `tests/issue-10547-commonjs-cache.test.ts`.

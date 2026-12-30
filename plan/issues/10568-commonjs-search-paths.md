@@ -45,3 +45,5 @@ HTTP loader change, both backends match Node on 27 requests each.
 Search lists are limited to linked directories. The guest omits machine
 specific global search paths. Unbounded requests and changes to an
 unlinked directory remain unsupported.
+
+Regression coverage for custom search paths in search.cjs and search.mjs lives in `tests/issue-10547-commonjs-cache.test.ts`.

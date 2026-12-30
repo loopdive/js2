@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { threadedSource } from "./compiler/worker-programs.js";
-import type { CompileOptions } from "./index.js";
-import type { IrPathProgram } from "./ir-option/compile.js";
-import { resolveProject, type ResolvedProject } from "./project-resolution.js";
-import { projectGuestFilename } from "./resolve/keyed-project-graph.js";
-import { scriptLaunch } from "./shared/contracts/script-command.js";
-import { isWasiCommand } from "./target-profile.js";
+import { threadedSource } from "../compiler/worker-programs.js";
+import type { CompileOptions } from "../index.js";
+import type { IrPathProgram } from "./compile.js";
+import { resolveProject, type ResolvedProject } from "../project-resolution.js";
+import { projectGuestFilename } from "../resolve/keyed-project-graph.js";
+import { scriptLaunch } from "../shared/contracts/script-command.js";
+import { isWasiCommand } from "../target-profile.js";
 
 /** Node resolves Worker paths from cwd, independently of the importing module.
  * Only link real files inside the project. No host paths survive in the launch table. */

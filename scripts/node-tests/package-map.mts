@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
 import type { ProjectResolutionOptions } from "../../src/project-resolution.ts";
-import { isRequireMiss } from "../../src/resolve/cjs-request-error.ts";
+import { isRequireMiss } from "../../src/shared/cjs-request-error.ts";
 import type { PackageFailure } from "../../src/resolve/package-errors.ts";
 
 type Lookup = NonNullable<ProjectResolutionOptions["packageMap"]>;

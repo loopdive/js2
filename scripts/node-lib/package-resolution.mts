@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { requireStackSource } from "../../src/resolve/cjs-request-error.ts";
+import { requireStackSource } from "../../src/shared/cjs-request-error.ts";
 import { outlineOf } from "../../src/node-library/outline.ts";
 import { primordialsText } from "../../src/node-library/primordials.ts";
 import { wrap } from "../../src/node-library/library-text.ts";

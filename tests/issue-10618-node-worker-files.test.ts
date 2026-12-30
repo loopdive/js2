@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { resolveProject } from "../src/project-resolution.js";
-import { withWorkerFiles } from "../src/project-workers.js";
+import { withWorkerFiles } from "../src/ir-option/project-workers.js";
 import { runCommand } from "../src/threads.js";
 import { compileProjectApart } from "./helpers/child-compile.js";
 

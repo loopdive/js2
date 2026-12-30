@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { commonJsWrapper } from "../../src/compiler/commonjs-wrapper.ts";
+import { commonJsWrapper } from "../../src/resolve/commonjs-wrapper.ts";
 import { own } from "../../src/node-library/library-text.ts";
 import type { NodeLibrary } from "../node-lib/lib-source.mts";
 import { sourceFacts, type SourceFacts } from "./source-facts.mts";

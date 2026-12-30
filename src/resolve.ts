@@ -10,7 +10,7 @@ import {
 } from "./cjs-standalone-env-fold.js";
 import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
-import { isRequireMiss } from "./resolve/cjs-request-error.js";
+import { isRequireMiss } from "./shared/cjs-request-error.js";
 import {
   type ExportConditions,
   COMMAND_CONDITIONS,

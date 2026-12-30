@@ -4,7 +4,7 @@ import { lookupDirectories, lookupPaths } from "./cjs-lookup-paths.js";
 import { unwrittenBindingOf } from "../ir/analysis/ast-scope.js";
 import * as path from "path";
 import { getDefaultEnvironment } from "../env.js";
-import { isComputedCall, memberName, type UnsupportedUse } from "../cjs-wrapper-names.js";
+import { isAccess, isComputedCall, memberName, pathsAccess } from "../cjs-wrapper-names.js";
 import { ts } from "../ts-api.js";
 import { pathsArgument, requestValues, requestDirectories, type RequestContext } from "./cjs-request-values.js";
 
@@ -15,26 +15,6 @@ export interface SearchCall {
   lists?: readonly string[][];
   /** A mutable lookup list, checked one directory at a time in runtime order. */
   individual?: boolean;
-}
-
-/** A direct paths call reads resolve without escaping or replacing it. */
-export function searchAccess({ what, node, isCallee }: UnsupportedUse) {
-  if (what !== "require.resolve") return;
-  if (isCallee) return ts.isCallExpression(node.parent) && node.parent.arguments.length === 2 ? node : undefined;
-  const access = node.parent;
-  const member = access.parent;
-  if (
-    isAccess(member) &&
-    member.expression === access &&
-    memberName(member) === "paths" &&
-    isComputedCall(member) &&
-    !ts.isOptionalChain(member)
-  )
-    return access;
-}
-
-function isAccess(node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
-  return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 }
 
 // A caller may change a list returned by resolve.paths. Gather possible bases,
@@ -66,12 +46,10 @@ function bases(list: ts.Identifier, context: RequestContext) {
 
 export function searchCall(access: ts.Node, context: RequestContext): SearchCall | undefined {
   if (!isAccess(access) || memberName(access) !== "resolve" || ts.isOptionalChain(access)) return;
-  const next = access.parent;
-  const paths =
-    isAccess(next) && next.expression === access && memberName(next) === "paths" && !ts.isOptionalChain(next);
-  const callee = paths ? next : access;
+  const paths = pathsAccess(access);
+  const callee = paths ?? access;
   if (!isComputedCall(callee)) return;
-  return searchArguments(callee.parent, paths, context);
+  return searchArguments(callee.parent, !!paths, context);
 }
 
 /** Extracted methods have the same arguments as calls through require.resolve. */

@@ -72,3 +72,5 @@ identifies builtin names. The lookup stack records the immediate file.
 Full parent chains and runtime discovery of computed file names remain
 open. The full test-require-resolve.js graph still reports missing
 module and computed requests.
+
+Regression coverage for unknown built-ins and missing files in errors.cjs lives in `tests/issue-10547-commonjs-cache.test.ts`.

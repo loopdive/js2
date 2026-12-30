@@ -18,7 +18,6 @@ import { cjsExportNames } from "../cjs-export-names.js";
 import type { ImportChoices } from "./node-import-arguments.js";
 import { NodeDynamicImports } from "./node-dynamic-imports.js";
 import { guestImportEdits } from "./guest-imports.js";
-import { searchAccess } from "./cjs-search.js";
 import { ComputedRequests, computedCalls } from "./cjs-computed-require.js";
 import { cacheSource, CACHE_SPECIFIER, ModuleCache } from "./cjs-module-cache.js";
 import { CreatedRequire } from "../cjs-created-require.js";
@@ -46,7 +45,7 @@ import {
   wrapperEdits,
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
-import { memberName, wrapperNames } from "../cjs-wrapper-names.js";
+import { memberName, searchAccess, wrapperNames } from "../cjs-wrapper-names.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";

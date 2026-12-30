@@ -3,7 +3,7 @@
 import * as path from "path";
 import { packageErrorSource, type PackageErrors } from "./package-errors.js";
 import { EXPERIMENTAL_WARNING, REQUIRE_ADDRESS } from "../node-library/generated/commonjs.js";
-import { missingModule } from "./cjs-request-error.js";
+import { missingModule } from "../shared/cjs-request-error.js";
 import { getDefaultEnvironment } from "../env.js";
 import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 

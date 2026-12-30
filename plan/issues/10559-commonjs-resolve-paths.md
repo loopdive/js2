@@ -63,3 +63,5 @@ With the compact HTTP loader from 10545, both WasmGC and Linear matched
 Node on 23 requests to a persistent workerd server with no_nodejs_compat.
 A failed JSON load was repeated after a lookup miss and the server kept
 its previous state. Unbounded input and custom lookup paths remain open.
+
+Regression coverage for computed resolution without evaluation in dynamic-lookup.cjs lives in `tests/issue-10547-commonjs-cache.test.ts`.

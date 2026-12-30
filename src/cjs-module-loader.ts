@@ -12,12 +12,12 @@
 // A file that ES modules evaluate at the right moment anyway needs no function of its own. The graph is built in
 // `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
 
-import { searchAccess } from "./resolve/cjs-search.js";
-import { invalidRequire, throwRequestError } from "./resolve/cjs-request-error.js";
+import { invalidRequire, throwRequestError } from "./shared/cjs-request-error.js";
 import type { ModuleCache } from "./resolve/cjs-module-cache.js";
 import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
 import {
   requireCall,
+  searchAccess,
   type RequireCall,
   type UnsupportedUse,
   type WrapperNames,

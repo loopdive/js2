@@ -4,7 +4,7 @@
 
 import * as path from "path";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import { invalidRequire } from "./cjs-request-error.js";
+import { invalidRequire } from "../shared/cjs-request-error.js";
 import { getDefaultEnvironment } from "../env.js";
 import type { ModuleResolver } from "../resolve.js";
 import { virtualFilename } from "../shared/contracts/virtual-filename.js";

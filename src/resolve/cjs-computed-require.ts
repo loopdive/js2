@@ -2,9 +2,9 @@
 /** Link a finite set of computed requests to the ordinary lazy CommonJS loaders. */
 import * as path from "path";
 import { applyEdits, freshName, replacement, type TextEdit } from "../cjs-module-loader.js";
-import { memberName, requireCall, type WrapperNames } from "../cjs-wrapper-names.js";
+import { memberName, requireCall, searchAccess, type WrapperNames } from "../cjs-wrapper-names.js";
 import type { ts } from "../ts-api.js";
-import { searchAccess, searchCall, searchFunction } from "./cjs-search.js";
+import { searchCall, searchFunction } from "./cjs-search.js";
 import { CACHE_SPECIFIER, type ModuleCache } from "./cjs-module-cache.js";
 import { lookupCall, requestValues, type RequestContext } from "./cjs-request-values.js";
 import type { projectGuestPaths } from "./keyed-project-graph.js";

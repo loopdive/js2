@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { Buffer } from "node:buffer";
-import { parseModule } from "../resolve/module-specifiers.js";
+import { parseModule } from "./module-specifiers.js";
 import { guestEsModule, GuestModuleSyntaxError } from "./guest-esm.js";
 
 type Template = NonNullable<ReturnType<typeof guestEsModule>>;
