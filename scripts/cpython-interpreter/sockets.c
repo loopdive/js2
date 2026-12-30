@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // libc socket options, WASI stream I/O and poll readiness share the open description.
 #include <sys/socket.h>
+#include "streams.h"
 #include "sockets.h"
 #include "datagrams.h"
 #include "pipes.h"
@@ -9,7 +10,14 @@
 #include <limits.h>
 #include <string.h>
 
+static int option(void *to, socklen_t *length, const void *value, size_t size) {
+  if (*length > size) *length = size;
+  memcpy(to, value, *length);
+  return 0;
+}
+
 int getsockopt(int fd, int level, int name, void *value, socklen_t *length) {
+  JS2_DESCRIPTORS();
   const struct guest_socket *socket = js2_open_socket(fd, NULL);
   if (!socket) return -1;
   if (level != SOL_SOCKET) return socket_error(ENOPROTOOPT);
@@ -19,19 +27,28 @@ int getsockopt(int fd, int level, int name, void *value, socklen_t *length) {
     case SO_DOMAIN: result = AF_INET; break;
     case SO_PROTOCOL: result = socket->type == SOCK_STREAM ? IPPROTO_TCP : IPPROTO_UDP; break;
     case SO_ACCEPTCONN: result = socket->backlog != 0; break;
-    case SO_ERROR: result = 0; break; // connect always finishes synchronously
+    case SO_LINGER: return option(value, length, &socket->linger, sizeof(socket->linger));
+    case SO_ERROR:
+      result = socket->incoming && socket->incoming->reset ? ECONNRESET : 0;
+      if (result) socket->incoming->reset = false;
+      break;
     case SO_REUSEADDR: result = socket->reuse; break;
     default: return socket_error(ENOPROTOOPT);
   }
-  if (*length > sizeof(result)) *length = sizeof(result);
-  memcpy(value, &result, *length);
-  return 0;
+  return option(value, length, &result, sizeof(result));
 }
 
 int setsockopt(int fd, int level, int name, const void *value, socklen_t length) {
+  JS2_DESCRIPTORS();
   struct guest_socket *socket = js2_open_socket(fd, NULL);
   if (!socket) return -1;
-  if (level != SOL_SOCKET || name != SO_REUSEADDR) return socket_error(ENOPROTOOPT);
+  if (level != SOL_SOCKET) return socket_error(ENOPROTOOPT);
+  if (name == SO_LINGER) {
+    if (!value || length < sizeof(socket->linger)) return socket_error(EINVAL);
+    memcpy(&socket->linger, value, sizeof(socket->linger));
+    return 0;
+  }
+  if (name != SO_REUSEADDR) return socket_error(ENOPROTOOPT);
   if (!value || length < sizeof(int)) return socket_error(EINVAL);
   int reuse;
   memcpy(&reuse, value, sizeof(reuse));
@@ -49,28 +66,21 @@ __wasi_errno_t __wasi_sock_accept(__wasi_fd_t fd, __wasi_fdflags_t flags, __wasi
 
 __wasi_errno_t __wasi_sock_recv(__wasi_fd_t fd, const __wasi_iovec_t *parts, size_t count,
                                 __wasi_riflags_t flags, __wasi_size_t *read, __wasi_roflags_t *out) {
+  JS2_DESCRIPTORS();
   __wasi_fdflags_t mode;
   struct guest_socket *socket = js2_open_socket(fd, &mode);
   if (!socket) return errno;
   if (count > IOV_MAX || flags & ~(MSG_PEEK | MSG_WAITALL)) return __WASI_ERRNO_INVAL;
   *read = 0;
   *out = 0;
-  if (socket->type == SOCK_DGRAM) return js2_recv_packet(socket, mode, parts, count, flags, read, out, NULL);
+  if (socket->type == SOCK_DGRAM) return js2_recv_packet(fd, socket, mode, parts, count, flags, read, out, NULL);
   if (!socket->remote.sin_port) return __WASI_ERRNO_NOTCONN;
-  if (!socket->incoming) return 0;
-  if ((flags & MSG_WAITALL) && !(mode & __WASI_FDFLAGS_NONBLOCK) && !socket->incoming->writer_closed) {
-    // No other thread can fill the rest of the request while this one waits.
-    size_t available = socket->incoming->length;
-    for (size_t i = 0; i < count; ++i) {
-      if (parts[i].buf_len > available) return __WASI_ERRNO_DEADLK;
-      available -= parts[i].buf_len;
-    }
-  }
-  return js2_pipe_read(socket->incoming, mode, parts, count, read, flags & MSG_PEEK);
+  return js2_pipe_read(fd, &socket->incoming, mode, parts, count, read, flags);
 }
 
 __wasi_errno_t __wasi_sock_send(__wasi_fd_t fd, const __wasi_ciovec_t *parts, size_t count,
                                 __wasi_siflags_t flags, __wasi_size_t *written) {
+  JS2_DESCRIPTORS();
   __wasi_fdflags_t mode;
   struct guest_socket *socket = js2_open_socket(fd, &mode);
   if (!socket) return errno;
@@ -78,10 +88,11 @@ __wasi_errno_t __wasi_sock_send(__wasi_fd_t fd, const __wasi_ciovec_t *parts, si
   if (!socket->remote.sin_port) return __WASI_ERRNO_NOTCONN;
   if (socket->type == SOCK_DGRAM) return js2_send_packet(socket, &socket->remote, parts, count, written);
   if (!socket->outgoing) return __WASI_ERRNO_PIPE;
-  return js2_pipe_write(socket->outgoing, mode, parts, count, written, false);
+  return js2_pipe_write(fd, &socket->outgoing, mode, parts, count, written, false);
 }
 
 __wasi_errno_t __wasi_sock_shutdown(__wasi_fd_t fd, __wasi_sdflags_t how) {
+  JS2_DESCRIPTORS();
   struct guest_socket *socket = js2_open_socket(fd, NULL);
   if (!socket) return errno;
   if (socket->type != SOCK_STREAM) return __WASI_ERRNO_NOTSUP;

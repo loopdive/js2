@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { RunningInterpreter } from "../../../src/compiler/python-interpreter/instance.ts";
+import { interpreterMemory } from "../../../src/link/shared-snapshot.ts";
 
 export const VERSION = "3.14.6";
 export const REQUEST_BYTES = 256;
@@ -60,14 +61,20 @@ export function testRuntime(directory, interpreter) {
     for (const name of readFileSync(list, "utf8").trim().split(/\s+/)) extensions.set(name, read(name + ".so"));
   }
   const binary = read("interpreter.wasm");
-  const library = (interpreter === undefined ? asset : read)("interpreter-library.json.br");
+  // The threaded ABI has its own sysconfig and threading capabilities.
+  const bundled = interpreter !== undefined || (directory !== undefined && interpreterMemory(binary));
+  const library = (bundled ? read : asset)("interpreter-library.json.br");
   const prelinked =
     interpreter === undefined ? undefined : { interpreterSha256: digest(binary), librarySha256: digest(library) };
   return { binary, library, extensions, prelinked };
 }
 
-export async function snapshot(files, directory, interpreter) {
-  const { binary, library, extensions, prelinked } = testRuntime(directory, interpreter);
+export function snapshot(files, directory, interpreter) {
+  return programSnapshot(testRuntime(directory, interpreter), files, new URL("./driver.py", import.meta.url));
+}
+
+/** The CPython suite and the standalone guest checks use the same startup and bytecode cache. */
+export async function programSnapshot({ binary, library, extensions, prelinked }, files, source) {
   const runtime = await RunningInterpreter.open(binary);
   const bundled = JSON.parse(brotliDecompressSync(library).toString());
   // Keep the configuration and platform modules that only the WASI build provides.
@@ -79,7 +86,7 @@ export async function snapshot(files, directory, interpreter) {
   }
   for (const [path, data] of files) runtime.addFile(LIBRARY + path, data);
   runtime.start(new Map([...extensions].map(([name, data]) => [LIBRARY + name + ".so", data])));
-  runtime.addFile("program/main.py", readFileSync(new URL("./driver.py", import.meta.url)));
+  runtime.addFile("program/main.py", readFileSync(source));
   const address = runtime.addFile("program/request", new Uint8Array(REQUEST_BYTES));
   runtime.setMain("/program/main.py");
   const saved = await runtime.withBytecode([]);
