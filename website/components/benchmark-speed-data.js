@@ -161,7 +161,21 @@ const evalRows = ({ programs }) =>
     })),
   );
 
-/** Every series: its published file, and how it becomes rows. */
+/** (#10567) Python programs, relative to CPython. */
+const pythonRows = ({ programs }) =>
+  programs.flatMap(({ title, times: { cpython, ...compiled } }) =>
+    Object.entries(compiled).map(([target, { cold, warm }]) => ({
+      program: title,
+      build: labelOf(target),
+      warm: relative(cpython.warm, warm),
+      cold: relative(cpython.cold, cold),
+    })),
+  );
+
+/**
+ * Every series: its published file, and how it becomes rows. `baseline` is what the speeds are relative to unless that is
+ * JavaScript. A series that `showsAll` does not depend on what the visitor chooses.
+ */
 export const SERIES = {
   acorn: { file: "acorn-benchmark.json", rows: acornRows },
   octane: { file: "octane.json", rows: octaneRows },
@@ -169,6 +183,7 @@ export const SERIES = {
   small: { file: "latest.json", rows: smallProgramRows },
   eval: { file: "runtime-eval.json", rows: evalRows },
   wasmtime: { file: "wasm-host-wasmtime-hot-runtime.json", rows: wasmtimeRows },
+  python: { file: "python.json", rows: pythonRows, baseline: "CPython", showsAll: true },
 };
 
 /** A program is near V8 when it reaches at least a third of its speed, warm. */
