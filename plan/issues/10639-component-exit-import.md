@@ -56,8 +56,9 @@ hold the Error family. Quality: one reader and one throw, each without a second 
 
 - Same status and output on all three for a print, an uncaught error, a rejection nobody handles, `process.exit(3)` and
   `process.exitCode`. Module and component agree.
-- 35 further programs, among them 16 that replace or delete `console` or its `log`: the branch agrees with `1b99869f7`.
+- 36 further programs, among them 16 that replace or delete `console` or its `log`: the branch agrees with `1b99869f7`.
 - `tests/issue-10639-errors-without-a-realm.test.ts`: 10 of 10; 8 of them fail on `12f66bacb`.
+- The command line gives the same bytes without and with `--cache-dir`, on the first and the second build.
 - Sizes in bytes on WASI, before and after: `hello` 3,161 and a class that extends `Error` 61,165 are unchanged; `throw 5`
   6,109 to 6,841; print and `throw "p"` 3,679 to 4,406; `new Array(-1)` 28,851 to 28,932.
 
