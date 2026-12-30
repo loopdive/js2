@@ -11,6 +11,8 @@ import type {
   IrUnitId,
 } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
+import { sourceRunsDynamicCode, sourceMayWriteUnspelledMember } from "../../shared/intrinsic-prototype-writes.js";
+import { makesRealms } from "../realm/realm-entry.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
@@ -102,8 +104,7 @@ export interface ProgramObjectFacts {
   readonly needs?: RealmNeeds;
   /** (#10174) Whether the program's own code leaves the methods of `String.prototype` as they are. */
   readonly keepsStringMethods?: boolean;
-  /** Both own-property tests still inherit the realm's call method, subject to the prototype-link check. */
-  readonly keepsOwnPropertyCalls?: boolean;
+  readonly objectMethods?: { readonly keys: boolean; readonly ownPropertyCalls: boolean };
 }
 
 type WholeProgramInput = Pick<
@@ -141,18 +142,28 @@ export function programObjectFacts(
   const own = new Set(ownSources(sourceFiles));
   const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
   const { builtIns } = known.types.flow;
+  const intactLibraries = sourcesOfLibraries(sourceFiles).every(leavesBuiltIns);
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
     needs: realmNeeds(known.types, sourceFiles),
     keepsStringMethods: builtIns.keepsMethods("String.prototype"),
-    keepsOwnPropertyCalls:
-      sourcesOfLibraries(sourceFiles).every(leavesBuiltIns) &&
-      builtIns.keepsMethods("Function.prototype", ["call"]) &&
-      OWN_PROPERTY_TESTS.every(
-        (name) =>
-          builtIns.keepsMethods("Object.prototype", [name]) &&
-          builtIns.keepsMethods("Object.prototype." + name, ["call"]),
-      ),
+    objectMethods: {
+      // The flow follows local aliases. Other realms and code compiled from text are outside it.
+      keys:
+        intactLibraries &&
+        !makesRealms(sourceFiles) &&
+        !sourceFiles.some((file) => sourceRunsDynamicCode(file) || sourceMayWriteUnspelledMember(file)) &&
+        builtIns.keepsMethods("Object") &&
+        known.keepsObjectStatics,
+      ownPropertyCalls:
+        intactLibraries &&
+        builtIns.keepsMethods("Function.prototype", ["call"]) &&
+        OWN_PROPERTY_TESTS.every(
+          (name) =>
+            builtIns.keepsMethods("Object.prototype", [name]) &&
+            builtIns.keepsMethods("Object.prototype." + name, ["call"]),
+        ),
+    },
   };
   if (!known.hasLayouts) return uses;
   const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
