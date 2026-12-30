@@ -3,7 +3,7 @@ import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { PREPARED_FOR_IN_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { calledIntrinsic } from "../core/node-questions.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { MemberAccessBuilders } from "./dynamic-member-access.js";
+import { computedMemberAccess, type MemberAccessBuilders } from "./dynamic-member-access.js";
 import { sharedMemberCall } from "./dynamic-shared-member-access.js";
 import { readProbe } from "./dynamic-read-probes.js";
 import { isRuntimeCall } from "./dynamic-realm-calls.js";
@@ -109,21 +109,29 @@ export function loopReadPairs(b: MemberAccessBuilders, isLoopIndex: (key: IrValu
     // A snapshot read on a polymorphic receiver can leave a full type
     // dispatch inside the loop, even when its key is known to be a string.
     const shared = first.kind === "call" && b.sharesComputedAccess && kinds.length > 1;
-    const get = (result: IrValueId) =>
-      shared ? [sharedMemberCall(next, "get", [next.recv, next.key], result)] : lower({ ...next, result });
+    const fallback = (read: LoopRead) => (result: IrValueId) => {
+      if (read.kind === "dyn.member_get") {
+        const { recv, key } = read;
+        if (shared) return [sharedMemberCall(read, "get", [recv, key], result)];
+        // Both keys reload a numeric slot. Repeat the full Get on a miss,
+        // including the TypedArray path, without probing dense storage again.
+        if (probe === "js.object.dense-element")
+          return computedMemberAccess(b, { instr: read, recv, key, mode: { kind: "read", denseMiss: true } }, result);
+      }
+      return lower({ ...read, result });
+    };
     if ((first.kind === "call" && !b.objects.localRecords) || forcesMiss()) {
       // Keep the same fallback even when there is no local probe.
-      if (shared) expansions.set(next, () => get(next.result!));
+      if (shared) expansions.set(next, () => fallback(next)(next.result!));
       return;
     }
     const { check, answer, miss } = readProbe(b, probe, next.recv, key);
     for (const read of [first, next]) {
       expansions.set(read, () => {
-        const fallback = read === next ? get : (result: IrValueId) => lower({ ...read, result });
         const guarded =
           read.kind === "call"
-            ? b.branch(miss, fallback, (r) => [booleanConst(true, r)], read.result!, BOOLEAN)
-            : answer(fallback, read.result!);
+            ? b.branch(miss, fallback(read), (r) => [booleanConst(true, r)], read.result!, BOOLEAN)
+            : answer(fallback(read), read.result!);
         return [...atPlaceOf(read, read === first ? [...check, guarded] : [guarded])];
       });
     }

@@ -73,6 +73,14 @@ list[0] = { valueOf: function () { list[1] = 77; return 3; } }; put(list.join())
     `var big = new BigInt64Array(2); put(write(big, 0, 5n)); put(read(big, 0)); put(read(big, 2)); attempt(write, big, 0, 1); attempt(write, new Uint8Array(1), 0, 1n);`,
   ],
   [
+    "a short view ends before the backing store at every element width",
+    `for (var kind of kinds) {
+  var full = new kind([4, 8, 12, 16]), part = new kind(full.buffer, kind.BYTES_PER_ELEMENT, 2);
+  for (var index of [-1, -0, 1, 1.5, 2, 3, 0x40000000]) put(read(part, index));
+  full.buffer.transfer(); put(read(part, 0));
+}`,
+  ],
+  [
     "a buffer that changes its size",
     `var buffer = new ArrayBuffer(4, { maxByteLength: 16 }), all = new Uint16Array(buffer), two = new Uint8Array(buffer, 2, 2);
 function look() { for (var i = 0; i < 7; i++) { put(read(all, i)); put(write(two, i, i + 1)); put(read(two, i)); } }

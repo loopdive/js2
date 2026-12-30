@@ -25,7 +25,9 @@ import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { runWasiModule } from "./helpers/wasi-command.js";
+import { importCount } from "../src/wasm/physical/validate-module.js";
 import { lastEmitted } from "./helpers/emitted-module.js";
 
 const wideFields = (object: string) =>
@@ -501,6 +503,56 @@ async function run(
     emission.mockRestore();
   }
 }
+
+// A command consumes the exception tag privately. A user entry point
+// keeps the conservative boundary even for a scalar signature.
+it.each(["wasmgc", "linear"] as const)("retires command records only with private readers on %s", async (backend) => {
+  for (const exposed of [false, true]) {
+    const source =
+      withWrapper +
+      withLayout +
+      `
+      ${exposed ? "export function scalar() { return 7; }" : ""}
+      var item = createEntry(7), alias = item;
+      note(read(item));
+      Object.defineProperty(alias, "amount", { configurable: true, get() { this.label = "after"; return 8; } });
+      note(read(item)); note(item.label);
+      delete alias.amount;
+      Entry.prototype.amount = 12;
+      note(read(item));
+      console.log(out);
+      throw new Error("end");
+    `;
+    const emission = vi.spyOn(binaryEmitter, "emitBinary");
+    try {
+      // Use the CLI's exception policy. The harness's default abort
+      // policy would add a separate public diagnostic global.
+      const result = await compileAfterRpc(source, {
+        ...preparedOptions(),
+        backend,
+        target: backend === "linear" ? "linear" : "wasi",
+        environment: "wasi",
+        skipSemanticDiagnostics: true,
+        unsupportedCode: "throw",
+        exceptionKindExport: true,
+      });
+      expect(result.errors.map((e) => e.message)).toEqual([]);
+      expect(await runWasiModule(result.binary)).toEqual({
+        out: "|undefined|7|8|after|12\n",
+        err: "Error: end\n",
+        status: 1,
+      });
+      const mod = lastEmitted(emission)!;
+      expect(mod.exports.map((e) => e.name)).toEqual(exposed ? ["memory", "scalar", "_start"] : ["memory", "_start"]);
+      if (backend !== "wasmgc") continue;
+      const expand = mod.functions.findIndex((fn) => fn.name === "__materialize_record");
+      expect(expand).toBeGreaterThanOrEqual(0);
+      expect(callsFrom(mod, "__retire_layout").has(expand + importCount(mod, "func"))).toBe(!exposed);
+    } finally {
+      emission.mockRestore();
+    }
+  }
+});
 
 it("checks both data slots and preserves ordered effects without a compact carrier", async () => {
   const { captured } = await run(
@@ -1377,11 +1429,11 @@ it("beside compact records, keeps an array dense until something asks for the pr
     "try-array-push-one": { hits: elements + 9, misses: 2 },
     "try-array-pop": { hits: sizes.length, misses: 1 },
     "try-array-tail-read": { hits: 2 * sizes.length, misses: 1 },
-    // The constant reads a[3] and a[8] hit before hasOwnProperty("1") exposes the elements.
-    // The last a[3] misses the dense probe and reads its descriptor.
-    "dense-element": { hits: 2, misses: 1 },
-    // `keys` reads nine names. The slow pop and tail read miss. The sum reads numbers directly (#9074).
-    "get-index": { hits: 9, misses: 2 },
+    // Two constant reads and the nine names in keys hit. After exposure,
+    // a[3] and the fallback in Cursor.peek both miss the dense probe.
+    "dense-element": { hits: 11, misses: 2 },
+    // The slow pop and tail read miss. The sum reads numbers directly (#9074).
+    "get-index": { hits: 0, misses: 2 },
     // The two slow pushes also write by index.
     "set-index": { hits: sizes.length + 1, misses: 2 },
   };

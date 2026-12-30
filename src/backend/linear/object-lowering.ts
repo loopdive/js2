@@ -13,8 +13,9 @@ import {
   type SequenceMatches,
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
+import { type ByteWidth, loadBytes } from "./byte-reads.js";
 import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.js";
-import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
+import { call, get, I32, i32, I64, i64, op, set, tee, trapIf } from "./emit.js";
 import { countMatches, keepInEachLane } from "./element-matches.js";
 import type { FunctionTable } from "./function-table.js";
 import type { Heap } from "./heap.js";
@@ -22,7 +23,7 @@ import type { FieldOfLocal } from "./loop-fields.js";
 import type { MemoryRegions } from "./memory-regions.js";
 import type { Fact, Known, LocalFacts } from "./local-facts.js";
 import type { Operand, OperandStack, Proof } from "./operand-stack.js";
-import { type Layouts, load, store } from "./record-layout.js";
+import { checkRange, type Layouts, load, store } from "./record-layout.js";
 import type { SequenceScans } from "./sequence-scans.js";
 import type { TypeTests } from "./type-tests.js";
 import { boxAddress, boxSubtype, isNull, PRIMITIVES, unboxAddress } from "./value-code.js";
@@ -179,7 +180,7 @@ export class ObjectLowering {
         break;
       case "sequence.get":
       case "sequence.get_unsigned":
-        this.#readElement(instr, stack);
+        this.readElement(instr, stack);
         break;
       case "sequence.set":
         this.#writeElement(instr, stack);
@@ -434,18 +435,21 @@ export class ObjectLowering {
    * `[address, index] -> [address, index]`: traps outside of the sequence. Null needs no test of its own: its length is
    * zero or lies outside of memory.
    */
-  #testIndex(type: number): Instr[] {
+  #testIndex(type: number, width?: ByteWidth): Instr[] {
     const sequence = this.#locals.scratch("i32");
     const index = this.#locals.scratch("i32", 1);
-    const { length } = this.#module.layouts.sequence(type);
-    const isOutside = [...load(length), get(index), op("i32.le_u")];
-    return [set(index), tee(sequence), ...isOutside, trapIf(), get(sequence), get(index)];
+    const layout = this.#module.layouts.sequence(type);
+    const check = width
+      ? [set(sequence), ...checkRange(sequence, index, { constant: width }, layout)]
+      : [tee(sequence), ...load(layout.length), get(index), op("i32.le_u"), trapIf()];
+    return [set(index), ...check, get(sequence), get(index)];
   }
 
-  /** `[address, index] -> [address the element's offset counts from]`, for an index that is `inBounds` or tested here. */
-  #elementBase(type: number, inBounds?: true): Instr[] {
+  /** A proven index skips the check for one element only. A wider read needs the whole range. */
+  #elementBase(type: number, inBounds?: true, width?: ByteWidth): Instr[] {
     const { elementSize } = this.#module.layouts.sequence(type);
-    return [...(inBounds ? [] : this.#testIndex(type)), i32(elementSize), op("i32.mul"), op("i32.add")];
+    const check = inBounds && !width ? [] : this.#testIndex(type, width);
+    return [...check, i32(elementSize), op("i32.mul"), op("i32.add")];
   }
 
   /** `[sequence, index] -> [address]` of an index that is in bounds, and how an instruction names the element there. */
@@ -457,11 +461,12 @@ export class ObjectLowering {
     return { align: Math.log2(elementSize), offset: elements.offset };
   }
 
-  #readElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {
+  readElement({ type, inBounds }: ElementAccess, stack: OperandStack, width?: ByteWidth): void {
     this.popAs(stack, I32);
     this.#unboxBelow(stack);
-    const read = [...this.#elementBase(type, inBounds), ...load(this.#module.layouts.sequence(type).elements)];
-    this.#produce(stack, read, this.#element(type));
+    const { elements } = this.#module.layouts.sequence(type);
+    const read = width ? loadBytes(width, elements.offset) : load(elements);
+    this.#produce(stack, [...this.#elementBase(type, inBounds, width), ...read], width ? I64 : this.#element(type));
   }
 
   #countMatches(instr: SequenceMatches, stack: OperandStack): void {

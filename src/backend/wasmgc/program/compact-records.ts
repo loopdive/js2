@@ -49,7 +49,9 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 const MIN_KNOWN_FIELDS = 2;
 
 /** Only the closed GC projection reaches this pass. Sites predict cost. All accesses still check the actual object. */
-export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
+export function compactRecords<
+  M extends PhysicalModuleStorage<NeutralInstr> & { readonly privateRecordReaders?: ReadonlySet<string> },
+>(
   mod: M,
   slots: NativeReceiverSlots,
   getter: number,
@@ -91,7 +93,8 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   // The receiver plan supplies this barrier only after checking all
   // structural writers, including accesses through subclasses. Exclude
   // outside code able to introduce or mutate an instance of the GC type.
-  const retireBeforeFlags = retireParents !== undefined && !slots.recordsOnly && !!closedFieldInterface(mod);
+  const retireBeforeFlags =
+    retireParents !== undefined && !slots.recordsOnly && !!closedFieldInterface(mod, mod.privateRecordReaders);
   const d = {
     retireBeforeFlags,
     ...slots,

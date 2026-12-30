@@ -156,18 +156,19 @@ export const viewedBuffer = (d: CarrierOperands, view: NeutralInstr[]): NeutralI
 ];
 /**
  * Whether (an i32) the view carrier `view` pushes is out of bounds (§10.4.5.12, §25.3.1.4): (#8168) its buffer is
- * detached, or (#8692) where a buffer may be resizable, the buffer shrank below its window.
+ * detached, or (#8692) where a buffer may be resizable, the buffer shrank below its window. Pass the raw
+ * result of viewLength as `bytes` to check the same snapshot used for the element count.
  */
-export const viewOutOfBounds = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] =>
+export const viewOutOfBounds = (d: CarrierOperands, view: NeutralInstr[], bytes?: NeutralInstr[]): NeutralInstr[] =>
   d.viewByteLength === undefined
     ? detached(d, viewedBuffer(d, view))
-    : [...view, { op: "call", funcIdx: d.viewByteLength }, i32(0), { op: "i32.lt_s" }];
+    : [...(bytes ?? viewLength(d, view)), i32(0), { op: "i32.lt_s" }];
 /** The byte length (an i32) of the buffer carrier `buffer` pushes. */
 export const byteLengthOf = (d: CarrierOperands, buffer: NeutralInstr[]): NeutralInstr[] => [
   ...buffer,
   d.shared === undefined ? slotOf(d, "byteLength") : { op: "call", funcIdx: d.shared.byteLength },
 ];
-/** The byte length (an i32) of the view carrier `view` pushes, which is in bounds. */
+/** The byte length (an i32) of the view carrier `view` pushes. For a variable window a negative result means out of bounds. */
 export const viewLength = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
   ...view,
   d.viewByteLength === undefined ? slotOf(d, "byteLength") : { op: "call", funcIdx: d.viewByteLength },
@@ -778,8 +779,8 @@ export const elementSize = (d: CarrierOperands, selector: NeutralInstr[]): Neutr
 ];
 
 /** (#7978) [[ArrayLength]] (an i32) of the TypedArray carrier `view` pushes: its window over its element size. */
-export const elementCount = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
-  ...viewLength(d, view),
+export const elementCount = (d: CarrierOperands, view: NeutralInstr[], bytes = viewLength(d, view)): NeutralInstr[] => [
+  ...bytes,
   ...elementSizeLog2(d, [...view, slotOf(d, "element")]),
   { op: "i32.shr_u" },
 ];
