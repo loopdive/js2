@@ -1,20 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9782) The flow over all modules of a compiled program, which the layouts of its objects need
- * (`classes/sealed-program.ts`). It runs once, so the types of the JavaScript files come from it as well
+ * (`classes/sealed-program.ts`). Its result is shared, so the types of the JavaScript files come from it as well
  * (`compiler/prepared-source-analysis.ts`).
  */
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { isValueBridgeFile } from "../../../shared/contracts/value-bridge-abi.js";
+import { sourceConstructorMembers } from "../../../shared/intrinsic-prototype-writes.js";
 import { anyNode } from "../../../shared/identifier-positions.js";
 import { type BuildPreference, buildLimits } from "../../../shared/contracts/build-preference.js";
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { TYPED_ARRAYS } from "../../dynamic/number-memory-allocations.js";
 import { libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
+import { computedReadKey } from "../../realm/realm-member-writes.js";
+import { Audit } from "./audit.js";
 import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
 import { GivenUp } from "./given-up.js";
-import { type KnownTypes, knownTypesInTime, knownTypesWhile, MOST_CALLS } from "./known-types.js";
+import { type Assumptions, type KnownTypes, knownTypesInTime, knownTypesWhile, MOST_CALLS } from "./known-types.js";
 import { programModules } from "./program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "./sealed-layouts.js";
 
@@ -29,6 +33,8 @@ export interface WholeProgram {
 
 export interface ProgramTypes {
   readonly types: KnownTypes;
+  /** The program does not use a computed key to reach a writer of Object statics. */
+  readonly keepsObjectStatics: boolean;
   /** Whether objects with a layout can come of it. */
   readonly hasLayouts: boolean;
   /**
@@ -70,6 +76,32 @@ export function programTypes(
 
 type Runnable = Required<Omit<WholeProgram, "prefer">> & { readonly sources: readonly ts.SourceFile[] };
 
+/**
+ * A computed key can expose a writer via an inherited constructor, even when no literal
+ * spells either name. Only for candidate programs, run the stricter bounded audit before
+ * the layout analysis. Unknown calls, writes and exhausted budgets keep the general path.
+ */
+function objectStaticUse(
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+  checker: ts.TypeChecker,
+  assumptions: Assumptions,
+): "absent" | "stable" | "unknown" {
+  // The value bridge uses Object.keys for the host. Only a use in the program can benefit from this audit.
+  if (
+    !sources.some(
+      (file) => !isValueBridgeFile(file.fileName) && sourceConstructorMembers(file, "Object").has("keys"),
+    ) ||
+    !sources.some((file) => anyNode(file, (node) => computedReadKey(node) !== undefined))
+  )
+    return "absent";
+  const audit = new Audit(assumptions.guardsKeys);
+  if (!knownTypesInTime(entry, checker, { ...assumptions, audit })) return "unknown";
+  return audit.findings.some((f) => f.kind === "change" || f.kind === "code" || f.kind === "pass")
+    ? "unknown"
+    : "stable";
+}
+
 /** The analysis itself, which goes on where layouts turn out to be impossible, as the texts need its end. */
 function lastRun(
   { sources, sourceFiles, entry, isScript, guardsKeys }: Runnable,
@@ -85,18 +117,25 @@ function lastRun(
   const hasLibrary = sourceFiles.length > sources.length;
   const known = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, hasLibrary };
   const assumptions = { ...known, mostCalls: MOST_CALLS };
+  let statics: ReturnType<typeof objectStaticUse> | undefined;
   let hasLayouts = true;
   const start = () => {
     const arePossible = whileLayoutsArePossible();
     hasLayouts = true;
     return (...state: Parameters<typeof arePossible>): boolean => {
+      if (statics === "unknown") state[0].giveKey("constructor", "text");
       hasLayouts &&= arePossible(...state);
       return true;
     };
   };
   const types =
-    modules && givenUp.unless("whole program", sources, () => knownTypesWhile(start, entry, checker, assumptions));
+    modules &&
+    givenUp.unless("whole program", sources, () => {
+      statics = objectStaticUse(sources, entry, checker, assumptions);
+      return knownTypesWhile(start, entry, checker, assumptions);
+    });
   const found = types && {
+    keepsObjectStatics: statics === "stable",
     types,
     hasLayouts,
     knowsLessOf: (source: ts.SourceFile) => modules.handsOutVariable(source) || types.isDynamicOnlyElsewhere(source),

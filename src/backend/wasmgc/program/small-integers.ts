@@ -123,25 +123,32 @@ function usesOf(code: PackedCode, native: NumericProjection, choices: ReadonlySe
   /** The row where the f64 of the Number, or (#9115) of `undefined`, in the local that `row` loads is complete. */
   function lastOfRead(row: number, end: number): number | undefined {
     if (native.isUnbox(row + 1, end)) return row + 1;
-    const isTested = row + 1 < end && native.isPrimitiveTest(row + 1) && !native.isNumber(row + 1, end);
-    if (isTested && isAt(row + 2, end, "if") && readsUndefined(row + 2, code.word(row, 0))) return row + 2;
+    if (optionalRead(row, end) !== undefined) return row + 2;
     return native.conversion(row, end, code.word(row, 0))?.row;
   }
 
-  /**
-   * Whether the `if` at `row` is a constant or else the f64 of `local`. A small integer is no other primitive. Only
-   * constants can move under the test for one without a look at labels.
-   */
-  function readsUndefined(row: number, local: number): boolean {
-    const [then, otherwise] = code.nestedIn(row) as Iterable<number>;
-    if (otherwise === undefined || !code.rowsOf(then!).every((at) => HOLE.has(code.name(at)))) return false;
+  /** The constant for another primitive or the number in this local. Keep a quieting add on doubles. */
+  function optionalRead(row: number, end: number): "plain" | "quiet" | undefined {
+    if (!isAt(row + 2, end, "if") || !native.isPrimitiveTest(row + 1) || native.isNumber(row + 1, end)) return;
+    const [then, otherwise] = code.nestedIn(row + 2) as Iterable<number>;
+    if (otherwise === undefined || !code.rowsOf(then!).every((at) => HOLE.has(code.name(at)))) return;
     const [first, last] = [code.start(otherwise), code.end(otherwise)];
-    if (!isAt(first, last, "local.get", local) || !native.isUnbox(first + 1, last)) return false;
-    const quiets =
-      isAt(first + 2, last, "f64.const") &&
+    if (!isAt(first, last, "local.get", code.word(row, 0)) || !native.isUnbox(first + 1, last)) return;
+    if (last === first + 2) return "plain";
+    if (
+      last === first + 4 &&
+      code.is(first + 2, "f64.const") &&
       Object.is(code.operand(first + 2, 0), -0) &&
-      isAt(first + 3, last, "f64.add");
-    return last === first + (quiets ? 4 : 2);
+      code.is(first + 3, "f64.add")
+    )
+      return "quiet";
+  }
+
+  /** For either Number carrier, return before the primitive test and general conversion. */
+  function numberReturn(row: number, end: number) {
+    if (!isAt(row, end, "local.get") || !isAt(row + 3, end, "return")) return;
+    const read = optionalRead(row, end);
+    if (read) return native.returnNumber(code.word(row, 0), read);
   }
 
   /** The use under a test of the Number that `row` loads, or of it and a second one. */
@@ -194,7 +201,7 @@ function usesOf(code: PackedCode, native: NumericProjection, choices: ReadonlySe
     ];
     return { last: use.last, entry: { of: atPosition(branch, code.position(row)), nested } satisfies CodeEntry };
   }
-  return { useOfLocal, integerUse, branchWithUse };
+  return { useOfLocal, integerUse, branchWithUse, numberReturn };
 }
 
 /** Gives a function a shorter way for small integers wherever {@link usesOf} or a code unit allows it. */
@@ -205,7 +212,7 @@ function keepsSmallIntegers(
   native: NumericProjection,
 ): PackedFunction {
   const { fn, choices } = integerLocals(code, source, params);
-  const { useOfLocal, integerUse, branchWithUse } = usesOf(code, native, choices);
+  const { useOfLocal, integerUse, branchWithUse, numberReturn } = usesOf(code, native, choices);
   const sought = (row: number) => F64_OPERATIONS.has(code.name(row)) || native.isCodeUnitAt(row);
   const rewrite = listRewriter(code, sought, (list, child) => {
     const out: CodeEntry[] = [];
@@ -227,6 +234,12 @@ function keepsSmallIntegers(
       if (read) {
         out.push(read.entry);
         row = read.last;
+        continue;
+      }
+      const returns = numberReturn(row, end);
+      if (returns) {
+        out.push(...returns, ...rowsBetween(row, row + 4));
+        row += 3;
         continue;
       }
       const use = useOfLocal(row, end);

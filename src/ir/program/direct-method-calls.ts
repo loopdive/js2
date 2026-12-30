@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Method reads that can be answered together with their only call, before member reads are grouped. */
+import { suspendsFunction } from "../core/node-questions.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
 import { isOwnPropertyTest, type OwnPropertyTest } from "../core/own-property-tests.js";
 import { ownProperty, type Call } from "./builtin-method-algorithms.js";
 import { nativeStringMethod } from "./builtin-prototype-keys.js";
@@ -16,6 +17,7 @@ import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
 export interface DirectMethodCalls {
+  readonly forwardsOwnTest?: (fn: IrFunction) => boolean;
   /** Whether `value` is the callee of a direct call, whose read {@link expand} has to meet as it is. */
   readonly isCallee: (value: IrValueId) => boolean;
   /** The legalization's expansion, but for what a method answers directly. */
@@ -62,6 +64,43 @@ function ownTest(
     return { name, root: read.recv };
 }
 
+/** The proven predicate must be the whole computation, on the two original arguments in order. */
+function forwardsOwnTest(fn: IrFunction, definitions: Definitions, skipped: ReadonlySet<IrValueId>, answer: IrValueId) {
+  const block = fn.blocks[0]!;
+  if (suspendsFunction(fn) || fn.blocks.length !== 1 || fn.params.length !== 2 || block.terminator.kind !== "return")
+    return false;
+  const call = definitions.get(answer);
+  return (
+    call?.kind === "call" &&
+    block.terminator.values.length === 1 &&
+    block.terminator.values[0] === answer &&
+    fn.params.every((param, i) => uncoerced(call.args[i + 2]!, definitions) === param.value) &&
+    block.instrs.every(
+      (i) =>
+        i === call ||
+        i.kind === "string.const" ||
+        (i.kind === "box" && definitions.get(i.value)?.kind === "string.const") ||
+        i.kind === "coerce.to_externref" ||
+        (i.kind === "dyn.member_get" && skipped.has(i.result!)) ||
+        (i.kind === "call" && realmConstructorOf(i.result!, definitions)?.family === "object"),
+    )
+  );
+}
+
+/** Only a closed enumeration or an entire proven forwarding body describes a scalar query. */
+export function literalFieldQuery(
+  fn: IrFunction,
+  program: LegalizationProgram,
+  counts: boolean,
+  methods: DirectMethodCalls,
+): Pick<IrFunction, "literalFieldQuery"> {
+  // The Array iteration proof includes the unmodified Object.prototype. Descriptor reads include
+  // legacy lookups of the __proto__ getter by a computed name.
+  if (counts && program.arrayIterationIsRealms && !program.objects.readsDescriptors && fn.params.length === 1)
+    return { literalFieldQuery: "count" };
+  return methods.forwardsOwnTest?.(fn) ? { literalFieldQuery: "owns" } : {};
+}
+
 export function directMethodCalls(
   b: ObjectStaticBuilders,
   definitions: Map<IrValueId, IrInstr>,
@@ -103,6 +142,8 @@ export function directMethodCalls(
     return ownProperty(b, { instr, receiver: receiver!, args: [key!], detached: true }, name, instr.result!);
   };
   return {
+    forwardsOwnTest: (fn) =>
+      predicates.size === 1 && forwardsOwnTest(fn, definitions, skipped, predicates.keys().next().value!),
     isCallee: (value) => skipped.has(value) || other.isCallee(value),
     answerOf: (instr, kinds) => (predicates.has(instr.result!) ? ["boolean"] : other.answerOf(instr, kinds)),
     expand: (instr) => {

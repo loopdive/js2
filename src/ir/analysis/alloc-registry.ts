@@ -22,7 +22,7 @@
 // This issue adds the hooks only. No analysis is performed here; the namespace
 // table below is reserved by convention for the follow-up issues.
 
-import { asAllocSiteId, type AllocKind, type AllocSiteId, type IrSiteId } from "../core/nodes.js";
+import { asAllocSiteId, type AllocKind, type AllocSiteId, type IrInstr, type IrSiteId } from "../core/nodes.js";
 import { IR_CLASS_SHAPE_CELL, type IrType } from "../core/types.js";
 import { hasCollectionSlot, hasDateSlot } from "../../shared/contracts/native-slots.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
@@ -447,4 +447,20 @@ export class AllocSiteRegistry {
     const metadata = this.metadataSnapshot();
     return { size: this.sites.length, entries, metadata };
   }
+}
+
+/**
+ * Inline/monomorphize path — a statically-duplicated allocation is a distinct
+ * runtime allocation, so its clone gets a FRESH id (kind/type copied from the
+ * source site). Returns `instr` unchanged when there is no registry or the
+ * instr carries no `alloc`. This forks only the current instruction's site.
+ * A pass copying an instruction tree calls it once per copied instruction.
+ */
+export function forkAllocInInstr(instr: IrInstr, registry: AllocSiteRegistry | undefined): IrInstr {
+  if (!registry) return instr;
+  if (instr.alloc === undefined) return instr;
+  const site = registry.resolve(instr.alloc);
+  if (site === null) return instr; // retired/aliased — leave as-is, checker will flag if truly wrong
+  const fresh = registry.fresh(site.kind, site.type, site.origin);
+  return { ...instr, alloc: fresh };
 }

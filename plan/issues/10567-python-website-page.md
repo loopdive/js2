@@ -59,3 +59,11 @@ Compiled Python against CPython, warm: WasmGC from 57 times as fast (n-body) to 
 to 0.52 times, native 54 to 1.0 times. With each target eight of nine programs are at least 1.8 times as fast.
 
 `docs/python-page.md` says how the figures are taken.
+
+The logo on the page reads Py² (project lead, 2026-12-30): `py2logo-white.svg` and `py2logo.svg`, siblings of the JS² files.
+`<site-nav logo="…">` takes the file.
+
+Safari (project lead, 2026-12-30): "Run all cells" ended with "the module 'torch.nn' is not supported". The worker's chunks
+imported the worker's own script, which Safari loads a second time, so `instanceof PythonCompileError` compared two copies of
+the class and the staged evaluation never started. `workerScriptAlone` puts the compiler into a chunk of its own. With the
+worker's script under a second address, Chromium showed the same error before the change and trains after it.

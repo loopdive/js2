@@ -1,14 +1,15 @@
 # CLI Reference
 
-`js2wasm` compiles a TypeScript or JavaScript entry file. By default it
-emits a standalone WebAssembly GC module.
+`js2` compiles a TypeScript or JavaScript entry file to a native executable by default.
+Building it requires clang 15 or newer. Use `js2 --standalone` or `js2wasm` for a
+standalone WebAssembly GC module. The library API retains its WebAssembly default.
 
 ```text
-Usage: js2wasm <input.ts> [options]
+Usage: js2 <input.ts> [options]
+       js2wasm <input.ts> [options]
 ```
 
-This reference describes release 0.73.0. For the installed version, check
-`js2wasm --help`. See [Getting started](getting-started.md) for examples.
+For the installed version, check `js2 --help`. See [Getting started](getting-started.md) for examples.
 
 ## Memory
 
@@ -21,8 +22,13 @@ many small files, set it when Node reports `JavaScript heap out of memory`.
 
 ## Output files
 
-A regular module build writes to the current directory or `--out <dir>`.
-`--wat` and `explain` print to stdout instead. `--native` writes an executable.
+Both commands write to the current directory or `--out <dir>`. A bare `js2 app.ts`
+writes `app` (`app.exe` on Windows), just like [`--native`](#--native).
+For scripts that expect `.wasm`, add `--target standalone` or use `js2wasm`.
+Module options such as `--emit-wat`, `--wit`, `--component` and `--host-bridge`
+also select WebAssembly. `--wat` and `explain` print to stdout instead.
+
+### WebAssembly output files
 
 | File | Default | Change with |
 |------|---------|-------------|
@@ -41,7 +47,7 @@ The CLI creates the output directory if needed. The input basename determines
 the output filenames. `--out=<dir>` also works.
 
 ```bash
-js2wasm src/main.ts -o dist/
+js2 src/main.ts --target standalone -o dist/
 ```
 
 ### `--regexp-link separate` and `--regexp-link static`
@@ -155,7 +161,7 @@ has its code in a few large functions, which stay whole. After an edit of such a
 The command compiles parts in several threads at the same time, as many as the computer has processors and free memory
 for. For WasmGC it compiles the last part meanwhile.
 
-This works for WasmGC (the default target) and for linear memory (`--target linear`), where the finished parts are kept
+This works for WasmGC (`--target standalone`) and for linear memory (`--target linear`), where the finished parts are kept
 before their objects get addresses. No library for linear memory is shipped, so the first such build on a computer
 compiles it, which takes about half a minute; it is kept for all later ones. A program for WASI is compiled whole. A program is also compiled whole, with a
 warning that names the reason, where a module awaits at its top
@@ -523,7 +529,7 @@ What kind of module to emit; `--target=<t>` also works.
 
 | Value | Description |
 |-------|-------------|
-| `standalone` (default) | WasmGC without WASI. Programs can request host services such as clocks and timers. Same as `--standalone`. |
+| `standalone` (default for `js2wasm`) | WasmGC without WASI. Programs can request host services such as clocks and timers. Same as `--standalone`. |
 | `wasi` | WasmGC command using WASI 0.1 by default. See [`--wasi-version`](#--wasi-version) for components. |
 | `linear` | Linear-memory module (no WasmGC). |
 
@@ -919,7 +925,7 @@ them, so keep secrets in another process. [What it does and what it does not](un
 Writes a program for the machine you are on, `<name>` without an extension (`<name>.exe` on Windows), in place of the WebAssembly files:
 
 ```bash
-js2wasm app.js --native
+js2 app.js
 ./app
 ```
 
@@ -1256,13 +1262,13 @@ not the way you meant.
 Minimal compile:
 
 ```bash
-js2wasm add.ts
+js2 add.ts --target standalone
 ```
 
 Production build, optimized:
 
 ```bash
-js2wasm src/api.ts -o dist/ -O3 --mode production
+js2 src/api.ts --target standalone -o dist/ -O3 --mode production
 ```
 
 WASI command-line tool:

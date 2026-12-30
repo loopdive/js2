@@ -7,32 +7,23 @@
 
 #include "files.h"
 
-#ifdef Py_CAN_START_THREADS
-#error "Python.h advertises threads but the guest's pthread_create returns ENOSYS"
+#if defined(Py_CAN_START_THREADS) != defined(__wasm_atomics__)
+#error "Python's thread capability must match the WASI guest"
 #endif
 
-PyMODINIT_FUNC PyInit__hashlib(void);
-PyMODINIT_FUNC PyInit__ssl(void);
-PyMODINIT_FUNC PyInit_mmap(void);
-PyMODINIT_FUNC PyInit_zlib(void);
-PyMODINIT_FUNC PyInit__bz2(void);
-PyMODINIT_FUNC PyInit__lzma(void);
-PyMODINIT_FUNC PyInit__zstd(void);
-PyMODINIT_FUNC PyInit__ctypes(void);
-PyMODINIT_FUNC PyInit__sqlite3(void);
+// Each additional builtin has exactly one C initializer and one Python name.
+#define GUEST_MODULES(M) \
+  M(_hashlib) M(_ssl) M(mmap) M(zlib) M(_bz2) M(_lzma) M(_zstd) M(_ctypes) M(_sqlite3) \
+  M(_interpreters) M(_interpqueues) M(_interpchannels)
 
-static struct _inittab builtins[] = {
-  {"_hashlib", PyInit__hashlib},
-  {"_ssl", PyInit__ssl},
-  {"mmap", PyInit_mmap},
-  {"zlib", PyInit_zlib},
-  {"_bz2", PyInit__bz2},
-  {"_lzma", PyInit__lzma},
-  {"_zstd", PyInit__zstd},
-  {"_ctypes", PyInit__ctypes},
-  {"_sqlite3", PyInit__sqlite3},
-  {NULL, NULL},
-};
+#define DECLARE(name) PyMODINIT_FUNC PyInit_##name(void);
+GUEST_MODULES(DECLARE)
+#undef DECLARE
+
+#define ENTRY(name) {#name, PyInit_##name},
+static struct _inittab builtins[] = {GUEST_MODULES(ENTRY) {NULL, NULL}};
+#undef ENTRY
+#undef GUEST_MODULES
 
 /** What libbz2 calls at a fault of its own. */
 void bz_internal_error(int code) { abort(); }

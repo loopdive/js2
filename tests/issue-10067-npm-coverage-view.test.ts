@@ -40,6 +40,46 @@ function page(packages: object[], history: object = {}) {
   return { dom, root, text };
 }
 
+it("keeps all three dynamic speed ratios beside one another when adding static results", () => {
+  // The median of paired ratios need not equal the ratio of the two median times.
+  const lanes = {
+    nativeDynamic: { ...measured, wasmUs: 1, ratio: 1.95 },
+    standaloneDynamic: measured,
+    linearDynamic: { ...measured, wasmUs: 8, ratio: 0.25 },
+    standalone: { ...measured, ratio: 3 },
+  };
+  const { root, text } = page([{ perf: { lanes } }]);
+  const columns = (selector: string) =>
+    Array.from(root.querySelectorAll(".speed-factor " + selector), (element) => element.textContent);
+  expect(columns("th[scope=col]")).toEqual(["Native", "WasmGC", "Linear"]);
+  expect(columns("tbody td")).toEqual(["1.95×", "0.4×", "0.25×"]);
+  expect(text(".standalone-dynamic-chart .chart-legend")).toMatch(
+    /Native 1.95× faster.*WasmGC 2.5× slower.*Linear memory 4× slower/,
+  );
+  expect(text(".standalone-dynamic-chart .lane-detail")).toContain("Native 1 µs · Node 2 µs");
+  root.querySelector<HTMLButtonElement>('[data-precompilation-value="on"]')!.click();
+  expect(columns("tbody td")).toEqual(["1.95×", "0.4×", "0.25×"]);
+  expect(text(".speed-factor tfoot")).toContain("WasmGC · static input 3×");
+});
+
+it("separates missing and failed columns from dated results and excludes previous speeds from current counts", () => {
+  const lanes = { standaloneDynamic: measured, linearDynamic: { ...failed, ratio: 5 } };
+  const previous = { nativeDynamic: measured, linearDynamic: measured };
+  const { root, text } = page([{ perf: { lanes } }, { perf: { lanes: previous }, refresh: { status: "stale" } }], {
+    runs: [{ generatedAt: "2026-12-01T10:00:00Z", packages: { "pkg-0": { linear: { dynamic: 3 } } } }],
+  });
+  expect(text(".speed-native-dynamic")).toBe("Not measured");
+  expect(text(".speed-linear-dynamic")).toBe("Unresolved dynamic import");
+  expect(text(".standalone-dynamic-chart .chart-legend")).toContain("Linear memory 3× faster · history at 2026-12-01");
+  expect(text(".coverage")).toContain("0/2 Native speed (+1 previous)");
+  expect(text(".coverage")).toContain("1/2 WasmGC speed");
+  expect(text(".coverage")).toContain("0/2 Linear speed (+1 previous)");
+  const stale = root.querySelectorAll(".card")[1];
+  expect(stale.querySelector("caption")?.textContent).toBe("Previous dynamic speed vs Node");
+  expect(stale.querySelector(".speed-native-dynamic")?.textContent).toBe("0.4×");
+  expect(stale.querySelector("svg")).toBeNull();
+});
+
 it("distinguishes a blocked API and both failed benchmarks from passing utility tests", () => {
   const { root, text } = page([
     {
@@ -75,7 +115,7 @@ it("keeps historical ratios dated and separate from the latest outcome", () => {
   expect(text(".standalone-dynamic-chart .chart-legend")).toMatch(/history at .*2026/);
   expect(text(".standalone-dynamic-chart .lane-detail")).toContain("Unresolved dynamic import");
   expect(text(".standalone-precompiled-chart")).toContain("Wasm 5 µs · Node 2 µs");
-  expect(text(".coverage")).toContain("0/1 dynamic speed");
+  expect(text(".coverage")).toContain("0/1 WasmGC speed");
   expect(text(".coverage")).toContain("1/1 static speed");
 });
 
@@ -124,7 +164,7 @@ it.each([
   expect(text(".standalone-precompiled-chart")).toContain(label);
   expect(text(".card")).not.toContain("internal detail");
   expect(root.querySelector(".card img, .chart-empty svg")).toBeNull();
-  expect(text(".coverage")).toContain("0/1 dynamic speed");
+  expect(text(".coverage")).toContain("0/1 WasmGC speed");
   expect(text(".coverage")).toContain("0/1 static speed");
 });
 
@@ -140,13 +180,13 @@ it("updates the counts when filtering, excluding stale, missing and unscored res
   ]);
   expect(text(".coverage")).toContain("2/6 test results");
   expect(text(".coverage")).toContain("1/6 all selected tests pass");
-  expect(text(".coverage")).toContain("1/6 dynamic speed (+1 previous)");
+  expect(text(".coverage")).toContain("1/6 WasmGC speed (+1 previous)");
   expect(text(".package-groups")).not.toMatch(/null\/null|0\/0|undefined\/undefined/);
   const unknown = root.querySelector<HTMLInputElement>("#es-unknown")!;
   unknown.checked = false;
   unknown.dispatchEvent(new dom.window.Event("change"));
   expect(text(".coverage")).toContain("1/1 test results");
-  expect(text(".coverage")).toContain("1/1 dynamic speed");
+  expect(text(".coverage")).toContain("1/1 WasmGC speed");
 });
 
 it("shows a real entry timeout even when the suite passes", () => {
@@ -308,9 +348,9 @@ it("pairs cold Wasm and Node times with the right measured input and freshness",
   };
   const { text } = page([{ perf: { lanes }, refresh: { status: "stale" } }]);
   const dynamic = text(".standalone-dynamic-chart");
-  expect(dynamic).toContain("Previous dynamic · warm");
+  expect(dynamic).toContain("Previous WasmGC · warm");
   expect(dynamic).toContain("Wasm 5 µs · Node 2 µs");
-  expect(dynamic).toContain("Previous dynamic · cold");
+  expect(dynamic).toContain("Previous WasmGC · cold");
   expect(dynamic).toContain("Wasm 1,500 µs · Node 300 µs");
   expect(dynamic).not.toContain("280 µs");
   expect(text(".standalone-precompiled-chart")).toContain("Wasm 280 µs · Node 90 µs");
@@ -364,7 +404,7 @@ it("keeps declaration checks separate from runtime failures and speed coverage",
       tests: { kind: "declaration-check", reason: "TypeScript consumer passed." },
     },
   ]);
-  expect(text(".coverage")).toContain("1/1 dynamic speed");
+  expect(text(".coverage")).toContain("1/1 WasmGC speed");
   expect(text(".package-groups")).toContain("Type declarations");
   expect(text(".package-groups")).toContain("API vs Node");
   const card = root.querySelectorAll(".card")[1];

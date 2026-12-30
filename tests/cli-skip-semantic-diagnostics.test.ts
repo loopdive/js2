@@ -30,7 +30,7 @@ function runCli(extraArgs: string[]): {
   const dir = mkdtempSync(path.join(tmpdir(), "cli-skip-semantic-"));
   writeFileSync(path.join(dir, "noise.ts"), WRONGLY_TYPED);
   try {
-    execFileSync(TSX, [CLI, path.join(dir, "noise.ts"), "--quiet", "-o", dir, ...extraArgs], {
+    execFileSync(TSX, [CLI, path.join(dir, "noise.ts"), "--standalone", "--quiet", "-o", dir, ...extraArgs], {
       cwd: process.cwd(),
       stdio: "pipe",
       encoding: "utf-8",

@@ -12,8 +12,8 @@ import { type InstalledFiles, type UsedPackages, usedPackages } from "./packages
 /** CPython as `scripts/cpython-interpreter/build.sh` makes it. */
 export interface PythonInterpreter {
   readonly module: Uint8Array;
-  /** The files of `Lib/` by their path in it. */
-  readonly library: Readonly<Record<string, string>>;
+  /** UTF-8 sources and binary resources, keyed by their path under `Lib/`. */
+  readonly library: Readonly<Record<string, string | readonly number[]>>;
 }
 
 export interface InterpretedInput {
@@ -55,6 +55,8 @@ const PACKAGES = "packages/";
 const PROGRAM = "program/";
 
 const utf8 = new TextEncoder();
+const libraryBytes = (data: string | readonly number[]) =>
+  typeof data === "string" ? utf8.encode(data) : new Uint8Array(data);
 const decoder = new TextDecoder();
 
 export async function interpretedPython(
@@ -104,7 +106,7 @@ async function withPackages(
   if (found) return RunningInterpreter.open(found);
   const start = async (): Promise<RunningInterpreter> => {
     const running = await RunningInterpreter.open(interpreter.module);
-    for (const [path, text] of Object.entries(interpreter.library)) running.addFile(LIBRARY + path, utf8.encode(text));
+    for (const [path, data] of Object.entries(interpreter.library)) running.addFile(LIBRARY + path, libraryBytes(data));
     for (const [path, data] of contents) running.addFile(PACKAGES + path, data);
     running.start(packages.extensions);
     running.prepare("import random, logging");

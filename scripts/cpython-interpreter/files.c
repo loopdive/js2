@@ -18,6 +18,7 @@
 #include "rust-calls.h"
 #include "sockets.h"
 #include "storage.h"
+#include "streams.h"
 #include "tree.h"
 
 /** The second is for the compiler, which keeps the bytecode of packages (`instance.ts`). */
@@ -115,6 +116,7 @@ static __wasi_errno_t find_to_change(__wasi_fd_t fd, const char *path, struct pa
 
 /** wasi-libc tests only the preopened directory's rights. The guest has one user, the owner. */
 int __wasilibc_nocwd_faccessat(int fd, const char *path, int mode, int flags) {
+  JS2_DESCRIPTORS();
   struct path found;
   int error = flags || (mode & ~(R_OK | W_OK | X_OK)) ? EINVAL : find_existing(fd, path, FOLLOW, &found);
   if (!error) {
@@ -129,11 +131,11 @@ int __wasilibc_nocwd_faccessat(int fd, const char *path, int mode, int flags) {
 
 // Open files
 
-enum { ROOT = 3, MOST_OPEN = 256 };
+enum { ROOT = 3 };
 
 /** Keep an open entry alive across renames and unlinks. Only implicit folders lack an entry. */
 struct open {
-  uint32_t numbers; // that stand for it
+  uint32_t numbers; // descriptors and active transfers sharing this description
   __wasi_fdflags_t flags;
   __wasi_rights_t rights; // fixed at open time, even if chmod changes the inode afterwards
   struct output *output;
@@ -177,11 +179,11 @@ struct guest_socket *js2_open_socket(int fd, __wasi_fdflags_t *flags) {
 }
 
 /** Poll the shared open description, including after dup or renumber. */
-bool js2_stream_event(const __wasi_subscription_t *request, __wasi_event_t *event) {
+bool js2_stream_event(const __wasi_subscription_t *request, __wasi_event_t *event, uint64_t version) {
   bool write = request->u.tag == __WASI_EVENTTYPE_FD_WRITE;
   __wasi_fd_t fd = write ? request->u.u.fd_write.file_descriptor : request->u.u.fd_read.file_descriptor;
   *event = (__wasi_event_t){.userdata = request->userdata, .type = request->u.tag};
-  const struct open *open = open_at(fd);
+  const struct open *open = js2_replaced(fd, version) ? NULL : open_at(fd);
   if (open && open->socket) return js2_socket_event(open->socket, write, event);
   if (!open || !open->pipe) {
     event->error = open ? __WASI_ERRNO_NOTSUP : __WASI_ERRNO_BADF;
@@ -246,6 +248,7 @@ static void describe(__wasi_filestat_t *stat, bool is_folder, const struct file 
 
 __wasi_errno_t __wasi_path_filestat_get(__wasi_fd_t fd, __wasi_lookupflags_t flags, const char *path,
                                         __wasi_filestat_t *stat) {
+  JS2_DESCRIPTORS();
   struct path found;
   __wasi_errno_t error = find_existing(fd, path, lookup_of(flags), &found);
   if (error) return error;
@@ -302,6 +305,7 @@ static __wasi_fd_t free_number(__wasi_fd_t number) {
 __wasi_errno_t __wasi_path_open(__wasi_fd_t fd, __wasi_lookupflags_t lookup, const char *path, __wasi_oflags_t how,
                                 __wasi_rights_t rights, __wasi_rights_t inherited, __wasi_fdflags_t flags,
                                 __wasi_fd_t *result) {
+  JS2_DESCRIPTORS();
   struct path found;
   enum lookup mode = how & __WASI_OFLAGS_EXCL ? ENTRY : lookup_of(lookup);
   __wasi_errno_t error = find(fd, path, mode, &found);
@@ -311,7 +315,9 @@ __wasi_errno_t __wasi_path_open(__wasi_fd_t fd, __wasi_lookupflags_t lookup, con
   if (number == MOST_OPEN) return __WASI_ERRNO_MFILE;
   error = file_to_open(&found, how, rights & __WASI_RIGHTS_FD_READ, writes);
   if (error) return error;
-  struct open *open = opened[number] = calloc(1, sizeof(*open));
+  struct open *open = calloc(1, sizeof(*open));
+  if (!open) return __WASI_ERRNO_NOMEM;
+  opened[number] = open;
   open->numbers = 1;
   open->flags = flags;
   open->rights = rights;
@@ -350,6 +356,7 @@ int js2_attach_socket(struct guest_socket *socket, __wasi_fdflags_t flags) {
 
 /** Reserve both numbers and all the storage before publishing either end. */
 __attribute__((export_name("pipe"))) int pipe(int fds[2]) {
+  JS2_DESCRIPTORS();
   const __wasi_fd_t r = free_number(0), w = free_number(r + 1);
   if (w >= MOST_OPEN) {
     errno = EMFILE;
@@ -375,9 +382,7 @@ __attribute__((export_name("pipe"))) int pipe(int fds[2]) {
   return 0;
 }
 
-static void let_go(__wasi_fd_t fd) {
-  struct open *open = open_at(fd);
-  opened[fd] = NULL;
+static void drop(struct open *open) {
   if (!open || --open->numbers) return;
   struct file *entry = open->file ? open->file : open->directory;
   if (entry) {
@@ -391,7 +396,25 @@ static void let_go(__wasi_fd_t fd) {
   free(open);
 }
 
+#ifdef __wasm_atomics__
+struct open *js2_hold_open(int fd) {
+  struct open *open = opened[fd];
+  open->numbers++;
+  return open;
+}
+
+void js2_drop_open(struct open **active) { drop(*active); }
+#endif
+
+static void let_go(__wasi_fd_t fd) {
+  struct open *open = open_at(fd);
+  if (open) js2_retire_fd(fd);
+  opened[fd] = NULL;
+  drop(open);
+}
+
 __wasi_errno_t __wasi_fd_close(__wasi_fd_t fd) {
+  JS2_DESCRIPTORS();
   if (!open_at(fd)) return __WASI_ERRNO_BADF;
   // All paths start at the root.
   if (fd != ROOT) let_go(fd);
@@ -399,16 +422,19 @@ __wasi_errno_t __wasi_fd_close(__wasi_fd_t fd) {
 }
 
 __wasi_errno_t __wasi_fd_renumber(__wasi_fd_t from, __wasi_fd_t to) {
+  JS2_DESCRIPTORS();
   if (!open_at(from) || !valid_number(to) || to == ROOT || from == ROOT) return __WASI_ERRNO_BADF;
   if (from == to) return 0;
   let_go(to);
   opened[to] = opened[from];
+  js2_retire_fd(from);
   opened[from] = NULL;
   return 0;
 }
 
 /** What WASI and its C library lack: a second number for the same open file, with one position for both. */
 int dup2(int from, int to) {
+  JS2_DESCRIPTORS();
   if (!open_at(from) || !valid_number(to) || to == ROOT) {
     errno = EBADF;
     return -1;
@@ -421,6 +447,7 @@ int dup2(int from, int to) {
 }
 
 int dup(int from) {
+  JS2_DESCRIPTORS();
   __wasi_fd_t number = free_number(0);
   if (number < MOST_OPEN) return dup2(from, number);
   errno = EMFILE;
@@ -428,6 +455,7 @@ int dup(int from) {
 }
 
 __wasi_errno_t __wasi_fd_fdstat_get(__wasi_fd_t fd, __wasi_fdstat_t *stat) {
+  JS2_DESCRIPTORS();
   const struct open *open = open_at(fd);
   if (!open) return __WASI_ERRNO_BADF;
   *stat = (__wasi_fdstat_t){
@@ -444,6 +472,7 @@ __wasi_errno_t __wasi_fd_fdstat_get(__wasi_fd_t fd, __wasi_fdstat_t *stat) {
 }
 
 __wasi_errno_t __wasi_fd_fdstat_set_flags(__wasi_fd_t fd, __wasi_fdflags_t flags) {
+  JS2_DESCRIPTORS();
   struct open *open = open_at(fd);
   if (!open) return __WASI_ERRNO_BADF;
   open->flags = flags;
@@ -451,6 +480,7 @@ __wasi_errno_t __wasi_fd_fdstat_set_flags(__wasi_fd_t fd, __wasi_fdflags_t flags
 }
 
 __wasi_errno_t __wasi_fd_filestat_get(__wasi_fd_t fd, __wasi_filestat_t *stat) {
+  JS2_DESCRIPTORS();
   const struct open *open = open_at(fd);
   if (!open) return __WASI_ERRNO_BADF;
   if (open->implicit_folder) return __wasi_path_filestat_get(fd, 0, ".", stat);
@@ -473,6 +503,7 @@ static __wasi_errno_t file_at(__wasi_fd_t fd, struct open **open) {
 
 __wasi_errno_t __wasi_fd_pread(__wasi_fd_t fd, const __wasi_iovec_t *parts, size_t count, __wasi_filesize_t offset,
                                __wasi_size_t *read) {
+  JS2_DESCRIPTORS();
   struct open *open;
   __wasi_errno_t error = file_at(fd, &open);
   if (error) return error;
@@ -493,6 +524,7 @@ __wasi_errno_t __wasi_fd_pread(__wasi_fd_t fd, const __wasi_iovec_t *parts, size
 }
 
 __wasi_errno_t __wasi_fd_read(__wasi_fd_t fd, const __wasi_iovec_t *parts, size_t count, __wasi_size_t *read) {
+  JS2_DESCRIPTORS();
   struct open *open = open_at(fd);
   *read = 0;
   if (count > IOV_MAX) return __WASI_ERRNO_INVAL;
@@ -502,7 +534,7 @@ __wasi_errno_t __wasi_fd_read(__wasi_fd_t fd, const __wasi_iovec_t *parts, size_
   }
   if (open && open->pipe) {
     if (!(open->rights & __WASI_RIGHTS_FD_READ)) return __WASI_ERRNO_BADF;
-    return js2_pipe_read(open->pipe, open->flags, parts, count, read, false);
+    return js2_pipe_read(fd, &open->pipe, open->flags, parts, count, read, 0);
   }
   if (open && !open->file && !folder_of(open)) return open->output ? __WASI_ERRNO_BADF : 0;
   __wasi_errno_t error = __wasi_fd_pread(fd, parts, count, open ? open->offset : 0, read);
@@ -512,6 +544,7 @@ __wasi_errno_t __wasi_fd_read(__wasi_fd_t fd, const __wasi_iovec_t *parts, size_
 
 __wasi_errno_t __wasi_fd_seek(__wasi_fd_t fd, __wasi_filedelta_t delta, __wasi_whence_t whence,
                               __wasi_filesize_t *result) {
+  JS2_DESCRIPTORS();
   struct open *open;
   __wasi_errno_t error = file_at(fd, &open);
   if (error) return error;
@@ -528,6 +561,7 @@ __wasi_errno_t __wasi_fd_tell(__wasi_fd_t fd, __wasi_filesize_t *offset) {
 
 __wasi_errno_t __wasi_fd_pwrite(__wasi_fd_t fd, const __wasi_ciovec_t *parts, size_t count, __wasi_filesize_t offset,
                                 __wasi_size_t *written) {
+  JS2_DESCRIPTORS();
   struct open *open;
   __wasi_errno_t error = file_at(fd, &open);
   if (error) return error;
@@ -553,13 +587,14 @@ __wasi_errno_t __wasi_fd_pwrite(__wasi_fd_t fd, const __wasi_ciovec_t *parts, si
 }
 
 __wasi_errno_t __wasi_fd_write(__wasi_fd_t fd, const __wasi_ciovec_t *parts, size_t count, __wasi_size_t *written) {
+  JS2_DESCRIPTORS();
   struct open *open = open_at(fd);
   if (!open) return __WASI_ERRNO_BADF;
   if (count > IOV_MAX) return __WASI_ERRNO_INVAL;
   if (open->socket) return __wasi_sock_send(fd, parts, count, 0, written);
   if (open->pipe) {
     if (!(open->rights & __WASI_RIGHTS_FD_WRITE)) return __WASI_ERRNO_BADF;
-    return js2_pipe_write(open->pipe, open->flags, parts, count, written, true);
+    return js2_pipe_write(fd, &open->pipe, open->flags, parts, count, written, true);
   }
   if (!open->output) {
     bool append = open->file && (open->flags & __WASI_FDFLAGS_APPEND);
@@ -586,6 +621,7 @@ void js2_append(struct output *output, const void *data, uint32_t size) {
 }
 
 __wasi_errno_t __wasi_fd_filestat_set_size(__wasi_fd_t fd, __wasi_filesize_t size) {
+  JS2_DESCRIPTORS();
   if (js2_is_stream(fd)) return __WASI_ERRNO_INVAL;
   struct open *open;
   __wasi_errno_t error = file_at(fd, &open);
@@ -633,6 +669,7 @@ static __wasi_errno_t set_times(struct inode *inode, __wasi_timestamp_t read, __
 
 __wasi_errno_t __wasi_fd_filestat_set_times(__wasi_fd_t fd, __wasi_timestamp_t read, __wasi_timestamp_t changed,
                                             __wasi_fstflags_t flags) {
+  JS2_DESCRIPTORS();
   struct inode *inode;
   int error = js2_fd_metadata(fd, &inode);
   return error ? error : set_times(inode, read, changed, flags);
@@ -641,6 +678,7 @@ __wasi_errno_t __wasi_fd_filestat_set_times(__wasi_fd_t fd, __wasi_timestamp_t r
 __wasi_errno_t __wasi_path_filestat_set_times(__wasi_fd_t fd, __wasi_lookupflags_t lookup, const char *path,
                                               __wasi_timestamp_t read, __wasi_timestamp_t changed,
                                               __wasi_fstflags_t flags) {
+  JS2_DESCRIPTORS();
   struct inode *inode;
   int error = js2_path_metadata(fd, path, lookup_of(lookup) == FOLLOW, &inode);
   return error ? error : set_times(inode, read, changed, flags);
@@ -679,6 +717,7 @@ static void list(struct open *open) {
 /** The cookie is where the next entry starts. */
 __wasi_errno_t __wasi_fd_readdir(__wasi_fd_t fd, uint8_t *buffer, __wasi_size_t size, __wasi_dircookie_t cookie,
                                  __wasi_size_t *used) {
+  JS2_DESCRIPTORS();
   struct open *open = open_at(fd);
   if (!open || !folder_of(open)) return __WASI_ERRNO_NOTDIR;
   if (!cookie) list(open);
@@ -689,6 +728,7 @@ __wasi_errno_t __wasi_fd_readdir(__wasi_fd_t fd, uint8_t *buffer, __wasi_size_t 
 }
 
 __wasi_errno_t __wasi_path_create_directory(__wasi_fd_t fd, const char *path) {
+  JS2_DESCRIPTORS();
   struct path found;
   __wasi_errno_t error = find(fd, path, ENTRY, &found);
   if (error) return error;
@@ -716,6 +756,7 @@ static bool dot_name(const char *path) {
 }
 
 __wasi_errno_t __wasi_path_remove_directory(__wasi_fd_t fd, const char *path) {
+  JS2_DESCRIPTORS();
   if (dot_name(path)) return __WASI_ERRNO_INVAL;
   struct path found;
   __wasi_errno_t error = find_to_change(fd, path, &found);
@@ -727,6 +768,7 @@ __wasi_errno_t __wasi_path_remove_directory(__wasi_fd_t fd, const char *path) {
 }
 
 __wasi_errno_t __wasi_path_unlink_file(__wasi_fd_t fd, const char *path) {
+  JS2_DESCRIPTORS();
   struct path found;
   __wasi_errno_t error = find_to_change(fd, path, &found);
   if (error) return error;
@@ -738,6 +780,7 @@ __wasi_errno_t __wasi_path_unlink_file(__wasi_fd_t fd, const char *path) {
 
 __wasi_errno_t __wasi_path_link(__wasi_fd_t fd, __wasi_lookupflags_t lookup, const char *path,
                                 __wasi_fd_t new_fd, const char *new_path) {
+  JS2_DESCRIPTORS();
   struct path from, to;
   // A writable alias must never expose the compiler's read-only data.
   __wasi_errno_t error = find_existing(fd, path, lookup_of(lookup), &from);
@@ -755,6 +798,7 @@ __wasi_errno_t __wasi_path_link(__wasi_fd_t fd, __wasi_lookupflags_t lookup, con
 }
 
 __wasi_errno_t __wasi_path_rename(__wasi_fd_t fd, const char *path, __wasi_fd_t new_fd, const char *new_path) {
+  JS2_DESCRIPTORS();
   if (dot_name(path) || dot_name(new_path)) return __WASI_ERRNO_BUSY;
   struct path from, to;
   __wasi_errno_t error = find_to_change(fd, path, &from);
@@ -786,6 +830,7 @@ __wasi_errno_t __wasi_path_rename(__wasi_fd_t fd, const char *path, __wasi_fd_t 
 }
 
 __wasi_errno_t __wasi_path_symlink(const char *target, __wasi_fd_t fd, const char *path) {
+  JS2_DESCRIPTORS();
   __wasi_errno_t error = js2_check_path(target);
   struct path found;
   if (!error) error = find(fd, path, ENTRY, &found);
@@ -803,6 +848,7 @@ __wasi_errno_t __wasi_path_symlink(const char *target, __wasi_fd_t fd, const cha
 
 __wasi_errno_t __wasi_path_readlink(__wasi_fd_t fd, const char *path, uint8_t *buffer, __wasi_size_t size,
                                     __wasi_size_t *used) {
+  JS2_DESCRIPTORS();
   struct path found;
   __wasi_errno_t error = find_existing(fd, path, NOFOLLOW, &found);
   if (error) return error;
