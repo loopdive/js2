@@ -61,7 +61,7 @@ function functionNames(part: Uint8Array): ReadonlyMap<number, string> {
 }
 
 /** The function that calls `starts` in their order, as an entry of the code section. */
-function startBody(starts: readonly number[]): MovedEntries {
+export function startBody(starts: readonly number[]): MovedEntries {
   const body = new WasmEncoder();
   body.u32(0); // no locals
   for (const start of starts) {
