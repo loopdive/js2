@@ -197,8 +197,12 @@ it("#10590 loads a live own entry and preserves wide and effectful misses", asyn
   expect(count("slow")).toBeGreaterThanOrEqual(reads);
   expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(reads);
 
+  checkHintMiss(mod, "score", count("slow") + reads);
+}, 180_000);
+
+function checkHintMiss(mod: Awaited<ReturnType<typeof measuredReads>>["mod"], key: string, minimum: number) {
   // #10638 A wrong slot can never turn another property's value into the answer.
-  const hash = nativeStringLiteralHash("score");
+  const hash = nativeStringLiteralHash(key);
   const place = mod.globals.find(({ name, init }) => {
     const hint = init[PLACE.hash];
     return name === "widePlace" && hint?.op === "i32.const" && hint.value === hash;
@@ -207,9 +211,89 @@ it("#10590 loads a live own entry and preserves wide and effectful misses", asyn
   place!.init[PLACE.hash] = { op: "i32.const", value: hash ^ 1 };
   const altered = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
   (altered.exports.__module_init as () => void)();
-  expect((altered.exports.slow as WebAssembly.Global).value).toBeGreaterThanOrEqual(count("slow") + reads);
-}, 180_000);
+  expect((altered.exports.slow as WebAssembly.Global).value).toBeGreaterThanOrEqual(minimum);
+}
 
 it("#10590 keeps literal table reads in agreement with Node in linear memory", async () => {
   await agreesWithNode(tableReads, true, { ...runnerOptions(), target: "linear", backend: "linear" }, freshRealmOut);
+}, 180_000);
+
+it("#10644 skips the keyed collection reader when only an ordinary property has the name", async () => {
+  const { names, count } = await measuredReads(
+    program +
+      `
+function readHas(o) { return o.has; }
+out += String(readHas(a)) + ":" + String(readHas({has: 8}));`,
+    { literal: /^__read_wide_key$/ },
+  );
+  expect(count("literal")).toBeGreaterThan(0);
+  expect(names).not.toContain("__read_collection_method");
+}, 180_000);
+
+const collectionEdits =
+  program +
+  `
+function has(o) { return o.has; }
+function show(o) { out += String(has(o)) + ";"; }
+var set = new Set([1]), map = new Map([[1, 2]]), array = [3];
+show(a); show(b);
+var objects = [set, map, array];
+var parent = {has: 41};
+for (var j = 0; j < objects.length; j++) {
+  var item = objects[j];
+  Object.setPrototypeOf(item, parent);
+  for (var i = 0; i < ${reads}; i++) if (has(item) !== 41) throw i;
+  parent.has = 61;
+  show(item);
+  item[["h", "as"].join("")] = 88;
+  show(item);
+  delete item.has;
+  show(item);
+  Object.defineProperty(item, "has", {configurable: true, get() { calls++; return this === item ? 42 : -1; }});
+  show(item);
+  delete item.has;
+  Object.defineProperty(parent, "has", {configurable: true, get() {
+    calls++; out += this === item;
+    Object.defineProperty(parent, "has", {configurable: true, writable: true, value: 41});
+    return 32;
+  }});
+  show(item);
+  show(item);
+  Object.setPrototypeOf(item, new Proxy(parent, {get(t, k, r) { calls++; return r === item ? 13 : -2; }}));
+  show(item);
+  Object.setPrototypeOf(item, null);
+  show(item);
+}
+// key1330 and get have identical low 12 hash bits. The second probe must still check the descriptor.
+var other = {key1330: 12};
+other.get = 15;
+function readGet(o) { return o.get; }
+Object.setPrototypeOf(map, other);
+out += readGet(map);
+delete other.key1330;
+out += readGet(map);
+Object.defineProperty(other, "get", {configurable: true, get() { calls++; throw this === map ? 17 : -3; }});
+try { readGet(map); } catch (e) { out += e; }
+delete other.get;
+out += String(readGet(map));
+Object.setPrototypeOf(array, {"0": 17, length: 10});
+function at(o) { out += o["0"] + ":" + o.length + ":" + calls; }
+at(array);`;
+
+it("#10644 uses the current collection prototype for a method name with no own property", async () => {
+  const { mod, count } = await measuredReads(collectionEdits, {
+    method: /^__read_collection_method$/,
+    slow: /^__module_cold_chunk_wide_key$/,
+  });
+  expect(count("method")).toBeGreaterThanOrEqual(3 * reads);
+  checkHintMiss(mod, "has", count("slow") + 3 * reads);
+}, 180_000);
+
+it("#10644 preserves collection receivers and own indices in linear memory", async () => {
+  await agreesWithNode(
+    collectionEdits,
+    true,
+    { ...runnerOptions(), target: "linear", backend: "linear" },
+    freshRealmOut,
+  );
 }, 180_000);

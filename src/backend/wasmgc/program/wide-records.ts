@@ -20,7 +20,7 @@ import { type Block, exposeMap, leaveRecord, mapReaders, profileProbe } from "./
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
 import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
-import { placedRead, wideKeyFallback, wideKeyReader } from "./wide-record-key-reads.js";
+import { placedRead, wideKeyFallback } from "./wide-record-key-reads.js";
 import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
 import { type WideLayout, wideTypes } from "./wide-record-layout.js";
 import { allocateWideRecord, wideAppend, wideLoad, wideMaterializer, wideStore } from "./wide-record-values.js";
@@ -159,7 +159,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     const read = { kind, ...general(index) };
     const fallback = (type: number) => wideKeyFallback(d, type, { slot: calls.slot, get: reads.get }, read);
     const slow = add(fallback, [any, any, place], any);
-    placed.push(placedRead(read, append(wideKeyReader(d, functions[slow]!.typeIdx, slow))));
+    placed.push(placedRead(d, read, functions[slow]!.typeIdx, slow, append));
   }
   const set = general(source.set);
   const arrayWrite = arrays && add((type) => arrayKeyWriter(d, arrays, type), [any, key, any, place], i32);
@@ -192,7 +192,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     module: { ...mod, types, functions, globals },
     fast: guarded,
     placeKeys: (complete) => {
-      const { module, keys } = usePlaces(complete, d, placed);
+      const { module, keys, allAccesses } = usePlaces(complete, d, placed);
       const runs = assignmentRuns(module, d, {
         write,
         initializers: new Set(slots.initializers),
@@ -200,7 +200,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
         undefinedGlobal: source.undefinedGlobal,
       });
       const fixed = chooseFixedKeys(keys, new Set(runs.flatMap((run) => run?.keys ?? [])), shapeGlobals.fixedKeys);
-      return useFixedFields(fillRecords(module, d, runs, fixed), d, placed, keys, fixed, shapeGlobals.fixedKeys);
+      return useFixedFields(fillRecords(module, d, runs, fixed), d, allAccesses, keys, fixed, shapeGlobals.fixedKeys);
     },
   };
 }

@@ -26,7 +26,14 @@ import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { atPosition } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { type CodeEntry, type Packed, type PackedCode, withChangedLists } from "../../../wasm/physical/packed-code.js";
+import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import {
+  packFunction,
+  type CodeEntry,
+  type Packed,
+  type PackedCode,
+  withChangedLists,
+} from "../../../wasm/physical/packed-code.js";
 import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalKeyRows, literalName, nativeWtf16LiteralData } from "./literal-property-key.js";
 import { type KeyRow, setKeyRows } from "./operand-start.js";
@@ -116,6 +123,11 @@ export interface PlacedAccess {
   keyOf(code: PackedCode, setKey: KeyRow): KeyRow;
   /** Whether `withPlace` takes a key with this text. */
   takes(name: string | undefined): boolean;
+  /** Only emit a second reader when a literal access actually uses it. */
+  readonly variant?: {
+    takes(name: string): boolean;
+    emit(): WasmFunction<NeutralInstr>;
+  };
 }
 
 /** The global of a key's place, and how many accesses the program has. */
@@ -125,16 +137,42 @@ export interface PlacedKey {
   write: number;
 }
 
+/** Resolve each alternate once per module. Fixed fields must see both ordinary and alternate calls. */
+function accessTargets<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: Packed<M>,
+  accesses: readonly PlacedAccess[],
+) {
+  const { code } = mod;
+  const setKey = setKeyRows(mod);
+  const allAccesses = [...accesses];
+  const added: WasmFunction<NeutralInstr>[] = [];
+  const finders = accesses.map((access) => {
+    const { variant } = access;
+    let alternate: number | undefined;
+    function target(name: string | undefined) {
+      if (!access.takes(name)) return undefined;
+      if (name === undefined || !variant?.takes(name)) return access.withPlace;
+      if (alternate === undefined) {
+        alternate = mod.functions.length + added.length;
+        added.push(variant.emit());
+        allAccesses.push({ ...access, withPlace: alternate });
+      }
+      return alternate;
+    }
+    return { ...access, target, keyOf: access.keyOf(code, setKey) };
+  });
+  return { finders, allAccesses, added };
+}
+
 /** Every access of a literal key asks the rows of its last accesses first. `keys` has the literals by their globals. */
 export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: Packed<M>,
   d: WideLayout,
   accesses: readonly PlacedAccess[],
-): { readonly module: Packed<M>; readonly keys: ReadonlyMap<number, PlacedKey> } {
+): { readonly module: Packed<M>; readonly keys: ReadonlyMap<number, PlacedKey>; readonly allAccesses: PlacedAccess[] } {
   const { code } = mod;
   const calls = rowCallMatcher(mod);
-  const setKey = setKeyRows(mod);
-  const finders = accesses.map((access) => ({ ...access, keyOf: access.keyOf(code, setKey) }));
+  const { finders, allAccesses, added } = accessTargets(mod, accesses);
   const literalKeys = literalKeyRows(mod, d.hashedString);
   const globals = [...mod.globals];
   const keys = new Map<number, PlacedKey>();
@@ -167,20 +205,22 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
         const access = finders.find(({ index }) => calls(row, index));
         const keyRow = access?.keyOf(row, start);
         const key = keyRow === undefined ? undefined : literalKey(keyRow);
-        const takes = key !== undefined && access!.takes(literalName(mod.globals[key], d));
-        if (!takes || forcesMiss()) {
+        const funcIdx =
+          key === undefined || forcesMiss() ? undefined : access?.target(literalName(mod.globals[key], d));
+        if (!access || key === undefined || funcIdx === undefined) {
           out.push(keep(row));
           continue;
         }
         const placed = placeOf(key);
-        placed[access!.kind]++;
+        placed[access.kind]++;
         out.pop();
-        const call: NeutralInstr = { op: "call", funcIdx: access!.withPlace };
+        const call: NeutralInstr = { op: "call", funcIdx };
         out.push(globalGet(placed.place), atPosition(call, code.position(row)));
       }
       return out;
     });
     return { ...fn, list };
   });
-  return { module: { ...mod, globals, functions }, keys };
+  for (const fn of added) functions.push(packFunction(code, fn));
+  return { module: { ...mod, globals, functions }, keys, allAccesses };
 }

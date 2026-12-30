@@ -4,6 +4,8 @@
 import { i32Const as n, localGet as get, block } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { arrayMethodNames } from "./realm-feature-groups.js";
+import { SIZED_COLLECTIONS, nativeCollectionMembers } from "../../../shared/contracts/keyed-collections.js";
 import { guardLiveRecord } from "./record-table-reads.js";
 import { hashedKey, readBody } from "./wide-record-access.js";
 import { type WideLayout } from "./wide-record-layout.js";
@@ -18,11 +20,16 @@ interface GeneralRead extends GeneralAccess {
 
 const [OBJECT, KEY, KEY_PLACE] = [0, 1, 2];
 
+// Only choose where to probe. A catalog name does not prove that the prototype or method is original.
+const collectionMethods = new Set<string>(
+  SIZED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
+);
+
 /** (object, key, place): Get of a literal key. */
-export function wideKeyReader(d: WideLayout, typeIdx: number, slow: number): WasmFunction<NeutralInstr> {
-  const { locals, body } = firstTableRead(d, KEY_PLACE);
+function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, method = false): WasmFunction<NeutralInstr> {
+  const { locals, body } = firstTableRead(d, KEY_PLACE, method);
   return {
-    name: "__read_wide_key",
+    name: method ? "__read_collection_method" : "__read_wide_key",
     typeIdx,
     exported: false,
     locals,
@@ -66,11 +73,23 @@ export function wideKeyFallback(
   };
 }
 
-export const placedRead = ({ kind, index }: GeneralRead, withPlace: number): PlacedAccess => ({
+export const placedRead = (
+  d: WideLayout,
+  { kind, index }: GeneralRead,
+  type: number,
+  slow: number,
+  append: (fn: WasmFunction<NeutralInstr>) => number,
+): PlacedAccess => ({
   kind: "read",
   index,
-  withPlace,
+  withPlace: append(wideKeyReader(d, type, slow)),
   takes: () => true,
+  variant: {
+    takes: (name) =>
+      (d.arrays?.prototype !== undefined && arrayMethodNames.has(name)) ||
+      (!!d.holdsCollections && collectionMethods.has(name)),
+    emit: () => wideKeyReader(d, type, slow, true),
+  },
   keyOf: (code) => (row, start) => {
     const [object, key, last] = [row - 3, row - 2, row - 1];
     if (kind === "fused") return key >= start && code.is(last, "i32.const") ? key : undefined;
