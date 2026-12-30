@@ -29,6 +29,29 @@ import { installShapeGlobals, wideAppends, wideRoot, wideSlot, wideStep, wideTab
 
 type Fn = WasmFunction<NeutralInstr>;
 
+/**
+ * (#10640) Wide readers ask about proxies on every lookup. Keep the live flag and the direct tag test from
+ * buildIsProxyDefinition in the caller. The linked arm can return early and uses a cursor. It starts with
+ * only the argument live, so it can run as a function with the original signature and locals.
+ */
+function separateProxyWalk(fn: Fn, sig: FuncTypeDef, append: (fn: Fn) => number): Fn {
+  const [flag, branch] = fn.body;
+  if (fn.body.length !== 2 || flag?.op !== "global.get" || branch?.op !== "if") return fn;
+  const direct = branch.else;
+  if (
+    sig.params.length !== 1 ||
+    sig.results.length !== 1 ||
+    sig.results[0]?.kind !== "i32" ||
+    direct?.length !== 2 ||
+    direct[0]?.op !== "local.get" ||
+    direct[0].index !== 0 ||
+    direct[1]?.op !== "object.is"
+  )
+    return fn;
+  const walk = append({ ...fn, exported: false, name: "__module_cold_chunk_proxy_link", body: branch.then });
+  return { ...fn, locals: [], body: [flag, { ...branch, then: [get(0), { op: "call", funcIdx: walk }] }] };
+}
+
 /** The constructor's allocation makes a record where the prototype has a root. */
 function createWideRecord(creator: Fn, ordinary: OrdinaryAllocation, d: WideLayout, root: number): Fn {
   const shape = 1 + creator.locals.length;
@@ -97,9 +120,10 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   if (!distinctTypes(types, [d.shape, d.record, d.object, d.propMap, d.propEntry, d.hashedString])) return old;
   const functions = [...mod.functions];
   const globals = [...mod.globals];
+  const append = (fn: Fn) => functions.push(fn) - 1;
   const add = (make: (typeIdx: number) => Fn, params: ValType[], ...results: ValType[]): number => {
     const typeIdx = first - mod.types.length + types.push({ kind: "func", params, results }) - 1;
-    return functions.push(make(typeIdx)) - 1;
+    return append(make(typeIdx));
   };
   const i32: ValType = { kind: "i32" };
   const any: ValType = { kind: "anyref" };
@@ -121,7 +145,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const root = add((type) => wideRoot(d, type, shapeGlobals), [owner], shape);
 
   const general = (index: number) => {
-    const ordinary = functions.push({ ...functions[index]!, exported: false }) - 1;
+    const ordinary = append({ ...functions[index]!, exported: false });
     // The copy reads the tables of prototypes too.
     if (readers.has(index)) readers.add(ordinary);
     return { index, ordinary };
@@ -135,7 +159,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     const read = { kind, ...general(index) };
     const fallback = (type: number) => wideKeyFallback(d, type, { slot: calls.slot, get: reads.get }, read);
     const slow = add(fallback, [any, any, place], any);
-    placed.push(placedRead(read, functions.push(wideKeyReader(d, functions[slow]!.typeIdx, slow)) - 1));
+    placed.push(placedRead(read, append(wideKeyReader(d, functions[slow]!.typeIdx, slow))));
   }
   const set = general(source.set);
   const arrayWrite = arrays && add((type) => arrayKeyWriter(d, arrays, type), [any, key, any, place], i32);
@@ -163,6 +187,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   for (const index of [source.replace, source.copy, source.copyFour, ...slots.initializers])
     rewrite(index, (fn, type) => leaveRecord(fn, type, d));
   functions[source.create] = createWideRecord(creator, ordinary, d, root);
+  rewrite(source.isProxy, (fn, sig) => separateProxyWalk(fn, sig, append));
   return {
     module: { ...mod, types, functions, globals },
     fast: guarded,

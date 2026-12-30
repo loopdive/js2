@@ -103,11 +103,13 @@ var traps = new Proxy({}, {
   get(target, key, receiver) { calls++; out += key + ":" + (receiver === a); return 90; },
   set(target, key, value, receiver) { calls++; out += key + ":" + value + ":" + (receiver === a); return true; }
 });
+out += traps.direct;
 Object.setPrototypeOf(a, traps);
 edit(a);
 var inherited = a.inherited;
 out += inherited;
 a.extra = 41;
+Object.setPrototypeOf(a, null); edit(a);
 Object.defineProperty(b, "f0", { get() { calls++; out += this === b; return 42; } });
 edit(b);
 var held = Proxy.revocable(a, {});
@@ -118,11 +120,16 @@ var child = make(Row, 1), parent = new Uint8Array([5]);
 Object.setPrototypeOf(child, parent); child[0] = 9;
 out += parent[0] + ":" + child[0] + ":" + Object.hasOwn(child, "0");`;
   const { count, names } = await measuredReads(body, {
+    proxy: /:js\.object\.is-proxy$/,
+    walk: /^__module_cold_chunk_proxy_link$/,
     append: /^__wide_append$/,
     fixed: /^__read_fixed_field_/,
     wide: /^__read_wide_key$/,
   });
   expect(names).not.toContain("__get_with_property_read_base");
+  // #10640 The direct test runs before linking. Only later checks can enter the walk.
+  expect(count("proxy")).toBeGreaterThan(count("walk"));
+  expect(count("walk")).toBeGreaterThan(0);
   expect(count("append")).toBeGreaterThanOrEqual(fieldCount);
   expect(count("wide")).toBeGreaterThan(0);
   // Every failed fixed read calls the wide reader. Subtracting all wide reads gives a lower bound on hits.
