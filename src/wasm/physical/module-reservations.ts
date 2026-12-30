@@ -31,7 +31,7 @@ import type {
 import { appendDefinedFunc, commitDefinedFuncOrdinal, mintDefinedFunc, STABLE_FUNC_BASE } from "./function-handles.js";
 import { assertNeutralInstructions, neutralBody } from "./neutral-program.js";
 import { neutralToGc } from "./neutral-to-gc.js";
-import { indexPhysicalTypes, runtimeTypeKeys } from "./type-layout.js";
+import { appendPhysicalType, indexPhysicalTypes, runtimeTypeKeys, type PhysicalTypeEntry } from "./type-layout.js";
 import {
   assertDeclaredFunctionReferences,
   assertPhysicalFinalParents,
@@ -238,6 +238,11 @@ export class PhysicalModuleReservations {
   readonly #positions = new Map<PhysicalReservation, number>();
   #batchImportOffsets!: Readonly<{ function: number; global: number; tag: number }>;
   readonly #records = new Map<PhysicalReservation, string>();
+  // The ledger owns all appends. Its closing checks still index the live storage independently.
+  readonly #typeEntries: PhysicalTypeEntry[] = [];
+  readonly #forwardParents = new Set<number>();
+  #checkedParents = 0;
+  #typeAt?: ReturnType<typeof assertPhysicalResources>;
   readonly #typeRecords = new Map<TypeDef, { text: string; members: readonly TypeDef[] }>();
   readonly #arrays: { [K in PopulationKey]: PhysicalModuleStorage[K] };
   readonly #expected: { [K in PopulationKey]: PhysicalModuleStorage[K] };
@@ -321,12 +326,12 @@ export class PhysicalModuleReservations {
   /** The library's records become the first entries of every population, so its positions, handles and indices stay. */
   #adopt(prefix: PhysicalModulePrefix): HeldResources {
     // A claim writes the program's names into the records, and another program starts from the same prefix.
-    for (const definition of prefix.types) this.#appendType(structuredClone(definition));
+    for (const definition of prefix.types) this.#appendType(structuredClone(definition), false);
     for (const index of prefix.internedSignatures) {
       const { params, results } = this.#check(() => physicalFunctionType(this.#module, index));
       this.#cache.set(funcTypeKey(params, results), index);
     }
-    const flat = this.#flatTypes();
+    const flat = this.#typeEntries.map(({ definition }) => definition);
     const held = new HeldResources();
     for (const resource of prefix.resources) held.add(this.#adoptResource(resource, flat), resource.digest);
     for (const handle of prefix.declaredFuncRefs) {
@@ -496,16 +501,29 @@ export class PhysicalModuleReservations {
     ) {
       this.#fail("unregistered, substituted or altered canonical runtime rec-group");
     }
-    for (const [token, text] of this.#records) {
-      if (this.#recordText(token) !== text) this.#fail(`altered ${token.kind} descriptor ${token.key}`);
-    }
+    for (const token of this.#records.keys()) this.#verifyDescriptor(token);
     for (const [type, { text, members }] of this.#typeRecords) {
       if (this.#snapshot(type) !== text) this.#fail("altered reserved type definition/signature");
       const current = this.#typeMembers(type);
       if (current.length !== members.length || current.some((member, index) => member !== members[index]))
         this.#fail("substituted reserved type member/payload");
     }
-    for (const [token, fill] of this.#filledFunctions) {
+    for (const token of this.#filledFunctions.keys()) this.#verifyFill(token);
+    for (const token of this.#filledGlobals.keys()) this.#verifyFill(token);
+    for (const [record, text] of this.#publications) {
+      if (this.#snapshot(record) !== text) this.#fail("altered publication descriptor");
+    }
+  }
+
+  #verifyDescriptor(token: PhysicalReservation): void {
+    if (this.#recordText(token) !== this.#records.get(token))
+      this.#fail(`altered ${token.kind} descriptor ${token.key}`);
+  }
+
+  #verifyFill(token: FunctionReservation | GlobalReservation): void {
+    if (token.kind === "function") {
+      const fill = this.#filledFunctions.get(token);
+      if (!fill) return;
       if (
         token.object.locals !== fill.locals ||
         token.object.body !== fill.body ||
@@ -515,13 +533,11 @@ export class PhysicalModuleReservations {
         )
       )
         this.#fail(`altered completed function ${token.key}`);
-    }
-    for (const [token, fill] of this.#filledGlobals) {
+    } else {
+      const fill = this.#filledGlobals.get(token);
+      if (!fill) return;
       if (token.object.init !== fill.init || this.#snapshot(fill.init) !== fill.text)
         this.#fail(`altered completed global ${token.key}`);
-    }
-    for (const [record, text] of this.#publications) {
-      if (this.#snapshot(record) !== text) this.#fail("altered publication descriptor");
     }
   }
 
@@ -551,7 +567,7 @@ export class PhysicalModuleReservations {
       return cached;
     }
     if (this.#state !== "reserving") this.#fail(`function signature was not reserved: ${key}`);
-    const index = this.#flatTypes().length;
+    const index = this.#typeEntries.length;
     // The shared allocator appends to the actual outer record array. Convert
     // only its index coordinate; no cloned type objects or second allocator.
     const recordIndex = internFunctionType(
@@ -563,6 +579,7 @@ export class PhysicalModuleReservations {
     );
     const type = this.#module.types[recordIndex]!;
     this.#cache.set(key, index);
+    appendPhysicalType(this.#typeEntries, type, recordIndex);
     this.#expected.types.push(type);
     this.#recordType(type);
     return index;
@@ -572,8 +589,15 @@ export class PhysicalModuleReservations {
     this.#typeRecords.set(definition, { text: this.#snapshot(definition), members: this.#typeMembers(definition) });
   }
 
-  #appendType(definition: TypeDef): void {
+  #appendType(definition: TypeDef, checkParents: boolean): void {
     if (this.#typeRecords.has(definition)) this.#fail("same type object reserved twice");
+    this.#check(() => {
+      appendPhysicalType(this.#typeEntries, definition, this.#module.types.length);
+      if (checkParents) {
+        assertPhysicalFinalParents(this.#typeEntries, this.#checkedParents, this.#forwardParents);
+        this.#checkedParents = this.#typeEntries.length;
+      }
+    });
     this.#module.types.push(definition);
     this.#expected.types.push(definition);
     this.#recordType(definition);
@@ -583,10 +607,8 @@ export class PhysicalModuleReservations {
     this.#require("reserving");
     const held = this.#claim("type", key, definition, owner);
     if (held) return held; // Equal to the library's type, whose parent was checked when the library was made.
-    this.#check(() => assertPhysicalFinalParents([...this.#module.types, definition]));
-    const typeIndex = this.#flatTypes().length;
-    this.#appendType(definition);
-    this.#flatTypes();
+    const typeIndex = this.#typeEntries.length;
+    this.#appendType(definition, true);
     return this.#register({ kind: "type", key, object: definition, typeIndex }, typeIndex);
   }
 
@@ -624,7 +646,7 @@ export class PhysicalModuleReservations {
   ): TypeReservation {
     this.#require("reserving");
     if (typeof key !== "string" || !key || this.#keys.has(key)) this.#fail("empty or duplicate self-type key");
-    const next = this.#held?.typeIndex(key) ?? this.#flatTypes().length;
+    const next = this.#held?.typeIndex(key) ?? this.#typeEntries.length;
     let resolved: StructTypeDef;
     this.#checkingSelfDefinition = true;
     try {
@@ -699,6 +721,7 @@ export class PhysicalModuleReservations {
     this.#require("reserving");
     this.#owned(token);
     if (token.kind !== "type") this.#fail("expected type reservation token");
+    if (this.#audited) this.#verifyDescriptor(token);
   }
 
   /** Reserve the emitter-affecting descriptor before freeze, including future members. */
@@ -871,7 +894,7 @@ export class PhysicalModuleReservations {
   #closePhase(phase: "reserving" | "filling"): void {
     this.#require(phase);
     this.verifyLayout();
-    this.#check(() => assertPhysicalResources(this.#module));
+    this.#typeAt = this.#check(() => assertPhysicalResources(this.#module));
     // The audit reads live descriptors: a failure an accessor caused and swallowed must not be overwritten.
     if (this.#state !== phase) this.#fail(`phase ${phase} failed during its closing checks`);
   }
@@ -981,11 +1004,13 @@ export class PhysicalModuleReservations {
   assertCompletedReservation(token: FunctionReservation | GlobalReservation): void {
     if (this.#state !== "filling" && this.#state !== "sealed") this.#fail(`completion requested in ${this.#state}`);
     this.#owned(token);
-    if (token.kind === "function") {
-      if (!this.#isCompleted(token)) this.#fail(`missing function fill ${token.key}`);
-    } else if (token.kind === "global") {
-      if (!this.#isCompleted(token)) this.#fail(`missing global fill ${token.key}`);
-    } else this.#fail("completion requires a defined function or global");
+    if (token.kind !== "function" && token.kind !== "global")
+      this.#fail("completion requires a defined function or global");
+    if (!this.#isCompleted(token)) this.#fail(`missing ${token.kind} fill ${token.key}`);
+    if (this.#audited) {
+      this.#verifyDescriptor(token);
+      this.#verifyFill(token);
+    }
   }
 
   /** Shared fill preconditions; owned fills recheck them after copy callbacks. */
@@ -1006,7 +1031,7 @@ export class PhysicalModuleReservations {
   }
 
   #assertBody(name: string, body: Instr[], functionValues?: Set<number>): void {
-    assertPhysicalInstructions(this.#module, body, functionValues);
+    assertPhysicalInstructions(this.#module, body, functionValues, this.#typeAt);
     if (this.#keepsNeutral) assertNeutralInstructions(name, neutralBody(body));
   }
 
@@ -1122,7 +1147,7 @@ export class PhysicalModuleReservations {
     if (table.kind !== "table" || table.object.elementType !== "funcref")
       this.#fail("function element requires a funcref table");
     if (offset.length === 0) this.#fail("element offset is empty");
-    this.#check(() => assertPhysicalInstructions(this.#module, offset));
+    this.#check(() => assertPhysicalInstructions(this.#module, offset, undefined, this.#typeAt));
     for (const fn of functions) this.#callable(fn);
     const element: Element = {
       tableIdx: this.physicalIndex(table),
@@ -1214,7 +1239,7 @@ export class PhysicalModuleReservations {
     this.#state = "sealed";
     const m = this.#module;
     return Object.freeze({
-      types: this.#flatTypes().length,
+      types: this.#typeEntries.length,
       imports: m.imports.length,
       functions: m.functions.length,
       globals: m.globals.length,
@@ -1235,14 +1260,5 @@ export class PhysicalModuleReservations {
   #typeMembers(type: TypeDef): TypeDef[] {
     if (type.kind === "rec") return type.types.flatMap((member) => [member, ...this.#typeMembers(member)]);
     return type.kind === "sub" ? [type.type] : [];
-  }
-
-  /** Wasm rec wrappers occupy no index; each subtype/member occupies one. */
-  #flatTypes(): Exclude<TypeDef, { kind: "rec" }>[] {
-    try {
-      return indexPhysicalTypes(this.#module.types).entries.map((entry) => entry.definition);
-    } catch (error) {
-      this.#fail(error instanceof Error ? error.message : String(error));
-    }
   }
 }

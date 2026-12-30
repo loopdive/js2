@@ -4,8 +4,9 @@
 
 import type { LlvmObjects } from "../native/clang.js";
 import type { CompileOptions, CompileResult } from "../index.js";
-import { FLATTEN_OMITTED, OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
+import { OPTIMIZER_WARNING, completedRetry } from "../shared/contracts/optimizer-warning.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
+import { useOptimizationStore, type OptimizationStore } from "../compiler/optimization-store.js";
 import type { IrPathProgram } from "./compile.js";
 
 /** All that a build is made from, beside the compiler and the machine it runs on. */
@@ -15,7 +16,7 @@ export interface BuildRequest {
 }
 
 /** Finished builds by request. A store may forget; it may not answer with the build of another request. */
-export interface BuildStore {
+export interface BuildStore extends OptimizationStore {
   readonly llvm?: LlvmObjects;
   read(request: BuildRequest): CompileResult | undefined;
   write(request: BuildRequest, build: CompileResult): void;
@@ -26,6 +27,7 @@ let store: BuildStore | undefined;
 /** One store for all compiles of this process. It changes how long they take, not what they answer. */
 export function useBuildStore(next: BuildStore | undefined): void {
   store = next;
+  useOptimizationStore(next);
 }
 
 /** A self-check must actually run clang again, even if its input is unchanged. */
@@ -33,10 +35,7 @@ export const llvmObjects = (): LlvmObjects | undefined => (preparedValidationEna
 
 const isFinal = ({ success, errors, linear }: CompileResult): boolean =>
   success &&
-  errors.every(
-    ({ code, message }) =>
-      code !== OPTIMIZER_WARNING || message === FLATTEN_OMITTED.brOn || message === FLATTEN_OMITTED.tryTable,
-  ) &&
+  errors.every(({ code, message }) => code !== OPTIMIZER_WARNING || completedRetry(message)) &&
   (linear === undefined || isFinal(linear));
 
 const sameBytes = (one: Uint8Array | undefined, other: Uint8Array | undefined): boolean =>

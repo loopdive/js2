@@ -32,6 +32,8 @@ import { IrUnsupportedError } from "../outcomes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { IrUnitId } from "../identity.js";
 
+const noInspection = () => false;
+
 type OrdinaryFunction = ts.FunctionExpression | ts.FunctionDeclaration;
 
 /** One function that got the abort body: its Wasm name (a trap's frame names it) and the refusal it replaces. */
@@ -127,7 +129,7 @@ export class AbortBodies {
    * `meet` hears of each site's reason and answers whether the site is provisional: a compile with one is only kept when
    * the program does not reach it. It may throw to end the compile.
    */
-  constructor(private readonly meet: (reason: string) => boolean = () => false) {}
+  constructor(private readonly meet: (reason: string) => boolean = noInspection) {}
 
   /** `node` was refused: it gets the abort body. */
   has(node: ts.Node): boolean {
@@ -216,6 +218,20 @@ export class AbortBodies {
   /** What the site `id`, whose row is `_row`, does. */
   protected answerAt(id: number, _row: AbortSiteRow): AbortAnswer {
     return id;
+  }
+
+  /** (#9375) Only plain site diagnostics survive a source edit. Refusals
+   * belong to the old AST and inspection callbacks must run in order. */
+  snapshotSites() {
+    if (this.meet !== noInspection || this.refusals.size || this.#rows.size) return;
+    return { sites: this.sites(), shared: [...this.#shared] };
+  }
+
+  restoreSites(saved: NonNullable<ReturnType<AbortBodies["snapshotSites"]>>) {
+    if (this.#sites.length || !this.snapshotSites()) return false;
+    for (const row of saved.sites) this.#sites.push(row);
+    for (const [reason, id] of saved.shared) this.#shared.set(reason, id);
+    return true;
   }
 
   /** (#7486) The run-time abort sites, by id. */

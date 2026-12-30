@@ -52,67 +52,8 @@ import { parseIrCountedStringAppendSiteId } from "../../shared/contracts/ir-coun
 import { crossCheckDominance, dominanceOf, type DominanceInfo } from "../analysis/dominance.js";
 import { describeKind, valKindOf } from "./value-kinds.js";
 import { sequenceAsStruct } from "./vector-verification.js";
-
-/**
- * #1850 — map every SSA value (instruction result or block arg) to the id of
- * the block that defines/binds it. Recurses into nested if/try/loop buffers so
- * a value defined inside one is attributed to its enclosing top-level block
- * (its dominance scope is that block). Params are intentionally excluded — they
- * are visible everywhere and the use check handles them separately.
- */
-function buildDefBlockMap(func: IrFunction): Map<IrValueId, number> {
-  const m = new Map<IrValueId, number>();
-  for (const block of func.blocks) {
-    const id = block.id as number;
-    for (const arg of block.blockArgs) m.set(arg, id);
-    for (const instr of block.instrs) {
-      forEachInstrDeep(instr, (i) => {
-        if (i.result !== null) m.set(i.result, id);
-      });
-    }
-  }
-  return m;
-}
-
-/**
- * #1924 — build the SSA value → declared `IrType` map ONCE per function.
- *
- * Every SSA value's type is taken from the `resultType` denormalized onto its
- * defining instruction (`nodes.ts`), plus params and per-block `blockArgTypes`.
- * Loop parameters and returned values are checked against the first typed
- * definition in deep traversal order, then the current block's arguments only;
- * the other rules see all block arguments and the last definition. The two
- * differ only where a value is defined twice.
- */
-function buildDefTypeMaps(func: IrFunction) {
-  const typeOf = new Map<IrValueId, IrType>();
-  const operandTypes = new Map<IrValueId, IrType>();
-  function define(value: IrValueId, type: IrType): void {
-    typeOf.set(value, type);
-    if (!operandTypes.has(value)) operandTypes.set(value, type);
-  }
-  for (const p of func.params) define(p.value, p.type);
-  for (const block of func.blocks) {
-    for (let i = 0; i < block.blockArgs.length; i++) {
-      const t = block.blockArgTypes[i];
-      if (t) typeOf.set(block.blockArgs[i]!, t);
-    }
-    for (const instr of block.instrs) {
-      forEachInstrDeep(instr, (inst) => {
-        if (inst.result !== null && inst.resultType) define(inst.result, inst.resultType);
-      });
-    }
-  }
-  return { typeOf, operandTypes };
-}
-
-// #1850's private dominator-set computation moved to the shared, cached
-// analysis module (#4418): `src/ir/analysis/dominance.ts`. The verifier is
-// its first consumer — same check, now CHK idoms on flat arrays instead of
-// O(blocks²) full sets rebuilt on every verification. One behavioural
-// contract carried over exactly: an UNREACHABLE use-block never produces a
-// dominance violation (the old full-set init made `doms.has(db)` true there;
-// the new predicate special-cases reachability — see `dominatedCrossBlockDef`).
+import { adjacentStores } from "../analysis/adjacent-stores.js";
+import { verificationValues } from "./verification-values.js";
 
 export interface IrVerifyError {
   readonly message: string;
@@ -449,30 +390,27 @@ export function verifyIrFunction(
     }
   }
 
-  // #1850 — cross-block dominance support. Map each SSA value (and block arg)
-  // to the id of the block that defines/binds it, and compute the dominator
-  // sets over the CFG, so `verifyBlock` can validate that a value used in a
-  // *different* block than its def is dominated by that def along all paths.
-  // Only meaningful when block ids are contiguous (we index by id); when they
-  // aren't, skip the dominance check (the id error above already fires) so we
-  // don't index out of bounds.
-  const defBlock = blockIdsContiguous ? buildDefBlockMap(func) : null;
-  const dominance = blockIdsContiguous ? dominanceOf(func) : null;
-  // #4418 — corpus-wide audit of the fast dominance analysis against the
-  // naive reachability definition. Opt-in (quadratic per function); the unit
-  // tests run the same cross-check on synthetic general graphs.
-  if (
-    dominance &&
-    (options === undefined ? process.env.JS2WASM_IR_VERIFY_DOMINANCE_NAIVE === "1" : options.verifyDominanceNaive)
-  ) {
+  const audit =
+    options === undefined ? process.env.JS2WASM_IR_VERIFY_DOMINANCE_NAIVE === "1" : options.verifyDominanceNaive;
+  // (#9375) An adjacent store has exactly one local definition immediately before its use.
+  // Empty returns and traps have none. Keep the operation, binding and declared-type checks.
+  const adjacent = !audit && !errors.length && adjacentStores(func);
+  if (adjacent) {
+    if (adjacent.length) verifyInstrTypeRules(func, verificationValues(func, false), errors, domain, declarations);
+    return errors;
+  }
+
+  // (#1850) Local uses never need a dominance query. Keep the naive cross-check on single blocks too (#4418).
+  const crossBlock = blockIdsContiguous && (func.blocks.length > 1 || !!audit);
+  const values = verificationValues(func, crossBlock);
+  const { typeOf, operandTypes, defBlock } = values;
+  const dominance = crossBlock ? dominanceOf(func) : null;
+  if (dominance && audit) {
     for (const msg of crossCheckDominance(func, dominance)) {
       errors.push({ message: `dominance self-check: ${msg}`, func: func.name });
     }
   }
 
-  // #1924 — build the def→IrType map once (O(n)); reused by the per-instruction
-  // type rules and the branch-arg type check below.
-  const { typeOf, operandTypes } = buildDefTypeMaps(func);
   verifyLoopParameters(func, operandTypes, errors);
 
   for (const block of func.blocks) {
@@ -494,7 +432,7 @@ export function verifyIrFunction(
   }
 
   // #1924 — per-instruction operand / result / slot type rules.
-  verifyInstrTypeRules(func, typeOf, errors, domain, declarations);
+  verifyInstrTypeRules(func, values, errors, domain, declarations);
   verifyCountedStringAppendProvenance(func, errors);
 
   // #1798 — defense-in-depth: every `return` terminator's value types must be
@@ -1115,19 +1053,6 @@ function verifyCountedStringAppendProvenance(func: IrFunction, errors: IrVerifyE
   for (const state of func.asyncRuntime?.states ?? []) checkBuffer(state.body, `asyncRuntime state ${state.id}`);
 }
 
-function collectIrDefinitions(func: IrFunction): ReadonlyMap<IrValueId, IrInstr> {
-  const definitions = new Map<IrValueId, IrInstr>();
-  const collect = (instr: IrInstr): void => {
-    forEachInstrDeep(instr, (nested) => {
-      if (nested.result !== null) definitions.set(nested.result, nested);
-    });
-  };
-  for (const block of func.blocks) for (const instr of block.instrs) collect(instr);
-  for (const state of func.asyncPlan?.states ?? []) for (const instr of state.body) collect(instr);
-  for (const state of func.asyncRuntime?.states ?? []) for (const instr of state.body) collect(instr);
-  return definitions;
-}
-
 function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RuleContext): void {
   const supportOperand = directUses(instr).some((value) => ctx.typeOf.get(value)?.kind === "support-ref");
   const supportResult = instr.resultType?.kind === "support-ref";
@@ -1152,7 +1077,7 @@ function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RuleContext):
 
 function verifyInstrTypeRules(
   func: IrFunction,
-  typeOf: ReadonlyMap<IrValueId, IrType>,
+  { typeOf, definitions }: ReturnType<typeof verificationValues>,
   errors: IrVerifyError[],
   domain: TagDomain,
   declarations?: IrModuleDeclarations,
@@ -1167,7 +1092,7 @@ function verifyInstrTypeRules(
   const context: RuleContext = {
     func,
     typeOf,
-    definitions: collectIrDefinitions(func),
+    definitions,
     errors,
     domain,
     numSlots,

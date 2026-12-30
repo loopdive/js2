@@ -3,6 +3,7 @@
  * (#9801) What a name means that no scope around it declares: a global of the library or of another script, found in the
  * tables that TypeScript's binder leaves at the program's files. (#10009) All of its declarations have one symbol.
  */
+import { libraryGlobals } from "./library-globals.js";
 import { ts } from "../ts-api.js";
 import type { SourceProgram } from "./source-program.js";
 import type { CommonJsFile } from "./private-script-names.js";
@@ -87,7 +88,9 @@ export interface GlobalNames {
 export function globalNames(program: Pick<SourceProgram, "getSourceFiles">): GlobalNames {
   const tables = program.getSourceFiles().flatMap((file: BoundFile) => {
     const isModule = ts.isExternalModule(file) || file.commonJsModuleIndicator !== undefined;
-    return [isModule ? undefined : file.locals, file.jsGlobalAugmentations].flatMap((table) => table ?? []);
+    return [isModule ? undefined : (libraryGlobals(file) ?? file.locals), file.jsGlobalAugmentations].flatMap(
+      (table) => table ?? [],
+    );
   });
   const found = new Map<string, ts.Symbol | undefined>();
   const whole = new Map<ts.Symbol, ts.Symbol>();

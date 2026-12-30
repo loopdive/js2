@@ -2,9 +2,10 @@
 //
 // The machine's own clang, which turns LLVM's text into code.
 
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
+import { availableParallelism } from "node:os";
 
 /** The end of a program's name on this system. */
 export const PROGRAM_SUFFIX = process.platform === "win32" ? ".exe" : "";
@@ -113,3 +114,47 @@ export function selectClang(wanted: string | undefined, { oldest, target, missin
 }
 
 export const findClang = (wanted: string | undefined, needs = NATIVE): string => selectClang(wanted, needs).compiler;
+// A processor with one instruction for a product and a sum would round once where JavaScript rounds twice.
+const processorFlag = process.arch === "x64" ? "-march" : "-mcpu";
+export const machineFlags = (cpu: string) => ["-w", "-ffp-contract=off", `${processorFlag}=${cpu}`];
+export const nativeLevel = "-O3";
+export const objectFlags = (cpu: string) => [...machineFlags(cpu), nativeLevel];
+
+const canInspect = (compiler: string) => process.platform !== "win32" && !compiler.includes(" ");
+const inspection = (cpu: string) => [...objectFlags(cpu), "-###", "-c", "-x", "ir", "-", "-o", "program.o"];
+
+export interface DriverAnswer {
+  readonly compiler: string;
+  readonly cpu: string;
+  readonly output: string;
+}
+
+/** Start the read-only driver query during this build's frontend work. No answer survives the build. */
+export function inspectDriver(cpu = "native", compiler = process.env.CC?.trim() || "clang") {
+  if (!canInspect(compiler) || availableParallelism() < 2) return;
+  return new Promise<DriverAnswer>((resolve) => {
+    const driver = execFile(compiler, inspection(cpu), (error, _stdout, stderr) => {
+      resolve({ compiler, cpu, output: error ? "" : stderr });
+    });
+    driver.stdin?.end();
+  });
+}
+
+function driverOutput(compiler: string, cpu: string, answer?: DriverAnswer) {
+  if (answer?.compiler === compiler && answer.cpu === cpu) return answer.output;
+  const { status, stderr } = start(compiler, inspection(cpu));
+  return status === 0 ? stderr : "";
+}
+
+/** One driver query gives the toolchain version, the system and the effective CPU flags for the object cache. */
+export function nativeToolchain(wanted: string | undefined, cpu: string, caching: boolean, answer?: DriverAnswer) {
+  const preferred = wanted || "clang";
+  if (caching && canInspect(preferred)) {
+    const stderr = driverOutput(preferred, cpu, answer);
+    const system = /^Target: (\S+)/m.exec(stderr)?.[1];
+    if (system && stderr.includes('"-cc1"') && (clangVersion(stderr) ?? 0) >= NATIVE.oldest)
+      return { compiler: preferred, system, invocation: stderr };
+  }
+  const compiler = findClang(wanted);
+  return { compiler, system: madeFor(compiler) };
+}

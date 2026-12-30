@@ -10,11 +10,17 @@ import { type TranslatedModule, wholeModule } from "./module-to-llvm.js";
 const lengthOf = (lines: readonly string[]) => lines.reduce((n, line) => n + line.length + 1, 0);
 
 /** Leave room for the frame, LLVM helpers and a single large definition. */
-export function commandModules(program: TranslatedModule, budget = constants.MAX_STRING_LENGTH / 2): string[] {
+export function commandModules(
+  program: TranslatedModule,
+  budget = constants.MAX_STRING_LENGTH / 2,
+  layout: "whole" | "incremental" = "whole",
+): string[] {
   const { start, variables, functions, frame } = program;
   // Include linkage, attributes, alignment and punctuation without building a second copy of ordinary programs.
   const data = variables.reduce((n, v) => n + v.name.length + v.type.length + v.value.length + 64, lengthOf(start));
-  if (functions.reduce((n, f) => n + f.head.length + f.body.length + 40, data) <= budget) return [wholeModule(program)];
+  // Only defer to the incremental layout when its data and code can each fit in one string.
+  if (functions.reduce((n, f) => n + f.head.length + f.body.length + 40, data) <= budget)
+    return layout === "incremental" ? [] : [wholeModule(program)];
 
   const declarations = [...variables.map(declareVariable), ...functions.map(declareFunction)];
   const definitions = [

@@ -17,11 +17,7 @@ import { TO_STRING_ARM, article } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachArgument, readSlot } from "./dynamic-index-loop.js";
 import { appendText, emptyText } from "./slot-instrs.js";
-import {
-  type CONSOLE_METHODS,
-  FORMAT_DIRECTIVES,
-  holdsFormatDirective,
-} from "../../shared/contracts/console-output.js";
+import { CONSOLE_METHODS, FORMAT_DIRECTIVES, holdsFormatDirective } from "../../shared/contracts/console-output.js";
 import { STREAM, type Stream } from "../../shared/contracts/host-io.js";
 import { printLine } from "./dynamic-console-line.js";
 
@@ -38,13 +34,29 @@ type Formats = boolean | IrValueId;
 /** The streams of node's console: `warn` and `error` write to the second one. */
 const ERROR_METHODS: ReadonlySet<string> = new Set(["warn", "error"] satisfies (typeof CONSOLE_METHODS)[number][]);
 
+/** A direct call proven by the whole program keeps the same formatting and stream as a call through the object. */
+export const consoleHelper = (name: (typeof CONSOLE_METHODS)[number]): string => `__ir_console_write:${name}`;
+const DIRECT_METHODS = new Map(CONSOLE_METHODS.map((name) => [consoleHelper(name), name]));
+
+export function directConsoleCall(b: ObjectStaticBuilders, instr: BuiltinCall["instr"], symbol: string) {
+  const name = DIRECT_METHODS.get(symbol);
+  return name && consoleWrite(b, streamOf(name), { instr, args: instr.args }, instr.result!);
+}
+
+const streamOf = (name: string) => (ERROR_METHODS.has(name) ? STREAM.error : STREAM.output);
+
 /** The console's method `name`. */
 export const consoleMethod =
   (name: (typeof CONSOLE_METHODS)[number]): Algorithm =>
   (b, call, result) =>
-    consoleWrite(b, ERROR_METHODS.has(name) ? STREAM.error : STREAM.output, call, result);
+    consoleWrite(b, streamOf(name), call, result);
 
-function consoleWrite(b: ObjectStaticBuilders, stream: Stream, call: BuiltinCall, result: IrValueId): IrInstr[] {
+function consoleWrite(
+  b: ObjectStaticBuilders,
+  stream: Stream,
+  call: Pick<BuiltinCall, "instr" | "args" | "argumentVector">,
+  result: IrValueId,
+): IrInstr[] {
   const { instr, args, argumentVector } = call;
   // A fixed single argument needs no separator, format scan, or accumulator.
   if (argumentVector === undefined && args.length === 1) {

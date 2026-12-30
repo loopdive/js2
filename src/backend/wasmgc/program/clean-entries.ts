@@ -25,7 +25,7 @@ export function cleanEntries<M extends Packed<PhysicalModuleStorage<NeutralInstr
   const written = new Set<number>();
   for (const fn of mod.functions)
     code.walk(fn.list, (row) => {
-      if (code.op[row] === GLOBAL_WRITE && state.has(code.first[row]!)) written.add(code.first[row]!);
+      if (code.op[row] === GLOBAL_WRITE && state.has(code.word(row, 0))) written.add(code.word(row, 0));
     });
   if (written.size === 0) return mod;
   const reset = [...written].flatMap((index): NeutralInstr[] => [

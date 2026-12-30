@@ -30,7 +30,7 @@ export function withoutFinishedSetups<M extends PackedStorage>(module: M, global
   }
   // What a function that stays stores can keep others, whose stores then count, too.
   for (const { list } of others) {
-    code.walk(list, (row) => void (code.op[row] === GLOBAL_SET && written.add(code.first[row]!)));
+    code.walk(list, (row) => void (code.op[row] === GLOBAL_SET && written.add(code.word(row, 0))));
     for (const [fn, tested] of finished)
       if (isWritten(tested)) {
         finished.delete(fn);
@@ -56,12 +56,12 @@ function testedUntilReturn(
       const op = code.op[row]!;
       const kept = code.kept(row);
       if (op === GLOBAL_GET) {
-        const global = code.first[row]!;
+        const global = code.word(row, 0);
         const value = globalValue(global);
         if (typeof value !== "number") return "did more";
         tested.add(global);
         stack.push(value);
-      } else if (op === CONSTANT) stack.push(code.first[row]!);
+      } else if (op === CONSTANT) stack.push(code.word(row, 0));
       else if (op === EQUAL) {
         const right = stack.pop();
         stack.push(Number(stack.pop() === right));

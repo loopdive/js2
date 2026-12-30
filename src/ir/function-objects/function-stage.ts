@@ -23,6 +23,10 @@ export function useFunctionStore(next: FunctionStore | undefined): void {
   store = next;
 }
 
+export function currentFunctionStore(): FunctionStore | undefined {
+  return store;
+}
+
 /** What the stages of one program change beside its functions. */
 export interface StageState {
   readonly allocations: AllocSiteRegistry;
@@ -56,6 +60,9 @@ export function functionStage(
   const objects = store;
   if (!objects) return run;
   return (fn) => {
+    // A stub has no instructions to optimize. Run the stage (including its checks) without encoding it for disk.
+    const entry = fn.blocks[0];
+    if (fn.blocks.length === 1 && entry?.terminator.kind === "unreachable" && !entry.instrs.length) return run(fn);
     const symbols = new FunctionSymbols();
     const question = relocatableBytes([variant, state.finished.has(fn), fn], fn, symbols);
     symbols.close();
@@ -75,7 +82,7 @@ export function functionStage(
   };
 }
 
-function sameBytes(one: Uint8Array, other: Uint8Array | undefined): boolean {
+export function sameBytes(one: Uint8Array, other: Uint8Array | undefined): boolean {
   return one.length === other?.length && one.every((byte, at) => byte === other[at]);
 }
 

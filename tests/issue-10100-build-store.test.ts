@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildProject } from "../src/ir-option/project-build.js";
 import { openBuildStore } from "../src/cli-build-store.js";
 import { shippedLibraryFile } from "../src/cli-library-store.js";
 import { compile, type CompileOptions, compileProject, type CompileResult } from "../src/index.js";
@@ -61,6 +62,25 @@ describe("the build store", { timeout: 60_000 }, () => {
     expect(contentOf(kept)).toEqual(contentOf(fresh));
     const { instance } = await WebAssembly.instantiate(kept.binary as BufferSource, kept.importObject);
     expect((instance.exports.twice as (x: number) => number)(21)).toBe(42);
+  });
+
+  it("sets up the compiler only when a resolved project needs compiling", async () => {
+    const entry = join(directory, "main.ts");
+    const prepare = vi.fn(async () => {});
+    const run = async () => {
+      nextProcess();
+      const result = await buildProject(entry, { optimize: false }, prepare);
+      expect(result.success).toBe(true);
+      return result.binary;
+    };
+    writeFileSync(entry, TEXT);
+    const fresh = await run();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(await run()).toEqual(fresh);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    writeFileSync(entry, TEXT.replace("2", "3"));
+    expect(await run()).not.toEqual(fresh);
+    expect(prepare).toHaveBeenCalledTimes(2);
   });
 
   it("asks again after a change of the text, an option, a switch, wasm-opt or the shipped libraries", async () => {

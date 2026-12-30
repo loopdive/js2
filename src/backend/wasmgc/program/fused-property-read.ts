@@ -63,6 +63,8 @@ const i32 = { kind: "i32" } as const;
 const FUSED_READ: PlainInstr = { op: "i32.const", value: 0 };
 
 /** Only the finalized presentation can supply the native contracts and private normalizer. */
+export const registeredPropertyReadSlots = (types: readonly TypeDef[]) => slotsByTypes.get(types);
+
 export function registerPropertyReadSlots(types: readonly TypeDef[], slots: PropertyReadSlots): void {
   slotsByTypes.set(types, slots);
 }

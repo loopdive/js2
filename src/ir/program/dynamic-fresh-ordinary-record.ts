@@ -156,6 +156,7 @@ export function legalizeFreshOrdinaryRecordWrites(
     ]);
     i = runStart = group.end;
   }
+  if (!parts.length) return lowerRun(buffer);
   parts.push(lowerRun(buffer.slice(runStart)));
   return parts.flat();
 }

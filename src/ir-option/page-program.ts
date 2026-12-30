@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9168, #9298) Finds what a program uses of its page, and joins the page library to it. */
 import type { MultiTypedAST } from "../checker/index.js";
+import { libraryGlobals } from "../checker/library-globals.js";
 import { isDomDeclaration } from "../checker/library-text.js";
 import { CALL_BACK, PAGE_LIBRARY } from "../shared/contracts/page-abi.js";
 import { ts } from "../ts-api.js";
@@ -39,7 +40,8 @@ interface PageMember {
 
 /** Every member of the page's interfaces, by name. */
 function pageMembers(library: ts.SourceFile): Map<string, PageMember> {
-  const interfaces = library.statements.filter(ts.isInterfaceDeclaration).filter(isDomDeclaration);
+  const statements = libraryGlobals(library)?.statements() ?? library.statements;
+  const interfaces = statements.filter(ts.isInterfaceDeclaration).filter(isDomDeclaration);
   const all = new Map<string, PageMember>();
   const add = (name: string, kind: MemberKind, text: string): void => {
     const known = all.get(name);

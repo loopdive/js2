@@ -62,10 +62,11 @@ export function f64LeafGlobals(symbols: readonly string[]): readonly MathGlobal[
   return mathGlobalsOf(libraryBodies(symbols.flatMap((symbol) => f64LeafCallable(symbol) ?? [])));
 }
 
+const leafBindings = new Set(F64_LEAF_CALLABLES.map(({ ref }) => irCallableBindingKey(ref.binding)));
+
 /** Whether `ref` is the binding of a leaf. */
 export function isF64LeafRef(ref: IrFuncRef): boolean {
-  const key = irCallableBindingKey(ref.binding);
-  return F64_LEAF_CALLABLES.some((leaf) => irCallableBindingKey(leaf.ref.binding) === key);
+  return leafBindings.has(irCallableBindingKey(ref.binding));
 }
 
 /** The symbol by which `provider` selects a leaf; undefined when it selects none. */

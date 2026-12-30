@@ -97,8 +97,10 @@ export function modulesLoadedInOrder(entry: string, modules: ReadonlyMap<string,
   const visit = (file: string, loaded: boolean): void => {
     if (visited.has(file)) return;
     visited.add(file);
-    const { source, isCommonJs, loads } = modules.get(file)!;
-    if (isTimeless(file) || (isCommonJs && loaded && fitsTopLevel(source) && !isOnCycle(file))) inOrder.add(file);
+    const module = modules.get(file)!;
+    const { isCommonJs, loads } = module;
+    if (isTimeless(file) || (isCommonJs && loaded && fitsTopLevel(module.source) && !isOnCycle(file)))
+      inOrder.add(file);
     // An ES module has loaded its imports before it runs. A file loaded on demand ends the order for those after it.
     let ordered = !isCommonJs || inOrder.has(file);
     for (const { target, leading } of loads) {

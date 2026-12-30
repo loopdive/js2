@@ -192,8 +192,8 @@ export function preparedGuardedExits(
     incoming.set(block.id, prior ? null : next);
     pending.add(block.id);
   }
-  while (pending.size) {
-    const id = pending.values().next().value!;
+  // One live iterator also visits entries requeued after deletion.
+  for (const id of pending) {
     pending.delete(id);
     const block = blocks.get(id)!;
     let path = incoming.get(id) ?? null;

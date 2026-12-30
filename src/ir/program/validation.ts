@@ -29,6 +29,7 @@ import { containsDynamic, type IrType } from "../core/types.js";
 import { ProgramAbiMap } from "./abi.js";
 import { callablePlanAbiMismatch, preparedIrProgramCallableResults } from "./callable-results.js";
 import {
+  sameSignature,
   preparedIrCallableSignature,
   preparedIrClassLayoutKey,
   preparedIrDataKey,
@@ -89,18 +90,6 @@ const invalidGlobalNames = ({
 
 function invalid(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", detail);
-}
-
-function sameSignature(
-  left: { readonly params: readonly string[]; readonly results: readonly string[] },
-  right: { readonly params: readonly string[]; readonly results: readonly string[] },
-): boolean {
-  return (
-    left.params.length === right.params.length &&
-    left.results.length === right.results.length &&
-    left.params.every((value, index) => value === right.params[index]) &&
-    left.results.every((value, index) => value === right.results[index])
-  );
 }
 
 function validateEntry(entry: PreparedIrAbiEntry, entries: ReadonlyMap<string, PreparedIrAbiEntry>): void {

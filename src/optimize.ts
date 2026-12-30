@@ -18,11 +18,7 @@
 import { FLATTEN_OMITTED } from "./shared/contracts/optimizer-warning.js";
 import { inlineHintArgs } from "./inline-hints.js";
 import { buildLimits, type BuildPreference, type ModuleOptimizer } from "./shared/contracts/build-preference.js";
-import {
-  BINARYEN_BASE_FEATURE_FLAGS,
-  BINARYEN_COMPACT_IMPORTS_DISABLE_FLAG,
-  BINARYEN_PORTABLE_FEATURE_FLAGS,
-} from "./binaryen-features.js";
+import { BINARYEN_BASE_FEATURE_FLAGS, BINARYEN_PORTABLE_FEATURE_FLAGS } from "./binaryen-features.js";
 import {
   generateSourceMap,
   shiftSourceMap,
@@ -37,7 +33,7 @@ import { emittedFunctionBodies } from "./wasm/code-immediates.js";
 import { mayContainUnsafeTryTable, reshapeUnsafeTryTables, restoreCustomSections } from "./optimize-try-table-shape.js";
 import type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
 import { getSyncNodeLoader } from "./env.js";
-import { resolveWasmOptPath } from "./wasm-opt-path.js";
+import { resolveWasmOptPath, wasmOptSupportsCompactImports } from "./wasm-opt-path.js";
 
 export type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
 
@@ -53,8 +49,6 @@ interface NodeImports {
   tmpdir: typeof import("node:os").tmpdir;
 }
 let _nodeImports: NodeImports | null = null;
-
-const _wasmOptCompactImportsSupport = new Map<string, boolean>();
 
 /** The Node modules this file needs, or null in a browser. Never a static import: the playground bundles this file. */
 function getNodeImportsSync() {
@@ -79,27 +73,6 @@ function getNodeImportsSync() {
   } catch {
     return null;
   }
-}
-
-function wasmOptSupportsCompactImports(n: NodeImports, wasmOptPath: string): boolean {
-  const cached = _wasmOptCompactImportsSupport.get(wasmOptPath);
-  if (cached !== undefined) return cached;
-
-  let supported = false;
-  try {
-    const help = n.execFileSync(wasmOptPath, ["--help"], {
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5_000,
-    });
-    supported = help.includes(BINARYEN_COMPACT_IMPORTS_DISABLE_FLAG);
-  } catch {
-    // Older Binaryen versions do not advertise compact imports and must not
-    // receive a flag they cannot parse. The real optimization call below
-    // remains responsible for surfacing an unusable executable.
-  }
-  _wasmOptCompactImportsSupport.set(wasmOptPath, supported);
-  return supported;
 }
 
 /** Settings for {@link optimizeBinaryAsync} (Binaryen wasm-opt configuration). */
@@ -352,11 +325,16 @@ async function withOptimizedHelpers(
   const { binary } = result;
   const helpers = readCustomSections(binary, "the optimized module").find(({ name }) => name === HELPERS_SECTION);
   if (!helpers) return result;
-  const { binary: optimized, warning = result.warning } = await optimizeRounds(helpers.payload, {
+  const { binary: optimized, warning: helperWarning } = await optimizeRounds(helpers.payload, {
     level,
     prefer,
     timeoutMs,
   });
+  // A diagnostic from a helper must not hide an incomplete round of the main module.
+  const warning =
+    result.warning && helperWarning && result.warning !== helperWarning
+      ? result.warning + "\n" + helperWarning
+      : (result.warning ?? helperWarning);
   return { ...result, binary: withReplacedSection(binary, helpers, optimized), warning };
 }
 
@@ -898,7 +876,7 @@ function optimizeWithSystemBinary(
   // Binaryen 132 added compact imports to --all-features. Capability-probe
   // rather than version-check because callers may provide an older system
   // wasm-opt or a downstream build with a backported feature set.
-  const featureFlags = wasmOptSupportsCompactImports(n, wasmOptPath)
+  const featureFlags = wasmOptSupportsCompactImports(n.execFileSync, wasmOptPath)
     ? BINARYEN_PORTABLE_FEATURE_FLAGS
     : BINARYEN_BASE_FEATURE_FLAGS;
 

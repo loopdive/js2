@@ -243,19 +243,27 @@ const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModul
       functions.push({ type: functionTypes[index]!, locals, start: reader.pos, usually });
       reader.pos = end;
     }),
-  11: (reader, { data }) =>
-    reader.repeat(() => {
-      const flags = reader.u32();
-      const memory = flags === 2 ? reader.u32() : 0;
-      const offset = flags === 1 ? undefined : initializer(reader);
-      data.push({ memory, offset, bytes: reader.bytes(reader.u32()) });
-    }),
+  11: (reader, { data }) => readDataSegments(reader, (segment) => data.push(segment)),
   13: (reader, { tags }) =>
     reader.repeat(() => {
       reader.byte();
       tags.push(reader.u32());
     }),
 };
+
+/** The code and the data object must agree on every segment, including empty and passive ones. */
+export function readDataSegments(reader: CodeReader, visit: (segment: NativeModule["data"][number]) => void): void {
+  reader.repeat(() => {
+    const flags = reader.u32();
+    const memory = flags === 2 ? reader.u32() : 0;
+    const offset = flags === 1 ? undefined : initializer(reader);
+    const length = reader.u32();
+    if (length > reader.remaining) throw new NativeUnsupportedError("a truncated data segment");
+    const bytes = reader.bytesBetween(reader.pos, reader.pos + length);
+    reader.pos += length;
+    visit({ memory, offset, bytes });
+  });
+}
 
 function elementSegment(reader: CodeReader): NativeModule["elements"][number] {
   const flags = reader.u32();

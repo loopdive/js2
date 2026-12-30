@@ -120,11 +120,10 @@ const stringConcatMany: DemandReader<{ readonly arities: readonly number[] }> = 
  */
 export const irStringConcatManyDemand = demandOf(stringConcatMany);
 
-/** Every demand of one function. The generator one needs value types and walks generators only. */
-export function irProgramRuntimeDemands(fn: IrFunction) {
+function runtimeDemands(functions: readonly IrFunction[]) {
   return {
-    generatorNumberBoxDemand: irGeneratorNumberBoxDemand([fn]),
-    ...readBodies([fn], {
+    generatorNumberBoxDemand: irGeneratorNumberBoxDemand(functions),
+    ...readBodies(functions, {
       stringCompareDemand: stringCompare(),
       stringEqDemand: stringEq(),
       stringLenDemand: stringLen(),
@@ -136,6 +135,17 @@ export function irProgramRuntimeDemands(fn: IrFunction) {
       functionPrototypeCallDemand: functionPrototypeCall(),
     }),
   };
+}
+
+// Folding and inlining leave many declarations with no instructions. Use
+// the readers themselves to compute the empty answer once for all of them.
+const emptyDemands = Object.freeze(runtimeDemands([]));
+for (const field of Object.values(emptyDemands)) if (typeof field === "object") Object.freeze(field);
+
+/** Every demand of one function, including instructions in its semantic async states. */
+export function irProgramRuntimeDemands(fn: IrFunction) {
+  if (!fn.asyncPlan && fn.blocks.every((block) => !block.instrs.length)) return emptyDemands;
+  return runtimeDemands([fn]);
 }
 
 /** What the native string setup and (#7709) the stdout sink have to provide for `fns`. */

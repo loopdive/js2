@@ -991,15 +991,42 @@ itself, or from `<dir>`: ship the two files together.
   than `gpu`.
 - Such a program takes one to three minutes to build.
 
+### `--watch`
+
+`js2wasm entry.js --native --watch --cache-dir .js2-cache -o out` keeps the
+compiler loaded until you press Ctrl+C. Omit `--native` for WebAssembly.
+This uses the same optimization settings as a single build. The cache is optional.
+
+After a save, js2 resolves imports again and checks the contents of the
+files in the project. It reuses unchanged functions when their dependencies
+still match. Changes to package metadata and symlinks can change which
+modules are included. Changing a number or a string can require the
+compiler to optimize the program again.
+
+It prints `watch: build complete` or `watch: build failed` on stderr. Fix the
+source and save again to recover from a compilation error. Keep the entry file
+in place when starting the command. Changes outside the imported files'
+directories can take up to ten seconds to detect. If a directory watch fails,
+js2 checks the project every half second and retries the watch after ten
+seconds. Restart after changing tools
+or command-line options. The output-only commands `--wat`, `explain` and
+`--reach` cannot be combined with `--watch`.
+
 ### `--cache-dir <dir>`
 
 Keeps the optimized functions of a build in `<dir>` (safe to delete; `--cache-dir=<dir>` also works), and
 later builds link them instead of making them again. The output is the same.
 
-The finished build is kept too. While the program, its options, js2 and
-`wasm-opt` stay the same, the next build takes it from there: less than a second
-for a program that takes half a minute to compile. Builds that failed, or that
-`wasm-opt` gave up on, are not kept.
+The CLI also reuses import lists from unchanged ES modules and compilation
+results from earlier builds. It reads source files and resolves imports
+again on every build. Changing a file, an option or a tool can invalidate
+cached results. Builds that fail leave the last successful result available.
+When an optimization succeeds on retry, cache hits repeat its warning.
+
+For optimized native builds, the CLI can reuse compiled objects across
+edits and compile up to six missing objects in parallel. It links the
+executable again with the current libraries. Use a cache directory you
+trust because the linker reads compiled code from it.
 
 With `-O0` or `--prefer quick-build`, a build for development, a
 program that prints objects is linked to a compiled console library, one that
@@ -1199,6 +1226,9 @@ which has a `schemaVersion` of its own.
 
 Leave out the performance report. A regular IR module build writes it to
 `<name>.performance.json` by default. This flag leaves the module unchanged.
+When producing just a native executable (`--native`) or printing WAT (`--wat`),
+the CLI skips collecting report data unless it needs it for `--cpu-profile`
+or `explain`. A module built with `--beside-native` still gets its report.
 
 Its field `types` counts the operations of the source that need to know a type
 (calculations, comparisons, conditions, calls, reading or writing a property):

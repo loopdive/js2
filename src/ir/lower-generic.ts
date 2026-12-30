@@ -95,7 +95,9 @@ import { emitObjectInstr } from "./lowering/object-instructions.js";
 import { lowerIrTypeToValType } from "./lowering/value-types.js";
 import { emitBufferInstr } from "./lowering/buffer-instructions.js";
 import { emitMemoryInstr } from "./lowering/memory-instructions.js";
-import { placeValues } from "./lowering/value-placement.js";
+import { adjacentStores } from "./analysis/adjacent-stores.js";
+import { emitAdjacentStores } from "./lowering/adjacent-stores.js";
+import { placeValues } from "./analysis/value-placement.js";
 import { bareArrayLowering, emitVecInstr } from "./lowering/vec-instructions.js";
 import { NONE } from "./packed/packed-function.js";
 
@@ -220,9 +222,18 @@ export function lowerIrFunctionBody<S, Slot>(
     );
   }
 
-  // #1584 (a0-tail): guard for op families that build nested instruction arrays and EMBED them into one
-  // instruction (`{op:"loop", body: loopBody}`, `{op:"try", body: tryBody}`, the `await` `if` arms). A sink
-  // that is no array cannot hold them and is refused here. See plan/issues/1584 §2a.
+  if (func.blocks.length === 0) {
+    throw new Error(`ir/lower: function ${func.name} has no blocks`);
+  }
+  if (func.blocks[0].blockArgs.length !== 0) {
+    throw new Error(`ir/lower: Phase 1 entry block must not declare block args (${func.name})`);
+  }
+
+  // An immediate scalar store needs no local or scratch allocation.
+  const stores = adjacentStores(func);
+  if (stores) return finish(emitAdjacentStores(func, stores, resolver, emitter), []);
+
+  // Nested instruction arrays require an array sink (#1584).
   const requireInstrSink = (out: S): LoweredInstr[] => {
     if (!Array.isArray(out)) {
       throw new Error(
@@ -231,16 +242,7 @@ export function lowerIrFunctionBody<S, Slot>(
     }
     return out;
   };
-  if (func.blocks.length === 0) {
-    throw new Error(`ir/lower: function ${func.name} has no blocks`);
-  }
-  if (func.blocks[0].blockArgs.length !== 0) {
-    throw new Error(`ir/lower: Phase 1 entry block must not declare block args (${func.name})`);
-  }
-
   const places = placeValues(func);
-
-  // --- index maps ---------------------------------------------------------
 
   const paramIdx = new Map<IrValueId, number>();
   const paramTypeOf = new Map<IrValueId, IrType>();
@@ -248,11 +250,7 @@ export function lowerIrFunctionBody<S, Slot>(
     paramIdx.set(p.value, idx);
     paramTypeOf.set(p.value, p.type);
   });
-  const { packed, place, definition } = places;
-  const definitionOf = (v: IrValueId): IrInstr | undefined => {
-    const row = definition[v] ?? NONE;
-    return row === NONE ? undefined : packed.sources[row];
-  };
+  const { packed, place, definitionOf } = places;
 
   /**
    * IrType of an SSA value — looks up params first, then the defining instr's
@@ -269,7 +267,6 @@ export function lowerIrFunctionBody<S, Slot>(
     return d.resultType;
   };
 
-  // --- local allocation ---------------------------------------------------
   // In program order, every value that is not computed at its use gets one
   // internal emission slot, placed after the function's parameter slots.
   // Keep both its current Wasm-facing ValType and its logical IrType: the
@@ -510,7 +507,7 @@ export function lowerIrFunctionBody<S, Slot>(
       else if (place[value] === Place.stored) {
         emitInstrTree(instr, out);
         storeValue(value, out);
-      } else if (places.isDropped(definition[value]!, value)) {
+      } else if (places.isDropped(value)) {
         emitInstrTree(instr, out);
         emitter.emitDrop(out);
       }
@@ -1019,44 +1016,36 @@ export function lowerIrFunctionBody<S, Slot>(
 
   const body: S = emitter.newSink();
   emitBlockBody(func.blocks[0], body);
-  // A br_if-terminated entry leaves fallthrough after the structured `if`.
-  // Wasm's validator requires the function body to end with an op that
-  // produces the return-type-shape on stack — `unreachable` is polymorphic
-  // and satisfies that contract without emitting a real value.
-  //
-  // #1584 (a0-tail): this trailing-op fix-up inspects the last emitted `Instr`
-  // (`.op === "return"`), which is a WasmGC-shaped peek. It applies only when
-  // S = Instr[] (`Array.isArray`). On a non-`Instr[]` sink, an
-  // in-subset function's entry block ends in a `return` terminator, so no
-  // trailing `unreachable` is needed; a function that didn't would surface the
-  // missing terminal downstream, not here.
-  if (Array.isArray(body)) {
-    const wasmBody = body;
-    const last = wasmBody[wasmBody.length - 1];
-    if (!last || last.op !== "return") {
-      emitter.emitUnreachable(body);
+  return finish(body, locals);
+
+  function finish(body: S, locals: InternalLocalDef[]): IrLoweredBody<S, Slot> {
+    // Branches can fall through. A final unreachable supplies any result shape.
+    if (Array.isArray(body)) {
+      const last = body[body.length - 1];
+      if (!last || last.op !== "return") {
+        emitter.emitUnreachable(body);
+      }
     }
+
+    const signature = projectIrFunctionSignatureWithConverter(func, resolver, emitter, typeConverter);
+    return {
+      name: func.name,
+      body,
+      params: signature.params,
+      locals: locals.map((local) => ({
+        name: local.name,
+        slots: (() => {
+          const slots = typeConverter.convertType(local.logicalType);
+          if (slots.length === 0) {
+            throw new Error(
+              `ir/lower: ${emitter.backend} type converter produced no slots for local ${local.name} in ${func.name}`,
+            );
+          }
+          return [...slots];
+        })(),
+      })),
+      results: signature.results,
+      exported: func.exported,
+    };
   }
-
-  const signature = projectIrFunctionSignatureWithConverter(func, resolver, emitter, typeConverter);
-
-  return {
-    name: func.name,
-    body,
-    params: signature.params,
-    locals: locals.map((local) => ({
-      name: local.name,
-      slots: (() => {
-        const slots = typeConverter.convertType(local.logicalType);
-        if (slots.length === 0) {
-          throw new Error(
-            `ir/lower: ${emitter.backend} type converter produced no slots for local ${local.name} in ${func.name}`,
-          );
-        }
-        return [...slots];
-      })(),
-    })),
-    results: signature.results,
-    exported: func.exported,
-  };
 }

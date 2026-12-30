@@ -87,6 +87,7 @@ import { answerOf, type ThreadAnswer } from "./part-compile.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
 import { compileWithThreads, type ThreadPart } from "./threaded-program.js";
+import { watchedPreparation } from "./watched-command.js";
 import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
@@ -540,6 +541,7 @@ async function prepareForIr(
     undefined,
     {
       allowJs: true,
+      indexedGlobals: !options.component && !options.wit,
       findTypes: (source, checker) => foundTypes(declaredFlow(source, checker, {}), checker),
       skipSemanticDiagnostics: options.skipSemanticDiagnostics || (options.checkTypes ? "of-javascript" : true),
       platform: options.platform,
@@ -767,6 +769,16 @@ function bridgeMetadata(result: CompileResult, signatures: CompileResult["export
   };
 }
 
+// Keep the CLI's registration in the same lazy module as compileOnIrPath. A separate
+// entry for watched-command would split the shared compiler even on single-file builds.
+export { storeCommandGraph } from "./watched-command.js";
+
+export type CommandPreparation = typeof prepareForIr;
+const prepareCommand = watchedPreparation(prepareForIr, (files) => {
+  const { origins } = definedProgram(files, undefined);
+  return (row) => userPlace([origins], row);
+});
+
 /**
  * `mayBeOnLibrary`: whether a command can take Node's modules from the compiled library, whose programs share no bytes
  * with others.
@@ -780,7 +792,7 @@ async function compileOne(
   const reactor = given.wasiReactor;
   if (reactor && options.target !== "wasi")
     return failResult([entryRow(given.entry, "A C reactor needs a WASI command", "error")]);
-  const plan = await prepareForIr(given, options, thread, mayBeOnLibrary && !reactor);
+  const plan = await prepareCommand(given, options, thread, mayBeOnLibrary && !reactor);
   if ("success" in plan) return plan;
   const { javaScript, entry, forms, undefine, texts, hostProgram } = plan;
   const engine = texts?.engine;

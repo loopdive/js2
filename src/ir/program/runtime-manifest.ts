@@ -125,6 +125,8 @@ export type PreparedWholeProgramRuntimeManifest =
   | { readonly kind: "prepared"; readonly runtime: PreparedIrRuntimeManifest }
   | PreparedIrProgramFailure;
 
+const noUses = Object.freeze([]);
+
 /** Freeze the single provider graph for the final complete program, including empty programs. */
 export function prepareWholeProgramRuntimeManifest(
   input: PrepareWholeProgramRuntimeManifestInput,
@@ -139,12 +141,20 @@ export function prepareWholeProgramRuntimeManifest(
   let numberFormatDemand = false;
   const ownerOf = preparedIrProgramOwners(input);
   for (const fn of input.ir.functions) {
-    try {
-      builtinDemands.push(collectNativeAsyncCallableDemands([fn])[0]!);
-      vectorDemands.push(collectVectorCallableDemands([fn])[0]!);
-    } catch (error) {
-      if (!(error instanceof IrNativeAsyncCallableError) && !(error instanceof IrVectorCallableError)) throw error;
-      return invariant(input, fn.unitId, error.message);
+    const contents = functionContents(fn);
+    if (!contents.callables.length) {
+      // Both families need a row for every owner, even when neither has a use.
+      const empty = Object.freeze({ unitId: fn.unitId, uses: noUses });
+      builtinDemands.push(empty);
+      vectorDemands.push(empty);
+    } else {
+      try {
+        builtinDemands.push(collectNativeAsyncCallableDemands([fn])[0]!);
+        vectorDemands.push(collectVectorCallableDemands([fn])[0]!);
+      } catch (error) {
+        if (!(error instanceof IrNativeAsyncCallableError) && !(error instanceof IrVectorCallableError)) throw error;
+        return invariant(input, fn.unitId, error.message);
+      }
     }
     const owner = ownerOf(fn.unitId)!;
     const demand = input.demands.get(fn.unitId);
@@ -169,7 +179,6 @@ export function prepareWholeProgramRuntimeManifest(
       if (!requestOwners.has(feature)) requestOwners.set(feature, fn.unitId);
     };
     features.forEach(note);
-    const contents = functionContents(fn);
     for (const { id } of contents.ofKind("intrinsic"))
       if (INTRINSIC_DEFINITIONS[id]) note(INTRINSIC_DEFINITIONS[id].feature);
     for (const { ref } of contents.callables) {

@@ -682,3 +682,54 @@ describe("#3520 ProgramAbiMap invariants", () => {
     );
   });
 });
+
+describe("#9375 sealed semantic bindings with independent output indices", () => {
+  const f = abiFixture();
+  const id = binding(f, "callable", "root");
+  const middle = binding(f, "callable", "middle");
+  const extra = binding(f, "callable", "extra");
+  const external = binding(f, "export", "exposed");
+  const base = new ProgramAbiMap(f.inventory);
+  base.plan(requiredCallable(f, id, "body", 4));
+  base.plan(callableAlias(f, middle, id, "alias", 5));
+  base.plan(exportAlias(f, external, id, "visible", 6));
+  base.sealPlan();
+
+  it("orders the combined plan and resolves aliases without sharing the allocator", () => {
+    const first = new ProgramAbiMap(f.inventory, base);
+    const second = new ProgramAbiMap(f.inventory, base);
+    expect(first.entries()).toEqual(base.entries());
+    first.plan(callableAlias(f, extra, middle, "supplemental", 2));
+    first.sealPlan();
+    second.sealPlan();
+    expect(first.entries().map((row) => row.id)).toEqual([extra, id, middle, external]);
+    expect(first.canonicalId(extra)).toBe(id);
+    expect(second.get(extra)).toBeUndefined();
+    expect(base.get(extra)).toBeUndefined();
+    expectInvariant(() => first.finishBinding(), "unresolved-required-binding");
+    first.bindFinalIndex(id, { space: "function", index: 3 });
+    first.finishBinding();
+    expect(second.resolveFinalIndex(id)).toBeUndefined();
+    second.bindFinalIndex(id, { space: "function", index: 9 });
+    second.finishBinding();
+    expect(first.resolveFinalIndex(extra)?.index).toBe(3);
+    expect(second.resolveFinalIndex(middle)?.index).toBe(9);
+    expect(base.resolveFinalIndex(id)).toBeUndefined();
+  });
+
+  it("checks structural and export-name collisions against the base", () => {
+    const abi = new ProgramAbiMap(f.inventory, base);
+    expectInvariant(() => abi.plan(callableAlias(f, id, middle, "duplicate", 1)), "duplicate-binding-plan");
+    expectInvariant(() => abi.plan(callableAlias(f, extra, id, "duplicate", 4)), "duplicate-plan-order");
+    abi.plan(exportAlias(f, binding(f, "export", "new"), id, "visible", 1));
+    expectInvariant(() => abi.sealPlan(), "duplicate-export-name");
+  });
+
+  it("checks the signature of new aliases even when the target is inherited", () => {
+    const abi = new ProgramAbiMap(f.inventory, base);
+    abi.plan(callableAlias(f, extra, middle, "mismatch", 7, { params: [], results: [] }));
+    expectInvariant(() => abi.sealPlan(), "alias-signature-mismatch");
+    expectInvariant(() => new ProgramAbiMap(f.inventory, abi), "planning-not-sealed");
+    expect(() => new ProgramAbiMap(abiFixture().inventory, base)).toThrow(/different inventory/);
+  });
+});

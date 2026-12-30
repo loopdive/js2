@@ -24,7 +24,9 @@ export async function assemble(text: string): Promise<Uint8Array> {
   const wabt = await wabtFactory();
   const parsed = wabt.parseWat("program.wat", text, FEATURES);
   try {
-    parsed.validate(FEATURES);
+    // wabt accepts the same feature flags during validation, but only declares validate().
+    const module: { validate(features: typeof FEATURES): void } = parsed;
+    module.validate(FEATURES);
     return parsed.toBinary({ write_debug_names: true }).buffer;
   } finally {
     parsed.destroy();

@@ -16,6 +16,7 @@ import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";
 import { COMPONENT_INVOKE } from "../shared/contracts/value-bridge-abi.js";
 import { DOM_BUFFER } from "../shared/contracts/direct-dom.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
+import { lowerCommand } from "./command-passes.js";
 import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
@@ -45,6 +46,7 @@ import {
 import { toGcModule } from "../wasm/physical/packed-gc-form.js";
 import { withCopyingConcat } from "./linear-concat.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
+import { simplifyCommandFunctions } from "./command-functions.js";
 import type { NeutralProgram } from "./library-bodies.js";
 import { emitPart } from "./linked-parts.js";
 import { joinNeutralParts, storePart } from "./neutral-parts.js";
@@ -275,20 +277,44 @@ export function lowerPreparedProgram(
   const { optimizes } = buildLimits(options.prefer);
   const services = options.hostServices;
   const startup: StartModule = services ? (program) => startModule(trappingOnServices(program)) : startModule;
-  // A command starts on its host. On Linear the startup pass also prunes static data in modules without a start.
-  const finish: FinishProgram = (passed, stage) => {
+  // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
+  const simple =
+    command &&
+    optimizes &&
+    !keepsPositions &&
+    !options.truthinessProfiling &&
+    !options.propertyReadProfiling &&
+    !options.callTargetProfiling &&
+    !options.wasmBranchProfile &&
+    !options.fieldOrderProfile &&
+    !options.coldRegionProfile;
+
+  type Pass = (input: NeutralProgram) => Packed<NeutralProgram>;
+  const finish = (pass: Pass, stage?: "before-start"): FinishedModule => {
     const start = optimizes && !command && stage !== "before-start" ? startup : undefined;
-    const whole = start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed;
-    // (#8757) Behind every pass: one may add locals, or ask whether a local is written once.
-    const shared = optimizes ? shareLocals(whole) : whole;
+    const share = (input: NeutralProgram) => {
+      const passed = pass(input);
+      const whole = start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed;
+      return optimizes ? shareLocals(whole) : whole;
+    };
     if (backend === "linear") {
-      const neutral = counted(unpackModule(shared));
-      const buffered = options.directPage?.dynamic?.buffered;
-      if (buffered && (neutral.memories.length || usesSharedBytes(neutral)))
-        throw new Error("DOM buffer requires private memory");
-      const reserved = command ? hostAreaEnd(neutral) : buffered ? DOM_BUFFER.end : undefined;
-      return lowerToLinear(neutral, { start, keepsPositions, reserved, nestedCalls });
+      const ready = (input: NeutralProgram) => counted(unpackModule(share(input)));
+      const lower = (neutral: NeutralProgram) => {
+        const buffered = options.directPage?.dynamic?.buffered;
+        if (buffered && (neutral.memories.length || usesSharedBytes(neutral)))
+          throw new Error("DOM buffer requires private memory");
+        const reserved = command ? hostAreaEnd(neutral) : buffered ? DOM_BUFFER.end : undefined;
+        return lowerToLinear(neutral, { start, keepsPositions, reserved, nestedCalls });
+      };
+      if (!simple) return lower(ready(program));
+      return lowerCommand(
+        program,
+        options.experimentalCompactRecordParentCache !== false,
+        (input) => simplifyCommandFunctions(ready(input)),
+        (neutral) => unpacked(lower(neutral)),
+      );
     }
+    const shared = share(program);
     // Closed WASI commands can have the same oversized startup frames as a standalone module.
     const framed = command || environment === "none" ? compactReferenceFrames(shared, command && !optimizes) : shared;
     return lowerToGc(
@@ -298,21 +324,23 @@ export function lowerPreparedProgram(
   };
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
-  const passed = passes
-    ? optimizeProgram(
-        command && !options.isThread ? commandRecords(program) : program,
-        backend,
-        options,
-        keepsPositions,
-        finish,
-      )
-    : finalizeWithoutPasses(program, new PackedCode(keepsPositions, "neutral"));
-  const module = finish(passed);
+  const run: Pass = (input) =>
+    passes
+      ? optimizeProgram(
+          command && !options.isThread ? commandRecords(input) : input,
+          backend,
+          options,
+          keepsPositions,
+          (baseline, stage) => finish(() => baseline, stage),
+        )
+      : finalizeWithoutPasses(input, new PackedCode(keepsPositions, "neutral"));
   const hidesTime = options.hideTime === true;
   if (command) {
-    const own = toWasiCommand(gcProgram(unpacked(module)), { hidesTime, isThread: options.isThread === true });
+    const own = toWasiCommand(gcProgram(unpacked(finish(run))), { hidesTime, isThread: options.isThread === true });
     return { module: connectSharedBytes(own), started: false };
   }
+  const passed = run(program);
+  const module = finish(() => passed);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
   const started = passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
   if (!services && !separate && !usesSharedBytes(module)) return { module, started };

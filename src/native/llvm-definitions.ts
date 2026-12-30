@@ -3,6 +3,8 @@
 // (#10145) What an LLVM module defines, apart from where: a program is one module, or two whose functions and variables
 // name each other.
 
+import { escapedBytes } from "./llvm-constants.js";
+
 export interface LlvmFunction {
   /** How it is called: convention, result, name and parameters. */
   readonly head: string;
@@ -23,8 +25,11 @@ export interface LlvmVariable {
  */
 type Linkage = "internal" | "hidden" | "weak hidden";
 
-export const defineFunction = ({ head, body }: LlvmFunction, linkage: Linkage, attributes = "nounwind"): string =>
-  `define ${linkage} ${head} ${attributes} {\n${body}\n}`;
+export const defineFunction = (
+  { head, body }: LlvmFunction,
+  linkage: Linkage | "available_externally hidden",
+  attributes = "nounwind",
+): string => `define ${linkage} ${head} ${attributes} {\n${body}\n}`;
 
 export const declareFunction = ({ head }: LlvmFunction): string => `declare hidden ${head} nounwind`;
 
@@ -35,3 +40,11 @@ export const defineVariable = (
 
 export const declareVariable = ({ name, kind, type, align }: LlvmVariable): string =>
   `${name} = external hidden ${kind} ${type}${align ? `, align ${align}` : ""}`;
+
+/** The only LLVM definition whose text depends on a data segment's payload. */
+export const dataConstant = (bytes: Uint8Array, i: number): LlvmVariable => ({
+  name: `@data${i}`,
+  kind: "constant",
+  type: `[${bytes.length} x i8]`,
+  value: `c"${escapedBytes(bytes)}"`,
+});

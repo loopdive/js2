@@ -33,6 +33,8 @@ export interface NativeNumberSlots {
 // Keep them independent of whether the program selected any object access.
 const slotsByTypes = new WeakMap<readonly TypeDef[], NativeNumberSlots>();
 
+export const registeredNumberSlots = (types: readonly TypeDef[]) => slotsByTypes.get(types);
+
 export function registerNumberSlots(types: readonly TypeDef[], slots: NativeNumberSlots): void {
   slotsByTypes.set(types, slots);
 }

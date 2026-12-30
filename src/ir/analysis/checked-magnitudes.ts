@@ -76,8 +76,10 @@ export class CheckedMagnitudes {
     const isUpper = relation === "lt" || relation === "le";
     const [magnitude, limit] = isUpper ? [lhs, rhs] : [rhs, lhs];
     const number = this.defs.operandUnder(Op["f64.abs"], magnitude);
+    // Reading a bound makes the optimizer depend on its value. Only abs checks need it.
+    if (number === undefined) return [];
     const constant = this.constantOf(limit);
-    return constant === undefined || number === undefined ? [] : [[this.holderOf(number), constant]];
+    return constant === undefined ? [] : [[this.holderOf(number), constant]];
   }
 
   private holderOf(value: IrValueId): Holder {

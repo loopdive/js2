@@ -8,6 +8,8 @@ import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { callsOfProgram, reentryAmong, reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
+import { Kind, Op } from "../packed/codes.js";
+import { readingOf } from "../packed/reading.js";
 import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
@@ -44,6 +46,8 @@ import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { separateUsualTurns } from "../passes/usual-turns.js";
 import { type BuildLimits, buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { hasUnitReferences, withoutReplacedBodies } from "./inlined-bodies.js";
+import { fixedBody, optimizeRemainingBodies } from "./settled-bodies.js";
 import { functionPasses } from "./function-passes.js";
 import { type LinearLoopSteps, type TellLinearOnlyStep, tellLinearOnlyLoops } from "./linear-only-steps.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
@@ -133,9 +137,8 @@ export function optimizePreparedIrProgramIr(
       allocations,
       controls,
     );
-  const exported = new Set<string>(
-    (input.abi.entries?.() ?? []).flatMap(({ intent }) => (intent.kind === "export" ? intent.targetId : [])),
-  );
+  const entries = input.abi.entries?.() ?? [];
+  const exported = new Set<string>(entries.flatMap(({ intent }) => (intent.kind === "export" ? intent.targetId : [])));
   const derived = new DerivedUnits(input);
   const pipeline: Pipeline = {
     input,
@@ -158,6 +161,28 @@ export function optimizePreparedIrProgramIr(
   const functions = [...input.ir.functions];
   adoptFunctions?.(functions);
   const { truthTells, directStringIdentities } = specializeFunctions(functions, pipeline);
+  const optimize = (work: IrFunction[]) =>
+    optimizeAfterSpecialization(work, { ...pipeline, directStringIdentities }, truthTells);
+  if (standalone && !controls.threads && !controls.checkProofs)
+    optimizeRemainingBodies(
+      functions,
+      passes.folding.finished,
+      passes.finished,
+      optimize,
+      input.wholeRuntime ? undefined : entries,
+    );
+  else optimize(functions);
+  return finishOptimization(
+    { ...input, derivedUnits: derived.records },
+    { ...input.ir, functions },
+    allocations,
+    controls,
+  );
+}
+
+function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline, truthTells: boolean): void {
+  const { input, standalone, controls, derived, allocations, passes } = pipeline;
+  const { backend } = input.policy;
   if (standalone)
     replaceFunctions(
       functions,
@@ -185,9 +210,8 @@ export function optimizePreparedIrProgramIr(
     // The earlier answer about a function counts, so that new functions change none about the others.
     calls = new Map([...callsOfProgram(functions), ...calls]);
   }
-  finishFunctions(functions, ranges, reentryAmong(calls), { ...pipeline, directStringIdentities });
+  finishFunctions(functions, ranges, reentryAmong(calls), pipeline);
   if (standalone) replaceFunctions(functions, shareDirectEnvironments(functions, allocations, passes.validate));
-  return finishOptimization({ ...input, derivedUnits: derived.records }, { ...ir, functions }, allocations, controls);
 }
 
 /** Puts `next` into `functions` in the place of what it holds. */
@@ -202,21 +226,13 @@ function replaceFunctions(functions: IrFunction[], next: readonly IrFunction[]):
  */
 function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   const { input, derived, allocations, limits, passes, nativeNumbers, unboxesBooleans, exported } = pipeline;
-  replaceFunctions(functions, foldProgramConstants(functions.map(passes.beforeInlining), exported, passes.foldAnswers));
+  const local = passes.beforeInliningAll(functions);
+  const folded = foldProgramConstants(local, exported, passes.foldAnswers, passes.folding);
+  // A constant answer can have replaced the last call to a whole tree. Avoid copying its bodies into one another.
+  replaceFunctions(functions, pipeline.standalone ? withoutReplacedBodies(input, exported, local, folded) : folded);
   for (const fn of functions) analyzeEncoding(fn, allocations);
   replaceFunctions(functions, withInlinedCalls(functions, pipeline));
-  const { module, cloneUnitProvenance, cloneOrigins, cloneSignatures } = monomorphize(
-    { ...input.ir, functions },
-    allocations,
-  );
-  for (const [unitId, record] of cloneUnitProvenance)
-    if (record.id !== unitId || cloneOrigins.get(unitId) !== record.parentId || !cloneSignatures.has(unitId))
-      throw new PreparedIrProgramInvariantError(
-        "invalid-prepared-data",
-        `monomorphization clone ${unitId} has contradictory provenance`,
-      );
-  replaceFunctions(functions, module.functions);
-  for (const unit of cloneUnitProvenance.values()) derived.add(unit);
+  if (hasUnitReferences(functions)) specializeCalls(functions, pipeline);
   // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
   const truthTells = !functions.some(makesUndefinedEmulation);
   if (nativeNumbers && limits.guessesParameters && truthTells) {
@@ -229,20 +245,40 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   return { truthTells };
 }
 
+function specializeCalls(functions: IrFunction[], { input, allocations, derived }: Pipeline) {
+  const { module, cloneUnitProvenance, cloneOrigins, cloneSignatures } = monomorphize(
+    { ...input.ir, functions },
+    allocations,
+  );
+  for (const [unitId, record] of cloneUnitProvenance)
+    if (record.id !== unitId || cloneOrigins.get(unitId) !== record.parentId || !cloneSignatures.has(unitId))
+      throw new PreparedIrProgramInvariantError(
+        "invalid-prepared-data",
+        `monomorphization clone ${unitId} has contradictory provenance`,
+      );
+  replaceFunctions(functions, module.functions);
+  for (const unit of cloneUnitProvenance.values()) derived.add(unit);
+}
+
 /** `functions` with small ones copied into their callers, without the records and boxes that nobody needs then. */
 function withInlinedCalls(
   functions: readonly IrFunction[],
-  { input, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
+  { input, exported, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
 ): readonly IrFunction[] {
-  const inlined = inlineSmall({ ...input.ir, functions }, allocations, {
-    cfg: true,
-    hotCalls: standalone && inlineHeat ? preparedCallPlan(functions, inlineHeat) : undefined,
-    // Preserve the call identity used for fused WasmGC property reads.
-    sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
-    integerPredicates: standalone,
-  });
+  const copies = !!inlineHeat || hasUnitReferences(functions);
+  const inlined = copies
+    ? inlineSmall({ ...input.ir, functions }, allocations, {
+        rebuild: passes.rebuild,
+        cfg: true,
+        hotCalls: standalone && inlineHeat ? preparedCallPlan(functions, inlineHeat) : undefined,
+        // Preserve the call identity used for fused WasmGC property reads.
+        sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
+        integerPredicates: standalone,
+      })
+    : { functions };
   assertPreparedIrProgramPopulation({ ...input, ir: { ...input.ir, ...inlined } });
-  const expanded = standalone ? localCallbacks(inlined.functions, allocations) : undefined;
+  const bodies = standalone ? withoutReplacedBodies(input, exported, functions, inlined.functions) : inlined.functions;
+  const expanded = standalone && copies ? localCallbacks(bodies, allocations) : undefined;
   const queries = new Map(
     functions.flatMap((fn) => (fn.literalFieldQuery ? [[fn.unitId, fn.literalFieldQuery] as const] : [])),
   );
@@ -257,10 +293,13 @@ function withInlinedCalls(
     const scalar = scalarizeInstances(fn, allocations);
     return scalar === fn ? fn : withoutLocalInstances(passes.hygiene(scalar));
   };
-  return (expanded?.functions ?? inlined.functions).map((fn, index) => {
+  const tidyCopy = (plain: IrFunction) => passes.hygiene(withoutLocalRecords(passes.withoutBoxes(plain, joinsInSlots)));
+  const tidy = passes.rebuild?.stage("after copies", tidyCopy) ?? tidyCopy;
+  return (expanded?.functions ?? bodies).map((fn, index) => {
+    // No records, instances or boxes. Keep normal cleanup for any newly retired slot.
+    if (fn === functions[index] && fixedBody(fn)) return passes.hygiene(fn);
     const plain = withoutLocalInstances(fn);
-    const whole = plain === functions[index] ? plain : passes.withoutBoxes(plain, joinsInSlots);
-    const next = passes.hygiene(withoutLocalRecords(whole));
+    const next = plain === functions[index] ? passes.hygiene(withoutLocalRecords(plain)) : tidy(plain);
     return next === functions[index] ? next : passes.validateStep(next);
   });
 }
@@ -300,11 +339,28 @@ function narrowNumbers(functions: IrFunction[], known: ProgramRanges | undefined
   return ranges;
 }
 
+/** Only these forms can change in mathOfIntegers or divideIntegers, including in nested arms. */
+function hasIntegerMath(fn: IrFunction): boolean {
+  const packed = readingOf(fn);
+  return packed.someRow((row) => {
+    const kind = packed.kindOf(row);
+    if (kind === Kind.if || kind === Kind.intrinsic) return true;
+    const op = packed.operationOf(row);
+    return (
+      op === Op["f64.neg"] ||
+      op === Op["f64.abs"] ||
+      op === Op["f64.floor"] ||
+      op === Op["f64.trunc"] ||
+      op === Op["f64.copysign"]
+    );
+  });
+}
+
 /** Uses integer division and integer math where a quotient is proven. Answers whether `ranges` still hold. */
 function divideNumbers(functions: IrFunction[], ranges: ProgramRanges, { passes }: Pipeline): boolean {
   let holds = true;
   replaceEach(functions, (fn) => {
-    if (fn.asyncPlan) return fn;
+    if (fn.asyncPlan || !hasIntegerMath(fn)) return fn;
     const integers = ranges.rangesOf(fn);
     const next = passes.cleanedAfter(fn, (packed) => {
       // Division reads the original operands. Forward integer identities in the new divisions too.

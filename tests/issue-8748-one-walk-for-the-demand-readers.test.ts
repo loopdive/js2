@@ -104,3 +104,17 @@ it("#8748 — a function's demands take one walk", () => {
   demands.irProgramRuntimeDemands(places["a block"]!(body));
   expect(walks).toBe(1);
 });
+
+it("shares an immutable answer for empty bodies and still reads later blocks and async states", () => {
+  const empty = demands.irProgramRuntimeDemands(places["a block"]!([]));
+  const two = functionOf({ blocks: [{ instrs: [] }, { instrs: [] }] });
+  expect(demands.irProgramRuntimeDemands(two)).toBe(empty);
+  expect(Object.isFrozen(empty)).toBe(true);
+  for (const field of Object.values(empty)) expect(Object.isFrozen(field)).toBe(true);
+  expect(Object.isFrozen(empty.stringConcatManyDemand.arities)).toBe(true);
+  const body = [{ kind: "string.len" }];
+  const other = functionOf({ blocks: [{ instrs: [] }, { instrs: body }] });
+  expect(demands.irProgramRuntimeDemands(other).stringLenDemand).toBe(true);
+  expect(demands.irProgramRuntimeDemands(places["an async state"]!(body)).stringLenDemand).toBe(true);
+  expect(empty.stringLenDemand).toBe(false);
+});

@@ -46,6 +46,32 @@ describe("#8962 — abiEntryIndex", () => {
     expect([...byId.values()]).toEqual(entries);
   });
 
+  it("only groups sealed callables when requested and keeps the original view of an open list", () => {
+    let reads = 0;
+    const source = entry("a", "callable", "f");
+    const row = {
+      plan: source.plan,
+      get contract() {
+        reads++;
+        return source.contract;
+      },
+    };
+    const sealed = abiEntryIndex(Object.freeze([row]));
+    expect(sealed.byId.get(source.plan.id)).toBe(row);
+    expect(reads).toBe(0);
+    const grouped = sealed.callables;
+    expect(grouped.get("f")?.[0]).toBe(row);
+    expect(reads).toBe(1);
+    expect(sealed.callables).toBe(grouped);
+    expect(reads).toBe(1);
+
+    const list = [source];
+    const original = abiEntryIndex(list);
+    list.pop();
+    expect(original.callables.get("f")).toEqual([source]);
+    expect(abiEntryIndex(list).callables.size).toBe(0);
+  });
+
   it("is kept for a frozen list only, as an open one can still change", () => {
     const sealed = Object.freeze([entry("a", "callable", "f")]);
     expect(abiEntryIndex(sealed)).toBe(abiEntryIndex(sealed));

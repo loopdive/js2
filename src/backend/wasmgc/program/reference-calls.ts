@@ -34,18 +34,35 @@ export interface Contents {
   readonly optimize: boolean;
 }
 
+// (#9375) Most small functions have no nested lists, reference stores or calls with reference arguments.
+// Only allocate collections for observations that are actually made. Empty answers are read-only.
+const noLists: ReadonlySet<number> = new Set();
+const noCalls: ReadonlyMap<number, Call> = new Map();
+const noSites: ReadonlyMap<number, Site> = new Map();
+const noContents: Contents = { calls: noCalls, referenceStores: noLists, shared: noLists, optimize: false };
+const notFollowed = { sites: noSites, lists: noLists };
+
 /** Visits each row at and below `root` with its list, once. Answers the lists that several instructions there share. */
-function visitLists(code: PackedCode, root: number, visit: (row: number, list: number) => void): Set<number> {
-  const shared = new Set<number>();
-  const lists = new Set([root]);
-  for (const list of lists) {
+function visitLists(code: PackedCode, root: number, visit: (row: number, list: number) => void): ReadonlySet<number> {
+  let shared: Set<number> | undefined;
+  let lists: Set<number> | undefined;
+  const enqueue = (inner: number) => {
+    lists ??= new Set();
+    if (lists.has(inner)) (shared ??= new Set()).add(inner);
+    else lists.add(inner);
+    return false;
+  };
+  function scan(list: number) {
     const end = code.end(list);
     for (let row = code.start(list); row < end; row++) {
       visit(row, list);
-      for (const inner of code.nestedIn(row)) (lists.has(inner) ? shared : lists).add(inner);
+      code.someNested(row, enqueue);
     }
   }
-  return shared;
+  scan(root);
+  // A list cannot contain itself. The live iterator picks up descendants after all their siblings.
+  if (lists) for (const list of lists) scan(list);
+  return shared ?? noLists;
 }
 
 // Each function can gain at most MAX_TRACKED_STRUCT_WRITES entries and
@@ -54,8 +71,8 @@ function visitLists(code: PackedCode, root: number, visit: (row: number, list: n
 function spreadWrites(writes: StructWrites[], callers: readonly ReadonlySet<number>[]) {
   const pending = new Set<number>();
   for (const [id, effect] of writes.entries()) if (effect !== undefined) pending.add(id);
-  while (pending.size) {
-    const target = pending.values().next().value!;
+  // One live iterator also visits entries requeued after deletion.
+  for (const target of pending) {
     pending.delete(target);
     const effect = writes[target];
     if (effect === undefined) continue;
@@ -107,8 +124,8 @@ export function callGraph(
   }
 
   const contents = mod.functions.map(({ list: body }, owner): Contents => {
-    const calls = new Map<number, Call>();
-    const referenceStores = new Set<number>();
+    let calls: Map<number, Call> | undefined;
+    let referenceStores: Set<number> | undefined;
     let writesHere: StructWrites;
     let accesses = 0;
     let hasTest = false;
@@ -118,7 +135,7 @@ export function callGraph(
         case "return_call": {
           const target = index(code.word(row, 0));
           callers[target]!.add(owner);
-          calls.set(row, { target, list });
+          (calls ??= new Map()).set(row, { target, list });
           break;
         }
         case "function.value":
@@ -134,7 +151,7 @@ export function callGraph(
           accesses++;
           const [type, field] = [code.word(row, 0), code.word(row, 1)];
           if (!writesReference(type, field)) break;
-          referenceStores.add(list);
+          (referenceStores ??= new Set()).add(list);
           writesHere = addStructWrite(writesHere, internWrite(type, field));
           break;
         }
@@ -148,7 +165,9 @@ export function callGraph(
       }
     });
     writes[owner] = writesHere;
-    return { calls, referenceStores, shared, optimize: hasTest || accesses > 1 };
+    const optimize = hasTest || accesses > 1;
+    if (!calls && !referenceStores && !shared.size && !optimize) return noContents;
+    return { calls: calls ?? noCalls, referenceStores: referenceStores ?? noLists, shared, optimize };
   });
   const argumentTypes = signatures.map((sig, id) =>
     !exposed.has(id) && !mod.functions[id]!.exported && sig?.params.some((p) => reference(p)) ? sig.params : undefined,
@@ -156,6 +175,7 @@ export function callGraph(
   const incoming: Site[][] = mod.functions.map(() => []);
   /** Per function its sites by row, and the lists that hold one. */
   const followed = contents.map(({ calls }) => {
+    if (!calls.size) return notFollowed;
     const sites = new Map<number, Site>();
     const lists = new Set<number>();
     for (const [row, { target, list }] of calls) {

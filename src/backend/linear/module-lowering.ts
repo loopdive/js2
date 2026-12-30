@@ -42,6 +42,7 @@ import { LoopFields } from "./loop-fields.js";
 import { nonZeroSegments, PAGE_SIZE, pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
 import type { ModuleSink } from "./module-sink.js";
+import { codeForImage } from "./previous-code.js";
 import { Layouts } from "./record-layout.js";
 import { type MemoryAtEnd, memoryAtEnds } from "./memory-at-end.js";
 import { SequenceScans } from "./sequence-scans.js";
@@ -81,15 +82,29 @@ export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr
     throw new Error("linear backend: a program with objects cannot have an import or a table");
   const [own] = program.memories;
   const first = own ? own.min * PAGE_SIZE : (reserved ?? FIRST_ADDRESS);
-  const lowering = new ModuleLowering(
-    program,
-    nestedCalls,
-    Math.max(first, sharedAreaEnd(program)),
-    library,
-    projection,
-  );
-  const lowered = { ...program, ...lowering.lower() };
+  const initial = initialState(program, Math.max(first, sharedAreaEnd(program)), library);
+  const { image, values } = initial;
+  const make = (input: PhysicalModuleStorage<NeutralInstr>) =>
+    new ModuleLowering(input, nestedCalls, initial, library, projection);
+  if (!start && !keepsPositions && !library && !nestedCalls && reserved !== undefined) {
+    const code = codeForImage(program, values, image.start, image.end, (input) => make(input).lower());
+    return { ...program, ...code, dataSegments: image.segments() };
+  }
+  const lowering = make(program);
+  const lowered = { ...program, ...lowering.lower(), dataSegments: image.segments() };
   return start ? evaluateStartup(packModule(lowered, keepsPositions), lowering, start) : lowered;
+}
+
+/** Lay out every initializer before deciding whether the command still has the same code.
+ * The object bytes may change even if all the values the functions see are identical. */
+function initialState(program: PhysicalModuleStorage<NeutralInstr>, reserved: number, library = NO_LIBRARY) {
+  const closed = hasNumericInterface(program);
+  const types = new DeclaredTypes(program.types, closed, library.types);
+  const layouts = new Layouts(types);
+  const functions = new FunctionTable(program, types, library);
+  const image = new StaticImage(types, layouts, functions, reserved);
+  const values = program.globals.map(({ init, type }) => image.global(init, type));
+  return { closed, types, layouts, functions, image, values };
 }
 
 /** (#9566) The first address behind what the program shares with threads that help it. */
@@ -174,20 +189,20 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   constructor(
     program: PhysicalModuleStorage<NeutralInstr>,
     nested: boolean,
-    reserved: number,
+    initial: ReturnType<typeof initialState>,
     library = NO_LIBRARY,
     private readonly projection?: StartupProjection,
   ) {
     this.#program = program;
     this.#library = library;
     this.#waiting = library.functions ? [] : undefined;
-    const closed = hasNumericInterface(program);
-    this.types = new DeclaredTypes(program.types, closed, library.types);
-    this.layouts = new Layouts(this.types);
-    this.functions = new FunctionTable(program, this.types, library);
-    this.tests = new TypeTests(this.types, this.functions);
-    this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
-    this.#globals = this.#lowerGlobals();
+    const { closed, types, layouts, functions, image, values } = initial;
+    this.types = types;
+    this.layouts = layouts;
+    this.functions = functions;
+    this.tests = new TypeTests(types, functions);
+    this.#image = image;
+    this.#globals = this.#lowerGlobals(values);
     if (!this.#waiting) this.#output.globals.push(...this.#ownGlobals);
     this.#allocator = new BumpAllocator(this, this.#image.end, program.memories.length ? OBJECT_ROOM : undefined);
     const roots = this.#globals.filter(({ mutable }) => mutable);
@@ -245,7 +260,6 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       tags: this.#program.tags.map((tag) => ({ ...tag, typeIdx: this.signature(this.types.signature(tag.typeIdx)) })),
       exports,
       memories: [memory],
-      dataSegments: this.#image.segments(),
       funcOrdinalToPosition: [],
     };
   }
@@ -418,9 +432,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   global(index: number): LoweredGlobal {
     return this.#globals[index]!;
   }
-  #lowerGlobals(): LoweredGlobal[] {
-    return this.#program.globals.map(({ name, type, mutable, init }, position) => {
-      const initial = this.#image.global(init, type);
+  #lowerGlobals(values: ReturnType<typeof initialState>["values"]): LoweredGlobal[] {
+    return this.#program.globals.map(({ name, type, mutable }, position) => {
+      const initial = values[position]!;
       const value = constant(initial);
       // Fields may change, but an immutable binding still names the same allocation.
       const known =

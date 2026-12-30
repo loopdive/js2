@@ -94,15 +94,20 @@ export interface ClassValueProgram {
 }
 
 /** (#7840) The first class of `file`, in source order, whose value the path does not make yet. */
-export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFile): LocatedClassRefusal | undefined {
+export function classValueRefusal(
+  program: ClassValueProgram,
+  file: ts.SourceFile,
+  programSources: readonly ts.SourceFile[],
+): LocatedClassRefusal | undefined {
   const classes: ts.ClassLikeDeclaration[] = [];
   const collect = (node: ts.Node): void => {
     if (isClassDefinition(node)) classes.push(node);
     ts.forEachChild(node, collect);
   };
   collect(file);
+  if (!classes.length) return undefined;
   // (#8373) A realm library is a program of its own. An importer may read a class its own source only exports.
-  const sources = partOf([...program.identity.sourceFileBySourceId.values()], file);
+  const sources = partOf(programSources, file);
   const alone = sources.length === 1;
   for (const node of classes) {
     const exported = exportsClass(program.checker, node);

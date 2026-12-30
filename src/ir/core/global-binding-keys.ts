@@ -12,10 +12,9 @@ export function requireString(value: string, label: string): string {
 
 /** Canonical global-binding key. Compatibility names are deliberately excluded. */
 export function irGlobalBindingKey(binding: IrGlobalBinding): string {
+  if (binding.kind === "source") return irSourceGlobalBindingKey(binding.bindingId, binding.capability);
   const bindingId = keyPart(requireBindingId(binding.bindingId, "global bindingId", "global"));
   switch (binding.kind) {
-    case "source":
-      return irSourceGlobalBindingKey(binding.bindingId, binding.capability);
     case "support":
       return `${binding.kind}|${bindingId}`;
     case "import":

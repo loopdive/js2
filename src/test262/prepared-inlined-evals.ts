@@ -10,7 +10,7 @@ import { classDeclarationEdits } from "../ir/classes/class-declaration-text.js";
 import { callerFrameEdits } from "../ir/functions/caller-frame-text.js";
 import { nameBoundBelow } from "../ir/analysis/ast-scope.js";
 import type { InlineEvalFacts } from "../ir/eval/eval-rewrite.js";
-import { inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
+import { inlinedEvalEdits, mayInlineEvalText } from "../ir/eval/inline-eval-text.js";
 import { runTimeText } from "../ir/eval/run-time-text.js";
 import { literalFunctionTexts } from "../ir/eval/literal-dynamic-code.js";
 import { mayWriteGlobalKey, pristineBuiltinGlobal, rebindsGlobal } from "../ir/realm/builtin-global-binding.js";
@@ -74,10 +74,11 @@ function harnessObject(file: ts.SourceFile): ts.VariableDeclaration | undefined 
 const factsOf = (
   { checker, sourceFiles }: MultiTypedAST,
   options: Test262CompileOptions,
+  isOnlyScript: boolean,
 ): Omit<InlineEvalFacts, "mayReplaceEval"> => ({
   isBuiltin: pristineBuiltinGlobal(checker, sourceFiles),
   observesGlobalObject: holdsGlobalObject(sourceFiles, sourceFiles.flatMap(literalFunctionTexts)),
-  isOnlyScript: ownSources(sourceFiles).length === 1 && !sourceFiles.some(isModuleSourceFile),
+  isOnlyScript,
   isValidScript: (text) => {
     const source = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
     const asScript = { ...options, scriptGoal: true, inferModuleStrictArguments: false };
@@ -180,12 +181,12 @@ export function withWrittenForms(
       ? undefined
       : made;
   };
-  const facts = factsOf(ast, options);
-  const inlined = withInlinedEvals({ files, ast, writtenOver: new Map() }, facts, rewrite);
+  const isOnlyScript = ownSources(ast.sourceFiles).length === 1 && !ast.sourceFiles.some(isModuleSourceFile);
+  const inlined = withInlinedEvals({ files, ast, writtenOver: new Map() }, options, isOnlyScript, rewrite);
   const { checker } = inlined.ast;
   const formEdits = (source: ts.SourceFile): readonly TextEdit[] => [
     // A function's frame starts before a class that is its first statement. The functions of other texts get none.
-    ...(facts.isOnlyScript && literalFunctionTexts(source).length === 0
+    ...(isOnlyScript && literalFunctionTexts(source).length === 0
       ? callerFrameEdits(source, checkerOracleOf(checker))
  : []),
     ...autoAccessorEdits(source, checker),
@@ -199,7 +200,16 @@ export function withWrittenForms(
  * Track reads across all files, including calls left untouched. If no decision depended on this fact (e.g. only
  * `Function(body)` was rewritten), changing it cannot change the edits.
  */
-function withInlinedEvals(asBefore: Graph, facts: ReturnType<typeof factsOf>, rewrite: Rewrite): Graph {
+function withInlinedEvals(
+  asBefore: Graph,
+  options: Test262CompileOptions,
+  isOnlyScript: boolean,
+  rewrite: Rewrite,
+): Graph {
+  // No candidate means both rewrites are empty, even if a different module replaces eval.
+  // Avoid asking for binding facts for the whole graph in that case.
+  if (!asBefore.ast.sourceFiles.some(mayInlineEvalText)) return asBefore;
+  const facts = factsOf(asBefore.ast, options, isOnlyScript);
   const inlined = (pass: InlineEvalFacts) => rewrite(asBefore, (source) => inlinedEvalEdits(source, pass)) ?? asBefore;
   let consulted = false;
   const plain = inlined({

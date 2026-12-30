@@ -203,3 +203,14 @@ otherwise a removed call leaves a fact too wide and the bytes differ.
   the bytes of a fresh build.
 - After a small edit of Acorn, at most 1 % of the per-function steps run.
 - The time of a rebuild is reported against a fresh build, with the date.
+
+## Incremental command builds
+
+Use `--watch` to rebuild after a source edit. Use `--cache-dir` to reuse
+work between compiler runs. Both paths resolve imports again and check
+the inputs of each reused result. An edit that can change the meaning
+of a dependent function triggers fresh analysis.
+
+Regression tests compare incremental and clean builds after changes to
+imports, arithmetic, output text and native data. They also cover invalid
+input, recovery after an error and damaged cache entries.

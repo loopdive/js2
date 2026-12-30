@@ -6,7 +6,7 @@
  */
 import type { ProvenDeclaration, ProvenType } from "../shared/proven-types.js";
 import { ts } from "../ts-api.js";
-import { sourceProgram, type OwnProgram } from "./source-program.js";
+import { withFreshChecker, type OwnProgram } from "./source-program.js";
 
 const { createArrayTypeNode, createKeywordTypeNode, createTypeReferenceNode } = ts.factory;
 const NODES: Readonly<Record<Extract<ProvenType, string>, () => ts.TypeNode>> = {
@@ -41,8 +41,5 @@ export function withDeclaredTypes(
     const end = ts.isParameter(declaration) ? declaration.name.end : declaration.parameters.end;
     (declaration as { type?: ts.TypeNode }).type = typeNodeAt(type, end, declaration);
   }
-  return sourceProgram(program.getRootFileNames(), program.getCompilerOptions(), {
-    ...host,
-    getSourceFile: (name) => program.getSourceFile(name),
-  });
+  return withFreshChecker(host, program);
 }

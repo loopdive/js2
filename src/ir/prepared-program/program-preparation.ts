@@ -13,6 +13,8 @@ import { prepareTypedIrProgram, realizeRegExpLiteralCalls } from "./program-prep
 import { preparedIrDataMismatch } from "../program/data.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { IrProgramPreparationResult } from "../program/prepared-contracts.js";
+import { watchedProgram } from "./watched-program.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import type { RuntimeManifestPolicy } from "../runtime-manifest.js";
 import { prepareNumberFormatRuntimeSupport } from "../../frontend/builtins/prepare-number-format.js";
@@ -57,6 +59,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
         typed.ir = ir;
       },
       input.tellLinearOnlyStep,
+      preparedValidationEnabled() ? undefined : watchedProgram,
     );
   } finally {
     recordLegacyGvnCountersOnce(counters);

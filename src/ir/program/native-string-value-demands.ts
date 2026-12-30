@@ -205,11 +205,13 @@ export function* occurrencesOfKind<Kind extends IrInstr["kind"]>(
   demands: NativeStringValueDemands,
   kinds: readonly Kind[],
   unitId?: IrUnitId,
+  // An owner walk already holds the index for this census. Avoid authenticating it for every row group.
+  index?: NativeStringValueOwnerIndex,
 ): Generator<NativeStringValueOccurrence & { readonly instruction: Extract<IrInstr, { readonly kind: Kind }> }> {
   const numbers = demands.occurrences.kinds;
   const isWanted = new Uint8Array(INSTRUCTION_KINDS.length);
   for (const kind of kinds) isWanted[kindNumber(kind)] = 1;
-  const range = unitId === undefined ? undefined : indexNativeStringValueOwners(demands).ranges.get(unitId);
+  const range = unitId === undefined ? undefined : (index ?? indexNativeStringValueOwners(demands)).ranges.get(unitId);
   if (unitId !== undefined && !range) return;
   const end = range?.end ?? numbers.length;
   for (let occurrence = range?.start ?? 0; occurrence < end; occurrence++) {

@@ -60,8 +60,11 @@ export function guessParameters(
   guardRecursiveStrings: boolean,
   registry?: AllocSiteRegistry,
 ): GuessedModule {
+  // Only versions need facts about their callers. If there are candidates, all functions still contribute.
+  const candidates = functions.filter(canHaveVersions);
+  if (!candidates.length) return { functions, derivedUnits: [] };
   const versions = new Map<IrUnitId, Version>();
-  for (const [fn, guesses] of parameterGuesses(functions.filter(canHaveVersions), passedKinds(functions))) {
+  for (const [fn, guesses] of parameterGuesses(candidates, passedKinds(functions))) {
     const version = versionOf(fn, guesses);
     if (version) versions.set(fn.unitId, version);
   }

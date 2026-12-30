@@ -181,13 +181,23 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
     expect(await runOnPipe(module, 0)).toEqual({ taken: "", polls: 0 });
   });
 
-  it("names what it asks of the host in the import list", async () => {
-    const { hostImportInventory } = await compiled(`console.log(1);`, backend);
-    expect(hostImportInventory?.map(({ name, classification }) => [name, classification])).toEqual([
-      ["fd_write", "platform-capability"],
-      ["poll_oneoff", "platform-capability"],
-      ["proc_exit", "platform-capability"],
-    ]);
+  it.each([
+    ["console.log(1);", ["fd_write", "poll_oneoff"], 0],
+    ['console.log(1); throw new Error("no");', ["fd_write", "poll_oneoff", "proc_exit"], 1],
+  ] as const)("names exactly the host calls for %s", async (source, names, expectedStatus) => {
+    // Direct numeric output needs no exception handler. An uncaught error still asks the host to exit.
+    const { binary, hostImportInventory } = await compiled(source, backend);
+    const module = new WebAssembly.Module(binary as BufferSource);
+    expect(WebAssembly.Module.imports(module).map(({ name }) => name)).toEqual(names);
+    expect(hostImportInventory?.map(({ name, classification }) => [name, classification])).toEqual(
+      names.map((name) => [name, "platform-capability"]),
+    );
+    const { bytes, thrown, status } = await run(module);
+    expect({ text: bytes.toString(), thrown, status }).toEqual({
+      text: "1\n",
+      thrown: undefined,
+      status: expectedStatus,
+    });
   });
 
   it.each(["_start", "memory"])("refuses an export of the program named %s", async (name) => {

@@ -8,7 +8,7 @@ import { ts } from "../../ts-api.js";
 import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
-import { isNonReferenceName } from "../../shared/binding-writes.js";
+import { hasDynamicScope, isNonReferenceName } from "../../shared/binding-writes.js";
 import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
   isReceiverBindingFunction,
@@ -17,7 +17,7 @@ import {
   scriptThisEscapes,
   readsAmbientThisGlobal,
 } from "../../shared/body-references-own-this.js";
-import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
+import { runsAfterUnseenCode, sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
 import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
@@ -42,7 +42,7 @@ import {
 } from "../realm/builtin-global-binding.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import type { SurveyedGlobals } from "../realm/realm-static-call.js";
-import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
+import { isCompiledAhead, isLibrarySource, perPart, standsApart } from "../realm-library/program-parts.js";
 
 export interface ProgramFacts {
   /**
@@ -126,15 +126,34 @@ export function programAbsences(
   functionObjects: boolean,
   repeatedGlobals: RepeatedGlobals,
   keepsObjectKeys: boolean | undefined,
+  realmConsole?: { readonly keepsMethods: boolean },
 ): ProgramAbsences {
+  const pristine = pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals);
+  const folds = foldsBuiltinMember(checker, sourceFiles, repeatedGlobals, keepsObjectKeys);
+  // A library can install its own console for formatting objects. Its writes are analyzed apart from the program.
+  // Never apply the program's proof across that boundary or across code made from text.
+  let seesAll: boolean | undefined;
+  const foldsMember = (node: ts.Identifier) => {
+    if (node.text !== "console") return folds(node);
+    if (!realmConsole) return false;
+    seesAll ??= !sourceFiles.some(
+      (file) =>
+        standsApart(file) ||
+        isCompiledAhead(file) ||
+        runsAfterUnseenCode(file) ||
+        sourceRunsDynamicCode(file) ||
+        hasDynamicScope(file),
+    );
+    return seesAll && (folds(node) || (realmConsole.keepsMethods && pristine(node)));
+  };
   const globals: SurveyedGlobals = {
-    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
-    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals, keepsObjectKeys),
+    isPristineGlobal: pristine,
+    foldsBuiltinMember: foldsMember,
     replacesFunction: (name) => replacesGlobalFunction(checker, sourceFiles, name),
   };
   const symbolIsIsolated = perPart(sourceFiles, (part) => {
-    let isolated: boolean | undefined;
-    return () => (isolated ??= programIsolatesSymbol(checker, part, sourceGoal));
+    const isolated = programIsolatesSymbol(checker, part, sourceGoal);
+    return () => isolated;
   });
   return {
     globals,

@@ -15,5 +15,11 @@
 
 export const ECMASCRIPT: string;
 export const DOM: string;
+interface LibraryIndex {
+  readonly header: number;
+  readonly rows: readonly (readonly [string, number])[];
+}
+export const ECMASCRIPT_INDEX: LibraryIndex;
+export const DOM_INDEX: LibraryIndex;
 export const DECORATORS: string;
 export const LEGACY_DECORATORS: string;

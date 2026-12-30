@@ -43,6 +43,7 @@ import {
 } from "./compiler/argument-diagnostics.js";
 import { buildImportManifest, DOWNGRADE_DIAG_CODES } from "./compiler/import-manifest.js";
 import type { LlvmObjects } from "./native/clang.js";
+import { optimizeCommand } from "./compiler/command-optimization.js";
 import { throughLlvm } from "./compiler/llvm-optimizer.js";
 import { failResult, generateDts, generateImportsHelper, widenNonDefaultableTypes } from "./compiler/output.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
@@ -602,7 +603,11 @@ export async function applyOptimize(
     if (engine.optimized) result.regExpModule = engine.binary;
     if (engine.warning) warn("RegExp module: " + engine.warning);
   }
-  const optResult = await optimizeBinaryAsync(result.binary, {
+  const optimize =
+    options.target === "linear" && options.environment === "wasi" && options.laneWidth === "open" && !options.optimizer
+      ? optimizeCommand
+      : optimizeBinaryAsync;
+  const optResult = await optimize(result.binary, {
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,

@@ -265,6 +265,15 @@ export class AllocSiteRegistry {
     return allocations;
   }
 
+  /** (#9375) Resume a skipped pass on this input. Only metadata already
+   * ordered on entry has a fixed position. Rows added by the pass must still
+   * interleave by site id with rows added by subsequent analyses. */
+  afterPass(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
+    const resumed = AllocSiteRegistry.overSnapshot(snapshot);
+    resumed.metadataOrder = this.metadataOrder;
+    return resumed;
+  }
+
   static fromSnapshot(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
     return AllocSiteRegistry.restorePreparationData(snapshot, undefined).allocations;
   }

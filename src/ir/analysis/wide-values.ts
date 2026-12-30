@@ -8,6 +8,7 @@
  * answer for NaN. A number that some user takes as an f64 stays one, unless a loop counts it and that user is outside of
  * every loop (#9163).
  */
+import { observedBound } from "./observed-bound.js";
 import type { NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import type { IrFunction, IrValueId } from "../core/nodes.js";
 import { comparisonOf, Held, isWordOperation, Kind, Op } from "../packed/codes.js";
@@ -21,7 +22,7 @@ import { IndexNumbers } from "./index-numbers.js";
 import { int32Range, integersOf, safeRange, type NumberRange } from "./integer-range.js";
 import { NumberedQuestions } from "./numbered-questions.js";
 import type { IntegerRanges } from "./value-ranges.js";
-import { ARITHMETIC } from "./word-operations.js";
+import { ARITHMETIC, isArithmetic } from "./word-operations.js";
 
 /** The usual relation on two integers, or a strict upper test against a rounded parameter. */
 export type WideRelation = NumberRelation | "belowCeiling";
@@ -39,7 +40,27 @@ const MAX_NAN_STEP = 2 ** 40;
 export function mayHoldWideValues(fn: IrFunction): boolean {
   if (fn.slots?.some(({ type }) => type.kind === "f64")) return true;
   const packed = readingOf(fn);
-  return packed.someRow((instr) => mayAnswerWide(packed, instr));
+  return packed.someRow((instr) => mayAnswerWide(packed, instr)) && !onlyReturnedArithmetic(fn);
+}
+
+/**
+ * A returned sum, difference or product stays an f64. So do the arithmetic operands of such a result.
+ * Follow those uses backwards. A call may supply one of the numbers, but its arguments need a separate
+ * proof: the call itself does not demand an f64 in `takesNumber`.
+ */
+function onlyReturnedArithmetic(fn: IrFunction): boolean {
+  if (fn.blocks.length !== 1) return false;
+  const { instrs, terminator } = fn.blocks[0]!;
+  if (terminator.kind !== "return" || !terminator.values.length) return false;
+  const numbers = new Set(terminator.values);
+  for (let i = instrs.length - 1; i >= 0; i--) {
+    const instr = instrs[i]!;
+    if (instr.kind === "const" || instr.kind === "call") continue;
+    if (!isArithmetic(instr) || instr.result === null || !numbers.has(instr.result)) return false;
+    numbers.add(instr.lhs);
+    numbers.add(instr.rhs);
+  }
+  return true;
 }
 
 /** Whether `hasToBeNumber` could let the answer of `instr` through, or whether it takes the i64 of a number. */
@@ -297,7 +318,10 @@ export class WideValues extends NumberedQuestions {
 }
 
 const isExact = (range: NumberRange | undefined): boolean =>
-  range !== undefined && (range.min > range.max || safeRange({ min: range.min, max: range.max }) !== undefined);
+  range !== undefined &&
+  (range === observedBound?.range ||
+    range.min > range.max ||
+    safeRange({ min: range.min, max: range.max }) !== undefined);
 
 /** What the loops of a function do. */
 class LoopAccesses {

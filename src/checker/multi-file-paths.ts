@@ -150,19 +150,30 @@ export function buildProjectModuleResolutionLookup(
   return lookup;
 }
 
-/** The file of `files` that `specifier`, in `containingFile`, requests. */
-export function resolveMultiFileModule(
-  specifier: ts.StringLiteralLike,
-  containingFile: string,
+// A second module beside a script and each typed module have a query
+// suffix. Extension swaps and directory probes preserve the question mark.
+// Check the aliases too: an exact mapping can name a file without a suffix.
+function hasModuleVariants(bare: ReadonlyMap<string, string>, project: ProjectModuleResolutionLookup) {
+  // buildBareSpecifierLookup includes the full name of every supplied file.
+  for (const key of bare.keys()) if (key.includes("?")) return true;
+  for (const aliases of project.values()) for (const key of aliases.keys()) if (key.includes("?")) return true;
+  return false;
+}
+
+/** One resolver per graph, for both the program and its evaluation order. */
+export function multiFileResolver(
   files: ReadonlyMap<string, unknown>,
-  bareSpecifierLookup: ReadonlyMap<string, string>,
-  projectResolutionLookup?: ProjectModuleResolutionLookup,
-): ts.ResolvedModuleFull | undefined {
-  for (const name of requestedModuleNames(specifier)) {
-    const resolved = resolveModuleName(name, containingFile, files, bareSpecifierLookup, projectResolutionLookup);
-    if (resolved) return resolved;
-  }
-  return undefined;
+  bare: ReadonlyMap<string, string>,
+  project: ProjectModuleResolutionLookup,
+) {
+  const variants = hasModuleVariants(bare, project);
+  return (specifier: ts.StringLiteralLike, containingFile: string): ts.ResolvedModuleFull | undefined => {
+    if (!variants) return resolveModuleName(specifier.text, containingFile, files, bare, project);
+    for (const name of requestedModuleNames(specifier)) {
+      const resolved = resolveModuleName(name, containingFile, files, bare, project);
+      if (resolved) return resolved;
+    }
+  };
 }
 
 function resolveModuleName(

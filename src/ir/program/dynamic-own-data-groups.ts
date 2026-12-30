@@ -189,7 +189,7 @@ function selectParameterStores(
   b: MemberAccessBuilders,
   parameters: ReadonlySet<IrValueId>,
 ): ParameterStores | undefined {
-  const [first, key, box, second] = buffer.slice(index, index + instrsPerStorePair);
+  const first = buffer[index];
   if (
     first?.kind !== "dyn.member_set" ||
     first.result != null ||
@@ -197,6 +197,9 @@ function selectParameterStores(
     !parameters.has(first.value)
   )
     return;
+  const key = buffer[index + 1];
+  const box = buffer[index + 2];
+  const second = buffer[index + 3];
   if (
     key?.kind !== "string.const" ||
     box?.kind !== "box" ||

@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { Part } from "../src/ir/packed/fixed-parts.js";
 import { readingOf } from "../src/ir/packed/reading.js";
+import { reentryIn } from "../src/ir/analysis/reentry.js";
 import { describeCalls } from "../src/ir/passes/describe-calls.js";
 import { callEffectsIn, type ProgramCode } from "../src/ir/analysis/program-effects.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
@@ -46,6 +47,40 @@ const does = (effects: Partial<IrCallEffects>): IrCallEffects => ({
   creates: false,
   runsClosures: false,
   ...effects,
+});
+
+describe("reentry across functions", () => {
+  it("revisits unchanged callers after a change to the leaf", () => {
+    const a = named("a", [callOf("b")]);
+    const b = named("b", [callOf("c")]);
+    const reaches = (c: IrFunction) => reentryIn([a, b, c])(a)(callOf("b"));
+    expect(reaches(named("c", []))).toBe(false);
+    expect(reaches(named("c", [callOf("a")]))).toBe(true);
+    expect(reaches(named("c", [callOf("b")]))).toBe(false);
+    expect(reaches(named("c", [], { funcKind: "async" }))).toBe(true);
+    expect(reaches(named("c", []))).toBe(false);
+  });
+
+  it("answers calls introduced after the graph was collected, including through cycles", () => {
+    const leaf = named("leaf", []);
+    const a = named("a", [callOf("b")]);
+    const b = named("b", [callOf("a"), callOf("leaf")]);
+    const other = named("other", [callOf("other")]);
+    const reenters = reentryIn([leaf, a, b, other]);
+    expect(reenters(leaf)(callOf("a"))).toBe(true);
+    expect(reenters(leaf)(callOf("other"))).toBe(false);
+    expect(reenters(a)(callOf("leaf"))).toBe(false);
+    expect(reenters(a)(callOf("gone"))).toBe(true);
+  });
+
+  it("keeps an unknown call separate from a safe call in the same body", () => {
+    const a = named("a", [callOf("b"), callOf("c")]);
+    const b = named("b", [operation("js.closure.call:0", 1, 1)]);
+    const c = named("c", []);
+    const startsAgain = reentryIn([a, b, c])(a);
+    expect(startsAgain(callOf("b"))).toBe(true);
+    expect(startsAgain(callOf("c"))).toBe(false);
+  });
 });
 
 describe("#9857 — the sum of a function", () => {

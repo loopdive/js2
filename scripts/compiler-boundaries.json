@@ -160,6 +160,7 @@
         "src/ir/analysis/generator-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
         "src/ir/analysis/least-fixpoint.ts",
+        "src/ir/analysis/grouped.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
@@ -167,7 +168,9 @@
         "src/ir/analysis/dominance.ts",
         "src/ir/analysis/alloc-verification.ts",
         "src/ir/analysis/nested-stackification.ts",
+        "src/ir/analysis/adjacent-stores.ts",
         "src/ir/analysis/value-places.ts",
+        "src/ir/analysis/value-placement.ts",
         "src/ir/analysis/emission-schedule.ts",
         "src/ir/analysis/emission-schedule-check.ts",
         "src/ir/analysis/backend-legality.ts",
@@ -213,6 +216,7 @@
         "src/ir/analysis/prepared-call-plan.ts",
         "src/ir/analysis/slot-tests.ts",
         "src/ir/analysis/checked-magnitudes.ts",
+        "src/ir/analysis/observed-bound.ts",
         "src/ir/analysis/integer-range.ts",
         "src/ir/analysis/counter-bounds.ts",
         "src/ir/analysis/value-ranges.ts",
@@ -2928,6 +2932,14 @@
       "nextBoundary": "Moves with the program middle end, whose allocation registry and GVN counters it carries over."
     },
     {
+      "path": "src/ir/function-objects/previous-functions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9375",
+      "nextBoundary": "Moves with function-stage.ts and the inliner that checks its current copy plan."
+    },
+    {
       "path": "src/ir/function-objects/relocatable-function.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4106,6 +4118,14 @@
       "nextBoundary": "The performance report on the command line (#9476): moves with src/cli.ts, its only caller."
     },
     {
+      "path": "src/cli/directory-watches.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9375",
+      "nextBoundary": "Keep OS directory subscriptions with src/cli/watch.ts."
+    },
+    {
       "path": "src/cli/llvm-objects.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4128,6 +4148,14 @@
       "destination": "compiler",
       "owner": "10158",
       "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/cli/watch.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9375",
+      "nextBoundary": "Keep watch events in the CLI when project resolution moves with src/cli.ts."
     },
     {
       "path": "src/cli.ts",
@@ -6972,6 +7000,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/ir-option/watched-command.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9375",
+      "nextBoundary": "Keep command preparation in the compiler and take the checked source projection from javascript-program.ts."
+    },
+    {
       "path": "src/ir-option/webgpu-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9806,6 +9842,14 @@
       "nextBoundary": "Move with src/cli.ts."
     },
     {
+      "path": "src/cli/command-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9375",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/cli-cache-directory.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9836,6 +9880,14 @@
       "destination": "compiler",
       "owner": "9580",
       "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/ir-option/project-build.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9375",
+      "nextBoundary": "Keep project resolution and the lookup of a finished build together with the compiler entry."
     },
     {
       "path": "src/ir-option/build-store.ts",

@@ -67,6 +67,7 @@ import {
   symbolKeyed,
   throwTypeError,
   toStringTag,
+  withAliases,
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
@@ -2065,31 +2066,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...BIGINT_ELEMENTS.flatMap(elementArrayRows),
     ...disposableStackRows("asyncDisposableStack"),
   ]);
-  return rows.map((row) => ({
-    ...row,
-    aliases: [
-      ...new Set([
-        ...row.aliases,
-        ...(row.id === "%Object%" ? ["Object"] : row.id === "%Function%" ? ["Function"] : []),
-        ...rows.flatMap((parent) =>
-          parent.properties.flatMap((property) => {
-            const { kind, value } = property.key;
-            const path =
-              parent.id.slice(1, -1) + (kind === "string" ? "." + value : `[@@${value.slice("Symbol.".length)}]`);
-            return property.kind === "data"
-              ? property.value.kind === "intrinsic" && property.value.id === row.id
-                ? [path]
-                : []
-              : [
-                  ...(property.get === row.id ? [path + ".get"] : []),
-                  ...(property.set === row.id ? [path + ".set"] : []),
-                ];
-          }),
-        ),
-      ]),
-    ],
-  }));
+  return withAliases(rows);
 }
+
 /**
  * Complete retained Object/Function population, including Normative Optional legacy members; (#7354 G1) the Error
  * family; (#7350 B3b-0) the wrapper families and (#7352) the Array family, whose constructors stay identity-only
@@ -2246,7 +2225,11 @@ export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOB
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
 export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([...new Set(NATIVE_INTRINSIC_SELECTORS)]);
-export const realmIntrinsicSelector = (id: string): number => NATIVE_INTRINSIC_SELECTORS.indexOf(id);
+// Several selectors may name the same value. The ordinary read always uses the first.
+const FIRST_SELECTOR = new Map<string, number>();
+for (const [index, id] of NATIVE_INTRINSIC_SELECTORS.entries())
+  if (!FIRST_SELECTOR.has(id)) FIRST_SELECTOR.set(id, index);
+export const realmIntrinsicSelector = (id: string): number => FIRST_SELECTOR.get(id) ?? -1;
 
 /**
  * An identity-only row with only the own properties its `identityOnly` names and (#8108) its symbol-keyed ones, which
@@ -2269,7 +2252,7 @@ const MODELLED_ROWS: ReadonlyMap<string, NativeRealmIntrinsic> = new Map(
  * only the own properties its `identityOnly` names. The one gate between a constructor's complete data and what a
  * realm holds of it.
  */
-export const modelledRow = (row: NativeRealmIntrinsic): NativeRealmIntrinsic => MODELLED_ROWS.get(row.id)!;
+export const modelledRow = ({ id }: Pick<NativeRealmIntrinsic, "id">): NativeRealmIntrinsic => MODELLED_ROWS.get(id)!;
 /**
  * (#8547) The catalog row `id` with every own property of its object, an ordinary object once a realm holds the value of
  * each: `undefined` where the list is not known to be complete.

@@ -3,6 +3,8 @@
 // (#8855) A source without top-level code has an initializer where it makes function values or installs the realm's
 // built-in caller. Each program is modules of functions alone, behind a typed entry that only calls `run`.
 import { expect, it } from "vitest";
+import { idleInitializers } from "../src/ir/prepared-program/startup-prologues.js";
+import { ts } from "../src/ts-api.js";
 import { typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import type { CompileResult } from "../src/index.js";
 import { compile, compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
@@ -201,3 +203,39 @@ it("a program that needs neither has no initializer", async () => {
   const { binary } = await compiled({ "m.js": "export function run() { return 2; }" });
   expect(binary.length).toBeLessThan(1000);
 });
+
+it("drops only provisional initializers with no homes and leaves an undecided entry to the full survey", () => {
+  const file = (name: string, text: string) => ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+  const entry = file("entry.js", "run();");
+  const direct = file("direct.js", "export function run() { return 1; }");
+  const namespace = file("space.js", "export function held() { return 2; }");
+  const tagged = file("tag.js", "export function read() { return tag`text`; }");
+  const declaration = tagged.statements.find(ts.isFunctionDeclaration)!;
+  const site = declaration.body!.statements.find(ts.isReturnStatement)!.expression!;
+  if (!ts.isTaggedTemplateExpression(site)) throw new Error("missing template site");
+  const initializedWithoutCode = new Set([direct, namespace, tagged]);
+  const check = idleInitializers(entry, { initializedWithoutCode })!;
+  expect(check({ declarationValues: [namespace], homeSites: [site] })).toEqual({
+    kind: "idle-initializers",
+    sources: [direct],
+  });
+  expect(check({ declarationValues: [namespace, direct], homeSites: [site] })).toBeUndefined();
+  expect(idleInitializers(direct, { initializedWithoutCode })).toBeUndefined();
+  expect(idleInitializers(entry, { initializedWithoutCode: new Set() })).toBeUndefined();
+});
+
+it(
+  "keeps a template site and a captured declaration beside a module with only direct calls",
+  async () => {
+    await modulesPrintAsNode({
+      "direct.mjs": "export function add(x) { return x + 1; }",
+      "captured.mjs": "function twice(x) { return 2 * x; } export function get() { return twice; }",
+      "tagged.mjs": "function id(strings) { return strings; } export function site() { return id`ok`; }",
+      "entry.mjs": `import { add } from "./direct.mjs";
+      import { get } from "./captured.mjs";
+      import { site } from "./tagged.mjs";
+      console.log(get() === get(), get()(add(3)), site() === site(), site()[0]);`,
+    });
+  },
+  SLOW,
+);

@@ -3,7 +3,7 @@
 // (#8433) A top-level `let` or `const` whose value the checker cannot type holds the dynamic value: TypeScript's lib knows
 // neither of the properties below. A type name nothing declares is a contract, not such a value.
 import { expect, it } from "vitest";
-import { agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SOURCE = `
 function* g() { yield 1; }
@@ -31,6 +31,8 @@ log.push(typeof read());
 var out = log.join();`,
     true,
     runnerOptions(),
+    // The reference script installs a function on Object.prototype. Keep it out of the compiler.
+    freshRealmOut,
   );
 }, 600_000);
 

@@ -13,6 +13,7 @@
 // Behind a branch, its condition bounds the slots that it compared.
 
 import { IR_CLOSURE_ARGUMENTS_LENGTH } from "../core/closure-invocation-callables.js";
+import { observedBound } from "./observed-bound.js";
 import { INSTRUCTION_KINDS } from "../core/instruction-fields.js";
 import { calledIntrinsic } from "../core/node-questions.js";
 import type {
@@ -267,6 +268,10 @@ export class IntegerRanges {
   private rangeByItself(value: IrValueId, kind: number): Found {
     if (kind === Kind["vec.len"] || kind === Kind["string.len"]) return { min: 0, max: I32_MAX };
     if (!NUMBERS.has(this.defs.constantIn(value))) return null;
+    if (observedBound) {
+      const instr = this.defs.get(value);
+      if (instr?.kind === "const" && instr.value === observedBound.literal) return observedBound.range;
+    }
     const number = this.defs.constantOf(value);
     if (Number.isNaN(number)) return ONLY_NAN;
     const isNegativeZero = Object.is(number, -0) && !this.areZerosAlike(value);

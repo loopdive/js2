@@ -56,7 +56,7 @@ const NO_EDGE = -1;
 
 /** Where the values of a function come from: the position of a parameter, `UNKNOWN` or `UNSET`. */
 class Origins {
-  readonly calls: Call[] = [];
+  readonly calls: (Call & { result: IrValueId })[] = [];
   /** The node behind those of the values joins what the function returns. */
   readonly #returned: number;
   readonly #origins: Int32Array;
@@ -65,7 +65,8 @@ class Origins {
   /** For each edge the value it leads to and the next edge of its list. */
   readonly #edges = new GrowingWords();
   readonly #linkedCalls = new Set<Call>();
-  /** The values whose origin changed, for `#spread`. */
+  /** Only a value with outgoing edges can carry an origin on to another value. */
+  readonly #sources: number[] = [];
   readonly #changed: number[] = [];
 
   constructor(fn: IrFunction, types: ReturnType<typeof irValueTypes>, resolve: ReturnType<typeof directTargets>) {
@@ -73,8 +74,6 @@ class Origins {
     this.#returned = Math.max(packed.valueRange, fn.valueCount);
     this.#origins = new Int32Array(this.#returned + 1).fill(UNSET);
     this.#firstEdge = new Int32Array(this.#returned + 1).fill(NO_EDGE);
-    const isDeferred = !!fn.asyncPlan || fn.funcKind === "generator" || fn.funcKind === "async";
-    if (isDeferred || fn.resultTypes.length !== 1) this.#origins[this.#returned] = UNKNOWN;
     fn.params.forEach(({ value }, position) => (this.#origins[value] = position));
     for (const instr of packed.inOrder()) this.#addInstruction(packed.sources[instr]!, types, resolve);
     this.#addTerminators(fn);
@@ -97,7 +96,7 @@ class Origins {
     }
     const target = instr.kind === "call" ? resolve(instr) : undefined;
     if (instr.kind === "call" && target) {
-      this.calls.push({ target, args: instr.args, result: instr.result });
+      if (instr.result !== null) this.calls.push({ target, args: instr.args, result: instr.result });
       return;
     }
     const { result } = instr;
@@ -129,6 +128,10 @@ class Origins {
       this.#origins[to] = UNKNOWN;
       return;
     }
+    if (this.#firstEdge[from] === NO_EDGE) {
+      this.#sources.push(from);
+      this.#changed.push(from);
+    }
     const edge = this.#edges.push(to);
     this.#edges.push(this.#firstEdge[from]!);
     this.#firstEdge[from] = edge;
@@ -137,27 +140,23 @@ class Origins {
   /** Follows all values, with what `returnedBy` says of the functions that this one calls. */
   solve(returnedBy: (fn: IrFunction) => number): void {
     for (const call of this.calls) {
-      if (call.result === null) continue;
       const position = returnedBy(call.target);
       if (position === UNKNOWN) this.#merge(call.result, UNKNOWN);
       else if (position !== UNSET && !this.#linkedCalls.has(call)) {
         this.#linkedCalls.add(call);
-        this.#flow(call.args[position]!, call.result);
+        // An existing source may already have propagated to its other readers.
+        const source = call.args[position]!;
+        this.#flow(source, call.result);
+        this.#merge(call.result, this.#origins[source]!);
       }
     }
-    for (let value = 0; value < this.#returned; value++) if (this.#firstEdge[value] !== NO_EDGE) this.#spread(value);
     while (this.#changed.length > 0) this.#spread(this.#changed.pop()!);
   }
 
   /** Nothing leads to the values without an origin. Answers whether any goes on to others. */
   settleRest(): boolean {
-    let isOpen = false;
-    for (let value = 0; value < this.#returned; value++) {
-      if (this.#firstEdge[value] === NO_EDGE || this.#origins[value] !== UNSET) continue;
-      this.#origins[value] = UNKNOWN;
-      isOpen = true;
-    }
-    return isOpen;
+    for (const value of this.#sources) if (this.#origins[value] === UNSET) this.#merge(value, UNKNOWN);
+    return this.#changed.length > 0;
   }
 
   /** The same for what the function returns. */
@@ -192,13 +191,25 @@ export function preparedReturnedArguments(
   typesOf: typeof irValueTypes = irValueTypes,
   resolve = directTargets(functions),
 ): ReadonlyMap<IrFunction, number> {
-  const bodies = new Map(functions.map((fn) => [fn, new Origins(fn, typesOf(fn), resolve)]));
+  const bodies = new Map<IrFunction, Origins>();
+  for (const fn of functions) {
+    // These functions cannot return one of their arguments directly. Their callers still see UNKNOWN.
+    if (
+      !fn.params.length ||
+      fn.resultTypes.length !== 1 ||
+      fn.asyncPlan ||
+      fn.funcKind === "generator" ||
+      fn.funcKind === "async"
+    )
+      continue;
+    bodies.set(fn, new Origins(fn, typesOf(fn), resolve));
+  }
   const callers = callersOf(bodies);
-  const pending = new Set(functions);
+  const pending = new Set(bodies.keys());
   const askCallersOf = (fn: IrFunction): void => {
     for (const caller of callers.get(fn) ?? []) pending.add(caller);
   };
-  const returnedBy = (fn: IrFunction): number => bodies.get(fn)!.ofReturned;
+  const returnedBy = (fn: IrFunction): number => bodies.get(fn)?.ofReturned ?? UNKNOWN;
   const solveAll = (): void => {
     for (const fn of pending) {
       pending.delete(fn);

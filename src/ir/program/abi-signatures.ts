@@ -57,6 +57,15 @@ export function preparedIrClassLayoutKey(shape: IrClassShape): string {
   return preparedIrDataKey(shape);
 }
 
+export function sameSignature(left: ProgramAbiCallableSignature, right: ProgramAbiCallableSignature): boolean {
+  return (
+    left.params.length === right.params.length &&
+    left.results.length === right.results.length &&
+    left.params.every((value, index) => value === right.params[index]) &&
+    left.results.every((value, index) => value === right.results[index])
+  );
+}
+
 export function preparedIrCallableSignature(
   params: readonly IrType[],
   results: readonly IrType[],

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { ProgramAbiMap, type ProgramAbiPlanEntry } from "./abi.js";
+import { physicalAbi } from "./physical-abi.js";
+import type { ProgramAbiPlanEntry } from "./abi.js";
 import { preparedIrDataMismatch } from "./data.js";
 import type { IrSourceRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
@@ -39,10 +40,11 @@ export function planAsyncFrameSetup(
   | Extract<PreparedHostAsyncFrameOutcome | PreparedNativeGeneratorFrameOutcome, { kind: "unsupported" }> {
   if (!program.inventory.sources.includes(anchor) || anchor.kind !== "entry")
     throw new Error("async frame anchor does not belong to this program");
-  const entries = new Map(program.abi.entries.map((row) => [row.plan.id, row.plan]));
+  const abi = physicalAbi(program);
   const joined: ProgramAbiPlanEntry[] = [];
+  let order = 0;
   const join = (row: ProgramAbiPlanEntry): void => {
-    const previous = entries.get(row.id);
+    const previous = abi.get(row.id);
     if (previous) {
       if (
         preparedIrDataMismatch(previous, { ...row, order: previous.order, displayName: previous.displayName }) !==
@@ -50,12 +52,21 @@ export function planAsyncFrameSetup(
       )
         throw new Error(`async frame ABI contradicts existing binding ${row.id}`);
     } else {
-      entries.set(row.id, row);
+      abi.plan(row);
+      order = Math.max(order, row.order.declarationOrder + 1);
       joined.push(row);
     }
   };
   supplemental.forEach(join);
-  const initialIds = new Set(entries.keys());
+  const frames: PreparedHostAsyncFramePlan[] = [];
+  const generators: AsyncFrameSetup["generators"][number][] = [];
+  if (!projection.prepared.functions.some((fn) => fn.asyncPlan || fn.asyncRuntime)) {
+    abi.sealPlan();
+    return { kind: "planned", setup: { frames, generators, entries: [] } };
+  }
+  // Start after all source and supplemental declarations. Each accepted frame advances the same bound.
+  for (const { plan } of program.abi.entries) order = Math.max(order, plan.order.declarationOrder + 1);
+  joined.length = 0;
   const names = new Set(
     program.abi.entries.flatMap((row) => (row.contract.kind === "export" ? [row.contract.externalName] : [])),
   );
@@ -65,13 +76,8 @@ export function planAsyncFrameSetup(
     while (names.has(`__cb_${nextCallback}`)) nextCallback++;
     return nextCallback++;
   };
-  const frames: PreparedHostAsyncFramePlan[] = [];
-  const generators: AsyncFrameSetup["generators"][number][] = [];
   for (const fn of projection.prepared.functions) {
     if (!fn.asyncPlan && !fn.asyncRuntime) continue;
-    // Past the rows of every source: a frame adds rows to its function's source and, for host imports, the anchor's.
-    let order = 0;
-    for (const row of entries.values()) order = Math.max(order, row.order.declarationOrder + 1);
     const input = Object.freeze({
       fn,
       backend: options.backend,
@@ -100,10 +106,8 @@ export function planAsyncFrameSetup(
     }
     frames.push(outcome.plan);
   }
-  const abi = new ProgramAbiMap(program.inventory, program.derivedUnits);
-  for (const row of entries.values()) abi.plan(row);
   abi.sealPlan();
-  return { kind: "planned", setup: { frames, generators, entries: joined.filter((row) => !initialIds.has(row.id)) } };
+  return { kind: "planned", setup: { frames, generators, entries: joined } };
 }
 
 /** Whether `setup` holds a frame of either kind; each throws through the exception tag. */

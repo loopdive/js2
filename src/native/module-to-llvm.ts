@@ -4,6 +4,9 @@
 // address space, answers system calls, and runs `js2_initialize` and then the entry.
 
 import { LoopReaders } from "./loop-readers.js";
+import type { BodyTranslation } from "./command-bodies.js";
+import { initializeData } from "./initialize-data.js";
+import { OP } from "../emit/opcodes.js";
 import {
   decodeModule,
   type Initializer,
@@ -14,8 +17,14 @@ import {
 } from "./decode-module.js";
 import { given, handedFor, handedVariables, received } from "./handed-arguments.js";
 import { functionReference, functionToLlvm, type ModuleNames } from "./function-to-llvm.js";
-import { escapedBytes, LLVM_TYPES, number, zero } from "./llvm-constants.js";
-import { defineFunction, defineVariable, type LlvmFunction, type LlvmVariable } from "./llvm-definitions.js";
+import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
+import {
+  dataConstant,
+  defineFunction,
+  defineVariable,
+  type LlvmFunction,
+  type LlvmVariable,
+} from "./llvm-definitions.js";
 import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
 import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
@@ -56,6 +65,7 @@ export const moduleToLlvm = (
   library?: string,
 ): string => wholeModule(translateModule(bytes, entries, system, library));
 
+/** One definition for every function and every variable. */
 export const wholeModule = ({ functions, variables, start, frame }: TranslatedModule): string =>
   frame([
     ...variables.map((variable) => defineVariable(variable, "internal")),
@@ -65,6 +75,8 @@ export const wholeModule = ({ functions, variables, start, frame }: TranslatedMo
 
 export interface TranslatedModule {
   readonly workers: WasiWorkers | undefined;
+  /** Function index in the translated array, which begins with adapters for imports. */
+  readonly commandStart?: number;
   readonly functions: readonly LlvmFunction[];
   readonly variables: readonly LlvmVariable[];
   /** What C calls and reads. It names functions and variables of the module. */
@@ -78,6 +90,7 @@ export function translateModule(
   requested: NativeEntries,
   system = "",
   library?: string,
+  translate?: BodyTranslation,
 ): TranslatedModule {
   const module = decodeModule(bytes);
   const { entries, workers } = wasiWorkerEntries(module, requested);
@@ -90,9 +103,12 @@ export function translateModule(
   const host = hostFunctions(module, names, library);
   const slots = Math.max(1, ...module.tags.map((tag) => module.types[tag]!.params.length));
   // Before the globals, which get their names here.
-  const functions = module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn));
+  const translated = translate?.(names, functionToLlvm);
+  const functions =
+    translated?.functions ?? module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn));
   return {
     workers,
+    commandStart: module.exports.find((item) => item.kind === "func" && item.name === "_start")?.index,
     functions: [...host.functions, ...functions],
     variables: instanceVariables(names, !!workers, system),
     start: [
@@ -115,7 +131,7 @@ export function translateModule(
         "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)",
         "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)",
         ...host.declarations,
-        ...libraryFor(text),
+        ...libraryFor(text, translated?.library),
         text,
         ...BRANCH_WEIGHTS,
         "!1 = !{}",
@@ -208,7 +224,7 @@ function memories({ memories, data }: NativeModule): LlvmVariable[] {
       }),
     ),
     ...data.flatMap(({ bytes, offset }, i): LlvmVariable[] => [
-      { name: `@data${i}`, kind: "constant", type: `[${bytes.length} x i8]`, value: `c"${escapedBytes(bytes)}"` },
+      dataConstant(bytes, i),
       // The start uses up a segment with an offset.
       { name: `@data${i}_size`, kind: "global", type: "i32", value: String(offset ? 0 : bytes.length) },
     ]),
@@ -330,24 +346,20 @@ const TEST_THROWN = [
 
 /** What WebAssembly does when a module starts: copies the data into the memories and runs the start function. */
 function initialize(module: NativeModule, names: ModuleNames, prefix: string): string {
-  const copies = module.data.flatMap(({ memory, offset, bytes }, i) => {
-    if (!offset) return [];
-    const at = BigInt.asUintN(32, BigInt(initial(names, "i32", offset)));
-    if (at + BigInt(bytes.length) > BigInt(module.memories[memory]!.min) * 65536n)
-      throw new NativeUnsupportedError("a data segment outside its memory");
-    return [
-      `  %base${i} = load ptr, ptr @memory${memory}`,
-      `  %at${i} = getelementptr i8, ptr %base${i}, i64 ${at}`,
-      `  call void @llvm.memcpy.p0.p0.i64(ptr %at${i}, ptr @data${i}, i64 ${bytes.length}, i1 false)`,
-    ];
-  });
+  const { declarations, copies } = initializeData(module, (offset) => initial(names, "i32", offset));
   const start =
     module.start === undefined
       ? []
       : [`  call ${names.convention(module.functionTypes[module.start]!)} void ${names.functionName(module.start)}()`];
-  return [`define void @${prefix}initialize() nounwind {`, ...copies, ...start, ...TEST_THROWN, "  ret void", "}"].join(
-    "\n",
-  );
+  return [
+    ...declarations,
+    `define void @${prefix}initialize() nounwind {`,
+    ...copies,
+    ...start,
+    ...TEST_THROWN,
+    "  ret void",
+    "}",
+  ].join("\n");
 }
 
 /** The exception on its way, and the tag whose exceptions carry a value of the program. */

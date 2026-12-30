@@ -494,9 +494,10 @@ export function planNativeInvocationRequirements(
 
 const PROOF_KINDS = ["call", "intrinsic", "coerce.to_externref"] as const;
 function needsObjectResultProof(source: NativeSourceClosureRequirements): boolean {
+  const index = indexNativeStringValueOwners(source.demands);
   for (const owner of source.demands.owners) {
     const types = preparedValueTypes(owner.projectedFunction);
-    for (const { occurrence, instruction } of occurrencesOfKind(source.demands, PROOF_KINDS, owner.unitId)) {
+    for (const { occurrence, instruction } of occurrencesOfKind(source.demands, PROOF_KINDS, owner.unitId, index)) {
       if (!isProjected(source.demands, occurrence)) continue;
       if (
         instruction.kind === "call" &&

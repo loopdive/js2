@@ -16,6 +16,7 @@ import { asVal, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrFnctorShape } from "../core/fnctor-shapes.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { askedByPart } from "../packed/by-part.js";
+import { adjacentStores } from "./adjacent-stores.js";
 import { readingOf } from "../packed/reading.js";
 
 export type IrBackendKind = "wasmgc" | "linear";
@@ -81,6 +82,12 @@ export function verifyIrBackendLegality(
   func.resultTypes.forEach((type, i) => check.type(type, undefined, `result ${i}`));
   for (const slot of func.slots ?? [])
     checkValType(backend, slot.type, check.errors, func.name, undefined, `slot ${slot.name}`);
+
+  const stores = adjacentStores(func);
+  if (stores) {
+    for (const instr of stores) check.instr(instr, func.blocks[0]!.id);
+    return check.errors;
+  }
 
   const packed = readingOf(func);
   const isLegalAlone = LEGAL_ALONE[backend];

@@ -680,6 +680,7 @@ function present(
       undefined,
       {
         allowJs: options.allowJs,
+        indexedGlobals: true,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
         entryIsScript: scriptGoal,

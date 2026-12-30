@@ -223,15 +223,16 @@ export class LiveCode {
     const { code } = this.#module;
     code.walk(list, (row) => {
       this.#named.instruction?.(row);
-      const [op, operand] = [code.op[row]!, code.first[row]!];
+      const op = code.op[row]!;
       if (op === THROW) this.#throws = true;
-      else if (op === CALL || op === RETURN_CALL || op === FUNCTION) this.reach(operand);
+      else if (op === CALL || op === RETURN_CALL || op === FUNCTION) this.reach(code.word(row, 0));
       else if (op === GLOBAL_GET || op === GLOBAL_SET) {
+        const operand = code.word(row, 0);
         if (op === GLOBAL_SET) this.#written.add(operand);
         this.#named.global?.(operand, by);
       } else if (op === I32_CONST || op === I64_CONST) this.#named.integer?.(code.operand(row, 0));
       else if (INDIRECT.includes(op))
-        for (const target of this.#tables.get(this.#types[operand]!) ?? []) this.reach(target);
+        for (const target of this.#tables.get(this.#types[code.word(row, 0)]!) ?? []) this.reach(target);
     });
   }
 

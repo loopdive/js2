@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
+import { createIrBindingId } from "../src/ir/identity.js";
 import { preparedIrProgramCallableResults } from "../src/ir/program-callable-contract.js";
 import {
   prepareIrProgramAbiEntries,
@@ -11,6 +12,23 @@ import { forEachInstrDeep, irVal } from "../src/ir/nodes.js";
 import { sourcePacket, typedOptions } from "./helpers/typed-program-fixtures.js";
 
 describe("canonical callable/body distinction without native resource closure", () => {
+  it("resolves each alias against earlier entries only and keeps the original contract", () => {
+    const { packet } = sourcePacket();
+    const first = packet.callables.find(({ kind }) => kind === "import-alias")!;
+    const second = {
+      ...first,
+      localName: "another",
+      bindingId: createIrBindingId({ ownerId: first.sourceId, domain: "callable", role: "another" }),
+      canonicalBindingId: first.bindingId,
+    };
+    const entries = prepareIrProgramAbiEntries({ ...packet, callables: [...packet.callables, second] });
+    const get = (id: typeof first.bindingId) => entries.find(({ plan }) => plan.id === id)!.contract;
+    expect(get(second.bindingId)).toBe(get(first.canonicalBindingId));
+    expect(() => prepareIrProgramAbiEntries({ ...packet, callables: [second, ...packet.callables] })).toThrow(
+      "has no declared body contract",
+    );
+  });
+
   it("preserves regular result identity and shares one frozen Promise carrier for async calls", () => {
     const results = [irVal({ kind: "f64" })];
     expect(preparedIrProgramCallableResults({ funcKind: "regular", resultTypes: results })).toBe(results);

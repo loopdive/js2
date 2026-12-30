@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { AllocSiteId, IrClosureSignature, IrInstrCall, IrType, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { adjacentStores } from "../analysis/adjacent-stores.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import {
@@ -31,7 +32,13 @@ import {
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
-import { checkUnlessSettled, settledAtIssue, settledChecks, type PreparedIrSettlement } from "./settled-verdict.js";
+import {
+  isIssuedTypedIrProgram,
+  checkUnlessSettled,
+  settledAtIssue,
+  settledChecks,
+  type PreparedIrSettlement,
+} from "./settled-verdict.js";
 
 import {
   indexNativeValueDefinitions,
@@ -186,7 +193,7 @@ function operationRows(
   representation: NativeValueRepresentation,
 ) {
   const rows = [];
-  for (const { occurrence, bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"], unitId)) {
+  for (const { occurrence, bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"], unitId, index)) {
     const buffer = demands.buffers[bufferIndex]!;
     if (buffer.view !== view || !nativeValueBufferSelected(index, buffer, representation)) continue;
     const declaration = irOrdinaryObjectCallableDeclaration(call.target);
@@ -331,7 +338,7 @@ function getterAllocation(
   const site = demands.allocations.entries[allocation.id];
   if (site?.state !== "live" || site.site.id !== allocation.id) fail("getter canonical allocation row differs");
   same(site.site.type, instruction.resultType, "getter registry/occurrence type differs");
-  const aliases = [...occurrencesOfKind(demands, ["closure.new"], ownerUnitId)].filter((candidate) => {
+  const aliases = [...occurrencesOfKind(demands, ["closure.new"], ownerUnitId, index)].filter((candidate) => {
     const buffer = demands.buffers[candidate.bufferIndex]!;
     return (
       buffer.view === "projection" && nativeValueBufferSelected(index, buffer) && candidate.instruction === instruction
@@ -364,8 +371,14 @@ interface ObjectRows {
 
 function calculate(demands: NativeStringValueDemands) {
   const index = indexNativeStringValueOwners(demands);
+  const typed = isIssuedTypedIrProgram(demands.program);
   const rows: ObjectRows = { uses: [], getters: [], gaps: [], getterGaps: [] };
-  for (const owner of demands.owners) readOwner(demands, index, owner, rows);
+  for (const owner of demands.owners) {
+    // Both views have unique definitions and no operation to pair.
+    if (typed && adjacentStores(owner.programFunction) && adjacentStores(owner.projectedFunction)) continue;
+    readOwner(demands, index, owner, rows);
+  }
+
   // Getter diagnostics follow the ordinary gaps of every owner, just as in the two whole-program walks.
   for (const gap of rows.getterGaps) rows.gaps.push(gap);
   return { uses: rows.uses, getters: rows.getters, gaps: rows.gaps };
@@ -380,6 +393,8 @@ function readOwner(
   const start = uses.length;
   const definitions = definitionsFor(demands, index, unitId, "projection", "execution");
   const pairs = pairOwnerOperations(demands, index, unitId, definitions);
+  // Descriptive inputs still need the conflicting-SSA-type check, even for an owner without object operations.
+  if (!pairs.length && isIssuedTypedIrProgram(demands.program)) return;
   const types = preparedValueTypes(projectedFunction);
   const descriptors: (NativeObjectAccessUse & { creationOccurrence: number })[] = [];
   for (const [{ occurrence, call, declaration }, semanticOccurrence] of pairs) {

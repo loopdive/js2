@@ -5,6 +5,7 @@ import type { IrClosureSignature, IrFunction, IrType } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { isVectorCallableElement } from "../runtime/vector-callables.js";
 import { preparedIrTypeKey, signatureKey } from "./abi-signatures.js";
+import { settledChecks } from "./settled-verdict.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import type { AllocSiteId, IrValueId } from "../core/nodes.js";
 import { preparedIrDataMismatch, freezePreparedIrRuntimeValue } from "./data.js";
@@ -227,6 +228,10 @@ function invokesClosure(demands: NativeStringValueDemands): boolean {
   return false;
 }
 
+// The realm and the physical plan ask again when there are no closures. An empty answer
+// belongs to the exact same immutable census as a populated one.
+const closurePlans = settledChecks<NativeStringValueDemands, NativeSourceClosureRequirements | undefined>();
+
 /**
  * Derived once from the prepared program and frozen whole: the demands borrow the frozen program, and the derived
  * rows are frozen in place here, so no later step can make the requirements disagree with the program they came
@@ -237,6 +242,10 @@ export function planNativeSourceClosureRequirements(
   projection: PreparedIrProgramRuntimeProjection,
 ): NativeSourceClosureRequirements | undefined {
   const demands = collectNativeStringValueDemands(program, projection);
+  return closurePlans.check(demands, () => closurePlan(demands));
+}
+
+function closurePlan(demands: NativeStringValueDemands): NativeSourceClosureRequirements | undefined {
   const data = calculate(demands);
   if (!data.signatures.length && !data.refCells.length && !data.refCellAllocations.length) {
     // (#8591) A program without a closure of its own may still call through the dispatcher, which throws its TypeError.

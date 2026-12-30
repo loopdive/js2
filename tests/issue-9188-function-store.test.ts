@@ -7,6 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { openFunctionStore } from "../src/cli-function-store.js";
 import { compile } from "../src/index.js";
+import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import type { IrFunction } from "../src/ir/core/nodes.js";
 import type { IrType } from "../src/ir/core/types.js";
@@ -14,6 +15,8 @@ import { type FunctionStore, useFunctionStore } from "../src/ir/function-objects
 import { FunctionSymbols, relocatableBytes, relocated } from "../src/ir/function-objects/relocatable-function.js";
 import { batchStringConcat } from "../src/ir/passes/batch-string-concat.js";
 import { constantFold } from "../src/ir/passes/constant-fold.js";
+import { createGvnCounters } from "../src/ir/passes/gvn-core.js";
+import { functionPasses } from "../src/ir/prepared-program/function-passes.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -92,6 +95,15 @@ describe("#9188 the bytes of a function", () => {
     expect(roundTrip(fn(3)).bytes).toStrictEqual(roundTrip(fn(70)).bytes);
     expect(roundTrip(fn(70)).back).toStrictEqual(fn(70));
     expect(roundTrip({ body: [at(3), at(3), at(3)] }).bytes).not.toStrictEqual(roundTrip(fn(3)).bytes);
+  });
+
+  it("restores shared source places once and freezes nested locations", () => {
+    const site = { file: "a.js", start: { line: 7, column: 2 } };
+    const body = [{ site }, { site: { ...site } }];
+    const back = roundTrip(body).back as typeof body;
+    expect(back).toStrictEqual(body);
+    expect(back[1]!.site).toBe(back[0]!.site);
+    expect(Object.isFrozen(back[0]!.site.start)).toBe(true);
   });
 
   it("is the same after an edit that moves it in its file or adds a function before it (#9376)", () => {
@@ -186,6 +198,48 @@ describe("#9555 a pass that is a stage does not read an error's message", () => 
     ).toBe(true);
     expect(textsAfter(pass, true)).toStrictEqual(["a", "b", "c", "d"]);
   });
+});
+
+it("skips the store for settled arithmetic, still checks the result and reconsiders replacement bodies", () => {
+  const { store, asked } = memoryStore();
+  useFunctionStore(store);
+  const finished = new WeakSet<IrFunction>();
+  const passes = functionPasses(
+    {
+      standalone: true,
+      nativeNumbers: true,
+      nativeBoolean: true,
+      gvnMode: "on",
+      groupsIterations: true,
+      widensLoops: true,
+      searchesInRuns: true,
+      bulkElements: undefined,
+      batch: "native",
+      verifyDominanceNaive: false,
+      verifyIntermediateAllocations: false,
+      validatesSteps: true,
+    },
+    { allocations: new AllocSiteRegistry(), counters: createGvnCounters(), finished },
+  );
+  const type: IrType = { kind: "val", val: { kind: "f64" } };
+  const b = new IrFunctionBuilder(createTestIrFunctionIdentityFactory("issue-9375").next("double"), [type]);
+  const x = b.addParam("x", type);
+  b.openBlock();
+  b.terminate({ kind: "return", values: [b.emitBinary("f64.add", x, x, type)] });
+  const clean = passes.hygiene(b.finish());
+  expect(passes.finished(passes.afterInlining(passes.unrolled(clean)))).toBe(clean);
+  expect(asked).toEqual({ hits: 0, misses: 0 });
+  const invalid = { ...clean, resultTypes: [] };
+  finished.add(invalid);
+  expect(() => passes.finished(invalid)).toThrow();
+  expect(asked.misses).toBe(0);
+  const replacement = { ...clean };
+  passes.unrolled(replacement);
+  expect(asked.misses).toBe(1);
+  const strings = joined();
+  finished.add(strings);
+  passes.afterInlining(strings);
+  expect(asked.misses).toBe(2);
 });
 
 describe("#9188 a program built from stored functions", { timeout: 120_000 }, () => {
@@ -291,10 +345,20 @@ describe("#9188 the store of the command line", () => {
         return join(directory, name, "cli.js");
       };
       const [first, same, other] = [compiler("a", "1"), compiler("b", "1"), compiler("c", "2")];
-      openFunctionStore(directory, first).write(bytes("question"), bytes("answer"));
+      const current = openFunctionStore(directory, first);
+      const answer = bytes("answer");
+      current.write(bytes("question"), answer);
+      answer.fill(0);
+      const read = current.read(bytes("question"))!;
+      expect(read).toEqual(bytes("answer"));
+      read.fill(0);
+      expect(current.read(bytes("question"))).toEqual(bytes("answer"));
       expect(openFunctionStore(directory, same).read(bytes("question"))).toEqual(bytes("answer"));
       expect(openFunctionStore(directory, same).read(bytes("another"))).toBeUndefined();
       expect(openFunctionStore(directory, other).read(bytes("question"))).toBeUndefined();
+      const larger = Buffer.alloc(8192, 1);
+      current.write(bytes("question"), larger);
+      expect(current.read(bytes("question"))).toEqual(larger);
     } finally {
       rmSync(directory, { recursive: true });
     }

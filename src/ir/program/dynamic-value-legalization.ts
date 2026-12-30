@@ -95,6 +95,7 @@ import {
   MEMBER_ACCESS_ALGORITHMS,
   type MemberAccessBuilders,
 } from "./dynamic-member-access.js";
+import { directConsoleCall } from "./dynamic-console.js";
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
 import { describeReceiver } from "./error-receiver.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
@@ -573,6 +574,11 @@ function callsHelper(fn: IrFunction): boolean {
   return calls;
 }
 
+function directStatic(builders: ObjectStaticBuilders, instr: Call, symbol: string) {
+  const name = objectStaticOfHelper(symbol);
+  return name === undefined ? directConsoleCall(builders, instr, symbol) : dynamicObjectStatic(builders, instr, name);
+}
+
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
  * registry: (#7354 Str2) ToString's literal arms are string allocation sites. (#7486) `abortSite` mints the id of each
@@ -780,8 +786,8 @@ export function legalizeDynamicValues(
         if (defaultOf !== undefined) return defaultPrototypeFunction(objectStatics, instr, defaultOf);
         // (#8894) Its function is made of the program's sources, not written here (`dynamic-import-helper.ts`).
         if (symbol !== undefined && moduleHelperOf(symbol)) return [instr];
-        const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
-        if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
+        const direct = symbol && directStatic(objectStatics, instr, symbol);
+        if (direct) return direct;
         const conversion = symbol === undefined ? undefined : conversions.sharedConversion(instr, symbol);
         if (conversion) return conversion;
         const selector = symbol === undefined ? undefined : sourceRealmSelector(symbol, program.objects);

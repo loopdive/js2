@@ -21,11 +21,17 @@ import { foldNumberFunction, foldOperator, truthOf } from "./operator-results.js
 /** The instructions one answer may take, and all answers of a program together. */
 const MAX_STEPS = 50_000;
 const MAX_PROGRAM_STEPS = 1_000_000;
-/**
- * The lists of instructions inside each other, those of the callers included. Each takes a few frames of the compiler's
- * own stack, which must never be what decides whether there is an answer.
- */
+/** Bound suspended frames as well as work. Recursive calls and nested control lists share the tighter limit. */
+const MAX_FRAMES = 4096;
 const MAX_NESTING = 300;
+
+interface Invocation {
+  readonly call: IrInstrCall;
+  readonly operands: readonly IrConst[];
+}
+
+/** A frame suspends at a direct call and receives its numeric result when the callee returns. */
+type Evaluation<T> = Generator<Invocation, T, IrConst>;
 
 /** What one answer has taken so far. */
 interface Effort {
@@ -54,7 +60,7 @@ export class FunctionEvaluator {
   /** What `call` answers with `operands`, or nothing if that is not known. */
   answerOf(call: IrInstrCall, operands: readonly IrConst[]): IrConst | undefined {
     const steps = Math.min(MAX_STEPS, this.stepsLeft);
-    const effort: Effort = { stepsLeft: steps, nesting: 0 };
+    const effort: Effort = { stepsLeft: steps, nesting: 1 };
     try {
       return this.call(call, operands, effort);
     } catch (error) {
@@ -66,10 +72,30 @@ export class FunctionEvaluator {
   }
 
   private call(call: IrInstrCall, operands: readonly IrConst[], effort: Effort): IrConst {
-    const callee = this.calleeOf(call);
-    if (!callee) throw UNKNOWN;
-    const nested = (inner: IrInstrCall, values: readonly IrConst[]) => this.call(inner, values, effort);
-    return new Frame(callee, operands, effort, nested, this.globalValue).run();
+    const active = new Set<IrFunction>();
+    const stack: { fn: IrFunction; frame: Evaluation<IrConst>; recursive: boolean }[] = [];
+    let next: Invocation = { call, operands };
+    for (;;) {
+      const fn = this.calleeOf(next.call);
+      if (!fn || stack.length === MAX_FRAMES) throw UNKNOWN;
+      const recursive = active.has(fn);
+      if (recursive) {
+        if (effort.nesting === MAX_NESTING) throw UNKNOWN;
+        effort.nesting++;
+      } else active.add(fn);
+      const frame = new Frame(fn, next.operands, effort, this.globalValue).run();
+      stack.push({ fn, frame, recursive });
+      let answer = frame.next();
+      while (answer.done) {
+        const finished = stack.pop()!;
+        if (finished.recursive) effort.nesting--;
+        else active.delete(finished.fn);
+        const caller = stack.at(-1);
+        if (!caller) return answer.value;
+        answer = caller.frame.next(answer.value);
+      }
+      next = answer.value;
+    }
   }
 }
 
@@ -82,24 +108,23 @@ class Frame {
     private readonly fn: IrFunction,
     operands: readonly IrConst[],
     private readonly effort: Effort,
-    private readonly call: (call: IrInstrCall, operands: readonly IrConst[]) => IrConst,
     private readonly globalValue: (instr: IrInstr) => IrConst | undefined,
   ) {
     fn.params.forEach(({ value }, index) => this.values.set(value, operands[index]!));
   }
 
-  run(): IrConst {
-    const blocks = new Map(this.fn.blocks.map((block) => [block.id, block]));
+  *run(): Evaluation<IrConst> {
+    const blocks = this.fn.blocks.length > 1 ? new Map(this.fn.blocks.map((block) => [block.id, block])) : undefined;
     let block: IrBlock = this.fn.blocks[0]!;
     for (;;) {
       this.step();
-      const exit = this.list(block.instrs);
+      const exit = yield* this.execute(block.instrs);
       if (exit) return this.returned(exit.kind === "return" ? exit.value : null);
       const end = block.terminator;
       if (end.kind === "return") return this.returned(end.values[0] ?? null);
       if (end.kind === "unreachable") throw UNKNOWN;
       const branch = end.kind === "br" ? end.branch : this.isTrue(end.condition) ? end.ifTrue : end.ifFalse;
-      block = blocks.get(branch.target)!;
+      if (blocks) block = blocks.get(branch.target)!;
       this.assign(block.blockArgs, branch.args);
     }
   }
@@ -132,89 +157,96 @@ class Frame {
     to.forEach((id, index) => this.values.set(id, values[index]!));
   }
 
-  private list(instrs: readonly IrInstr[]): Exit | undefined {
+  /** Nested control stays on the compiler's stack. Direct calls suspend the outer list instead. */
+  private *list(instrs: readonly IrInstr[]): Evaluation<Exit | undefined> {
     if (this.effort.nesting === MAX_NESTING) throw UNKNOWN;
     this.effort.nesting++;
-    let exit: Exit | undefined;
-    for (let index = 0; !exit && index < instrs.length; index++) {
-      this.step();
-      exit = this.control(instrs[index]!);
-    }
+    const exit = yield* this.execute(instrs);
     this.effort.nesting--;
     return exit;
   }
 
-  private control(instr: IrInstr): Exit | undefined {
-    switch (instr.kind) {
-      case "early.return":
-        return { kind: "return", value: instr.value };
-      case "br.label":
-        return { kind: instr.mode, label: instr.label };
-      case "if.stmt":
-        return this.list(this.isTrue(instr.cond) ? instr.then : instr.else);
-      case "if": {
-        const taken = this.isTrue(instr.cond);
-        const exit = this.list(taken ? instr.then : instr.else);
-        if (!exit) this.values.set(instr.result!, this.valueOf(taken ? instr.thenValue : instr.elseValue));
-        return exit;
+  private *execute(instrs: readonly IrInstr[]): Evaluation<Exit | undefined> {
+    let exit: Exit | undefined;
+    for (let index = 0; !exit && index < instrs.length; index++) {
+      this.step();
+      const instr = instrs[index]!;
+      switch (instr.kind) {
+        case "early.return":
+          return { kind: "return", value: instr.value };
+        case "br.label":
+          return { kind: instr.mode, label: instr.label };
+        case "if.stmt":
+          exit = yield* this.list(this.isTrue(instr.cond) ? instr.then : instr.else);
+          break;
+        case "if": {
+          const taken = this.isTrue(instr.cond);
+          exit = yield* this.list(taken ? instr.then : instr.else);
+          if (!exit) this.values.set(instr.result!, this.valueOf(taken ? instr.thenValue : instr.elseValue));
+          break;
+        }
+        case "labeled.block":
+          exit = behind(yield* this.list(instr.body), instr.label);
+          break;
+        case "switch":
+          exit = yield* this.switch(instr);
+          break;
+        case "while.loop":
+        case "for.loop":
+          exit = yield* this.loop(instr);
+          break;
+        case "slot.write":
+          this.slots[instr.slotIndex] = this.valueOf(instr.value);
+          break;
+        default: {
+          if (instr.result === null) throw UNKNOWN;
+          const value =
+            instr.kind === "call" && instr.target.binding.kind === "unit"
+              ? yield { call: instr, operands: instr.args.map((id) => this.valueOf(id)) }
+              : this.answer(instr);
+          if (!value || !NUMBERS.has(value.kind)) throw UNKNOWN;
+          this.values.set(instr.result, value);
+        }
       }
-      case "labeled.block":
-        return behind(this.list(instr.body), instr.label);
-      case "switch":
-        return this.switch(instr);
-      case "while.loop":
-      case "for.loop":
-        return this.loop(instr);
-      case "slot.write":
-        this.slots[instr.slotIndex] = this.valueOf(instr.value);
-        return undefined;
-      default:
-        this.values.set(instr.result!, this.result(instr));
-        return undefined;
     }
+    return exit;
   }
 
-  private loop(loop: IrInstrWhileLoop | IrInstrForLoop): Exit | undefined {
+  private *loop(loop: IrInstrWhileLoop | IrInstrForLoop): Evaluation<Exit | undefined> {
     const params = (loop.params ?? []).map(({ result }) => result!);
     this.assign(params, loop.inits ?? []);
     const testsLast = loop.kind === "while.loop" && loop.postCond === true;
     for (;;) {
       this.step();
-      if (!testsLast && !this.goesOn(loop)) return undefined;
-      const exit = this.list(loop.body);
+      if (!testsLast && !(yield* this.goesOn(loop))) return undefined;
+      const exit = yield* this.list(loop.body);
       if (exit && !(exit.kind === "continue" && exit.label === loop.loopLabel)) return behind(exit, loop.loopLabel);
-      if (loop.kind === "for.loop") this.unbroken(loop.update);
-      if (testsLast && !this.goesOn(loop)) return undefined;
+      if (loop.kind === "for.loop") yield* this.unbroken(loop.update);
+      if (testsLast && !(yield* this.goesOn(loop))) return undefined;
       this.assign(params, loop.nexts ?? []);
     }
   }
 
-  private goesOn({ cond, condValue }: IrInstrWhileLoop | IrInstrForLoop): boolean {
-    this.unbroken(cond);
+  private *goesOn({ cond, condValue }: IrInstrWhileLoop | IrInstrForLoop): Evaluation<boolean> {
+    yield* this.unbroken(cond);
     return this.isTrue(condValue);
   }
 
-  private unbroken(instrs: readonly IrInstr[]): void {
-    if (this.list(instrs)) throw UNKNOWN;
+  private *unbroken(instrs: readonly IrInstr[]): Evaluation<void> {
+    if (yield* this.list(instrs)) throw UNKNOWN;
   }
 
-  private switch({ disc, tests, bodies, breakLabel }: IrInstrSwitch): Exit | undefined {
+  private *switch({ disc, tests, bodies, breakLabel }: IrInstrSwitch): Evaluation<Exit | undefined> {
     const value = this.valueOf(disc);
     if (value.kind !== "f64" && value.kind !== "i32") throw UNKNOWN;
     const matching = tests.findIndex((test) => test === value.value);
     const first = matching < 0 ? tests.indexOf(null) : matching;
     if (first < 0) return undefined;
     for (const body of bodies.slice(first)) {
-      const exit = this.list(body);
+      const exit = yield* this.list(body);
       if (exit) return behind(exit, breakLabel);
     }
     return undefined;
-  }
-
-  private result(instr: IrInstr): IrConst {
-    const value = instr.result === null ? undefined : this.answer(instr);
-    if (!value || !NUMBERS.has(value.kind)) throw UNKNOWN;
-    return value;
   }
 
   private answer(instr: IrInstr): IrConst | null | undefined {
@@ -226,13 +258,12 @@ class Frame {
       case "unary":
         return foldOperator(instr, valueIn);
       case "intrinsic":
+      case "call":
         return foldNumberFunction(instr, valueIn);
       case "select":
         return this.valueOf(this.isTrue(instr.condition) ? instr.whenTrue : instr.whenFalse);
       case "slot.read":
         return this.slots[instr.slotIndex];
-      case "call":
-        return foldNumberFunction(instr, valueIn) ?? this.call(instr, instr.args.map(valueIn));
       default:
         return this.globalValue(instr);
     }

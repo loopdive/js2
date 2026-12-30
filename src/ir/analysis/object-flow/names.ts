@@ -18,7 +18,7 @@ import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
 import { codeAround, runsApart } from "./start-up.js";
-import { type Tested, testsOn } from "./tested-names.js";
+import { PriorTests, type Tested, testsOn } from "./tested-names.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);
@@ -47,6 +47,7 @@ export class Names {
   /** For each place that reads one of them, whether it can run before the declaration has, which throws. */
   readonly #lexicalReads = new Map<ts.Identifier, boolean>();
   /** For each place that reads a name, the tests that say something of it. */
+  readonly prior = new PriorTests();
   readonly #tests = new Map<ts.Identifier, readonly Tested[]>();
   readonly #atTop = new Map<string, ts.Symbol>();
   readonly #declared = new Set<string>();
@@ -174,6 +175,7 @@ export class Names {
     if (this.isAliased(root.parent) || api.isCatchClause(root.parent)) return [];
     const stores = this.index.stores.get(symbol) ?? [];
     return testsOn(
+      this.prior,
       at,
       declaration,
       stores.map(({ target }) => target),
