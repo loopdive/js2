@@ -97,7 +97,7 @@ export interface ProgramObjectFacts {
   /** Only where structs are worth it. */
   readonly sealedFacts?: SealedFacts;
   readonly tableMemory?: SealedFacts["tableMemory"];
-  /** (#9568) Only for linear memory, as the engine frees the objects of the other backend. */
+  /** (#9568) The escape proof belongs to the program. Only linear memory reclaims these blocks itself. */
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
   /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
   readonly becomesText?: (fn: ts.Node) => boolean;
@@ -131,7 +131,7 @@ export function wholeProgram(
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
-  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "joinSources" | "policy" | "tellLinearOnlyStep">,
+  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "joinSources" | "policy">,
   exports: ModuleExports,
 ): ProgramObjectFacts {
   const { checker, policy } = input;
@@ -168,12 +168,11 @@ export function programObjectFacts(
   if (!known.hasLayouts) return uses;
   const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
   const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody);
-  if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
     ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,
     tableMemory: facts.tableMemory,
-    temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,
+    temporaryConstructions: facts.temporaryConstructions,
   };
 }
 
