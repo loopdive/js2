@@ -1,12 +1,11 @@
 {
   "id": "10640",
   "assignee": "ttraenkler/codex-astra-proxy-links",
-  "requested_by": "ttraenkler/codex-astra-proxy-links",
-  "status": "in-progress",
+  "requested_by": "git@thomas.traenkler.com",
+  "status": "done",
   "branch": "codex/astra-proxy-links",
-  "reserved_at": "2026-12-30T16:11:12Z",
   "claimed_at": "2026-12-30T16:11:12Z",
-  "updated_at": "2026-12-30T16:11:12Z",
-  "write_id": "40011-d6i6miaw",
-  "pr_scan": "ok"
+  "updated_at": "2026-12-30T16:53:28Z",
+  "write_id": "46026-lrn77nr5",
+  "released_at": "2026-12-30T16:53:28Z"
 }
