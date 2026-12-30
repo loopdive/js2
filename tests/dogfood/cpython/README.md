@@ -46,8 +46,8 @@ the same modules using the Python frontend, once per standalone backend.
 
 ```sh
 pnpm -s run test:cpython "$lib" --target wasm test.test_abc test.test_keyword test.test_utf8source > .tmp/reference.json
-node --import tsx scripts/check-cpython-aot.mjs "$lib" .tmp/reference.json --backend wasmgc
-node --import tsx scripts/check-cpython-aot.mjs "$lib" .tmp/reference.json --backend linear
+pnpm -s run test:cpython:aot "$lib" .tmp/reference.json --backend wasmgc
+pnpm -s run test:cpython:aot "$lib" .tmp/reference.json --backend linear
 ```
 
 Append module names to select a subset of the report. Each selected reference
