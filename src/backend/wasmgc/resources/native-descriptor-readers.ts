@@ -7,6 +7,7 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
 import { keepHashOfKey } from "../../../runtime/wasmgc/values/ordinary-set-absent-chain.js";
 import { buildClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
+import { buildDataPropertyRead } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
 import { buildArrayOwnKeyTest } from "../../../runtime/wasmgc/values/array-own-key-test.js";
 import { buildSymbolMethodRead } from "../../../runtime/wasmgc/values/symbol-method-read.js";
@@ -112,7 +113,7 @@ type LiteralKey = (
 
 /** The access of a computed key the receiver itself holds; the names the realm left out go through the whole one. */
 const ownDataAccess =
-  (literalKey: LiteralKey, access: "read" | "write"): NativeSourceObjectOperation["body"] =>
+  (literalKey: LiteralKey, access: keyof typeof OWN_DATA_MISS): NativeSourceObjectOperation["body"] =>
   (dependencies, tx) => {
     const { kernel, unheld, flatten } = dependencies;
     if (!unheld) return { locals: [], body: [OWN_DATA_MISS[access]] };
@@ -143,6 +144,8 @@ export function guardedDataRows(
   | "js.object.keep-key-hash"
   | "js.object.try-array-has-own"
   | "js.object.try-read-own-data"
+  | "js.object.data-property"
+  | "js.object.try-read-fixed-data"
   | "js.object.try-write-own-data"
   | "js.object.try-copy-own-data"
   | "js.object.try-copy-four-own-data"
@@ -194,12 +197,25 @@ export function guardedDataRows(
     },
     "js.object.try-array-has-own": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-      body: ({ kernel, flatten }, tx) =>
-        buildArrayOwnKeyTest(nativeBuiltinFunctionOperands(tx, kernel), flatten.stringPack.layout),
+      literals: ["length"],
+      body: (deps, tx) =>
+        buildArrayOwnKeyTest(
+          nativeBuiltinFunctionOperands(tx, deps.kernel),
+          deps.flatten.stringPack.layout,
+          literalKey(tx, deps)("length"),
+        ),
+    },
+    "js.object.data-property": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) => buildDataPropertyRead(nativeBuiltinFunctionOperands(tx, kernel)),
     },
     "js.object.try-read-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
       body: ownDataAccess(literalKey, "read"),
+    },
+    "js.object.try-read-fixed-data": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ownDataAccess(literalKey, "fixed"),
     },
     "js.object.try-write-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },

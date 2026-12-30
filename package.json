@@ -31,7 +31,7 @@
   },
   "bin": {
     "js2": "./dist/cli.js",
-    "js2wasm": "./dist/cli.js",
+    "js2wasm": "./bin/js2wasm.mjs",
     "js2-test262": "./dist/test262-fyi-cli.js"
   },
   "exports": {
@@ -56,6 +56,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "bin/js2wasm.mjs",
     "dist/",
     "examples/",
     "README.md",
@@ -99,6 +100,7 @@
     "dev": "pnpm run build:compiler-bundle && (pnpm run dashboard:watch &) && vite serve --config website/playground/vite.config.ts",
     "test": "node node_modules/vitest/dist/cli.js run",
     "test:guard": "node scripts/run-guard-suite.mjs",
+    "test:cpython": "node --max-old-space-size=6144 --import tsx scripts/check-cpython.mjs",
     "test:changed-root": "sh scripts/hooks/changed-root-tests.sh",
     "test:watch": "node node_modules/vitest/dist/cli.js",
     "test:ir:alloc": "IR_VERIFY_ALLOC=1 node node_modules/vitest/dist/cli.js run tests/ir/alloc-registry.test.ts tests/ir/alloc-provenance.test.ts",
@@ -281,6 +283,7 @@
     "check:library": "bash scripts/build-test262-bundles.sh && node scripts/library-guard/run.mjs",
     "refresh:benchmarks:eval": "npx tsx scripts/generate-eval-benchmark.mts",
     "refresh:benchmarks:acorn": "pnpm run build:compiler-bundle && node scripts/generate-acorn-benchmark.mjs",
+    "benchmark:apps": "node benchmarks/applications/run.mjs",
     "benchmark:octane": "node benchmarks/octane/run.mjs",
     "benchmark:octane:fetch": "node benchmarks/octane/fetch.mjs",
     "benchmark:lifecycle": "node scripts/benchmark-lifecycle.mjs",
@@ -295,6 +298,8 @@
     "typecheck": "node node_modules/typescript7/lib/tsc.js --noEmit -p tsconfig.ts7.json",
     "typecheck:ts5": "node node_modules/typescript/lib/tsc.js --noEmit",
     "typecheck:ts7": "pnpm run typecheck",
+    "generate:direct-dom": "node scripts/generate-direct-dom.mjs",
+    "generate:direct-dom:check": "node scripts/generate-direct-dom.mjs --check",
     "generate:intl-data": "node scripts/generate-intl-locale-data.mjs && node scripts/generate-intl-stdlib-data.mjs",
     "generate:intl-break-data": "node scripts/generate-intl-break-data.mjs",
     "import:intl-numbering-systems": "node scripts/import-intl-numbering-systems.mjs",
@@ -318,8 +323,7 @@
     "upload": "pnpm run build:playground && node ../file-registry-cli/dist/bin/main.js commit && node ../file-registry-cli/dist/bin/main.js push",
     "prepare": "sh scripts/configure-git-hooks.sh",
     "reconcile:tasks": "node scripts/reconcile-tasklist.mjs",
-    "issues:pr-status": "node scripts/poll-merged-pr-issues.mjs --once --sync-artifacts",
-    "issues:pr-status:watch": "node scripts/poll-merged-pr-issues.mjs --sync-artifacts",
+    "issues:pr-status": "node scripts/poll-merged-pr-issues.mjs --sync-artifacts",
     "symphony": "node scripts/symphony.mjs",
     "symphony:once": "node scripts/symphony.mjs --once",
     "symphony:dry-run": "node scripts/symphony.mjs --once --dry-run",
@@ -370,6 +374,7 @@
     "marked": "^18.0.2",
     "moment": "2.30.1",
     "monaco-editor": "^0.55.1",
+    "playwright-core": "1.66.1",
     "prettier": "^3.8.1",
     "react": "^19.2.6",
     "react-dom": "19.2.6",
@@ -379,6 +384,7 @@
     "stylelint": "17.14.1",
     "tailwindcss": "4.3.3",
     "three": "0.185.1",
+    "tr46": "6.0.0",
     "ts-morph": "^27.0.2",
     "tsx": "4.23.1",
     "typescript": "5.9.3",

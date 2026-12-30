@@ -15,6 +15,15 @@
 
 const ES_EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 + index), "ESNext"];
 
+// Current reports key measurements by lane. History groups them by target and input mode.
+const DYNAMIC = [
+  { target: "native", label: "Native", color: "#4dd5cb" },
+  { target: "standalone", label: "WasmGC", color: "#8ba4ff" },
+  { target: "linear", label: "Linear memory", column: "Linear", color: "#fbbf24" },
+].map((item) => ({ column: item.label, ...item, lane: `${item.target}Dynamic`, key: "dynamic" }));
+const STATIC = { target: "standalone", label: "Static", color: "#4ade80", lane: "standalone", key: "static" };
+const SPEEDS = [...DYNAMIC, STATIC];
+
 // A missing worker report used to carry false compile flags and a synthetic measurement date.
 const noReport = (pkg) => pkg.tests?.status === "refresh-failed";
 const runtimeReports = (packages) => packages.filter((pkg) => !noReport(pkg) && pkg.shape !== "declarations");
@@ -252,25 +261,87 @@ class NpmCompatChart extends HTMLElement {
     );
   }
 
+  // Upstream definitions can expand into many cases. Only the scored cases
+  // have a native reference, and even a case that did not run can be scored.
+  _testScope(pkg) {
+    const t = pkg.tests;
+    const details = [];
+    if (Number.isFinite(t.admitted)) details.push(`${t.admitted} selected`);
+    if (Number.isFinite(t.executed)) {
+      if (this._hasCounts(t)) details.push(`${t.total} scored`);
+      details.push(`${t.executed} executed`);
+    }
+    // Older React reports used the native failure count for both fields.
+    const legacy = t.filesWithoutResult == null && (pkg.name === "react" || pkg.name === "react-dom");
+    const unavailable = !legacy && Number.isFinite(t.unavailableInfra) ? t.unavailableInfra : 0;
+    if (Number.isFinite(t.registrationSites)) {
+      details.push(
+        unavailable > 0
+          ? `${unavailable} of ${t.registrationSites} test definitions not run (their setup is missing)`
+          : `${t.registrationSites} test definitions`,
+      );
+    } else {
+      if (Number.isFinite(t.upstreamTestsSeen)) details.push(`upstream count ${t.upstreamTestsSeen}`);
+      if (unavailable > 0) details.push(`${unavailable} skipped (unavailable infra)`);
+    }
+    if (t.quarantined > 0) details.push(`${t.quarantined} compile-quarantined`);
+    if (t.implementationInvalidTests > 0)
+      details.push(`${t.implementationInvalidTests} blocked by an invalid compiled module`);
+    if (t.filesWithoutResult > 0)
+      details.push(`${t.filesWithoutResult} selected ${t.filesWithoutResult === 1 ? "file" : "files"} without results`);
+    if (t.harnessIncompatible > 0) details.push(`${t.harnessIncompatible} native failures excluded`);
+    return details.length ? ` <span class="muted">${this._esc(details.join(" · "))}</span>` : "";
+  }
+
+  _reportReason(reason) {
+    // Older reports stored only the host's default tag, without a guest payload.
+    return this._esc(String(reason).replace("[object WebAssembly.Exception]", "Guest exception (payload unavailable)"));
+  }
+
+  _firstFailure(pkg) {
+    const samples = pkg.tests?.kind === "api-workload" ? pkg.tests : pkg.tests?.packageApiWorkload;
+    const input = samples?.cases?.find((item) => item.match === false);
+    if (input) {
+      // Keep raw stacks and machine paths in the report, off the public card.
+      const errorClass = /^([a-z]+Error):/i.exec(input.error)?.[1];
+      const result =
+        input.error !== undefined
+          ? `threw (${this._blocker(input.error, errorClass ?? "guest exception")})`
+          : `returned ${input.actual ?? "no numeric value"}`;
+      return this._row(
+        "API difference",
+        this._esc(`Input ${input.seed} · Node returned ${input.expected} · Wasm ${result}`),
+      );
+    }
+    const file = pkg.playground?.files?.find((item) => item.status === "fail" || item.status === "compile_error");
+    if (!file) return "";
+    const failed = file.tests?.find((test) => ["failed", "runtime-failed", "compile-failed"].includes(test.status));
+    const name = failed?.name?.replace(`${file.path} > `, "");
+    const location = [file.path?.split("/").pop(), name].filter(Boolean).join(" · ");
+    return this._row(file.status === "compile_error" ? "compile failure" : "failed test", this._esc(location));
+  }
+
   _coverage(packages) {
-    const metric = (label, available) => {
-      const rows = packages.filter(available);
+    const metric = (label, available, group = packages) => {
+      if (group.length === 0) return "";
+      const rows = group.filter(available);
       const old = rows.filter((pkg) => pkg.refresh?.status === "stale").length;
       const previous = old ? ` <span class="muted">(+${old} previous)</span>` : "";
-      return `<span><b>${rows.length - old}/${packages.length}</b> ${label}${previous}</span>`;
+      return `<span><b>${rows.length - old}/${group.length}</b> ${label}${previous}</span>`;
     };
+    const sampleOnly = (pkg) => pkg.tests?.kind === "api-workload";
+    const met = (pkg) => this._hasCounts(pkg.tests) && pkg.tests.passed === pkg.tests.total;
     return [
       metric("test results", (pkg) => this._hasCounts(pkg.tests)),
       metric(
         "all selected tests pass",
-        (pkg) =>
-          this._hasCounts(pkg.tests) &&
-          pkg.tests.passed === pkg.tests.total &&
-          !pkg.tests.filesWithoutResult &&
-          !pkg.tests.harnessIncompatible,
+        (pkg) => met(pkg) && !pkg.tests.filesWithoutResult && !pkg.tests.harnessIncompatible,
+        packages.filter((pkg) => !sampleOnly(pkg)),
       ),
-      metric("dynamic speed", (pkg) => this._laneRatio(pkg.perf?.lanes?.standaloneDynamic) != null),
-      metric("static speed", (pkg) => this._laneRatio(pkg.perf?.lanes?.standalone) != null),
+      metric("all sampled inputs matched", met, packages.filter(sampleOnly)),
+      ...SPEEDS.map(({ column, lane, key }) =>
+        metric(`${column ?? key} speed`, (pkg) => this._laneRatio(pkg.perf?.lanes?.[lane]) != null),
+      ),
     ].join(" ");
   }
 
@@ -307,16 +378,35 @@ class NpmCompatChart extends HTMLElement {
     return "Not measured";
   }
 
-  _laneDetails(label, lane, stale) {
-    const prefix = stale ? "Previous " + label.toLowerCase() : label;
+  _speedTable(pkg) {
+    const value = ({ lane, target, key }) => {
+      const result = pkg.perf?.lanes?.[lane];
+      const ratio = this._laneRatio(result);
+      const speed = this._speedFactor(ratio);
+      return `<span class="speed-${target}-${key} ${speed.cls}">${ratio == null ? this._speedReason(result) : speed.text}</span>`;
+    };
+    const title = pkg.refresh?.status === "stale" ? "Previous dynamic speed" : "Dynamic speed";
+    return `<table class="speed-factor">
+      <caption>${title} vs Node</caption>
+      <thead><tr>${DYNAMIC.map(({ column }) => `<th scope="col">${column}</th>`).join("")}</tr></thead>
+      <tbody><tr>${DYNAMIC.map((item) => `<td>${value(item)}</td>`).join("")}</tr></tbody>
+      <tfoot><tr><td colspan="3">WasmGC · static input &nbsp;${value(STATIC)}</td></tr></tfoot>
+    </table>`;
+  }
+
+  _laneDetails({ label, target }, lane, stale) {
+    const prefix = stale ? "Previous " + label : label;
     const row = (title, value) =>
       `<div class="lane-detail"><span>${this._esc(title)}</span><span>${this._esc(value)}</span></div>`;
     const ratio = this._laneRatio(lane);
     if (ratio == null) return row(prefix, this._speedReason(lane));
 
     const us = (n) => n.toLocaleString("en-US", { maximumSignificantDigits: 4 });
-    const pair = (wasm, node) =>
-      [wasm, node].every((n) => Number.isFinite(n) && n > 0) ? `Wasm ${us(wasm)} µs · Node ${us(node)} µs` : null;
+    const compiledLabel = target === "native" ? "Native" : "Wasm";
+    const pair = (compiled, node) =>
+      [compiled, node].every((n) => Number.isFinite(n) && n > 0)
+        ? `${compiledLabel} ${us(compiled)} µs · Node ${us(node)} µs`
+        : null;
     const warm = pair(lane.wasmUs, lane.nodeUs);
     const cold = !lane.coldDiagnostic && pair(lane.coldWasmUs, lane.coldNodeUs);
     return row(`${prefix} · warm`, warm ?? this._speedFactor(ratio).text) + (cold ? row(`${prefix} · cold`, cold) : "");
@@ -327,20 +417,12 @@ class NpmCompatChart extends HTMLElement {
     // so other packages can still publish. Do not append that old measurement
     // as if it were a point from the current refresh.
     if (pkg?.refresh?.status === "stale") return null;
-    const perf = pkg.perf;
-    if (!perf) return null;
-    const lanes = perf.lanes ?? {};
-    const standaloneStatic = this._laneRatio(lanes.standalone);
-    const standaloneDynamic = this._laneRatio(lanes.standaloneDynamic);
-    const linearDynamic = this._laneRatio(lanes.linearDynamic);
-    if ([standaloneStatic, standaloneDynamic, linearDynamic].every((ratio) => ratio == null)) return null;
-    return {
-      standalone: {
-        ...(standaloneStatic == null ? {} : { static: standaloneStatic }),
-        ...(standaloneDynamic == null ? {} : { dynamic: standaloneDynamic }),
-      },
-      ...(linearDynamic == null ? {} : { linear: { dynamic: linearDynamic } }),
-    };
+    const snapshot = {};
+    for (const { lane, target, key } of SPEEDS) {
+      const ratio = this._laneRatio(pkg.perf?.lanes?.[lane]);
+      if (ratio != null) (snapshot[target] ??= {})[key] = ratio;
+    }
+    return Object.keys(snapshot).length ? snapshot : null;
   }
 
   _historyPoints(pkg, history) {
@@ -396,25 +478,15 @@ class NpmCompatChart extends HTMLElement {
     return date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   }
 
-  _speedChart(pkg, history, includePrecompiled = false) {
-    const historyPoints = this._historyPoints(pkg, history);
+  _speedChart(pkg, historyPoints, includePrecompiled = false) {
     const lanes = pkg.perf?.lanes;
     // A previous static workload cannot represent one that now requires runtime input.
     // Keep the reason in the details, but exclude the incompatible series from the axis and legend.
     const showStatic = includePrecompiled && !this._requiresRuntimeInput(lanes?.standalone);
-    // Only a package measured on linear memory too shows that series, and then the two backends name the lines.
-    const comparesBackends = lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear);
-    const definitions = [
-      ...(showStatic ? [{ target: "standalone", key: "static", label: "Static", color: "#4ade80" }] : []),
-      ...(comparesBackends ? [{ target: "linear", key: "dynamic", label: "Linear memory", color: "#fbbf24" }] : []),
-      {
-        target: "standalone",
-        key: "dynamic",
-        label: comparesBackends ? "WasmGC" : "Dynamic",
-        color: "#8ba4ff",
-        filled: true,
-      },
-    ];
+    const dynamic = DYNAMIC.filter(
+      ({ lane, target }) => lanes?.[lane] || historyPoints.some((point) => point.snapshot[target]?.dynamic != null),
+    );
+    const definitions = showStatic ? [...dynamic, STATIC] : dynamic;
     const series = definitions.map((definition) => ({
       ...definition,
       points: historyPoints
@@ -426,12 +498,10 @@ class NpmCompatChart extends HTMLElement {
     }));
     const measuredSeries = series.filter((item) => item.points.length > 0);
     const stale = pkg.refresh?.status === "stale";
-    const details = [
-      this._laneDetails(comparesBackends ? "WasmGC" : "Dynamic", lanes?.standaloneDynamic, stale),
-      ...(comparesBackends ? [this._laneDetails("Linear memory", lanes?.linearDynamic, stale)] : []),
-      ...(includePrecompiled ? [this._laneDetails("Static", lanes?.standalone, stale)] : []),
-    ].join("");
-    if (measuredSeries.length === 0) return `<div class="chart-empty">${details}</div>`;
+    const details = (includePrecompiled ? [...dynamic, STATIC] : dynamic)
+      .map((item) => this._laneDetails(item, lanes?.[item.lane], stale))
+      .join("");
+    if (measuredSeries.length === 0) return `<div class="chart-empty">${details || "Not measured"}</div>`;
 
     const W = 520;
     const H = 202;
@@ -488,14 +558,15 @@ class NpmCompatChart extends HTMLElement {
         for (const segment of segments.slice(1)) switches.set(segment[0].time, segment[0].path);
         const path = segments.map(segmentLine).join(" ");
         const dynamic = item.key === "dynamic";
-        const fillPath = item.filled
-          ? segments
-              .map(
-                (segment) =>
-                  `${segmentLine(segment)} L ${x(segment.at(-1).time)} ${pad.top + plotH} L ${x(segment[0].time)} ${pad.top + plotH} Z`,
-              )
-              .join(" ")
-          : "";
+        const fillPath =
+          dynamic && item === measuredSeries[0]
+            ? segments
+                .map(
+                  (segment) =>
+                    `${segmentLine(segment)} L ${x(segment.at(-1).time)} ${pad.top + plotH} L ${x(segment[0].time)} ${pad.top + plotH} Z`,
+                )
+                .join(" ")
+            : "";
         const dots = item.points
           .map(
             (point) => `
@@ -505,7 +576,7 @@ class NpmCompatChart extends HTMLElement {
               </circle>`,
           )
           .join("");
-        return `${item.filled ? `<path d="${fillPath}" fill="url(#primary-speed-fill)"/>` : ""}
+        return `${fillPath ? `<path d="${fillPath}" fill="${item.color}" opacity="0.1"/>` : ""}
           <path d="${path}" fill="none" stroke="${item.color}" stroke-width="${dynamic ? 2.5 : 1}"
             opacity="${dynamic ? 1 : 0.68}" stroke-linecap="round" stroke-linejoin="round"/>${dots}`;
       })
@@ -531,9 +602,7 @@ class NpmCompatChart extends HTMLElement {
     const legend = series
       .map((item) => {
         const latest = item.points.at(-1);
-        const key =
-          item.target === "linear" ? "linearDynamic" : item.key === "static" ? "standalone" : "standaloneDynamic";
-        const historical = latest && (stale || this._laneRatio(lanes?.[key]) == null);
+        const historical = latest && (stale || this._laneRatio(lanes?.[item.lane]) == null);
         const result = latest ? this._perfLabel(latest.ratio) : { text: "not measured", cls: "muted" };
         const date = historical ? ` · history at ${this._esc(this._fmtDate(latest.generatedAt))}` : "";
         return `<span class="chart-legend-item ${latest ? "" : "unavailable"}">
@@ -548,13 +617,7 @@ class NpmCompatChart extends HTMLElement {
       <div class="speed-chart">
         <svg viewBox="0 0 ${W} ${H}" role="img"
           aria-label="${this._esc(`${pkg.name} relative speed versus Node over time`)}">
-          <title>${this._esc(`${pkg.name}: relative Wasm speed, with native Node fixed at 1×`)}</title>
-          <defs>
-            <linearGradient id="primary-speed-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#8ba4ff" stop-opacity="0.22"/>
-              <stop offset="100%" stop-color="#8ba4ff" stop-opacity="0"/>
-            </linearGradient>
-          </defs>
+          <title>${this._esc(`${pkg.name}: compiled speed relative to Node.js at 1×`)}</title>
           ${grid}
           <text x="${W - pad.right - 4}" y="${baselineY - 6}" text-anchor="end"
             fill="rgba(255,255,255,0.62)" font-size="9" font-family="monospace">Node 1×</text>
@@ -613,21 +676,6 @@ class NpmCompatChart extends HTMLElement {
     const issueLink = pkg.issue
       ? `<a class="issue" href="${this._issueUrl(pkg.issue)}" target="_blank" rel="noopener">#${pkg.issue}</a>`
       : "";
-    const lanes = pkg.perf?.lanes ?? {};
-    const speedFactor = (lane) => {
-      const ratio = this._laneRatio(lane);
-      if (ratio == null) return `<span class="speed-value muted">${this._speedReason(lane)}</span>`;
-      const value = this._speedFactor(ratio);
-      return `<span class="speed-value ${value.cls}">${pkg.refresh?.status === "stale" ? "previous speed" : "speed"} ${value.text}</span>`;
-    };
-    const speed = declarations
-      ? ""
-      : `
-      <span class="speed-factor mono">
-        <span class="speed-standalone-dynamic">${speedFactor(lanes.standaloneDynamic)}</span>
-        <span class="speed-standalone-static">${speedFactor(lanes.standalone)}</span>
-      </span>`;
-
     const badge = (ok, label) =>
       `<span class="badge ${ok === true ? "ok" : ok === false ? "bad" : ""}">${this._esc(label)}</span>`;
 
@@ -635,14 +683,19 @@ class NpmCompatChart extends HTMLElement {
     // fraction, and a fraction invites reading 18/21 as a score rather than as
     // three wrong answers. This row states which of the three states the
     // package is in, and "unverified" is never a synonym for "fine".
+    // Historical summaries described even unexecuted tests as wrong return values.
+    const t = pkg.tests;
+    const missing = this._hasCounts(t) && Number.isFinite(t.executed) ? t.total - t.executed : 0;
+    const difference =
+      missing > 0 ? `${missing} of ${t.total} scored cases without an execution result` : pkg.correctness?.reason;
     const correctness = pkg.correctness
       ? this._row(
           "correctness",
           pkg.correctness.status === "verified"
-            ? `${badge(true, "verified")} <span class="muted">selected tests matched Node</span>`
+            ? `${badge(true, "verified")} <span class="muted">${t?.kind === "api-workload" ? "sample inputs" : "selected tests"} matched Node</span>`
             : pkg.correctness.status === "divergent"
-              ? `${badge(false, "divergent")} <span class="muted">${this._esc(pkg.correctness.reason ?? "")}</span>`
-              : `${badge(null, "unverified")} <span class="muted">${this._esc(pkg.correctness.reason ?? "correctness unknown")}</span>`,
+              ? `${badge(false, "divergent")} <span class="muted">${this._reportReason(difference ?? "")}</span>`
+              : `${badge(null, "unverified")} <span class="muted">${this._reportReason(pkg.correctness.reason ?? "correctness unknown")}</span>`,
         )
       : "";
 
@@ -673,27 +726,7 @@ class NpmCompatChart extends HTMLElement {
       const reason = compiles ? "runtime not verified" : "compile blocked";
       tests = this._row("tests", `<span class="muted">n/a — ${reason}</span>`);
     } else {
-      const {
-        kind,
-        passed,
-        total,
-        passRatePct,
-        status,
-        reason,
-        admitted,
-        executed,
-        upstreamTestsSeen,
-        harnessIncompatible,
-        unavailableInfra,
-        quarantined,
-        implementationInvalidTests,
-        filesWithoutResult,
-        registrationSites,
-      } = pkg.tests;
-      // Older React reports used the native failure count for both fields.
-      // New reports provide the separate selected-file inventory.
-      const legacyReact = filesWithoutResult == null && (pkg.name === "react" || pkg.name === "react-dom");
-      const unavailableInfraCount = !legacyReact && Number.isFinite(unavailableInfra) ? unavailableInfra : 0;
+      const { kind, passed, total, passRatePct, status, reason } = pkg.tests;
       const label =
         kind === "official-suite"
           ? "own test suite"
@@ -706,57 +739,12 @@ class NpmCompatChart extends HTMLElement {
                 : kind === "api-workload"
                   ? "API vs Node"
                   : "differential ops";
-      // The pass count is over the SCORED set — tests the native oracle also
-      // passes, so a failure is attributable to the compiler. React's suite is
-      // welded to Jest/ReactDOM/jsdom, so most of it runs but cannot be scored.
-      // Selection, execution and scoring are separate: compile-quarantined
-      // tests must not be described as run.
-      // A definition (`it(...)`) in a loop or a table makes many cases, so the
-      // definitions that did not run are a share of the definitions, never of
-      // the cases.
-      const ran = Number.isFinite(executed)
-        ? `${executed} executed · `
-        : Number.isFinite(admitted)
-          ? `${admitted} selected · `
-          : "";
-      const definitions = !Number.isFinite(registrationSites)
-        ? `upstream count ${this._esc(upstreamTestsSeen)}${unavailableInfraCount > 0 ? `, ${unavailableInfraCount} skipped (unavailable infra)` : ""}`
-        : unavailableInfraCount > 0
-          ? `${unavailableInfraCount} of ${registrationSites} test definitions not run (their setup is missing)`
-          : `${registrationSites} test definitions`;
-      const slice = upstreamTestsSeen
-        ? ` <span class="muted">${ran}${definitions}${quarantined ? `, ${quarantined} compile-quarantined` : ""}${
-            // Not the same thing as "unavailable infra": these tests were
-            // blocked by the COMPILER — the package's own implementation does
-            // not produce a valid module (#3978) — so hiding them inside the
-            // infra count would read as the harness's limitation rather than
-            // ours.
-            implementationInvalidTests ? `, ${implementationInvalidTests} blocked by an invalid compiled module` : ""
-          }</span>`
-        : "";
-      const gaps = [
-        filesWithoutResult > 0
-          ? `${this._esc(filesWithoutResult)} selected ${filesWithoutResult === 1 ? "file" : "files"} without results`
-          : "",
-        harnessIncompatible > 0 ? `${this._esc(harnessIncompatible)} native failures excluded` : "",
-      ].filter(Boolean);
-      const gapNote = gaps.length ? ` <span class="muted">${gaps.join(" · ")}</span>` : "";
-      if (!this._hasCounts(pkg.tests)) {
-        tests = this._row(
-          "tests",
-          `<span class="muted">n/a — ${this._esc(reason ?? status ?? "no scored cases")}</span>${
-            unavailableInfraCount > 0
-              ? ` <span class="muted">${unavailableInfraCount} skipped (unavailable infra)</span>`
-              : ""
-          } <span class="tag">${this._esc(label)}</span>${gapNote}`,
-        );
-      } else {
-        const pct = passRatePct != null ? passRatePct : total ? ((passed / total) * 100).toFixed(1) : null;
-        tests = this._row(
-          "tests",
-          `<span class="mono">${passed}/${total}</span>${pct != null ? ` <span class="muted">${pct}%</span>` : ""} <span class="tag">${this._esc(label)}</span>${slice}${gapNote}`,
-        );
-      }
+      const measured = this._hasCounts(pkg.tests);
+      const pct = measured ? (passRatePct ?? ((passed / total) * 100).toFixed(1)) : null;
+      const score = measured
+        ? `<span class="mono">${passed}/${total}</span> <span class="muted">${this._esc(pct)}%</span>`
+        : `<span class="muted">n/a — ${this._reportReason(reason ?? status ?? "no scored cases")}</span>`;
+      tests = this._row("tests", `${score} <span class="tag">${this._esc(label)}</span>${this._testScope(pkg)}`);
     }
 
     const workload = pkg.tests?.packageApiWorkload;
@@ -791,14 +779,15 @@ class NpmCompatChart extends HTMLElement {
       perf = this._row("perf vs node", `<span class="muted">not measured</span>`);
     } else {
       const operation = this._operationLabel(pkg.perf.sampleOp);
+      const points = this._historyPoints(pkg, history);
       perf = `
         <div class="perf-block">
           <div class="section-title">
             <span>Relative speed over time</span>
             ${operation ? `<span class="operation" title="${this._esc(pkg.perf.sampleOp)}">${this._esc(operation)}</span>` : ""}
           </div>
-          <div class="perf-view standalone-dynamic-chart">${this._speedChart(pkg, history)}</div>
-          <div class="perf-view standalone-precompiled-chart">${this._speedChart(pkg, history, true)}</div>
+          <div class="perf-view standalone-dynamic-chart">${this._speedChart(pkg, points)}</div>
+          <div class="perf-view standalone-precompiled-chart">${this._speedChart(pkg, points, true)}</div>
         </div>`;
     }
 
@@ -820,7 +809,6 @@ class NpmCompatChart extends HTMLElement {
           <a class="name" href="${npmPackageUrl}" target="_blank" rel="noopener"
             title="View ${this._esc(pkg.name)} ${this._esc(pkg.version)} on npm">${this._esc(pkg.name)}</a>
           <span class="ver mono">v${this._esc(pkg.version)}</span>
-          ${speed}
           ${issueLink}
         </div>
         <div class="badges">${badge(compiles, compileLabel)}${badge(validates, validationLabel)}${this._editionBadge(pkg)}${
@@ -833,7 +821,8 @@ class NpmCompatChart extends HTMLElement {
             ? `<span class="badge" title="The published entry module only re-exports other packages, so these badges describe the barrel — see the tests row for the real implementation.">entry is a barrel</span>`
             : ""
         }</div>
-        <div class="rows">${refreshNotice}${correctness}${tests}${perf}${bugs}</div>
+        ${!declarations && pkg.perf ? this._speedTable(pkg) : ""}
+        <div class="rows">${refreshNotice}${correctness}${tests}${this._firstFailure(pkg)}${perf}${bugs}</div>
         <div class="card-links">
           ${
             declarations || pkg.playground?.kind === "unavailable"
@@ -1131,7 +1120,7 @@ class NpmCompatChart extends HTMLElement {
           padding: 16px;
           min-width: 0;
         }
-        .card-top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+        .card-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 10px; }
         .card-top .name {
           color: inherit;
           font-size: 15px;
@@ -1140,15 +1129,24 @@ class NpmCompatChart extends HTMLElement {
         }
         .card-top .name:hover { text-decoration: underline; }
         .card-top .ver { font-size: 11px; color: var(--text-muted, rgba(255,255,255,0.46)); }
-        .speed-factor > span { display: none; }
-        .speed-value {
-          font-size: 10px;
-          white-space: nowrap;
+        .speed-factor {
+          width: 100%;
+          table-layout: fixed;
+          border-collapse: collapse;
+          margin-bottom: 8px;
+          background: var(--surface, rgba(255,255,255,.05));
+          text-align: center;
+          font-size: 11px;
+          font-variant-numeric: tabular-nums;
+          overflow-wrap: anywhere;
         }
-        .chart-dashboard[data-precompilation="off"] .speed-standalone-dynamic,
-        .chart-dashboard[data-precompilation="on"] .speed-standalone-static {
-          display: inline;
-        }
+        .speed-factor caption { text-align: left; padding-bottom: 4px; color: var(--fg-soft, #aaa); }
+        .speed-factor th { padding: 5px 2px 0; font-weight: 500; }
+        .speed-factor td { padding: 2px 3px 6px; vertical-align: top; }
+        .speed-factor :is(th, td) + :is(th, td) { border-left: 1px solid var(--border, #333); }
+        .speed-factor tbody :is(.good, .bad) { font-size: 13px; font-weight: 600; }
+        .speed-factor tfoot td { padding: 5px; border-top: 1px solid var(--border, #333); }
+        .chart-dashboard[data-precompilation="off"] .speed-factor tfoot { display: none; }
         .card-top .issue {
           margin-left: auto;
           font-size: 11px;
@@ -1157,7 +1155,7 @@ class NpmCompatChart extends HTMLElement {
         }
         .card-top .issue:hover { text-decoration: underline; }
 
-        .badges { display: flex; gap: 6px; margin-bottom: 10px; }
+        .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
         .badge {
           font-size: 10px;
           text-transform: uppercase;
@@ -1189,6 +1187,7 @@ class NpmCompatChart extends HTMLElement {
         }
         .row .v {
           min-width: 0;
+          overflow-wrap: anywhere;
           text-align: left;
         }
         .row .v a { color: var(--accent, #6c8aff); text-decoration: none; }

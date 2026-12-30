@@ -365,16 +365,7 @@ interface ObjectRows {
 function calculate(demands: NativeStringValueDemands) {
   const index = indexNativeStringValueOwners(demands);
   const rows: ObjectRows = { uses: [], getters: [], gaps: [], getterGaps: [] };
-  // The census visits both views of each owner together in program order. Keep just that owner's SSA index.
-  let at = 0;
-  for (const owner of demands.owners) {
-    const indices = index.occurrences.get(owner.unitId)!;
-    if (indices.length && (indices[0] !== at || indices.at(-1) !== at + indices.length - 1))
-      fail("property operation owner order differs from census");
-    at += indices.length;
-    readOwner(demands, index, owner, rows);
-  }
-  if (at !== demands.occurrences.bufferIndices.length) fail("missing buffer owner");
+  for (const owner of demands.owners) readOwner(demands, index, owner, rows);
   // Getter diagnostics follow the ordinary gaps of every owner, just as in the two whole-program walks.
   for (const gap of rows.getterGaps) rows.gaps.push(gap);
   return { uses: rows.uses, getters: rows.getters, gaps: rows.gaps };
@@ -420,7 +411,7 @@ function readOwner(
       if (binding && key?.kind !== "string.const") fail("global binding key requires a literal name");
       if (key?.kind === "string.const") constantKey = key.value;
       isNumberKey =
-        demands.program.askedKeys === "spelled" && !!key && calledIntrinsic(key) === IR_ASYNC_NUMBER_TO_STRING_FN;
+        Array.isArray(demands.program.askedKeys) && !!key && calledIntrinsic(key) === IR_ASYNC_NUMBER_TO_STRING_FN;
       const keyType = key?.resultType;
       if (
         key?.kind !== "string.const" &&

@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { programObjects } from "../src/ir/objects/source-plain-objects.js";
-import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
+import { programAbsences } from "../src/ir/dynamic/source-program-facts.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -149,10 +149,8 @@ describe("#7354 O2 — an ordinary object is a kind of the dynamic value", () =>
 describe("#7354 O2 — what a program's source allows its objects", () => {
   const objects = (source: string) => {
     const ast = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
-    return programObjects(ast.sourceFiles, false, {
-      isPristineGlobal: pristineBuiltinGlobal(ast.checker, ast.sourceFiles),
-      foldsBuiltinMember: foldsBuiltinMember(ast.checker, ast.sourceFiles),
-    });
+    const { globals } = programAbsences(ast.checker, ast.sourceFiles, () => "module", false, new Map(), false);
+    return programObjects(ast.sourceFiles, false, globals);
   };
 
   it("distinguishes function names from reads of a built-in method with the same name", () => {
@@ -181,6 +179,8 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       present: false,
       functions: false,
       namesSymbol: false,
+      reachableSymbols: new Set(),
+      regexpLegacyNames: new Set(),
       globalObject: false,
       realmFamilies: new Set(),
       wrappers: new Set(),

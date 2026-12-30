@@ -1617,10 +1617,8 @@ export interface IrInstrWhileLoop extends IrInstrBase, IrLoopCarried {
 /**
  * Slice 12 (#1280) — `for (init; cond; update) body` loop.
  *
- * The init clause is emitted by the from-ast layer as ordinary IR
- * statements BEFORE the `for.loop` instr (init is just a let-decl or
- * an assignment expression statement, no special encoding needed).
  * The instr carries cond, body, update.
+ * Initialization is ordinary IR before the loop. Each continue runs the update before the next test.
  *
  * Lowering pattern:
  *   block
@@ -1638,6 +1636,8 @@ export interface IrInstrWhileLoop extends IrInstrBase, IrLoopCarried {
  * Result: void (`result: null`).
  */
 export interface IrInstrForLoop extends IrInstrBase, IrLoopCarried {
+  /** Before legalization this loop only joined truthy property names with this constant separator. */
+  readonly joinsTruthyKeys?: string;
   readonly kind: "for.loop";
   /** Instructions that compute the condition. Re-evaluated per iteration. */
   readonly cond: readonly IrInstr[];
@@ -2104,6 +2104,8 @@ export interface IrParam {
 }
 
 export interface IrFunction extends IrFunctionIdentity {
+  /** For closed data literals only, this body counts truthy fields or tests an own enumerable name. */
+  readonly literalFieldQuery?: "count" | "owns";
   readonly params: readonly IrParam[];
   readonly resultTypes: readonly IrType[];
   /** Entry block is always `blocks[0]`. */
@@ -2111,14 +2113,7 @@ export interface IrFunction extends IrFunctionIdentity {
   readonly exported: boolean;
   /** Highest IrValueId allocated + 1 (useful for re-entering the builder). */
   readonly valueCount: number;
-  /**
-   * Slice 3 (#1169c): for closure-lifted bodies only, identifies the
-   * subtype struct that captures live on. Set by `liftClosureBody` in
-   * `from-ast.ts`. The lowerer reads this when emitting `closure.cap`
-   * to compute the correct ref.cast target. Absent for nested function
-   * declarations (which don't take a __self param) and for outer
-   * functions.
-   */
+  /** (#1169c) The closure shape used by closure.cap to read a capture. Absent for functions without a lifted body. */
   readonly closureSubtype?: {
     readonly signature: IrClosureSignature;
     readonly captureFieldTypes: readonly IrType[];

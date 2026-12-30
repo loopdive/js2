@@ -43,9 +43,6 @@ const NO_PROVIDER = "ir/from-ast: eval statement has no eval provider";
 /** A qualifying site that is never lowered: the program compiles. */
 const DEAD_SITE = 'do { break; eval("throw 1;"); } while (false);';
 
-/** A site whose text stays a source: the write may replace `eval`. */
-const UNINLINED = 'eval("1");\neval = 0;';
-
 const errorsOf = (result: Awaited<ReturnType<typeof compile>>) =>
   result.errors.filter((error) => error.severity === "error").map((error) => error.message);
 /** (#7354 U) Without abort bodies, under which an eval refused inside a function becomes that function's abort body. */
@@ -107,7 +104,7 @@ describe("#7363 A2 — a qualifying site adds a called source and refuses by nam
 
   it("refuses a supplied file that takes an eval source's name", async () => {
     await expect(
-      compileMulti({ "test.js": UNINLINED, [literalEvalFileName(0)]: "1" }, "test.js", options),
+      compileMulti({ "test.js": 'eval?.("1"); eval = 0;', [literalEvalFileName(0)]: "1" }, "test.js", options),
     ).rejects.toThrow(/reserved for a literal eval source/);
   });
 });

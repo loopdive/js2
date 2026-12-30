@@ -73,12 +73,16 @@ export const isOwnCode = (name: string): boolean => OWN.has(name);
 /** The modules whose names stand for types alone. */
 export const TYPING: ReadonlySet<string> = new Set(["typing", "collections.abc"]);
 
+/** Other bundled original sources use the staged evaluator's import machinery. */
+const typedSource = (name: string) =>
+  ["bisect", "colorsys", "heapq", "random", "string"].includes(name) ? pythonLibrary(name) : undefined;
+
 /** Whether `statement` imports from one of them, whatever files the program has. */
 export const isLibrary = ({ module }: ImportedNames): boolean =>
-  TYPING.has(module) || OWN.has(module) || pythonLibrary(module) !== undefined;
+  TYPING.has(module) || OWN.has(module) || typedSource(module) !== undefined;
 
 /** The code of the module `name`; undefined if it is not here. */
 export function libraryCode(name: string): readonly Statement[] | undefined {
-  const text = OWN.get(name) ?? pythonLibrary(name);
+  const text = OWN.get(name) ?? typedSource(name);
   return text === undefined ? undefined : parsePython(text);
 }

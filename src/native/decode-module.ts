@@ -42,7 +42,7 @@ export interface NativeModule {
   readonly functions: DecodedFunction[];
   readonly tables: Limits[];
   /** One that is imported comes first, from the C beside the module. */
-  readonly memories: Limits[];
+  readonly memories: (Limits & { readonly shared?: true })[];
   readonly globals: { readonly type: ValueType; readonly mutable: boolean; readonly init: Initializer }[];
   readonly tags: number[];
   /** By the index of the function. The section stands in front of the code. */
@@ -196,7 +196,7 @@ const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModul
       const name = reader.name();
       const kind = EXTERNAL_KINDS[reader.byte()];
       if (kind === "memory" && reader.byte() === SHARED_LIMITS) {
-        memories.push({ min: reader.u32(), max: reader.u32() });
+        memories.push({ min: reader.u32(), max: reader.u32(), shared: true });
         return;
       }
       if (kind !== "func")

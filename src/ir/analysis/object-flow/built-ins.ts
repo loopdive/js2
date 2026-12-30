@@ -3,11 +3,13 @@
 // (#8869) The objects and functions of the language. Which properties they have is in `engine-properties.ts`, what
 // their functions do in the tables of `built-ins/`.
 import type ts from "typescript";
+import { RE_FLAGS } from "../../../runtime/contracts/regexp-bytecode.js";
 import { ts as api } from "../../../ts-api.js";
 import {
   ARRAY,
   From,
   BOOLEAN,
+  isNothing,
   isNullish,
   isNumber,
   isPrimitive,
@@ -40,6 +42,7 @@ import {
   INDEX,
   type Key,
   NUMBERED,
+  type Run,
   SYMBOL,
   type Shape,
   UNKNOWN_KEYS,
@@ -56,7 +59,7 @@ import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
 import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
-import { STRINGS } from "./built-ins/strings.js";
+import { regExpFlags, STRINGS } from "./built-ins/strings.js";
 import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
 import { convertedBy, joinedBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
@@ -85,6 +88,7 @@ const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
 
 /** Begins the path of the function behind an accessor. */
 const GETTER = "get ";
+const GET_FLAGS = `${GETTER}RegExp.prototype.flags`;
 
 const WRITES_LAST_INDEX = /^RegExp\.prototype\.(?!toString$)/;
 
@@ -152,6 +156,8 @@ export class BuiltIns {
   readonly buffers: Cell;
   /** What a method finds in a typed array whose buffer another function has shortened: undefined, where one can. */
   readonly missing: Cell;
+  /** A read of `flags` can run these. A new getter makes earlier reads due again. */
+  readonly #flagGetters: Cell;
 
   constructor(
     readonly machine: Machine,
@@ -162,6 +168,7 @@ export class BuiltIns {
     this.runs = new Runs(machine);
     this.buffers = machine.cell();
     this.missing = machine.cell();
+    this.#flagGetters = machine.cell();
     this.#isReentered = new Fact(machine.growth);
     this.#unspelledFound = new Fact(machine.growth);
     for (const [result, owners] of RESULTS)
@@ -333,6 +340,10 @@ export class BuiltIns {
     return kind === "object" ? only(this.#object(path)) : only(kind);
   }
 
+  noteGetter(key: Key, fn: Known): void {
+    if (RE_FLAGS.some(([name]) => canMeet(key, name))) this.#flagGetters.add(fn);
+  }
+
   /** The built-in object at `path`, such as `Array.prototype`. */
   #object(path: string, role: Role = "built-in"): AbstractObject {
     return this.machine.madeAt(path, role) ?? this.#create(path, role);
@@ -341,6 +352,14 @@ export class BuiltIns {
   #create(path: string, role: Role): AbstractObject {
     const isFunction = isEngineFunction(path);
     const parent = parentOf(path);
+    const read = (key: Exclude<Key, typeof INDEX>, run?: Run) => {
+      const property = typeof key === "string" ? this.#property(path, key) : this.#unspelledProperty(path, key);
+      // (#10380) The getter can run program code on a different object, as in `super.flags`.
+      if (property && run && path === "RegExp.prototype" && canMeet(key, "flags")) {
+        if (this.machine.audit || !isNothing(this.#flagGetters)) run(only(this.#object(GET_FLAGS)));
+      }
+      return property;
+    };
     return this.machine.objectAt(path, role, {
       name: isFunction ? "Function" : path === "Array.prototype" ? ARRAY : OBJECT,
       prototype: parent === undefined ? NONE : only(this.#object(parent)),
@@ -348,26 +367,28 @@ export class BuiltIns {
       isBuiltIn: true,
       isOneOfMany: path.endsWith(ANY_FUNCTION) && !this.machine.audit,
       isByMistake: role === "by mistake",
-      inherent: (name) => this.#property(path, name),
-      unspelled: (key) => {
-        this.#findUnspelled(path);
-        if (key === NUMBERED) return this.#numberedProperty(path);
-        const { audit } = this.machine;
-        if (audit && !audit.canLeadAway(ANY)) return undefined;
-        // Nearly every value has these: an unknown key is taken to mean none of them, (#10051) but for the one that leads on.
-        const isCommon = !audit && path === "Object.prototype";
-        if (isCommon && !this.machine.isGiven("constructor")) return undefined;
-        if (!audit && !this.machine.limit.followKey())
-          return open("built-in property under a key that is not spelled", this.source);
-        return isCommon ? this.#property(path, "constructor") : this.anyProperty(path);
-      },
+      inherent: read,
+      unspelled: read,
     });
   }
 
+  #unspelledProperty(path: string, key: typeof ANY | typeof NUMBERED): Known | undefined {
+    this.#findUnspelled(path);
+    if (key === NUMBERED) return this.#numberedProperty(path);
+    const { audit } = this.machine;
+    if (audit && !audit.canLeadAway(ANY)) return undefined;
+    // Nearly every value has these: an unknown key is taken to mean none of them, (#10051) but for the one that leads on.
+    const isCommon = !audit && path === "Object.prototype";
+    if (isCommon && !this.machine.isGiven("constructor")) return undefined;
+    if (!audit && !this.machine.limit.followKey())
+      return open("built-in property under a key that is not spelled", this.source);
+    return isCommon ? this.#property(path, "constructor") : this.anyProperty(path);
+  }
+
   /** (#10174) Whether the methods of the built-in object at `path` are those of the language whenever code runs. */
-  keepsMethods(path: string): boolean {
+  keepsMethods(path: string, names: readonly string[] = engineProperties(path)): boolean {
     const object = this.#object(path);
-    return engineProperties(path).every((name) => this.machine.outside.leaves(object, name));
+    return names.every((name) => this.machine.outside.leaves(object, name));
   }
 
   /** What a key that is not spelled gives: one object stands for all functions that the object at `path` holds. */
@@ -526,6 +547,7 @@ export class BuiltIns {
   #called(path: string, call: Call): Known {
     const { self, args, at } = call;
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
+    if (path === GET_FLAGS) return this.runs.run(path, call, regExpFlags);
     if (this.machine.audit && RUNS_TEXT.has(path))
       return this.#givesGlobalObject(call)
         ? this.function(at, "global", { call: () => this.globalObject })

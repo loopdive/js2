@@ -8,7 +8,8 @@ import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { GlobalVariableSlots } from "./global-variable-cells.js";
 import { globalVariableSlots } from "./global-variable-slots.js";
 import { stringMethodSlots } from "./string-method-slots.js";
-import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots, type RecordField } from "./receiver-layout-bodies.js";
+import { layoutOpportunities } from "./layout-opportunities.js";
+import type { NativeReceiverSlots, RecordField } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -992,6 +993,11 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ordinaryObject: k.layouts.object,
     bigints: k.bigints,
     sourceObjects: k.sourceObjects.served,
+    errorMakers: Object.freeze([
+      ...(pack.errorCreate ? [pack.errorCreate] : []),
+      pack.substrate.errors.newTypeError,
+      ...Object.values(pack.substrate.errors.raised),
+    ]),
     completionScope: pack.completionScope,
     unavailable: pack.requirements.description.unavailable,
   });
@@ -1071,7 +1077,7 @@ export function fillNativeRealmResources(
         defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)
           .functions[1]!,
       });
-    if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
+    if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel, pack.requirements.program.wholeRuntime === true);
     if (k.buffers)
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
         arrays: k.arrays,
@@ -1142,18 +1148,6 @@ export function requireCompletedNativeRealmBootstrap(
   requireCompletedNativeSourceObjects(tx, owner.kernel.sourceObjects);
   return pack;
 }
-// Counting lowered Set instructions overstates the opportunity because each source
-// write can have several dispatch arms. Use distinct keys from the existing IR analysis.
-// A large prototype populated with computed keys alone deliberately stays generic.
-function hasLayoutOpportunity(realm: NativeRealmRequirements): boolean {
-  const keys = new Set<string>();
-  for (const { feature, constantKey } of realm.access.uses) {
-    if (feature === "js.object.set" && constantKey !== undefined && keys.add(constantKey).size >= MIN_PROTOTYPE_SIZE)
-      return true;
-  }
-  return false;
-}
-
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
 export interface EmittedNativeRealmSlots {
   readonly inspection?: readonly { readonly name: string; readonly index: number }[];
@@ -1276,7 +1270,8 @@ export function requireCompletedNativeRuntimeSlots(
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
         }
       : undefined;
-  const methods = pack && hasLayoutOpportunity(pack.requirements);
+  const layouts = pack && layoutOpportunities(tx, pack, intrinsicIndex);
+  const methods = layouts?.methods;
   const cursors = intrinsicIndices(cursorFeatures);
   const hintedLookups = intrinsicIndices(hintedLookupFeatures);
   const receiver = invocation?.receiver;
@@ -1317,11 +1312,13 @@ export function requireCompletedNativeRuntimeSlots(
               ...storage,
               literal,
               define,
+              set,
               fields: firstSlot(k.layouts.object),
               element: batchElement,
               boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
               undefinedValue: dynamic?.undefinedValue && tx.physicalIndex(dynamic.undefinedValue),
               stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
+              keyLists: layouts?.keyLists,
             },
           }),
         state: tx.physicalIndex(k.kernel.globals.state),
@@ -1388,12 +1385,14 @@ export function requireCompletedNativeRuntimeSlots(
           receiver: receiver && tx.physicalIndex(receiver),
           ...storage,
           findOwn: tx.physicalIndex(k.lookup.findOwn),
+          symbolKey: { type: k.symbols.types.symbol.typeIndex, hash: tx.physicalIndex(k.lookup.hash) },
           state: tx.physicalIndex(k.kernel.globals.state),
           initialize: tx.physicalIndex(k.kernel.functions.initialize),
           stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
           copyOwn: intrinsicIndex("js.object.try-copy-own"),
+          assignOwn: intrinsicIndex("js.object.try-assign-own"),
           ...(k.arrays && {
             arrays: {
               ...arrayReadSlots(tx, k.arrays, k.kernel.objects),

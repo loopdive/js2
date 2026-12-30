@@ -21,7 +21,7 @@ it("requires a permanent private alias, including writes inside control flow", (
     },
   ];
   const replace = { name: "replace", typeIdx: 0, exported: false, locals: [], body };
-  const code = new LiveCode(packModule({ ...createEmptyModule(), functions: [replace] }, false));
+  const code = new LiveCode(packModule({ ...createEmptyModule(), functions: [replace] }, false), {});
   code.reach(0);
   while (code.next());
   const heap: StartedHeap = {

@@ -8,7 +8,8 @@ import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { typeofAnswer, typeofComparison } from "./dynamic-typeof.js";
 import { withSense } from "./dynamic-value-types.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
-import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
+import { isLoopRead } from "./loop-read-pairs.js";
+import { memberBuffers } from "./dynamic-member-runs.js";
 import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
 /**
@@ -95,11 +96,12 @@ import {
   type MemberAccessBuilders,
 } from "./dynamic-member-access.js";
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
+import { describeReceiver } from "./error-receiver.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
+import { enumeration } from "./enumerable-counts.js";
 import { atPlaceOf } from "./expansion-places.js";
-import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
-import { REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
+import { IS_ARRAY_HELPER, isArray, REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
 import { dynamicCurrentThis, sloppyThis } from "./dynamic-this-binding.js";
 import {
   dynamicEvaluatedKey,
@@ -150,9 +152,13 @@ import {
 import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
 import { exchangeAsyncContext } from "./dynamic-async-context.js";
 import { emulateUndefined } from "./dynamic-undefined-emulation.js";
-import { trackRejections } from "./dynamic-host-callbacks.js";
+import { trackRejections, trackPromiseHooks } from "./dynamic-host-callbacks.js";
 import { EMULATES_UNDEFINED_ENTRY } from "../../shared/contracts/undefined-emulation.js";
-import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import {
+  ASYNC_CONTEXT_ENTRY,
+  PROMISE_HOOKS_ENTRY,
+  TRACK_REJECTIONS_ENTRY,
+} from "../../shared/contracts/promise-members.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -179,7 +185,7 @@ import {
 import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { carrierKindFlow } from "./carrier-kind-flow.js";
-import { directStringCalls } from "./direct-string-calls.js";
+import { directMethodCalls, literalFieldQuery } from "./direct-method-calls.js";
 import { numberSlots } from "./number-slots.js";
 import { dynamicPrototypeMethodCall, sharedMethodCall } from "./dynamic-prototype-methods.js";
 import { sharedPrimitiveGet } from "./dynamic-member-reads.js";
@@ -350,8 +356,10 @@ function valueUses(
     const read = definitions.get(value);
     return subjects.has(value) || (read?.kind === "slot.read" && subjectSlots.has(read.slotIndex));
   };
+  let readsLiteral = false;
   let keyUses: Map<IrValueId, number> | undefined;
-  const updatedSlots = new Set<number>();
+  const updatedSlots = new Set<number>(),
+    loopReads = new Set<IrValueId>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
   for (const block of fn.blocks) {
     for (const root of block.instrs)
@@ -367,11 +375,14 @@ function valueUses(
           if (read?.kind === "slot.read") subjectSlots.add(read.slotIndex);
         }
         if (instr.kind === "dyn.member_get" || instr.kind === "dyn.member_set") {
+          if (instr.kind === "dyn.member_get" && isArrayLiteralCall(definitions.get(instr.recv))) readsLiteral = true;
           keyUses ??= new Map();
           keyUses.set(instr.key, (keyUses.get(instr.key) ?? 0) + 1);
         }
-        if (instr.kind === "for.loop")
+        if (instr.kind === "for.loop") {
           for (const step of instr.update) if (step.kind === "slot.write") updatedSlots.add(step.slotIndex);
+          for (const step of instr.body) if (step.result !== null && isLoopRead(step)) loopReads.add(step.result);
+        }
         if (instr.kind !== "global.set" || !guardSourceEntries) return;
         const closure = projectedClosure(instr.value, definitions);
         if (closure === undefined) return;
@@ -394,7 +405,7 @@ function valueUses(
     const count = keyUses?.get(id);
     return count !== undefined && count > 1 && count === useCounts.get(id);
   };
-  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey };
+  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey, testedKey, readsLiteral, loopReads };
 }
 
 /**
@@ -442,9 +453,11 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_ARRAY_HELPER, realmArray],
+  [IS_ARRAY_HELPER, (b, instr) => isArray(b, { instr, args: instr.args }, instr.result!)],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
+  [PROMISE_HOOKS_ENTRY, trackPromiseHooks],
   [ASYNC_CONTEXT_ENTRY, exchangeAsyncContext],
   [EMULATES_UNDEFINED_ENTRY, emulateUndefined],
   [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
@@ -572,12 +585,12 @@ export function legalizeDynamicValues(
 ): IrFunction {
   if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
-  // `directStringCalls` adds the values it defines.
+  // `directMethodCalls` adds the values it defines.
   const definitions = new Map(definitionsOf(fn));
   const admitted = admittedKinds(program);
   const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const uses = valueUses(fn, definitions, program, boxedNumber);
-  const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = uses;
+  const { useCounts, sourceEntries, guardSourceEntries } = uses;
   const typeofs = typeofComparisons(fn, useCounts);
   const forwarded = forwardedArguments(fn, program, definitions, useCounts);
   const kinds = knownKinds(fn, types, definitions, program, typeofs.comparisons);
@@ -598,12 +611,15 @@ export function legalizeDynamicValues(
     definitions,
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
+    // This closed-realm proof includes Object.prototype. A descriptor reader can obtain its legacy accessor.
+    foldLiteralEdits: program.objects.deletes && !!program.arrayIterationIsRealms && !program.objects.readsDescriptors,
     sharesComputedAccess: sharesConverting(program),
     testedKey: uses.testedKey,
     sharedNames: program.sharedNames,
     guardsKeys: program.guardsKeys === true,
     freezesBuiltIns: program.freezesBuiltIns === true,
     sharedPropertyErrors: program.sharedToPrimitive === true,
+    describeReceiver: (site: IrInstr, receiver: IrValueId) => describeReceiver(objectStatics, site, receiver),
     errors,
     objects: program.objects,
     stringOf,
@@ -750,8 +766,11 @@ export function legalizeDynamicValues(
         const builtin = symbol === undefined ? undefined : builtinOfHelper(symbol);
         if (builtin !== undefined) return dynamicBuiltinFunction(objectStatics, instr, builtin);
         const sentence = symbol === undefined ? undefined : propertyErrorOfHelper(symbol);
-        if (sentence !== undefined)
-          return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
+        if (sentence !== undefined) {
+          const [name, receiver] = instr.args;
+          const describe = receiver === undefined ? undefined : describeReceiver(objectStatics, instr, receiver);
+          return propertyErrorValue(memberAccess, instr, sentence, name!, instr.result!, describe);
+        }
         const named = symbol === undefined ? undefined : namedAccessOfHelper(symbol);
         if (named?.access === "read") return namedReadFunction(memberAccess, instr, named.name);
         if (named !== undefined) return sharedMethodCall(objectStatics, instr, definitions, named);
@@ -766,7 +785,7 @@ export function legalizeDynamicValues(
         if (conversion) return conversion;
         const selector = symbol === undefined ? undefined : sourceRealmSelector(symbol, program.objects);
         if (selector !== undefined) return builders.selectorCall("js.object.intrinsic", [], selector, instr.result!);
-        if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(instr);
+        if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(instr, definitions);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
@@ -829,24 +848,22 @@ export function legalizeDynamicValues(
         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
     }
   };
-  const strings = directStringCalls(objectStatics, fn, definitions, useCounts, expand);
+  const methods = directMethodCalls(objectStatics, definitions, useCounts, expand);
   const numbers = numberSlots(
     objectStatics,
-    carrierKindFlow(fn, definitions, objectStatics.kinds, objectStatics.admitted, strings.answerOf),
-    strings.expand,
+    carrierKindFlow(fn, definitions, objectStatics.kinds, objectStatics.admitted, methods.answerOf),
+    methods.expand,
   );
   const lower = (instr: IrInstr): IrInstr[] =>
-    atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
-  // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
-  const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
-  const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
-    program.ownDataGroups
-      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, isLoopIndex, strings.isCallee)
-      : run.flatMap(lower);
-  const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);
+    atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, ordinary))]).map(inCarrierForm);
+  const ordinary = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, methods.isCallee, slot);
+  // Only the whole block may take a reduction. Nested buffers always use ordinary lowering.
+  const reduction = program.objects.emulatesUndefined ? undefined : enumeration(fn, memberAccess, ordinary);
+  const count = reduction?.count;
+  const mapBuffer = reduction?.sum ?? ordinary;
   const legalized: IrFunction = {
-    ...inCarrierTypes(fn, mapBuffer),
+    ...inCarrierTypes(fn, count ?? mapBuffer),
+    ...literalFieldQuery(fn, program, !!count, methods),
     valueCount: builders.valueCount(),
     ...(slots.length > 0 ? { slots: numbers.slotTypes(slots) } : {}),
   };

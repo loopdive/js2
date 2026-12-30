@@ -92,8 +92,10 @@ const SIMD = ranges(
   [94, 255, NONE], // arithmetic and conversions
 );
 
+export const ATOMIC_FENCE = 0x03;
 const ATOMIC = ranges(
   [0, 2, ["address"]], // memory.atomic.notify and wait
+  [ATOMIC_FENCE, ATOMIC_FENCE, [1]], // reserved byte, no address
   [16, 78, ["address"]], // loads, stores and what does both
 );
 

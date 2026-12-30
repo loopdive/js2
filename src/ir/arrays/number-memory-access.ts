@@ -21,11 +21,21 @@ export interface NumberMemoryAccess {
 
 export interface NumberMemoryHost {
   readonly builder: IrFunctionBuilder;
-  readonly resolver?: { readonly sealedSites?: { readonly typedArrays: TypedArrayStructs } };
+  readonly resolver?: {
+    readonly sealedSites?: { readonly typedArrays: TypedArrayStructs };
+    readonly tableStorage?: TypedArrayStructs;
+  };
   /** Reads the name of a buffer: it throws before the declaration is evaluated. */
   readonly checkInitialized: (name: ts.Expression) => void;
   /** The typed array that is a value. */
   readonly lowerArray: (array: ts.Expression) => IrValueId;
+}
+
+/** A table has the same layout with or without specialization of the surrounding classes. */
+export function tableStorage({ resolver }: NumberMemoryHost): TypedArrayStructs {
+  const storage = resolver?.sealedSites?.typedArrays ?? resolver?.tableStorage;
+  if (!storage) throw new Error("Missing storage for a proven typed array");
+  return storage;
 }
 
 const F64 = irVal({ kind: "f64" });
@@ -40,14 +50,14 @@ export function reachMemory(
   memory: NumberMemory,
   host: NumberMemoryHost,
 ): (operation: (array: IrValueId) => void) => NumberMemoryAccess {
-  const { builder, resolver } = host;
+  const { builder } = host;
   if (memory.buffer) {
     const access = bufferAccess(array, memory.buffer, host);
     return () => access;
   }
   const value = host.lowerArray(array);
   if (!memory.struct) return () => typedArrayAccess(value, memory, builder);
-  const { open } = resolver!.sealedSites!.typedArrays;
+  const { open } = tableStorage(host);
   return (operation) =>
     typedArrayAccess(
       open(builder, value, memory, () => operation(value)),

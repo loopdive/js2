@@ -37,6 +37,7 @@ import { sloppyScriptOrError } from "../frontend/eval/script.js";
 import { realmCodeHolder, withRealmTexts } from "./realm-texts-in-files.js";
 import { REALM_CODE_FILE } from "../shared/contracts/realm-code-file.js";
 import { elideDeadCode } from "./prepared-dead-bindings.js";
+import { withRuntimeEval } from "./runtime-eval.js";
 import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inlined-evals.js";
@@ -388,6 +389,11 @@ const linearResults = new WeakMap<
   CompileResult,
   { readonly linear: CompileResult; readonly lacks: ReadonlySet<LinearOnlyStep> }
 >();
+/** The shared emission for comparisons of the same IR. Keep track of any independent-build optimizations it lacks. */
+export function sharedLinearEmission(result: CompileResult) {
+  const paired = linearResults.get(result);
+  return paired && { result: paired.linear, omittedSteps: [...paired.lacks] };
+}
 /**
  * (#9668) The program of `result`, compiled with `besideLinear`, for linear memory: what a compile with
  * `target: "linear"` and `laneWidth` answers. Undefined where such a compile goes another way, so it has to be made.
@@ -1181,9 +1187,8 @@ function presentAnalyzed(
 }
 
 /**
- * `elide`, `unlowerableBodies` and `pipeline` are test seams only: a test passes the identity to compare the gate's
- * verdict without the elision, "refuse" to compare the program's refusal without abort bodies, and (#8635) a pipeline
- * that compiles a library or a program on one. A program picks `"throw"` with the option `unsupportedCode`.
+ * Tests can disable elision, refuse abort bodies or supply a pipeline for a library or its program (#8635).
+ * A program picks `"throw"` with the option `unsupportedCode`.
  */
 export async function compile(
   source: string,
@@ -1196,14 +1201,17 @@ export async function compile(
   if (captured.fileName !== undefined && typeof captured.fileName !== "string")
     invalidRequest("fileName must be a string");
   const file = captured.fileName ?? "input.ts";
-  return present({ [file]: source }, file, captured, true, elide, unlowerableBodies, pipeline);
+  if (typeof source !== "string") invalidRequest(`source must be a string: ${file}`);
+  const prepared = await withRuntimeEval(source, file, captured);
+  return present({ [file]: source }, file, prepared, true, elide, unlowerableBodies, pipeline);
 }
-/** `located`: the user's places in what `unsupportedCode` throws and lists. No option, because options are data only. */
+/** Options are data only. Pass source locations for `unsupportedCode` and a test library pipeline separately. */
 export async function compileMulti(
   files: Record<string, string>,
   entryFile: string,
   options: Test262CompileOptions,
   located?: LocatePlace,
+  pipeline?: Pipeline,
 ): Promise<CompileResult> {
-  return present(files, entryFile, strictOptions(options), false, undefined, undefined, undefined, located);
+  return present(files, entryFile, strictOptions(options), false, undefined, undefined, pipeline, located);
 }

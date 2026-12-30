@@ -21,7 +21,9 @@ npm install -g @loopdive/js2
 js2wasm --version
 ```
 
-`js2wasm` is the command and `@loopdive/js2` is the npm package. If the
+The npm package `@loopdive/js2` provides two commands. This guide uses `js2wasm`
+to build WebAssembly. In this checkout, `js2` builds a [native executable](cli.md#--native)
+by default and requires clang 15 or newer. If the
 compiler cannot find the optional optimizer, it can still emit a module.
 See [optimization flags](cli.md#optimization-flags) for installation choices.
 
@@ -180,7 +182,8 @@ This table is for release 0.73.0.
 | `-O1` .. `-O4` | Optimizer level. The default is `-O3`. See step 1 for optimizer setup. |
 | `--no-optimize` | Skip the optimizer. |
 | `--wat` | Print the module as text and write no files. |
-| `--component` | Build a [WebAssembly component](cli.md#--component) as a standalone library or a WASI Preview 2 command. |
+| `--component` | Build a [WebAssembly component](cli.md#--component) as a standalone library or a WASI command (default 0.2). |
+| [`--wasi-version`](cli.md#--wasi-version) | Select `0.1`, `0.2`, `0.3` or `latest` with `--target wasi`. |
 | `--wit` | Write the WIT interface alongside the standalone module or component. |
 | `--emit-wat` | Also write the module as text, `add.wat`. |
 | `--mode production` | Set `process.env.NODE_ENV` to `"production"` at compile time. |

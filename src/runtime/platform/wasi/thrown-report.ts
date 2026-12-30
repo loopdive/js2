@@ -31,24 +31,28 @@ export function thrownReportBody(
   ];
   const unreadable = write(`${UNREADABLE}\n`);
   if (!reader) return { locals: [], body: unreadable, unreadable };
+  const length = (slot: number): Instr[] => [localGet(0), i32Const(slot), { op: "call", funcIdx: reader.open }];
+  const isOver = (least: number): Instr[] => [localTee(at.length), i32Const(least), { op: "i32.gt_s" }];
   /** Leaves whether the slot has a text of more than `least` units, which `at.length` then counts. */
-  const has = (slot: number, least: number): Instr[] => [
-    localGet(0),
-    i32Const(slot),
-    { op: "call", funcIdx: reader.open },
-    localTee(at.length),
-    i32Const(least),
-    { op: "i32.gt_s" },
-  ];
+  const has = (slot: number, least: number): Instr[] => [...length(slot), ...isOver(least)];
   const writeSlot: Instr[] = [localGet(at.length), i32Const(stream), { op: "call", funcIdx: reader.writeText }];
-  const { name, message, text } = THROWN_SLOT;
+  const { name, constructorName, message, text } = THROWN_SLOT;
+  /** An error without a `name` is called by its constructor's, as in `irThrownText`. */
+  const nameLength: Instr = {
+    op: "if",
+    blockType: { kind: "val", type: { kind: "i32" } },
+    then: [localGet(at.length)],
+    else: length(constructorName),
+  };
   return {
     locals,
     unreadable,
     body: [
       ...has(text, -1),
       ifEmpty<Instr>(writeSlot, [
-        ...has(name, 0),
+        ...has(name, -1),
+        nameLength,
+        ...isOver(0),
         ifEmpty<Instr>(
           [...writeSlot, ...has(message, 0), ifEmpty<Instr>([...write(": "), ...writeSlot])],
           [...has(message, -1), ifEmpty<Instr>(writeSlot, write(UNREADABLE))],

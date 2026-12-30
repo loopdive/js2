@@ -9,7 +9,7 @@ import { hashedKey, readBody } from "./wide-record-access.js";
 import { type WideLayout } from "./wide-record-layout.js";
 import { loadRow } from "./wide-record-values.js";
 import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
-import { tableKeyRead } from "./wide-record-tables.js";
+import { firstTableRead, tableKeyRead } from "./wide-record-tables.js";
 
 /** A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. */
 interface GeneralRead extends GeneralAccess {
@@ -19,7 +19,19 @@ interface GeneralRead extends GeneralAccess {
 const [OBJECT, KEY, KEY_PLACE] = [0, 1, 2];
 
 /** (object, key, place): Get of a literal key. */
-export function wideKeyReader(
+export function wideKeyReader(d: WideLayout, typeIdx: number, slow: number): WasmFunction<NeutralInstr> {
+  const { locals, body } = firstTableRead(d);
+  return {
+    name: "__read_wide_key",
+    typeIdx,
+    exported: false,
+    locals,
+    body: [body, get(OBJECT), get(KEY), get(KEY_PLACE), { op: "return_call", funcIdx: slow }],
+  };
+}
+
+/** Keep the general getter and the shape machinery out of the first probe's frame. */
+export function wideKeyFallback(
   d: WideLayout,
   typeIdx: number,
   calls: { readonly slot: number; readonly get: number },
@@ -33,8 +45,9 @@ export function wideKeyReader(
     { op: "call", funcIdx },
   ];
   const table = tableKeyRead(d, 3 + locals.length);
+  const access = { kind: "get", get: calls.get, receiver: OBJECT } as const;
   return {
-    name: "__read_wide_key",
+    name: "__module_cold_chunk_wide_key",
     typeIdx,
     exported: false,
     locals: [...locals, ...table.locals],
@@ -44,7 +57,7 @@ export function wideKeyReader(
         block([
           ...guardLiveRecord(d, OBJECT, at.owner),
           ...hashedKey(d, at),
-          ...readBody(d, at, calls, { kind: "get", get: calls.get, receiver: OBJECT }, remember),
+          ...readBody(d, at, calls, access, { found: remember, ...table.inherited }),
         ]),
       ],
       ask(general.index),

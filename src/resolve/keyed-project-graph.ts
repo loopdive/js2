@@ -5,9 +5,43 @@
 import * as path from "path";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { ModuleResolver } from "../resolve.js";
+import { virtualFilename } from "../shared/contracts/virtual-filename.js";
+
+/** A guest sees the original project boundary even if key collisions move the internal graph root. */
+export function projectGuestFilename(root: string, file: string): string | undefined {
+  return virtualFilename(path.relative(root, file).split(path.sep).join("/"));
+}
+
+/** Command and private CommonJS graphs share one guest root. A lookup alone never loads its target. */
+export function projectGuestPaths(
+  rootDir: string,
+  resolver: ModuleResolver,
+  dependencies?: { reserve(filename: string): void },
+) {
+  let canonical: string | undefined;
+  return (file: string, text?: string) => {
+    // Avoid a realpath and a wrapper walk for entries without path reads. Escapes need the scoped check.
+    if (text !== undefined && !/__filename|__dirname|resolve|\\u/.test(text)) return;
+    const root = (canonical ??= resolver.canonicalize(rootDir));
+    const filename = projectGuestFilename(root, file);
+    if (!filename) return;
+    const resolve = (relative: string) => {
+      // Check both the request and its destination after package and symlink resolution.
+      const candidate = path.posix.join(path.posix.dirname(filename.slice(1)), relative);
+      if (candidate === ".." || candidate.startsWith("../")) return;
+      const target = resolver.resolveRequire(relative, file);
+      const guest = target === null ? undefined : projectGuestFilename(root, target);
+      if (guest) dependencies?.reserve(guest);
+      return guest;
+    };
+    return { filename, resolve };
+  };
+}
 
 /** A resolved import graph in the shape the multi-file compilers take (see `keyedProjectGraph`). */
 export interface KeyedProjectGraph {
+  /** Private names for already linked dependencies outside the project. */
+  readonly dependencyFilenames?: ReadonlyMap<string, string>;
   /** Each file's source, keyed by its path from the virtual root (`./`-prefixed unless it starts with a dot). */
   readonly files: Record<string, string>;
   /** Canonical file path to its key in `files`. */

@@ -9,6 +9,8 @@ import {
   localSlotTable,
   i32Const as n,
   ifEmpty,
+  miss,
+  eqz,
   nullableRef,
   recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -26,17 +28,13 @@ import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { extendOwnDataRow } from "../startup/own-data-rows.js";
 import { boundRead } from "./receiver-written-values.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import { guardCompactFieldAbsence, scanOwnRecordKeys } from "./compact-record-access.js";
-import { loadValue, type RecordLayout } from "./compact-record-storage.js";
+import { readCompactPredicate, type CompactFields } from "./compact-record-access.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const miss: NeutralInstr = { op: "br_if", depth: 0 };
-const eqz: NeutralInstr = { op: "i32.eqz" };
 const ret: NeutralInstr = { op: "return" };
 type FieldTest = NonNullable<NativeReceiverSlots["fieldTest"]>;
-type CompactFields = { layout: RecordLayout; absent: number };
 
 export function checkedMap(
   { object, state }: NativeReceiverSlots,
@@ -44,7 +42,7 @@ export function checkedMap(
   map: number,
   ordinaryOnly = false,
   realmChecked = false,
-  decline = miss,
+  decline: NeutralInstr = miss,
   missingMap: NeutralInstr[] = [decline],
 ): NeutralInstr[] {
   const flagMask: NeutralInstr[] = ordinaryOnly ? [] : [n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }];
@@ -82,11 +80,12 @@ export function hintedPropertyCell(
   { propMap, propEntry, hashedString }: NativeReceiverSlots,
   at: { map: number; cell: number },
   key: number,
-  decline = miss,
+  decline: NeutralInstr = miss,
+  index = buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "sequence.length" }, n(1), { op: "i32.sub" }]),
 ): NeutralInstr[] {
   return [
     get(at.map),
-    ...buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "sequence.length" }, n(1), { op: "i32.sub" }]),
+    ...index,
     { op: "sequence.get", type: propMap },
     tee(at.cell),
     { op: "object.is_null" },
@@ -101,11 +100,12 @@ export function liveField(
   s: NativeReceiverSlots,
   at: { map: number; cell: number },
   key: number,
-  decline = miss,
+  decline: NeutralInstr = miss,
+  index?: NeutralInstr[],
 ): NeutralInstr[] {
   const { propEntry } = s;
   return [
-    ...hintedPropertyCell(s, at, key, decline),
+    ...hintedPropertyCell(s, at, key, decline, index),
     ...maskOwnDataEntryFlags(propEntry, at.cell),
     decline,
     get(at.cell),
@@ -258,8 +258,7 @@ function reader(
       get(1),
       { op: "object.is_null" },
       compactSlow,
-      ...scanOwnRecordKeys(d, owner, 1, (position) => [...loadValue(d, owner, position), { op: "br", depth: 2 }]),
-      ...guardCompactFieldAbsence(d, owner, 1, length, keyHash, compact.absent, 2),
+      ...readCompactPredicate(compact, owner, 1, length, keyHash, 2),
       n(0),
       ret,
     ]);
@@ -401,6 +400,7 @@ export function fuseFieldTests<M extends PhysicalModuleStorage<NeutralInstr>>(
           const consume = throughLocal || truth(store);
           if (
             (consume || valueTest(ops[i + 3]) || savedConsumer(ops, i + 3, valueTest, undefinedTest)) &&
+            (!consume || !compact?.unique || compact.unique.has(op.index)) &&
             !forcesMiss()
           ) {
             const target = consume ? (predicate ??= add(true)) : (value ??= add(false));

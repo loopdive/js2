@@ -49,22 +49,28 @@ function onPath(load: Load, file: string): { path: string; packaged: boolean }[]
     });
 }
 
-function findWasmOpt(load: Load): string | undefined {
+interface WasmOpt {
+  readonly path: string;
+  /** Only the platform package is known to be native. A PATH entry can be a script. */
+  readonly nativePackage: boolean;
+}
+
+function findWasmOpt(load: Load): WasmOpt | null {
   const file = process.platform === "win32" ? "wasm-opt.exe" : "wasm-opt";
   const found = onPath(load, file);
-  return (
-    found.find(({ packaged }) => !packaged)?.path ??
-    packagedExecutable(load, `@wasm-opt/${process.platform}-${process.arch}`, file) ??
-    found[0]?.path ??
-    packagedExecutable(load, "binaryen", "wasm-opt", [`file://${process.cwd()}/`, import.meta.url])
-  );
+  const own = found.find(({ packaged }) => !packaged)?.path;
+  if (own) return { path: own, nativePackage: false };
+  const native = packagedExecutable(load, `@wasm-opt/${process.platform}-${process.arch}`, file);
+  if (native) return { path: native, nativePackage: true };
+  const path =
+    found[0]?.path ?? packagedExecutable(load, "binaryen", "wasm-opt", [`file://${process.cwd()}/`, import.meta.url]);
+  return path ? { path, nativePackage: false } : null;
 }
 
 // Probing a package spawns a process; binaryen's JavaScript build alone takes
 // 290 ms to print its version. PATH is the only input that changes within a
 // process (tests put a fake wasm-opt there), so it is the key (#6478).
-// `path: null` = looked up under that PATH, nothing usable found.
-let resolved: { envPath: string | undefined; path: string | null } | undefined;
+let resolved: { envPath: string | undefined; tool: WasmOpt | null } | undefined;
 
 /**
  * The wasm-opt executable to run, looked up once per process and PATH:
@@ -79,12 +85,14 @@ let resolved: { envPath: string | undefined; path: string | null } | undefined;
  *      else the one beside js2, for a run from another folder with a Node that is
  *      too old for the native build (#9826).
  */
-export function resolveWasmOptPath(): string | null {
+export function resolveWasmOpt(): WasmOpt | null {
   const load = getSyncNodeLoader();
   if (!load) return null;
   const envPath = process.env.PATH;
-  if (resolved === undefined || resolved.envPath !== envPath) {
-    resolved = { envPath, path: findWasmOpt(load) ?? null };
-  }
-  return resolved.path;
+  if (!resolved || resolved.envPath !== envPath) resolved = { envPath, tool: findWasmOpt(load) };
+  return resolved.tool;
+}
+
+export function resolveWasmOptPath(): string | null {
+  return resolveWasmOpt()?.path ?? null;
 }

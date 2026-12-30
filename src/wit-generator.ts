@@ -40,24 +40,29 @@ export interface WitGeneratorOptions {
 }
 
 interface WitRecord {
+  flags?: boolean;
   name: string;
   fields: { name: string; type: string }[];
 }
 
 interface WitVariant {
+  enumeration?: boolean;
   name: string;
   cases: { name: string; type?: string }[];
 }
 
 interface WitFunc {
+  types?: ReadonlySet<string>;
+  async?: boolean;
   name: string;
   params: { name: string; type: string }[];
   result: string | null;
 }
 
 interface WitImportFunc extends WitFunc {
-  sourceModule: string;
-  sourceName: string;
+  group?: string;
+  sourceModule?: string;
+  sourceName?: string;
   capability?: PlatformCapabilityRequirement;
 }
 
@@ -128,6 +133,35 @@ export function generateWit(ast: TypedAST, options?: WitGeneratorOptions): strin
   return renderWitWorld(packageName, worldName, records, funcs, importResources, importFuncs);
 }
 
+export function qualifiedWitInterface(group: string) {
+  const match = /^([^/]+)\/([^/@]+)(@.+)?$/.exec(group);
+  if (!match) return;
+  const pkg = match[1]! + (match[3] ?? "");
+  if (preparedWitPackage(pkg) && preparedWitIdentifier(match[2]!)) return { pkg, name: match[2]! };
+}
+
+function typeLines(declarations: readonly (WitRecord | WitVariant)[]) {
+  const lines: string[] = [];
+  for (const rec of declarations) {
+    if ("fields" in rec) {
+      lines.push(`  ${rec.flags ? "flags" : "record"} ${rec.name} {`);
+      for (const field of rec.fields) lines.push(`    ${field.name}${rec.flags ? "" : ": " + field.type},`);
+    } else {
+      lines.push(`  ${rec.enumeration ? "enum" : "variant"} ${rec.name} {`);
+      for (const item of rec.cases) lines.push(`    ${item.name}${item.type ? "(" + item.type + ")" : ""},`);
+    }
+    lines.push("  }");
+    lines.push("");
+  }
+
+  return lines;
+}
+
+// A named type must be declared in each interface that uses it.
+function interfaceTypes(records: readonly (WitRecord | WitVariant)[], functions: readonly WitFunc[]) {
+  return records.filter((rec) => functions.some((fn) => fn.types?.has(rec.name)));
+}
+
 export function renderWitWorld(
   packageName: string,
   worldName: string,
@@ -135,6 +169,8 @@ export function renderWitWorld(
   funcs: readonly WitFunc[],
   importResources: ReadonlySet<string> = new Set(),
   importFuncs: readonly WitImportFunc[] = [],
+  exportedResources: ReadonlySet<string> = new Set(),
+  owners: ReadonlyMap<string, string> = new Map(),
 ): string {
   const lines: string[] = [];
   lines.push(`package ${packageName};`);
@@ -142,28 +178,43 @@ export function renderWitWorld(
   lines.push(`world ${worldName} {`);
 
   for (const resource of importResources) {
-    lines.push(`  resource ${resource};`);
+    if (!owners.has(resource) || owners.get(resource) === "$root") lines.push(`  resource ${resource};`);
   }
   if (importResources.size > 0 && (records.length > 0 || importFuncs.length > 0 || funcs.length > 0)) {
     lines.push("");
   }
 
-  for (const rec of records) {
-    if ("fields" in rec) {
-      lines.push(`  record ${rec.name} {`);
-      for (const field of rec.fields) lines.push(`    ${field.name}: ${field.type},`);
-    } else {
-      lines.push(`  variant ${rec.name} {`);
-      for (const item of rec.cases) lines.push(`    ${item.name}${item.type ? "(" + item.type + ")" : ""},`);
-    }
-    lines.push("  }");
-    lines.push("");
-  }
-
-  // Emit compiled module imports
-  for (const func of importFuncs) {
+  const rootFunctions = [...importFuncs.filter((fn) => !fn.group), ...(exportedResources.size ? [] : funcs)];
+  lines.push(
+    ...typeLines(
+      exportedResources.size || importFuncs.some((f) => f.group) ? interfaceTypes(records, rootFunctions) : records,
+    ),
+  );
+  const signature = (func: WitFunc) => {
     const params = func.params.map((p) => `${p.name}: ${p.type}`).join(", ");
-    const returnPart = func.result ? ` -> ${func.result}` : "";
+    const result = func.result ? ` -> ${func.result}` : "";
+    return `${func.name}: ${func.async ? "async " : ""}func(${params})${result};`;
+  };
+  const packages = new Map<string, string[]>();
+  const groups = new Set(importFuncs.flatMap((f) => (f.group ? [f.group] : [])));
+  for (const group of groups) {
+    const functions = importFuncs.filter((fn) => fn.group === group);
+    const definition = [
+      ...Array.from(importResources)
+        .filter((n) => owners.get(n) === group)
+        .map((n) => `  resource ${n};`),
+      ...typeLines(interfaceTypes(records, functions)),
+      ...functions.map((fn) => "  " + signature(fn)),
+    ].map((line) => (line ? "  " + line : ""));
+    const dep = qualifiedWitInterface(group);
+    if (dep) {
+      lines.push(`  import ${group};`);
+      if (!packages.has(dep.pkg)) packages.set(dep.pkg, []);
+      packages.get(dep.pkg)!.push(`  interface ${dep.name} {`, ...definition, "  }");
+    } else lines.push(`  import ${group}: interface {`, ...definition, "  }");
+  }
+  for (const func of importFuncs) {
+    if (func.group) continue;
     if (func.capability) {
       lines.push(
         `  /// Capability: ${func.capability.abiNamespace}@${func.capability.abiVersion}`,
@@ -171,25 +222,27 @@ export function renderWitWorld(
         `  /// Selected provider: ${func.capability.selectedProviders.join(", ")}`,
       );
       lines.push(`  /// Core provider import: ${func.sourceModule}.${func.sourceName}`);
-    } else {
+    } else if (func.sourceModule !== undefined) {
       lines.push(`  /// Core import: ${func.sourceModule}.${func.sourceName}`);
     }
-    lines.push(`  import ${func.name}: func(${params})${returnPart};`);
+    lines.push("  import " + signature(func));
   }
   if (importFuncs.length > 0 && funcs.length > 0) {
     lines.push("");
   }
 
-  // Emit exported functions
-  for (const func of funcs) {
-    const params = func.params.map((p) => `${p.name}: ${p.type}`).join(", ");
-    const returnPart = func.result ? ` -> ${func.result}` : "";
-    lines.push(`  export ${func.name}: func(${params})${returnPart};`);
-  }
+  if (exportedResources.size) {
+    lines.push("  export objects: interface {");
+    for (const resource of exportedResources) lines.push(`    resource ${resource};`);
+    for (const line of typeLines(interfaceTypes(records, funcs))) lines.push(line ? "  " + line : "");
+    for (const func of funcs) lines.push("    " + signature(func));
+    lines.push("  }");
+  } else for (const func of funcs) lines.push("  export " + signature(func));
 
   lines.push("}");
   lines.push("");
 
+  for (const [pkg, interfaces] of packages) lines.push(`package ${pkg} {`, ...interfaces, "}", "");
   return lines.join("\n");
 }
 
@@ -521,6 +574,8 @@ const WIT_KEYWORDS = new Set([
 const KNOWN_IMPORT_PARAM_NAMES = new Map<string, string[]>([
   ["wasi_snapshot_preview1.fd_write", ["fd", "iovs", "iovs-len", "nwritten"]],
   ["wasi_snapshot_preview1.fd_read", ["fd", "iovs", "iovs-len", "nread"]],
+  ["wasi_snapshot_preview1.fd_pread", ["fd", "iovs", "iovs-len", "offset", "nread"]],
+  ["wasi_snapshot_preview1.fd_pwrite", ["fd", "iovs", "iovs-len", "offset", "nwritten"]],
   ["wasi_snapshot_preview1.proc_exit", ["code"]],
   ["wasi_snapshot_preview1.random_get", ["buf", "buf-len"]],
   ["wasi_snapshot_preview1.poll_oneoff", ["in", "out", "nsubscriptions", "nevents"]],

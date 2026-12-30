@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
-import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
+  asEq,
   i32Const as n,
   i32Local,
+  ifEmpty,
   localGet as get,
   localSet as set,
   localSlotTable,
@@ -13,29 +14,36 @@ import {
   nullableRef,
   objectAs,
   objectIs,
-  recordGet,
 } from "./emit-idioms.js";
 import { unequalKeyHash } from "./hashed-own-absence.js";
 import { searchByIdentity } from "./object-key-bodies.js";
-import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
-import { HASHED_STRING_HASH_FIELD, type NativeStringLayout } from "./string-layouts.js";
+import { admitOrdinaryTable } from "./ordinary-data-groups.js";
+import { admitPlainObject, entryFlag, hasOnlyArrayLength, passedObject } from "./plain-own-entries.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, PLAIN_MARKS } from "./ordinary-object-descriptor-common.js";
+import {
+  flatStringField,
+  flatStringStart,
+  NATIVE_STR_FIELD_LEN,
+  HASHED_STRING_HASH_FIELD,
+  type NativeStringLayout,
+} from "./string-layouts.js";
 
 /** What `js.object.try-array-has-own` answers where the general lookup has to. */
 export const UNKNOWN_OWN_KEY = 2;
 
 /**
- * (#9695) `js.object.try-array-has-own(object, key)`: 1 where an array has an own property of the name, 0 where it has
- * none, else {@link UNKNOWN_OWN_KEY}. The key has to be a text that knows its hash and begins with no digit: an array
- * keeps its elements outside of its table.
+ * (#9695) `js.object.try-array-has-own(object, key)`: 1 where a plain object or array owns the name, 0 where it has
+ * none, else {@link UNKNOWN_OWN_KEY}. The key has to be a text that knows its hash and, for arrays alone,
+ * cannot be an index. Ordinary objects hold even numeric names in their table.
  */
 export function buildArrayOwnKeyTest(
   d: BuiltinFunctionPrototypeOperands,
   { nativeStrDataTypeIdx }: Pick<NativeStringLayout, "nativeStrDataTypeIdx">,
+  lengthKey: readonly NeutralInstr[],
 ): BuiltinFunctionDefinition {
-  const [OBJECT, KEY] = [0, 1];
+  const KEY = 1;
   const { at, locals } = localSlotTable(2, {
-    array: { name: "array", type: nullableRef(d.objectTypeIdx) },
+    owner: { name: "owner", type: nullableRef(d.objectTypeIdx) },
     key: { name: "name", type: nullableRef(d.hashedStringType) },
     map: { name: "map", type: nullableRef(d.mapTypeIdx) },
     entry: { name: "entry", type: nullableRef(d.entryTypeIdx) },
@@ -47,11 +55,7 @@ export function buildArrayOwnKeyTest(
   });
   const unknown: NeutralInstr = { op: "br_if", depth: 0 };
   const unless: NeutralInstr[] = [{ op: "i32.eqz" }, unknown];
-  const operand = (index: number, type: number, into: number): NeutralInstr[] => [
-    ...[get(index), { op: "value.to_object" } as const, objectIs(type), ...unless],
-    ...[get(index), { op: "value.to_object" } as const, objectAs(type), set(into)],
-  ];
-  const name = (field: number): NeutralInstr[] => [get(at.key), recordGet(d.hashedStringType, field)];
+  const length = flatStringField(at.key, d.hashedStringType, NATIVE_STR_FIELD_LEN);
   return {
     locals,
     body: [
@@ -59,26 +63,41 @@ export function buildArrayOwnKeyTest(
         op: "block",
         blockType: { kind: "empty" },
         body: [
-          ...operand(OBJECT, d.objectTypeIdx, at.array),
-          get(at.array),
-          recordGet(d.objectTypeIdx, OBJECT_FIELD.flags),
-          n(flags.arrayExotic | BUILTIN_IDENTITY_ONLY_FLAG),
-          { op: "i32.and" },
-          n(flags.arrayExotic),
-          { op: "i32.ne" },
-          unknown,
-          ...operand(KEY, d.hashedStringType, at.key),
-          ...[...name(HASHED_STRING_HASH_FIELD), tee(at.hash), ...unless],
-          ...[...name(0), ...unless],
-          ...[...name(2), ...name(1), { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx } as const],
-          ...[n(48), { op: "i32.sub" } as const, n(10), { op: "i32.lt_u" } as const, unknown],
-          get(at.array),
-          recordGet(d.objectTypeIdx, OBJECT_FIELD.props),
-          tee(at.map),
-          { op: "sequence.length" },
-          n(1),
-          { op: "i32.sub" },
-          tee(at.mask),
+          ...admitPlainObject(d, at.owner, passedObject(0), PLAIN_MARKS | flags.arrayExotic),
+          ...passedObject(KEY),
+          objectIs(d.hashedStringType),
+          ...unless,
+          ...passedObject(KEY),
+          objectAs(d.hashedStringType),
+          set(at.key),
+          ...flatStringField(at.key, d.hashedStringType, HASHED_STRING_HASH_FIELD),
+          tee(at.hash),
+          ...unless,
+          ...hasOnlyArrayLength(d, at.owner, [
+            ...length,
+            { op: "i32.eqz" },
+            { op: "br_if", depth: 1 },
+            ...flatStringStart(at.key, d.hashedStringType),
+            { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx },
+            n(48),
+            { op: "i32.sub" },
+            n(10),
+            { op: "i32.lt_u" },
+            { op: "br_if", depth: 1 },
+          ]),
+          ifEmpty([
+            ...length,
+            n("length".length),
+            { op: "i32.ne" },
+            ifEmpty([n(0), { op: "return" }]),
+            // A distinct string may still spell "length". Only identity proves a hit here.
+            get(at.key),
+            ...asEq(...lengthKey),
+            { op: "object.same" },
+            ifEmpty([n(1), { op: "return" }]),
+          ]),
+          ...admitOrdinaryTable(d, at.owner, at.map, at.mask),
+          get(at.mask),
           get(at.hash),
           { op: "i32.and" },
           set(at.slot),
@@ -86,11 +105,9 @@ export function buildArrayOwnKeyTest(
             { ...at, entryType: d.entryTypeIdx, mapType: d.mapTypeIdx },
             [get(at.key)],
             [
-              get(at.entry),
-              recordGet(d.entryTypeIdx, PROP_ENTRY_FIELD.flags),
-              n(flags.tombstone),
-              { op: "i32.and" },
-              { op: "i32.eqz" },
+              ...entryFlag(d, at, flags.moduleBinding | flags.tombstone),
+              { op: "br_if", depth: 3 },
+              n(1),
               { op: "return" },
             ],
             unequalKeyHash(d, at, 2),

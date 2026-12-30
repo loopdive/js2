@@ -4,6 +4,7 @@
 // neutral program gets addresses in linear memory and `JSValue`s for its references. `function-places.ts`
 // says where its functions are.
 
+import type { StartupProjection, StartupExtension } from "../../wasm/physical/startup-records.js";
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef, GlobalDef, MemoryDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
 import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
@@ -25,7 +26,7 @@ import { CallGraph } from "./call-graph.js";
 import { Collector } from "./collector.js";
 import { DeclaredTypes } from "./declared-types.js";
 import { handOutPasses, helperModule } from "./divided-loops.js";
-import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
+import { evaluateStartup, type LeftCode, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
 import { FreeRecords } from "./free-records.js";
 import { I32, i32, readGlobal, textOf } from "./emit.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
@@ -38,7 +39,7 @@ import { keepsObjects } from "./kept-objects.js";
 import { type LibraryPart, NO_LIBRARY } from "./library-part.js";
 import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
-import { PAGE_SIZE, pagesOf } from "./memory-image.js";
+import { nonZeroSegments, PAGE_SIZE, pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
@@ -55,6 +56,7 @@ const MAX_PAGES = 1 << 16;
 
 /** What the module begins with. */
 interface LinearStart {
+  readonly projection?: StartupProjection;
   /** Runs its top-level code now (#9024). */
   readonly start?: StartModule;
   /** Only with `start`, which makes columns of the code: whether they keep positions for a source map. */
@@ -72,14 +74,20 @@ interface LinearStart {
  */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
-  { start, keepsPositions = false, reserved, nestedCalls = false, library }: LinearStart = {},
+  { start, projection, keepsPositions = false, reserved, nestedCalls = false, library }: LinearStart = {},
 ): WithBodies<M, Instr> | Packed<WithBodies<M, Instr>> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length)
     throw new Error("linear backend: a program with objects cannot have an import or a table");
   const [own] = program.memories;
   const first = own ? own.min * PAGE_SIZE : (reserved ?? FIRST_ADDRESS);
-  const lowering = new ModuleLowering(program, nestedCalls, Math.max(first, sharedAreaEnd(program)), library);
+  const lowering = new ModuleLowering(
+    program,
+    nestedCalls,
+    Math.max(first, sharedAreaEnd(program)),
+    library,
+    projection,
+  );
   const lowered = { ...program, ...lowering.lower() };
   return start ? evaluateStartup(packModule(lowered, keepsPositions), lowering, start) : lowered;
 }
@@ -149,6 +157,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
   readonly #helpers = new Map<string, number>();
+  readonly rootVisitors = new Set<number>();
   readonly #variables = new Map<string, number>();
   readonly #library: LibraryPart;
   /** The program's own globals, until the library's part of the module is complete. */
@@ -162,7 +171,13 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   /** Writes the helpers that library code asks for: their code may name entries of the program, which have no place yet. */
   #waiting: (() => void)[] | undefined;
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, nested: boolean, reserved: number, library = NO_LIBRARY) {
+  constructor(
+    program: PhysicalModuleStorage<NeutralInstr>,
+    nested: boolean,
+    reserved: number,
+    library = NO_LIBRARY,
+    private readonly projection?: StartupProjection,
+  ) {
     this.#program = program;
     this.#library = library;
     this.#waiting = library.functions ? [] : undefined;
@@ -185,7 +200,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const keeps = nested || keepsObjects(program, this.types, calls);
     // What the host calls while a function runs may keep objects behind those of the function.
     const tidy = nested ? new Set<number>() : tidyFunctions(program, this.types, calls, free);
-    this.allocating = new AllocatingCode(program, this.types, tidy);
+    this.allocating = new AllocatingCode(program, this.types, calls, tidy);
     this.#atEnd = memoryAtEnds(program, this.types, calls, tidy, this.allocating);
     this.loopFields = new LoopFields(program, this.types, calls);
     this.#host = new HostRegions(
@@ -216,8 +231,10 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const functions = () => [...lowered, ...this.#added.slice(helpers)];
     const all = () => ({ types: this.#output.types, functions: functions() });
     const shares = handOutPasses(lowered, all, this);
-    const end = this.#allocator.used ? this.#allocator.firstEnd : this.#image.end;
-    const memory: MemoryDef = { min: pagesOf(end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
+    const memory: MemoryDef = {
+      min: pagesOf(this.#memoryEnd(this.#image.end)),
+      ...(shares.length && { max: MAX_PAGES, shared: true }),
+    };
     if (shares.length) exports.push({ name: HELPERS_MEMORY, desc: { kind: "memory", index: 0 } });
     return {
       ...this.#output,
@@ -286,18 +303,48 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   }
 
   /** The regions of the started program have ended: their globals are not among these and begin anew. */
-  state(memory: ArrayBuffer, global: (index: number) => number | bigint, room: number): ProgramState | undefined {
-    const heap = new LiveHeap(this.types, this.layouts, memory, this.#image.start, this.#image.end);
-    const globals = new Map<number, number | bigint>();
-    for (const { mutable, index, type } of this.#globals)
-      if (mutable) globals.set(index, heap.value(type, global(index)));
-    const image = heap.image(room);
+  state(
+    memory: ArrayBuffer,
+    global: (index: number) => number | bigint,
+    code: LeftCode,
+    room: number,
+  ): ProgramState | undefined {
+    const trace = (extensions?: ReadonlyMap<number, StartupExtension>) => {
+      const heap = new LiveHeap(this.types, this.layouts, memory, this.#image.start, this.#image.end, extensions);
+      const globals = new Map<number, number | bigint>();
+      for (const { mutable, index, type } of this.#globals)
+        if (mutable)
+          globals.set(index, heap.value(type, code.globals.has(index) ? global(index) : this.types.zero(type)));
+      for (const integer of code.integers) heap.integer(integer);
+      // The records of a list are static, so their addresses stay.
+      for (const index of this.#caches.globals) {
+        heap.integer(global(index));
+        globals.set(index, global(index));
+      }
+      const image = heap.image(room);
+      return { heap, globals, image };
+    };
+    let { heap, globals, image } = trace();
+    if (image && this.projection) {
+      const changes = heap.project(this.projection, (index) => {
+        const { read, type } = this.#globals[index]!;
+        if (!this.types.isReference(type)) return;
+        return read.op === "i32.const" || read.op === "i64.const" ? heap.referenceAddress(read.value) : undefined;
+      });
+      if (changes.size) {
+        const projected = trace(changes);
+        if (projected.image) ({ globals, image } = projected);
+      }
+    }
     if (!image) return undefined;
     if (this.#allocator.pointer !== undefined) globals.set(this.#allocator.pointer, image.length);
     for (const [index, value] of this.#collector.startingAt(image.length)) globals.set(index, value);
-    // The records of a list are static, so their addresses stay.
-    for (const index of this.#caches.globals) globals.set(index, global(index));
-    return { image, globals };
+    const dataSegments = nonZeroSegments(image, this.#image.start);
+    return { dataSegments, memoryEnd: this.#memoryEnd(image.length), globals };
+  }
+  /** Where the memory has to end at least when the program starts with objects up to `objectsEnd`. */
+  #memoryEnd(objectsEnd: number): number {
+    return this.#allocator.used ? Math.max(this.#allocator.firstEnd, objectsEnd) : objectsEnd;
   }
 
   /** What the host gets: a function that allocates gives its memory back. */
@@ -305,7 +352,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
     if (desc.kind !== "func") return desc;
     const callee = this.callee(desc.index);
-    return { ...desc, index: this.#allocator.used ? this.#host.entry(name, callee) : callee.index };
+    if (!this.#allocator.used) return { ...desc, index: callee.index };
+    const { body } = this.#program.functions[physicalFunctionIndex(this.#program, desc.index)]!;
+    return { ...desc, index: this.#host.entry(name, callee, this.allocating.makesNothing(body)) };
   }
 
   #function(name: string, signature: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): WasmFunction {
@@ -332,6 +381,11 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#globalsBehindLibrary = globals.length - this.#library.globals;
     globals.push(...this.#ownGlobals);
     for (const write of waiting) write();
+  }
+  rootVisitor(...helper: Parameters<ModuleSink["helper"]>): number {
+    const index = this.helper(...helper);
+    this.rootVisitors.add(index);
+    return index;
   }
   variable(name: string, init: number): number {
     let index = this.#variables.get(name);

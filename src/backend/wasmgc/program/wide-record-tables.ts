@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9683) The search for a literal key in the property table of an object that is no wide record, or of a function.
+// (#9683, #10353) Literal reads from an ordinary table on the object, its prototype or a function.
 import {
   i32Const as n,
   i32Local,
@@ -14,13 +14,16 @@ import {
   objectIs,
   recordGet,
   eqz,
+  miss,
   block,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
+import { guardOrdinaryObject } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { searchByIdentity } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD as E } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { liveField } from "./literal-field-tests.js";
 import { hashOf, type WideLayout } from "./wide-record-layout.js";
 
 const and = { op: "i32.and" } as const;
@@ -36,12 +39,16 @@ export const tableLocals = (d: WideLayout) => ({
 export type TableLocals = Record<keyof ReturnType<typeof tableLocals>, number>;
 
 /** Leaves where the object in `owner` has no table. */
-export const loadTable = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
+const loadMap = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
   get(at.owner),
   recordGet(d.object, O.props),
   tee(at.map),
   { op: "object.is_null" },
-  { op: "br_if", depth: 0 },
+  miss,
+];
+
+export const loadTable = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
+  ...loadMap(d, at),
   get(at.map),
   { op: "sequence.length" },
   n(1),
@@ -80,7 +87,47 @@ export const flagsAre = (
 /** The block's end is the general operation: out of `hit`, the loop, its block and the block around them. */
 export const GENERAL = 3;
 
-/** Returns the value of an own data property from the table of an object or of a function. */
+/** An absent own key can use its last slot in the prototype. A hint miss proves nothing. */
+function inheritedData(d: WideLayout, at: TableLocals) {
+  return {
+    parent: at.owner,
+    probe: block([
+      ...guardOrdinaryObject({ objectType: d.object, stringWrapperType: d.stringWrapper }, at.owner, miss),
+      ...loadMap(d, at),
+      ...liveField(d, { map: at.map, cell: at.entry }, KEY),
+      { op: "return" },
+    ]),
+  };
+}
+
+const firstSlot = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
+  get(KEY),
+  objectAs(d.hashedString),
+  hashOf(d),
+  get(at.mask),
+  and,
+];
+
+/** A wide record publishes its table only after retiring its shape. A miss can
+ * still be a live record, a collision or an accessor, so leave all inputs alone. */
+export function firstTableRead(d: WideLayout) {
+  const { at, locals } = localSlotTable(3, tableLocals(d));
+  const body = block([
+    get(OBJECT),
+    objectIs(d.object),
+    eqz,
+    miss,
+    get(OBJECT),
+    objectAs(d.object),
+    set(at.owner),
+    ...loadTable(d, at),
+    ...liveField(d, { map: at.map, cell: at.entry }, KEY, miss, firstSlot(d, at)),
+    { op: "return" },
+  ]);
+  return { locals, body };
+}
+
+/** The two alternatives in the literal reader share the same scratch locals. */
 export function tableKeyRead(d: WideLayout, first: number) {
   const { at, locals } = localSlotTable(first, tableLocals(d));
   const root = d.records?.closure?.root;
@@ -106,16 +153,13 @@ export function tableKeyRead(d: WideLayout, first: number) {
         ];
   return {
     locals,
+    inherited: inheritedData(d, at),
     body: block([
       get(OBJECT),
       objectIs(d.object),
       ifEmpty<NeutralInstr>([get(OBJECT), objectAs(d.object), set(at.owner)], functionTable),
       ...loadTable(d, at),
-      get(KEY),
-      objectAs(d.hashedString),
-      hashOf(d),
-      get(at.mask),
-      and,
+      ...firstSlot(d, at),
       set(at.slot),
       searchTable(d, at, [
         ...flagsAre(d, at, flags.accessor | flags.tombstone, 0, GENERAL),

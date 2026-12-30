@@ -13,14 +13,17 @@ const flatLocal = ({ nativeStrTypeIdx }: FlatStringLayout): LocalDef => ({
   type: { kind: "ref_null", typeIdx: nativeStrTypeIdx },
 });
 
-/** The unit of the string in `FLAT` at `INDEX`, one of its indices. */
-const unitInRange = ({ nativeStrTypeIdx, nativeStrDataTypeIdx }: FlatStringLayout): NeutralInstr[] => [
-  { op: "local.get", index: FLAT },
+/** The unit at a proven index of a flat string, or the first unit when no index is needed. */
+export const unitInRange = (
+  { nativeStrTypeIdx, nativeStrDataTypeIdx }: FlatStringLayout,
+  flat = FLAT,
+  index = true,
+): NeutralInstr[] => [
+  { op: "local.get", index: flat },
   { op: "record.get", type: nativeStrTypeIdx, field: DATA },
-  { op: "local.get", index: FLAT },
+  { op: "local.get", index: flat },
   { op: "record.get", type: nativeStrTypeIdx, field: OFF },
-  { op: "local.get", index: INDEX },
-  { op: "i32.add" },
+  ...(index ? ([{ op: "local.get", index: INDEX }, { op: "i32.add" }] as const) : []),
   { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx, inBounds: true },
 ];
 

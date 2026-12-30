@@ -44,30 +44,43 @@ import {
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { NUMBER_OF_NUMERIC_HELPER } from "../program/dynamic-realm-calls.js";
 import { REALM_STRING_FUNCTIONS } from "../program/realm-string-function-contracts.js";
+import { IS_ARRAY_HELPER } from "../program/dynamic-array-species.js";
 import { objectStaticHelper, readsEveryArgument } from "../program/dynamic-object-statics.js";
 import {
   identityOnlyKeyRefusal,
   isNativeStringStatic,
   nativeConstantStatic,
+  nativeLength,
   nativeObjectStatic,
   realmConstructorId,
   WRAPPER_CONVERSIONS,
 } from "../program/builtin-prototype-keys.js";
 
 /**
- * The catalog entry named by an Object static call whose receiver meets the supplied binding check.
+ * Direct calls to Object statics and Array.isArray with a proven receiver.
  * Call lowering requires the writable member to fold. A property demand may include calls through a mutable member.
  * (#8532) A spread argument makes it a call through the member's value, whose arguments are counted at run time.
  */
+function realmStaticCall(call: ts.CallExpression, acceptsReceiver: (identifier: ts.Identifier) => boolean) {
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
+  const receiver = callee.expression;
+  if (callee.questionDotToken || call.questionDotToken || hasSpreadArgument(call)) return undefined;
+  if (receiver.text === "Array" && callee.name.text === "isArray") {
+    const length = nativeLength(receiver.text, callee.name.text);
+    return length !== undefined && acceptsReceiver(receiver) ? { helper: IS_ARRAY_HELPER, length } : undefined;
+  }
+  const object =
+    receiver.text === "Object" && acceptsReceiver(receiver) ? nativeObjectStatic(callee.name.text) : undefined;
+  return object && { object, helper: objectStaticHelper(object.name), length: object.length };
+}
+
+/** Only Object statics can demand descriptors or source properties. */
 export function nativeObjectStaticCall(
   call: ts.CallExpression,
   acceptsReceiver: (identifier: ts.Identifier) => boolean,
-): ReturnType<typeof nativeObjectStatic> {
-  const callee = call.expression;
-  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
-  if (callee.expression.text !== "Object" || callee.questionDotToken || call.questionDotToken) return undefined;
-  if (hasSpreadArgument(call)) return undefined;
-  return acceptsReceiver(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
+) {
+  return realmStaticCall(call, acceptsReceiver)?.object;
 }
 
 /**
@@ -93,7 +106,7 @@ export function objectTagCallReceiver(call: ts.CallExpression): ts.Identifier | 
 /**
  * (#7350 B3a, #7574) What `receiver`, the unchanged global of a realm constructor, reads: nothing where it is the
  * receiver of a form the front end folds (`folded`): a constant it holds (`realmConstantRead`), or in callee position,
- * a native `Object` static's call (`nativeObjectStaticCall`) or the object tag (`objectTagCallReceiver`). Any other
+ * a native static call (`realmStaticCall`) or the object tag (`objectTagCallReceiver`). Any other
  * position (an argument, an operand, `Object.prototype` passed anywhere) is a read of the value; (#7580) where it is
  * the object of a member access, `member` names the key (`Object.defineProperty` read as a value, `X.prototype`).
  */
@@ -113,7 +126,7 @@ export function realmReceiverRead(
     ts.isCallExpression(call) &&
     call.expression === callee &&
     (callee === access
-      ? nativeObjectStaticCall(call, globals.foldsBuiltinMember) !== undefined ||
+      ? realmStaticCall(call, globals.foldsBuiltinMember) !== undefined ||
         answersRealmNumber(call, globals.foldsBuiltinMember)
       : objectTagCallReceiver(call) === receiver);
   return { ...read, folded };
@@ -464,7 +477,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     globals.isPristineGlobal(member.expression)
   )
     return true;
-  return nativeObjectStaticCall(call, globals.foldsBuiltinMember) !== undefined;
+  return realmStaticCall(call, globals.foldsBuiltinMember) !== undefined;
 }
 
 /**
@@ -518,18 +531,18 @@ export function tryLowerRealmStaticCall(call: ts.CallExpression, host: FunctionO
   if (!createsFunctionObjects(host)) return null;
   const ofNumber = numberStringFunctionCall(call, host.foldsBuiltinMember);
   if (ofNumber !== undefined) return lowerRealmStringFunctionCall(call, host, ofNumber);
-  const native = nativeObjectStaticCall(call, host.foldsBuiltinMember);
+  const native = realmStaticCall(call, host.foldsBuiltinMember);
   if (!native) return null;
-  const { name, length } = native;
-  const refused = identityOnlyTargetRefusal(call, name, host);
+  const { object, helper, length } = native;
+  const refused = object && identityOnlyTargetRefusal(call, object.name, host);
   if (refused !== undefined)
     throw new IrUnsupportedError("call-resolution-unsupported", "build", `ir/from-ast: ${refused} (${host.funcName})`);
   const values = call.arguments.map((argument) =>
-    dynamicStoreOperand(host.lowerExpression(argument), argument, host, "Object static argument"),
+    dynamicStoreOperand(host.lowerExpression(argument), argument, host, "realm static argument"),
   );
   const args = Array.from(
-    { length: readsEveryArgument(name) ? Math.max(length, values.length) : length },
+    { length: object && readsEveryArgument(object.name) ? Math.max(length, values.length) : length },
     (_, index) => values[index] ?? host.builder.emitDynUndefined(JS_TAG_IDS.Undefined),
   );
-  return host.builder.emitCall(irRuntimeFuncRef(objectStaticHelper(name)), args, irDynamic());
+  return host.builder.emitCall(irRuntimeFuncRef(helper), args, irDynamic());
 }

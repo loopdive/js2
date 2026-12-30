@@ -3,6 +3,7 @@
 // compile itself is opt-in work (`pnpm run dogfood:acorn-prepared`): it takes minutes.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { loadInputs } from "./acorn-corpus.mjs";
 import {
   AST_DIGEST,
   astDigest,
@@ -80,6 +81,22 @@ describe("acorn M1 driver (#7696)", () => {
       expected: "8",
     });
     expect(runInNode(source)).toBe("completed");
+  });
+
+  it("keeps the native messaging script and module in the differential corpus", () => {
+    const inputs = loadInputs({ includeAcornSelf: false, entryModulePath: undefined });
+    const real = inputs.filter(({ group }) => group === "real");
+    expect(real.map(({ name, opts }) => [name, opts.sourceType])).toEqual([
+      ["real/background.js", "script"],
+      ["real/edge.js", "module"],
+    ]);
+    const edge = real[1]!;
+    const { body } = acorn.oracle.parse(edge.src, edge.opts);
+    expect(body).toHaveLength(6);
+    expect(body[2]).toMatchObject({
+      type: "ExportNamedDeclaration",
+      declaration: { async: true, id: { name: "runWithEdge" } },
+    });
   });
 
   it("covers the corpus with the oracle's options for each file", () => {

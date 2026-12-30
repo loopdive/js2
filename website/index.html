@@ -44,232 +44,8 @@
     />
     <meta name="twitter:image" content="https://js2wasm.loopdive.com/og-image.png" />
     <style>
-      :root {
-        --bg: #060a14;
-        --bg-soft: #0c1220;
-        --fg: #ffffff;
-        --fg-soft: rgba(255, 255, 255, 0.68);
-        --fg-faint: rgba(255, 255, 255, 0.46);
-        --line: rgba(255, 255, 255, 0.12);
-        --line-strong: rgba(255, 255, 255, 0.22);
-        --surface: rgba(255, 255, 255, 0.05);
-        --surface-hover: rgba(255, 255, 255, 0.08);
-        --nav: rgba(6, 10, 20, 0.45);
-        --mono: "JetBrains Mono", "SF Mono", SFMono-Regular, Consolas, monospace;
-        --font: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      }
-
-      *,
-      *::before,
-      *::after {
-        box-sizing: border-box;
-      }
-
-      html {
-        background: var(--bg);
-        color: var(--fg);
-        scroll-behavior: smooth;
-      }
-
-      body {
-        margin: 0;
-        font-family: var(--font);
-        overflow-x: hidden;
-        background:
-          linear-gradient(rgba(46, 32, 92, 0.34), rgba(24, 18, 44, 0.16) 26%, transparent 56%),
-          radial-gradient(circle at 24% 14%, rgba(58, 41, 110, 0.34), transparent 28%), var(--bg);
-        background-size:
-          100% 200vh,
-          100% 200vh,
-          auto;
-        background-repeat: no-repeat, no-repeat, repeat;
-      }
-
-      .puzzle-bg {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        max-height: 100vh;
-        min-width: 100%;
-        z-index: 0;
-        pointer-events: none;
-        overflow: hidden;
-        display: block;
-        -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1), rgba(0, 0, 0, 0));
-        mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1), rgba(0, 0, 0, 0));
-        contain: strict;
-        opacity: 0.82;
-        transition: opacity 180ms ease;
-      }
-      .puzzle-bg.is-paused {
-        opacity: 0;
-      }
-
-      main,
-      footer {
-        position: relative;
-      }
-
-      a {
-        color: inherit;
-        text-decoration: none;
-      }
-
-      .hero-wrap {
-        min-height: 100svh;
-        display: flex;
-        align-items: center;
-        overflow: clip;
-      }
-
-      .hero {
-        position: relative;
-        width: 100%;
-        max-width: 1400px;
-        margin: 0 auto;
-        padding: 112px 56px 88px;
-      }
-
-      .hero-logo {
-        width: 111px;
-        height: 111px;
-        display: block;
-        margin: 0 0 24px;
-        border-radius: 2px;
-        box-shadow: 0 10px 36px rgba(0, 0, 0, 0.28);
-      }
-
-      h1 {
-        max-width: 1180px;
-        margin: 0 0 34px;
-        font-size: clamp(48px, 6vw, 78px);
-        line-height: 0.95;
-        letter-spacing: -0.035em;
-        font-weight: 700;
-        position: relative;
-        z-index: 1;
-      }
-
-      .hero-title-shell {
-        display: grid;
-        align-items: start;
-      }
-
-      .hero-title-measure,
-      .hero-title-type {
-        grid-area: 1 / 1;
-        white-space: pre-wrap;
-        word-break: normal;
-      }
-
-      .hero-title-measure {
-        visibility: hidden;
-        pointer-events: none;
-      }
-
-      .hero-title-type {
-        display: inline;
-      }
-
-      .hero-title-char {
-        opacity: 0;
-        transition: opacity 520ms ease;
-      }
-
-      .hero-title-char.is-visible {
-        opacity: 1;
-      }
-
-      .hero-title-type::after {
-        content: "";
-      }
-
-      .hero-title-type.is-typing {
-        animation: none;
-      }
-
-      .hero-title-type.is-typing::after {
-        opacity: 0;
-      }
-
-      .hero-title-type.is-done {
-        animation: none;
-      }
-
-      .hero-title-type.is-done::after {
-        opacity: 0;
-      }
-
-      @keyframes hero-caret-blink {
-        0%,
-        45% {
-          opacity: 1;
-        }
-
-        46%,
-        100% {
-          opacity: 0;
-        }
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        .hero-title-type {
-          animation: none;
-        }
-      }
-
-      .hero-sub {
-        max-width: 620px;
-        font-size: 18px;
-        line-height: 1.7;
-        color: var(--fg-soft);
-        margin-bottom: 40px;
-        position: relative;
-        z-index: 1;
-      }
-
-      .hero-sub .highlight {
-        color: var(--fg);
-        font-weight: 500;
-      }
-
-      .hero-actions {
-        display: flex;
-        gap: 16px;
-        flex-wrap: wrap;
-        position: relative;
-        z-index: 1;
-      }
-
-      .btn-outline,
-      .btn-solid {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 38px;
-        padding: 0 16px;
-        border-radius: 8px;
-        font-size: 13px;
-        font-weight: 600;
-        border: 1px solid var(--line);
-        transition:
-          background 0.15s ease,
-          border-color 0.15s ease,
-          opacity 0.15s ease;
-      }
-      .btn-outline:hover {
-        background: var(--surface-hover);
-        border-color: var(--line-strong);
-      }
-      .btn-solid {
-        color: var(--bg);
-        background: var(--fg);
-        border-color: var(--fg);
-      }
-      .btn-solid:hover {
-        opacity: 0.9;
-      }
-
+      /* Imported, not linked: the build puts linked files after this element, and their rules would win. */
+      @import "./components/landing.css";
       .compatibility-report-actions {
         display: flex;
         align-items: center;
@@ -295,115 +71,13 @@
         display: block;
       }
 
-      .hero-actions .btn-solid,
-      .hero-actions .btn-outline {
-        min-height: 50px;
-        padding: 0 28px;
-        font-size: 15px;
-      }
-
-      section {
-        max-width: 1400px;
-        margin: 0 auto;
-        padding: 0 56px;
-      }
-
-      .section-pad {
-        padding-top: 110px;
-        padding-bottom: 110px;
-      }
-
-      .divider {
-        border: none;
-        border-top: 1px solid var(--line);
-        margin: 0;
-      }
-
-      .intro h2,
-      .code-copy h2,
-      .cta h2 {
-        font-size: clamp(38px, 5vw, 70px);
-        line-height: 0.95;
-        letter-spacing: -0.045em;
-        font-weight: 700;
-        margin: 0 0 28px;
-      }
-
-      .intro p,
-      .code-copy p,
-      .cta p {
-        max-width: 960px;
-        font-size: 18px;
-        line-height: 1.72;
-        color: var(--fg-soft);
-      }
-
-      .features-grid {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        border: 1px solid var(--line);
-        margin-top: 52px;
-      }
-
-      .feature-card {
-        padding: 48px 34px;
-        border-right: 1px solid var(--line);
-        transition: background 0.18s ease;
-      }
-
-      .feature-card:last-child {
-        border-right: none;
-      }
-
-      .feature-card:hover {
-        background: var(--surface-hover);
-      }
-
-      .feature-icon {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 52px;
-        height: 52px;
-        margin-bottom: 28px;
-        font-size: 32px;
-        font-weight: 700;
-        line-height: 1;
-        color: #ffffff;
-        filter: grayscale(1) contrast(2.4) brightness(1.25);
-      }
-
-      .feature-icon img {
-        display: block;
-        width: 38px;
-        height: 38px;
-      }
-
-      .feature-card h3 {
-        margin: 0 0 18px;
-        font-family: var(--mono);
-        font-size: 14px;
-        font-weight: 500;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-      }
-
-      .feature-card h3 .heart-mark {
-        font-size: 1.22em;
-        line-height: 0;
-        vertical-align: -0.08em;
-      }
-
-      .feature-card p {
-        margin: 0;
-        color: var(--fg-soft);
-        font-size: 15px;
-        line-height: 1.72;
-      }
-
       .node-results {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         margin-top: 32px;
+      }
+
+      .node-results .feature-card {
+        padding: clamp(20px, 3vw, 34px);
       }
 
       .node-results strong {
@@ -415,12 +89,6 @@
         line-height: 1.1;
       }
 
-      @media (max-width: 420px) {
-        .node-results strong {
-          display: block;
-        }
-      }
-
       .node-results progress {
         display: block;
         width: 100%;
@@ -428,6 +96,102 @@
         margin: 14px 0 18px;
         accent-color: #57dba4;
         color-scheme: dark;
+      }
+
+      @media (max-width: 720px) {
+        .node-results {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .node-workerd {
+        margin-top: 40px;
+        scroll-margin-top: 72px;
+        border-top: 1px solid var(--line);
+        padding-top: 32px;
+        color: var(--fg-soft);
+        line-height: 1.65;
+      }
+
+      .node-workerd h3 {
+        margin: 0;
+        font-size: clamp(24px, 3vw, 32px);
+        letter-spacing: -0.035em;
+        line-height: 1.15;
+        color: var(--fg);
+      }
+
+      .node-workerd p {
+        max-width: 960px;
+      }
+
+      .node-workerd a {
+        color: var(--fg);
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
+
+      @media (max-width: 420px) {
+        .node-results strong {
+          display: block;
+        }
+
+        .compare-table {
+          font-size: 14px;
+        }
+      }
+
+      .wasi-results {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        margin: 36px 0 24px;
+        border: 1px solid var(--line);
+      }
+
+      .wasi-results h3 {
+        font-size: 21px;
+        text-transform: none;
+        letter-spacing: -0.02em;
+        margin-bottom: 6px;
+      }
+
+      .wasi-results strong {
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .wasi-results progress {
+        display: block;
+        width: 100%;
+        height: 10px;
+        margin: 18px 0 8px;
+        accent-color: #7dd3fc;
+      }
+
+      .wasi-notes {
+        color: var(--fg-soft);
+        line-height: 1.65;
+      }
+
+      .node-workerd summary,
+      .wasi-notes summary {
+        color: var(--fg);
+        cursor: pointer;
+      }
+
+      @media (max-width: 900px) {
+        .wasi-results {
+          grid-template-columns: 1fr;
+        }
+
+        .wasi-results .feature-card {
+          padding: 26px;
+          border: none;
+        }
+
+        .wasi-results .feature-card + .feature-card {
+          border-top: 1px solid var(--line);
+        }
       }
 
       /* Conformance diagrams */
@@ -504,43 +268,6 @@
         width: fit-content;
         margin: 40px auto 0;
       }
-      .speed-groups {
-        display: grid;
-        gap: 40px;
-        margin-top: 32px;
-      }
-      .speed-groups article:has(> benchmark-speeds[hidden]) {
-        display: none;
-      }
-      .speed-groups article {
-        min-width: 0;
-        padding: 24px;
-        border: 1px solid var(--fg-faintest, rgba(255, 255, 255, 0.08));
-        border-radius: 8px;
-      }
-      .speed-groups h3 {
-        margin: 0 0 10px;
-        font-size: 22px;
-        line-height: 1.18;
-        font-weight: 650;
-      }
-      .speed-groups p {
-        max-width: 60ch;
-        margin: 0 0 16px;
-        line-height: 1.6;
-        color: var(--fg-faint);
-      }
-      .speed-groups a {
-        display: inline-block;
-        margin-top: 14px;
-        font-size: 14px;
-        color: var(--fg-soft);
-      }
-      .bench-fullpage-link {
-        margin-top: 48px;
-        text-align: center;
-      }
-
       /* Donut and edition bar styles are now in <t262-donut> / <t262-edition-bars> shadow DOM */
       .edition-chart {
         grid-column: span 1;
@@ -567,461 +294,33 @@
         }
       }
 
-      .how-sidebyside {
-        display: grid;
-        grid-template-columns: auto auto auto;
-        gap: 0;
-        margin-top: 48px;
-        align-items: start;
-        width: fit-content;
+      #browser-sandbox,
+      #ocap {
+        gap: clamp(32px, 5vw, 72px);
       }
-      .how-arrow {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 4px;
-        padding: 0 20px;
-        align-self: start;
-        padding-top: 120px;
+
+      #browser-sandbox > *,
+      #ocap > * {
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
-      .how-arrow-label {
-        font-family: var(--mono);
-        font-size: 9px;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        color: var(--fg-faint);
-      }
-      .how-arrow svg {
-        display: block;
-      }
-      @media (max-width: 980px) {
-        .how-sidebyside {
-          grid-template-columns: 1fr;
-        }
-        .how-arrow {
-          flex-direction: row;
-          padding: 8px 0;
-        }
-        .how-arrow svg {
-          transform: rotate(90deg);
-        }
-      }
-      .how-step {
-        position: relative;
-      }
-      .how-step-title {
-        display: inline-flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-        font-family: var(--mono);
-        font-size: 12px;
-        letter-spacing: 0.06em;
-        color: var(--fg-soft);
-        margin-bottom: 12px;
-      }
-      .how-step-size {
-        font-size: 11px;
-        letter-spacing: 0.04em;
-        color: var(--fg-faint);
-        text-transform: none;
-      }
-      .how-sub {
-        font-size: 14px;
-        line-height: 1.6;
-        color: var(--fg-faint);
-        margin-bottom: 12px;
-        max-width: 720px;
-      }
-      .how-code {
-        font-family: var(--mono);
-        font-size: 14px;
-        line-height: 1.8;
-        color: var(--fg-soft);
-        background: var(--bg-soft);
-        border: 1px solid var(--line);
-        padding: 24px 28px;
-        overflow-x: auto;
-        white-space: pre;
-        margin: 0;
-        position: relative;
-        width: fit-content;
-      }
-      .how-code.wat {
-      }
-      .how-code.shell {
-        color: var(--fg-faint);
-      }
-      .how-code-label {
-        display: block;
-        font-family: var(--mono);
-        font-size: 9px;
-        letter-spacing: 0.08em;
-        color: var(--fg-faint);
+
+      #browser-sandbox .compare-table :is(th, td) {
         text-align: left;
-        margin-top: 6px;
-        opacity: 0.5;
+        vertical-align: top;
+        overflow-wrap: normal;
       }
 
-      .approach-faq {
-        max-width: 960px;
-        margin-top: 56px;
-      }
-      .approach-faq-list {
-        border-top: 1px solid var(--line);
-      }
-      .approach-faq details {
-        border-bottom: 1px solid var(--line);
-      }
-      .approach-faq details.is-animating {
-        overflow: hidden;
-      }
-      .approach-faq summary {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) 18px;
-        gap: 18px;
-        align-items: center;
-        padding: 24px 0;
-        color: var(--fg-soft);
-        cursor: pointer;
-        list-style: none;
-        transition: color 0.15s ease;
-      }
-      .approach-faq summary::-webkit-details-marker {
-        display: none;
-      }
-      .approach-faq summary::after {
-        content: "";
-        width: 10px;
-        height: 10px;
-        border-right: 2px solid var(--fg-faint);
-        border-bottom: 2px solid var(--fg-faint);
-        justify-self: end;
-        transform: rotate(45deg);
-        transition:
-          border-color 0.15s ease,
-          transform 0.2s ease;
-      }
-      .approach-faq summary:hover,
-      .approach-faq details[open] summary {
-        color: var(--fg);
-      }
-      .approach-faq summary:hover::after,
-      .approach-faq details[open] summary::after {
-        border-color: var(--fg-soft);
-      }
-      .approach-faq details[open] summary::after {
-        transform: rotate(-135deg);
-      }
-      .approach-faq-question {
-        min-width: 0;
-        font-size: 21px;
-        line-height: 1.36;
-        font-weight: 400;
-      }
-      .approach-faq details[open] .approach-faq-question {
-        font-weight: 600;
-      }
-      .approach-faq-answer {
-        max-width: 820px;
-        padding: 0 42px 28px 0;
-        opacity: 0;
-        transform: translateY(-4px);
-        transition:
-          opacity 0.18s ease,
-          transform 0.18s ease;
-      }
-      .approach-faq details[open] .approach-faq-answer {
-        opacity: 1;
-        transform: translateY(0);
-      }
-      .approach-faq details.is-collapsing .approach-faq-answer {
-        opacity: 0;
-        transform: translateY(-4px);
-      }
-      .approach-faq-answer p {
-        margin: 0 0 16px;
-        color: var(--fg-faint);
-        font-size: 17px;
-        line-height: 1.74;
-      }
-      .approach-faq-answer p:last-child {
-        margin-bottom: 0;
-      }
-      .approach-faq-answer a:not(.btn-solid):not(.btn-outline) {
-        color: var(--fg);
-        text-decoration: underline;
-        text-decoration-color: rgba(255, 255, 255, 0.42);
-        text-underline-offset: 3px;
-      }
-      .approach-faq-answer a:not(.btn-solid):not(.btn-outline):hover {
-        text-decoration-color: rgba(255, 255, 255, 0.64);
-      }
-      .approach-faq-answer strong {
-        color: var(--fg);
-        font-weight: 700;
-      }
-      .approach-faq-answer ul {
-        display: grid;
-        gap: 10px;
-        margin: 0 0 16px;
-        padding: 0;
-        list-style: none;
-      }
-      .approach-faq-answer li {
-        padding-left: 16px;
-        border-left: 2px solid var(--line-strong);
-        color: var(--fg-faint);
-        font-size: 17px;
-        line-height: 1.7;
+      #ocap .how-code {
+        width: 100%;
+        max-width: none;
+        font-size: 13px;
+        white-space: pre-wrap;
+        padding: clamp(16px, 2vw, 28px);
       }
 
-      .code-section {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 72px;
-        align-items: center;
-      }
-
-      .stats-inline {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 14px 28px;
-        margin-top: 34px;
-      }
-
-      .stat-inline {
-        font-size: 16px;
-        color: var(--fg-soft);
-      }
-
-      .stat-inline strong {
-        font-size: 28px;
-        color: var(--fg);
-        margin-right: 6px;
-      }
-
-      .code-block {
-        min-width: 0;
-        overflow-x: auto;
-        padding: 34px 38px;
-        border: 1px solid var(--line);
-        background: var(--bg-soft);
-        font-family: var(--mono);
-        font-size: 14px;
-        line-height: 1.8;
-        color: var(--fg-soft);
-      }
-
-      .kw {
-        color: var(--fg);
-        font-weight: 500;
-      }
-
-      .fn {
-        color: #d9ddff;
-      }
-
-      .str {
-        color: #bcb5ff;
-      }
-
-      .cm {
-        color: var(--fg-faint);
-      }
-
-      .link-grid {
-        display: grid;
-        grid-template-columns: repeat(5, 1fr);
-        gap: 12px;
-        margin-top: 36px;
-      }
-
-      .link-card {
-        padding: 18px 18px 20px;
-        border: 1px solid var(--line);
-        background: rgba(255, 255, 255, 0.025);
-        transition:
-          background 0.18s ease,
-          border-color 0.18s ease;
-      }
-
-      .link-card:hover {
-        background: var(--surface-hover);
-        border-color: var(--line-strong);
-      }
-
-      .link-card strong {
-        display: block;
-        margin-bottom: 8px;
-      }
-
-      .link-card span {
-        color: var(--fg-soft);
-        font-size: 14px;
-        line-height: 1.6;
-      }
-
-      .cta-actions {
-        display: flex;
-        gap: 16px;
-        flex-wrap: wrap;
-        margin-top: 36px;
-      }
-
-      footer {
-        max-width: 1400px;
-        margin: 0 auto;
-        padding: 64px 56px;
-        border-top: 1px solid var(--line);
-      }
-
-      .footer-top {
-        display: grid;
-        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-        align-items: start;
-        gap: 44px 64px;
-        padding-bottom: 42px;
-      }
-
-      .footer-brand {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr);
-        align-items: center;
-        gap: 16px;
-        min-width: 0;
-      }
-
-      .footer-brand img {
-        height: 42px;
-        width: auto;
-        display: block;
-      }
-
-      .footer-brand p {
-        margin: 0;
-        max-width: 34ch;
-        font-size: 14px;
-        line-height: 1.6;
-        color: var(--fg-faint);
-      }
-
-      .footer-cols {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 28px 40px;
-      }
-
-      .footer-col h4 {
-        margin: 0 0 18px;
-        font-family: var(--mono);
-        font-size: 11px;
-        font-weight: 500;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        color: var(--fg-faint);
-      }
-
-      .footer-col ul {
-        list-style: none;
-        margin: 0;
-        padding: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-      }
-
-      .footer-col a {
-        font-size: 14px;
-        color: var(--fg-soft);
-      }
-
-      .footer-col a:hover {
-        color: var(--fg);
-      }
-
-      @media (max-width: 1120px) {
-        .features-grid,
-        .link-grid {
-          grid-template-columns: repeat(2, 1fr);
-        }
-
-        .features-grid .feature-card:nth-child(2n) {
-          border-right: none;
-        }
-      }
-
-      @media (max-width: 980px) {
-        .site-nav {
-          padding: 0 24px;
-        }
-
-        .nav-links,
-        .nav-actions .btn-outline {
-          display: none;
-        }
-
-        .hero,
-        section,
-        footer {
-          padding-left: 24px;
-          padding-right: 24px;
-        }
-
-        .hero {
-          padding-top: 104px;
-        }
-
-        .hero-logo {
-          width: 80px;
-          height: 80px;
-          margin: 14px 0 20px;
-        }
-
-        h1 {
-          font-size: clamp(42px, 8vw, 64px);
-        }
-
-        .code-section,
-        .footer-top {
-          grid-template-columns: 1fr;
-          display: grid;
-        }
-
-        .footer-cols {
-          grid-template-columns: 1fr 1fr;
-          gap: 28px 24px;
-        }
-      }
-
-      @media (max-width: 720px) {
-        .features-grid,
-        .link-grid {
-          grid-template-columns: 1fr;
-        }
-
-        .feature-card {
-          border-right: none;
-          border-bottom: 1px solid var(--line);
-        }
-
-        .feature-card:last-child {
-          border-bottom: none;
-        }
-
-        .footer-cols {
-          grid-template-columns: 1fr;
-        }
-
-        .footer-brand {
-          grid-template-columns: 1fr;
-          gap: 12px;
-        }
-
-        .hero-actions,
-        .cta-actions {
-          gap: 12px;
-        }
+      #ocap .how-step + .how-step {
+        margin-top: 24px;
       }
 
       /* ── Feature support tables (#972) ───────────────────────────── */
@@ -1679,6 +978,7 @@
             <p>
               Reduce supply chain attack surface by isolating JavaScript modules from each other inside the same
               application and keeping filesystem, network, DOM, and globals behind explicit imports.
+              <a class="ocap-link" href="#browser-sandbox">See how it works in the browser.</a>
             </p>
           </article>
 
@@ -1690,6 +990,75 @@
               and swap dependencies for each environment.
             </p>
           </article>
+        </div>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad code-section" id="browser-sandbox" aria-labelledby="browser-sandbox-title">
+        <div class="code-copy">
+          <h2 id="browser-sandbox-title">A sandbox for modules, in the browser.</h2>
+          <p>
+            Compiled programs run in the browser as well as on servers. A page loads the
+            <code>.wasm</code>
+            file and calls its functions, with no plugin and no server behind it. The compiler runs there too: the
+            <a class="ocap-link" href="./playground/">playground</a>
+            compiles your code on your own machine.
+          </p>
+          <p>
+            Normally every npm package on a page shares one world with your code: the same built-ins, the same network
+            access, the same DOM. Compile a package into a WebAssembly module of its own and it gets its own memory and
+            its own built-ins. It can reach only what your page passes in, and a package that just computes needs
+            nothing. It still runs in the same page, without an iframe.
+          </p>
+          <p>
+            <a class="ocap-link" href="#ocap">Object capabilities</a>
+            let you share single Web APIs or one part of the page.
+          </p>
+          <a class="btn-outline" href="./demos/module-sandbox/">Run the attacks in your browser</a>
+        </div>
+        <div>
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th scope="col">A bad package tries to</th>
+                <th scope="col">As ordinary JavaScript</th>
+                <th scope="col">In its own module</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Replace a built-in such as <code>push</code></th>
+                <td>Your code uses the replacement</td>
+                <td>Changes only its own copy</td>
+              </tr>
+              <tr>
+                <th scope="row">Add to <code>Object.prototype</code></th>
+                <td>Shows up in your objects</td>
+                <td>Shows up only in its own</td>
+              </tr>
+              <tr>
+                <th scope="row">Send data with <code>fetch</code></th>
+                <td>Can call it</td>
+                <td>Has no <code>fetch</code> unless you pass one in</td>
+              </tr>
+              <tr>
+                <th scope="row">Return a wrong result</th>
+                <td>Not prevented</td>
+                <td>Not prevented</td>
+              </tr>
+              <tr>
+                <th scope="row">Never return</th>
+                <td>Blocks the page</td>
+                <td>Blocks it too, unless you run it in a worker</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="how-sub" style="margin-top: 24px">
+            The sandbox is part of a research preview and has had no outside security review. Don’t make it your only
+            protection against hostile code. For now you compile each package into its own module yourself, and calls
+            between modules cost more than ordinary ones.
+          </p>
         </div>
       </section>
 
@@ -1710,6 +1079,7 @@
               <img src="./npm-logo-white.svg" alt="npm" />
               <span>packages</span>
             </a>
+            <a class="btn-outline" href="#wasi-compatibility">WASI</a>
           </div>
         </div>
         <nav class="backend-switch" id="backend-switch" aria-label="What the program is compiled to"></nav>
@@ -3663,40 +3033,194 @@ match (value) {
       <section class="section-pad" id="node-compatibility">
         <div class="intro">
           <h2>Node.js compatibility.</h2>
-          <p>
-            On
-            <time datetime="2026-12-28">28 December 2026</time>
-            we ran the js2 port’s unit tests and a sample of the Node.js v24.24.0 test suite for the
-            <code>node:path</code>
-            module.
-          </p>
+          <p>Node.js support is a work in progress. Some APIs are still missing.</p>
         </div>
         <div class="features-grid node-results">
           <article class="feature-card">
-            <h3>js2 Node.js port</h3>
+            <h3>JS² · Node.js port</h3>
             <p>
-              <strong>683 / 683</strong>
-              tests passed
+              <strong>691 / 691</strong>
+              unit tests passed
             </p>
-            <progress aria-label="Port unit tests passed" value="683" max="683"></progress>
-            <p>All 36 suites passed, including tests for module loading, file access, HTTP servers and streams.</p>
+            <progress aria-label="Port unit tests passed" value="691" max="691"></progress>
+            <p>
+              36 suites ·
+              <time datetime="2026-12-30">30 Dec 2026</time>
+            </p>
           </article>
           <article class="feature-card">
-            <h3>Node.js · node:path</h3>
+            <h3>Node.js v24.24.0 · node:path</h3>
             <p>
-              <strong>15 / 16</strong>
-              files passed
+              <strong>15 / 15</strong>
+              test files passed on Linux
             </p>
-            <progress aria-label="Upstream path test files passed" value="15" max="16"></progress>
-            <p>
-              js2 compiled the original Node.js test files to WasmGC. One Windows-only test skipped itself on the Linux
-              target. The runner counts that skip as a failure.
-            </p>
+            <progress aria-label="Upstream path test files passed on Linux" value="15" max="15"></progress>
+            <p>One additional file runs only on Windows.</p>
           </article>
         </div>
         <div class="compatibility-report-actions">
-          <a class="btn-outline" href="./node-compatibility.csv" download>Results by file (CSV)</a>
+          <a class="btn-outline" href="./node-compatibility/">View test results</a>
           <a class="btn-outline" href="./demos/node/">Try Node.js programs</a>
+        </div>
+        <article class="node-workerd" id="node-workerd">
+          <h3>A Node.js HTTP server on Cloudflare workerd</h3>
+          <p>
+            JS² compiled Node’s HTTP, stream and internal JavaScript modules together with its HTTP parser.
+            Our C compiler built the parser from the unchanged llhttp 9.5.0 sources. We ran the resulting single
+            WebAssembly module locally through WASI with
+            <code>nodejs_compat</code>
+            disabled.
+          </p>
+          <p>
+            The server matched native Node.js on all seven HTTP cases. The parser matched a native Clang build on
+            all 741 inputs, including 344 invalid or incomplete ones.
+          </p>
+          <p>
+            The host supplies a virtual socket for each HTTP/1.0 request. This experiment limits uploads to
+            64&nbsp;KiB and does not support keep-alive or protocol upgrades.
+            Hosted Cloudflare Workers remain untested.
+          </p>
+          <details>
+            <summary>Compare local HTTP performance with native Node.js</summary>
+            <table class="compare-table">
+              <caption>4 KiB echo · response time in milliseconds · lower is faster</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Server</th>
+                  <th scope="col">Median</th>
+                  <th scope="col">p95</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Native Node.js</th>
+                  <td>0.561</td>
+                  <td>1.210</td>
+                </tr>
+                <tr>
+                  <th scope="row">workerd with nodejs_compat</th>
+                  <td>1.268</td>
+                  <td>2.507</td>
+                </tr>
+                <tr>
+                  <th scope="row">Compact HTTP (new instance)</th>
+                  <td>6.288</td>
+                  <td>10.567</td>
+                </tr>
+                <tr>
+                  <th scope="row">Compact HTTP (reused instance)</th>
+                  <td>3.618</td>
+                  <td>5.580</td>
+                </tr>
+                <tr>
+                  <th scope="row">Node modules (JavaScript parser)</th>
+                  <td>3.736</td>
+                  <td>7.040</td>
+                </tr>
+                <tr>
+                  <th scope="row">Node modules (separate llhttp)</th>
+                  <td>3.665</td>
+                  <td>6.871</td>
+                </tr>
+                <tr>
+                  <th scope="row">One module (scalar copies)</th>
+                  <td>3.582</td>
+                  <td>10.150</td>
+                </tr>
+                <tr>
+                  <th scope="row">One module (SIMD copies)</th>
+                  <td>3.682</td>
+                  <td>14.550</td>
+                </tr>
+              </tbody>
+            </table>
+            <p>
+              On 28 December 2026 we timed 400 sequential requests per server after warmup on a shared Apple M4.
+              The first row uses Node.js v25.9.0. All other rows use workerd 1.20261223.1. Each time includes
+              reading the last byte. The p95 column shows the time within which 95% of responses finished.
+            </p>
+            <p>
+              Neither linking llhttp nor using SIMD for WASI copies consistently reduced latency. In a separate
+              five-round test with eight clients and room for eight idle instances per isolate, enabling workerd
+              threads raised median throughput from 614 to 1,163 requests per second. Native Node.js reached 6,252.
+            </p>
+            <a href="https://github.com/loopdive/js2/blob/f799f29ef1e5ff30731faad342fa8919e7d0020e/examples/workerd-node/README.md#local-http-latency">
+              All measurements for GET, 4 KiB and 64 KiB requests
+            </a>
+          </details>
+          <p>
+            <a href="https://github.com/loopdive/js2/blob/f799f29ef1e5ff30731faad342fa8919e7d0020e/examples/workerd-node/README.md#build-the-server-and-llhttp-as-one-module">
+              Build the server and reproduce the benchmarks
+            </a>
+          </p>
+        </article>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad" id="wasi-compatibility">
+        <div class="intro">
+          <h2>WASI compatibility.</h2>
+          <p>
+            Three TypeScript commands compiled by JS² passed on all six targets. They checked exit status,
+            standard streams and flushing output before reading input.
+          </p>
+          <p>
+            The bars compare 72 official Preview 1 programs running directly in Wasmtime (0.1) and through
+            the JS² component adapters (0.2 and 0.3).
+          </p>
+        </div>
+        <div class="wasi-results">
+          <article class="feature-card">
+            <h3>WASI 0.1</h3>
+            <p>Core module · Default</p>
+            <progress aria-label="WASI 0.1 host baseline" value="72" max="72"></progress>
+            <p><strong>72 / 72</strong> passed in Wasmtime</p>
+            <p>No adapter required</p>
+          </article>
+          <article class="feature-card">
+            <h3>WASI 0.2</h3>
+            <p>Component · WIT 0.2.3</p>
+            <progress aria-label="WASI 0.2 adapter" value="63" max="72"></progress>
+            <p><strong>63 / 72</strong> passed after adaptation</p>
+            <p>9 failed at runtime</p>
+          </article>
+          <article class="feature-card">
+            <h3>WASI 0.3</h3>
+            <p>0.3.0 through 0.3.3 (latest)</p>
+            <progress aria-label="WASI 0.3 adapter, each patch" value="13" max="72"></progress>
+            <p><strong>13 / 72</strong> passed on each patch</p>
+            <p>59 could not be linked</p>
+          </article>
+        </div>
+        <details class="wasi-notes">
+          <summary>What the tests cover and where they fail</summary>
+          <p>
+            The official WASI runner checked all 12 AssemblyScript, 14 C and 46 Rust Preview 1 binaries.
+            The 0.2 adapter failed cases involving arguments, environment variables, exit codes, file descriptors
+            and sockets. On each 0.3 patch, 57 programs needed unsupported imports such as
+            <code>fd_fdstat_get</code>. Two more imported <code>fd_write</code> twice.
+          </p>
+          <p>
+            The three TypeScript programs use the official Preview 3 CLI inputs and expectations for
+            <code>cli-exit</code>, <code>cli-stdio-roundtrip</code> and <code>cli-stdout-flush</code>.
+            This run measures command compatibility only. The suite has no separate Preview 2 set.
+          </p>
+          <p>
+            Build with <code>js2wasm main.ts --target wasi --wasi-version latest</code>.
+            Use <code>0.3</code> for 0.3.0 or <code>latest</code> for 0.3.3.
+          </p>
+        </details>
+        <div class="compatibility-report-actions">
+          <span class="compatibility-report-label">28 Dec 2026 · Wasmtime 52.0.1</span>
+          <a class="btn-outline" href="./wasi-compatibility.csv" download>All results (CSV)</a>
+          <a class="btn-outline" href="./demos/native-sandbox/">Try sandbox permissions</a>
+          <a class="btn-outline" href="https://github.com/WebAssembly/wasi-testsuite/tree/de056c60895ff589996da758c91200cda41feebe">
+            Official WASI tests
+          </a>
+          <a class="btn-outline" href="https://github.com/loopdive/js2/blob/main/docs/wasi-compatibility.md">
+            Reproduce the results
+          </a>
         </div>
       </section>
 
@@ -3851,6 +3375,63 @@ export function main() {
           <a href="./docs/adr/">architecture decisions</a>
           explain the choices behind the compiler.
         </p>
+      </section>
+
+      <hr class="divider" />
+
+      <section class="section-pad code-section" id="ocap" aria-labelledby="ocap-title">
+        <div class="code-copy">
+          <h2 id="ocap-title">Object capabilities for Web APIs.</h2>
+          <p>
+            A language widget needs the browser’s language and a place to display it. With object capabilities (OCAP),
+            the JavaScript host gives the compiled module just those two things.
+          </p>
+          <p>
+            Give the widget an empty container. Inside the module,
+            <code>document.body</code>
+            refers to that container. The widget can read and replace its contents, but it can’t reach the account panel
+            next door. If the page moves a child outside the container, even a saved reference to that child stops
+            working.
+          </p>
+          <p>
+            The Web API bridge uses OCAP by default. It hides host prototypes and globals you haven’t granted. Each
+            function you share can still act on the module’s behalf, so check its arguments and limit what it returns.
+            Use
+            <code>pageAccess: "trusted"</code>
+            only for code you trust with the wider browser APIs.
+          </p>
+          <a class="btn-outline" href="./demos/package-sandbox/">Try the package sandbox</a>
+        </div>
+        <div>
+          <div class="how-step">
+            <h3 class="how-step-title">JavaScript host</h3>
+            <pre class="how-code js">
+const { language } = navigator;
+const grants = {
+  domRoot: document.querySelector("#widget"),
+  pageGlobals: { navigator: { language } }
+};
+
+const imports = buildCompiledImports(
+  result, {}, grants
+);</pre
+            >
+          </div>
+          <div class="how-step">
+            <h3 class="how-step-title">Compiled module</h3>
+            <pre class="how-code js">
+const root = document.body;
+root.textContent = navigator.language;
+
+root.parentNode;     // null
+window.localStorage; // undefined
+
+// Outside the widget
+document.querySelector("#account"); // null
+</pre
+            >
+          </div>
+        </div>
       </section>
 
       <hr class="divider" />
@@ -4039,12 +3620,15 @@ export function main() {
             <h4>Explore</h4>
             <ul>
               <li><a href="./playground/">Playground</a></li>
+              <li><a href="./python/">Python Compiler</a></li>
               <li><a href="https://github.com/loopdive/js2wasm/blob/main/ROADMAP.md">Roadmap</a></li>
               <li><a href="./benchmarks/report.html">Conformance Report</a></li>
               <li><a href="#node-compatibility">Node.js Compatibility</a></li>
               <li><a href="./npm-compat.html">Real npm Packages</a></li>
+              <li><a href="#wasi-compatibility">WASI Compatibility</a></li>
               <li><a href="./packages/">Packages to Download</a></li>
               <li><a href="./demos/module-sandbox/">Module Sandbox</a></li>
+              <li><a href="./demos/native-sandbox/">Native Sandbox</a></li>
               <li><a href="./demos/package-sandbox/">Package Sandbox</a></li>
               <li><a href="./demos/python-import/">Python Import</a></li>
               <li><a href="./demos/edge/">Servers and Shop Rules</a></li>
@@ -4063,6 +3647,8 @@ export function main() {
               <li><a href="./wasm-treemap.html">Wasm Treemap</a></li>
               <li><a href="./benchmarks/spec-compliance.html">ECMAScript Spec Compliance</a></li>
               <li><a href="#approach">Approach</a></li>
+              <li><a href="#browser-sandbox">Browser Sandbox</a></li>
+              <li><a href="#ocap">Object Capabilities</a></li>
               <li><a href="#faq">FAQ</a></li>
             </ul>
           </div>
@@ -4081,6 +3667,7 @@ export function main() {
     </footer>
 
     <script type="module" src="./components/site-nav.js"></script>
+    <script type="module" src="./components/landing.js"></script>
     <script type="module" src="./playground/snippets.ts"></script>
     <script type="module" src="./components/t262-charts.js"></script>
     <script type="module" src="./components/benchmark-speeds.js"></script>
@@ -4103,487 +3690,6 @@ export function main() {
       };
       document.querySelectorAll(".feat-row").forEach(markRowUnmeasured);
       const EDITIONS_URL = "./benchmarks/results/test262-standalone-editions.json";
-
-      (function hydrateFaqAccordions() {
-        const items = document.querySelectorAll(".approach-faq details");
-        if (!items.length) return;
-
-        const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-        const timing = { duration: 240, easing: "cubic-bezier(0.2, 0, 0, 1)" };
-
-        const clearAnimationState = (details) => {
-          details.classList.remove("is-animating", "is-collapsing");
-          details.style.height = "";
-          delete details.dataset.animating;
-        };
-
-        const animateOpen = (details) => {
-          const startHeight = `${details.offsetHeight}px`;
-          details.open = true;
-          const endHeight = `${details.offsetHeight}px`;
-
-          details.dataset.animating = "true";
-          details.classList.add("is-animating");
-          details.style.height = startHeight;
-
-          const animation = details.animate({ height: [startHeight, endHeight] }, timing);
-          animation.onfinish = () => clearAnimationState(details);
-          animation.oncancel = () => clearAnimationState(details);
-        };
-
-        const animateClose = (details, summary) => {
-          const startHeight = `${details.offsetHeight}px`;
-          const endHeight = `${summary.offsetHeight}px`;
-
-          details.dataset.animating = "true";
-          details.classList.add("is-animating", "is-collapsing");
-          details.style.height = startHeight;
-
-          const animation = details.animate({ height: [startHeight, endHeight] }, timing);
-          animation.onfinish = () => {
-            details.open = false;
-            clearAnimationState(details);
-          };
-          animation.oncancel = () => clearAnimationState(details);
-        };
-
-        items.forEach((details) => {
-          const summary = details.querySelector("summary");
-          if (!(summary instanceof HTMLElement)) return;
-
-          summary.addEventListener("click", (event) => {
-            if (prefersReducedMotion.matches) return;
-            event.preventDefault();
-            if (details.dataset.animating) return;
-
-            if (details.open) {
-              animateClose(details, summary);
-            } else {
-              animateOpen(details);
-            }
-          });
-        });
-      })();
-
-      (function mountPuzzleBackground() {
-        const canvas = document.querySelector(".puzzle-bg");
-        if (!(canvas instanceof HTMLCanvasElement)) {
-          return;
-        }
-        const gl = canvas.getContext("webgl", {
-          alpha: true,
-          antialias: true,
-          depth: false,
-          stencil: false,
-          preserveDrawingBuffer: false,
-          powerPreference: "low-power",
-        });
-        if (!gl) return;
-
-        const basePieceWidth = 220;
-        const basePieceHeight = 228;
-        const mobilePieceWidth = 200;
-        const mobilePieceAspect = basePieceHeight / basePieceWidth;
-        const seedBase = 37;
-        const tabsize = 20;
-        const jitter = 4;
-        const cycleDuration = 25.8;
-        const activePortion = 0.7;
-        const targetFrameMs = 1000 / 30;
-        const desktopLineHalfWidth = 3.4;
-        const mobileLineHalfWidth = 2.7;
-        const segmentSteps = 12;
-
-        let seed = seedBase;
-        let a = 0;
-        let b = 0;
-        let c = 0;
-        let d = 0;
-        let e = 0;
-        let t = 0;
-        let j = 0;
-        let flip = false;
-        let xi = 0;
-        let yi = 0;
-        let xn = 0;
-        let yn = 0;
-        let vertical = false;
-        let width = 0;
-        let height = 0;
-        let deviceWidth = 0;
-        let deviceHeight = 0;
-        let raf = 0;
-        let lastFrameMs = 0;
-        let isInView = true;
-        let isVisible = document.visibilityState !== "hidden";
-        let shouldAnimate = true;
-        let vertexCount = 0;
-        let currentLineHalfWidth = desktopLineHalfWidth;
-
-        const random = () => {
-          const x = Math.sin(seed) * 10000;
-          seed += 1;
-          return x - Math.floor(x);
-        };
-        const uniform = (min, max) => min + random() * (max - min);
-        const rbool = () => random() > 0.5;
-        const sl = () => (vertical ? height / yn : width / xn);
-        const sw = () => (vertical ? width / xn : height / yn);
-        const ol = () => sl() * (vertical ? yi : xi);
-        const ow = () => sw() * (vertical ? xi : yi);
-        const l = (v) => Math.round((ol() + sl() * v) * 100) / 100;
-        const w = (v) => Math.round((ow() + sw() * v * (flip ? -1 : 1)) * 100) / 100;
-        const p0l = () => l(0.0);
-        const p0w = () => w(0.0);
-        const p1l = () => l(0.2);
-        const p1w = () => w(a);
-        const p2l = () => l(0.5 + b + d);
-        const p2w = () => w(-t + c);
-        const p3l = () => l(0.5 - t + b);
-        const p3w = () => w(t + c);
-        const p4l = () => l(0.5 - 2.0 * t + b - d);
-        const p4w = () => w(3.0 * t + c);
-        const p5l = () => l(0.5 + 2.0 * t + b - d);
-        const p5w = () => w(3.0 * t + c);
-        const p6l = () => l(0.5 + t + b);
-        const p6w = () => w(t + c);
-        const p7l = () => l(0.5 + b + d);
-        const p7w = () => w(-t + c);
-        const p8l = () => l(0.8);
-        const p8w = () => w(e);
-        const p9l = () => l(1.0);
-        const p9w = () => w(0.0);
-        const segmentPoints = (isVertical) => {
-          const pts = isVertical
-            ? [
-                { x: p0w(), y: p0l() },
-                { x: p1w(), y: p1l() },
-                { x: p2w(), y: p2l() },
-                { x: p3w(), y: p3l() },
-                { x: p4w(), y: p4l() },
-                { x: p5w(), y: p5l() },
-                { x: p6w(), y: p6l() },
-                { x: p7w(), y: p7l() },
-                { x: p8w(), y: p8l() },
-                { x: p9w(), y: p9l() },
-              ]
-            : [
-                { x: p0l(), y: p0w() },
-                { x: p1l(), y: p1w() },
-                { x: p2l(), y: p2w() },
-                { x: p3l(), y: p3w() },
-                { x: p4l(), y: p4w() },
-                { x: p5l(), y: p5w() },
-                { x: p6l(), y: p6w() },
-                { x: p7l(), y: p7w() },
-                { x: p8l(), y: p8w() },
-                { x: p9l(), y: p9w() },
-              ];
-          return pts;
-        };
-        const first = () => {
-          e = uniform(-j, j);
-          next();
-        };
-        const next = () => {
-          const flipold = flip;
-          flip = rbool();
-          a = flip === flipold ? -e : e;
-          b = uniform(-j, j);
-          c = uniform(-j, j);
-          d = uniform(-j, j);
-          e = uniform(-j, j);
-        };
-        const cubicPoint = (p0, p1, p2, p3, u) => {
-          const omu = 1 - u;
-          const omu2 = omu * omu;
-          const u2 = u * u;
-          return {
-            x: omu2 * omu * p0.x + 3 * omu2 * u * p1.x + 3 * omu * u2 * p2.x + u2 * u * p3.x,
-            y: omu2 * omu * p0.y + 3 * omu2 * u * p1.y + 3 * omu * u2 * p2.y + u2 * u * p3.y,
-          };
-        };
-        const sampleCurveChain = (pts) => {
-          const out = [pts[0]];
-          const appendCurve = (p0, p1, p2, p3) => {
-            for (let step = 1; step <= segmentSteps; ++step) {
-              out.push(cubicPoint(p0, p1, p2, p3, step / segmentSteps));
-            }
-          };
-          appendCurve(pts[0], pts[1], pts[2], pts[3]);
-          appendCurve(pts[3], pts[4], pts[5], pts[6]);
-          appendCurve(pts[6], pts[7], pts[8], pts[9]);
-          return out;
-        };
-        const pushVertex = (buffer, x, y, centerY, edgeCoord) => {
-          buffer.push(x, y, centerY, edgeCoord);
-        };
-        const appendPolylineTriangles = (polyline, buffer) => {
-          for (let i = 0; i < polyline.length - 1; ++i) {
-            const p0 = polyline[i];
-            const p1 = polyline[i + 1];
-            const dx = p1.x - p0.x;
-            const dy = p1.y - p0.y;
-            const len = Math.hypot(dx, dy);
-            if (!len) continue;
-            const nx = (-dy / len) * currentLineHalfWidth;
-            const ny = (dx / len) * currentLineHalfWidth;
-            pushVertex(buffer, p0.x + nx, p0.y + ny, p0.y, 1.0);
-            pushVertex(buffer, p0.x - nx, p0.y - ny, p0.y, -1.0);
-            pushVertex(buffer, p1.x + nx, p1.y + ny, p1.y, 1.0);
-            pushVertex(buffer, p1.x + nx, p1.y + ny, p1.y, 1.0);
-            pushVertex(buffer, p0.x - nx, p0.y - ny, p0.y, -1.0);
-            pushVertex(buffer, p1.x - nx, p1.y - ny, p1.y, -1.0);
-          }
-        };
-        const buildGeometry = () => {
-          const triangles = [];
-          seed = seedBase;
-          t = tabsize / 200.0;
-          j = jitter / 100.0;
-
-          vertical = false;
-          for (yi = 1; yi < yn; ++yi) {
-            xi = 0;
-            first();
-            for (; xi < xn; ++xi) {
-              appendPolylineTriangles(sampleCurveChain(segmentPoints(false)), triangles);
-              next();
-            }
-          }
-
-          vertical = true;
-          for (xi = 1; xi < xn; ++xi) {
-            yi = 0;
-            first();
-            for (; yi < yn; ++yi) {
-              appendPolylineTriangles(sampleCurveChain(segmentPoints(true)), triangles);
-              next();
-            }
-          }
-
-          return new Float32Array(triangles);
-        };
-
-        const createShader = (type, source) => {
-          const shader = gl.createShader(type);
-          if (!shader) return null;
-          gl.shaderSource(shader, source);
-          gl.compileShader(shader);
-          if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-            console.error(gl.getShaderInfoLog(shader));
-            gl.deleteShader(shader);
-            return null;
-          }
-          return shader;
-        };
-        const vertexShader = createShader(
-          gl.VERTEX_SHADER,
-          `
-            attribute vec2 aPosition;
-            attribute float aCenterY;
-            attribute float aEdgeCoord;
-            uniform vec2 uResolution;
-            varying vec2 vUv;
-            varying float vEdgeCoord;
-            void main() {
-              vec2 zeroToOne = aPosition / uResolution;
-              vec2 clip = zeroToOne * 2.0 - 1.0;
-              gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
-              vUv = vec2(zeroToOne.x, aCenterY / uResolution.y);
-              vEdgeCoord = aEdgeCoord;
-            }
-          `,
-        );
-        const fragmentShader = createShader(
-          gl.FRAGMENT_SHADER,
-          `
-            precision mediump float;
-            uniform float uTime;
-            uniform float uCycleDuration;
-            uniform float uActivePortion;
-            varying vec2 vUv;
-            varying float vEdgeCoord;
-            float hash(float n) {
-              return fract(sin(n) * 43758.5453123);
-            }
-            void main() {
-              float cycle = fract(uTime / uCycleDuration);
-              float sweep = min(cycle / uActivePortion, 1.0);
-              float center = mix(-0.16, 1.16, sweep);
-              float strike = center;
-              float frontAnchor = strike + 0.22;
-              float frontGlowDist = abs(vUv.y - frontAnchor);
-              float frontDelta = frontAnchor - vUv.y;
-              float front =
-                smoothstep(-0.05, 0.0, frontDelta) *
-                (1.0 - smoothstep(0.0, 0.085, frontDelta));
-              float frontGlow = smoothstep(0.095, 0.0, frontGlowDist);
-              float behind = frontAnchor - vUv.y;
-              float afterglow =
-                (1.0 - smoothstep(0.02, 0.56, behind)) *
-                step(0.0, behind);
-              float cometLane = floor(vUv.x * 6.0);
-              float cometPhase = fract(vUv.x * 6.0);
-              float cometHead = smoothstep(0.16, 0.0, abs(cometPhase - 0.5));
-              float cometTrail =
-                (1.0 - smoothstep(0.0, 0.32, 0.5 - cometPhase)) *
-                step(cometPhase, 0.5);
-              float cometGlow = smoothstep(0.42, 0.0, abs(cometPhase - 0.5));
-              float cometStrength = 0.75 + 0.25 * hash(cometLane + floor(uTime * 2.0) * 11.0);
-              float comet = (cometHead * 1.2 + cometTrail * 0.42) * cometStrength;
-              float cometBloom = cometGlow * cometStrength;
-              float alpha = afterglow * 0.2 + frontGlow * 0.18;
-              alpha += front * 0.64;
-              alpha += front * comet * 1.7;
-              alpha += frontGlow * cometBloom * 0.95;
-              float edgeT = abs(vEdgeCoord);
-              float normalEdge = 1.0 - smoothstep(0.04, 1.0, edgeT);
-              float cometEdge = 1.0 - smoothstep(0.0, 1.0, edgeT);
-              float edgeSoft = mix(normalEdge, cometEdge, clamp(cometBloom * 0.95, 0.0, 1.0));
-              alpha *= edgeSoft;
-              alpha *= smoothstep(0.0, 0.08, vUv.y);
-              alpha *= smoothstep(1.05, 0.6, vUv.y);
-              alpha *= 0.82;
-              vec3 bgTint = vec3(0.08, 0.11, 0.18);
-              vec3 glowTint = vec3(0.72, 0.79, 0.96);
-              float headMix = clamp(front * 0.95 + frontGlow * 0.45 + cometBloom * 0.55, 0.0, 1.0);
-              vec3 color = mix(bgTint, glowTint, clamp(afterglow * 0.9 + headMix, 0.0, 1.0));
-              color = mix(color, vec3(1.0), clamp(front * 0.8 + comet * 0.55, 0.0, 1.0));
-              gl_FragColor = vec4(color, alpha);
-            }
-          `,
-        );
-        if (!vertexShader || !fragmentShader) return;
-        const program = gl.createProgram();
-        if (!program) return;
-        gl.attachShader(program, vertexShader);
-        gl.attachShader(program, fragmentShader);
-        gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-          console.error(gl.getProgramInfoLog(program));
-          return;
-        }
-        gl.useProgram(program);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-
-        const positionLoc = gl.getAttribLocation(program, "aPosition");
-        const centerYLoc = gl.getAttribLocation(program, "aCenterY");
-        const edgeCoordLoc = gl.getAttribLocation(program, "aEdgeCoord");
-        const resolutionLoc = gl.getUniformLocation(program, "uResolution");
-        const timeLoc = gl.getUniformLocation(program, "uTime");
-        const cycleDurationLoc = gl.getUniformLocation(program, "uCycleDuration");
-        const activePortionLoc = gl.getUniformLocation(program, "uActivePortion");
-        const buffer = gl.createBuffer();
-        if (!buffer) return;
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        gl.enableVertexAttribArray(positionLoc);
-        gl.vertexAttribPointer(positionLoc, 2, gl.FLOAT, false, 16, 0);
-        gl.enableVertexAttribArray(centerYLoc);
-        gl.vertexAttribPointer(centerYLoc, 1, gl.FLOAT, false, 16, 8);
-        gl.enableVertexAttribArray(edgeCoordLoc);
-        gl.vertexAttribPointer(edgeCoordLoc, 1, gl.FLOAT, false, 16, 12);
-
-        const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-        const clearFrame = () => {
-          gl.viewport(0, 0, deviceWidth, deviceHeight);
-          gl.clearColor(0, 0, 0, 0);
-          gl.clear(gl.COLOR_BUFFER_BIT);
-        };
-        const draw = (timeSeconds) => {
-          gl.viewport(0, 0, deviceWidth, deviceHeight);
-          gl.clearColor(0, 0, 0, 0);
-          gl.clear(gl.COLOR_BUFFER_BIT);
-          gl.useProgram(program);
-          gl.uniform2f(resolutionLoc, width, height);
-          gl.uniform1f(timeLoc, timeSeconds);
-          gl.uniform1f(cycleDurationLoc, cycleDuration);
-          gl.uniform1f(activePortionLoc, activePortion);
-          gl.drawArrays(gl.TRIANGLES, 0, vertexCount);
-        };
-        const frame = (nowMs) => {
-          raf = 0;
-          if (!shouldAnimate) return;
-          if (nowMs - lastFrameMs >= targetFrameMs) {
-            lastFrameMs = nowMs;
-            draw(nowMs * 0.001);
-          }
-          raf = window.requestAnimationFrame(frame);
-        };
-        const startLoop = () => {
-          if (raf || !shouldAnimate) return;
-          raf = window.requestAnimationFrame(frame);
-        };
-        const stopLoop = () => {
-          if (raf) {
-            window.cancelAnimationFrame(raf);
-            raf = 0;
-          }
-          clearFrame();
-        };
-        const updateAnimationState = () => {
-          shouldAnimate = !(prefersReducedMotion.matches || !isInView || !isVisible);
-          canvas.classList.toggle("is-paused", !shouldAnimate);
-          if (shouldAnimate) startLoop();
-          else stopLoop();
-        };
-        const render = () => {
-          width = document.documentElement.clientWidth;
-          height = window.innerHeight;
-          const dpr = Math.min(window.devicePixelRatio || 1, 3);
-          deviceWidth = Math.max(1, Math.round(width * dpr));
-          deviceHeight = Math.max(1, Math.round(height * dpr));
-          canvas.width = deviceWidth;
-          canvas.height = deviceHeight;
-          canvas.style.height = `${height}px`;
-          const isMobile = window.innerWidth <= 720;
-          const pieceWidth = isMobile ? mobilePieceWidth : basePieceWidth;
-          const pieceHeight = isMobile ? mobilePieceWidth * mobilePieceAspect : basePieceHeight;
-          currentLineHalfWidth = isMobile ? mobileLineHalfWidth : desktopLineHalfWidth;
-          xn = Math.max(2, Math.ceil(width / pieceWidth));
-          if (isMobile) {
-            const actualPieceWidth = width / xn;
-            const actualPieceHeight = actualPieceWidth * mobilePieceAspect;
-            yn = Math.max(2, Math.ceil(height / actualPieceHeight));
-          } else {
-            yn = Math.max(2, Math.ceil(height / pieceHeight));
-          }
-          const geometry = buildGeometry();
-          vertexCount = geometry.length / 4;
-          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-          gl.bufferData(gl.ARRAY_BUFFER, geometry, gl.STATIC_DRAW);
-          clearFrame();
-          if (shouldAnimate) draw(performance.now() * 0.001);
-        };
-
-        render();
-        updateAnimationState();
-
-        const heroWrap = document.querySelector(".hero-wrap");
-        if (heroWrap && "IntersectionObserver" in window) {
-          const observer = new IntersectionObserver(
-            ([entry]) => {
-              isInView = !!entry?.isIntersecting;
-              updateAnimationState();
-            },
-            { threshold: 0.08 },
-          );
-          observer.observe(heroWrap);
-        }
-
-        document.addEventListener("visibilitychange", () => {
-          isVisible = document.visibilityState !== "hidden";
-          updateAnimationState();
-        });
-        prefersReducedMotion.addEventListener?.("change", updateAnimationState);
-
-        window.addEventListener("resize", () => {
-          render();
-        });
-      })();
-
-      // Hero wave is WebGL-rendered and only animates while visible.
 
       // Minimal syntax highlighter for feature code examples
       // Syntax highlight feature examples and approach code blocks with shiki
@@ -5325,93 +4431,6 @@ export function main() {
         } catch {
           /* keep static fallbacks */
         }
-      })();
-
-      (function typeHeroTitle() {
-        const title = document.getElementById("hero-title");
-        if (!(title instanceof HTMLElement)) return;
-        const typeEl = title.querySelector(".hero-title-type");
-        const measureEl = title.querySelector(".hero-title-measure");
-        if (!(typeEl instanceof HTMLElement)) return;
-        if (!(measureEl instanceof HTMLElement)) return;
-
-        let texts = [];
-        try {
-          texts = JSON.parse(title.dataset.texts ?? "[]");
-        } catch {
-          texts = [];
-        }
-        texts = texts.filter((text) => typeof text === "string" && text.length > 0);
-        if (!texts.length) {
-          const fallback = typeEl.textContent ?? "";
-          if (fallback) texts = [fallback];
-        }
-        if (!texts.length) return;
-
-        const longestText = texts.reduce((longest, text) => (text.length > longest.length ? text : longest), "");
-        measureEl.textContent = longestText;
-
-        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-          typeEl.textContent = texts[0];
-          typeEl.classList.add("is-done");
-          return;
-        }
-
-        let textIndex = 0;
-        let activeRaf = 0;
-        let cycleTimer = 0;
-
-        const prepareChars = (fullText) => {
-          typeEl.textContent = "";
-          const spans = [];
-          for (const char of fullText) {
-            const span = document.createElement("span");
-            span.className = "hero-title-char";
-            span.textContent = char;
-            typeEl.appendChild(span);
-            spans.push(span);
-          }
-          return spans;
-        };
-
-        const startCycle = (fullText) => {
-          typeEl.classList.remove("is-done");
-          typeEl.classList.add("is-typing");
-          const chars = prepareChars(fullText);
-          let index = 0;
-          let lastStepAt = 0;
-
-          const step = (now) => {
-            if (!lastStepAt) lastStepAt = now;
-            const interval = index < 8 ? 30 : 18;
-            if (now - lastStepAt >= interval) {
-              lastStepAt = now;
-              const span = chars[index];
-              if (!span) {
-                typeEl.classList.remove("is-typing");
-                typeEl.classList.add("is-done");
-                cycleTimer = window.setTimeout(() => {
-                  textIndex = (textIndex + 1) % texts.length;
-                  startCycle(texts[textIndex]);
-                }, 5600);
-                return;
-              }
-              requestAnimationFrame(() => {
-                requestAnimationFrame(() => {
-                  span.classList.add("is-visible");
-                });
-              });
-              index += 1;
-            }
-            activeRaf = window.requestAnimationFrame(step);
-          };
-
-          activeRaf = window.requestAnimationFrame(step);
-        };
-
-        cycleTimer = window.setTimeout(() => {
-          startCycle(texts[textIndex]);
-        }, 260);
       })();
     </script>
   </body>

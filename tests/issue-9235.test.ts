@@ -7,10 +7,11 @@ import {
   ACORN_BENCHMARK_FILE,
   JAVASCRIPT_LANE,
   laneRows,
+  lanesIn,
   validateAcornBenchmark,
   COMPILED_LANES,
 } from "../scripts/lib/acorn-benchmark.mjs";
-import { SERIES } from "../website/components/benchmark-speed-data.js";
+import { lanesFor, SERIES } from "../website/components/benchmark-speed-data.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const javascript = { start: 8, first: 59, warm: 7 };
@@ -38,9 +39,7 @@ describe("#9235 Acorn benchmark", () => {
   it("publishes a valid file", () => {
     const published = JSON.parse(readFileSync(resolve(ROOT, ACORN_BENCHMARK_FILE), "utf8"));
     // A lane added since is only in the next file that CI writes (#10056).
-    const lanes = COMPILED_LANES.filter(({ name }) =>
-      published.benchmarks.some((row: { name: string }) => row.name === name),
-    );
+    const lanes = lanesIn(published);
     expect(lanes.length).toBeGreaterThan(0);
     validateAcornBenchmark(published, lanes);
     expect(readFileSync(resolve(ROOT, "scripts/build-pages.js"), "utf8")).toContain('"acorn-benchmark.json"');
@@ -55,5 +54,24 @@ describe("#9235 Acorn benchmark", () => {
         expect.objectContaining({ program: "Acorn", build: name, warm: 0.5, cold: 0.5 }),
       ),
     );
+  });
+
+  it("shows the build trained on sample runs beside the normal one, for each selected backend (#10425)", () => {
+    const rows = SERIES.acorn.rows(document({ times: { start: 1, first: 118, warm: 14 } }));
+    const builds = (target: string) =>
+      lanesFor({ target, engine: "v8" }, rows).map(({ build }: { build: string }) => build);
+    const pair = (label: string) => [label, label + ", trained on sample runs"];
+    expect(builds("wasmgc")).toEqual([...pair("Native"), ...pair("WasmGC, Node.js")]);
+    expect(builds("linear")).toEqual([...pair("Native"), ...pair("Linear memory, Node.js")]);
+    for (const [target, label] of [
+      ["wasmgc", "WasmGC"],
+      ["linear", "Linear memory"],
+    ]) {
+      const shown = lanesFor({ target, engine: "wasmtime" }, rows);
+      expect(shown.map(({ build }: { build: string }) => build)).toEqual([
+        ...pair("Native"),
+        ...pair(label + ", Wasmtime"),
+      ]);
+    }
   });
 });

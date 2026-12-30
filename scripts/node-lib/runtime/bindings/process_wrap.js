@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// js2 starts no process.
+// WASI can opt into synchronous self-spawn. An async handle never starts a process.
 module.exports.constants = {
   kProcessFlagDetached: 1,
   kProcessFlagWindowsHide: 2,
@@ -22,6 +22,10 @@ module.exports.Process = class Process {
   // An unstarted handle owns no event-loop resource.
   ref() {}
   unref() {}
+  kill() {
+    // ProcessWrap has no pid until a spawn succeeds.
+    return requireBuiltin.library.internalBinding("uv").UV_ESRCH;
+  }
   spawn(file) {
     denySpawn(file);
   }

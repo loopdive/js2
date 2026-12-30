@@ -28,7 +28,9 @@
  *   result contracts and the flow rule answer from the same provenance.
  */
 import type { SealedFacts } from "../classes/sealed-facts.js";
-import { convertedStructs, type SealedIdentity } from "../classes/sealed-units.js";
+import { typedArrayStructs, type TypedArrayStructs } from "../classes/proven-typed-arrays.js";
+import { arrayShapes } from "../classes/sealed-shapes.js";
+import { convertedStructs, type SealedIdentity, unitOfShared } from "../classes/sealed-units.js";
 import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
@@ -100,7 +102,13 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 import type { ValType } from "../../wasm/model/instructions.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../../shared/function-returns.js";
-import { boundCodeStrictness, programAbsences, programFacts, type ProgramFacts } from "./source-program-facts.js";
+import {
+  boundCodeStrictness,
+  globalObjectPlan,
+  programAbsences,
+  programFacts,
+  type ProgramFacts,
+} from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
   sourceFunctionCallee,
@@ -483,6 +491,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly declaresGlobalProperty: (node: ts.Node) => boolean;
   /** An implementation is needed only if a retained lowered function actually called it. */
   readonly propertyReadBase?: (functions: readonly IrFunction[]) => IrFunction | undefined;
+  /** Match the selector by identity and keep its demand when rewriting the caller. */
+  readonly readBaseDemand?: LegalizationProgram["propertyReadBase"];
   /** (#7354 F1b, #7840) The top-level declarations read as values (`function-declaration-values.ts`). */
   readonly declarationValues: readonly ValueDeclaration[];
   /** (#7372 2a) The script's Annex B block functions (`annexb-block-function-values.ts`). */
@@ -511,6 +521,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
    * The throw/catch coverage for admitted payloads and remaining refusals lives in tests/issue-7354-x-dynamic-throw.test.ts.
    */
   readonly resolver: {
+    readonly tableStorage?: TypedArrayStructs;
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
     readonly localNeedsDynamicCarrier?: (declaration: LocalDeclaration) => boolean;
@@ -823,9 +834,11 @@ export function programDynamicContracts(
     realmCode,
     moduleExports,
     sealedFacts,
+    tableMemory,
     keepsStringMethods,
+    objectMethods,
     needs,
-  }: Pick<ProgramObjectFacts, "sealedFacts" | "keepsStringMethods" | "needs"> & {
+  }: ProgramObjectFacts & {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
     readonly numberFormatOwner: IrSourceId;
@@ -854,19 +867,13 @@ export function programDynamicContracts(
   // Every verified global eval text executes against the entry's global object. Only the
   // startup Script instantiates its properties; eval's own function activations stay separate.
   const freshStores = freshWithStoreSources(literalCode.evalCalls);
-  const globalEvalSources = new Set(literalCode.evalCalls.values());
-  const literalFunctions = new Set(functionSources(literalCode));
-  const entry = ownStartup[0];
-  const isScript = entry !== undefined && sourceGoal(entry) === "script";
-  const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
-    beside.every((source) => source === entry || sources.has(source));
-  const onlyFunctionTexts = !globalEvalSources.size && onlyEntryAnd(literalFunctions);
-  const scriptReceiverWrites = isScript && onlyFunctionTexts;
-  // (#9033) A module declares no property of the global object, so the modules of a program can share one plan.
-  const startsModules = ownStartup.length > 1 && ownStartup.every((source) => sourceGoal(source) !== "script");
-  const ownsGlobalObject =
-    nativeDynamicLane(policy) &&
-    (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || onlyFunctionTexts)));
+  const { entry, isScript, literalFunctions, scriptReceiverWrites, ownsGlobalObject } = globalObjectPlan(
+    ownStartup,
+    beside,
+    sourceGoal,
+    literalCode,
+    nativeDynamicLane(policy),
+  );
   const globalProperties: ReadonlySet<ts.FunctionDeclaration> =
     ownsGlobalObject && isScript && functionObjects ? scriptFunctionProperties(checker, entry, own) : new Set();
   const { declarationValues, undefinedReceiver, receivesGlobalObject } = declarationReceivers(input, policy, {
@@ -881,7 +888,14 @@ export function programDynamicContracts(
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const wholeRuntime = libraryRole !== undefined;
   if (libraryRole) refuseReplacedGlobal(sourceFiles, libraryRole);
-  const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
+  const absent = programAbsences(
+    checker,
+    sourceFiles,
+    sourceGoal,
+    functionObjects,
+    repeatedGlobals,
+    objectMethods?.keys,
+  );
   const { globals, isolatedSymbolBinding } = absent;
   const { isPristineGlobal } = globals;
   const globalNames = programGlobalNames(checker, sourceFiles, repeatedGlobals);
@@ -911,11 +925,12 @@ export function programDynamicContracts(
       })
     : undefined;
   const closureIsDynamic = closureContract(policy);
+  const awaitsTyped = input.asyncFamilyProjection === "standalone-native";
   // (#8537) Asked while the program's facts are gathered: which callbacks are in place decides whether it creates functions.
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      { ...input, sealedFacts, keepsStringMethods, awaitsTyped: input.asyncFamilyProjection === "standalone-native" },
+      { ...input, sealedFacts, tableMemory, keepsStringMethods, awaitsTyped },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
@@ -984,6 +999,7 @@ export function programDynamicContracts(
     (program ??= {
       objects,
       ...provenance.pristineRealm(),
+      keepsOwnPropertyCalls: objectMethods?.ownPropertyCalls,
       catches: costs.catches,
       sharedBuiltinCaller: builtinCaller,
       sharedToPrimitive: sharedFunctionOwner !== undefined,
@@ -1032,6 +1048,7 @@ export function programDynamicContracts(
             declaredOnlyByPropertyWrites(checker, id.text, outer),
           unboundGlobalName: unboundProgramGlobal(checker, sourceFiles, literalCallees),
           ...closureContracts(policy, costs),
+          tableStorage: tableMemory && typedArrayStructs(arrayShapes(unitOfShared(identity))),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&
             !costs.closuresBindReceivers &&
@@ -1060,6 +1077,7 @@ export function programDynamicContracts(
     propagatedResult: (declaration, propagated) => propagatedResult(checker, policy, declaration, propagated),
     ...(readBase && propertyReadBase
       ? {
+          readBaseDemand: readBase,
           propertyReadBase: (functions: readonly IrFunction[]) =>
             functions.some((fn) => readBase.usedBy.has(fn))
               ? buildSharedPropertyReadBase(propertyReadBase, allocations, { ...legalizationProgram(), catches: false })

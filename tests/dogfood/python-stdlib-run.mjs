@@ -1,19 +1,36 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The reference interpreter only sees fixed standard-library probes, never the supplied files. */
 import { execFileSync } from "node:child_process";
+import { CHARACTER_MAPS } from "../../src/frontend/python/staged/standard/names.ts";
 import { finderFor, nameOf, tryImport } from "./python-stdlib-imports.ts";
 
 const probes = new Map([
   ["__future__", "print(m.annotations.getOptionalRelease(), m.annotations.compiler_flag)"],
   ["bisect", "print(m.bisect_left([2, 4, 4, 8], 4), m.bisect_right([2, 4, 4, 8], 4))"],
+  ["codecs", "print(m.lookup('UTF-8').name, m.encode('A€','utf8'), m.decode(b'\\x80','windows-1252'))"],
   ["colorsys", "print(m.rgb_to_hsv(0, 1, 0), m.hsv_to_rgb(0.5, 1, 1))"],
   ["email._parseaddr", "print(m.parsedate_tz('Fri, 21 Nov 1997 09:55:06 -0600'))"],
+  ["encodings", "print(m.normalize_encoding('---UTF///8..abc ! X#'))"],
+  ["encodings.ascii", "print(m.Codec().encode('abcé', 'replace'), m.Codec().decode(b'a\\xff', 'ignore'))"],
+  ["encodings.latin_1", "print(m.Codec().decode(b'\\xe9'), m.Codec().encode('é'))"],
+  ["encodings.utf_8", "d=m.IncrementalDecoder()\nprint(d.decode(b'\\xe2'),d.getstate(),d.decode(b'\\x82\\xac',True))"],
+  ["encodings.utf_8_sig", "print(m.decode(b'\\xef\\xbb\\xbfhey'), m.encode('é'))"],
   ["genericpath", "print(m.commonprefix(['abc', 'abd', 'ab']))"],
   ["heapq", "print(list(m.merge([1,4], [], [2,3])), m.nlargest(2, [1,9,3]))"],
   ["quopri", "print(m.quote(b'\\xff'), m.unhex(b'1a'), m.needsquoting(b' ', True, False))"],
   ["random", "print(m.Random(42).getrandbits(16))"],
   ["stat", "print(m.S_ISREG(33188), m.S_ISDIR(16877), m.S_IMODE(33188))"],
 ]);
+
+// A fixed allowlist keeps names from the supplied directory out of the reference process.
+for (const name of CHARACTER_MAPS)
+  probes.set(
+    `encodings.${name}`,
+    `codec = m.Codec()
+text, count = codec.decode(bytes(range(256)), 'replace')
+encoded, used = codec.encode(text, 'ignore')
+print(count, [ord(c) for c in text], used, encoded.hex())`,
+  );
 
 function reference(name) {
   const code = probes.get(name);

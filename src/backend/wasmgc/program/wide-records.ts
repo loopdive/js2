@@ -12,18 +12,19 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import type { NativeReceiverSlots, ReceiverReadTargets } from "./receiver-layout-bodies.js";
+import { hasWideReceiver } from "./compact-record-sites.js";
 import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation.js";
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
 import { type Block, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
 import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
-import { placedRead, wideKeyReader } from "./wide-record-key-reads.js";
+import { placedRead, wideKeyFallback, wideKeyReader } from "./wide-record-key-reads.js";
 import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
 import { type WideLayout, wideTypes } from "./wide-record-layout.js";
 import { allocateWideRecord, wideAppend, wideLoad, wideMaterializer, wideStore } from "./wide-record-values.js";
-import { usePlaces } from "./wide-record-places.js";
+import { type PlacedAccess, usePlaces } from "./wide-record-places.js";
 import { installShapeGlobals, wideAppends, wideRoot, wideSlot, wideStep, wideTable } from "./wide-record-shapes.js";
 
 type Fn = WasmFunction<NeutralInstr>;
@@ -59,7 +60,7 @@ function createWideRecord(creator: Fn, ordinary: OrdinaryAllocation, d: WideLayo
 export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
-  reads: { readonly get: number; readonly fused: number },
+  reads: ReceiverReadTargets,
   fast: Block,
 ): {
   readonly module: M;
@@ -70,6 +71,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const source = slots.records;
   const object = indexPhysicalTypes(mod.types).entries[slots.object]?.definition;
   if (!source || mod.imports.length || object?.kind !== "struct" || object.final) return old;
+  if (slots.recordsOnly && !hasWideReceiver(mod, slots, source)) return old;
   const guarded = profileProbe(fast, slots.object);
   const creator = mod.functions[source.create]!;
   const ordinary = ordinaryAllocation(creator, mod, slots);
@@ -83,9 +85,8 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     shapes: first + 1,
     values: first + 2,
     record: first + 3,
-    keys: first + 4,
-    place: first + 5,
-    fill: first + 6,
+    place: first + 4,
+    fill: first + 5,
     shapeField: object.fields.length,
     valuesField: object.fields.length + 1,
     fixedField: object.fields.length + 2,
@@ -109,12 +110,12 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   add((type) => wideStore(d, type), [record, i32, any]);
   const expand = add((type) => wideMaterializer(d, type), [record], nullableRef(d.propMap));
   const table = add((type) => wideTable(d, type), [shape], nullableRef(d.shapes));
-  const absent = add((type) => absentOnParents(d, type, undefined), [owner, key, i32], i32);
-  const shadows = add((type) => shadowsData(d, type), [owner, key, i32], i32);
+  const absent = add((type) => absentOnParents(d, type, undefined), [owner, any, i32], i32);
+  const shadows = add((type) => shadowsData(d, type), [owner, any, i32], i32);
   const calls = {
-    slot: add((type) => wideSlot(d, type, table), [shape, key, i32], i32),
-    step: add((type) => wideStep(d, type, shapeGlobals), [shape, key], shape),
-    appends: add((type) => wideAppends(d, type, absent, shadows), [record, shape, key, i32], i32),
+    slot: add((type) => wideSlot(d, type, table), [shape, any, i32], i32),
+    step: add((type) => wideStep(d, type, shapeGlobals), [shape, any, i32], shape),
+    appends: add((type) => wideAppends(d, type, absent, shadows), [record, shape, any, i32], i32),
     append: add((type) => wideAppend(d, type), [record, shape, { kind: "anyref" }]),
   };
   const root = add((type) => wideRoot(d, type, shapeGlobals), [owner], shape);
@@ -127,16 +128,15 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   };
   const place = nullableRef(d.place);
   const arrays = d.arrays?.prototype === undefined ? undefined : { type: d.arrays.type, prototype: d.arrays.prototype };
-  const placed = (
-    [
-      ["fused", reads.fused],
-      ["get", reads.get],
-    ] as const
-  ).map(([kind, index]) => {
+  const placed: PlacedAccess[] = [];
+  for (const kind of ["fused", "get"] as const) {
+    const index = reads[kind];
+    if (index === undefined) continue;
     const read = { kind, ...general(index) };
-    const reader = (type: number) => wideKeyReader(d, type, { slot: calls.slot, get: reads.get }, read);
-    return placedRead(read, add(reader, [any, any, place], any));
-  });
+    const fallback = (type: number) => wideKeyFallback(d, type, { slot: calls.slot, get: reads.get }, read);
+    const slow = add(fallback, [any, any, place], any);
+    placed.push(placedRead(read, functions.push(wideKeyReader(d, functions[slow]!.typeIdx, slow)) - 1));
+  }
   const set = general(source.set);
   const arrayWrite = arrays && add((type) => arrayKeyWriter(d, arrays, type), [any, key, any, place], i32);
   const write = add((type) => wideKeyWriter(d, type, calls, set, arrayWrite), [any, any, any, place], i32);
@@ -155,7 +155,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     [reads.get, { kind: "get", get: reads.get, receiver: 2 }],
     [reads.fused, { kind: "get", get: reads.get, receiver: 0 }],
     [source.fieldRead, { kind: "probe" }],
-    [source.set, { kind: "set", set: source.set, receiver: 3 }],
+    [source.set, { kind: "set" }],
     [source.define, { kind: "define" }],
   ];
   for (const [index, access] of accesses)

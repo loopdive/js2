@@ -12,10 +12,10 @@ function timedBatch(batch, iterations) {
 
 // The driver contract is a finite numeric checksum. Equal NaNs or infinities
 // cannot establish that the package performed the same work.
-export function checksumMismatch(actual, expected) {
+export function checksumMismatch(actual, expected, target = "Wasm") {
   if (Number.isFinite(actual) && Object.is(actual, expected)) return null;
   const show = (value) => (Object.is(value, -0) ? "-0" : String(value));
-  return `checksum mismatch: Wasm ${show(actual)}, Node ${show(expected)}`;
+  return `checksum mismatch: ${target} ${show(actual)}, Node ${show(expected)}`;
 }
 
 function calibrate(fn, calibrationMs, targetMs) {
@@ -108,7 +108,7 @@ function measuredResult(sampleOp, placement, inputMode, iterations, wasmSamplesU
 }
 
 /**
- * Wasm and Node each own the same repeated-call loop through their respective
+ * The compiled program and Node each own the same repeated-call loop through their respective
  * batch functions. Both samples are divided by the same operation count. This
  * gives both optimizers the same loop scope. Compare completed checksums
  * outside the timers, before including either sample in the report.
@@ -118,14 +118,16 @@ export function measureStandalonePerf(sampleOp, wasmBatch, nodeBatch, options = 
   wasmBatch(1);
   nodeBatch(1);
   const iterations = Math.min(
-    calibrate(() => wasmBatch(1), config.calibrationMs, config.targetMs),
+    options.nativeBatch
+      ? nativeIterations(options.nativeBatch, config)
+      : calibrate(() => wasmBatch(1), config.calibrationMs, config.targetMs),
     calibrate(() => nodeBatch(1), config.calibrationMs, config.targetMs),
   );
   const placement = options.placement ?? "standalone";
   const inputMode = options.inputMode ?? inputModeForPlacement(placement);
   const wasmSamplesUs = [];
   const nodeSamplesUs = [];
-  const runWasm = () => timedBatch(wasmBatch, iterations);
+  const runWasm = () => (options.nativeBatch ? options.nativeBatch(iterations) : timedBatch(wasmBatch, iterations));
   const runNode = () => timedBatch(nodeBatch, iterations);
   for (const [phase, count] of [
     ["warmup", config.warmupRounds],
@@ -133,7 +135,7 @@ export function measureStandalonePerf(sampleOp, wasmBatch, nodeBatch, options = 
   ]) {
     for (let round = 0; round < count; round++) {
       const { wasm, node } = measurePair(round, runWasm, runNode);
-      const mismatch = checksumMismatch(wasm.checksum, node.checksum);
+      const mismatch = checksumMismatch(wasm.checksum, node.checksum, placement === "native" ? "Native" : "Wasm");
       if (mismatch) {
         return failedPerfLane(
           placement,
@@ -156,6 +158,18 @@ export function measureStandalonePerf(sampleOp, wasmBatch, nodeBatch, options = 
     }
   }
   return measuredResult(sampleOp, placement, inputMode, iterations, wasmSamplesUs, nodeSamplesUs, config);
+}
+
+// Choose a batch from the executable's own clock. Spawning it can cost more than the call being timed.
+function nativeIterations(batch, { calibrationMs, targetMs }) {
+  let iterations = 1;
+  while (iterations < 2 ** 20) {
+    const { us } = batch(iterations, true);
+    if (us * iterations >= calibrationMs * 1000)
+      return Math.max(1, Math.min(2 ** 20, Math.ceil((targetMs * 1000) / us)));
+    iterations *= 4;
+  }
+  return iterations;
 }
 
 export function skippedPerfLane(placement, inputMode = inputModeForPlacement(placement)) {
@@ -183,6 +197,57 @@ export const STANDALONE_PERF_LANES = [
   { lane: "standalone-dynamic", key: "standaloneDynamic", inputMode: "runtime-dynamic" },
 ];
 
+/** A dynamic child returns all its targets together. A failed preparation prevents every target. */
+export function dynamicTargets({ standaloneDynamic, linearDynamic, nativeDynamic }) {
+  const absent = (placement) =>
+    failedPerfLane(
+      placement,
+      "compile-error",
+      standaloneDynamic.diagnostic ?? "Missing target in dynamic child report",
+      {
+        inputMode: "runtime-dynamic",
+        ...(standaloneDynamic.phase && { phase: standaloneDynamic.phase }),
+      },
+    );
+  return {
+    standaloneDynamic,
+    linearDynamic: linearDynamic ?? absent("linear"),
+    nativeDynamic: nativeDynamic ?? absent("native"),
+  };
+}
+
+/** One preparation, two optimizations. A failed host or executable must not erase a sibling's result. */
+export async function measureSharedTargets(group, { optimize, measure, fail }) {
+  async function finish(module) {
+    try {
+      return await optimize(module);
+    } catch (error) {
+      return { failure: fail("compile-error", String(error)) };
+    }
+  }
+  const gc = await finish(group.standalone);
+  const linear = await finish(group.linear);
+  async function run(placement, built) {
+    const shared = { sharedCompileMs: group.sharedCompileMs };
+    if (placement !== "standalone") shared.omittedLinearSteps = group.omittedSteps;
+    try {
+      const row = built.failure ?? (await measure(placement, built));
+      // A joint build cannot supply an isolated compilation time.
+      const sample = { ...row };
+      delete sample.compileDurationMs;
+      delete sample.preparedCompileDurationMs;
+      return { ...sample, placement, ...shared };
+    } catch (error) {
+      return { ...fail("runtime-error", String(error)), placement, ...shared };
+    }
+  }
+  return {
+    standaloneDynamic: await run("standalone", gc),
+    linearDynamic: await run("linear", linear),
+    nativeDynamic: await run("native", linear),
+  };
+}
+
 /**
  * (#6660) Resolve the standalone lanes of one package's perf record. The
  * standalone lanes compile their own host-free graph, so no package-entry
@@ -199,7 +264,11 @@ export async function resolveStandalonePerfLanes({ bounded, selected, inProcess,
   const lanes = {};
   for (const { lane, key, inputMode } of STANDALONE_PERF_LANES) {
     if (!selected[lane]) lanes[key] = skippedPerfLane("standalone", inputMode);
-    else lanes[key] = bounded ? await inChild(lane) : await inProcess(lane);
+    else {
+      const result = bounded ? await inChild(lane) : await inProcess(lane);
+      if (key === "standaloneDynamic" && result.standaloneDynamic) Object.assign(lanes, result);
+      else lanes[key] = result;
+    }
   }
   return lanes;
 }
@@ -233,8 +302,8 @@ export const O4_BR_ON_FLATTEN_OMISSION =
   "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for br_on_non_null output; all remaining O4 passes completed.";
 
 /**
- * (#8054) One package's perf record: the two standalone lanes, keyed `standalone` and `standaloneDynamic`, and for
- * Acorn the linear-memory lane `linearDynamic`. Give a changed operation its own stable workloadId even
+ * (#8054) One package's perf record includes a static probe and three targets for dynamic inputs.
+ * Give a changed operation its own stable workloadId even
  * when no lane measured a speed, so the chart cannot show a previous operation under the new label.
  */
 export function packagePerfRecord(sampleOp, lanes, workloadId) {
@@ -249,6 +318,7 @@ export function npmPerfRows(packages) {
       ["standalone", "standalone · compile-time static"],
       ["standaloneDynamic", "standalone · runtime dynamic"],
       ["linearDynamic", "linear memory · runtime dynamic"],
+      ["nativeDynamic", "native · runtime dynamic"],
     ]) {
       const lane = pkg.perf.lanes[key];
       if (lane?.status !== "measured") continue;
@@ -290,6 +360,7 @@ const PERF_HISTORY_SERIES = [
   { lane: "standalone", target: "standalone", input: "static" },
   { lane: "standaloneDynamic", target: "standalone", input: "dynamic" },
   { lane: "linearDynamic", target: "linear", input: "dynamic" },
+  { lane: "nativeDynamic", target: "native", input: "dynamic" },
 ];
 
 /**

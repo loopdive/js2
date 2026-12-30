@@ -13,11 +13,14 @@ import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";
+import { COMPONENT_INVOKE } from "../shared/contracts/value-bridge-abi.js";
+import { DOM_BUFFER } from "../shared/contracts/direct-dom.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
 import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
 import { artifactHash } from "./artifact-hash.js";
+import { startupProjection } from "../backend/wasmgc/startup/own-data-rows.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
@@ -28,6 +31,7 @@ import type { LibraryModule } from "../shared/contracts/library-link.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { countStackDepth } from "../wasm/physical/count-stack-depth.js";
+import { compactReferenceFrames } from "../wasm/physical/large-reference-frames.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import {
@@ -39,7 +43,7 @@ import {
   unpackModule,
 } from "../wasm/physical/packed-code.js";
 import { toGcModule } from "../wasm/physical/packed-gc-form.js";
-import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
+import { withCopyingConcat } from "./linear-concat.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
 import { emitPart } from "./linked-parts.js";
@@ -70,15 +74,6 @@ function profiledBodies(profile: ColdRegionProfile, raw: FinishedModule): Map<nu
     index++;
   }
   return hashes;
-}
-
-/** The objects of linear memory have no texts that grow in shared data. */
-function withCopyingConcat(program: NeutralProgram): NeutralProgram {
-  if (!program.copyingConcat) return program;
-  const { concat, ...definition } = program.copyingConcat;
-  const place = physicalFunctionIndex(program, concat);
-  const functions = program.functions.map((fn, index) => (index === place ? { ...fn, ...definition } : fn));
-  return { ...program, functions };
 }
 
 const DROPPED: Pick<NeutralProgram["functions"][number], "locals" | "body"> = {
@@ -115,7 +110,7 @@ type LoweringOptions = PreparedProfileOptions & Pick<CompileOptions, "prefer" | 
 
 /** Whether what the program calls may call it in turn, before it answers. */
 const hasNestedCalls = (program: NeutralProgram): boolean =>
-  [PAGE_EXCHANGE, ENGINE].some((contract) => askedPosition(program, contract) !== undefined);
+  [PAGE_EXCHANGE, ENGINE, COMPONENT_INVOKE].some((contract) => askedPosition(program, contract) !== undefined);
 
 interface LinearLowering {
   readonly start?: StartModule;
@@ -126,7 +121,11 @@ interface LinearLowering {
 }
 
 function lowerToLinear(neutral: NeutralProgram, { library, ...settings }: LinearLowering): FinishedModule {
-  const lowered = lowerToLinearMemory(neutral, { ...settings, library: library && libraryPart(library) });
+  const lowered = lowerToLinearMemory(neutral, {
+    ...settings,
+    projection: settings.start && !library ? startupProjection(neutral) : undefined,
+    library: library && libraryPart(library),
+  });
   const module =
     contractPosition(lowered, UNITS_ADDRESS) === undefined ? lowered : withTextMemory(gcProgram(unpacked(lowered)));
   const kept = library?.bodies?.kept;
@@ -147,7 +146,8 @@ function lowerOnBodies(
   const neutral = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
   const module = lowerToLinear(neutral, { keepsPositions, nestedCalls, library });
   if (!hostServices) return { module, started: false };
-  return { module: withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library)), started: false };
+  const hosted = withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library), hostServices === "random");
+  return { module: hosted, started: false };
 }
 
 /** The program on a library that is finished already: the passes are for a closed module. */
@@ -172,13 +172,16 @@ function lowerOnModule(
   };
 }
 
-/** The passes over the closed program. `finish` answers the module that a profile names its places in. */
+/** A read profile names the emitted module. A cold region names a branch that startup can remove. */
+type FinishProgram = (passed: Packed<NeutralProgram>, stage?: "before-start") => FinishedModule;
+
+/** The passes over the closed program. */
 function optimizeProgram(
   program: NeutralProgram,
   backend: CompileTargetProfile["backend"],
   options: PreparedProfileOptions,
   keepsPositions: boolean,
-  finish: (passed: Packed<NeutralProgram>) => FinishedModule,
+  finish: FinishProgram,
 ): Packed<NeutralProgram> {
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
   let passed = finalizeInternalGcProgram(
@@ -193,7 +196,8 @@ function optimizeProgram(
   if (backend === "wasmgc" && coldRegionProfile?.schema === "wasmgc-cold-if-v1" && !passed.imports.length) {
     // Before `finish`, which changes the code that it gets.
     const neutral = unpackModule<NeutralProgram>(passed);
-    passed = pack(outlineColdRegions(neutral, coldRegionProfile, profiledBodies(coldRegionProfile, finish(passed))));
+    const raw = finish(passed, "before-start");
+    passed = pack(outlineColdRegions(neutral, coldRegionProfile, profiledBodies(coldRegionProfile, raw)));
   }
   if (
     fieldOrderProfile &&
@@ -246,9 +250,9 @@ export function lowerPreparedProgram(
   const keepsPositions = options.sourceMap === true;
   const lowerToGc = (neutral: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
     const code = toGcModule(neutral);
-    const lowered = start ? evaluateStartup(code, start) : code;
     // Another module that is joined with this one has data of its own, or none.
-    return separate ? lowered : withStoredTexts(lowered, lowered !== code);
+    const lowered = start ? evaluateStartup(code, start, separate ? undefined : withStoredTexts) : code;
+    return separate || lowered !== code ? lowered : withStoredTexts(code, false);
   };
   // (#10080) The passes know functions by the shape of their code, and a frame is as large as its locals.
   const overflow = program.stackOverflow;
@@ -256,41 +260,47 @@ export function lowerPreparedProgram(
     overflow === undefined ? ready : countStackDepth(ready, overflow);
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
-  // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
-  const finish = (passed: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
+  const services = options.hostServices;
+  const startup: StartModule = services ? (program) => startModule(trappingOnServices(program)) : startModule;
+  // A command starts on its host. On Linear the startup pass also prunes static data in modules without a start.
+  const finish: FinishProgram = (passed, stage) => {
+    const start = optimizes && !command && stage !== "before-start" ? startup : undefined;
     const whole = start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed;
+    // (#8757) Behind every pass: one may add locals, or ask whether a local is written once.
     const shared = optimizes ? shareLocals(whole) : whole;
     if (backend === "linear") {
       const neutral = counted(unpackModule(shared));
-      const reserved = command ? hostAreaEnd(neutral) : undefined;
+      const buffered = options.directPage?.dynamic?.buffered;
+      if (buffered && (neutral.memories.length || usesSharedBytes(neutral)))
+        throw new Error("DOM buffer requires private memory");
+      const reserved = command ? hostAreaEnd(neutral) : buffered ? DOM_BUFFER.end : undefined;
       return lowerToLinear(neutral, { start, keepsPositions, reserved, nestedCalls });
     }
+    const framed = environment === "none" ? compactReferenceFrames(shared) : shared;
     return lowerToGc(
-      overflow !== undefined ? packModule(counted(unpackModule(shared)), keepsPositions, "neutral") : shared,
+      overflow !== undefined ? packModule(counted(unpackModule(framed)), keepsPositions, "neutral") : framed,
       start,
     );
   };
-  const emptyCode = () => new PackedCode(keepsPositions, "neutral");
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
   const passed = passes
     ? optimizeProgram(program, backend, options, keepsPositions, finish)
-    : finalizeWithoutPasses(program, emptyCode());
+    : finalizeWithoutPasses(program, new PackedCode(keepsPositions, "neutral"));
+  const module = finish(passed);
   const hidesTime = options.hideTime === true;
-  // What a command does on starting is for its host to see, so it does not start now.
   if (command) {
-    const own = toWasiCommand(gcProgram(unpacked(finish(passed))), { hidesTime, isThread: options.isThread === true });
+    const own = toWasiCommand(gcProgram(unpacked(module)), { hidesTime, isThread: options.isThread === true });
     return { module: connectSharedBytes(own), started: false };
   }
-  const services = options.hostServices;
-  const start: StartModule = services ? (program) => startModule(trappingOnServices(program)) : startModule;
-  const module = finish(passed, optimizes ? start : undefined);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
   const started = passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
   if (!services && !separate && !usesSharedBytes(module)) return { module, started };
   // All three renumber functions, and read the numbers from GC instructions.
   const lowered = gcProgram(unpacked(module));
-  const finished = connectSharedBytes(services ? withHostServices(lowered, hidesTime) : lowered);
+  const finished = connectSharedBytes(
+    services ? withHostServices(lowered, hidesTime, services === "random", options) : lowered,
+  );
   if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
   return { module: finished, started };
 }

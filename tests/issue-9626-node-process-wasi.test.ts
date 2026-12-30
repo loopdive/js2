@@ -46,6 +46,8 @@ describe("#9626 whose `process` a command gets", () => {
 });
 
 const PROGRAM = `const say = (...parts) => process.stdout.write(parts.join(" ") + "\\n");
+const parent = Object.getPrototypeOf(process);
+say("before", parent.constructor.name);
 let ends = 0;
 process.on("beforeExit", (code) => {
   say("beforeExit", code);
@@ -58,6 +60,8 @@ process.on("exit", (code) => {
   setTimeout(say, 1, "must not run");
 });
 process.on("unhandledRejection", (error) => say("unhandled", error.message));
+say("after", Object.getPrototypeOf(process) === parent, parent.constructor.name);
+try { delete process.exitCode; } catch (error) { say(error.message); }
 process.on("uncaughtException", (error, origin) => say("caught", error.message, origin));
 say(process.argv.length, typeof process.env.PATH, process.env.NOT_THERE, process.uptime() > 0);
 const start = process.hrtime();
@@ -90,6 +94,9 @@ describe("#9626 a WASI command", () => {
   it("has the `process` of Node", async () => {
     const { wasi, node } = await runOnWasiAndNode(PROGRAM, { input: "héllo\nworld\n" });
     expect(node.lines).toContain("exit 3 3");
+    expect(node.lines).toContain("before process");
+    expect(node.lines).toContain("after true process");
+    expect(node.lines).toContain("Cannot delete property 'exitCode' of #<process>");
     expect(wasi.lines).toEqual(node.lines);
     expect([wasi.code, wasi.errors]).toEqual([5, "to stderr\njs2 does not provide process.kill\n"]);
   }, 900_000);

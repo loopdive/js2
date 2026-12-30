@@ -8,27 +8,38 @@ import "./t262-view-state.js";
 /** (#10056) What js2 compiles to, under the names of the conformance pages. */
 export const TARGETS = globalThis.t262ViewState.BACKENDS;
 
-const PARAM = "target";
-const ALL = "all";
-/** (#10176) What a page shows when its address names no target: js2's main one. */
-const DEFAULT = "linear";
+/**
+ * (#10425) What a visitor chooses about WebAssembly, the first of each unless the address names another. Native is always
+ * beside it. `place` is the engine's name in a build: "Linear memory, Wasmtime".
+ */
+export const CHOICES = {
+  target: { linear: TARGETS.linear, wasmgc: TARGETS.wasmgc },
+  engine: { v8: { label: "V8", place: "Node.js" }, wasmtime: { label: "Wasmtime", place: "Wasmtime" } },
+};
 
-/** The key of the target that the address chooses, or null for all of them. */
-export function targetIn(href) {
-  const target = new URL(href).searchParams.get(PARAM);
-  if (target === ALL) return null;
-  return Object.hasOwn(TARGETS, target) ? target : DEFAULT;
+const defaultOf = (part) => Object.keys(CHOICES[part])[0];
+
+/** What the address chooses: a key for each of `CHOICES`. */
+export function choiceIn(href) {
+  const { searchParams } = new URL(href);
+  const chosen = (part) => (Object.hasOwn(CHOICES[part], searchParams.get(part)) ? searchParams.get(part) : null);
+  return Object.fromEntries(Object.keys(CHOICES).map((part) => [part, chosen(part) ?? defaultOf(part)]));
 }
 
 /** The absolute address `href` with another choice. */
-export function withTarget(href, target) {
+export function withChoice(href, choice) {
   const url = new URL(href);
-  if (target === DEFAULT) url.searchParams.delete(PARAM);
-  else url.searchParams.set(PARAM, target ?? ALL);
+  for (const [part, value] of Object.entries(choice)) {
+    if (value === defaultOf(part)) url.searchParams.delete(part);
+    else url.searchParams.set(part, value);
+  }
   return url.href;
 }
 
-export const notMeasured = (target) => (target ? `Not measured for ${TARGETS[target].label}` : "Not measured yet");
+export const notMeasured = ({ target, engine }) => {
+  const elsewhere = engine === defaultOf("engine") ? "" : ` in ${CHOICES.engine[engine].label}`;
+  return `Not measured for ${CHOICES.target[target].label}${elsewhere}`;
+};
 
 /** The label of the target that `target` names in a results file. */
 const labelOf = (target) => Object.values(TARGETS).find((candidate) => candidate.target === target).label;
@@ -39,15 +50,27 @@ const [WASMGC, LINEAR, NATIVE] = ["standalone", "linear", "native"].map(labelOf)
 const targetOf = ({ build = "" }) =>
   Object.keys(TARGETS).find((target) => TARGETS[target].label === build.split(", ")[0]);
 
-/**
- * The lanes to show for a target, null for all targets. What js2 did not compile stays beside them as the comparison,
- * but not alone. Lanes without any js2 target do not depend on the choice.
- */
-export function lanesFor(target, lanes) {
-  if (target === null || !lanes.some(targetOf)) return lanes;
-  if (!lanes.some((lane) => targetOf(lane) === target)) return [];
-  return lanes.filter((lane) => [target, undefined].includes(targetOf(lane)));
+/** Whether a build for WebAssembly is the chosen one. A lane with `anyEngine` runs in the engine its section is about. */
+function isChosen({ target, engine }, lane) {
+  if (targetOf(lane) !== target) return false;
+  const place = lane.build.split(", ")[1] ?? CHOICES.engine.v8.place;
+  return lane.anyEngine === true || place === CHOICES.engine[engine].place;
 }
+
+/**
+ * The lanes to show for a choice. What js2 did not compile stays beside them as the comparison, but not alone. Lanes
+ * without any js2 target do not depend on the choice.
+ */
+export function lanesFor(choice, lanes) {
+  if (!lanes.some(targetOf)) return lanes;
+  const compiled = lanes.filter((lane) => targetOf(lane) === "native" || isChosen(choice, lane));
+  return compiled.length > 0 ? lanes.filter((lane) => !targetOf(lane) || compiled.includes(lane)) : [];
+}
+
+/** Whether `lanes` have WebAssembly, but not the chosen one: beside Native alone, its absence needs a word. */
+export const lacksChosen = (choice, lanes) =>
+  lanes.some((lane) => Object.hasOwn(CHOICES.target, targetOf(lane) ?? "")) &&
+  !lanes.some((lane) => isChosen(choice, lane));
 
 /** How often `time` fits into `baselineTime`, or null when one of them was not measured. */
 export const relative = (baselineTime, time) => (baselineTime > 0 && time > 0 ? baselineTime / time : null);
@@ -76,7 +99,7 @@ const npmRows = (rows) =>
     .filter(({ inputMode }) => inputMode === "runtime-dynamic")
     .map(({ name, harnessPlacement, wasmUs, jsUs, coldWasmUs, coldJsUs }) => ({
       program: name.split(" · ")[0],
-      build: harnessPlacement === "linear" ? LINEAR : WASMGC,
+      build: harnessPlacement === "native" ? NATIVE : harnessPlacement === "linear" ? LINEAR : WASMGC,
       warm: relative(jsUs, wasmUs),
       cold: relative(coldJsUs, coldWasmUs),
     }));
@@ -109,11 +132,12 @@ function scenarioRows(rows, coldScenario, describe, time = "wasmUs") {
   }));
 }
 
+/** The serverless case: always Wasmtime, whatever engine is chosen for the other benchmarks. */
 const wasmtimeRows = (rows) =>
   [
     [WASMGC, "wasmUs"],
     [LINEAR, "linearUs"],
-  ].flatMap(([build, time]) => scenarioRows(rows, "cold", (program) => ({ program, build }), time));
+  ].flatMap(([build, time]) => scenarioRows(rows, "cold", (program) => ({ program, build, anyEngine: true }), time));
 
 /** (#9235) Every lane but JavaScript itself, which is the scale. */
 const acornRows = ({ benchmarks }) =>
@@ -137,7 +161,21 @@ const evalRows = ({ programs }) =>
     })),
   );
 
-/** Every series: its published file, and how it becomes rows. */
+/** (#10567) Python programs, relative to CPython. */
+const pythonRows = ({ programs }) =>
+  programs.flatMap(({ title, times: { cpython, ...compiled } }) =>
+    Object.entries(compiled).map(([target, { cold, warm }]) => ({
+      program: title,
+      build: labelOf(target),
+      warm: relative(cpython.warm, warm),
+      cold: relative(cpython.cold, cold),
+    })),
+  );
+
+/**
+ * Every series: its published file, and how it becomes rows. `baseline` is what the speeds are relative to unless that is
+ * JavaScript. A series that `showsAll` does not depend on what the visitor chooses.
+ */
 export const SERIES = {
   acorn: { file: "acorn-benchmark.json", rows: acornRows },
   octane: { file: "octane.json", rows: octaneRows },
@@ -145,6 +183,7 @@ export const SERIES = {
   small: { file: "latest.json", rows: smallProgramRows },
   eval: { file: "runtime-eval.json", rows: evalRows },
   wasmtime: { file: "wasm-host-wasmtime-hot-runtime.json", rows: wasmtimeRows },
+  python: { file: "python.json", rows: pythonRows, baseline: "CPython", showsAll: true },
 };
 
 /** A program is near V8 when it reaches at least a third of its speed, warm. */

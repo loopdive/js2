@@ -65,14 +65,15 @@ export async function interpretedPython(
   const own = usedPackages([main.text], beside);
   const ownSources = [...own.files].filter(([path]) => path.endsWith(".py")).map(([, read]) => decoder.decode(read()));
   const packages = usedPackages([main.text, ...ownSources], installed);
-  const extensions = new Map([...packages.extensions, ...own.extensions]);
-  const loaded = await withPackages(
+  const extensions = new Map<string, Uint8Array>();
+  for (const [path, data] of packages.extensions) extensions.set(PACKAGES + path, data);
+  for (const [path, data] of own.extensions) extensions.set(PROGRAM + path, data);
+  const running = await withPackages(
     { ...packages, extensions },
     { first: firstImports(main.text, own.names), all: allImports([main.text, ...ownSources], own.names) },
     interpreter,
     store,
   );
-  const running = await RunningInterpreter.open(loaded);
   for (const [path, read] of own.files) running.addFile(PROGRAM + path, read());
   const name = PROGRAM + main.name.replace(/^.*\//, "");
   running.addFile(name, utf8.encode(main.text));
@@ -96,11 +97,11 @@ async function withPackages(
   imports: Imports,
   interpreter: PythonInterpreter,
   store: PackageStore | undefined,
-): Promise<Uint8Array> {
+): Promise<RunningInterpreter> {
   const contents = [...packages.files].map(([path, read]) => [path, read()] as const);
   const key = store && keyOf(interpreter, [...contents, ...packages.extensions], imports);
   const found = key && store.get(key);
-  if (found) return found;
+  if (found) return RunningInterpreter.open(found);
   const start = async (): Promise<RunningInterpreter> => {
     const running = await RunningInterpreter.open(interpreter.module);
     for (const [path, text] of Object.entries(interpreter.library)) running.addFile(LIBRARY + path, utf8.encode(text));
@@ -109,12 +110,15 @@ async function withPackages(
     running.prepare("import random, logging");
     return running;
   };
-  const module = await withImports(start, imports);
-  if (key) store.set(key, module);
-  return module;
+  const running = await withImports(start, imports);
+  if (key) store.set(key, running.stored());
+  return running;
 }
 
-async function withImports(start: () => Promise<RunningInterpreter>, { first, all }: Imports): Promise<Uint8Array> {
+async function withImports(
+  start: () => Promise<RunningInterpreter>,
+  { first, all }: Imports,
+): Promise<RunningInterpreter> {
   let running = await start();
   // From the first one that needs the program's own time or raises, which the program may catch, it goes on itself.
   const failing = first.findIndex((statement) => !running.run(statement));
@@ -123,12 +127,7 @@ async function withImports(start: () => Promise<RunningInterpreter>, { first, al
     for (const statement of first.slice(0, failing)) running.run(statement);
   }
   running.prepare("import gc; gc.collect()");
-  const module = running.stored();
-  const bytecode = running.bytecodeOf(all);
-  if (!bytecode.size) return module;
-  running = await RunningInterpreter.open(module);
-  for (const [path, data] of bytecode) running.addFile(path, data);
-  return running.stored();
+  return running.withBytecode(all);
 }
 
 const IMPORT = String.raw`((?:import[ \t]+[\w., \t]+|from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\([^)]*\)|\*|[\w, \t]+)))`;

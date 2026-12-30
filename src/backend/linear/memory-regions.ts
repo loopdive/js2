@@ -189,8 +189,9 @@ export class MemoryRegions {
       ...start,
       op("i32.lt_u"),
       op("i32.or"),
+      // A caller or an older object already keeps this region alive. No global can change the decision.
+      when([i32(0), op("return")]),
       ...this.#isInGlobal(start),
-      op("i32.or"),
       when([i32(0), op("return")]),
       ...this.#caches.forget(start),
       ...this.#allocator.release(start),
@@ -214,7 +215,7 @@ export class MemoryRegions {
       when(this.#globals.flatMap((root) => [...isNew(root), when([i32(1), op("return")])])),
       i32(0),
     ];
-    return [...start, call(this.#sink.helper("__is_in_global", [I32], [I32], [], body))];
+    return [...start, call(this.#sink.rootVisitor("__is_in_global", [I32], [I32], [], body))];
   }
 
   /** The variables of one more loop. */

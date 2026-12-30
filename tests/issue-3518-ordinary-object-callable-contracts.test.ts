@@ -18,6 +18,7 @@ const CONTRACTS = [
   ["js.object.define-accessor", [REF, REF, REF, REF, FLAGS], []],
   ["js.object.define-attributes", [REF, REF, FLAGS], []],
   ["js.object.get", [REF, REF, REF], [REF]],
+  ["js.object.data-property", [REF, REF], [REF]],
   // (#8552) the same operations on an integer index, a Number
   ["js.object.get-index", [REF, FLAGS], [REF]],
   ["js.object.has-index", [REF, FLAGS], [BOOL]],
@@ -52,6 +53,14 @@ const CONTRACTS = [
   ["js.object.delete", [REF, REF], [BOOL]],
   // (#7377) EnumerateObjectProperties as a snapshot list, the list's length and its key at an index
   ["js.object.for-in-keys", [REF], [REF]],
+  ["js.object.try-sum-integers", [REF], [FLAGS]],
+  ["js.object.try-count-truthy", [REF], [{ kind: "val", val: { kind: "i32" } }]],
+  [
+    "js.object.try-joined-key-length",
+    [REF, { kind: "val", val: { kind: "i32" } }],
+    [{ kind: "val", val: { kind: "i32" } }],
+  ],
+  ["js.object.try-joined-keys", [REF, REF, { kind: "val", val: { kind: "i32" } }], [REF]],
   ["js.object.key-list-create", [], [REF]],
   ["js.object.key-list-push", [REF, REF], []],
   ["js.object.key-list-length", [REF], [{ kind: "val", val: { kind: "i32" } }]],

@@ -1,9 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { JS_IMPORTS } from "./shared/contracts/js-host.js";
+import { jsHostImports } from "./runtime/js-host.js";
+import { intlImports } from "./runtime/direct-intl.js";
+import { JS_SCALAR } from "./shared/contracts/text-copy-abi.js";
+import { PageStrings } from "./runtime/page-line.js";
+import { EMBEDDER_PAGE_TEXT } from "./shared/contracts/page-abi.js";
+import { domImports, domStrings } from "./runtime/direct-dom.js";
 /**
  * Instantiation helpers for `@loopdive/js2` (the `/runtime` entry point).
  *
- * A compiled module brings its own strings, objects and standard library. From its host it imports at most services
- * that only a host has: the time, an alarm clock, random bits and a page. {@link buildImports} and
+ * Portable modules bring their own strings, objects and standard library. With explicit JS hosting, the compiler
+ * can import console output, mounted DOM operations and direct throws. {@link buildImports} and
  * {@link buildCompiledImports} supply them, {@link instantiateWasm} and its siblings start the module, and
  * {@link wrapExports} copies arguments and results between JavaScript and the module.
  *
@@ -20,6 +27,7 @@ import { embedderClock, hostService } from "./runtime/embedder-hosts.js";
 import type { PageOptions } from "./runtime/page-host.js";
 import { readThrownValue, trapReason } from "./runtime/thrown-value.js";
 import { splitValueBridge } from "./runtime/value-bridge.js";
+import { THROWN_VALUE_EXPORTS, wasmExceptions } from "./shared/contracts/thrown-value-abi.js";
 export { instantiateBesideLibrary, libraryBeside, linkLibrary } from "./runtime/library-link.js";
 export { linkRegExpModule } from "./runtime/regexp-link.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
@@ -33,19 +41,22 @@ const isModuleValue = (payload: unknown): boolean =>
 
 /** An exception that left a module's export, as JavaScript sees it. */
 export function moduleExceptionToHost(error: unknown, exports: Exports): unknown {
-  const tag = exports.__exn_tag as WebAssembly.Tag | undefined;
-  if (tag && error instanceof WebAssembly.Exception && error.is(tag)) {
+  const tag = exports[THROWN_VALUE_EXPORTS.tag];
+  if (tag && error instanceof wasmExceptions().Exception && error.is(tag)) {
     const payload: unknown = error.getArg(tag, 0);
     return isModuleValue(payload) ? (readThrownValue(payload, exports) ?? payload) : payload;
   }
   return trapReason(error, exports) ?? error;
 }
 
-/** The page that a program may use. */
-export type BuildImportsOptions = PageOptions;
+/** The page a program may use and the destination for direct console calls. */
+export type BuildImportsOptions = PageOptions & PrintOptions;
 
 /** Functions of the embedder: `dateNow` tells the time in milliseconds, as `Date.now` does. */
 export type EmbedderFunctions = Readonly<Record<string, unknown>>;
+
+const ownClock = (deps?: EmbedderFunctions): unknown =>
+  deps && Object.hasOwn(deps, "dateNow") ? deps.dateNow : undefined;
 
 /** An import object that `WebAssembly.instantiate` takes as it is, with two functions for the instance it gives. */
 export type BuildImportsResult = WebAssembly.Imports & {
@@ -68,22 +79,61 @@ export function buildImports(
   _stringPool?: readonly string[],
   options?: BuildImportsOptions,
 ): BuildImportsResult {
-  const env: Record<string, Function> = {};
+  const env: Record<string, Function> = Object.create(null);
   let exports: Record<string, Function> | undefined;
+  const strings = manifest.some(
+    ({ module, name, intent }) =>
+      module === "env" && name === EMBEDDER_PAGE_TEXT.name && intent.type === "page_exchange",
+  )
+    ? new PageStrings()
+    : undefined;
   const embedder = {
+    strings,
     page: options,
-    clock: embedderClock(deps),
+    clock: embedderClock(ownClock(deps)),
     exports: () => exports,
     toHostError: moduleExceptionToHost,
   };
-  for (const { module, name, intent } of manifest) if (module === "env") env[name] = hostService(intent, embedder);
+  const js = manifest.some(({ intent }) => intent.type === "js_host")
+    ? jsHostImports(
+        options ?? {},
+        manifest.some(
+          ({ intent, name }) => intent.type === "js_host" && Object.hasOwn(JS_IMPORTS["mounted-dom"], name),
+        ),
+      )
+    : undefined;
+  const intl = manifest.some(({ intent }) => intent.type === "direct_intl") ? intlImports() : undefined;
+  const direct = manifest.some(({ intent }) => intent.type === "direct_dom")
+    ? domImports(options ?? {}, embedder.exports)
+    : undefined;
+  for (const { module, name, intent } of manifest)
+    if (module === "env") {
+      if (intent.type === "js_host") {
+        if (!js || !Object.hasOwn(js, name)) throw new TypeError("Unknown JS host operation");
+        env[name] = js[name as keyof typeof js]!;
+      } else if (intent.type === "direct_intl") {
+        if (!intl || !Object.hasOwn(intl, name)) throw new TypeError("Unknown Intl operation");
+        env[name] = intl[name as keyof typeof intl];
+      } else if (intent.type === "direct_dom") {
+        if (!direct || !Object.hasOwn(direct, name)) throw new TypeError("Unknown direct DOM operation");
+        env[name] = direct[name as keyof typeof direct];
+      } else if (strings && name === EMBEDDER_PAGE_TEXT.name && intent.type === "page_exchange")
+        env[name] = strings.exchange;
+      else env[name] = hostService(intent, embedder);
+    }
   const setExports = (own: Record<string, Function>): void => {
     exports = own;
   };
   const setInstance = (instance: WebAssembly.Instance): void =>
     setExports(instance.exports as Record<string, Function>);
-  const imports: WebAssembly.Imports & { env: typeof env } = { env };
-  return Object.assign(imports, { setExports, setInstance });
+  // Wasm looks up both the module and its field through ordinary JS property access.
+  // Even the lifecycle hooks can be named as modules, so keep their prototypes out too.
+  const imports: BuildImportsResult = Object.create(null);
+  imports.env = env;
+  if (direct || js) Object.assign(imports, domStrings());
+  imports.setExports = Object.setPrototypeOf(setExports, null);
+  imports.setInstance = Object.setPrototypeOf(setInstance, null);
+  return imports;
 }
 
 /** {@link buildImports} for a compile result, whose embedder has to give every service that the program asks of it. */
@@ -122,7 +172,7 @@ export function buildCompiledAdapterImports(
   const manifest = createJavaScriptAdapterManifest(given);
   const diagnostics = validateJavaScriptAdapterManifest(manifest);
   if (diagnostics.length > 0) throw new Error(`Invalid JavaScript adapter manifest: ${diagnostics.join("; ")}`);
-  const dateNow = deps?.dateNow;
+  const dateNow = ownClock(deps);
   if (manifest.imports.some(({ intent }) => intent.type === "date_now") && typeof dateNow !== "function")
     throw new Error("Explicit embedder capability 'clock' requires deps.dateNow for 'env::__date_now'");
   return buildImports(manifest.imports, { dateNow }, undefined, options);
@@ -140,8 +190,13 @@ export interface WrapExportsOptions extends PrintOptions {
 
 /** Copies a Boolean, for which a module has the numbers 0 and 1. */
 function withBooleans(call: Function, { params, result }: WrapExportsSignature): (...args: unknown[]) => unknown {
+  const convertsArguments = params.includes("boolean");
   return (...args) => {
-    const answer = call(...params.map((kind, index) => (kind === "boolean" ? Number(!!args[index]) : args[index])));
+    const values =
+      !convertsArguments && args.length === params.length
+        ? args
+        : params.map((kind, index) => (kind === "boolean" ? Number(!!args[index]) : args[index]));
+    const answer = call(...values);
     return result === "boolean" ? answer === 1 : answer;
   };
 }
@@ -161,17 +216,42 @@ export function wrapExports(
   const exports: Exports = isInstance(instanceOrExports) ? instanceOrExports.exports : instanceOrExports;
   const { wrapped, remaining, afterCall } = splitValueBridge(exports, options?.marshal !== false, options);
   const signatures = options?.signatures ?? {};
-  for (const name of remaining) {
+  // Keep the dynamic entry for missing or non-scalar arguments. Its handling
+  // of defaults, rest parameters and untyped values must remain observable.
+  const scalar = new Map<string, string>();
+  if (options?.marshal !== false)
+    for (const key of Object.keys(exports)) {
+      if (!key.startsWith(JS_SCALAR)) continue;
+      const split = key.indexOf("_", JS_SCALAR.length);
+      const name = key.slice(split + 1);
+      if (Object.hasOwn(wrapped, name)) scalar.set(name, key.slice(JS_SCALAR.length, split));
+    }
+  for (const name of [...remaining, ...scalar.keys()]) {
     const value = exports[name];
     const signature = Object.hasOwn(signatures, name) ? signatures[name] : undefined;
-    if (typeof value !== "function" || (name.startsWith("__") && !signature)) {
+    if (typeof value !== "function" || (name.startsWith("__") && !signature && !scalar.has(name))) {
       wrapped[name] = value;
       continue;
     }
-    const call = signature ? withBooleans(value, signature) : value;
+    const types = scalar.get(name);
+    const fallback = wrapped[name];
+    const call = signature && !types ? withBooleans(value, signature) : value;
     wrapped[name] = (...args: unknown[]) => {
+      if (
+        types &&
+        (args.length !== types.length - 1 ||
+          !args.every((value, i) =>
+            types[i] === "s"
+              ? typeof value === "string"
+              : types[i] === "b"
+                ? typeof value === "boolean"
+                : typeof value === "number",
+          ))
+      )
+        return fallback(...args);
       try {
-        return afterCall(name, call(...args));
+        const result = afterCall(name, call(...args));
+        return types?.endsWith("b") ? result !== 0 : result;
       } catch (error) {
         const thrown = moduleExceptionToHost(error, exports);
         printConsoleOutput(exports);
@@ -195,14 +275,18 @@ export function wrapCompiledExports(
 }
 
 /** The engine's own string functions, which a module compiled with `jsStringBuiltins` imports. */
-const STRING_BUILTINS = { builtins: ["js-string"] };
+const STRING_BUILTINS = { builtins: ["js-string"], importedStringConstants: "string_constants" };
 
 /** Starts a compiled module with the `env` of {@link buildImports}. */
 export async function instantiateWasm(
   binary: ArrayBuffer | ArrayBufferView,
   env: Record<string, Function>,
 ): Promise<{ instance: WebAssembly.Instance }> {
-  return (WebAssembly.instantiate as Function)(binary, { env }, STRING_BUILTINS);
+  return (WebAssembly.instantiate as Function)(
+    binary,
+    Object.assign(Object.create(null), { env }, domStrings()),
+    STRING_BUILTINS,
+  );
 }
 
 /** {@link instantiateWasm} for a module that is still on its way, which the engine compiles meanwhile if it can. */
@@ -213,7 +297,11 @@ export async function instantiateWasmStreaming(
   const response = await (source instanceof Response || source instanceof Promise ? source : fetch(source));
   const again = response.clone();
   try {
-    return await (WebAssembly.instantiateStreaming as Function)(response, { env }, STRING_BUILTINS);
+    return await (WebAssembly.instantiateStreaming as Function)(
+      response,
+      Object.assign(Object.create(null), { env }, domStrings()),
+      STRING_BUILTINS,
+    );
   } catch (error) {
     // The engine cannot stream, or the server does not say that it sends WebAssembly.
     if (!(error instanceof TypeError)) throw error;

@@ -4,20 +4,21 @@
  * Node on both backends; the final IR of a folded one only returns a constant.
  */
 import { describe, expect, it } from "vitest";
+import { functionContents } from "../src/ir/analysis/function-contents.js";
 import { finalIr } from "../scripts/annotate-ir.mts";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { instantiate } from "./helpers/neutral-programs.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 
 /** A program and the expression that `run` returns. */
-type Program = readonly [declarations: string, answer: string];
+type Program = readonly [declarations: string, answer: string, setup?: string];
 
-const sourceOf = ([declarations, answer]: Program): string =>
-  `${declarations}\nexport function run() { return ${answer}; }`;
+const sourceOf = ([declarations, answer, setup = ""]: Program): string =>
+  `${declarations}\nexport function run() { ${setup} return ${answer}; }`;
 
-function answerInNode([declarations, answer]: Program): unknown {
+function answerInNode([declarations, answer, setup = ""]: Program): unknown {
   try {
-    return new Function(`"use strict"; ${declarations}\nreturn ${answer};`)();
+    return new Function(`"use strict"; ${declarations}\n${setup} return ${answer};`)();
   } catch {
     return "throws";
   }
@@ -142,14 +143,12 @@ describe("#9585 values known while compiling", () => {
   for (const [name, program] of Object.entries(FOLDED))
     it(`folds ${name}`, async () => {
       expect(workLeftIn(program)).toEqual([]);
-      const answers = await Promise.all([answerOf(program, "standalone"), answerOf(program, "linear")]);
-      expect(answers).toEqual([answerInNode(program), answerInNode(program)]);
+      await checkAnswers(program);
     });
 
   for (const [name, program] of Object.entries(LEFT))
     it(`keeps the answer of ${name}`, async () => {
-      const answers = await Promise.all([answerOf(program, "standalone"), answerOf(program, "linear")]);
-      expect(answers).toEqual([answerInNode(program), answerInNode(program)]);
+      await checkAnswers(program);
     });
 
   it("sees a variable that only an async function writes later", () => {
@@ -182,9 +181,69 @@ describe("#9585 values known while compiling", () => {
     const numbers: Program = [functions.join("\n"), digest(calls)];
     expect(workLeftIn(numbers)).toEqual([]);
     expect(answerInNode(program)).toContain(",");
-    const answers = await Promise.all([answerOf(numbers, "standalone"), answerOf(numbers, "linear")]);
-    expect(answers).toEqual([answerInNode(numbers), answerInNode(numbers)]);
+    await checkAnswers(numbers);
   });
+});
+
+const series = `function series(a, n, b) {
+  let s = a;
+  for (let j = 0; j < n; j++) s = (s * 3 + j) % 991;
+  return s + b;
+}`;
+
+function repeated(argument: string, declarations = series, seed = "2"): Program {
+  return [
+    declarations,
+    "sum",
+    `let sum = 0;
+    for (let i = 0; i < 12; i++) sum = sum * 3 + series(${seed}, ${argument}, 7);`,
+  ];
+}
+
+async function checkAnswers(program: Program) {
+  const expected = answerInNode(program);
+  for (const target of ["standalone", "linear"] as const) expect(await answerOf(program, target)).toBe(expected);
+}
+
+const pairs = [
+  ["a shifted bit", "19 - (i & 4) * 2"],
+  ["a conditional", "i < 5 ? 7 : 12"],
+  ["a reversed mask", "(2 & i) + 6"],
+] as const;
+
+describe("calls with two possible sets of operands", () => {
+  for (const [name, argument] of pairs)
+    it(`precomputes both answers for ${name}`, async () => {
+      const program = repeated(argument);
+      const ir = finalIr("program.js", sourceOf(program)).ir;
+      const body = functionContents(ir.functions.find(({ name }) => name === "run")!);
+      expect(body.ofKind("call").some(({ target }) => target.name === "series")).toBe(false);
+      expect(body.ofKind("select").length).toBeGreaterThan(0);
+      await checkAnswers(program);
+    });
+
+  for (const [name, program] of Object.entries({
+    "four values": repeated("3 + (i & 3)"),
+    "an unknown value": repeated("i + 1"),
+    "a write on the second path": repeated(
+      "i & 1",
+      `let calls = 0; ${series.replace("return s + b", "if (n) calls++; return calls")}`,
+    ),
+    "a throw on the second path": repeated(
+      "i & 1",
+      series.replace("return s + b", "if (n) throw new Error('one'); return a"),
+    ),
+    "the sign of zero": repeated("i < 6 ? -0 : 0", series.replace("return s + b", "return 1 / n < 0 ? s : s + b")),
+    "a choice containing NaN": repeated("i < 6 ? NaN : 5"),
+    "the sign bit": repeated("(i << 31) & 0x80000000", series.replace("return s + b", "return n < 0 ? s : s + b")),
+    "an effectful operand": repeated("next() & 1", `let calls = 0; function next() { return ++calls; } ${series}`),
+    "two varying arguments": repeated("i & 2", series, "i & 1"),
+    "one path over budget": repeated(
+      "i & 1",
+      "function series(a,n,b) { let r = 0; for(let j = 0; j < n * 100000; j++) r += j % 3; return r; }",
+    ),
+  }))
+    it(`preserves ${name}`, () => checkAnswers(program));
 });
 
 type Random = (below: number) => number;

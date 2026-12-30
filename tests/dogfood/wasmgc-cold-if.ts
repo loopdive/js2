@@ -17,6 +17,7 @@ import { pathToFileURL } from "node:url";
 import {
   hottestOutlinedCalls,
   inlineHotCalls,
+  isProfiledCall,
   MAX_HOT_BODY_BYTES,
   MAX_OUTLINED_BODY_BYTES,
   type HotCall,
@@ -96,7 +97,12 @@ function inspect(bytes: Uint8Array) {
 }
 
 type Edge = { then: number[]; otherwise: number[] };
-export type EdgeRow = { j: number; name: string; bodySha256?: string; edges: Edge[] };
+export type EdgeRow = {
+  j: number;
+  name: string;
+  bodySha256?: string;
+  edges: Edge[];
+};
 
 export function coldRegionProfile(training: Uint8Array, evaluation: Uint8Array, rows: readonly EdgeRow[]) {
   const from = inspect(training),
@@ -243,7 +249,9 @@ function worthCopying(edge: Edge, bytes: number, outlined = false) {
 function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization, outlined = false) {
   const code = inspectWasmCode(training, false);
   for (const f of code.functions) {
-    f.offsets = f.refs.filter((r) => r.kind === "func" && f.body[r.offset - 1] === 0x10).map((r) => r.offset - 1);
+    f.offsets = f.refs
+      .filter((r) => r.kind === "func" && isProfiledCall(f.body[r.offset - 1], outlined))
+      .map((r) => r.offset - 1);
   }
   const sites: { edge: HotCall; hits: number }[] = [];
   const maxBytes = outlined ? MAX_OUTLINED_BODY_BYTES : MAX_HOT_BODY_BYTES;
@@ -398,15 +406,23 @@ const externalAcornInputs = [
   ["axios/dist/axios.js", "f8128957fe65003ecff648f68c75861e2dd174684ccda980c1909b76de840f13", 1],
 ] as const;
 
-export function externalAcornWorkloads(
+export function externalAcornSamples(
   readInput: (file: string) => Uint8Array = (file) =>
     readFileSync(new URL("../../node_modules/" + file, import.meta.url)),
-  entry: "parseSelf" | "parseSource" = "parseSelf",
-): Run[] {
+) {
   return externalAcornInputs.map(([file, digest, bodyCount]) => {
     const bytes = readInput(file);
     assert.equal(sha(bytes), digest, `training input digest differs for ${file}`);
     const source = Buffer.from(bytes).toString("utf8");
+    return { file, source, bodyCount };
+  });
+}
+
+export function externalAcornWorkloads(
+  readInput?: (file: string) => Uint8Array,
+  entry: "parseSelf" | "parseSource" = "parseSelf",
+): Run[] {
+  return externalAcornSamples(readInput).map(({ file, source, bodyCount }) => {
     return (exports) => {
       const parse = exports[entry];
       assert(typeof parse === "function", `missing runtime ${entry} export`);

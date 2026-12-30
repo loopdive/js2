@@ -1,7 +1,7 @@
 // Entry point for the compiler bundle — re-exports everything the playground needs.
 // Used by `build:compiler-bundle` to produce scripts/compiler-bundle.mjs.
 export * from "../src/index.ts";
-export { optimizeBinaryAsync } from "../src/optimize.ts";
+export { optimizeBinaryAsync, requestedOptimization } from "../src/optimize.ts";
 export { moduleExceptionToHost } from "../src/runtime.ts";
 export { printConsoleOutput } from "../src/runtime/console-output.ts";
 export { moduleIn, withPythonModules } from "../src/compiler/python-modules.ts";
@@ -23,6 +23,7 @@ export {
 // (#9904) The worker runs the program for linear memory as a native program too.
 export { runObserved } from "../src/native/observed-program.ts";
 // (#10056) The Acorn benchmark has a native lane.
+export { textDriver, textModule } from "../src/benchmarks/text-input.ts";
 export { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.ts";
 export {
   instantiatePreparedArtifact,

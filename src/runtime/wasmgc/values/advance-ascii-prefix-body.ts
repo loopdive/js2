@@ -36,7 +36,6 @@ import {
   type NativeStringLayout,
 } from "./string-layouts.js";
 import {
-  localGet,
   localGet as get,
   localSet as set,
   localTee as tee,
@@ -68,7 +67,12 @@ import { buildTriviaOptionGuards, buildTriviaStep } from "./scan-proven-trivia.j
 export type CursorMode =
   | { kind: "radix"; undefinedGlobal: number }
   | { kind: "methods"; methodBag: number }
-  | { kind: "word"; methodBag: number; slice: FuncHandle; sliceKey: readonly NeutralInstr[] }
+  | {
+      kind: "word";
+      methodBag: number;
+      slice: FuncHandle;
+      sliceKey: readonly NeutralInstr[];
+    }
   | {
       kind: "word-entry";
       methodBag: number;
@@ -366,13 +370,23 @@ function cursorLocals(d: CursorOperands, mode: CursorMode) {
 }
 type CursorFrame = ReturnType<typeof cursorLocals>;
 
-function readCodeUnit(data: number, offset: number, cursor: number, nativeStrDataTypeIdx: number): NeutralInstr[] {
+function readCodeUnit(
+  data: number,
+  offset: number,
+  cursor: number,
+  nativeStrDataTypeIdx: number,
+  checked = false,
+): NeutralInstr[] {
   return [
     get(data),
     get(offset),
     get(cursor),
     { op: "i32.add" },
-    { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx },
+    {
+      op: "sequence.get_unsigned",
+      type: nativeStrDataTypeIdx,
+      ...(checked ? { inBounds: true } : {}),
+    },
   ];
 }
 
@@ -845,7 +859,8 @@ function finishWord(
       ? [get(wordFlag), ...mode.falseValue, recordSet(d.kernel.entryTypeIdx, PROP_ENTRY_FIELD.value)]
       : []),
     ...publish,
-    ...buildFlatStringView(d.strings.nativeStrTypeIdx, start, cursor, offset, [localGet(data)]),
+    // Give the slice room for a later computed-key hash without copying its text.
+    ...buildFlatStringView(d.strings.nativeStrTypeIdx, start, cursor, offset, [get(data)], d.strings.hashedStrTypeIdx),
     { op: "value.from_object" },
   ];
 }
@@ -854,7 +869,15 @@ function finishWord(
 function cursorAnswer(d: CursorOperands, mode: CursorMode, frame: CursorFrame, checks: CursorChecks): NeutralInstr[] {
   const { raw, position, data, cursor, offset, context } = frame;
   const entry = d.kernel.entryTypeIdx;
-  const charAtCursor = readCodeUnit(data, offset, cursor, d.strings.nativeStrDataTypeIdx);
+  // Dispatch checks its first index at entry. Both scans check every next index against the
+  // same string's length. Flattening preserves that length and supplies the view's offset.
+  const charAtCursor = readCodeUnit(
+    data,
+    offset,
+    cursor,
+    d.strings.nativeStrDataTypeIdx,
+    mode.kind === "dispatch" || mode.kind === "word-entry",
+  );
   const publish = writePosition(entry, position, cursor);
   if (mode.kind === "radix") return buildAsciiRadixReduction(frame, charAtCursor, publish, mode.undefinedGlobal);
   if (mode.kind === "dispatch") {
@@ -895,7 +918,7 @@ function cursorAnswer(d: CursorOperands, mode: CursorMode, frame: CursorFrame, c
                 get(frame.length),
                 { op: "i32.ge_u" },
                 miss(),
-                ...readCodeUnit(data, offset, frame.consumed, d.strings.nativeStrDataTypeIdx),
+                ...readCodeUnit(data, offset, frame.consumed, d.strings.nativeStrDataTypeIdx, true),
                 tee(frame.consumed),
                 n(128),
                 { op: "i32.ge_u" },

@@ -60,11 +60,15 @@ describe("#4585 npm compatibility refresh resilience", () => {
     expect(generator).toContain("optimizationReceiptHolds(lane, expectedLevel)");
     // (#6742, #8054) The Prepared path emits the raw module; the lane optimizes it under the size/time budget, so
     // the level that produced the artifact is known and recorded.
-    expect(build).toContain("compilePreparedBenchmark(lane.program");
+    expect(build).toContain("compileLane(lane.program");
     expect(build).toContain('unsupportedCode: "throw"');
-    expect(build).toContain("target: compileOptions.target");
+    expect(build).toContain("target: build.target");
     expect(build).toContain("optimizeStandaloneLaneBinary(build.binary");
     expect(build).toContain("requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL");
-    expect(generator).toContain("optimizationLevels: { standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL }");
+    expect(generator).toMatch(
+      /optimizationLevels:\s*\{\s*standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,\s*linear: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,\s*native: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,?\s*\}/,
+    );
+    expect(generator).toContain("measureSharedTargets(group");
+    expect(generator).toContain("measureNativePackage(lane, binary)");
   });
 });

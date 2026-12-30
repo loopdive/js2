@@ -103,6 +103,7 @@ export interface NativeReceiverSlots {
   };
   readonly createWithPrototype: number;
   readonly findOwn: number;
+  readonly symbolKey?: { readonly type: number; readonly hash: number };
   readonly receiver?: number;
   /** The receiver of sloppy code (`sloppy-receiver-prologue.ts`), if the module holds any. */
   readonly sloppyReceiver?: number;
@@ -119,6 +120,8 @@ export interface NativeReceiverSlots {
   readonly grow: number;
   /** (#10000) The copy of a whole table onto an object that has no property yet. */
   readonly copyOwn?: number;
+  /** Object.assign gathers entries in a fresh sequence of the property map type. */
+  readonly assignOwn?: number;
   readonly initializers: readonly number[];
   readonly arrays?: ArrayReadSlots & {
     readonly dense: DenseArrayTypes;

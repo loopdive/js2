@@ -17,6 +17,7 @@
 import { ts } from "../../ts-api.js";
 import { HOST_RANDOM, RANDOM_CALL } from "../../shared/contracts/host-random.js";
 import { ENGINE, ENGINE_CALL } from "../../shared/contracts/engine-abi.js";
+import { INTL_CALL, INTL_EXCHANGE } from "../../shared/contracts/direct-intl.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
 import { systemFunctions } from "../../shared/contracts/system-calls.js";
@@ -28,9 +29,12 @@ import {
   TEXT_TO_MAILBOX,
 } from "../../shared/contracts/text-copy-abi.js";
 import {
+  COMPONENT_CALL,
+  COMPONENT_INVOKE,
   BUILT_IN_KEYS,
   BUILT_IN_LINK,
   BUILT_INS,
+  DEFINE_RECORD_FIELD,
   FREEZE_BUILT_INS,
   MARK_HARDENED,
   RESUME_REALM,
@@ -38,6 +42,8 @@ import {
   TEXT_CALLS,
   UNMARK_HARDENED,
 } from "../../shared/contracts/value-bridge-abi.js";
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { type LaneResolver, onPreparedDynamicLane } from "../functions/prepared-lane.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -116,7 +122,9 @@ const jobsCall = (helper: string): CompilerCall => ({
 /** What the program's host answers: numbers for numbers. */
 const HOST_CALLS = {
   [EXCHANGE_CALL]: PAGE_EXCHANGE,
+  [INTL_CALL]: INTL_EXCHANGE,
   [ENGINE_CALL]: ENGINE,
+  [COMPONENT_CALL]: COMPONENT_INVOKE,
   [RANDOM_CALL]: HOST_RANDOM,
   ...ENDING_FUNCTIONS,
 };
@@ -143,6 +151,17 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
       emit: ({ builder }, [text, index]) => {
         const native = builder.emitIntrinsic("js.value.as_string", [builder.emitCoerceToExternref(text!)]);
         return builder.emitCall(irIntrinsicFuncRef("js.object.string-char-code-at"), [native, index!], F64);
+      },
+    },
+  ],
+  [
+    DEFINE_RECORD_FIELD,
+    {
+      params: [irDynamic(), TEXT, irDynamic()],
+      emit: ({ builder }, args) => {
+        const [record, key, value] = args.map((arg) => builder.emitCoerceToExternref(arg));
+        emitDefineDataProperty(builder, record!, key!, value!, FULL_DATA_DESCRIPTOR);
+        return null;
       },
     },
   ],

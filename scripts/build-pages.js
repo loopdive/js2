@@ -609,6 +609,7 @@ for (const file of [
   "t262-es5-checkpoints.js",
   "t262-view-state.js",
   "trend-chart.js",
+  "benchmark-applications.js",
   "benchmark-bar.js",
   "benchmark-programs.js",
   "benchmark-speed-data.js",
