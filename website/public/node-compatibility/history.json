@@ -1,0 +1,29 @@
+[
+  {
+    "node": "v24.24.0",
+    "every": 5,
+    "measuredAt": 1798496905327,
+    "version": "b40d99c3a9da2aa62960ba7345e18d8f381d09d4",
+    "run": "52296225945",
+    "passed": 1,
+    "total": 705
+  },
+  {
+    "node": "v24.24.0",
+    "every": 5,
+    "measuredAt": 1798568169202,
+    "version": "6babacd80e9743f9215f158c6c5327794068719a",
+    "run": "52513892167",
+    "passed": 1,
+    "total": 705
+  },
+  {
+    "node": "v24.24.0",
+    "every": 5,
+    "measuredAt": 1798613421605,
+    "version": "0fd80518c3835a8ce273f188ad67125aad8aedc4",
+    "run": "52605344776",
+    "passed": 226,
+    "total": 705
+  }
+]
