@@ -185,6 +185,11 @@ awk '/^    cc = FFI_DEFAULT_ABI;/ {print "    flags |= FUNCFLAG_PYTHONAPI;"; n++
 ffi=(-I"$types" -I"$work/libffi/include" -I"$ctypes" -DHAVE_FFI_PREP_CIF_VAR=0 -DHAVE_FFI_PREP_CLOSURE_LOC=1)
 compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.c "$stage/callproc.c" \
   "$here"/{ffi-closures,foreign-calls}.c -- "${python[@]}" "${ffi[@]}"
+# Use the SDK's declarations. mappings.c supplies the operations on guest files.
+# Defer truncation until the guest has reserved the resized view. Only this module
+# performs ftruncate immediately before mremap. All other code uses the ordinary libc call.
+compile "$source/Modules/mmapmodule.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -DHAVE_MREMAP=1 -Dftruncate=js2_check_resize
+compile "$here/mappings.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -Wall
 compile "$here"/{files,modes,paths,pipes,program,rust-calls,storage,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 

@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <wasi/api.h>
 
+#include "mappings.h"
 #include "paths.h"
 #include "pipes.h"
 #include "rust-calls.h"
@@ -161,6 +162,17 @@ static struct open *open_at(__wasi_fd_t fd) { return valid_number(fd) ? opened[f
 const struct guest_pipe *js2_open_pipe(__wasi_fd_t fd) {
   const struct open *open = open_at(fd);
   return open ? open->pipe : NULL;
+}
+
+int js2_mapping_file(int fd, bool shared_write, struct file **entry) {
+  const struct open *open = open_at(fd);
+  if (!open) return EBADF;
+  if (!open->file || open->file == null_device) return ENODEV;
+  if (!(open->rights & __WASI_RIGHTS_FD_READ)) return EACCES;
+  if (shared_write && (!(open->rights & __WASI_RIGHTS_FD_WRITE) || !can_change(open->file->name, open->file->length)))
+    return EACCES;
+  *entry = open->file;
+  return 0;
 }
 
 static const char *folder_of(const struct open *open) {
