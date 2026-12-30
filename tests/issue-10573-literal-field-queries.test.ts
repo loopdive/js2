@@ -28,6 +28,24 @@ describe.each(BACKENDS)("local own-field questions on %s", (backend) => {
     });
   }
 
+  it("uses the high bits of unsigned keys read from a Number slot", async () => {
+    const source = numberProgramSource([
+      owns,
+      inputs +
+        `
+        let seed=started, result=0;
+        for(let i=0;i<40;++i) {
+          seed=(seed*1664525+1013904223)>>>0;
+          result=3*result+(owns(row,keys[seed>>>30])?1:0);
+          result%=65521;
+        }
+        return result;`,
+    ]);
+    const result = await buildNumberProgram(source, backend, false, { emitWat: true });
+    expect(result.value).toBe(expectedNumber(source));
+    expect(watFunction(result.wat!, "body")).toContain("i32.trunc_sat_f64_u");
+  });
+
   const cases = {
     "checks bit 31 and repeated keys": `
       const keys = [${Array(31).fill('"missing"').join(",")},"a"];

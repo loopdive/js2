@@ -40,3 +40,15 @@ The optimized loop no longer calls the predicate or the table probe.
 Eight names with an LCG-selected index improved from 80.701 to 51.885 ms,
 behind Node (38.836) and Bun (46.983). Array and fast-deep-equal controls
 kept identical machine instructions. See the PR for the complete table.
+
+## Unsigned indices
+
+The remaining cost in the eight-name case came from applying general
+ToInt32 to an already proven unsigned read. Keep signed conversion for
+int32 in IntegerNarrowing.wordOf and use the unsigned conversion for the
+remaining uint32 range. Test the high bit on both backends. In a separate
+32-process series with both changes, the eight-key loop took 34.459 ms
+against 101.539 ms for the parent, Node 50.204 and Bun 58.786. All six
+local-record loops won 32/32 against each reference. These are elapsed
+times within the same series. Array and recursive-equality controls still
+had identical machine instructions. The two equality cases remain behind.
