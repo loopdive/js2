@@ -10,6 +10,9 @@ import * as paths from "node:path";
 import { dirname, resolve, sep } from "node:path";
 
 import type { ProjectModuleResolutions } from "../../src/checker/multi-file-paths.ts";
+import { vmForRequires } from "../../src/node-library/vm-module.ts";
+import { ts } from "../../src/ts-api.ts";
+import { VM_FILE } from "../../src/shared/contracts/node-library-files.ts";
 import { libraryFacts } from "../../src/node-library/library-file.ts";
 import { parseModule } from "../../src/resolve/module-specifiers.ts";
 import { searchFunction, type SearchCall } from "../../src/resolve/cjs-search.ts";
@@ -39,7 +42,7 @@ import { startupOptions, type StartupOptions } from "../node-lib/startup-options
 import { readsWrittenModule, writtenModules, isFileRequest } from "./written-modules.mts";
 import { givenFiles } from "./given-files.mts";
 import { flagsOf, type ModuleReference, sourceFacts } from "./source-facts.mts";
-import { deniedModule, lacksName, SEEN_AT_END, unverifiedInLibrary } from "./unverified.mts";
+import { deniedModule, lacksName, SEEN_AT_END, unverifiedInLibrary, unverifiedInProgram } from "./unverified.mts";
 
 /** Node's module that counts what a program still has to do, and hears of its rejections. */
 const TASK_QUEUES = "internal/process/task_queues";
@@ -105,6 +108,16 @@ function isUnseen({ globals, modules }: NodeParts): (reason: string) => boolean 
   return (reason) => !settled.has(reason) && !(hearsOfEnd && SEEN_AT_END.has(reason));
 }
 
+/** Check code inside vm strings by the same rules as code in a test file. */
+function checkScripts(scripts: readonly ts.SourceFile[], unverified: Set<string>) {
+  const check = (node: ts.Node): void => {
+    const reason = unverifiedInProgram(node, false);
+    if (reason) unverified.add(reason);
+    ts.forEachChild(node, check);
+  };
+  scripts.forEach(check);
+}
+
 /** Resolve ES imports and CommonJS calls independently, following each physical file once. */
 function collectRequests(
   start: string,
@@ -127,6 +140,7 @@ function collectRequests(
   const withoutLoader = new Set<string>();
   const sloppy = new Set<string>();
   const imports = new Set<string>();
+  const vmRequests = new Map<ts.SourceFile, ((linked: boolean) => void)[]>();
   const isBuiltin = (specifier: string): boolean =>
     isNodeModule(specifier) || (options["--expose-internals"] === true && specifier.startsWith("internal/"));
   // A provably invalid CommonJS name has a complete answer at the call site.
@@ -190,7 +204,7 @@ function collectRequests(
     if (target && (/\.(?:c?js|json)$/.test(target) || resolver.resolve(specifier, file) === target)) return target;
   };
   const follow = (ref: ModuleReference, file: string, absent: Absent): void => {
-    const { specifier, required, declaration } = ref;
+    const { specifier, required, declaration, vmSource } = ref;
     if (required && linkFailure(specifier, file)) return;
     if (ref.computed && files.get(file)!.written) return;
     const link = (target: RequireTarget) => {
@@ -233,6 +247,15 @@ function collectRequests(
       if (files.get(file)!.written && isFileRequest(specifier)) return;
     }
     const builtin = moduleName(specifier);
+    if (vmSource) {
+      const requests = vmRequests.get(vmSource) ?? [];
+      requests.push((linked) => {
+        if (linked) link({ builtin });
+        else absent.set(builtin, false);
+      });
+      vmRequests.set(vmSource, requests);
+      return;
+    }
     const creator = builtin === "module" && declaration !== undefined && importsCreator(declaration);
     const provided =
       creator || ((required || declaration !== undefined) && isBuiltin(specifier) && provides(library, builtin));
@@ -304,12 +327,19 @@ function collectRequests(
       else unverified.add(lacksName("require.resolve"));
     }
   }
+  // The vm module is compiled for the scripts that use it, never for a shared library.
+  const context = modules.size === 0 && vmRequests.size ? vmForRequires([...vmRequests.keys()]) : undefined;
+  const vm = context?.source;
+  for (const requests of vmRequests.values()) for (const request of requests) request(!!vm);
+  if (context) checkScripts(context.scripts, unverified);
   const nodeEntry = (modules.has(start) || dynamic.size > 0) && usesNode && provides(library, "process");
   if (nodeEntry) {
     imports.add("process");
     // ES evaluation can reject even if the source never reads a global. As for Node globals,
     // the timers module selects Node's own task queues and installs its rejection listener.
     if (provides(library, "timers") && library.file(TASK_QUEUES, true)) imports.add("timers");
+  }
+  if (nodeEntry || vm) {
     // The ES start module wraps these functions in strict code.
     for (const file of sloppy) unverified.add(`CommonJS file without a strict directive: ${file}`);
   }
@@ -323,7 +353,7 @@ function collectRequests(
     sources: [...files.keys()].filter((file) => !file.endsWith(".json")),
   };
   if (plain) for (const reason of withoutLoader) unverified.add(reason);
-  return { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads };
+  return { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads, vm };
 }
 
 /** Leave plain ES programs on their existing compiler path. Node entries share the library and entry lifecycle. */
@@ -334,7 +364,7 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   const externals = builtinModules.flatMap((name) => [name, `node:${name}`]);
   const resolver = new ModuleResolver(root, { allowJs: true, target: "standalone", externals });
   const { startup, unsupported } = startupOptions(flagsOf(readFileSync(start, "utf8"))?.split(/\s+/) ?? []);
-  const { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads } = collectRequests(
+  const { files, modules, dynamic, imports, known, unverified, plain, nodeEntry, reads, vm } = collectRequests(
     start,
     root,
     library,
@@ -343,7 +373,11 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   );
   if (plain) return { ...known, linked: linkedProgram(start, root, resolver), unverified: [...unverified] };
   for (const flag of unsupported) unverified.add(`unsupported Node argument: ${flag}`);
-  const parts = { ...nodePartsOf(library, files, startup, imports), totalMemory: totalmem(), argv1: resolve(entry) };
+  const parts = {
+    ...nodePartsOf(library, files, startup, imports, vm),
+    totalMemory: totalmem(),
+    argv1: resolve(entry),
+  };
   const entryKey = "./test.js";
   const given = givenFiles([...files.keys()], root, reads);
   const doubts = [...new Set([...unverified, ...doubtsOf(library, known.sources, parts)])].filter(isUnseen(parts));
@@ -358,9 +392,12 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
     script: {
       parts,
       whole: () => ({
-        files: { [entryKey]: commonJsProgram(library, files, start, root, parts, given) },
+        files: {
+          ...(vm ? { [VM_FILE]: vm } : {}),
+          [entryKey]: commonJsProgram(library, files, start, root, parts, given),
+        },
         entryKey,
-        projectResolutions: {},
+        projectResolutions: vm ? { [entryKey]: { "node:vm": VM_FILE } } : {},
       }),
       onLibrary: () => programOnNodeLibrary(files, start, parts, given),
     },

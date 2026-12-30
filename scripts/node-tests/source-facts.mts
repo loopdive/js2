@@ -16,6 +16,8 @@ import { isEsModule, lacksName, unverifiedInProgram } from "./unverified.mts";
 
 export interface ModuleReference {
   readonly specifier: string;
+  /** Only a literal CommonJS vm load needs analysis of the containing Script. */
+  readonly vmSource?: ts.SourceFile;
   /** Inside a function, a branch or a `try`: the program may load without it. */
   readonly conditional: boolean;
   /** Named by a `require` call, not by the ES module loader. */
@@ -195,8 +197,12 @@ export function sourceFacts(fileName: string, text: string, requests?: RequestCo
       for (const name of names) references.push({ specifier: name, conditional, required: true });
     } else if (argument && !inModule && !wrapperNames(source).replaced.has("require"))
       references.push({ specifier: COMPUTED_SPECIFIER, conditional, required: true, computed: true });
-    else if (specifier !== undefined)
-      references.push({ specifier, conditional, required: byName !== undefined || isRequire(node), declaration });
+    else if (specifier !== undefined) {
+      const required = byName !== undefined || isRequire(node);
+      const reference: ModuleReference = { specifier, conditional, required, declaration };
+      const vm = !inModule && required && (specifier === "vm" || specifier === "node:vm");
+      references.push(vm ? { ...reference, vmSource: source } : reference);
+    }
     const guestLookup = loader && !inModule && requests && !query && !lookup && !search && lookupCall(node.parent);
     if (guestLookup) computedLookup = true;
     const reason = unverifiedInProgram(node, inModule);

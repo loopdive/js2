@@ -166,6 +166,14 @@ describe("#8549 what a clean finish cannot show", () => {
     ["Array.fromAsync(x);", "rejection"],
     ["(0, eval)('Promise.reject(1)');", "from a string"],
     ["new Function('Promise.reject(1)')();", "from a string"],
+    ["Function.call(null, 'throw 1')();", "from a string"],
+    ["Function.call.bind(Function)('throw 1');", "from a string"],
+    ["Function.call.bind(target);", "from a string"],
+    ["Function.call.bind(Object.prototype.constructor);", "from a string"],
+    ["Function.call.bind(Object.prototype.unknown);", "from a string"],
+    ["Function.call.bind(Object.prototype[name]);", "from a string"],
+    ["Function.call.bind(Object.prototype.__proto__);", "from a string"],
+    ["function f(Object) { return Function.call.bind(Object.prototype.toString); }", "from a string"],
     ["(() => 1).constructor('Promise.reject(1)')();", "from a string"],
     ["const F = (() => 1).constructor;\nF('Promise.reject(1)')();", "from a string"],
     ["new ((() => 1)['constructor'])('Promise.reject(1)');", "from a string"],
@@ -198,6 +206,9 @@ describe("#8549 what a clean finish cannot show", () => {
   it("leaves a synchronous program without these alone", () => {
     const { unverified } = graphOf({
       "main.js": [
+        "const own = Function.call.bind(Object.prototype.hasOwnProperty);",
+        "const join = Function.call.bind(Array.prototype.join);",
+        "if (!own([1], '0') || join([1]) !== '1') throw 1;",
         "module.exports = { fetch: 1 };",
         "exports.a = function () { return this.process; };",
         "if ([].constructor.name !== 'Array') throw new Error('x');",

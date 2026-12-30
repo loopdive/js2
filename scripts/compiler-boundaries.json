@@ -7216,6 +7216,14 @@
       "nextBoundary": "Separate the literal Script import analysis from realm construction when module-files.ts moves into the frontend."
     },
     {
+      "path": "src/node-library/vm-script.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10475",
+      "nextBoundary": "Move literal Script and sandbox analysis with vm-module.ts and separate the generated realm calls from the frontend."
+    },
+    {
       "path": "src/node-library/module-files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

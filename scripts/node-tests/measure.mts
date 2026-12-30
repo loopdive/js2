@@ -38,6 +38,16 @@ async function compileProgram(
   if (parts) {
     const { builtins } = parts;
     const options = { ...PREPARED_JS_OPTIONS, ...NODE_SCRIPT_OPTIONS };
+    // A precompiled library cannot be cloned into the script's additional realms.
+    if (script && parts.vm) {
+      const { files, entryKey, projectResolutions } = script.whole();
+      return tools.entry.compileMulti(files, entryKey, {
+        ...options,
+        scriptGoal: false,
+        moduleGoal: true,
+        projectResolutions,
+      });
+    }
     const cached = library && builtins.every((id) => library.builtins.has(id)) ? library.compiled : undefined;
     if (modules || cached || needsRandomHost(source, parts)) {
       const compiled = cached ?? decodeLibrary(await compileNodeLibrary(source, builtins));
