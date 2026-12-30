@@ -38,7 +38,9 @@ export interface Version {
   readonly fn: IrFunction;
   /** What of a closure its body reads. */
   readonly captures: readonly IrInstrClosureCap[];
-  /** The function without its closure: it gets the captures as its first parameters. */
+  /** Skip the original closure argument only when all its uses became captures. */
+  readonly argumentStart: 0 | 1;
+  /** Both bodies receive the captures first, followed by the remaining parameters. */
   readonly body: IrFunction;
   /** By the positions in `body`. */
   readonly guesses: ParameterGuesses;
@@ -46,27 +48,31 @@ export interface Version {
   readonly general: IrDerivedUnitProvenance;
 }
 
-export function versionOf(fn: IrFunction, guesses: ParameterGuesses): Version | undefined {
+export function versionOf(fn: IrFunction, guesses: ParameterGuesses, forwarded = false): Version | undefined {
   const provenance = (ordinal: number): IrDerivedUnitProvenance => {
     const identity = { parentId: fn.unitId, role: "parameter-guess", ordinal } as const;
     return Object.freeze({ id: createDerivedIrUnitId(identity), ...identity });
   };
   const [guessed, general] = [provenance(0), provenance(1)];
-  if (!fn.closureSubtype) return { fn, captures: [], body: fn, guesses, guessed, general };
+  if (!fn.closureSubtype) return { fn, captures: [], argumentStart: 0, body: fn, guesses, guessed, general };
   const { closureSubtype: _, ...rest } = fn;
   const [entry, ...others] = fn.blocks;
-  const [self, ...params] = fn.params;
+  const self = fn.params[0]!.value;
   const captures = entry!.instrs.filter((instr) => instr.kind === "closure.cap");
   const blocks = [{ ...entry!, instrs: entry!.instrs.filter(({ kind }) => kind !== "closure.cap") }, ...others];
-  if (blocks.some((block) => usesValue(block, self!.value))) return undefined;
+  // Once an immutable recursive capture is gone, both versions can take
+  // the existing environment as a normal typed argument.
+  const argumentStart = blocks.some((block) => usesValue(block, self)) ? 0 : 1;
+  if (!argumentStart && !forwarded) return undefined;
   const captured = captures.map(
     ({ result, resultType, index }): IrParam => ({ value: result!, type: resultType!, name: `capture${index}` }),
   );
   return {
     fn,
     captures,
-    body: { ...rest, params: [...captured, ...params], blocks },
-    guesses: new Map([...guesses].map(([position, kind]) => [position - 1 + captures.length, kind])),
+    argumentStart,
+    body: { ...rest, params: [...captured, ...fn.params.slice(argumentStart)], blocks },
+    guesses: new Map([...guesses].map(([position, kind]) => [position - argumentStart + captures.length, kind])),
     guessed,
     general,
   };
@@ -130,7 +136,7 @@ export function entryOf(version: Version, isNumeric: boolean, stringIdentity: bo
     instrs.push({ ...capture, result });
     return result;
   });
-  const args = [...captured, ...fn.params.slice(fn.closureSubtype ? 1 : 0).map(({ value }) => value)];
+  const args = [...captured, ...fn.params.slice(version.argumentStart).map(({ value }) => value)];
   const tests = [...guesses].map(([position, kind]) =>
     fresh.intrinsic(KINDS[kind].test, args[position]!, place, instrs),
   );

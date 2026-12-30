@@ -7,6 +7,7 @@
  */
 import { orderEnvironments } from "./environment-order.js";
 import { groupsOf } from "./environment-groups.js";
+import type { IrUnitId } from "../identity.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 
 import { mapDirectUses } from "../core/instruction-fields.js";
@@ -26,7 +27,7 @@ import { rewriteBlocks } from "./rewriting.js";
 
 interface Layout {
   readonly fields: readonly IrType[];
-  readonly indices: readonly number[];
+  readonly indices: readonly (number | "self")[];
 }
 
 /** Plan using original instructions. An inner factory can itself own a group,
@@ -38,7 +39,7 @@ class Environments {
   readonly #omit = new Set<IrInstr>();
   readonly #batches: { owner: IrFunction; group: Capture[]; last: Capture }[] = [];
   readonly #shared = new Map<IrInstrClosureNew, IrInstrClosureNew>();
-  readonly #values = new Map<IrInstrClosureNew, Map<IrValueId, { id: IrValueId; type: IrType }>>();
+  readonly #values = new Map<IrInstrClosureNew, Map<IrValueId, { id: IrValueId | "self"; type: IrType }>>();
 
   plan(fn: IrFunction, locals: Map<IrValueId, LocalFunction>): IrFunction {
     const order = new Map<IrInstr, number>();
@@ -78,10 +79,10 @@ class Environments {
       }
       for (const edge of member.edges) {
         const holder = targets.get(edge.first)?.make ?? edge.first;
-        // The entry prefix ends before any branch. Every creation outside
-        // the entry block is dominated by the last allocation in that prefix. An immutable
-        // binding cannot be read until initialization is complete.
-        if (source.make.resultType?.kind !== "closure" || (order.get(holder) ?? Infinity) <= order.get(source.make)!) {
+        // The declaration prefix dominates every later creation. Earlier
+        // holders still need a cell. The source itself and private siblings
+        // sharing its layout already have that closure as argument zero.
+        if (source.make.resultType?.kind !== "closure" || (order.get(holder) ?? Infinity) < order.get(source.make)!) {
           needed.add(source);
           continue;
         }
@@ -93,7 +94,7 @@ class Environments {
         // Keep the actual closure reference across every level. On linear
         // memory a tagged JS value would need twice the storage.
         values.set(edge.cell, {
-          id: edge.first === edge.make ? source.make.result! : edge.cell,
+          id: edge.first !== edge.make ? edge.cell : holder === source.make ? "self" : source.make.result!,
           type: source.make.resultType,
         });
       }
@@ -120,6 +121,7 @@ class Environments {
       const values = this.#values.get(make);
       const indices = make.captures.map((value, index) => {
         const forwarded = values?.get(value);
+        if (forwarded?.id === "self") return "self" as const;
         const id = forwarded?.id ?? this.#aliases.get(owner)?.get(value) ?? value;
         const type = forwarded?.type ?? make.captureFieldTypes[index]!;
         let at = positions.get(id);
@@ -158,14 +160,13 @@ function withEnvironments(
   // Nested closures receive the same typed reference. Only a read
   // of the binding needs the original JavaScript representation.
   const forward = changes.reads.get(fn) ?? new Map<IrValueId, IrValueId>();
+  const self = fn.params[0]?.value;
   if (layout)
     forEachBodyInstruction(fn, (i) => {
-      if (
-        i.kind === "closure.cap" &&
-        i.resultType?.kind === "boxed" &&
-        layout.fields[layout.indices[i.index]!]?.kind === "closure"
-      )
-        forward.set(i.result!, i.result!);
+      if (i.kind !== "closure.cap" || i.resultType?.kind !== "boxed") return;
+      const at = layout.indices[i.index]!;
+      if (at === "self") forward.set(i.result!, i.self);
+      else if (layout.fields[at]?.kind === "closure") forward.set(i.result!, i.result!);
     });
   const blocks = rewriteBlocks(scheduled, (i, out) => {
     if (i.kind === "refcell.get" && forward.has(i.cell)) {
@@ -175,11 +176,17 @@ function withEnvironments(
     }
     if (layout && i.kind === "closure.cap") {
       const index = layout.indices[i.index]!;
+      if (index === "self") return;
       out.push({ ...i, index, resultType: forward.has(i.result!) ? layout.fields[index]! : i.resultType });
       return;
     }
     const next = changes.update(fn, i);
-    if (next) out.push(next);
+    if (!next) return;
+    // A nested factory can outlive this call. Store the enclosing closure
+    // in its new environment, not the nested function's own self.
+    if (next.kind === "closure.new" && layout && self !== undefined)
+      out.push(mapDirectUses(next, (id) => (forward.get(id) === self ? self : id)));
+    else out.push(next);
   });
   const result = {
     ...fn,
@@ -193,6 +200,10 @@ export function shareDirectEnvironments(
   functions: readonly IrFunction[],
   registry: AllocSiteRegistry,
   validate: (fn: IrFunction) => IrFunction,
+  beforeSplit?: {
+    candidates: ReadonlySet<IrUnitId>;
+    updates: Map<IrFunction, { body: IrFunction; forwarded: boolean }>;
+  },
 ): readonly IrFunction[] {
   const owners = new Map<IrFunction, IrFunction>();
   const edits = new Environments();
@@ -200,13 +211,24 @@ export function shareDirectEnvironments(
   let uses: ClosureUses | undefined;
   for (const fn of functions) {
     const declarations = declarationsAtEntry(fn);
-    if (declarations.length < 2) continue;
-    uses ??= new ClosureUses(functions);
+    // Forwarding also pays for one remaining declaration after a recursive
+    // sibling has been resolved before parameter specialization.
+    if (!declarations.length) continue;
     const locals = new Map<IrValueId, LocalFunction>();
 
     for (const decl of declarations) {
+      // A dispatcher will pass each capture to two different bodies. Only
+      // resolve a recursive binding here if its own body is about to split.
+      if (beforeSplit) {
+        const ref = decl.make.liftedFunc.binding;
+        if (ref.kind !== "unit" || !beforeSplit.candidates.has(ref.unitId) || !decl.make.captures.includes(decl.cell))
+          continue;
+      }
+      uses ??= new ClosureUses(functions);
       const local = uses.inspect(fn, decl);
       if (!local) continue;
+      // Keep all cross-function layout choices until signatures are final.
+      if (beforeSplit && (local.privateCalls || local.edges.some((e) => e.first !== decl.make))) continue;
       locals.set(local.cell, local);
     }
     if (!locals.size) continue;
@@ -217,6 +239,8 @@ export function shareDirectEnvironments(
   return mapArray(functions, (fn) => {
     const layout = layouts.get(fn);
     if (!layout && !owners.has(fn)) return fn;
-    return validate(withEnvironments(fn, edits, layout, registry, owners.get(fn) ?? fn));
+    const body = validate(withEnvironments(fn, edits, layout, registry, owners.get(fn) ?? fn));
+    beforeSplit?.updates.set(fn, { body, forwarded: layout?.indices.includes("self") === true });
+    return body;
   });
 }

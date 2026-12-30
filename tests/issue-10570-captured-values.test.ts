@@ -8,6 +8,43 @@ import {
 } from "./helpers/number-programs.js";
 import { watFunction } from "./helpers/wat-functions.js";
 const cases: Record<string, NumberProgram> = {
+  "recursive identity through a callback": [
+    `function factory(n) {
+       function self(x){n++;return x?self(x-1):()=>()=>self;}
+       function read(){return n;}
+       return [self,read];
+    }`,
+    `const a=factory(1),b=factory(5),f=a[0],g=f.call(b,2),h=b[0](1),untyped=f("");
+     f.tag=7;return g()()===f && untyped()()===f && h()()!==f && g()().tag===7 ? a[1]()*100+b[1]() : -1;`,
+  ],
+  "a nested recursive declaration retains both original functions": [
+    `function factory(n) {
+       function outer(q){
+         function inner(k){return k?inner(k-1):[outer,inner,n++];}
+         return q?outer(q-1):inner;
+       }
+       return outer;
+     }`,
+    `const f=factory(4),a=f(2),b=f(""),x=a(""),y=b(2);
+     return x[0]===f && y[0]===f && x[1]===a && y[1]===b && a!==b ? x[2]*10+y[2] : -1;`,
+  ],
+  "recursive binding replaced after publication": [
+    `function factory(n) {
+       function self(k){return k?self(k-1):()=>self;}
+       function change(next){self=next;}
+       return [self,change];
+     }`,
+    `const a=factory(1),b=factory(3),f=a[0],g=f(2);a[1](b[0]);
+     return g()===b[0] && f(1)()===b[0] && f!==g() ? 23 : -1;`,
+  ],
+  "private recursive environment with nested call": [
+    `function factory(n) {
+       function a(k){return k ? b(k-1) : n++;}
+       function b(k){return k ? a(k-1) : n--;}
+       return [()=>a(2),()=>b(4)];
+     }`,
+    `const a=factory(3),b=factory(8);return a[0]()+10*b[1]()+100*a[1]()+1000*b[0]();`,
+  ],
   "separate activations across three levels": [
     `function factory(n) {
        function step(x){ n+=x;return n; }
@@ -139,6 +176,14 @@ describe.each(["wasmgc", "linear"] as const)("%s", (backend) => {
     const b = await buildNumberProgram(s, backend, false, { emitWat: true });
     expect(b.value).toBe(expected);
     expect(b.run()).toBe(expected);
+    if (backend === "wasmgc" && name === "recursive identity through a callback") {
+      // Both versions must survive the rewrite. The empty string takes
+      // the general branch, the numbers take the specialized branch.
+      expect(b.wat!).toContain("$factory__closure_0$guessed");
+      expect(b.wat!).toContain("$factory__closure_0$general");
+      // Only n and the two published functions need storage.
+      expect(watFunction(b.wat!, "factory").match(/\bstruct\.new\b/g)).toHaveLength(3);
+    }
     if (backend === "wasmgc" && name === "published chain in reverse dependency order") {
       // Only n and three distinct published functions.
       expect(watFunction(b.wat!, "factory").match(/\bstruct\.new\b/g)).toHaveLength(4);
