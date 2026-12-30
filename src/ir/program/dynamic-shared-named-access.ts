@@ -7,6 +7,7 @@
  * value that is probably a built-in method (`has.call(object, key)`) always has one: `analysis/borrowed-methods.ts`.
  */
 import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall, realmConstructorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -75,10 +76,11 @@ export function ordinaryOr(
   ordinary: Arm,
   other: Arm,
   result: IrValueId,
+  resultType: IrType = b.carrier,
 ): IrInstr[] {
   const where = (test: "is-ordinary-carrier" | "is-proxy", then: Arm, otherwise: Arm): Arm => {
     const holds = b.fresh();
-    return (r) => [realmCall(`js.object.${test}`, [recv], holds), b.branch(holds, then, otherwise, r, b.carrier)];
+    return (r) => [realmCall(`js.object.${test}`, [recv], holds), b.branch(holds, then, otherwise, r, resultType)];
   };
   const byCarrier = where("is-ordinary-carrier", ordinary, other);
   return (madeObjectKinds(b).includes("proxy") ? where("is-proxy", other, byCarrier) : byCarrier)(result);

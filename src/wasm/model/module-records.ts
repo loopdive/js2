@@ -101,6 +101,11 @@ export interface LiteralStringEqualitySlots {
 
 /** The concatenation of a Prepared program for a backend whose texts do not grow in shared data. */
 export interface CopyingConcatSlots {
+  readonly batches?: readonly {
+    readonly handle: FuncHandle;
+    readonly locals: LocalDef[];
+    readonly body: NeutralInstr[];
+  }[];
   readonly strTypeIdx: TypeHandle;
   readonly anyStrTypeIdx: TypeHandle;
   readonly consStrTypeIdx: TypeHandle;

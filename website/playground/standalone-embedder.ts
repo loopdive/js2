@@ -5,9 +5,10 @@
 // A module names each service it needs from its platform (`result.capabilityRequirements`). This embedder has
 // the clocks (clock@1, monotonic-clock@1), random bits (randomness@1), timers (wake@1), a page (page@1), which is one
 // element, and with a device the kernels of Python's libraries on the graphics processor (webgpu-kernels@1). A module that needs
-// any other import is refused before it is instantiated. console output
-// needs no import: `wrapCompiledExports` hands over what the program printed whenever its code has run.
+// any other import is refused before it is instantiated. Direct calls print synchronously. General programs
+// hand their buffered output to `wrapCompiledExports` after a call.
 
+import { jsCapabilities } from "../../src/shared/contracts/js-host.js";
 import type { CompileResult } from "../../src/index.js";
 import { buildCompiledImports, moduleExceptionToHost, wrapCompiledExports } from "../../src/runtime.js";
 import { printConsoleOutput } from "../../src/runtime/console-output.js";
@@ -17,6 +18,7 @@ import { EMBEDDER_WAKE } from "../../src/shared/contracts/host-time.js";
 import { EMBEDDER_WEBGPU_KERNELS } from "../../src/shared/contracts/webgpu-kernels-abi.js";
 
 const PROVIDED_CAPABILITIES: ReadonlySet<string> = new Set([
+  ...jsCapabilities,
   "clock",
   "monotonic-clock",
   "page",
@@ -83,7 +85,8 @@ export async function instantiateStandalone(
   if (usesDevice(result) && !device) throw new Error("This program needs WebGPU, and there is no device for it");
   // The adapter refuses a clock that the module does not ask for.
   const readsClock = (result.capabilityRequirements ?? []).some(({ id }) => id === "clock");
-  const imports = buildCompiledImports(result, readsClock ? { dateNow } : undefined, { domRoot: page });
+  const print = (text: string): void => text.split("\n").forEach((line) => onStdout?.(line));
+  const imports = buildCompiledImports(result, readsClock ? { dateNow } : undefined, { domRoot: page, print });
   // The adapter result also carries lifecycle hooks (setInstance); only its namespace objects are Wasm imports.
   const namespaces = Object.fromEntries(
     Object.entries(imports).filter(([, value]) => typeof value === "object" && value !== null),
@@ -98,7 +101,6 @@ export async function instantiateStandalone(
     namespaces,
   );
   imports.setInstance?.(instance);
-  const print = (text: string): void => text.split("\n").forEach((line) => onStdout?.(line));
   const exports = wrapCompiledExports(result, instance, { print }) as Record<string, unknown>;
   const wakeAfter = namespaces[EMBEDDER_WAKE.module]?.[EMBEDDER_WAKE.name] as ((ms: number) => void) | undefined;
   const stop = (): void => wakeAfter?.(Infinity);

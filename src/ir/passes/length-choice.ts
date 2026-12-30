@@ -1,22 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10460) A dispatch entry can forward a request for length through its result arms. */
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { useCountsOf } from "../analysis/function-uses.js";
+import { builderCall, builderUses } from "./builder-call.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
-import { irUnitFuncRef } from "../callable-bindings.js";
 import { forEachBodyInstruction, intrinsicInput, isDirectUnitCall } from "../core/node-questions.js";
 import type { IrUnitId } from "../identity.js";
-import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
+import type { IrFunction, IrInstr, IrValueId } from "../nodes.js";
 import { copiedBlocks } from "./copy-function.js";
 import { F64, NewValues } from "./new-values.js";
 
 export type LengthPlan = () => IrFunction;
 export type LengthOf = (parent: IrUnitId) => LengthPlan | undefined;
-
-/** Changing the callee invalidates the original call's effects and allocation. */
-export function lengthCall(call: IrInstrCall, target: IrFunction, result: IrValueId): IrInstrCall {
-  return { kind: "call", target: irUnitFuncRef(target), args: call.args, result, resultType: F64, site: call.site };
-}
 
 export function lengthChoice(
   fn: IrFunction,
@@ -33,7 +27,7 @@ export function lengthChoice(
   });
   if (opaque) return;
   const defs = definitionsOf(fn);
-  const uses = useCountsOf(fn);
+  const uses = builderUses(fn);
   const fresh = new NewValues(fn.valueCount);
   function arm(body: readonly IrInstr[], value: IrValueId, tested?: IrValueId): (() => readonly IrInstr[]) | undefined {
     const end = body.at(-1);
@@ -48,7 +42,7 @@ export function lengthChoice(
     const prefix = body.slice(0, -1);
     if (isDirectUnitCall(end)) {
       const target = builder(end.target.binding.unitId);
-      if (target) return () => [...prefix, lengthCall(end, target(), value)];
+      if (target) return () => [...prefix, builderCall(end, target(), value)];
     } else if (end.kind === "if") {
       const then = arm(end.then, end.thenValue, intrinsicInput(defs.get(end.cond), "js.value.is_string"));
       const other = then && arm(end.else, end.elseValue);

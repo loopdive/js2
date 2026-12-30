@@ -73,16 +73,23 @@ export function initialLoopValue(read: IrValueId, loop: IrLoop, ssa: SlotSsa) {
 
 /** A single numeric increment without other effects. */
 export function incrementsSlot(loop: IrInstrForLoop, slot: number): boolean {
-  if (loop.update.length !== 4) return false;
-  const [read, step, add, write] = loop.update;
+  return unitIncrement(loop.update, slot);
+}
+
+/** A read, addition of one and write to the same number slot. */
+export function unitIncrement(body: readonly IrInstr[], slot: number, type: "f64" | "i32" = "f64"): boolean {
+  if (body.length !== 4) return false;
+  // Key-list loops materialize their i32 step before reading the index.
+  const [first, second, add, write] = body;
+  const [read, step] = type === "i32" ? [second, first] : [first, second];
   return (
     read?.kind === "slot.read" &&
     read.slotIndex === slot &&
     step?.kind === "const" &&
-    step.value.kind === "f64" &&
+    step.value.kind === type &&
     step.value.value === 1 &&
     add?.kind === "binary" &&
-    add.op === "f64.add" &&
+    add.op === (type === "i32" ? "i32.add" : "f64.add") &&
     add.lhs === read.result &&
     add.rhs === step.result &&
     write?.kind === "slot.write" &&

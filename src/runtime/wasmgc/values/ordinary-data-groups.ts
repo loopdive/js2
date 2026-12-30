@@ -139,7 +139,7 @@ export function buildOrdinaryOwnDataAccess(
   };
 }
 
-function admitOrdinaryTable(
+export function admitOrdinaryTable(
   d: BuiltinFunctionPrototypeOperands,
   owner: number,
   map: number,

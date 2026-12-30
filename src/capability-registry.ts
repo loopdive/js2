@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { jsCapabilities, JS_IMPORTS } from "./shared/contracts/js-host.js";
 import { DIRECT_DOM, DOM_CALLS } from "./shared/contracts/direct-dom.js";
 
 import type { HostImportInventoryEntry } from "./host-import-policy.js";
@@ -157,6 +158,27 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
   ),
   "monotonic-clock": f64Service(EMBEDDER_MONOTONIC_CLOCK, ["clock:read"], [], ["f64"]),
   wake: f64Service(EMBEDDER_WAKE, ["timers:schedule"], ["f64"], []),
+  ...Object.fromEntries(
+    jsCapabilities.map((id) => [
+      id,
+      capability(
+        id,
+        id === "mounted-dom"
+          ? ["dom:subtree-read", "dom:subtree-write", "dom:create-element"]
+          : id === "js-console"
+            ? ["console:write"]
+            : ["error:throw"],
+        [
+          provider(
+            "embedder",
+            ["none", "unknown"],
+            "env",
+            Object.entries(JS_IMPORTS[id]).map(([name, sig]) => ({ name, kind: "func", ...sig })),
+          ),
+        ],
+      ),
+    ]),
+  ),
   [INTL_HOST.capabilityId]: capability(
     INTL_HOST.capabilityId,
     ["intl:format", "intl:compare"],
@@ -432,11 +454,12 @@ export function validatePlatformCapabilityRequirements(
 }
 
 /** The capabilities that only an import made by the compiler asks for. */
-const EMBEDDER_SERVICES: ReadonlySet<string> = new Set(
-  [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE, DIRECT_DOM].map(
+const EMBEDDER_SERVICES: ReadonlySet<string> = new Set([
+  ...jsCapabilities,
+  ...[EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE, DIRECT_DOM].map(
     ({ capabilityId }) => capabilityId,
   ),
-);
+]);
 
 /** Build the explicit platform-capability requirement set for one module. */
 export function buildCapabilityRequirements(

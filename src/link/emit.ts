@@ -152,8 +152,8 @@ function startBody(starts: number[]): Uint8Array {
   return body.finish();
 }
 
-function emitLimits(s: WasmEncoder, { min, max }: Limits): void {
-  s.byte(max === undefined ? 0 : 1);
+function emitLimits(s: WasmEncoder, { min, max, shared }: Limits): void {
+  s.byte(shared ? 3 : max === undefined ? 0 : 1);
   s.u32(min);
   if (max !== undefined) s.u32(max);
 }
@@ -175,7 +175,7 @@ function emitImport(s: WasmEncoder, entry: ImportEntry, map: IndexMap): void {
       emitLimits(s, { min: entry.tableMin!, max: entry.tableMax });
       return;
     case "memory":
-      emitLimits(s, { min: entry.memoryMin!, max: entry.memoryMax });
+      emitLimits(s, { min: entry.memoryMin!, max: entry.memoryMax, shared: entry.memoryShared });
       return;
     case "global":
       s.byte(entry.globalType!);

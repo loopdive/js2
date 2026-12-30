@@ -59,8 +59,10 @@ export interface WrapperNames {
   readonly declared: ReadonlySet<string>;
   /** The file reads the global `process`. */
   readonly readsProcess: boolean;
-  /** `require.main`, which is undefined in a program whose entry is an ES module. */
+  /** `require.main`. */
   readonly mainReads: readonly ts.Expression[];
+  /** For `read` in `read === module`, with the wrapper's `module`: true, in `read !== module` false. */
+  readonly comparesModule: (read: ts.Expression) => boolean | undefined;
 }
 
 /** The name of `object.name` and `object["name"]`. */
@@ -110,6 +112,10 @@ export function memberUse(object: ts.Identifier, what: string): UnsupportedUse {
   return { node: isCallee ? (parent as ts.Expression) : object, isCallee, what };
 }
 
+/** `a === b`, `a == b` and their negations. */
+export const isEqualityTest = (node: ts.Node): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText());
+
 class WrapperNamesReader implements WrapperNames {
   readonly requires: RequireCall[] = [];
   readonly passedSpecifiers = new Set<string>();
@@ -157,6 +163,12 @@ class WrapperNamesReader implements WrapperNames {
   private is(node: ts.Node, name: WrapperName): boolean {
     return !this.replaced.has(name) && isWrapperName(node, name, this.source);
   }
+
+  readonly comparesModule = ({ parent }: ts.Expression): boolean | undefined => {
+    if (!isEqualityTest(parent)) return undefined;
+    if (!this.is(parent.left, "module") && !this.is(parent.right, "module")) return undefined;
+    return !parent.operatorToken.getText().startsWith("!");
+  };
 
   private readUses(node: ts.Node): void {
     if (ts.isIdentifier(node)) this.readName(node);
