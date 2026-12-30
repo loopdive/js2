@@ -43,6 +43,7 @@ import type { ModuleResolver } from "../resolve.js";
 import { isWorkerThreadsModule } from "../shared/contracts/thread-host.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
+import { isImportExpression } from "../shared/import-calls.js";
 import { DependencyFilenames } from "./dependency-filenames.js";
 import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
@@ -102,6 +103,8 @@ interface LoadedFile extends LoadedModule {
 interface ProgramKind extends Pick<NodeImportOptions, "privateFs"> {
   /** Whether a CommonJS entry is an ES module instead, so that its `module.exports` are the exports of the program. */
   readonly exportsEntry?: boolean;
+  /** Extra roots for the project's dynamic imports, with a way to report invalid input. */
+  readonly dynamic?: { entries: readonly string[]; reject: (message: string) => void };
   /** Whether the program has a system, and with it Node's `fs` and an environment from outside. */
   readonly hasSystem?: boolean;
   /** Whether it has Node's `process`, so that what one file changes of the environment another one reads. */
@@ -113,6 +116,7 @@ class CjsLoaderGraph {
   private readonly guestPaths?: ReturnType<typeof projectGuestPaths>;
   /** Every module, those made for a file included, after what it imports. */
   readonly files = new Map<string, string>();
+  hasDynamicEntries = false;
   private readonly imports = new Map<string, ReadonlyMap<string, string>>();
   private readonly loaded = new Map<string, LoadedFile | undefined>();
   private readonly visited = new Map<string, LoadedFile>();
@@ -141,7 +145,7 @@ class CjsLoaderGraph {
     this.imports.get(filePath) ?? new Map();
 
   /**
-   * An ES dependency, even a transitive one, evaluates before the entry body.
+   * A static ES dependency, even a transitive one, evaluates before the entry body.
    * Mixing it with deferred CommonJS reads can reverse their order. Keep the
    * established static entry rewrite for such graphs, including its import edges.
    */
@@ -150,7 +154,10 @@ class CjsLoaderGraph {
     if (this.needsStaticEntry) {
       return new CjsLoaderGraph(this.resolver, entry, this.kind, this.rootDir, this.otherNames, false).build(entry);
     }
-    if (this.visited.has(entry)) this.emitCommonJs(entry);
+    if (this.visited.has(entry)) {
+      if (this.kind.dynamic) this.addDynamicEntries(entry, this.kind.dynamic);
+      this.emitCommonJs(entry);
+    }
     return { modules: this, entryModule };
   }
 
@@ -192,6 +199,25 @@ class CjsLoaderGraph {
     for (const filePath of external) {
       const filename = this.dependencies.names.get(filePath);
       emit(filePath, filename ? { filename, resolve: () => undefined } : undefined);
+    }
+  }
+
+  /** Keep these out of the eager load order. Prepared import() evaluates each reachable root on demand. */
+  private addDynamicEntries(entry: string, { entries, reject }: NonNullable<ProgramKind["dynamic"]>): void {
+    const hasImport = (node: ts.Node): boolean => isImportExpression(node) || !!ts.forEachChild(node, hasImport);
+    const needed = [...this.visited.values()].some(({ source }) => hasImport(source));
+    for (const name of new Set(entries)) {
+      const path = /^\.{1,2}\//.test(name) && this.resolver.resolve(name, entry, "esm-import");
+      const file = path && this.load(path);
+      if (!path || !file || file.isCommonJs || /\.d\.[cm]?ts$/.test(path)) {
+        reject("Expected a relative ES module for dynamicEntries: " + name);
+      } else if (needed) {
+        this.hasDynamicEntries = true;
+        this.visit(path);
+        // The virtual checker sees neither the package's type nor a static import of this file.
+        // Mark a side-effect-only module at the end so existing source locations stay intact.
+        if (!ts.isExternalModule(file.source)) this.files.set(path, this.files.get(path)! + "\nexport {};");
+      }
     }
   }
 
@@ -265,9 +291,14 @@ class CjsLoaderGraph {
   private visit(filePath: string, importedAs?: string): LoadedFile | undefined {
     const file = this.load(filePath, importedAs);
     if (!file || this.visited.has(filePath)) return file;
-    // The entry is already in visited when we reach a dependency. Only the
-    // selected graph should resolve ES imports and report their diagnostics.
-    if (!file.isCommonJs && this.exportingEntry && this.visited.get(this.exportingEntry)?.commonJsEntry) {
+    // Only the selected graph should resolve ES imports and report diagnostics.
+    // Dynamic roots and their dependencies run later, after the entry graph is fixed.
+    if (
+      !file.isCommonJs &&
+      !this.hasDynamicEntries &&
+      this.exportingEntry &&
+      this.visited.get(this.exportingEntry)?.commonJsEntry
+    ) {
       this.needsStaticEntry = true;
       return file;
     }
@@ -470,7 +501,7 @@ export function resolveCjsLoaderGraph(
   if (hasProcess && !hasSystem && [...built.modules.files.values()].some(mayChangeEnvironment))
     built = graphWith("unknown");
   const { modules, entryModule } = built;
-  const graph = keyedProjectGraph(modules.files, rootDir, modules);
+  const graph = keyedProjectGraph(modules.files, rootDir, modules, modules.hasDynamicEntries);
   if (entryModule !== undefined) graph.fileKeys.set(entry, graph.fileKeys.get(entryModule)!);
   return modules.dependencies?.names.size ? { ...graph, dependencyFilenames: modules.dependencies.names } : graph;
 }
