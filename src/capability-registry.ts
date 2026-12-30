@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { jsCapabilities, JS_IMPORTS } from "./shared/contracts/js-host.js";
+import { DIRECT_DOM, DOM_CALLS } from "./shared/contracts/direct-dom.js";
 
 import type { HostImportInventoryEntry } from "./host-import-policy.js";
 import type { ModuleHeader, ValType } from "./ir/types.js";
@@ -8,12 +10,14 @@ import { SHARED_BYTES_CAPABILITY, SHARED_BYTES_IMPORT } from "./shared/contracts
 import { THREAD_HOST_IMPORT } from "./shared/contracts/thread-host.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
-import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
+import { INTL_HOST, INTL_IMPORTS } from "./shared/contracts/direct-intl.js";
+import { EMBEDDER_PAGE, EMBEDDER_PAGE_TEXT } from "./shared/contracts/page-abi.js";
 import { physicalTypeDefinition } from "./wasm/physical/type-layout.js";
 
 export type CapabilityProviderId = "wasi-preview1" | "embedder";
 
 export interface CapabilityProviderImportContract {
+  readonly optional?: boolean;
   readonly name: string;
   readonly kind: HostImportInventoryEntry["kind"];
   readonly params?: readonly string[];
@@ -26,7 +30,7 @@ export interface CapabilityProviderDefinition {
   readonly importNamespace: string;
   /** When present, every emitted import for this provider must match one of these ABI signatures. */
   readonly imports?: readonly CapabilityProviderImportContract[];
-  /** Require exactly one occurrence of every registered import contract. */
+  /** Require each mandatory import once, and each optional import at most once. */
   readonly completeImportContract?: boolean;
 }
 
@@ -154,12 +158,73 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
   ),
   "monotonic-clock": f64Service(EMBEDDER_MONOTONIC_CLOCK, ["clock:read"], [], ["f64"]),
   wake: f64Service(EMBEDDER_WAKE, ["timers:schedule"], ["f64"], []),
+  ...Object.fromEntries(
+    jsCapabilities.map((id) => [
+      id,
+      capability(
+        id,
+        id === "mounted-dom"
+          ? ["dom:subtree-read", "dom:subtree-write", "dom:create-element"]
+          : id === "js-console"
+            ? ["console:write"]
+            : ["error:throw"],
+        [
+          provider(
+            "embedder",
+            ["none", "unknown"],
+            "env",
+            Object.entries(JS_IMPORTS[id]).map(([name, sig]) => ({ name, kind: "func", ...sig })),
+          ),
+        ],
+      ),
+    ]),
+  ),
+  [INTL_HOST.capabilityId]: capability(
+    INTL_HOST.capabilityId,
+    ["intl:format", "intl:compare"],
+    [
+      provider(
+        "embedder",
+        ["none", "unknown"],
+        "env",
+        Object.entries(INTL_IMPORTS).map(([name, sig]) => ({ name, kind: "func", ...sig })),
+      ),
+    ],
+  ),
+  [DIRECT_DOM.capabilityId]: capability(
+    DIRECT_DOM.capabilityId,
+    ["dom:create-element", "dom:subtree-write", "dom:subtree-read"],
+    [
+      provider(
+        "embedder",
+        ["none", "unknown"],
+        "env",
+        Object.entries(DOM_CALLS).map(([name, sig]) => ({ name, kind: "func", ...sig })),
+      ),
+    ],
+  ),
   // (#9168) The numbers are the units of `page-abi.ts`.
-  page: f64Service(
-    EMBEDDER_PAGE,
+  page: capability(
+    EMBEDDER_PAGE.capabilityId,
     ["dom:subtree-read", "dom:subtree-write", "dom:create-element", "dom:event-listen", "dom:style-write"],
-    ["f64"],
-    ["f64"],
+    [
+      provider(
+        "embedder",
+        ["none", "unknown"],
+        "env",
+        [
+          { name: EMBEDDER_PAGE.name, kind: "func", params: ["f64"], results: ["f64"] },
+          {
+            name: EMBEDDER_PAGE_TEXT.name,
+            kind: "func",
+            params: ["externref"],
+            results: ["externref"],
+            optional: true,
+          },
+        ],
+        true,
+      ),
+    ],
   ),
   // (#10122) The memory that programs on several threads share. One module, the same for all of them, has the functions.
   [SHARED_BYTES_CAPABILITY]: capability(
@@ -341,10 +406,10 @@ export function validatePlatformCapabilityRequirements(
       if (
         providerDefinition.completeImportContract &&
         providerDefinition.imports &&
-        (selectedImports.length !== providerDefinition.imports.length ||
-          providerDefinition.imports.some(
-            (expected) => selectedImports.filter((actual) => importContractMatches(actual, expected)).length !== 1,
-          ))
+        providerDefinition.imports.some((expected) => {
+          const count = selectedImports.filter((actual) => importContractMatches(actual, expected)).length;
+          return count !== 1 && !(expected.optional && count === 0);
+        })
       ) {
         report(
           "provider-import-mismatch",
@@ -389,9 +454,12 @@ export function validatePlatformCapabilityRequirements(
 }
 
 /** The capabilities that only an import made by the compiler asks for. */
-const EMBEDDER_SERVICES: ReadonlySet<string> = new Set(
-  [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE].map(({ capabilityId }) => capabilityId),
-);
+const EMBEDDER_SERVICES: ReadonlySet<string> = new Set([
+  ...jsCapabilities,
+  ...[EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE, DIRECT_DOM].map(
+    ({ capabilityId }) => capabilityId,
+  ),
+]);
 
 /** Build the explicit platform-capability requirement set for one module. */
 export function buildCapabilityRequirements(

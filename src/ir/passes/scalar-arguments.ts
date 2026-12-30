@@ -14,14 +14,21 @@ import {
   publishExtrasArity,
   readsCallFrame,
 } from "../core/closure-invocation-callables.js";
-import { calledIntrinsic, forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
+import {
+  calledIntrinsic,
+  forEachBodyInstruction,
+  isDirectUnitCall,
+  isPlainCarrier,
+  suspendsFunction,
+} from "../core/node-questions.js";
 import { irVal } from "../core/types.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
-import { mapArray, type IrFunction, type IrInstr, type IrParam, type IrInstrCall } from "../nodes.js";
+import { mapArray, type IrFunction, type IrInstr, type IrParam, type IrInstrCall, type IrValueId } from "../nodes.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
-import { copiedBlocks } from "./copy-function.js";
+import { copiedBlocks, fitsValueBudget } from "./copy-function.js";
 import { F64, NewValues } from "./new-values.js";
 import { rewriteBlocks } from "./rewriting.js";
+import { textSource, withStringGuards } from "./string-identity.js";
 
 const carrier = irVal({ kind: "externref" });
 
@@ -149,12 +156,9 @@ function scalarVersion(fn: IrFunction, unitId: IrUnitId, arity: number, registry
 
 function extrasAt(i: IrInstr, publish: IrInstr | undefined, defs: IrDefinitions) {
   if (
-    i.kind !== "call" ||
-    i.target.binding.kind !== "unit" ||
+    !isDirectUnitCall(i) ||
     i.args.length ||
     i.alloc !== undefined ||
-    i.sharedMethodArity !== undefined ||
-    i.prototypeMethod !== undefined ||
     publish?.kind !== "call" ||
     publish.result !== null ||
     publish.alloc !== undefined
@@ -170,6 +174,7 @@ function extrasAt(i: IrInstr, publish: IrInstr | undefined, defs: IrDefinitions)
 /** Every argument was evaluated before publication. Leave the global frame as the callee would after
  * consuming it, even when a nested call or an exception follows. Recompute effects for both new calls. */
 function replacePair(call: IrInstr, publish: IrInstrCall, copy: IrFunction, fresh: NewValues, out: IrInstr[]) {
+  const args = publish.args.slice(1);
   out.pop();
   const empty = fresh.constantWord(-1, publish, out);
   out.push({
@@ -183,15 +188,23 @@ function replacePair(call: IrInstr, publish: IrInstrCall, copy: IrFunction, fres
   out.push({
     kind: "call",
     target: irUnitFuncRef(copy),
-    args: publish.args.slice(1),
+    args,
     result: call.result,
     resultType: call.resultType,
     site: call.site,
   });
+  return args;
 }
 
 /** Bound code growth to one small private version per callee. All other entry points keep the vector ABI. */
-export function scalarArguments(input: readonly IrFunction[], registry: AllocSiteRegistry) {
+export function scalarArguments(
+  input: readonly IrFunction[],
+  registry: AllocSiteRegistry,
+  identities?: ReadonlySet<IrUnitId>,
+) {
+  // A single text site justifies a guard. Every site must agree to remove it.
+  const takesText = new Set<IrFunction>();
+  const otherSites = new Set<IrFunction>();
   const sources = new Map(input.map((fn) => [fn.unitId, fn]));
   const made: IrFunction[] = [];
   const derivedUnits: IrDerivedUnitProvenance[] = [];
@@ -200,7 +213,7 @@ export function scalarArguments(input: readonly IrFunction[], registry: AllocSit
     const old = tried.get(parentId);
     if (tried.has(parentId)) return old?.params.length === arity ? old : undefined;
     const fn = sources.get(parentId);
-    if (!fn || fn.valueCount > 192) return;
+    if (!fn || !fitsValueBudget(fn, 192)) return;
     const origin = { parentId, role: "fixed-extras", ordinal: arity } as const;
     const id = createDerivedIrUnitId(origin);
     const copy = scalarVersion(fn, id, arity, registry);
@@ -224,10 +237,19 @@ export function scalarArguments(input: readonly IrFunction[], registry: AllocSit
     const blocks = rewriteBlocks(fn, (i, out) => {
       const pair = extrasAt(i, out.at(-1), defs);
       const copy = pair && version(pair.parentId, pair.arity);
-      if (pair && copy) replacePair(i, pair.publish, copy, fresh, out);
-      else out.push(i);
+      if (pair && copy) {
+        const args = replacePair(i, pair.publish, copy, fresh, out);
+        if (identities?.size) {
+          if (args.every((v) => textSource(v, defs))) takesText.add(copy);
+          else otherSites.add(copy);
+        }
+      } else out.push(i);
     });
     return blocks === fn.blocks ? fn : { ...fn, blocks, valueCount: fresh.valueCount };
   });
-  return { functions: made.length ? [...functions, ...made] : input, derivedUnits };
+  if (!made.length) return { functions: input, derivedUnits };
+  const copies = made.map((fn) =>
+    identities && takesText.has(fn) ? withStringGuards(fn, identities, !otherSites.has(fn)) : fn,
+  );
+  return { functions: [...functions, ...copies], derivedUnits };
 }

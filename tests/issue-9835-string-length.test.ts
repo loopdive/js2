@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import { checkAppendLimit } from "./helpers/append-limit.js";
+import { typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { expected, runProgram } from "./helpers/prepared-program-answers.js";
 
 const join = `
@@ -59,29 +60,7 @@ describe.each(["standalone", "linear"] as const)("string length results on %s", 
     expect(binary.includes("joinWords$length")).toBe(projected);
   }
   it("throws before the next iteration when an append exceeds the native limit", async () => {
-    // 8191 whole pieces and one piece shortened by 24 reach exactly 2**29 - 24.
-    const source = `let seen=0;
-      function longText(){
-        var text="";
-        for(var i=0;i<8194;i++) {
-          seen++;
-          text+=arguments[i<8191 ? 0 : 1];
-        }
-        return text;
-      }
-      export function run(){
-        const part="a".repeat(65536);
-        try { return longText(part,part.slice(24)).length; }
-        catch(e) { return e instanceof RangeError ? seen : -seen; }
-      }`;
-    const program = typedEntryProgram(source, [{ name: "run", arity: 0 }]);
-    const result = await compilePreparedBenchmark(program, { target, preserveNames: true });
-    if (!result.ok) throw new Error(result.error);
-    // Never try to allocate a half-billion-unit string if specialization failed.
-    expect(Buffer.from(result.binary).includes("longText$length")).toBe(true);
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
-    (exports.__module_init as (() => void) | undefined)?.();
-    expect((exports.run as () => number)()).toBe(8193);
+    await checkAppendLimit(target, "length");
   }, 60000);
   it.each(cases)("%s", async (_, body) => check(join + "export function run(){" + body + "}", true), 60000);
   it(

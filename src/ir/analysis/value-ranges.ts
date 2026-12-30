@@ -12,7 +12,9 @@
 //
 // Behind a branch, its condition bounds the slots that it compared.
 
+import { IR_CLOSURE_ARGUMENTS_LENGTH } from "../core/closure-invocation-callables.js";
 import { INSTRUCTION_KINDS } from "../core/instruction-fields.js";
+import { calledIntrinsic } from "../core/node-questions.js";
 import type {
   IrFunction,
   IrInstr,
@@ -38,7 +40,7 @@ import {
   type NumberRange,
 } from "./integer-range.js";
 import { rememberedByFunction } from "./function-answers.js";
-import { binaryRange, HOLDS, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
+import { binaryRange, HOLDS, INT32, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
 import { numberChoiceOf } from "./number-choices.js";
@@ -277,8 +279,12 @@ export class IntegerRanges {
       case Kind["buffer.get"]:
       case Kind["global.get"]:
         return program.stored(defs.get(value) as IrInstrBufferGet | IrInstrGlobalGet);
-      case Kind.call:
-        return program.result(defs.get(value) as IrInstrCall);
+      case Kind.call: {
+        const call = defs.get(value) as IrInstrCall;
+        // The frame publishes an i32 count, widened to f64 on entry. A loop
+        // over it needs no second copy to check whether the bound is finite.
+        return calledIntrinsic(call) === IR_CLOSURE_ARGUMENTS_LENGTH ? INT32 : program.result(call);
+      }
       case Kind.unary:
         return this.rangeOfUnary(value);
       case Kind.binary:

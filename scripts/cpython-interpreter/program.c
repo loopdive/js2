@@ -7,9 +7,30 @@
 
 #include "files.h"
 
+#ifdef Py_CAN_START_THREADS
+#error "Python.h advertises threads but the guest's pthread_create returns ENOSYS"
+#endif
+
+PyMODINIT_FUNC PyInit__hashlib(void);
+PyMODINIT_FUNC PyInit_mmap(void);
 PyMODINIT_FUNC PyInit_zlib(void);
 PyMODINIT_FUNC PyInit__bz2(void);
+PyMODINIT_FUNC PyInit__lzma(void);
+PyMODINIT_FUNC PyInit__zstd(void);
 PyMODINIT_FUNC PyInit__ctypes(void);
+PyMODINIT_FUNC PyInit__sqlite3(void);
+
+static struct _inittab builtins[] = {
+  {"_hashlib", PyInit__hashlib},
+  {"mmap", PyInit_mmap},
+  {"zlib", PyInit_zlib},
+  {"_bz2", PyInit__bz2},
+  {"_lzma", PyInit__lzma},
+  {"_zstd", PyInit__zstd},
+  {"_ctypes", PyInit__ctypes},
+  {"_sqlite3", PyInit__sqlite3},
+  {NULL, NULL},
+};
 
 /** What libbz2 calls at a fault of its own. */
 void bz_internal_error(int code) { abort(); }
@@ -22,16 +43,9 @@ static void check(PyStatus status) {
 
 __attribute__((export_name("js2_allocate"))) void *js2_allocate(uint32_t size) { return malloc(size); }
 
-/** A part of a package in C, such as `regex._regex`, before the start. The name stays in use. */
-__attribute__((export_name("js2_add_extension"))) void js2_add_extension(const char *name, PyObject *(*initialize)(void)) {
-  PyImport_AppendInittab(name, initialize);
-}
-
 __attribute__((export_name("js2_start"))) void js2_start(void) {
   js2_add_folders();
-  PyImport_AppendInittab("zlib", PyInit_zlib);
-  PyImport_AppendInittab("_bz2", PyInit__bz2);
-  PyImport_AppendInittab("_ctypes", PyInit__ctypes);
+  if (PyImport_ExtendInittab(builtins) < 0) check(PyStatus_NoMemory());
   // Python's default without a language of the system: files are UTF-8, not ASCII.
   PyPreConfig before;
   PyPreConfig_InitIsolatedConfig(&before);
@@ -45,10 +59,12 @@ __attribute__((export_name("js2_start"))) void js2_start(void) {
   config.hash_seed = 0;
   config.install_signal_handlers = 0;
   config.module_search_paths_set = 1;
-  const wchar_t *folders[] = {L"/program", L"/packages", L"/python/lib/python3.14"};
+  const wchar_t *library = L"/python/lib/python3.14";
+  const wchar_t *folders[] = {L"/program", L"/packages", library};
   for (int i = 0; i < 3; i++) check(PyWideStringList_Append(&config.module_search_paths, folders[i]));
   check(PyConfig_SetString(&config, &config.home, L"/python"));
-  check(PyConfig_SetString(&config, &config.executable, L"/python/bin/python3.14"));
+  // There is no separate Python executable for platform.libc_ver or other guest code to open.
+  check(PyConfig_SetString(&config, &config.stdlib_dir, library));
   check(Py_InitializeFromConfig(&config));
   PyConfig_Clear(&config);
 }

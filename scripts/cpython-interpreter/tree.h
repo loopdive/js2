@@ -6,10 +6,15 @@
 /** All names for a file share these fields. An unlinked name can still have open descriptors. */
 struct inode {
   uint8_t *data;
-  uint32_t size, capacity;
+  uint32_t capacity; // contiguous bytes at the beginning of the file
+  uint64_t size;     // logical length, including holes
+  struct page_index *pages;
+  struct region *regions; // shared ranges of the live mmap views, ordered by offset
   uint64_t number, accessed, modified, changed;
   uint32_t links;   // names in the directory table
   uint32_t entries; // also counts removed entries held open
+  uint16_t mode;    // permission bits, shared by hard links
+  bool symlink;     // data holds the target as written, relative to each link's parent
 };
 
 /** One directory entry. A folder has a trailing slash. Implicit package folders have no entry. */

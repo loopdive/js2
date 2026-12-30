@@ -69,7 +69,7 @@ export class CreatedRequire implements RequireUses {
   /** Such a function has another use, so it can be called with any name and asked for its members. */
   passesRequire = false;
   readonly passedSpecifiers = new Set<string>();
-  private readonly unsupported: UnsupportedUse[] = [];
+  readonly unsupported: UnsupportedUse[] = [];
   private readonly creators: ReturnType<typeof creatorNames>;
 
   private constructor(private readonly source: ts.SourceFile) {

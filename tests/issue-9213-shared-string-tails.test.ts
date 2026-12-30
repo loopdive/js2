@@ -15,6 +15,36 @@ const HASH = `function hash(s) { let h = s.length | 0; for (let i = 0; i < s.len
 const START = `const start = "start".repeat(20);`;
 
 const PROGRAMS: Readonly<Record<string, string>> = {
+  "offsets and lone surrogates across short joins": `
+    const source = ("æ\u0000😀Zβ" + "ab".repeat(34)).repeat(2);
+    let sum = 0;
+    for (let n = 0; n <= 65; n++) {
+      const left = source.slice(3, 3 + n);
+      for (const width of [0, 1, 2, 15, 16, 17, 63, 64, 65]) {
+        const right = source.slice(1, 1 + width);
+        const first = left + right;
+        const second = right + left;
+        sum = (Math.imul(sum, 31) + hash(first)) | 0;
+        sum = (Math.imul(sum, 31) + hash(second)) | 0;
+        sum = (Math.imul(sum, 31) + hash(left) + hash(right)) | 0;
+      }
+    }
+    return sum;
+  `,
+  "several appends with a saved intermediate value": `
+    let sum = 0;
+    for (let i = 0; i < 80; i++) {
+      let text = "";
+      for (let j = 0; j < 5; j++) {
+        if (text) text += (i + j) % 3 ? ":" : "";
+        const prefix = text;
+        text += "🍐abcdef".slice(j, j + i % 8);
+        sum = (Math.imul(sum, 31) + hash(prefix)) | 0;
+      }
+      sum = (Math.imul(sum, 31) + hash(text)) | 0;
+    }
+    return sum;
+  `,
   "older texts after the text grew": `${START} const old = []; let s = start; for (let i = 0; i < 200; i++) { s += "w" + i; old.push(s); } let a = 0; for (const o of old) a = (a * 17 + hash(o)) | 0; return a;`,
   "texts that grow from the same one": `${START} let s = start; for (let i = 0; i < 9; i++) s += i; let a = s, b = s; for (let i = 0; i < 50; i++) { a += "a" + i; b += "b" + i; } return hash(a) ^ (hash(b) >>> 1) ^ (hash(s) >>> 2);`,
   "a text longer than the largest tail": `let s = ""; for (let i = 0; i < 30000; i++) s += "p" + i + ";"; return hash(s);`,

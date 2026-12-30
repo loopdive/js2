@@ -249,21 +249,22 @@ export function ownProperty(
 ): IrInstr[] {
   const { instr } = call;
   const argument = call.args[0];
-  const [text, key] = [b.fresh(), b.fresh()];
+  const key = b.fresh();
   const known = constantArgumentOf(b.definitions, argument);
   const query = { object: call.receiver, key, known, enumerable: method === "propertyIsEnumerable" };
   const owns = ownsProperty(b, instr, query, call.detached);
-  return [
-    // A missing argument is `undefined`, whose ToString is "undefined".
-    ...(argument === undefined
-      ? [b.text("undefined", text), carried(text, key)]
-      : toPropertyKey(b, instr, argument, key)),
-    ...(query.enumerable || known !== undefined ? owns : unlessArrayKnows(b, instr, call.receiver, key, owns))(result),
-  ];
+  if (argument === undefined) {
+    const text = b.fresh();
+    return [b.text("undefined", text), carried(text, key), ...owns(result)];
+  }
+  const full: Arm = (r) => [...toPropertyKey(b, instr, argument, key, known), ...owns(r)];
+  // Only a primitive string can pass the probe. Any other input still goes through ToPropertyKey before ToObject.
+  if (query.enumerable || known !== undefined) return full(result);
+  return unlessTableKnows(b, instr, call.receiver, argument, full)(result);
 }
 
-/** (#9695) An array answers for a name that it finds at once, before the receiver's kind is asked. */
-const unlessArrayKnows =
+/** (#9695) An ordinary object or array can answer a hashed name before the general kind dispatch. */
+const unlessTableKnows =
   (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, key: IrValueId, otherwise: Arm): Arm =>
   (result) => {
     const [answer, unknown, asked] = [b.fresh(), b.fresh(), b.fresh()];
@@ -337,13 +338,20 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
   ];
 }
 
-/** Whether a carrier of the given kind has one of the realm's brands `brands`. */
-export const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: RealmBrand): Arm =>
-  isOrdinaryObject(kind) ? (r) => hasBrand(b, value, brands, r) : constant(false);
+/**
+ * (#10446) has-brand rejects non-object layouts before reading the flags. Only
+ * omit it when none of the possible kinds can carry the requested slots.
+ */
+export const brandOfKinds = (
+  b: ObjectStaticBuilders,
+  value: IrValueId,
+  kinds: readonly CarrierKind[],
+  brands: RealmBrand,
+): Arm => (kinds.some(isOrdinaryObject) ? (r) => hasBrand(b, value, brands, r) : constant(false));
 
-/** Whether a carrier of the given kind has the realm's Array brand. */
-export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
-  brandOfKind(b, value, kind, REALM_BRAND.array);
+/** Whether a non-proxy value has the realm's Array brand. */
+export const arrayBrand = (b: ObjectStaticBuilders, value: IrValueId, kinds: readonly CarrierKind[]): Arm =>
+  brandOfKinds(b, value, kinds, REALM_BRAND.array);
 
 /**
  * The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. (#8541)
@@ -353,10 +361,9 @@ const argumentBranded =
   (brands: RealmBrand) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const argument = call.args[0];
-    if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
-    const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-      boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brands), r);
-    return b.answeringProxies.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+    const test =
+      argument === undefined ? constant(false) : brandOfKinds(b, argument, b.kinds.kindsOf(argument), brands);
+    return boxedBoolean(b, call.instr, test, result);
   };
 
 /** (#8353) §20.5.2.1 Error.isError: whether the call's first argument has an [[ErrorData]]. */

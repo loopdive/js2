@@ -3,11 +3,11 @@
 // The one form of every section on the benchmark page: a program per row, cold left of warm, the trend beside them. A
 // program with a source or a trend opens to show both. `cold`, `warm`, `compile` and `size` say in a few words what their
 // column measures, `no-builds` leaves out the column with the js2 build.
-// <benchmark-targets> chooses which targets it shows.
+// <benchmark-targets> chooses which lanes it shows.
 import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
 import { groupsFor, loadSection, medianLanes } from "./benchmark-programs.js";
-import { notMeasured } from "./benchmark-speed-data.js";
-import { whenTargetChosen } from "./benchmark-targets.js";
+import { lacksChosen, notMeasured } from "./benchmark-speed-data.js";
+import { whenChosen } from "./benchmark-targets.js";
 import { date, sparkline, trendChart } from "./benchmark-trend.js";
 
 const hasTrend = ({ trend }) => trend?.length > 1;
@@ -133,11 +133,11 @@ const OVERVIEW = {
 const OTHER_RUNTIMES = ["Interpreter", "Engine"];
 
 /** The median program of every section. */
-async function overview(target) {
+async function overview(choice) {
   const programs = await Promise.all(
     Object.entries(OVERVIEW).map(async ([section, name]) => {
-      const lanes = (await medianLanes(section, target)).filter(({ build }) => !OTHER_RUNTIMES.includes(build));
-      if (lanes.length === 0) lanes.push({ build: "", warm: null, problem: notMeasured(target) });
+      const lanes = (await medianLanes(section, choice)).filter(({ build }) => !OTHER_RUNTIMES.includes(build));
+      if (lanes.length === 0) lanes.push({ build: "", warm: null, problem: notMeasured(choice) });
       return { name, note: lanes[0].program ?? "", href: `#${section}`, lanes };
     }),
   );
@@ -154,23 +154,24 @@ class BenchmarkTable extends HTMLElement {
     const content = element("div");
     root.append(element("style", "", BAR_STYLE), layout, content);
     let latest;
-    whenTargetChosen(async (target) => {
-      latest = target;
-      const parts = await this._content(target);
+    whenChosen(async (choice) => {
+      latest = choice;
+      const parts = await this._content(choice);
       // Another choice may have been made while the results loaded.
-      if (latest === target) content.replaceChildren(...parts);
+      if (latest === choice) content.replaceChildren(...parts);
     });
   }
 
-  async _content(target) {
+  async _content(choice) {
     const section = this.getAttribute("section");
     try {
-      if (section === "overview") return (await overview(target)).map((group) => this._table(group));
+      if (section === "overview") return (await overview(choice)).map((group) => this._table(group));
       const groups = await loadSection(section);
-      if (!groups) return [element("p", "message", `${notMeasured(null)}.`)];
-      const shown = groupsFor(target, groups);
-      if (shown.length === 0) return [element("p", "message", `${notMeasured(target)}.`)];
-      return shown.map((group) => this._table(group));
+      if (!groups) return [element("p", "message", "Not measured yet.")];
+      const shown = groupsFor(choice, groups);
+      const lanes = groups.flatMap(({ programs }) => programs.flatMap((program) => program.lanes));
+      const missing = lacksChosen(choice, lanes) ? [element("p", "message", `${notMeasured(choice)}.`)] : [];
+      return [...shown.map((group) => this._table(group)), ...missing];
     } catch (error) {
       return [element("p", "message", `The results failed to load: ${error.message}`)];
     }

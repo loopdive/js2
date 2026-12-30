@@ -2,19 +2,24 @@
 /** (#8886, #8951) Programs about arrays of numbers: each runs compiled and in the JS engine. */
 import { createContext, runInContext } from "node:vm";
 import { expect } from "vitest";
-import { compileMulti } from "../../src/test262/test262-prepared-entry.js";
+import type { Test262CompileOptions } from "../../src/test262/test262-prepared-entry.js";
 import { laneOptions } from "./backend-parity.js";
 import type { Backend } from "./neutral-programs.js";
-import { yieldToRpc } from "./prepared-compile-after-rpc.js";
+import { compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
 
 export type { Backend };
 
 /** Compiles `source` on the Prepared path and runs it, as test262 does where its exceptions have a kind. */
-export async function buildNumberProgram(source: string, backend: Backend, exceptionKindExport = false) {
-  await yieldToRpc();
-  const result = await compileMulti({ "main.js": source }, "main.js", {
+export async function buildNumberProgram(
+  source: string,
+  backend: Backend,
+  exceptionKindExport = false,
+  output: Pick<Test262CompileOptions, "emitWat" | "forcedMisses"> = {},
+) {
+  const result = await compileMultiAfterRpc({ "main.js": source }, "main.js", {
     ...laneOptions(backend),
     exceptionKindExport,
+    ...output,
     allowJs: true,
     skipSemanticDiagnostics: true,
     wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -23,18 +28,20 @@ export async function buildNumberProgram(source: string, backend: Backend, excep
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
   (exports.__module_init as (() => void) | undefined)?.();
   const run = exports.run as () => number;
+  const binary = Buffer.from(result.binary);
   // Only a realm that makes a typed array or an array has its methods.
   return {
     run,
     value: run(),
-    bytes: result.binary.length,
-    realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => Buffer.from(result.binary).includes(name)),
+    bytes: binary.length,
+    ...(output.emitWat && { wat: result.wat }),
+    realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => binary.includes(name)),
     // A store into an object.
-    storesMembers: Buffer.from(result.binary).includes("__member_set"),
+    storesMembers: binary.includes("__member_set"),
     // (#10062) The quick test whether an array is iterated by its indices.
-    testsIteration: Buffer.from(result.binary).includes("js.object.iterates-by-indices"),
+    testsIteration: binary.includes("js.object.iterates-by-indices"),
     // (#10084) The one whether the realm's own methods iterate arrays.
-    testsIterationMethods: Buffer.from(result.binary).includes("js.object.keeps-array-iterator"),
+    testsIterationMethods: binary.includes("js.object.keeps-array-iterator"),
   };
 }
 

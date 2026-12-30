@@ -5,6 +5,7 @@
  * before the descriptor pack, whose boundary defines call the latter, and filled once the kernel they read exists. A
  * realm that holds no Array family reserves neither, and its pack's defines are what they were.
  */
+import { perArrayLiteral, type ArrayLiteralContract } from "../../../shared/contracts/array-literals.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
 import { denseArrayFieldIndex, nullable } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
@@ -14,6 +15,7 @@ import {
   buildDenseElements,
   buildDenseLength,
   buildDenseNumber,
+  buildDenseUnit,
   buildFieldRead,
   buildFieldTailRead,
   buildPop,
@@ -25,6 +27,7 @@ import {
   type NamedOwnKeyReceiver,
   type PartialOwnKeyReceiver,
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { countTruthyEntries, joinedKeyGuard } from "../../../runtime/wasmgc/values/plain-for-in-keys.js";
 import { buildPlainOwnAssign } from "../../../runtime/wasmgc/values/plain-own-assign.js";
 import { buildPlainOwnCopy } from "../../../runtime/wasmgc/values/plain-own-copy.js";
 import {
@@ -61,6 +64,7 @@ import { OWN_KEY_LISTS, STRING_KEY_LISTS, type OwnKeyListContract } from "../../
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildArrayCreateDefinition,
+  buildArrayLiteralDefinition,
   buildArrayDefineDefinition,
   buildOwnKeyListDefinition,
   type RealmArrayOperands,
@@ -82,7 +86,7 @@ import {
   nativeDenseArrayFunctions,
   reserveNativeDenseArrays,
 } from "./native-dense-arrays.js";
-import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
+import { nativeBuiltinFunctionRequestDependencies, stringLayout } from "./native-builtin-function-requests.js";
 import { APPEND_RANGE_PARAMETERS, buildAppendRange } from "../../../runtime/wasmgc/values/dense-array-append-range.js";
 import {
   buildNumberIndexKeyDefinition,
@@ -430,22 +434,32 @@ const arrayOperation = (
     dense: NativeDenseArrays,
     operands: () => BuiltinFunctionPrototypeOperands,
     values: NativeValueReservations,
+    strings: () => ReturnType<typeof stringLayout>,
   ) => SourceObjectDefinition,
   miss = NULL_MISS,
 ): NativeSourceObjectOperation => ({
   signature: { params, results: [miss.type] },
   body: ({ kernel, arrays, values }, tx) =>
-    arrays ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel), values) : missed(miss),
+    arrays
+      ? build(
+          arrays.dense,
+          () => nativeBuiltinFunctionOperands(tx, kernel),
+          values,
+          () => stringLayout(tx, kernel),
+        )
+      : missed(miss),
 });
 const ELEMENT_FIELD_READ = arrayOperation([EXTERNREF, EXTERNREF], (_, operands) => buildFieldRead(operands()));
 
 export const ARRAY_ACCESS_ROWS: Record<
+  | ArrayLiteralContract
   | "js.object.try-array-push-one"
   | "js.object.try-array-pop"
   | "js.object.try-array-shift"
   | "js.object.try-append-range"
   | "js.object.dense-elements"
   | "js.object.dense-length"
+  | "js.object.dense-unit"
   | "js.object.dense-number"
   | "js.object.dense-element"
   | "js.object.try-array-tail-read"
@@ -454,6 +468,20 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.try-element-field-read",
   Row
 > = {
+  ...perArrayLiteral<Row>((name, length) => ({
+    signature: { params: Array.from({ length }, () => EXTERNREF), results: [EXTERNREF] },
+    body: ({ kernel, arrays }, tx) => {
+      const d = nativeBuiltinFunctionOperands(tx, kernel);
+      return buildArrayLiteralDefinition(
+        {
+          ...d,
+          dense: arraysFor(name, arrays).dense.types,
+          readPrototype: readBuiltinRealmGlobal(d, heldPrototype(d.objects, "%Array.prototype%")),
+        },
+        length,
+      );
+    },
+  })),
   "js.object.try-array-push-one": arrayOperation([EXTERNREF, EXTERNREF], (dense) =>
     buildPush(denseArrayOperations(dense)),
   ),
@@ -468,6 +496,11 @@ export const ARRAY_ACCESS_ROWS: Record<
     type: I32,
     miss: { op: "i32.const", value: -1 },
   }),
+  "js.object.dense-unit": arrayOperation(
+    [EXTERNREF, I32],
+    ({ types }, _, _values, strings) => buildDenseUnit(types, strings()),
+    { type: I32, miss: { op: "i32.const", value: -2 } },
+  ),
   "js.object.dense-number": arrayOperation(
     [EXTERNREF, I32],
     ({ types }, _, values) => buildDenseNumber(types, values.types.boxedNumber.typeIndex),
@@ -559,6 +592,9 @@ export const KEY_LIST_ROWS: Record<
   | "js.object.built-ins"
   | "js.object.built-in-keys"
   | "js.object.for-in-keys"
+  | "js.object.try-count-truthy"
+  | "js.object.try-joined-keys"
+  | "js.object.try-joined-key-length"
   | "js.object.key-list-length"
   | "js.object.key-list-get",
   Row
@@ -588,6 +624,28 @@ export const KEY_LIST_ROWS: Record<
         ownDescriptor: kernel.functions.ownDescriptor.handle,
         anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
       }),
+  },
+  "js.object.try-joined-keys": {
+    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      joinedKeyGuard(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+      ),
+  },
+  "js.object.try-joined-key-length": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: ({ kernel, toBoolean }, tx) =>
+      countTruthyEntries(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        toBoolean?.handle,
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+      ),
+  },
+  "js.object.try-count-truthy": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel, toBoolean }, tx) =>
+      countTruthyEntries(nativeBuiltinFunctionOperands(tx, kernel), toBoolean?.handle),
   },
   "js.object.key-list-length": {
     signature: { params: [EXTERNREF], results: [I32] },

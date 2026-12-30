@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
+
+// Preview 1 has no FIFO file type. Preserve the pipe device through wasi-libc's fstat.
+enum { JS2_PIPE_DEVICE = 3 };
 
 struct output {
   uint8_t *data;
@@ -13,6 +17,11 @@ void js2_append(struct output *output, const void *data, uint32_t size);
 
 /** The folders for temporary files and for bytecode, and `/dev/null`. */
 void js2_add_folders(void);
+
+/** Metadata the guest can set, including on /tmp itself. Return an errno on failure. */
+struct inode;
+int js2_path_metadata(int fd, const char *path, bool follow, struct inode **inode);
+int js2_fd_metadata(int fd, struct inode **inode);
 
 /** In nanoseconds since 1970. */
 uint64_t js2_now(void);

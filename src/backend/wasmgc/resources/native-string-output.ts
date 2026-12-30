@@ -5,7 +5,6 @@ import type {
   GlobalReservation,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringOutputPhysicalPlan } from "../program/native-string-output.js";
 import {
   assertNativeStringOutputRequirementsCurrent,
@@ -29,6 +28,7 @@ import {
   nativeStringTypeKeys,
   nativeStringLiteralReservationInventory,
   requireNativeStringLiteral,
+  nativeStringLiteralInstrs,
   requireCompletedNativeStringLiterals,
   type NativeStringLiteralReservations,
 } from "./native-string-literals.js";
@@ -316,6 +316,7 @@ function outputInputs(tx: PhysicalModuleReservations, { strings, flatten }: Nati
   requireCompletedNativeStringFlatten(tx, flatten, strings);
   const l = strings.layout;
   return {
+    strings,
     layout: {
       strTypeIdx: l.nativeStrTypeIdx,
       strDataTypeIdx: l.nativeStrDataTypeIdx,
@@ -327,15 +328,42 @@ function outputInputs(tx: PhysicalModuleReservations, { strings, flatten }: Nati
   };
 }
 
+function batchBody(
+  tx: PhysicalModuleReservations,
+  pack: NativeStringOutputReservations,
+  { strings, layout, flattenIdx }: ReturnType<typeof outputInputs>,
+  arity: number,
+  linear: boolean,
+) {
+  return buildStringBatchedConcatDefinition(layout, arity, {
+    linear,
+    flattenIdx,
+    concatIdx: pack.concat.handle,
+    undefinedLiterals: Array.from({ length: arity }, () => nativeStringLiteralInstrs(tx, strings, "undefined")),
+  });
+}
+
 /** The concatenation for a string layout without texts that grow in shared data, as in linear memory. */
 export function copyingConcatSlots(
   tx: PhysicalModuleReservations,
   pack: NativeStringOutputReservations,
 ): CopyingConcatSlots {
   const { dependencies, plan } = ownerFor(tx, pack);
-  const { layout, flattenIdx } = outputInputs(tx, dependencies);
+  const inputs = outputInputs(tx, dependencies);
+  const { layout, flattenIdx } = inputs;
   const { emptyIdentity } = plan.options;
-  return { concat: pack.concat.handle, ...buildStringConcatDefinition(layout, { flattenIdx, emptyIdentity }) };
+  const { strTypeIdx, anyStrTypeIdx, consStrTypeIdx } = layout;
+  return {
+    batches: pack.batches.map((batch) => ({
+      handle: batch.function.handle,
+      ...batchBody(tx, pack, inputs, batch.arity, true),
+    })),
+    concat: pack.concat.handle,
+    strTypeIdx,
+    anyStrTypeIdx,
+    consStrTypeIdx,
+    ...buildStringConcatDefinition(layout, { linear: true, flattenIdx, emptyIdentity }),
+  };
 }
 
 export function fillNativeStringOutputResources(
@@ -344,16 +372,10 @@ export function fillNativeStringOutputResources(
 ): void {
   const owner = ownerFor(tx, pack);
   if (tx.state !== "filling" || owner.filled) fail("output requires one filling-phase fill");
-  const { strings } = owner.dependencies;
-  const { layout, flattenIdx } = outputInputs(tx, owner.dependencies);
+  const inputs = outputInputs(tx, owner.dependencies);
+  const { strings, layout, flattenIdx } = inputs;
   const l = strings.layout;
   const growing = { tail: pack.tail.typeIndex, roomy: pack.roomy.typeIndex };
-  const literal = (): NeutralInstr[] => {
-    const binding = requireNativeStringLiteral(tx, strings, "undefined");
-    return binding.kind === "global"
-      ? [{ op: "global.get", index: tx.physicalIndex(binding.global) }]
-      : [{ op: "call", funcIdx: binding.function.handle }];
-  };
   if (pack.stdout) {
     tx.fillGlobal(pack.stdout.accumulator, [{ op: "object.null", type: l.anyStrTypeIdx }]);
     tx.fillGlobal(pack.stdout.flat, [{ op: "object.null", type: l.nativeStrTypeIdx }]);
@@ -366,14 +388,7 @@ export function fillNativeStringOutputResources(
     ),
   );
   for (const batch of pack.batches)
-    tx.fillOwnedFunction(
-      batch.function,
-      buildStringBatchedConcatDefinition(layout, batch.arity, {
-        flattenIdx,
-        concatIdx: pack.concat.handle,
-        undefinedLiterals: Array.from({ length: batch.arity }, literal),
-      }),
-    );
+    tx.fillOwnedFunction(batch.function, batchBody(tx, pack, inputs, batch.arity, false));
   if (pack.stdout) {
     const accGlobalIdx = tx.physicalIndex(pack.stdout.accumulator),
       flatGlobalIdx = tx.physicalIndex(pack.stdout.flat);

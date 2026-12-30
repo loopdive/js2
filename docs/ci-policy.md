@@ -90,7 +90,7 @@ only (detected after merge). A failure here does not block a merge.
 | ---------------------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `linear-tests`                                             | `.github/workflows/ci.yml`                    | Runs the linear-backend (`tests/linear-*.test.ts`) and SIMD (`tests/simd*.test.ts`) suites — the 20 files that had no CI job before #2139. **Documented as required until 2026-08-01 while never being in the ruleset (#3934).** `ci.yml`'s own `changes` job already treats it as optional (it skips it on docs-only PRs). If it should gate, promote it deliberately — ruleset and this document together.                                                                                          |
 | `issue-tests`                                              | `.github/workflows/ci.yml`                    | #4448 — runs the `tests/issue-*.test.ts` and `tests/ir/*.test.ts` files the PR itself touches, plus the pinned set in `scripts/select-changed-issue-tests.mjs`. Until this existed, NO check ran that suite at all: `equivalence-gate` runs `tests/equivalence/`, `quality` runs lint/ratchets/named files, the test262 jobs run conformance, `linear-tests` runs the linear subset. A file could therefore be **born red** (#4430's `issue-3529-selector-preclaim` was) or go red later (`6203320a` reddened three of its tests, invisibly, for two days). Not required, and split in two: the **pinned** step is fatal (those files are verified green on main, so a failure is a real regression), the **changed** step is `continue-on-error` because the suite is **not clean on main today** (a #4448 sample found 8 pre-existing failures across `issue-3522-ir-class-compile-once`, `issue-3529-dataflow-outcomes`, `issue-3529-integration-preflight`) and a red non-required check makes the PR `UNSTABLE`, which `auto-enqueue` skips outright (#3878/#3904) — stranding a PR behind an already-red test would be worse than the gap being closed. Grow the pinned list as files are verified green; promote the job to required once the suite is clean. **#3521 R2-T1** added `tests/ir/*.test.ts` to the advisory selector and pinned six R2-named files there (`fnctor-abi`, `fnctor-admission`, `fnctor-argument-projection`, `fnctor-producer`, `inline-small`, `phase3c` — 44.8 s together, measured 2026-09-02); the directory had no selector match at all, which is how `cb733cde37` and `0f42c1fde4` reddened two files unseen. Both of those commits are src-only, so it is the **pinned** half that catches that shape; the advisory half selects on changed *test* paths, so a src-only PR that reddens one of the 13 unpinned green files is still invisible. It stays non-required: `tests/ir/counted-string-append-provenance.test.ts` (13/29, #3518) is still red on main. **#6783** supersedes both halves once `scripts/issue-tests-baseline.json` is seeded: `issue-tests-gate` (next row) runs every one of these files fatally; until then the changed step stays advisory.                                     |
-| `root-suite / issue-tests-gate` (+ `issue-tests-shard (1..12)`) | `.github/workflows/root-suite.yml`, called by `ci.yml` | #6783 — the **whole** root suite (`tests/*.test.ts` minus `linear-*`/`c-abi`/`simd*`, the test262 chunk/shard runners and issue-6915, which runs only under its provenance parent from `scripts/hooks/changed-root-tests.sh` when a change touches it, plus `tests/ir/*.test.ts`; ~4,400 files) as a per-file known-failures ratchet, `scripts/known-failures-gate.mjs` against `scripts/issue-tests-baseline.json`. Sharded 12 ways (#7860; `equivalence-gate` style, #6785); a missing, duplicated, cross-commit or incomplete partial, or a file that reached no report, fails it, in seed mode too, on a push to main (#7860; advisory in the merge queue, where a failure would auto-park the PR). **When it runs (#8546):** on main one run at a time, a waiting merge is replaced by a newer one; in the merge queue only once the baseline is seeded. **REQUIRED-AFTER-SEEDING** — see §7: until the post-merge bank seeds the baseline it runs in seed mode (prints the proposed red list and exits 0 unless the run cannot be scored; the shard step is `continue-on-error`), so it cannot make a PR `UNSTABLE`; from the first seeded commit it enforces. |
+| `root-suite / issue-tests-gate` | `.github/workflows/root-suite.yml`, called by `ci.yml` | #6783, #10427 — `scripts/known-failures-gate.mjs` scores the whole root suite against `scripts/issue-tests-baseline.json`. On main one run is active and only the newest merge waits. The queue runs the suite after the first complete baseline. See §7 for coverage, deadlines and enforcement. |
 | `test262 PR stub — detect relevance`                       | `.github/workflows/test262-pr-stub.yml`       | Decides which workflow owns the three test262-sharded context names on this PR. Not required — but note a non-green NON-required check still blocks merge indirectly by making the PR `UNSTABLE`; see §1's "Reading a PR's check state".                                                                                                                                                                                                                                                                                          |
 | `test262 standalone shard 1..102` | `.github/workflows/test262-sharded.yml`       | Individual shard results feed into `merge shard reports`, which is the required check. Individual shard failures are visible for diagnosis but the aggregated signal is what gates.                                                                                                                                                                                                                                                                                                                                               |
 | `measure-and-gate`                                         | `.github/workflows/benchmark-refresh.yml`     | Same-run benchmark regression gate. Currently informational at the branch-protection level, but the workflow itself fails on substantial PR regressions (§6 below). Promote to required once the expanded suite has a longer stable signal window.                                                                                                                                                                                                                                                                                |
@@ -107,11 +107,24 @@ comment as a message, also while it is idle.
   session. Otherwise it starts one subagent.
 - **Whoever takes it** finds the cause and opens a fix PR, never weakens a test, and never merges, enqueues or reverts.
 - Only one session can subscribe to a PR. When it is archived, the next lead session subscribes.
+- The alarm goes by the job: a merge that skips a job is green, but does not count as a green run of that job.
 - A row of red runs raises one alarm, and a check that keeps flipping raises the next one only after three hours
   without red.
 - A new workflow that runs on `main` belongs in the list of the alarm workflow. The test262 workflows have an alarm of
   their own (§3).
 - By hand, for a workflow that has been red for long: `gh workflow run main-red-alarm.yml -f run_id=<red run>`.
+
+### Codex PRs that failed in the queue (#10395)
+
+A Codex session cannot subscribe to its PR, and it may be out of budget for days. So once a day
+`.github/workflows/parked-codex-prs.yml` comments on the same PR 10177: the open `codex/` PRs that the queue parked, and
+since when each has waited (its last park or its last commit, whichever is later). No comment means that none is parked.
+
+- **Only wait:** nobody but Codex works on the PR.
+- **Take over**, after seven days without a push: the session starts one subagent for each PR. The subagent looks once
+  more for a new push, says in a comment that it takes the PR, and fixes it on the same branch, so there is one PR and
+  not two. Its first push takes the PR off the list.
+- A PR that Codex holds itself, without a failure in the queue, is not listed.
 
 ### Reading a PR's check state — three facts that have each caused a wrong call
 
@@ -1067,9 +1080,8 @@ The CODEOWNERS file gates **who** can approve. The required checks gate
 ### REQUIRED-AFTER-SEEDING: `issue-tests-gate` (#6783) — not yet a seventh context
 
 `issue-tests-gate` (`root-suite.yml`, called by `ci.yml`; its check name is
-`root-suite / issue-tests-gate`) is the known-failures ratchet over the ~4,400
-root test files no required check ran (`tests/*.test.ts` minus the linear and
-test262-runner files, plus `tests/ir/`). It scores each file red or green
+`root-suite / issue-tests-gate`) covers `tests/*.test.ts` except the linear, C ABI,
+SIMD and Test262 runner files, plus `tests/ir/*.test.ts`. It scores each file red or green
 against `scripts/issue-tests-baseline.json` — the files red on main — so it can
 be required while main still carries red files:
 
@@ -1085,6 +1097,12 @@ be required while main still carries red files:
 A status change against the baseline only counts once a serial re-run of that
 file reproduces it, so a flaky file neither fails a PR nor banks a premature
 fix.
+
+The matrix splits the sorted file list round-robin across 24 shards (#10427).
+At most six run together on a push and twelve in the queue. Each invocation of
+Vitest gets up to 75 files and 30 minutes. The gate stops after 85 minutes so
+it can write its report within the 100-minute step. Missing files prevent the
+first baseline as well as later updates.
 
 **Rollout is two-phase, because nothing can measure the suite before CI does.**
 

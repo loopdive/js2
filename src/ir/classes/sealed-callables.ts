@@ -26,6 +26,7 @@ import { type AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { onlyNamesParts, passedAs, spelledName } from "../analysis/object-flow/pattern-parts.js";
 import { isSuperCall } from "../objects/super-syntax.js";
+import { useOfClass } from "./local-classes.js";
 import type { SealedCall } from "./sealed-invocations.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
@@ -223,7 +224,7 @@ const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.t
  */
 function isTypable(fn: ts.Node, known: KnownTypes, { privateNames, replacesBody }: CodeFacts): fn is SealedFunction {
   return (
-    (hasNoOwnScope(fn) || (isClassCode(fn) && hasFixedNames(fn, privateNames))) &&
+    (hasNoOwnScope(fn) || (isClassCode(fn, known) && hasFixedNames(fn, privateNames))) &&
     !fn.asteriskToken &&
     !fn.modifiers?.length &&
     !replacesBody(fn) &&
@@ -298,13 +299,17 @@ function hasPlainDefault(
 const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
   api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
 
-const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } =>
-  (api.isMethodDeclaration(fn) || isClassConstructor(fn) || api.isAccessor(fn)) &&
-  fn.body !== undefined &&
-  isTopLevelClass(fn.parent) &&
+function isClassCode(fn: ts.Node, known: KnownTypes): fn is ClassCode & { readonly body: ts.Block } {
+  if (!(api.isMethodDeclaration(fn) || isClassConstructor(fn) || api.isAccessor(fn)) || !fn.body) return false;
+  if (!isTopLevelClass(fn.parent) && !(api.isClassExpression(fn.parent) && useOfClass(fn.parent, known) === "direct"))
+    return false;
   // Without a leading `super(…)`, a derived constructor may throw at its end, or give an object of its own.
-  isDerivedConstructor(fn) === (leadingSuper(fn) !== undefined) &&
-  nodesOf(fn.body, isSuper).every(({ parent }) => parent === leadingSuper(fn));
+  const leading = leadingSuper(fn);
+  return (
+    isDerivedConstructor(fn) === (leading !== undefined) &&
+    nodesOf(fn.body, isSuper).every(({ parent }) => parent === leading)
+  );
+}
 
 const isSuper = ({ kind }: ts.Node): boolean => kind === api.SyntaxKind.SuperKeyword;
 

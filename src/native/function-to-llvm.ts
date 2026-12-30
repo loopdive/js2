@@ -18,9 +18,9 @@ import {
   type ValueType,
   valueType,
 } from "./decode-module.js";
-import { EXPLICIT_MEMORY } from "../link/instructions.js";
+import { ATOMIC_FENCE, EXPLICIT_MEMORY } from "../link/instructions.js";
 import { blockType, catchClause, opensBlock, skipImmediates } from "./immediates.js";
-import { ATOMIC_OPERATIONS } from "./atomic-operations.js";
+import { ATOMIC_OPERATIONS, atomicAccess } from "./atomic-operations.js";
 import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
 import type { LlvmFunction } from "./llvm-definitions.js";
 import type { Cell, Lines, Machine } from "./machine.js";
@@ -56,6 +56,8 @@ export interface ModuleNames {
   /** What LLVM should know about an access to this memory. */
   readonly aliases: (memory: number) => string;
 }
+
+type Place = { memory: number; offset: number };
 
 /** An operand: an LLVM value or constant, or an `i1` that stands for the `i32` 0 or 1. */
 interface Operand {
@@ -765,24 +767,26 @@ class FunctionTranslation {
     this.#pushNew(type, `select i1 ${condition}, ${llvm} ${whenTrue}, ${llvm} ${whenFalse}`);
   }
   /** The memory and the constant offset behind a memory instruction. */
-  #place(): { memory: number; offset: number } {
+  #place(): Place {
     const flags = this.#code.u32();
     const memory = flags & EXPLICIT_MEMORY ? this.#code.u32() : 0;
     return { memory, offset: this.#code.u32() };
   }
-  #address({ memory, offset }: { memory: number; offset: number }, address: string): string {
+  #address({ memory, offset }: Place, address: string): string {
     return this.#machine.address(this.#writer, memory, offset, address);
   }
-  /** LLVM leaves a load out whose value nobody uses, and with it the trap of a bad address. */
-  #load(type: string, place: { memory: number; offset: number }, address: string): string {
-    return this.#define(
-      `load ${type}, ptr ${this.#address(place, address)}, align 1${this.#names.aliases(place.memory)}`,
-    );
+  /** A shared load can be a polling loop (e.g. wasi-libc's allocator). Preserve each access
+   * even when it is unaligned and the Wasm instruction does not request atomic ordering. */
+  #memoryOperand(place: Place, address: string, value: string): string {
+    const qualifier = this.#names.module.memories[place.memory]!.shared ? "volatile " : "";
+    const at = this.#address(place, address);
+    return `${qualifier}${value}, ptr ${at}, align 1${this.#names.aliases(place.memory)}`;
   }
-  #store(type: string, value: string, place: { memory: number; offset: number }, address: string): void {
-    this.#emit(
-      `store ${type} ${value}, ptr ${this.#address(place, address)}, align 1${this.#names.aliases(place.memory)}`,
-    );
+  #load(type: string, place: Place, address: string): string {
+    return this.#define(`load ${this.#memoryOperand(place, address, type)}`);
+  }
+  #store(type: string, value: string, place: Place, address: string): void {
+    this.#emit(`store ${this.#memoryOperand(place, address, `${type} ${value}`)}`);
   }
   #access({ type, stored, extend, store }: MemoryOperation): void {
     const place = this.#place();
@@ -808,39 +812,14 @@ class FunctionTranslation {
       return;
     }
     switch (op) {
-      case 8: {
-        const segment = this.#code.u32();
-        const memory = this.#code.u32();
-        const [target, source, length] = this.#popMany(3) as [string, string, string];
-        const from = this.#define(`zext i32 ${source} to i64`);
-        const end = this.#define(`add i64 ${from}, ${this.#define(`zext i32 ${length} to i64`)}`);
-        const size = this.#define(`zext i32 ${this.#define(`load i32, ptr @data${segment}_size`)} to i64`);
-        this.#trapIf(this.#define(`icmp ugt i64 ${end}, ${size}`), "data segment access out of bounds");
-        const to = this.#range(memory, target, length);
-        const at = this.#define(`getelementptr inbounds i8, ptr @data${segment}, i64 ${from}`);
-        this.#emit(`call void @llvm.memcpy.p0.p0.i32(ptr ${to}, ptr ${at}, i32 ${length}, i1 false)`);
+      case 8:
+      case 10:
+      case 11:
+        this.#bulkMemory(op);
         return;
-      }
       case 9:
         this.#emit(`store i32 0, ptr @data${this.#code.u32()}_size`);
         return;
-      case 10: {
-        const target = this.#code.u32();
-        const source = this.#code.u32();
-        const [to, from, length] = this.#popMany(3) as [string, string, string];
-        const first = this.#range(target, to, length);
-        const second = this.#range(source, from, length);
-        this.#emit(`call void @llvm.memmove.p0.p0.i32(ptr ${first}, ptr ${second}, i32 ${length}, i1 false)`);
-        return;
-      }
-      case 11: {
-        const memory = this.#code.u32();
-        const [at, value, length] = this.#popMany(3) as [string, string, string];
-        const first = this.#range(memory, at, length);
-        const byte = this.#define(`trunc i32 ${value} to i8`);
-        this.#emit(`call void @llvm.memset.p0.i32(ptr ${first}, i8 ${byte}, i32 ${length}, i1 false)`);
-        return;
-      }
       case 16:
         this.#push("i32", String(this.#names.module.tables[this.#code.u32()]!.min));
         return;
@@ -848,23 +827,53 @@ class FunctionTranslation {
     throw new NativeUnsupportedError(`the instruction 0xfc ${op}`);
   }
 
+  #bulkMemory(op: 8 | 10 | 11): void {
+    const [target, source, length] = this.#popMany(3) as [string, string, string];
+    const type = this.#machine.byteCountType;
+    // On ARM64 an i32 intrinsic can pass the high word of a packed load to a 64-bit libc call.
+    const count = type === "i64" ? this.#define(`zext i32 ${length} to i64`) : length;
+    if (op === 8) {
+      // Only native programs support passive data segments.
+      const segment = this.#code.u32();
+      const memory = this.#code.u32();
+      const from = this.#define(`zext i32 ${source} to i64`);
+      const end = this.#define(`add i64 ${from}, ${count}`);
+      const size = this.#define(`zext i32 ${this.#define(`load i32, ptr @data${segment}_size`)} to i64`);
+      this.#trapIf(this.#define(`icmp ugt i64 ${end}, ${size}`), "data segment access out of bounds");
+      const to = this.#range(memory, target, count);
+      const at = this.#define(`getelementptr inbounds i8, ptr @data${segment}, i64 ${from}`);
+      this.#emit(`call void @llvm.memcpy.p0.p0.i64(ptr ${to}, ptr ${at}, i64 ${count}, i1 false)`);
+      return;
+    }
+    const to = this.#range(this.#code.u32(), target, count);
+    if (op === 10) {
+      const from = this.#range(this.#code.u32(), source, count);
+      this.#emit(`call void @llvm.memmove.p0.p0.${type}(ptr ${to}, ptr ${from}, ${type} ${count}, i1 false)`);
+    } else {
+      const byte = this.#define(`trunc i32 ${source} to i8`);
+      this.#emit(`call void @llvm.memset.p0.${type}(ptr ${to}, i8 ${byte}, ${type} ${count}, i1 false)`);
+    }
+  }
+
   /** An atomic instruction: LLVM's own in the one order of all threads, the waiting ones from the C beside the module. */
   #atomic(op: number): void {
+    if (op === ATOMIC_FENCE) {
+      if (this.#code.byte() !== 0) throw new NativeUnsupportedError("nonzero atomic.fence flags");
+      this.#emit("fence seq_cst");
+      return;
+    }
     const operation = ATOMIC_OPERATIONS.get(op);
     if (!operation) throw new NativeUnsupportedError(`the instruction 0xfe ${op}`);
-    const { type, bits, operands, text } = operation;
     const place = this.#place();
-    const [address, ...values] = this.#popMany(1 + operands.length) as [string, ...string[]];
-    const at = this.#address(place, address);
-    if (bits > 8) {
-      const low = this.#define(`and i64 ${this.#define(`ptrtoint ptr ${at} to i64`)}, ${bits / 8 - 1}`);
-      this.#trapIf(
-        this.#define(`icmp ne i64 ${low}, 0`),
-        "atomic access to an address that is no multiple of its size",
-      );
+    // memory.atomic.wait32 traps on a private memory even when the expected value differs.
+    if (op === 0x01 && !this.#names.module.memories[place.memory]!.shared) {
+      this.#stop("atomic wait on unshared memory");
+      this.#unreachable();
+      return;
     }
-    const result = text(at, values, (line) => this.#define(line));
-    if (type) this.#push(type, result);
+    const [address, ...values] = this.#popMany(1 + operation.inputs);
+    const result = atomicAccess(this.#writer, operation, this.#address(place, address!), values);
+    if (operation.type) this.#push(operation.type, result);
     else this.#emit(result);
   }
 

@@ -75,6 +75,7 @@ import {
   patternKeys,
   replacesByName,
 } from "./global-names-by-key.js";
+import { memberIsRealms, prototypesArePristine } from "./pristine-prototypes.js";
 import { isMathUnreached } from "./unreached-math.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { globalsReplacedAround, libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
@@ -395,10 +396,21 @@ function builtinGlobalFacts(
   let mathIsUnreached: boolean | undefined;
   const isUnreached = (name: string): boolean =>
     name === "Math" && (mathIsUnreached ??= isMathUnreached(sourceFiles, stored));
-  const keepsMember = (name: string, member: ts.PropertyAccessExpression): boolean =>
-    writtenKeys?.has(member.name.text) === false &&
-    !escaped.has(name) &&
-    (!(written.has(name) || writesArraysByKey) || isDirectMathCallee(member));
+  // (#10446) Computed reads can obscure the written keys. Array.isArray
+  // can also fold if no read exposes the constructor and no writer can name the method.
+  let keepsArrayTest: boolean | undefined;
+  const keepsMember = (name: string, member: ts.PropertyAccessExpression): boolean => {
+    if (escaped.has(name)) return false;
+    const untouched = writtenKeys?.has(member.name.text) === false && !written.has(name) && !writesArraysByKey;
+    if (name === "Array" && member.name.text === "isArray")
+      return (keepsArrayTest ??= untouched
+        ? !sourceFiles.some((file) => sourceRunsUnseenCode(file))
+        : writtenKeys === undefined &&
+          !written.has(name) &&
+          memberIsRealms("isArray", sourceFiles, () => false) &&
+          prototypesArePristine("Array", sourceFiles, () => false));
+    return untouched || (writtenKeys?.has(member.name.text) === false && isDirectMathCallee(member));
+  };
   const hasBinding = (id: ts.Identifier): boolean => {
     const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
