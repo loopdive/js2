@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
+import { builtinReceiverAfterCopies } from "../src/backend/wasmgc/program/builtin-own-data.js";
+import { PackedCode } from "../src/wasm/physical/packed-code.js";
 import { ownDataProbe, guardsOrdinaryBase } from "../src/backend/wasmgc/program/inline-own-data-read.js";
 import {
   markBuiltinReads,
@@ -105,7 +107,7 @@ function fixture() {
 
 function inPlace(mod: NeutralModule): NeutralModule {
   const realm = registeredBuiltinRealm(mod.types)!;
-  return onColumns((packed) => readBuiltinsInPlace(packed, realm), markBuiltinReads(mod, realm));
+  return onColumns((packed) => readBuiltinsInPlace(packed, realm, mod.functions), markBuiltinReads(mod, realm));
 }
 
 function instantiate(mod: NeutralModule) {
@@ -141,7 +143,7 @@ it("reads in place where another function has a copy of the program's code, but 
   const realm = registeredBuiltinRealm(mod.types)!;
   const marked = markBuiltinReads(mod, realm);
   marked.functions.push({ ...marked.functions[3]!, name: "copy" });
-  const next = onColumns((packed) => readBuiltinsInPlace(packed, realm), marked);
+  const next = onColumns((packed) => readBuiltinsInPlace(packed, realm, mod.functions), marked);
   expect(next.functions[8]!.body).toEqual(next.functions[3]!.body);
   expect(next.functions[6]!.body).toEqual(mod.functions[6]!.body);
 });
@@ -214,4 +216,17 @@ it("declines a mismatched object guard or a data probe reading scratch from a pr
   expect(ownDataProbe(receiver(3), getter)?.scratches.size).toBe(1);
   expect(ownDataProbe(receiver(4), getter)).toBeUndefined();
   expect(ownDataProbe(receiver(2), getter)).toBeUndefined();
+});
+
+it("passes local copies without trusting a replaced singleton", () => {
+  const code = new PackedCode(false, "neutral");
+  const get = (index: number) => ({ op: "local.get", index }) as const;
+  const set = (index: number) => ({ op: "local.set", index }) as const;
+  const match = (...copies: PlainInstr[]) => {
+    const list = code.pack([set(1), ...copies, get(1), global(2), get(1), call(3)]);
+    return builtinReceiverAfterCopies(code, code.start(list), code.end(list));
+  };
+  expect(match(get(0), set(4), get(1), set(3))).toBeDefined();
+  expect(match(get(0), set(1), get(1), set(3))).toBeUndefined();
+  expect(match(call(2), set(3))).toBeUndefined();
 });

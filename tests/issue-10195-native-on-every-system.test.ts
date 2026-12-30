@@ -57,8 +57,13 @@ setTimeout(() => {
 /** Without blocking, because a build takes longer than vitest waits for a sign of life. */
 async function run(cwd: string, file: string, ...args: string[]) {
   const running = spawn(file, args, { cwd, env: { ...process.env, JS2_TEST: "wért" } });
-  const ended = new Promise((done) => running.on("close", done));
-  return { stdout: await text(running.stdout), stderr: await text(running.stderr), status: await ended };
+  // Node can drain an unread pipe on exit while the other one is still open.
+  const [stdout, stderr, [status]] = await Promise.all([
+    text(running.stdout),
+    text(running.stderr),
+    once(running, "close"),
+  ]);
+  return { stdout, stderr, status };
 }
 
 describe("#10195: a program for this machine", { timeout: 600_000 }, () => {

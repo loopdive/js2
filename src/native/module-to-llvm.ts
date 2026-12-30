@@ -3,7 +3,7 @@
 // A finished WebAssembly module as one LLVM module. `runtime-c.ts` stands beside it: it gives the memories their
 // address space, answers system calls, and runs `js2_initialize` and then the entry.
 
-import { OP } from "../emit/opcodes.js";
+import { LoopReaders } from "./loop-readers.js";
 import {
   decodeModule,
   type Initializer,
@@ -18,12 +18,10 @@ import { escapedBytes, LLVM_TYPES, number, zero } from "./llvm-constants.js";
 import { defineFunction, defineVariable, type LlvmFunction, type LlvmVariable } from "./llvm-definitions.js";
 import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
-import { CodeReader } from "./code-reader.js";
-import { walk } from "./immediates.js";
 import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { parameters, resultType } from "./signature-text.js";
 import { StableGlobalNames, stableFunctionNames } from "./stable-names.js";
-import { throwingFunctions } from "./throwing-functions.js";
+import { analyzeFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
@@ -83,8 +81,10 @@ export function translateModule(
 ): TranslatedModule {
   const module = decodeModule(bytes);
   const { entries, workers } = wasiWorkerEntries(module, requested);
-  const names = moduleNames(module, (signatureId, changes) =>
-    nativeMachine(module, signatureId, handedFor(system, changes), !!workers),
+  const names = moduleNames(
+    module,
+    (signatureId, changes) => nativeMachine(module, signatureId, handedFor(system, changes), !!workers),
+    new LoopReaders(module),
   );
   const prefix = entries.prefix ?? "js2_";
   const host = hostFunctions(module, names, library);
@@ -129,17 +129,18 @@ export function translateModule(
 export function moduleNames(
   module: NativeModule,
   machine: (signatureId: (type: number) => number, changes: (signature: Signature) => boolean) => Machine,
+  readers?: LoopReaders,
 ): ModuleNames {
   const ids = new Map<string, number>();
   const signatures = module.types.map(({ key }) => {
     if (!ids.has(key)) ids.set(key, ids.size + 1);
     return ids.get(key)!;
   });
-  const throwing = throwingFunctions(module);
+  const { throwing, changing, inlineSites } = analyzeFunctions(module, signatures, readers);
   const throwingSignatures = new Set([...throwing].map((index) => signatures[module.functionTypes[index]!]!));
-  const changing = changingTailCalls(module, signatures);
   const functionNames = stableFunctionNames(module);
   const names: ModuleNames = {
+    inlineSites,
     module,
     machine: machine(
       (type) => signatures[type]!,
@@ -159,27 +160,6 @@ export function moduleNames(
       module.memories.length < 2 ? "" : `, !alias.scope !${10 + 2 * memory}, !noalias !${11 + 2 * memory}`,
   };
   return names;
-}
-
-/**
- * The ids of the signatures between which tail calls change. Only LLVM's convention for tail calls allows that; the
- * usual one, which needs equal signatures, is a little cheaper.
- */
-function changingTailCalls(module: NativeModule, signatures: readonly number[]): ReadonlySet<number> {
-  const found = new Set<number>();
-  for (const { start, type } of module.functions) {
-    const code = new CodeReader(module.bytes, start);
-    const caller = signatures[type]!;
-    walk(code, (op) => {
-      if (op !== OP.return_call && op !== OP.return_call_indirect && op !== OP.return_call_ref) return false;
-      const index = code.u32();
-      const callee = signatures[op === OP.return_call ? module.functionTypes[index]! : index]!;
-      if (op === OP.return_call_indirect) code.u32();
-      if (callee !== caller) found.add(caller).add(callee);
-      return true;
-    });
-  }
-  return found;
 }
 
 /** Tells LLVM that a write to one memory changes no other. */

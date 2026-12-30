@@ -8,12 +8,20 @@ import { laneOptions } from "./helpers/backend-parity.js";
 import { BACKENDS } from "./helpers/neutral-programs.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { LARGE_PROTOTYPE } from "./helpers/value-list-programs.js";
 import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
 
 // Exercise the same call site from its first use through descriptor changes and restoration.
+const readers = `
+var calls = 0;
+function readProto(x) {
+  try { return Object.getPrototypeOf(x); } finally { calls++; }
+}
+function shadow(Object) {
+  try { return Object.getPrototypeOf(); } finally { calls++; }
+}
+`;
 const program = `
-function readProto(x) { return Object.getPrototypeOf(x); }
-function shadow(Object) { return Object.getPrototypeOf(); }
 var out = String(readProto({}) === Object.prototype), hits = 0;
 var original = Object.getPrototypeOf;
 function replacement(x) { return this === Object ? x + 1 : -1; }
@@ -39,15 +47,29 @@ Object.getPrototypeOf = 42;
 try { readProto(15); } catch (e) { out += ":" + e.name; }
 out += ":" + shadow({ getPrototypeOf: function () { return 16; } });
 Object.getPrototypeOf = original;
-out += ":" + (readProto([]) === Array.prototype);
+out += ":" + (readProto([]) === Array.prototype) + ":" + calls;
 `;
 
-it.each(BACKENDS)(
-  "%s probes a builtin's current own data and preserves the receiver on misses",
-  async (backend) => {
-    const result = await compileAfterRpc(program + "console.log(out);", {
+// A record-enabled program adds earlier checks to the ordinary getter.
+const records = `"use strict";
+${LARGE_PROTOTYPE}
+function Record(a) { this.x = a; this.y = 2; this.z = 3; }
+`;
+it.each(
+  BACKENDS.flatMap((backend) => [
+    { backend, records: false },
+    { backend, records: true },
+  ]),
+)(
+  "$backend probes live builtin data and preserves the receiver on misses (records=$records)",
+  async ({ backend, records: withRecords }) => {
+    const prelude = (withRecords ? records : "") + readers;
+    const source = program + (withRecords ? 'out += ":" + (readProto(new Record(4)) === Record.prototype);' : "");
+    // Keep the mutations in a host call so startup evaluation cannot consume the test.
+    const result = await compileAfterRpc(prelude + "export function run() {" + source + "console.log(out);}", {
       ...runnerOptions(),
       ...laneOptions(backend),
+      scriptGoal: false,
       emitWat: true,
     });
     expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
@@ -55,13 +77,16 @@ it.each(BACKENDS)(
     const { exports } = instantiatePreparedArtifact(result).instance;
     (exports.__module_init as () => void)();
     const lines: string[] = [];
+    (exports.run as () => void)();
     captureNativeStdout(exports, (line: string) => lines.push(line));
-    expect(lines).toEqual([freshRealmOut(program)]);
+    expect(lines).toEqual([freshRealmOut(prelude + source)]);
 
     // General Get alone would produce the same output. Check the inlined lookup and its miss continuation.
     const wat = result.wat!;
+    if (withRecords) expect(wat.includes("(func $__create_compact_record ")).toBe(true);
     const read = watFunction(wat, "readProto");
-    const lookup = backend === "wasmgc" ? "array.get" : "i64.load";
+    // A shadowing object may still load its own field. Look for the entry key.
+    const lookup = backend === "wasmgc" ? "array.get" : "i64.load offset=0";
     expect(read).toContain(lookup);
     expect(watCallTargets(wat, read)).toContain("native-realm:source-objects:js.object.get");
     expect(watFunction(wat, "shadow")).not.toContain(lookup);

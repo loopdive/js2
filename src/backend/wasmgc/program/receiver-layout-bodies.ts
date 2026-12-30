@@ -68,6 +68,7 @@ export interface NativeReceiverSlots {
     /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
     readonly define?: number;
     readonly undefinedGlobal: number;
+    readonly objectPrototype?: number;
   };
   readonly recordsOnly?: boolean;
   /** (#9045) The places that make instances of sealed constructors, which are no records. */
