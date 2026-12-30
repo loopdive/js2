@@ -78288,5 +78288,179 @@
       "linear-memory": "prepared-ir",
       "native": "prepared-ir"
     }
+  },
+  {
+    "timestamp": "2026-12-30T09:05:21.230Z",
+    "benchmarks": {
+      "string/concat-short": {
+        "js": 0.054036255102040076,
+        "gc-native": 0.15594472058822195,
+        "linear-memory": 0.04670983035714471,
+        "native": 0.035252328
+      },
+      "string/concat-long": {
+        "js": 0.005317108379890339,
+        "gc-native": 0.0066807887217999766,
+        "linear-memory": 0.004457473661853173,
+        "native": 0.002844701
+      },
+      "string/indexOf": {
+        "js": 0.015564540247680902,
+        "gc-native": 0.008217630530967992,
+        "linear-memory": 0.01024973899370278,
+        "native": 0.009442531
+      },
+      "string/includes": {
+        "js": 0.01551494035087863,
+        "gc-native": 0.00835887414966243,
+        "linear-memory": 0.010326821917808721,
+        "native": 0.009971886499999999
+      },
+      "string/split": {
+        "js": 0.3243463750000046,
+        "gc-native": 0.42661291666687856,
+        "linear-memory": 0.3165758437501154,
+        "native": 0.223383156
+      },
+      "string/replace": {
+        "js": 0.09625407692314744,
+        "gc-native": 0.06062195731704755,
+        "linear-memory": 0.06448979487182581,
+        "native": 0.0385100195
+      },
+      "string/case-convert": {
+        "js": 0.04915635436897627,
+        "gc-native": 0.07696651515156687,
+        "linear-memory": 0.08336298214271665,
+        "native": 0.0781692345
+      },
+      "string/substring": {
+        "js": 0.10470199999995097,
+        "gc-native": 0.062344593023353385,
+        "linear-memory": 0.07485674305553403,
+        "native": 0.050584413999999994
+      },
+      "string/trim": {
+        "js": 0.15099154999988967,
+        "gc-native": 0.23166679166691512,
+        "linear-memory": 0.21662525000010646,
+        "native": 0.12581228900000002
+      },
+      "string/startsWith-endsWith": {
+        "js": 0.45957924999966054,
+        "gc-native": 0.2594080000009853,
+        "linear-memory": 0.18289538461529167,
+        "native": 0.11021709399999999
+      },
+      "array/push-pop": {
+        "js": 1.5227806250004505,
+        "gc-native": 0.49953125000047294,
+        "linear-memory": 0.10682758695664867,
+        "native": 0.10494819550000001
+      },
+      "array/sort-i32": {
+        "js": 0.6170293333343579,
+        "gc-native": 0.6482270625001547,
+        "linear-memory": 0.61723400000119,
+        "native": 0.5583543129999999
+      },
+      "array/map-filter": {
+        "js": 0.13865835416739475,
+        "gc-native": 0.08867389285712436,
+        "linear-memory": 0.05714981372533229,
+        "native": 0.0441559415
+      },
+      "array/reduce": {
+        "js": 1.4885450000001583,
+        "gc-native": 0.5006059090916427,
+        "linear-memory": 0.16917726086925858,
+        "native": 0.16751528100000002
+      },
+      "array/indexOf": {
+        "js": 5.136910999994143,
+        "gc-native": 5.920890000008512,
+        "linear-memory": 5.066838999991887,
+        "native": 5.2284055
+      },
+      "array/slice": {
+        "js": 0.043997888235197236,
+        "gc-native": 0.04058885263159601,
+        "linear-memory": 0.006164575380346909,
+        "native": 0.0051116040000000005
+      },
+      "array/reverse": {
+        "js": 8.078130499998224,
+        "gc-native": 3.6357732499964186,
+        "linear-memory": 4.182630999996036,
+        "native": 5.038988
+      },
+      "array/forEach": {
+        "js": 0.05861390298519131,
+        "gc-native": 0.019741553672303916,
+        "linear-memory": 0.0170478034350854,
+        "native": 0.0168103785
+      },
+      "array/find": {
+        "js": 0.28560411111134776,
+        "gc-native": 0.44937479166643846,
+        "linear-memory": 0.28462165384553373,
+        "native": 0.24518240600000002
+      },
+      "dom/create-elements": {
+        "js": 0.06325082666686892,
+        "gc-native": 0.06431515671620354,
+        "linear-memory": 0.06440312295081475
+      },
+      "dom/set-attributes": {
+        "js": 0.12994903846172234,
+        "gc-native": 0.09958393750093819,
+        "linear-memory": 0.09674916216219473
+      },
+      "dom/read-attributes": {
+        "js": 0.0711280967744026,
+        "gc-native": 0.06935021428570118,
+        "linear-memory": 0.06794648550735935
+      },
+      "dom/modify-text": {
+        "js": 0.061529726190547945,
+        "gc-native": 0.06339405970161419,
+        "linear-memory": 0.06072730120483236
+      },
+      "mixed/csv-parse": {
+        "js": 0.38484050000149117,
+        "gc-native": 1.0891225000013947,
+        "linear-memory": 0.5286993500005337,
+        "native": 0.41420812500000004
+      },
+      "mixed/text-search": {
+        "js": 0.42717008333299117,
+        "gc-native": 0.40735503846148136,
+        "linear-memory": 0.44904999999926076,
+        "native": 0.2518172655
+      },
+      "mixed/fibonacci": {
+        "js": 0.1305289864862602,
+        "gc-native": 0.034977426573347584,
+        "linear-memory": 0.03506218699186594,
+        "native": 0.036679748
+      },
+      "mixed/matrix-multiply": {
+        "js": 0.1823755714285653,
+        "gc-native": 0.08195534677431551,
+        "linear-memory": 0.05967731609215944,
+        "native": 0.0467443515
+      },
+      "mixed/sieve": {
+        "js": 1.6737043333317465,
+        "gc-native": 0.7705733749990031,
+        "linear-memory": 0.6544889285703124,
+        "native": 0.44434875
+      }
+    },
+    "compilerPaths": {
+      "gc-native": "prepared-ir",
+      "linear-memory": "prepared-ir",
+      "native": "prepared-ir"
+    }
   }
 ]
