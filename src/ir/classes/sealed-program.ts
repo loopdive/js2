@@ -11,11 +11,14 @@ import type {
   IrUnitId,
 } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
+import { sourceRunsDynamicCode, sourceMayWriteUnspelledMember } from "../../shared/intrinsic-prototype-writes.js";
+import { makesRealms } from "../realm/realm-entry.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
 import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
-import { ownSources } from "../realm-library/program-parts.js";
+import { OWN_PROPERTY_TESTS } from "../core/own-property-tests.js";
+import { leavesBuiltIns, ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { arrayTypes } from "../dynamic/source-number-vectors.js";
@@ -94,13 +97,14 @@ export interface ProgramObjectFacts {
   /** Only where structs are worth it. */
   readonly sealedFacts?: SealedFacts;
   readonly tableMemory?: SealedFacts["tableMemory"];
-  /** (#9568) Only for linear memory, as the engine frees the objects of the other backend. */
+  /** (#9568) The escape proof belongs to the program. Only linear memory reclaims these blocks itself. */
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
   /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
   readonly becomesText?: (fn: ts.Node) => boolean;
   readonly needs?: RealmNeeds;
   /** (#10174) Whether the program's own code leaves the methods of `String.prototype` as they are. */
   readonly keepsStringMethods?: boolean;
+  readonly objectMethods?: { readonly keys: boolean; readonly ownPropertyCalls: boolean };
 }
 
 type WholeProgramInput = Pick<
@@ -127,7 +131,7 @@ export function wholeProgram(
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
-  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "joinSources" | "policy" | "tellLinearOnlyStep">,
+  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "joinSources" | "policy">,
   exports: ModuleExports,
 ): ProgramObjectFacts {
   const { checker, policy } = input;
@@ -137,20 +141,38 @@ export function programObjectFacts(
   const becomesText = known.types.flow.conversions.textsOfFunctions();
   const own = new Set(ownSources(sourceFiles));
   const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
+  const { builtIns } = known.types.flow;
+  const intactLibraries = sourcesOfLibraries(sourceFiles).every(leavesBuiltIns);
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
     needs: realmNeeds(known.types, sourceFiles),
-    keepsStringMethods: known.types.flow.builtIns.keepsMethods("String.prototype"),
+    keepsStringMethods: builtIns.keepsMethods("String.prototype"),
+    objectMethods: {
+      // The flow follows local aliases. Other realms and code compiled from text are outside it.
+      keys:
+        intactLibraries &&
+        !makesRealms(sourceFiles) &&
+        !sourceFiles.some((file) => sourceRunsDynamicCode(file) || sourceMayWriteUnspelledMember(file)) &&
+        builtIns.keepsMethods("Object") &&
+        known.keepsObjectStatics,
+      ownPropertyCalls:
+        intactLibraries &&
+        builtIns.keepsMethods("Function.prototype", ["call"]) &&
+        OWN_PROPERTY_TESTS.every(
+          (name) =>
+            builtIns.keepsMethods("Object.prototype", [name]) &&
+            builtIns.keepsMethods("Object.prototype." + name, ["call"]),
+        ),
+    },
   };
   if (!known.hasLayouts) return uses;
   const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
   const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody);
-  if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
     ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,
     tableMemory: facts.tableMemory,
-    temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,
+    temporaryConstructions: facts.temporaryConstructions,
   };
 }
 

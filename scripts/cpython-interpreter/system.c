@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// The rest of WASI: the time and random bits come from the host of the program. All else answers as a system that does not
-// allow it.
+// The guest polls its own descriptors. Time and random bits come from the host.
 #include "files.h"
 
 #include <errno.h>
@@ -9,7 +8,6 @@
 #include <string.h>
 #include <wasi/api.h>
 
-#include "pipes.h"
 #include "rust-calls.h"
 
 __attribute__((import_module("env"), import_name("__date_now"))) double date_now(void);
@@ -69,7 +67,7 @@ __wasi_errno_t __wasi_poll_oneoff(const __wasi_subscription_t *in, __wasi_event_
         end = remaining > UINT64_MAX - now ? UINT64_MAX : now + remaining;
       }
     } else if (in[i].u.tag == __WASI_EVENTTYPE_FD_READ || in[i].u.tag == __WASI_EVENTTYPE_FD_WRITE) {
-      if (js2_pipe_event(&in[i], &out[*events])) (*events)++;
+      if (js2_stream_event(&in[i], &out[*events])) (*events)++;
     } else return __WASI_ERRNO_INVAL;
   }
   if (*events) return 0;
@@ -93,7 +91,7 @@ static __wasi_errno_t file_operation(__wasi_fd_t fd, __wasi_errno_t stream, __wa
   __wasi_fdstat_t stat;
   __wasi_errno_t error = __wasi_fd_fdstat_get(fd, &stat);
   if (error) return error;
-  return js2_open_pipe(fd) ? stream : file;
+  return js2_is_stream(fd) ? stream : file;
 }
 
 __wasi_errno_t __wasi_fd_advise(__wasi_fd_t fd, __wasi_filesize_t offset, __wasi_filesize_t size, __wasi_advice_t a) {
@@ -108,12 +106,6 @@ __wasi_errno_t __wasi_fd_allocate(__wasi_fd_t fd, __wasi_filesize_t offset, __wa
 #define REFUSED(name, error, ...) \
   __wasi_errno_t name(__VA_ARGS__) { return error; }
 REFUSED(__wasi_fd_fdstat_set_rights, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, __wasi_rights_t b, __wasi_rights_t i)
-REFUSED(__wasi_sock_accept, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, __wasi_fdflags_t g, __wasi_fd_t *r)
-REFUSED(__wasi_sock_recv, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, const __wasi_iovec_t *i, size_t n, __wasi_riflags_t g,
-        __wasi_size_t *s, __wasi_roflags_t *r)
-REFUSED(__wasi_sock_send, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, const __wasi_ciovec_t *i, size_t n, __wasi_siflags_t g,
-        __wasi_size_t *s)
-REFUSED(__wasi_sock_shutdown, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, __wasi_sdflags_t h)
 
 /** The C library's says EAGAIN, as if there were threads at another time. Libraries work without them where there are none. */
 int pthread_create(pthread_t *thread, const pthread_attr_t *settings, void *(*start)(void *), void *argument) {
@@ -123,4 +115,3 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *settings, void *(*st
 DIRECT(args_get) DIRECT(args_sizes_get) DIRECT(clock_res_get) DIRECT(clock_time_get) DIRECT(environ_get)
 DIRECT(environ_sizes_get) DIRECT(fd_advise) DIRECT(fd_allocate) DIRECT(fd_datasync) DIRECT(fd_fdstat_set_rights)
 DIRECT(fd_sync) DIRECT(poll_oneoff) DIRECT(proc_exit) DIRECT(random_get) DIRECT(sched_yield)
-DIRECT(sock_accept) DIRECT(sock_recv) DIRECT(sock_send) DIRECT(sock_shutdown)

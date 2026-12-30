@@ -5,6 +5,15 @@ sources of CPython 3.14.6, SQLite, zlib, bzip2, XZ Utils, Zstandard, OpenSSL and
 into the work folder. The build needs `python3.14`, Perl and Node on the PATH. For the interpreter design see
 [ADR-0026](../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md).
 
+CPython's built-in docstrings include the signatures that `inspect.signature`
+uses for C functions. Both builds keep them. The packaged library includes the
+original `pydoc_data` help topics, module links and stylesheet. For example,
+`help("yield")` can display the language reference without network access.
+The compiler also installs bytecode for the sources of loaded frozen modules.
+This lets `pydoc.synopsis` read a module's summary from the standard cache
+when Python reloads the module from disk. Runtime writes stay disabled for
+the packaged library.
+
 The build reads the signatures of the C API from a temporary Wasm link of libpython using Node's
 `--experimental-wasm-type-reflection`. It never executes that module. The final interpreter has a sorted index of
 the guest's CPython functions and data for `ctypes.pythonapi`. No host libraries are available. Declare argument
@@ -24,10 +33,37 @@ the optional decoders for pre-1.0 Zstandard frames are disabled.
 CPython's original `Modules/_hashopenssl.c` provides `_hashlib` for `hashlib` and `hmac`, including
 `pbkdf2_hmac` and `scrypt`. The build verifies the OpenSSL 3.5.7 source with the SHA-256 digest from
 [CPython's installer](https://github.com/python/cpython/blob/v3.14.6/Mac/BuildScript/build-installer.py).
-It links libcrypto statically. WASI supplies locks and thread-local storage. The guest has no worker
+It links libcrypto and libssl statically. WASI supplies locks and thread-local storage. The guest has no worker
 pool, locked pages, dynamic providers or host configuration files. Entropy comes through
 `getentropy` and the existing host random service. A missing random word returns an I/O error.
-The separate offline `_ssl` interface remains unchanged.
+
+CPython's original `Modules/socketmodule.c` uses private IPv4 loopback sockets. Subinterpreters
+in the same WASI guest share its TCP listeners, UDP ports and bounded buffers.
+Bind to `127.0.0.1` or the guest wildcard.
+`localhost` names the guest. The resolver accepts numeric IPv4 addresses and the HTTP and HTTPS
+service names. Connections and datagrams can reach only that guest's loopback range. There is no
+host DNS lookup, host socket, external network access or IPv6 transport.
+
+Use nonblocking endpoints and `select` to drive peers on the same thread. A blocking call that
+would need another thread to make progress returns `EDEADLK`. Nonblocking calls return `EAGAIN`
+and timed waits use the guest clock. The socket and file interfaces share descriptor lifetimes,
+including `dup`, renumbering and close. TCP uses one pipe buffer in each direction and preserves
+the other direction on half-close. UDP keeps each message and its sender together.
+
+CPython's `Modules/_ssl.c` supports both `ssl.MemoryBIO` and TLS streams. OpenSSL is built with
+`no-sock`. The build redirects its one `SSL_set_fd` call to `ssl-fd.h`, which uses OpenSSL's
+non-owning descriptor BIO with guest reads and writes. A failed synchronous connection is final.
+Before retrying a blocking operation, CPython's `PySSL_select` checks the current descriptor flags
+because `os.set_blocking` on a duplicate can leave the socket object's timeout unchanged.
+The guest cannot access the host trust store. Supply trusted certificates to a verifying context
+with `load_verify_locations` or `create_default_context(cadata=...)`.
+
+The build compiles CPython's original `_interpreters`, `_interpqueues` and `_interpchannels` modules.
+`concurrent.interpreters.create()` gives a program a separate Python namespace and module state.
+Use `Interpreter.exec()` or `Interpreter.call()` to run code synchronously, exchange values through
+`create_queue()` and close the interpreter when finished. Queues and channels support nonblocking
+operations. The guest filesystem and descriptors belong to the process and remain shared.
+A subinterpreter does not provide a new security boundary or the ability to start a thread.
 
 WASI SDK 29 supplies pthread headers, locks and thread-local storage even in a single-threaded build.
 The guest's `pthread_create` always returns `ENOSYS`. The build adjusts CPython's `Include/pyport.h`
@@ -85,12 +121,11 @@ are denied. No host files, processes or executable memory are involved.
 | `calls.s` | calls a function of a package with as many arguments as it takes |
 | `library.mjs` | packs `Lib/` and the guest's `_sysconfigdata` module |
 | `build_settings.py` | reads the WASI Makefile and `pyconfig.h` for packages and the interpreter |
-| `library/` | the offline `_ssl` interface used by CPython’s `ssl` module |
 | `extension.py` | builds a package with parts in C, C++ or Rust |
 | `compiler.sh`, `exceptions.c` | clang as the build of a package calls it, and what C++ needs of its runtime |
 
-Use a fresh work folder after changing compiler flags. The build rejects older CPython
-Makefiles with absolute source paths because their cached objects expose the builder's directory.
+Use a fresh work folder after changing compiler flags. The build rejects older caches that
+omit built-in docstrings or embed absolute source paths in CPython's objects.
 
 Pass `--test-modules` after the work folder to build the interpreter and
 CPython's C test extensions in `<work folder>/test-modules`. This mode

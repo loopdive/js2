@@ -1,12 +1,10 @@
 // Prints the times of one build of the page /demos/python-import/ (#9518). A process of its own keeps it cold.
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { text } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
 
 import { measureStart } from "../../website/public/shared/measure.js";
+import { measureProcess, timesOf } from "../lib/process-times.mjs";
 
 const demo = resolve(import.meta.dirname, "../../website/public/demos/python-import");
 const { measureBuild } = await import(join(demo, "builds.js"));
@@ -25,9 +23,6 @@ async function startWaspy(bytes) {
   const { instance } = await WebAssembly.instantiate(bytes);
   return instance.exports.measure;
 }
-
-/** What itself.py prints. The cold time ends with its first line. */
-const timesOf = (output, cold) => ({ cold, warm: Number(output.split("\n")[1]) });
 
 /** A program for WASI, which times itself. */
 async function measureProgram(file, ...args) {
@@ -57,15 +52,6 @@ async function measureProgram(file, ...args) {
   return timesOf(output, cold);
 }
 
-/** Its cold time includes the start of the interpreter, as that of the others does. */
-async function measureCPython() {
-  const started = performance.now();
-  const { stdout } = spawn(cpython, [join(solutions, "whole.py")], { stdio: ["ignore", "pipe", "inherit"] });
-  await once(stdout, "readable");
-  const cold = performance.now() - started;
-  return timesOf(await text(stdout), cold);
-}
-
 const measureInterpreter = (start) => measureStart(async () => startInterpreter(await start()));
 
 const outsideBrowser = {
@@ -84,7 +70,7 @@ const outsideBrowser = {
   rustpython: () => measureProgram("rustpython/bin/rustpython.wasm", "/whole.py"),
   micropython: () =>
     measureInterpreter(async () => (await load("micropython/package/micropython.mjs")).loadMicroPython()),
-  cpython: measureCPython,
+  cpython: () => measureProcess(cpython, join(solutions, "whole.py")),
 };
 const index = JSON.parse(readFileSync(join(demo, "index.json"), "utf8"));
 const read = async (file) => readFileSync(join(demo, "builds", file));

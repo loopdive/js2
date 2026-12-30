@@ -9,6 +9,7 @@ const largeGraphs = new Set([
   "esbuild",
   "ws",
   "eslint",
+  "find-up", // The linked private Node library exceeds 1.5 GiB during Prepared codegen (#10292).
   "jest",
   "jsdom",
   "linkedom", // The worker needs 122 s for Prepared codegen alone, before wasm-opt (#10244).

@@ -6,10 +6,23 @@ const nodes = requireBuiltin.library.internalBinding("fs/nodes");
 const { UV_DIRENT_FILE, UV_DIRENT_DIR, UV_DIRENT_LINK, UV_DIRENT_SOCKET } =
   requireBuiltin.library.internalBinding("constants").fs;
 
-class FSReqCallback {}
+// Without a resource stack there is only Node's oncomplete slot to carry.
+const resources = requireBuiltin.library.builtins?.["internal/async_hooks"]
+  ? requireBuiltin.library.internalBinding("fs/requests")
+  : undefined;
+const FSReqCallback = resources?.FSReqCallback ?? class FSReqCallback {};
+const complete =
+  resources?.complete ?? ((_, finish) => requireBuiltin.library.internalBinding("timers").complete(finish));
+const withResolvers = Promise.withResolvers.bind(Promise);
 /** Stands for the request where Node's functions want a promise. */
 const kUsePromises = Symbol("fs_use_promises_symbol");
-const isRequest = (value) => value === kUsePromises || value instanceof FSReqCallback;
+// Node passes its request at or near the end, after paths and modes.
+function requestOf(args) {
+  for (let i = args.length - 1; i >= 0; i--) {
+    const arg = args[i];
+    if (arg === kUsePromises || (typeof arg === "object" && arg instanceof FSReqCallback)) return arg;
+  }
+}
 
 function systemError(code, syscall, path, dest) {
   const { UVException } = requireBuiltin("internal/errors");
@@ -22,6 +35,9 @@ function systemError(code, syscall, path, dest) {
  * names the call `syscall` and `paths`.
  */
 function answer(args, syscall, paths, work) {
+  const target = requestOf(args);
+  const pending = target === kUsePromises ? withResolvers() : undefined;
+  const request = pending && resources ? new resources.FSReqPromise(pending.promise) : target;
   let error = null;
   let value;
   try {
@@ -30,15 +46,20 @@ function answer(args, syscall, paths, work) {
     if (!(reason instanceof nodes.Refusal)) throw reason;
     error = systemError(reason.code, syscall, ...paths.map(nodes.textOf));
   }
-  const request = args.find(isRequest);
   if (request === undefined) {
     if (error) throw error;
     return value;
   }
-  const { complete } = requireBuiltin.library.internalBinding("timers");
-  if (request === kUsePromises)
-    return new Promise((resolve, reject) => complete(() => (error ? reject(error) : resolve(value))));
-  return complete(() => request.oncomplete(error, ...(value === undefined ? [] : [value])));
+  return deliver(request, pending, error, value);
+}
+
+function deliver(request, pending, error, value) {
+  complete(request, () => {
+    if (pending) return error ? pending.reject(error) : pending.resolve(value);
+    if (value === undefined) request.oncomplete(error);
+    else request.oncomplete(error, value);
+  });
+  return pending?.promise;
 }
 
 /** The name or path `text` in the encoding that a caller of `fs` asked for. */

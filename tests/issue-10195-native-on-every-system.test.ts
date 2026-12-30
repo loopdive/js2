@@ -119,6 +119,77 @@ describe("#10195: whoever reads the output of a program goes away", { timeout: 1
   });
 });
 
+describe("Apple ARM64 tail calls between unlike signatures", () => {
+  const apple = "arm64-apple-darwin24";
+  it("counts independent general and SIMD banks and leaves ordinary signatures alone", () => {
+    const wide = {
+      params: [...Array(7).fill("i32"), "funcref", ...Array(8).fill("f64"), "v128", "i64", "i32", "exnref"],
+      results: [],
+      key: "wide",
+    };
+    expect([...handedFor(apple, () => true)(wide)]).toEqual([7, 16, 18, 19]);
+    expect([...handedFor(apple, () => false)(wide)]).toEqual([]);
+    expect([...handedFor("aarch64-linux-gnu", () => true)(wide)]).toEqual([]);
+  });
+
+  it("stores overflow arguments per thread and reads them before another call", async () => {
+    const binary = await assemble(`(module (memory 1)
+      (func $f (param i32 i32 i32 i32 i32 i32 i32 i32 i64) (return_call $g (local.get 8)))
+      (func $g (param i64))
+      (func (export "_start") (call $f ${"(i32.const 1) ".repeat(8)}(i64.const 42))))`);
+    const text = moduleToLlvm(binary, { names: ["_start"] }, apple);
+    expect(text).toContain("@handed8_i64 = internal thread_local global i64 0");
+    expect(text).toContain("store i64 42, ptr @handed8_i64");
+    expect(text).toContain("%p8 = load i64, ptr @handed8_i64");
+    expect(moduleToLlvm(binary)).not.toContain("@handed");
+  });
+
+  it.runIf(process.platform === "darwin" && process.arch === "arm64")(
+    "passes independent overflow arguments through a tail call on concurrent threads",
+    async () => {
+      const binary = await assemble(`(module (memory 1)
+        (func (export "enter") (param i32) (result i32)
+          (return_call $wide ${"(i32.const 0) ".repeat(8)}(local.get 0)))
+        (func $wide (param i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+          (return_call $small (local.get 8)))
+        (func $small (param i32) (result i32) (local.get 0)))`);
+      const program = nativeProgram(
+        binary,
+        { optimize: false },
+        {
+          entries: { names: ["enter"] },
+          text: `
+#include <pthread.h>
+u32 js2_enter(u32);
+static void *check_wide(void *arg) {
+  u32 base = *(u32 *)arg;
+  for (u32 i = 0; i < 100000; ++i)
+    if (js2_enter(base+i) != base+i) return arg;
+  return 0;
+}
+int main(int argc, char **argv) {
+  js2_prepare(argc,argv);
+  pthread_t threads[4];
+  u32 bases[4] = {0, 100000, 200000, 300000};
+  for (int i = 0; i < 4; ++i)
+    if (pthread_create(&threads[i],0,check_wide,&bases[i])) return 2;
+  for (int i = 0; i < 4; ++i) {
+    void *result;
+    if (pthread_join(threads[i],&result) || result) return 1;
+  }
+  return 0;
+}`,
+        },
+      );
+      try {
+        expect(program.run()).toMatchObject({ status: 0, stderr: "" });
+      } finally {
+        program.remove();
+      }
+    },
+  );
+});
+
 describe("#10195: arguments that Windows cannot take along in a tail call", () => {
   const signature = (...params: ("i32" | "v128" | "funcref")[]) => ({ params, results: [], key: params.join() });
 

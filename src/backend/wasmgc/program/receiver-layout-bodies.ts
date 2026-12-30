@@ -120,6 +120,8 @@ export interface NativeReceiverSlots {
   readonly grow: number;
   /** (#10000) The copy of a whole table onto an object that has no property yet. */
   readonly copyOwn?: number;
+  /** Object.assign gathers entries in a fresh sequence of the property map type. */
+  readonly assignOwn?: number;
   readonly initializers: readonly number[];
   readonly arrays?: ArrayReadSlots & {
     readonly dense: DenseArrayTypes;

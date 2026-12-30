@@ -33,7 +33,6 @@
     </header>
 
     <main>
-      <div id="scenes" class="actions" style="margin-top: 24px"></div>
       <p class="facts">
         Open this example in the playground in
         <a id="play-python" href="../../playground/?example=python/3d/swarm.py">Python</a>
@@ -41,19 +40,7 @@
         <a id="play-js" href="../../playground/?example=js/3d/swarm.js">JavaScript</a>
         .
       </p>
-      <div class="stage">
-        <scene-view id="view" label="The scene. Arrow keys turn it, plus and minus zoom."></scene-view>
-        <code-editor id="editor" language="py" label="The Python code of the scene"></code-editor>
-      </div>
-      <pre id="error" class="error" role="alert" hidden></pre>
-      <div class="edits">
-        <span class="facts">Try an edit</span>
-        <div id="edits" class="actions"></div>
-        <button id="restart" type="button">Start over</button>
-      </div>
-      <p id="swap" class="status" role="status">Loading the compiler …</p>
-      <p id="speed" class="status"></p>
-      <pre id="printed" hidden></pre>
+      <div id="scene" style="margin-top: 16px"></div>
 
       <section>
         <h2>How it works</h2>

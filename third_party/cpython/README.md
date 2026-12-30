@@ -11,5 +11,5 @@ under the [license of that version](objects.LICENSE).
 [license of that version](interpreter.LICENSE), with [SQLite 3.55.0](https://www.sqlite.org/releaselog/3_55_0.html),
 [liblzma from XZ Utils 5.8.4](https://github.com/tukaani-project/xz/releases/tag/v5.8.4),
 [Zstandard 1.5.7](https://github.com/facebook/zstd/releases/tag/v1.5.7),
-[libcrypto from OpenSSL 3.5.7](https://github.com/openssl/openssl/releases/tag/openssl-3.5.7), zlib, bzip2 and parts of libffi.
+[libcrypto and libssl from OpenSSL 3.5.7](https://github.com/openssl/openssl/releases/tag/openssl-3.5.7), zlib, bzip2 and parts of libffi.
 `scripts/cpython-interpreter/build.sh` makes them.

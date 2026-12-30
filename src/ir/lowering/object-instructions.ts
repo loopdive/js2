@@ -137,7 +137,7 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
     }
     case "object.temporary":
       emitValue(instr.value, out);
-      emitter.pushRaw(out, { op: "object.temporary" }); // pushraw-ok(#9568): a mark, only made for the linear backend
+      emitter.pushRaw(out, { op: "object.temporary" }); // pushraw-ok(#9568): the linear backend can reuse this block
       return;
     // Slice 4 (#1169d): class ops.
     case "class.new": {

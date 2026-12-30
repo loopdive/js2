@@ -3,8 +3,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { deserialize, serialize } from "node:v8";
 
-import { compilePreparedBenchmark } from "../../src/benchmarks/prepared-compile.ts";
+import { compilePreparedBenchmark, compileSharedBenchmark } from "../../src/benchmarks/prepared-compile.ts";
 
 const [input, output] = process.argv.slice(2);
 const { program, options } = deserialize(readFileSync(input));
-writeFileSync(output, serialize(await compilePreparedBenchmark(program, options)));
+const build = options.shared ? await compileSharedBenchmark(program) : await compilePreparedBenchmark(program, options);
+writeFileSync(output, serialize(build));
