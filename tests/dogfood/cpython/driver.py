@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 """Run inside the embedded CPython instance. Each instance sees a fresh /tmp."""
-import importlib
+# python -m test loads importlib.util via runpy before importing the suite.
+import importlib.util
 import json
 import os
 import sys
@@ -9,7 +10,7 @@ import unittest
 
 os.chdir("/tmp")
 from test.libregrtest.findtests import findtests
-from test.libregrtest.testresult import RegressionTestResult
+from test.libregrtest.testresult import QuietRegressionTestRunner, RegressionTestResult
 from test.libregrtest.utils import abs_module_name
 
 
@@ -25,6 +26,18 @@ class Result(RegressionTestResult):
         self.passed.append(identify() if callable(identify) else type(test).id(test))
 
 
+class Runner(QuietRegressionTestRunner):
+    def __init__(self):
+        self.loader = unittest.TestLoader()
+        self.result = Result()
+
+    def run(self, tests):
+        if self.loader.errors:
+            raise RuntimeError("\n".join(self.loader.errors))
+        self.discovered = tests.countTestCases()
+        return super().run(tests)
+
+
 def details(events):
     # A single case can have several failing subtests or cleanup errors.
     # setUpClass errors can also happen without a single startTest.
@@ -37,14 +50,10 @@ def run(name):
     module = importlib.import_module(name)
     if hasattr(module, "test_main"):
         raise ValueError("test_main is unsupported by regrtest")
-    loader = unittest.TestLoader()
-    tests = loader.loadTestsFromModule(module)
-    if loader.errors:
-        raise RuntimeError("\n".join(loader.errors))
-    count = tests.countTestCases()
-    result = Result()
-    tests(result)
-    return dict(discovered=count, ran=result.testsRun, passed=result.passed,
+    runner = Runner()
+    result = unittest.main(module, argv=[name], testLoader=runner.loader,
+                           testRunner=runner, exit=False).result
+    return dict(discovered=runner.discovered, ran=result.testsRun, passed=result.passed,
                 failures=details(result.failures), errors=details(result.errors),
                 skipped=details(result.skipped), expectedFailures=details(result.expectedFailures),
                 unexpectedSuccesses=[str(test) for test in result.unexpectedSuccesses])
