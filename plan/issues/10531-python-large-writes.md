@@ -55,3 +55,9 @@ operations. All 9,800 sampled reads matched a contiguous reference
 buffer after 1,400 operations. The 29 packaged interpreter tests for
 maps, temporary files, symlinks and sparse storage passed. Distinct
 data still requires physical memory.
+
+## Permanent regression coverage
+
+`tests/issue-10375-python-zip64.test.ts` covers large writes, shared
+storage, truncation and overflow. Run the upstream `test_zipfile64`
+module to reproduce the stored-archive workload.
