@@ -20,7 +20,12 @@ export async function resolvedProgram(root, path, exports, { privateFs = false, 
   const entry = resolver.canonicalize(path);
   const options = { privateFs, isForNode: platform === "node", hasProcess: platform === "node" };
   const graphRoot = projectGraphRoot(entry);
-  const { files, fileKeys, projectResolutions } = resolveCjsLoaderGraph(entry, graphRoot, resolver, options);
+  const { files, fileKeys, projectResolutions, dependencyFilenames } = resolveCjsLoaderGraph(
+    entry,
+    graphRoot,
+    resolver,
+    options,
+  );
   const [unresolved] = resolver.getDiagnostics();
   if (unresolved) throw new Error(`${unresolved.file}:${unresolved.line}: ${unresolved.message}`);
   const key = fileKeys.get(entry);
@@ -32,7 +37,7 @@ export async function resolvedProgram(root, path, exports, { privateFs = false, 
     options,
   );
   return {
-    ...(privateFs ? { privateFs: true, guestFiles: projectGuestFiles(graphRoot, fileKeys) } : {}),
+    ...(privateFs ? { privateFs: true, guestFiles: projectGuestFiles(graphRoot, fileKeys, dependencyFilenames) } : {}),
     files: joined.files,
     entry: typed.entry,
     projectResolutions: joined.resolutions,
