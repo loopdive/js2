@@ -141,6 +141,7 @@ are denied. No host files, processes or executable memory are involved.
 | `pipes.c` | bounded anonymous pipes shared by guest descriptors, including across subinterpreters |
 | `modes.c` | creation masks and file permissions for the single guest user |
 | `mappings.c` | anonymous memory, independent copies and shared mappings of guest file ranges |
+| `copy-range.c` | positioned copies between regular guest files, with the same sparse and mapped contents as reads and writes |
 | `storage.c` | contiguous bytecode and file prefixes, with 4 KiB pages for distant writes and zero reads across holes |
 | `sqlite.c` | SQLite build options and the Unix VFS record locks for the private filesystem |
 | `system.c` | the rest of WASI: the time and random bits from the host, and what does not exist here |
