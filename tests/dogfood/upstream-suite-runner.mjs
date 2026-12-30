@@ -1075,10 +1075,12 @@ export async function runNative(generatedPath, source) {
 /** The parent's own limit, a test runner's above all, is too small for a package and its tests in one program. */
 const WORKER_HEAP = "--max-old-space-size=6144";
 
-function runIsolatedCompile(generatedPath, timeoutMs, workerEnv = {}) {
+function runIsolatedCompile(generatedPath, timeoutMs, workerEnv = {}, { privateFs = false, largeGraph = false } = {}) {
   return new Promise((resolve) => {
     const workerPath = new URL("./upstream-suite-compile-worker.mjs", import.meta.url);
-    const args = [...process.execArgv, WORKER_HEAP, fileURLToPath(workerPath), generatedPath];
+    const heap = largeGraph ? "--max-old-space-size=8192" : WORKER_HEAP;
+    const args = [...process.execArgv, heap, fileURLToPath(workerPath), generatedPath];
+    if (privateFs) args.push("--private-fs");
     const child = spawn(process.execPath, args, {
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, ...workerEnv },
@@ -1175,6 +1177,8 @@ export async function compileAndRunUpstreamModule({
   nativeSource = source,
   timeoutMs = 180_000,
   workerEnv,
+  privateFs = false,
+  largeGraph = false,
 }) {
   mkdirSync(dirname(generatedPath), { recursive: true });
   // (#7013) The standalone lane compiles the same module plus a numeric
@@ -1190,7 +1194,7 @@ export async function compileAndRunUpstreamModule({
     return { native: { fatal: errorText(error), count: 0, names: [], statuses: [] }, compile: null, wasm: null };
   }
 
-  const isolated = await runIsolatedCompile(generatedPath, timeoutMs, workerEnv);
+  const isolated = await runIsolatedCompile(generatedPath, timeoutMs, workerEnv, { privateFs, largeGraph });
   return { native, ...isolated };
 }
 

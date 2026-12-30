@@ -157,7 +157,7 @@ then compares its result with the same operation in native Node.
 | **moment upstream suite**               | #3995 | `moment.js`               | pinned original QUnit callbacks; complete core/locale inventory tracked       |
 | **stylelint upstream suite**            | #3995 | `lib/utils/*.mjs`         | pinned original utility-unit callbacks; complete `lib/**/__tests__` inventory tracked |
 | **three upstream suite**                | #3995 | `src/math/MathUtils.js`   | pinned original QUnit module; complete `test/unit/src` inventory tracked      |
-| **jsdom upstream suite**                | #3995 | `lib/jsdom/virtual-console.js` | pinned original VirtualConsole callbacks; complete `test/api` inventory tracked |
+| **jsdom upstream suite**                | #4299 | VirtualConsole and JSDOMDispatcher | 13 original callbacks across two files in the pinned `test/api` inventory |
 | **styled-components upstream suite**    | #3995 | `src/utils/*.ts`        | pinned original utility callbacks; complete source-unit inventory tracked |
 | **webpack upstream suite**              | #3995 | `lib/util/*.js`         | pinned original utility callbacks; complete top-level unit inventory tracked |
 | **jest upstream suite**                 | #3995 | `jest-get-type/src/index.ts` | pinned original get-type callbacks; complete monorepo unit inventory tracked |
@@ -444,9 +444,16 @@ be mistaken for ESLint's whole suite.
 
 ## jsdom (#3995)
 
-`jsdom`'s published npm tarball omits its upstream Mocha/Web Platform Tests, so
-there is no honest upstream-suite denominator to report from the fixture alone.
-The package-entry catalog harness still compiles the real `lib/api.js` graph,
+The npm tarball omits jsdom's upstream tests. Run
+`pnpm run dogfood:jsdom-upstream-suite` to check the pinned jsdom v30.0.1
+sources against the published modules. Of 318 static registration sites
+in 17 files, the adapter selects six VirtualConsole cases and all seven
+async tests in `test/api/resources-dispatcher.js`. The latter exercise the
+published JSDOMDispatcher with the original test transport and tough-cookie.
+Each file runs independently, so a failed dispatcher build leaves the console
+results visible. The other 305 sites remain deferred.
+
+The package-entry catalog harness separately compiles the real `lib/api.js` graph,
 with the installed pnpm importer context wired into the extracted fixture. The
 API workload adds a small consumed DOM check (selector text, list cardinality,
 and serialized markup) and compares the primitive count with native `JSDOM`:

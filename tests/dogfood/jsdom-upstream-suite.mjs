@@ -1,4 +1,4 @@
-// jsdom 30.0.1 original VirtualConsole API slice against the pinned npm tarball.
+// jsdom 30.0.1 original VirtualConsole and JSDOMDispatcher tests against the pinned npm tarball.
 
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -12,6 +12,7 @@ import {
   UPSTREAM_TEST_SHIM,
   cliUpstreamHarness,
   compileAndRunUpstreamModule,
+  runUpstreamFile,
   summarizeUpstreamRuns,
   writeUpstreamReport,
 } from "./upstream-suite-runner.mjs";
@@ -49,7 +50,7 @@ function extractSelectedTests(source, filePath, selectedNames) {
   return selectedNames.map((name) => selected.get(name)).join("\n");
 }
 
-function transformJsdomTest(source, filePath, generatedPath, packageRoot, selectedNames) {
+function transformVirtualConsole(source, filePath, generatedPath, packageRoot, selectedNames) {
   const implementationPath = join(packageRoot, "package", "lib", "jsdom", "virtual-console.js");
   const callbacks = extractSelectedTests(source, filePath, selectedNames);
   const assertionShim = String.raw`
@@ -67,6 +68,49 @@ const assert = {
   return `import VirtualConsole from ${JSON.stringify(moduleSpecifier(dirname(generatedPath), implementationPath))};\n${assertionShim}\n${callbacks}`;
 }
 
+// Keep the entire describe block and both helpers, including the upstream mock
+// transport. Only the test prelude and path to the published package change.
+function transformDispatcher(source) {
+  const start = source.indexOf('const toughCookie = require("tough-cookie");');
+  const implementation = 'require("../../lib/jsdom/browser/resources/jsdom-dispatcher.js")';
+  if (start < 0 || !source.slice(start).includes(implementation))
+    throw new Error("[dogfood] jsdom dispatcher imports changed in the pinned source");
+  // The standalone assert shim also exports loose equal/deepEqual. Bind the
+  // strict functions explicitly to match the upstream node:assert/strict.
+  return `import { strictEqual, deepStrictEqual, ok } from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const assert = { equal: strictEqual, deepEqual: deepStrictEqual, ok };
+${source.slice(start).replace(implementation, implementation.replace("../../lib/", "../../package/lib/"))}`;
+}
+
+const DISPATCHER = "test/api/resources-dispatcher.js";
+
+function compileTimeout(file) {
+  return file === DISPATCHER ? 900_000 : 240_000;
+}
+
+export function jsdomProgram(suite, filePath, packageRoot) {
+  const file = suite.relativePath(filePath);
+  const input = readFileSync(filePath, "utf-8");
+  const dispatcher = file === DISPATCHER;
+  // A sibling of package/ resolves tough-cookie from jsdom's own dependency directory.
+  const generatedPath = join(dispatcher ? packageRoot : GENERATED_ROOT, file.replace(/\.js$/, ".ts"));
+  const transformed = dispatcher
+    ? transformDispatcher(input)
+    : transformVirtualConsole(input, filePath, generatedPath, packageRoot, suite.pin.virtualConsoleTests);
+  return {
+    generatedPath,
+    source: `${UPSTREAM_TEST_SHIM}\n${transformed}\n${UPSTREAM_TEST_EXPORTS}`,
+    workerEnv: dispatcher ? { DOGFOOD_PLATFORM: "node" } : undefined,
+    // Loading the real dispatcher also loads the complete HTTP implementation.
+    privateFs: dispatcher,
+    largeGraph: dispatcher,
+    timeoutMs: compileTimeout(file),
+  };
+}
+
 export async function runHarness({ quiet = false } = {}) {
   const log = quiet ? () => {} : (...values) => console.log(...values);
   const packageSetup = setupNpmCompatCatalogPackage("jsdom");
@@ -76,17 +120,13 @@ export async function runHarness({ quiet = false } = {}) {
   log(`[dogfood] jsdom@${packageSetup.version} upstream ${suite.pin.tag} (${suite.pin.commit.slice(0, 12)})`);
   for (const filePath of suite.selectedPaths) {
     const file = suite.relativePath(filePath);
-    const generatedPath = join(GENERATED_ROOT, file.replace(/\.js$/, ".ts"));
-    const transformed = transformJsdomTest(
-      readFileSync(filePath, "utf-8"),
-      filePath,
-      generatedPath,
-      packageSetup.root,
-      suite.pin.selectedTests,
+    const run = await runUpstreamFile(
+      file,
+      () => compileAndRunUpstreamModule(jsdomProgram(suite, filePath, packageSetup.root)),
+      { timeoutMs: compileTimeout(file) + 30_000 },
     );
-    const source = `${UPSTREAM_TEST_SHIM}\n${transformed}\n${UPSTREAM_TEST_EXPORTS}`;
-    const result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
-    runs.push({ file, result });
+    runs.push(run);
+    const { result } = run;
     log(
       `[dogfood] ${file}: ${result.native.statuses.filter(Boolean).length}/${result.native.count} native; ` +
         `${result.wasm?.statuses.filter(Boolean).length ?? 0}/${result.native.count} Wasm`,
@@ -100,8 +140,8 @@ export async function runHarness({ quiet = false } = {}) {
     selectedFiles: suite.pin.selectedFiles,
     runs,
   });
-  report.extraction.callbacksSelected = suite.pin.selectedTests.length;
-  report.extraction.callbacksDeferred = suite.pin.registrationSites - suite.pin.selectedTests.length;
+  report.extraction.callbacksSelected = suite.pin.selectedRegistrationSites;
+  report.extraction.callbacksDeferred = report.extraction.deferredRegistrations;
   writeUpstreamReport(REPORT_PATH, report);
   log(`[dogfood] ${report.summary.headline}; ${report.extraction.callbacksDeferred} upstream registrations deferred`);
   log(`[dogfood] report → ${REPORT_PATH}`);

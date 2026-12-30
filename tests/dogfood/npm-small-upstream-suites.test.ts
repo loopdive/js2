@@ -84,6 +84,8 @@ describe("small npm package upstream suites", () => {
       commit: "6584485f094d5b271553005b68804c93a455c002",
       testFileCount: 17,
       registrationSites: 318,
+      selectedFiles: ["test/api/virtual-console.js", "test/api/resources-dispatcher.js"],
+      selectedRegistrationSites: 13,
     });
     expect(pin("styled-components")).toMatchObject({
       tag: "styled-components@6.4.4",
@@ -245,20 +247,32 @@ describe("small npm package upstream suites", () => {
   });
 
   const jsdomHeavy = process.env.DOGFOOD_JSDOM_UPSTREAM_SUITE === "1" ? it : it.skip;
-  jsdomHeavy("runs jsdom's selected original VirtualConsole callbacks", { timeout: 600_000 }, async () => {
+  jsdomHeavy("runs the original VirtualConsole and dispatcher tests separately", { timeout: 1_260_000 }, async () => {
     const report = await run("jsdom");
     expect(report.extraction).toMatchObject({
       filesSeen: 17,
-      filesSelected: 1,
-      filesDeferred: 16,
-      testsRegistered: 6,
-      nativePassed: 6,
+      filesSelected: 2,
+      filesDeferred: 15,
+      testsRegistered: 13,
+      nativePassed: 13,
       nativeFailed: 0,
-      callbacksSelected: 6,
-      callbacksDeferred: 312,
+      callbacksSelected: 13,
+      callbacksDeferred: 305,
+      deferredRegistrations: 305,
+      filesWithoutResult: 0,
     });
-    expect(report.compile.modules).toBe(1);
-    expect(report.results).toMatchObject({ scored: 6, passed: 6, failed: 0, runtimeFailed: 0 });
+    expect(report.compile).toMatchObject({ modules: 2, succeeded: 2, validated: 2 });
+    for (const detail of report.compile.details) {
+      expect(detail).toMatchObject({ nativeError: null, runtimeError: null });
+    }
+    expect(report.results).toMatchObject({ scored: 13, executed: 13, passed: 13, failed: 0, runtimeFailed: 0 });
+    const testsFor = (file: string) => report.results.tests.filter((test: { file: string }) => test.file === file);
+    const consoleTests = testsFor("test/api/virtual-console.js");
+    expect(consoleTests).toHaveLength(6);
+    for (const test of consoleTests) expect(test.status).toBe("passed");
+    const dispatcherTests = testsFor("test/api/resources-dispatcher.js");
+    expect(dispatcherTests).toHaveLength(7);
+    for (const test of dispatcherTests) expect(test.status).toBe("passed");
   });
 
   const styledComponentsHeavy = process.env.DOGFOOD_STYLED_COMPONENTS_UPSTREAM_SUITE === "1" ? it : it.skip;
