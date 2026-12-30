@@ -101,7 +101,11 @@ function editScan(loop: NeutralInstr, character: number, depth: number, tests: N
       get(offset.index),
       get(cursorRead.index),
       { op: "i32.add" },
-      { op: "sequence.get_unsigned", type: load.type },
+      {
+        op: "sequence.get_unsigned",
+        type: load.type,
+        ...(load.inBounds ? { inBounds: true } : {}),
+      },
     ])
   )
     return;
@@ -359,8 +363,16 @@ export function asciiClassTables(mod: PhysicalModuleStorage<NeutralInstr>) {
       }),
     );
     const scratch = arity + fn.locals.length;
-    const classTable: NeutralInstr = { op: "global.get", index: classes.global };
-    const loadClass: NeutralInstr = { op: "sequence.get_unsigned", type: classes.type };
+    const classTable: NeutralInstr = {
+      op: "global.get",
+      index: classes.global,
+    };
+    // Both action and the no-skip edge check this character against the immutable table length.
+    const loadClass: NeutralInstr = {
+      op: "sequence.get_unsigned",
+      type: classes.type,
+      inBounds: true,
+    };
     // Keep the UTF-16 rejection edge independent of the table load.
     // The pair loop is nested one block deeper than the scalar tail.
     const action = (depth: number): NeutralInstr[] => [

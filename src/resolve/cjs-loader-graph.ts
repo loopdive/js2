@@ -43,6 +43,7 @@ import type { ModuleResolver } from "../resolve.js";
 import { isWorkerThreadsModule } from "../shared/contracts/thread-host.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
+import { DependencyFilenames } from "./dependency-filenames.js";
 import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { hasNoWrapperReturn, type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
@@ -108,6 +109,8 @@ interface ProgramKind extends Pick<NodeImportOptions, "privateFs"> {
 }
 
 class CjsLoaderGraph {
+  readonly dependencies?: DependencyFilenames;
+  private readonly guestPaths?: ReturnType<typeof projectGuestPaths>;
   /** Every module, those made for a file included, after what it imports. */
   readonly files = new Map<string, string>();
   private readonly imports = new Map<string, ReadonlyMap<string, string>>();
@@ -122,11 +125,16 @@ class CjsLoaderGraph {
     /** The entry of a program whose exports are its own, also if it is CommonJS. */
     private readonly exportingEntry: string | undefined,
     private readonly kind: ProgramKind,
-    private readonly guestPaths: ReturnType<typeof projectGuestPaths> | undefined,
+    private readonly rootDir: string,
     /** What is known of the environment. */
     private readonly otherNames: OtherNames,
     private readonly linkEntryRequires = true,
-  ) {}
+  ) {
+    if (!resolver.browserFiles && (kind.hasSystem || kind.privateFs)) {
+      if (kind.privateFs && kind.hasProcess) this.dependencies = new DependencyFilenames();
+      this.guestPaths = projectGuestPaths(rootDir, resolver, this.dependencies);
+    }
+  }
 
   readonly canonicalize = (filePath: string): string => this.resolver.canonicalize(filePath);
   readonly getResolvedImports = (filePath: string): ReadonlyMap<string, string> =>
@@ -140,7 +148,7 @@ class CjsLoaderGraph {
   build(entry: string): { modules: CjsLoaderGraph; entryModule: string | undefined } {
     const entryModule = this.importTarget(entry);
     if (this.needsStaticEntry) {
-      return new CjsLoaderGraph(this.resolver, entry, this.kind, this.guestPaths, this.otherNames, false).build(entry);
+      return new CjsLoaderGraph(this.resolver, entry, this.kind, this.rootDir, this.otherNames, false).build(entry);
     }
     if (this.visited.has(entry)) this.emitCommonJs(entry);
     return { modules: this, entryModule };
@@ -148,26 +156,42 @@ class CjsLoaderGraph {
 
   private emitCommonJs(entry: string): void {
     const inOrder = modulesLoadedInOrder(entry, this.visited);
-    const { isCommonJs: entryIsWrapped, startsAsCommonJs } = this.visited.get(entry)!;
-    for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
-      if (!isCommonJs || isJson(filePath)) continue;
+    const first = this.visited.get(entry)!;
+    const emit = (filePath: string, paths: CommonJsLinks["paths"]) => {
+      const { source, imports, linked, loads } = this.visited.get(filePath)!;
       // Only a sole eager CommonJS file (possibly imported by an ES entry)
       // can inspect an inherited property before another user file runs.
       const freshModule =
         inOrder.has(filePath) &&
         this.visited.size === (filePath === entry ? 1 : 2) &&
-        (filePath === entry || (!entryIsWrapped && this.visited.get(entry)!.loads[0]?.target === filePath)) &&
-        this.visited.get(filePath)!.loads.length === 0;
+        (filePath === entry || (!first.isCommonJs && first.loads[0]?.target === filePath)) &&
+        loads.length === 0;
       const links = {
         linked,
-        main: startsAsCommonJs ? this.mainModule(entry, filePath) : undefined,
+        main: first.startsAsCommonJs ? this.mainModule(entry, filePath) : undefined,
         freshModule,
-        paths: this.guestPaths?.(filePath, source.text),
+        paths,
       };
       const text = inOrder.has(filePath)
         ? evaluatedCommonJs(source, links)
         : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
       this.files.set(filePath, text);
+    };
+    // Local wrappers reserve their require.resolve answers before dependencies get names.
+    // Replacing an existing entry in files keeps the original module order.
+    const external: string[] = [];
+    for (const [filePath, { source, isCommonJs }] of this.visited) {
+      if (!isCommonJs || isJson(filePath)) continue;
+      const paths = this.guestPaths?.(filePath, source.text);
+      if (this.dependencies && !paths) external.push(filePath);
+      else emit(filePath, paths);
+    }
+    if (!this.dependencies) return;
+    const seeded = typeof this.kind.privateFs === "object" ? Object.keys(this.kind.privateFs) : [];
+    this.dependencies.assign(this.canonicalize(this.rootDir), this.visited, seeded);
+    for (const filePath of external) {
+      const filename = this.dependencies.names.get(filePath);
+      emit(filePath, filename ? { filename, resolve: () => undefined } : undefined);
     }
   }
 
@@ -181,9 +205,9 @@ class CjsLoaderGraph {
   }
 
   /** The module that `import … from` the file reaches. */
-  private importTarget(filePath: string): string | undefined {
+  private importTarget(filePath: string, importedAs?: string): string | undefined {
     if (isPythonFile(filePath)) return this.addPython(filePath);
-    const file = this.visit(filePath);
+    const file = this.visit(filePath, importedAs);
     if (!file?.isCommonJs) return file && filePath;
     return this.addModule(importedCommonJsName(filePath), filePath, () =>
       commonJsFacade(MADE_FOR, this.exportNames(filePath)),
@@ -238,8 +262,8 @@ class CjsLoaderGraph {
   }
 
   /** Adds the file after what it imports; a file reached again on the way there is left to the visit under way. */
-  private visit(filePath: string): LoadedFile | undefined {
-    const file = this.load(filePath);
+  private visit(filePath: string, importedAs?: string): LoadedFile | undefined {
+    const file = this.load(filePath, importedAs);
     if (!file || this.visited.has(filePath)) return file;
     // The entry is already in visited when we reach a dependency. Only the
     // selected graph should resolve ES imports and report their diagnostics.
@@ -289,10 +313,11 @@ class CjsLoaderGraph {
           ? this.resolver.resolveRequireInModule(from, filePath)
           : this.resolver.resolve(from, filePath, "esm-import"),
       );
-      const module = target === null ? undefined : this.importTarget(target);
+      if (target === null) continue;
+      const module = this.importTarget(target, specifier);
       if (module === undefined) continue;
       imports.set(specifier, module);
-      if (this.visited.has(target!)) loads.push({ target: target!, leading: true });
+      if (this.visited.has(target)) loads.push({ target, leading: true });
     }
   }
 
@@ -337,7 +362,7 @@ class CjsLoaderGraph {
     const modules = new Map<string, string | null>();
     for (const specifier of requiredSpecifiers(uses)) {
       const target = this.resolveRequire(specifier, filePath);
-      if (target !== null && this.load(target)) modules.set(specifier, target);
+      if (target !== null && this.load(target, specifier)) modules.set(specifier, target);
       else if (this.supplies(specifier) || linksVm(specifier, source)) modules.set(specifier, null);
     }
     return modules;
@@ -359,9 +384,12 @@ class CjsLoaderGraph {
     }
   }
 
-  private load(filePath: string): LoadedFile | undefined {
+  /** Only a linked import or require supplies a name. The re-export lexer can also visit shadowed calls. */
+  private load(filePath: string, linkedAs?: string): LoadedFile | undefined {
     if (!this.loaded.has(filePath)) this.loaded.set(filePath, this.loadNew(filePath));
-    return this.loaded.get(filePath);
+    const file = this.loaded.get(filePath);
+    if (file && linkedAs) this.dependencies?.resolved(linkedAs, filePath);
+    return file;
   }
 
   private loadNew(filePath: string): LoadedFile | undefined {
@@ -435,10 +463,8 @@ export function resolveCjsLoaderGraph(
 ): KeyedProjectGraph {
   const { exportsEntry, hasSystem, hasProcess } = kind;
   const entry = resolver.canonicalize(entryFile);
-  const paths =
-    (hasSystem || kind.privateFs) && !resolver.browserFiles ? projectGuestPaths(rootDir, resolver) : undefined;
   const graphWith = (otherNames: OtherNames) =>
-    new CjsLoaderGraph(resolver, exportsEntry ? entry : undefined, kind, paths, otherNames).build(entry);
+    new CjsLoaderGraph(resolver, exportsEntry ? entry : undefined, kind, rootDir, otherNames).build(entry);
   let built = graphWith(hasSystem ? "unknown" : "absent");
   // Only the whole graph tells, and few programs do.
   if (hasProcess && !hasSystem && [...built.modules.files.values()].some(mayChangeEnvironment))
@@ -446,5 +472,5 @@ export function resolveCjsLoaderGraph(
   const { modules, entryModule } = built;
   const graph = keyedProjectGraph(modules.files, rootDir, modules);
   if (entryModule !== undefined) graph.fileKeys.set(entry, graph.fileKeys.get(entryModule)!);
-  return graph;
+  return modules.dependencies?.names.size ? { ...graph, dependencyFilenames: modules.dependencies.names } : graph;
 }

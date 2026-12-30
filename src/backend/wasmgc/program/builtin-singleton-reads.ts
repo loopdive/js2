@@ -185,6 +185,7 @@ function readWriter(code: PackedCode, state: number, allocate: (slot: LocalDef) 
 export function readBuiltinsInPlace<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: Packed<M>,
   slots: Sites,
+  closed: M["functions"],
 ): Packed<M> {
   if (mod.imports.length || mod.globals[slots.state]?.type.kind !== "i32") return mod;
   const { code } = mod;
@@ -202,7 +203,7 @@ export function readBuiltinsInPlace<M extends PhysicalModuleStorage<NeutralInstr
     code.is(row - 1, "i32.ne") &&
     isReady(code, row - 2) &&
     code.is(row - 3, "global.get", slots.state);
-  const ownData = builtinOwnData(mod, types, slots);
+  const ownData = builtinOwnData(mod, types, slots, closed);
   const isSought = code.holding((row) => !!readerOf(row));
   const functions = mod.functions.map((fn, index) => {
     const isOfProgram = slots.program.has(index);

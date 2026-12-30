@@ -75,13 +75,14 @@ const cases = {
 };
 
 describe("#10492 computed own-property names", () => {
-  it("uses the table for plain names and the full operation for a numeric key", async () => {
+  it("uses ordinary tables even for empty and digit names but defers numbers and array indices", async () => {
     const source =
       ask +
       `
-      var o = { id: 1, items: null, 2: 3 };
-      for (var k of ["id", "items", "missing", 2]) check(o, k);
-      if (out !== "yyny") throw 1;`;
+      var o = { id: 1, items: null, "2": 3, "": 4 };
+      for (var k of ["id", "items", "missing", "2", "", "1x", 2]) check(o, k);
+      check([1,,3], "2");
+      if (out !== "yynyynyy") throw 1;`;
     const emission = vi.spyOn(emitter, "emitBinary");
     try {
       const result = await compileAfterRpc(source, runnerOptions());
@@ -96,8 +97,8 @@ describe("#10492 computed own-property names", () => {
       const wasm = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
       const e = new WebAssembly.Instance(wasm).exports;
       (e.__module_init as () => void)();
-      expect((e["try-array-has-own"] as WebAssembly.Global).value).toBe(4);
-      expect((e["has-own"] as WebAssembly.Global).value).toBe(1);
+      expect((e["try-array-has-own"] as WebAssembly.Global).value).toBe(8);
+      expect((e["has-own"] as WebAssembly.Global).value).toBe(2);
     } finally {
       emission.mockRestore();
     }

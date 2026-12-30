@@ -2,9 +2,8 @@
 /** The body of a function once more, for a second version of it. */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irValueTypes } from "../analysis/value-types.js";
-import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { type AllocSiteRegistry, forkAllocInInstr } from "../analysis/alloc-registry.js";
 import { mapArray, mapNestedBuffers, type IrBlock, type IrFunction, type IrInstr, type IrSiteId } from "../nodes.js";
-import { forkAllocInInstr } from "./alloc-discipline.js";
 
 /** valueCount is the next free id. Earlier passes can leave holes, and
  * the code size budget counts the definitions left in this body. */

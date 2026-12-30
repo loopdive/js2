@@ -59,7 +59,7 @@ To exercise the current source, run this from the repository root after
 `pnpm install`.
 
 ```bash
-node --import tsx src/cli.ts examples/deno-loader/modules/greet.ts -o .tmp/deno
+node --import tsx src/cli.ts examples/deno-loader/modules/greet.ts --target standalone -o .tmp/deno
 ```
 
 Use the [generated loader](../../docs/getting-started.md#pass-strings-arrays-and-objects)

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { UNDEF_F64_BITS } from "../../../shared/contracts/f64-value-markers.js";
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 
@@ -57,22 +58,36 @@ export function buildUnboxNumberLocals(): LocalDef[] {
 
 /**
  * Returns the Number of the value that `loadAny` pushes as an `anyref` where it is one of a Number's two carriers, the
- * small integer (#3673) and the boxed double; any other value falls through.
+ * small integer (#3673) and the boxed double. Other values fall through. Projection returns a hit flag before the
+ * payload. An optional read ("plain" or "quiet") must also let the boxed undefined marker fall through.
  */
-function returnNumberCarriers(boxNumStructIdx: number, loadAny: () => NeutralInstr[]): NeutralInstr[] {
-  const ifHeld = (typeIdx: number, read: NeutralInstr[]): NeutralInstr[] => [
+export function returnNumberCarriers(
+  boxNumStructIdx: number,
+  loadAny: () => NeutralInstr[],
+  result: "number" | "projection" | "plain" | "quiet" = "number",
+): NeutralInstr[] {
+  const hit: NeutralInstr[] = result === "projection" ? [{ op: "i32.const", value: 1 }] : [];
+  const ifHeld = (type: number, read: NeutralInstr[]): NeutralInstr[] => [
     ...loadAny(),
-    { op: "object.is", type: typeIdx },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [...loadAny(), { op: "object.as", type: typeIdx }, ...read, { op: "return" }],
-    },
+    { op: "object.is", type },
+    { op: "if", blockType: { kind: "empty" }, then: [...hit, ...read, { op: "return" }] },
   ];
-  return [
-    ...ifHeld(SMALL_INTEGER, [{ op: "integer.unbox" }, { op: "f64.convert_i32_s" }]),
-    ...ifHeld(boxNumStructIdx, [{ op: "record.get", type: boxNumStructIdx, field: 0 }]),
-  ];
+  const payload = (type: number): NeutralInstr[] => [...loadAny(), { op: "object.as", type }];
+  const integer: NeutralInstr[] = [...payload(SMALL_INTEGER), { op: "integer.unbox" }, { op: "f64.convert_i32_s" }];
+  const double: NeutralInstr[] = [...payload(boxNumStructIdx), { op: "record.get", type: boxNumStructIdx, field: 0 }];
+  const number: NeutralInstr[] = [];
+  if (result === "plain" || result === "quiet") {
+    number.push(
+      ...double,
+      { op: "i64.reinterpret_f64" },
+      { op: "i64.const", value: UNDEF_F64_BITS },
+      { op: "i64.eq" },
+      { op: "br_if", depth: 0 },
+    );
+  }
+  number.push(...double);
+  if (result === "quiet") number.push({ op: "f64.const", value: -0 }, { op: "f64.add" });
+  return [...ifHeld(SMALL_INTEGER, integer), ...ifHeld(boxNumStructIdx, number)];
 }
 
 /** Returns `null`'s 0, and leaves any other value in local 1 as an `anyref`. */

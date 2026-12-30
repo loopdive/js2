@@ -389,6 +389,11 @@ const linearResults = new WeakMap<
   CompileResult,
   { readonly linear: CompileResult; readonly lacks: ReadonlySet<LinearOnlyStep> }
 >();
+/** The shared emission for comparisons of the same IR. Keep track of any independent-build optimizations it lacks. */
+export function sharedLinearEmission(result: CompileResult) {
+  const paired = linearResults.get(result);
+  return paired && { result: paired.linear, omittedSteps: [...paired.lacks] };
+}
 /**
  * (#9668) The program of `result`, compiled with `besideLinear`, for linear memory: what a compile with
  * `target: "linear"` and `laneWidth` answers. Undefined where such a compile goes another way, so it has to be made.

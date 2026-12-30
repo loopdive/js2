@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 #include "copy-range.h"
 #include "files.h"
+#include "streams.h"
 #include "tree.h"
 
 #include <errno.h>
 #include <stdlib.h>
-
-#ifdef __wasm_atomics__
-#include "streams.h"
-#endif
 
 static ssize_t fail(int error) {
   errno = error;
@@ -23,9 +20,7 @@ static void advance(off_t *explicit_offset, uint64_t *shared, size_t bytes) {
 // One bounded transfer per call, as allowed by copy_file_range. Use the same
 // positioned I/O as readv and writev, including sparse data and shared mappings.
 ssize_t copy_file_range(int in, off_t *source, int out, off_t *dest, size_t count, unsigned flags) {
-#ifdef __wasm_atomics__
   JS2_DESCRIPTORS();
-#endif
   if (flags || (source && *source < 0) || (dest && *dest < 0)) return fail(EINVAL);
   struct js2_range src, dst;
   int error = js2_range_for(in, false, &src);

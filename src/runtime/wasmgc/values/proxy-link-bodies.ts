@@ -268,9 +268,6 @@ export function inheritsFromProxy(
 ): NeutralInstr[] {
   const start: NeutralInstr[] = [get(value), { op: "value.to_object" }];
   return [
-    { op: "global.get", index: d.linked },
-    { op: "i32.eqz" },
-    when(answer(0)),
     ...skipFunctions(d, value),
     ...start,
     { op: "object.is", type: d.objectTypeIdx },

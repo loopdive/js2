@@ -21,7 +21,9 @@ npm install -g @loopdive/js2
 js2wasm --version
 ```
 
-`js2wasm` is the command and `@loopdive/js2` is the npm package. If the
+The npm package `@loopdive/js2` provides two commands. This guide uses `js2wasm`
+to build WebAssembly. In this checkout, `js2` builds a [native executable](cli.md#--native)
+by default and requires clang 15 or newer. If the
 compiler cannot find the optional optimizer, it can still emit a module.
 See [optimization flags](cli.md#optimization-flags) for installation choices.
 

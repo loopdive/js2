@@ -100,6 +100,33 @@ function inheritedData(d: WideLayout, at: TableLocals) {
   };
 }
 
+const firstSlot = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
+  get(KEY),
+  objectAs(d.hashedString),
+  hashOf(d),
+  get(at.mask),
+  and,
+];
+
+/** A wide record publishes its table only after retiring its shape. A miss can
+ * still be a live record, a collision or an accessor, so leave all inputs alone. */
+export function firstTableRead(d: WideLayout) {
+  const { at, locals } = localSlotTable(3, tableLocals(d));
+  const body = block([
+    get(OBJECT),
+    objectIs(d.object),
+    eqz,
+    miss,
+    get(OBJECT),
+    objectAs(d.object),
+    set(at.owner),
+    ...loadTable(d, at),
+    ...liveField(d, { map: at.map, cell: at.entry }, KEY, miss, firstSlot(d, at)),
+    { op: "return" },
+  ]);
+  return { locals, body };
+}
+
 /** The two alternatives in the literal reader share the same scratch locals. */
 export function tableKeyRead(d: WideLayout, first: number) {
   const { at, locals } = localSlotTable(first, tableLocals(d));
@@ -132,11 +159,7 @@ export function tableKeyRead(d: WideLayout, first: number) {
       objectIs(d.object),
       ifEmpty<NeutralInstr>([get(OBJECT), objectAs(d.object), set(at.owner)], functionTable),
       ...loadTable(d, at),
-      get(KEY),
-      objectAs(d.hashedString),
-      hashOf(d),
-      get(at.mask),
-      and,
+      ...firstSlot(d, at),
       set(at.slot),
       searchTable(d, at, [
         ...flagsAre(d, at, flags.accessor | flags.tombstone, 0, GENERAL),

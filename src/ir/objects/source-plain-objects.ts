@@ -20,6 +20,7 @@ import {
   PRIMITIVE_OBJECT_CONSTRUCTORS,
   type PrimitiveObjectConstructor,
 } from "../../runtime/contracts/primitive-object-constructors.js";
+import { objectUseSurvey } from "./object-static-uses.js";
 import { functionPrototypeSurvey } from "./function-prototypes.js";
 import { hasArgumentsFrame, materializesStableArguments, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import {
@@ -52,7 +53,7 @@ import {
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
-import { computedReadKey } from "../realm/realm-member-writes.js";
+import { computedReadKey, writesMember } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
@@ -67,7 +68,6 @@ import {
 } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
 import {
-  nativeObjectStaticCall,
   objectTagCallReceiver,
   realmReceiverRead,
   type RealmGlobals,
@@ -82,7 +82,6 @@ import {
   COLLECTION_ITERATOR_KINDS,
   GLOBALS_HELD_UNSTORED,
   HELD_GLOBALS,
-  HELD_OBJECT_STATICS,
   isGatedIteratorName,
   isLazyIteratorName,
   PROTOTYPE_METHOD_NAMES,
@@ -128,12 +127,10 @@ import {
   DESCRIPTORS_READ,
   isInertIntrinsicUse,
   isObjectConstructor,
-  sourceLetsIntrinsicEscape,
 } from "../../shared/intrinsic-prototype-writes.js";
 import {
   GLOBAL_FUNCTION_IDS,
   accessesBigIntElement,
-  OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
   isStringHtmlMethod,
   REGEXP_COMPILE_METHOD,
@@ -369,17 +366,6 @@ function readsUnknownName(object: ts.Node): boolean {
   const key = computedReadKey(object.parent);
   if (key === undefined || key === object || ts.isStringLiteralLike(key)) return false;
   return !ts.isNumericLiteral(key) && symbolMember(key) === undefined;
-}
-
-/** (#8812) Whether `node` is the object of a member written or deleted there (`Object.extend = f`, `(Math).pow = f`). */
-function isWrittenObject(node: ts.Identifier): boolean {
-  const use = outermostParenthesized(node);
-  const access = use.parent;
-  return (
-    (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) &&
-    access.expression === use &&
-    occurrenceIsWriteTarget(access)
-  );
 }
 
 /**
@@ -810,7 +796,6 @@ export function programObjects(
   let rootless = lane.moduleNamespaces === true;
   let readsDescriptors = readsGlobal("Object") || readsGlobal("Reflect");
   let mathOwnProperties = readsGlobal("Math");
-  let foldsObjectStatic = false;
   let withEnvironment = false;
   const [memberNames, lazyIteratorNames] = [new Set<string>(), new Set<string>()];
   let [storesAccessor, namesArrayIterationKind] = [false, false];
@@ -829,11 +814,9 @@ export function programObjects(
   const realmFamilies = new Set<RealmFamily>();
   const methodNames = methodNameSurvey(realmFamilies);
   const wrappers = new Set<PrimitiveObjectConstructor>();
-  const realmRead = realmReader(globals, isolatedSymbolBinding, () => {
-    foldsObjectStatic = true;
-  });
-  const isFoldedTagName = foldedTagNameTest(globals);
   const objects = objectUseSurvey(readsGlobal("Object"), wrappers);
+  const realmRead = realmReader(globals, isolatedSymbolBinding, objects.folded);
+  const isFoldedTagName = foldedTagNameTest(globals);
   const madeFunctions: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
@@ -873,7 +856,7 @@ export function programObjects(
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
       // property is observed, or the direct pow member is replaced.
       if (read.object.family === "math")
-        mathOwnProperties ||= read.member !== "pow" || isWrittenObject(node as ts.Identifier);
+        mathOwnProperties ||= read.member !== "pow" || writesMember(node as ts.Identifier);
     }
     for (const family of writtenFamilies(node, globals)) realmFamilies.add(family);
     if (lane.generatorObjects) {
@@ -986,8 +969,10 @@ export function programObjects(
   methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
   if (readsString) methodNames.stringStatics.forEach((name) => methodValues.add(name));
   holdPrimitiveWrappers(wrappers, methodValues, realmFamilies.has("object"));
-  const escapes = readsGlobal("Object") || sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
-  const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
+  const { mutableObjectStatics, escapes, heldStatics } = objects.finish(
+    sourceFiles,
+    handsOnConstructor || (computedRead && lane.needs?.computedObjectStatic === true),
+  );
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   if (heldStatics.has("assign")) wrappers.add("String");
   const symbols = reachableSymbols(sourceFiles, { namesSymbol, readsGlobal, realmFamilies });
@@ -1054,7 +1039,7 @@ export function programObjects(
     globalObject,
     realmFamilies,
     mathOwnProperties,
-    mutableObjectStatics: readsObjectValue && !foldsObjectStatic,
+    mutableObjectStatics,
     wrappers,
     mayHoldStringObjects,
     staticValues: heldStatics,
@@ -1437,51 +1422,6 @@ function reserveArrayWrappers(
     for (const name of PRIMITIVE_OBJECT_CONSTRUCTORS)
       if (name !== "String" || methodValues.has("concat") || borrowsForString()) wrappers.add(name);
   }
-}
-
-function objectUseSurvey(readsObjectValue: boolean, wrappers: Set<PrimitiveObjectConstructor>) {
-  // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
-  const survey = { staticValues: new Set<string>(), readsObjectValue, localRecords: false, fixedDataSites: 0, note };
-  function note(node: ts.Node, read: RealmRead | undefined) {
-    survey.localRecords ||= ts.isObjectLiteralExpression(node) && !!ts.findAncestor(node, ts.isFunctionLike);
-    if (read?.ctor?.family === "object") {
-      const identifier = node as ts.Identifier;
-      survey.readsObjectValue ||= !isInertIntrinsicUse(identifier) || isWrittenObject(identifier);
-      objectWraps(identifier).forEach((kind) => wrappers.add(kind));
-      if (read.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) survey.staticValues.add(read.member);
-    }
-    if (!ts.isCallExpression(node)) return;
-    const name = nativeObjectStaticCall(node, () => true)?.name;
-    if (name === "freeze" || name === "defineProperty" || name === "defineProperties") survey.fixedDataSites++;
-    if (name === "assign" && mayAssignToString(node)) wrappers.add("String");
-    return name;
-  }
-  return survey;
-}
-
-// (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
-function objectWraps(node: ts.Identifier): readonly PrimitiveObjectConstructor[] {
-  const site = node.parent;
-  if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
-  const [argument] = site.arguments ?? [];
-  if (argument === undefined) return [];
-  if (ts.isStringLiteralLike(argument)) return [OBJECT_OF_PRIMITIVE.string];
-  if (ts.isBigIntLiteral(argument)) return [OBJECT_OF_PRIMITIVE.bigint];
-  if (ts.isNumericLiteral(argument)) return [OBJECT_OF_PRIMITIVE.number];
-  if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
-    return [OBJECT_OF_PRIMITIVE.boolean];
-  return PRIMITIVE_OBJECT_CONSTRUCTORS;
-}
-
-/** (#8624) Whether `Object.assign(target, …)` may answer a String object: only syntax tells that `target` is no string. */
-function mayAssignToString({ arguments: [target] }: ts.CallExpression): boolean {
-  return !(
-    target === undefined ||
-    ts.isObjectLiteralExpression(target) ||
-    ts.isArrayLiteralExpression(target) ||
-    ts.isNewExpression(target) ||
-    ts.isFunctionLike(target)
-  );
 }
 
 /**

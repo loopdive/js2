@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // The prefix stays contiguous for packaged files, compiled bytecode and ordinary sequential writes.
-// The first distant write fixes the prefix length until all sparse pages have been truncated.
+// Sparse pages and immutable appends fix the prefix until that storage has been truncated.
 #include "storage.h"
+#include "blocks.h"
+#include "paths.h"
 #include "mappings.h"
 #include "files.h"
 
@@ -54,6 +56,7 @@ void js2_truncate(struct inode *file, uint64_t size) {
     memset(file->data + file->size, 0, end - file->size);
   }
   if (size < file->size && file->pages) shrink_pages(file, size);
+  if (size < file->size && file->blocks) js2_shrink_blocks(file, size);
   file->size = size;
 }
 
@@ -91,6 +94,7 @@ static int reserve_pages(struct inode *file, uint64_t offset, uint64_t end) {
     else {
       items[i] = pending[--allocated];
       items[i]->start = start;
+      if (file->blocks) js2_read_blocks(file->blocks, start, items[i]->bytes, PAGE_BYTES);
     }
   }
   index->count = count + missing;
@@ -103,13 +107,13 @@ failed:
   return ENOMEM;
 }
 
-int js2_reserve_write(struct inode *file, uint64_t offset, uint32_t bytes) {
+static int reserve_write(struct inode *file, uint64_t offset, uint32_t bytes) {
   if (!bytes) return 0;
   uint64_t end = offset + bytes;
   // ftruncate can extend the logical size without allocating anything. A sequential
   // writer can still grow the contiguous prefix until a distant page is allocated.
   uint64_t prefix = file->size < file->capacity ? file->size : file->capacity;
-  if (end > file->capacity && !file->pages && offset <= prefix + PAGE_BYTES && end <= UINT32_MAX / 2) {
+  if (end > file->capacity && !file->pages && !file->blocks && offset <= prefix + PAGE_BYTES && end <= UINT32_MAX / 2) {
     uint32_t capacity = end + end / 2;
     uint8_t *data = realloc(file->data, capacity);
     if (!data) return ENOMEM;
@@ -128,7 +132,7 @@ int js2_reserve_write(struct inode *file, uint64_t offset, uint32_t bytes) {
   return 0;
 }
 
-/** A missing page reads as zeros. Writes have already reserved every affected page. */
+/** A missing page reads from immutable storage or as zeros. Writes have already reserved every affected page. */
 static void transfer(struct inode *file, uint64_t offset, uint8_t *out, const uint8_t *in, uint32_t bytes, bool mapped) {
   struct page_index *index = file->pages;
   uint32_t done = 0;
@@ -151,6 +155,7 @@ static void transfer(struct inode *file, uint64_t offset, uint8_t *out, const ui
     // A caller can pass a memoryview into the same mapped range.
     if (in) memmove(data, in + done, chunk);
     else if (data) memmove(out + done, data, chunk);
+    else if (file->blocks) js2_read_blocks(file->blocks, offset, out + done, chunk);
     else memset(out + done, 0, chunk);
     offset += chunk;
     done += chunk;
@@ -163,10 +168,33 @@ void js2_read_bytes(struct inode *file, uint64_t offset, uint8_t *out, uint32_t 
   if (split) transfer(file, offset, out, NULL, split, true);
 }
 
-void js2_write_bytes(struct inode *file, uint64_t offset, const uint8_t *in, uint32_t bytes) {
+static void write_bytes(struct inode *file, uint64_t offset, const uint8_t *in, uint32_t bytes) {
   uint32_t split = file->regions ? js2_transfer_split(file, offset, bytes, in, true) : 0;
   transfer(file, offset + split, NULL, in + split, bytes - split, true);
   if (split) transfer(file, offset, NULL, in, split, true);
+}
+
+// Only temporary files can use noncontiguous storage. The snapshotter
+// copies bytecode files directly from their contiguous buffers.
+int js2_write_buffers(struct file *entry, uint64_t offset, const __wasi_ciovec_t *parts, size_t count, uint32_t bytes) {
+  struct inode *file = entry->inode;
+  if (count == 1 && bytes >= 1024 * 1024 && offset == file->size && !file->regions &&
+      offset + bytes > file->capacity && js2_temporary_path(entry->name, entry->length)) {
+    // An earlier header may end partway through the prefix or a sparse
+    // page. These bytes take priority over the shared backing on reads.
+    const struct page_index *index = file->pages;
+    uint64_t resident = index ? index->items[index->count - 1]->start + PAGE_BYTES : file->capacity;
+    int error = js2_append_block(file, parts->buf, bytes);
+    if (error) return error;
+    js2_truncate(file, offset + bytes);
+    if (resident > offset) write_bytes(file, offset, parts->buf, resident - offset);
+    return 0;
+  }
+  int error = reserve_write(file, offset, bytes);
+  if (error) return error;
+  for (size_t i = 0; i < count; offset += parts[i++].buf_len)
+    write_bytes(file, offset, parts[i].buf, parts[i].buf_len);
+  return 0;
 }
 
 /** A writable exported view can change without a call into the filesystem. Only
@@ -178,7 +206,7 @@ int js2_write_back(struct inode *file, uint64_t offset, const uint8_t *in, uint3
     uint32_t chunk = bytes < PAGE_BYTES ? bytes : PAGE_BYTES;
     transfer(file, offset, before, NULL, chunk, false);
     if (memcmp(before, in, chunk)) {
-      int error = js2_reserve_write(file, offset, chunk);
+      int error = reserve_write(file, offset, chunk);
       if (error) return error;
       transfer(file, offset, NULL, in, chunk, false);
       changed = true;

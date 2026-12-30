@@ -32,7 +32,7 @@ struct js2_range {
 int js2_range_for(int fd, bool writing, struct js2_range *result);
 
 bool js2_is_stream(__wasi_fd_t fd);
-bool js2_stream_event(const __wasi_subscription_t *request, __wasi_event_t *event);
+bool js2_stream_event(const __wasi_subscription_t *request, __wasi_event_t *event, uint64_t version);
 
 /** In nanoseconds since 1970. */
 uint64_t js2_now(void);

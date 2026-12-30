@@ -15,6 +15,7 @@ struct guest_socket {
   struct datagram *last;
   size_t queued;
   bool reuse;
+  struct linger linger;
   struct guest_pipe *incoming, *outgoing;
 };
 

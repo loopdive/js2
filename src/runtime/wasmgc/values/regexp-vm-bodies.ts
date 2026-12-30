@@ -49,7 +49,7 @@ import {
   tee,
   whileLoop,
 } from "./regexp-pattern-compiler/dsl.js";
-import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   type RegExpRunOperands,
@@ -180,56 +180,42 @@ const INITIAL_STACK_CAP = 64;
 /** `__regex_run`'s result when a linear-safe program exhausted its step budget. */
 export const REGEXP_RUN_BUDGET_EXHAUSTED = -1;
 
-/**
- * STACK = the pooled backtrack stack, or a fresh one of INITIAL_STACK_CAP frames; CAP_USED = its length. See
- * `typedLocalJoins` for why the legacy module keeps the per-arm form.
- */
+const emptyStackSlot = (index: GlobalHandle): NeutralInstr[] => [{ op: "global.get", index }, { op: "object.is_null" }];
+
+/** Take one idle array out of the pool before any recursive call can see it. */
 function stackCheckout(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const { frameArrayTypeIdx: frameArrIdx, stackPoolGlobalIdx } = operands;
-  const pooled: NeutralInstr[] = [{ op: "global.get", index: stackPoolGlobalIdx }, { op: "object.non_null" }];
-  const release: NeutralInstr[] = [
-    { op: "object.null", type: frameArrIdx },
-    { op: "global.set", index: stackPoolGlobalIdx },
+  const { frameArrayTypeIdx: type, stackPoolGlobalIdx: primary, spareStackGlobalIdx: spare } = operands;
+  const pooled = (index: GlobalHandle): NeutralInstr[] => [{ op: "global.get", index }, { op: "object.non_null" }];
+  const release = (index: GlobalHandle): NeutralInstr[] => [
+    { op: "object.null", type },
+    { op: "global.set", index },
   ];
-  const fresh: NeutralInstr[] = [
-    { op: "i32.const", value: INITIAL_STACK_CAP },
-    { op: "sequence.new_default", type: frameArrIdx },
-  ];
-  const isEmpty: NeutralInstr[] = [{ op: "global.get", index: stackPoolGlobalIdx }, { op: "object.is_null" }];
+  const fresh: NeutralInstr[] = [...c(INITIAL_STACK_CAP), { op: "sequence.new_default", type }];
+  const length: NeutralInstr[] = [{ op: "sequence.length" }];
   if (!operands.typedLocalJoins)
-    return [
-      ...isEmpty,
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          ...fresh,
-          { op: "local.set", index: STACK },
-          { op: "i32.const", value: INITIAL_STACK_CAP },
-          { op: "local.set", index: CAP_USED },
-        ],
-        else: [
-          ...pooled,
-          { op: "local.set", index: STACK },
-          { op: "local.get", index: STACK },
-          { op: "sequence.length" },
-          { op: "local.set", index: CAP_USED },
-          ...release,
-        ],
-      },
-    ];
-  return [
-    ...isEmpty,
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "ref", typeIdx: frameArrIdx } },
-      then: fresh,
-      else: [...pooled, ...release],
-    },
-    { op: "local.tee", index: STACK },
-    { op: "sequence.length" },
-    { op: "local.set", index: CAP_USED },
-  ];
+    return if_(
+      emptyStackSlot(primary),
+      [...set(STACK, fresh), ...set(CAP_USED, c(INITIAL_STACK_CAP))],
+      [...set(STACK, pooled(primary)), ...set(CAP_USED, get(STACK), length), ...release(primary)],
+    );
+  const ref = { kind: "ref", typeIdx: type } as const;
+  const take = (slot: GlobalHandle) => [...pooled(slot), ...release(slot)];
+  const fallback = sel(ref, emptyStackSlot(spare), fresh, take(spare));
+  const stack = sel(ref, emptyStackSlot(primary), fallback, take(primary));
+  return set(CAP_USED, tee(STACK, stack), length);
+}
+
+/** A child may already have returned its stack. Keep the two most recent
+ * idle arrays, dropping any older spare regardless of recursion depth. */
+function finishRun(operands: Readonly<RegExpRunOperands>, result: number): NeutralInstr[] {
+  const { stackPoolGlobalIdx: primary, spareStackGlobalIdx: spare } = operands;
+  const retain = operands.typedLocalJoins
+    ? if_(eqz(emptyStackSlot(primary)), [
+        { op: "global.get", index: primary },
+        { op: "global.set", index: spare },
+      ])
+    : [];
+  return [...retain, ...get(STACK), { op: "global.set", index: primary }, ...ret(c(result))];
 }
 
 function currentUnit(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
@@ -259,12 +245,7 @@ function dispatch(arms: Arm[], otherwise: NeutralInstr[]): NeutralInstr[] {
 }
 
 function executeStep(operands: Readonly<RegExpRunOperands>, spill: NeutralInstr[]): NeutralInstr[] {
-  const match: NeutralInstr[] = [
-    ...get(STACK),
-    { op: "global.set", index: operands.stackPoolGlobalIdx },
-    ...c(1),
-    { op: "return" },
-  ];
+  const match = finishRun(operands, 1);
   const character: Arm = [ReOp.CHAR, charArm()];
   const folded: Arm = [ReOp.CHARI, foldedCharArm()];
   const unit: Arm[] = [
@@ -400,17 +381,14 @@ function spillChoice(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
 const SPILL_OPS = (1 << ReOp.SAVE) | (1 << ReOp.CLEAR) | (1 << ReOp.LOOKAROUND);
 
 function popFrame(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const { frameTypeIdx: type, frameArrayTypeIdx, stackPoolGlobalIdx } = operands;
+  const { frameTypeIdx: type, frameArrayTypeIdx } = operands;
   const snap = set(SNAP, frameField(type, 2));
   const restore =
     operands.deferBacktrackFrames === false
       ? [...snap, ...restoreCaps(operands)]
       : if_(lt(get(PC), c(0)), [...set(PC, xor(get(PC), c(-1))), ...snap, ...restoreCaps(operands, "saved")]);
   return [
-    ...if_(
-      [...get(TOP), { op: "i32.eqz" }],
-      [...get(STACK), { op: "global.set", index: stackPoolGlobalIdx }, ...c(0), { op: "return" }],
-    ),
+    ...if_(eqz(get(TOP)), finishRun(operands, 0)),
     ...set(TMPI, tee(TOP, sub(get(TOP), c(1)))),
     ...set(FRAME, get(STACK), get(TMPI), [{ op: "sequence.get", type: frameArrayTypeIdx }, { op: "object.non_null" }]),
     ...set(PC, frameField(type, 0)),
@@ -476,22 +454,12 @@ function backtracking(operands: Readonly<RegExpRunOperands>) {
  * LOOKAROUND, so it never recurses.
  */
 function linearHandoff(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const { linearSafeFuncIdx, stackPoolGlobalIdx } = operands;
+  const { linearSafeFuncIdx } = operands;
   if (linearSafeFuncIdx === undefined) return [];
-  return [
-    { op: "local.get", index: PROG },
-    { op: "call", funcIdx: linearSafeFuncIdx },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: STACK },
-        { op: "global.set", index: stackPoolGlobalIdx },
-        { op: "i32.const", value: REGEXP_RUN_BUDGET_EXHAUSTED },
-        { op: "return" },
-      ],
-    },
-  ];
+  return if_(
+    [...get(PROG), { op: "call", funcIdx: linearSafeFuncIdx }],
+    finishRun(operands, REGEXP_RUN_BUDGET_EXHAUSTED),
+  );
 }
 
 /**

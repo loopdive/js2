@@ -35,9 +35,9 @@ afterEach(async () => {
 const messages = (result: { errors: readonly { message: string }[] }) => result.errors.map((error) => error.message);
 
 /** Compile a script through the strict Prepared entry, run its top-level code and report whether it threw. */
-async function run(source: string, warnings: readonly string[] = []): Promise<"returned" | "threw"> {
+async function run(source: string): Promise<"returned" | "threw"> {
   const result = await compile(source, options());
-  expect(messages(result)).toEqual(warnings);
+  expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   try {
     (instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined)?.();
@@ -107,16 +107,12 @@ describe("#7354 Ty — typeof comparisons on the Prepared dynamic value", () => 
     );
   });
 
-  // TypeScript warns (the literal is outside `typeof`'s answers) but the program compiles; JavaScript says false.
+  // (#9818) A JavaScript comparison with an unknown type name produces no TypeScript diagnostic.
   it("answers a literal no value has (a typo) as false", async () => {
     const program = (right: boolean) =>
       `function t(v) { return typeof v === "nonsense"; }\nfunction u(v) { return typeof v !== "nonsense"; }\n` +
       `if (t(1) !== ${!right} || u(null) !== ${right}) throw 1;`;
-    const warnings = Array.from({ length: 2 }, () => expect.stringContaining(`and '"nonsense"' have no overlap`));
-    expect(node(program(true))).toBe("returned");
-    expect(await run(program(true), warnings)).toBe("returned");
-    expect(node(program(false))).toBe("threw");
-    expect(await run(program(false), warnings)).toBe("threw");
+    await expectLikeNode(program);
   });
 
   it("evaluates the operand exactly once, even when the answer is constant", async () => {

@@ -2,6 +2,7 @@
 // An IPv4 namespace confined to this interpreter. A queued connection
 // owns two pipe ends but needs no descriptor on the server until accept.
 #include <sys/socket.h>
+#include "streams.h"
 #include "sockets.h"
 #include "datagrams.h"
 #include "files.h"
@@ -27,6 +28,7 @@ static struct guest_socket *new_socket(int type) {
 }
 
 int socket(int family, int type, int protocol) {
+  JS2_DESCRIPTORS();
   if (family != AF_INET) return socket_error(EAFNOSUPPORT);
   int kind = type & ~(SOCK_CLOEXEC | SOCK_NONBLOCK);
   if (kind != SOCK_STREAM && kind != SOCK_DGRAM) return socket_error(EPROTONOSUPPORT);
@@ -41,7 +43,11 @@ int socket(int family, int type, int protocol) {
 static void drop_peer(struct guest_socket *socket) {
   if (socket->last) js2_drop_datagrams(socket);
   if (socket->incoming) js2_close_pipe(socket->incoming, false);
-  if (socket->outgoing) js2_close_pipe(socket->outgoing, true);
+  if (socket->outgoing) {
+    // Loopback delivery is synchronous. Only a zero linger aborts a connection.
+    if (socket->linger.l_onoff && !socket->linger.l_linger) socket->outgoing->reset = true;
+    js2_close_pipe(socket->outgoing, true);
+  }
   free(socket);
 }
 
@@ -130,6 +136,7 @@ int js2_bind_sender(struct guest_socket *socket) {
 }
 
 int bind(int fd, const struct sockaddr *address, socklen_t length) {
+  JS2_DESCRIPTORS();
   struct guest_socket *socket = js2_open_socket(fd, NULL);
   struct sockaddr_in local;
   if (!socket || ipv4(address, length, &local)) return -1;
@@ -138,6 +145,7 @@ int bind(int fd, const struct sockaddr *address, socklen_t length) {
 }
 
 int listen(int fd, int backlog) {
+  JS2_DESCRIPTORS();
   struct guest_socket *socket = js2_open_socket(fd, NULL);
   if (!socket) return -1;
   if (socket->type != SOCK_STREAM) return socket_error(EOPNOTSUPP);
@@ -148,6 +156,7 @@ int listen(int fd, int backlog) {
 }
 
 int connect(int fd, const struct sockaddr *address, socklen_t length) {
+  JS2_DESCRIPTORS();
   struct guest_socket *client = js2_open_socket(fd, NULL);
   struct sockaddr_in remote;
   if (!client || js2_endpoint(address, length, &remote)) return -1;
@@ -170,6 +179,7 @@ int connect(int fd, const struct sockaddr *address, socklen_t length) {
     free(outgoing);
     return socket_error(ENOMEM);
   }
+  peer->linger = listener->linger;
   peer->local = client->remote = remote;
   peer->remote = client->local;
   peer->incoming = client->outgoing = outgoing;
@@ -178,6 +188,7 @@ int connect(int fd, const struct sockaddr *address, socklen_t length) {
   while (*tail) tail = &(*tail)->next;
   *tail = peer;
   listener->pending++;
+  js2_stream_changed();
   return 0;
 }
 
@@ -187,6 +198,7 @@ void js2_copy_address(const struct sockaddr_in *from, struct sockaddr *to, sockl
 }
 
 int getsockname(int fd, struct sockaddr *address, socklen_t *length) {
+  JS2_DESCRIPTORS();
   const struct guest_socket *socket = js2_open_socket(fd, NULL);
   if (!socket) return -1;
   js2_copy_address(&socket->local, address, length);
@@ -194,21 +206,26 @@ int getsockname(int fd, struct sockaddr *address, socklen_t *length) {
 }
 
 int getpeername(int fd, struct sockaddr *address, socklen_t *length) {
+  JS2_DESCRIPTORS();
   const struct guest_socket *socket = js2_open_socket(fd, NULL);
   if (!socket) return -1;
-  if (!socket->remote.sin_port) return socket_error(ENOTCONN);
+  if (!socket->remote.sin_port || (socket->incoming && socket->incoming->reset)) return socket_error(ENOTCONN);
   js2_copy_address(&socket->remote, address, length);
   return 0;
 }
 
 int accept4(int fd, struct sockaddr *address, socklen_t *length, int flags) {
+  JS2_DESCRIPTORS();
   __wasi_fdflags_t mode;
   struct guest_socket *listener = js2_open_socket(fd, &mode);
   if (!listener) return -1;
   if (!listener->backlog || flags & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) return socket_error(EINVAL);
   if (address && !length) return socket_error(EFAULT);
+  while (!listener->waiting) {
+    int error = js2_wait_fd(fd, mode);
+    if (error) return socket_error(error);
+  }
   struct guest_socket *peer = listener->waiting;
-  if (!peer) return socket_error(mode & __WASI_FDFLAGS_NONBLOCK ? EAGAIN : EDEADLK);
   int result = js2_attach_socket(peer, flags & SOCK_NONBLOCK ? __WASI_FDFLAGS_NONBLOCK : 0);
   if (result < 0) return -1;
   listener->waiting = peer->next;

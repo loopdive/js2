@@ -23,6 +23,7 @@ export {
 // (#9904) The worker runs the program for linear memory as a native program too.
 export { runObserved } from "../src/native/observed-program.ts";
 // (#10056) The Acorn benchmark has a native lane.
+export { textDriver, textModule } from "../src/benchmarks/text-input.ts";
 export { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.ts";
 export {
   instantiatePreparedArtifact,

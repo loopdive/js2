@@ -243,10 +243,12 @@ function withInlinedCalls(
   });
   assertPreparedIrProgramPopulation({ ...input, ir: { ...input.ir, ...inlined } });
   const expanded = standalone ? localCallbacks(inlined.functions, allocations) : undefined;
-  const counters = new Set(functions.filter((fn) => fn.countsLiteralFields).map((fn) => fn.unitId));
+  const queries = new Map(
+    functions.flatMap((fn) => (fn.literalFieldQuery ? [[fn.unitId, fn.literalFieldQuery] as const] : [])),
+  );
   // A number stored into a field of a record that is gone needs no box.
   const withoutLocalRecords = (fn: IrFunction): IrFunction => {
-    const scalar = scalarizeRecords(fn, standalone, expanded?.callbacks, counters);
+    const scalar = scalarizeRecords(fn, standalone, expanded?.callbacks, queries);
     if (scalar === fn || !nativeNumbers) return scalar;
     return forwardBoxedNumbers(numberFieldsToValues(scalar, fn.slots?.length ?? 0));
   };

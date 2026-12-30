@@ -2,11 +2,11 @@
 import { readFileSync } from "node:fs";
 import { brotliDecompressSync } from "node:zlib";
 import { expect } from "vitest";
-import { interpretedPython } from "../../src/compiler/python-interpreter/program.js";
+import { interpretedPython, type PythonInterpreter } from "../../src/compiler/python-interpreter/program.js";
 import { runPython } from "../../src/runtime/python-run.js";
 
 const read = (path: string) => new Uint8Array(readFileSync(new URL(`../../${path}`, import.meta.url)));
-const interpreter = {
+export const packagedInterpreter: PythonInterpreter = {
   module: read("third_party/cpython/interpreter.wasm"),
   library: JSON.parse(brotliDecompressSync(read("third_party/cpython/interpreter-library.json.br")).toString()),
 };
@@ -14,7 +14,7 @@ const interpreter = {
 /** The lines that the program prints. */
 export async function linesOf(program: string): Promise<string[]> {
   const main = { name: "main.py", text: program };
-  const { binary } = await interpretedPython({ main, beside: new Map(), installed: new Map() }, interpreter);
+  const { binary } = await interpretedPython({ main, beside: new Map(), installed: new Map() }, packagedInterpreter);
   const { output, error } = await runPython(binary);
   expect(error).toBeUndefined();
   return output.trimEnd().split("\n");

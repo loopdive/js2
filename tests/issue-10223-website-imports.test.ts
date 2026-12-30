@@ -7,6 +7,7 @@ const WEBSITE = resolve(import.meta.dirname, "../website");
 
 /** Every script that Vite builds by itself: those of the pages and those of the workers. */
 const SCRIPTS = [
+  "components/landing.js",
   "playground/main.ts",
   "playground/snippets.ts",
   "playground/compiler-worker.ts",
@@ -22,8 +23,10 @@ const SCRIPTS = [
   "demos/package-sandbox/page.ts",
   "demos/package-sandbox/compiler-worker.ts",
   "demos/package-sandbox/run-worker.ts",
+  "demos/python-import/page.js",
   "demos/python-scene/compile-worker.js",
   "demos/python-scene/run-worker.js",
+  "python/page.js",
 ];
 
 /** Packages, and what only Vite understands: `?worker`, `?raw`, styles and its virtual modules. */

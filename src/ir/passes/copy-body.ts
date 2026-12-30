@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9927) Copies the rows of a function's body into another function, in the place of a call. */
-import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { type AllocSiteRegistry, forkAllocInInstr } from "../analysis/alloc-registry.js";
 import type { InlinePredicateFold } from "../analysis/prepared-integer-contexts.js";
 import { labelRangeOf, relabelled } from "../core/labels.js";
 import type { IrFunction, IrInstr, IrSiteId, IrSlotDef, IrValueId } from "../core/nodes.js";
@@ -9,7 +9,6 @@ import { BufferWriter } from "../packed/buffer-writer.js";
 import { changeFunction } from "../packed/edits.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
-import { forkAllocInInstr } from "./alloc-discipline.js";
 
 /** Preserve truthful source frames only where the removed call supplies one. */
 function inlineSourceSite(
