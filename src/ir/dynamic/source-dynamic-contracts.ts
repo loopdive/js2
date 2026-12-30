@@ -102,7 +102,13 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 import type { ValType } from "../../wasm/model/instructions.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../../shared/function-returns.js";
-import { boundCodeStrictness, programAbsences, programFacts, type ProgramFacts } from "./source-program-facts.js";
+import {
+  boundCodeStrictness,
+  globalObjectPlan,
+  programAbsences,
+  programFacts,
+  type ProgramFacts,
+} from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
   sourceFunctionCallee,
@@ -830,7 +836,7 @@ export function programDynamicContracts(
     sealedFacts,
     tableMemory,
     keepsStringMethods,
-    keepsOwnPropertyCalls,
+    objectMethods,
     needs,
   }: ProgramObjectFacts & {
     readonly literalCode?: LiteralDynamicCodeSites;
@@ -861,19 +867,13 @@ export function programDynamicContracts(
   // Every verified global eval text executes against the entry's global object. Only the
   // startup Script instantiates its properties; eval's own function activations stay separate.
   const freshStores = freshWithStoreSources(literalCode.evalCalls);
-  const globalEvalSources = new Set(literalCode.evalCalls.values());
-  const literalFunctions = new Set(functionSources(literalCode));
-  const entry = ownStartup[0];
-  const isScript = entry !== undefined && sourceGoal(entry) === "script";
-  const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
-    beside.every((source) => source === entry || sources.has(source));
-  const onlyFunctionTexts = !globalEvalSources.size && onlyEntryAnd(literalFunctions);
-  const scriptReceiverWrites = isScript && onlyFunctionTexts;
-  // (#9033) A module declares no property of the global object, so the modules of a program can share one plan.
-  const startsModules = ownStartup.length > 1 && ownStartup.every((source) => sourceGoal(source) !== "script");
-  const ownsGlobalObject =
-    nativeDynamicLane(policy) &&
-    (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || onlyFunctionTexts)));
+  const { entry, isScript, literalFunctions, scriptReceiverWrites, ownsGlobalObject } = globalObjectPlan(
+    ownStartup,
+    beside,
+    sourceGoal,
+    literalCode,
+    nativeDynamicLane(policy),
+  );
   const globalProperties: ReadonlySet<ts.FunctionDeclaration> =
     ownsGlobalObject && isScript && functionObjects ? scriptFunctionProperties(checker, entry, own) : new Set();
   const { declarationValues, undefinedReceiver, receivesGlobalObject } = declarationReceivers(input, policy, {
@@ -888,7 +888,14 @@ export function programDynamicContracts(
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const wholeRuntime = libraryRole !== undefined;
   if (libraryRole) refuseReplacedGlobal(sourceFiles, libraryRole);
-  const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
+  const absent = programAbsences(
+    checker,
+    sourceFiles,
+    sourceGoal,
+    functionObjects,
+    repeatedGlobals,
+    objectMethods?.keys,
+  );
   const { globals, isolatedSymbolBinding } = absent;
   const { isPristineGlobal } = globals;
   const globalNames = programGlobalNames(checker, sourceFiles, repeatedGlobals);
@@ -992,7 +999,7 @@ export function programDynamicContracts(
     (program ??= {
       objects,
       ...provenance.pristineRealm(),
-      keepsOwnPropertyCalls,
+      keepsOwnPropertyCalls: objectMethods?.ownPropertyCalls,
       catches: costs.catches,
       sharedBuiltinCaller: builtinCaller,
       sharedToPrimitive: sharedFunctionOwner !== undefined,
