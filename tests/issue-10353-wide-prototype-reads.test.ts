@@ -3,8 +3,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { PLACE } from "../src/backend/wasmgc/program/wide-record-layout.js";
+import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import * as emitter from "../src/emit/binary.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { laneOptions } from "./helpers/backend-parity.js";
 import { lastEmitted } from "./helpers/emitted-module.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -66,10 +69,17 @@ parent.extra = 71;
 Object.setPrototypeOf(c, parent);
 out += c.extra;`;
 
-async function measuredReads(source: string, counters: Record<string, RegExp>) {
+async function measuredReads(
+  source: string,
+  counters: Record<string, RegExp>,
+  backend: "linear" | "wasmgc" = "wasmgc",
+) {
   const expected = freshRealmOut(source);
   const emission = vi.spyOn(emitter, "emitBinary");
-  const result = await compileAfterRpc(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, runnerOptions());
+  const result = await compileAfterRpc(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, {
+    ...runnerOptions(),
+    ...laneOptions(backend),
+  });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const { instance } = instantiatePreparedArtifact(result);
   (instance.exports.__module_init as () => void)();
@@ -121,7 +131,7 @@ Object.setPrototypeOf(child, parent); child[0] = 9;
 out += parent[0] + ":" + child[0] + ":" + Object.hasOwn(child, "0");`;
   const { count, names } = await measuredReads(body, {
     proxy: /:js\.object\.is-proxy$/,
-    walk: /^__module_cold_chunk_proxy_link$/,
+    walk: /helper:proxy-walk$/,
     append: /^__wide_append$/,
     fixed: /^__read_fixed_field_/,
     wide: /^__read_wide_key$/,
@@ -151,6 +161,35 @@ call(a); out += calls;`;
   await agreesWithNode(body, false, runnerOptions(), freshRealmOut);
 }, 180_000);
 
+it.each(["linear", "wasmgc"] as const)(
+  "returns cached rows before entering the general reader (%s)",
+  async (backend) => {
+    const body =
+      setup +
+      `
+// More distinct names than fixed slots force row lookups. The same
+// field has different offsets, and changes must be visible immediately.
+function total(o) { return ${Array.from({ length: 24 }, (_, i) => `o.r${i}`).join(" + ")}; }
+b.extra = 6;
+${Array.from({ length: 24 }, (_, i) => `a.r${i} = ${i}; b.r${i} = ${i + 1};`).join(" ")}
+for (var step=0;step<${reads};step++) {
+  if (total(a) !== 276 || total(b) !== 300) throw step;
+}
+b.r23 = 44; out += total(b);
+delete b.r23; out += total(b);
+Object.defineProperty(b, "r23", {get() { calls++; return 23; }});
+out += ":" + total(b) + ":" + calls;`;
+    const { count } = await measuredReads(
+      body,
+      { entered: /^__read_wide_key$/, slow: /^__module_cold_chunk_wide_key$/ },
+      backend,
+    );
+    // Two objects and at least six non-fixed fields each, after warmup.
+    expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(12 * (reads - 1));
+  },
+  180_000,
+);
+
 const tableReads =
   setup +
   `
@@ -159,9 +198,30 @@ function show(o) { out += String(score(o)) + ";"; }
 // key6575 and score have the same low 12 FNV-1a bits (0x095).
 var collision = {key6575: 99};
 collision.score = 13;
-show(collision);
+for (var k = 0; k < ${reads}; k++) {
+  collision.score = k;
+  if (score(collision) !== k) throw k;
+}
+Object.defineProperty(collision, "score", {
+  configurable: true, get() {
+    calls++; out += this === collision;
+    delete this.score;
+    return 17;
+  }
+});
+show(collision); show(collision);
+Object.setPrototypeOf(collision, {score: 23}); show(collision);
+collision.score = null; show(collision);
+collision.score = 13;
 delete collision.key6575;
 show(collision);
+var names = {"π🚀": 9, "0": 13, length: 4};
+function unusual(o) { out += o["π🚀"] + ":" + o["0"] + ":" + o.length + ";"; }
+unusual(names);
+unusual([7, 8]);
+delete names["π🚀"];
+Object.setPrototypeOf(names, {get ["π🚀"](){ calls++; return 23; }});
+unusual(names);
 var x = {score: 41};
 for (var i = 0; i < ${reads}; i++) {
   if (score(x) !== 41) throw i;
@@ -189,16 +249,33 @@ Object.defineProperty(a, "score", {value: 23}); show(a);
 show(new Proxy(x, { get(t, k, r) { calls++; return t[k] + 1; } }));
 out += calls;`;
 
-it("#10590 loads a live own entry and preserves wide and effectful misses", async () => {
-  const { mod, count } = await measuredReads(tableReads, {
-    entered: /^__read_wide_key$/,
-    slow: /^__module_cold_chunk_wide_key$/,
-  });
-  expect(count("slow")).toBeGreaterThanOrEqual(reads);
-  expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(reads);
-
-  checkHintMiss(mod, "score", count("slow") + reads);
-}, 180_000);
+it.each(["linear", "wasmgc"] as const)(
+  "#10590 reads both live slots and preserves wide and effectful misses (%s)",
+  async (backend) => {
+    const { count, mod } = await measuredReads(
+      tableReads,
+      { entered: /^__read_wide_key$/, slow: /^__module_cold_chunk_wide_key$/ },
+      backend,
+    );
+    expect(count("slow")).toBeGreaterThanOrEqual(reads);
+    expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(2 * reads);
+    if (backend === "wasmgc") {
+      const types = indexPhysicalTypes(mod.types).entries;
+      const fields: string[] = [];
+      const reader = mod.functions.find((fn) => fn.name === "__read_wide_key")!;
+      walkInstructions(reader.body, (op) => {
+        if (op.op === "struct.get") {
+          const type = types[op.typeIdx]?.definition;
+          if (type?.kind === "struct") fields.push(type.name + "." + type.fields[op.fieldIdx]?.name);
+        }
+      });
+      expect(fields).not.toContain("HashedString.hash");
+      expect(fields).toContain("$WidePlace.hash");
+      checkHintMiss(mod, "score", count("slow") + reads);
+    }
+  },
+  180_000,
+);
 
 function checkHintMiss(mod: Awaited<ReturnType<typeof measuredReads>>["mod"], key: string, minimum: number) {
   // #10638 A wrong slot can never turn another property's value into the answer.

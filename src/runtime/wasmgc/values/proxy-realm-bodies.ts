@@ -7,19 +7,17 @@
  * object traps on a proxy; one that first tests "is an object" (an ordinary object or a closure) asks
  * {@link abortOnProxy} before.
  */
-import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
+import { globalGet, ifEmpty, localGet } from "./emit-idioms.js";
 import {
-  answerAtProxy,
   byFunctionLink,
   functionLink,
-  inheritsFromProxy,
   linkedProxy,
   linkOf,
   PROXY_FIELD,
   type ProxyLinkOperands,
-  type SlottedTypes,
 } from "./proxy-link-bodies.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
@@ -62,31 +60,13 @@ export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): Neu
     : [...holds(proxyTypeIdx, value), { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }];
 
 /**
- * `(externref) -> i32`: whether param 0 is a proxy, or (#9401, `links`) an object with one among its prototypes; the types
- * `slotted` have internal slots.
+ * Until the first link the tag is the complete answer. The uncommon walk tests the carrier
+ * before following prototypes and owns the cursor it uses.
  */
-export function buildIsProxyDefinition(
-  proxyTypeIdx: number,
-  slotted: SlottedTypes,
-  links?: ProxyLinkOperands,
-): Definition {
-  const direct = holds(proxyTypeIdx, 0);
-  if (links === undefined) return { locals: [], body: direct };
-  const cursor = 1;
-  // Test the live realm flag before branching on a value's type. Until the first
-  // link the complete answer is the tag test, even for an actual Proxy.
-  return {
-    locals: [{ name: "cursor", type: { kind: "ref_null", typeIdx: links.objectTypeIdx } }],
-    body: [
-      { op: "global.get", index: links.linked },
-      {
-        op: "if",
-        blockType: { kind: "val", type: { kind: "i32" } },
-        then: [...answerAtProxy(links, 0, 1), ...inheritsFromProxy(links, slotted, 0, cursor)],
-        else: direct,
-      },
-    ],
-  };
+export function buildIsProxyDefinition(proxyTypeIdx: number, links?: { linked: number; walk: FuncHandle }): Definition {
+  const body = holds(proxyTypeIdx, 0);
+  if (links) body.unshift(globalGet(links.linked), ifEmpty([localGet(0), { op: "return_call", funcIdx: links.walk }]));
+  return { locals: [], body };
 }
 
 /**

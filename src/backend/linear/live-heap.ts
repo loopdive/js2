@@ -12,7 +12,10 @@ import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, jsValue } from "../../shared/contr
 import type { DeclaredTypes } from "./declared-types.js";
 import { withRoom } from "./memory-image.js";
 import { align, HEADER_TYPE, type Layouts } from "./record-layout.js";
+import type { StaticImage } from "./static-image.js";
 import { holdsAddress } from "./value-code.js";
+
+type StaticBounds = Pick<StaticImage, "start" | "end" | "textEnd">;
 
 /** Where a block holds a reference, and whether that is a whole `JSValue`. */
 interface Reference {
@@ -26,8 +29,7 @@ export class LiveHeap {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #source: DataView;
-  readonly #staticStart: number;
-  readonly #staticEnd: number;
+  readonly #static: StaticBounds;
   /** The new address of every copied object. */
   readonly #moved = new Map<number, number>();
   /** The static objects that nothing found so far refers to. */
@@ -41,30 +43,27 @@ export class LiveHeap {
   #copy: DataView<ArrayBuffer>;
   #end: number;
 
-  /** Static data lies from `staticStart` to `staticEnd`. */
   constructor(
     types: DeclaredTypes,
     layouts: Layouts,
     memory: ArrayBuffer,
-    staticStart: number,
-    staticEnd: number,
+    image: StaticBounds,
     private readonly extensions?: ReadonlyMap<number, StartupExtension>,
   ) {
     this.#types = types;
     this.#layouts = layouts;
     this.#source = new DataView(memory);
-    this.#staticStart = staticStart;
-    this.#staticEnd = staticEnd;
+    this.#static = image;
     this.#typeOfNumber = types.byNumber();
-    this.#copy = new DataView(memory.slice(0, staticEnd));
-    this.#end = staticEnd;
+    this.#copy = new DataView(memory.slice(0, image.end));
+    this.#end = image.end;
     this.#filler = [...this.#typeOfNumber.values()].find((type) => this.#isNumbers(type));
     if (this.#filler === undefined) this.#found.push(...this.#staticObjects());
     else this.#unused = new Set(this.#staticObjects());
   }
 
   *#staticObjects(): Generator<number> {
-    for (let at = this.#staticStart; at < this.#staticEnd; ) {
+    for (let at = this.#static.start; at < this.#static.end; ) {
       const address = at + BLOCK_HEADER.size;
       yield address;
       at = align(address + this.#size(this.#copy, address, this.#type(this.#copy, address)), 8);
@@ -95,7 +94,7 @@ export class LiveHeap {
    */
   image(room: number): Uint8Array | undefined {
     for (let next = 0; next < this.#found.length; next++) {
-      if (this.#end - this.#staticEnd > room) return undefined;
+      if (this.#end - this.#static.end > room) return undefined;
       const address = this.#found[next]!;
       const type = this.#type(this.#copy, address);
       if (this.#types.definition(type).kind === "struct") {
@@ -115,7 +114,7 @@ export class LiveHeap {
     const type = (address: number) => this.#type(source, address);
     const fieldAt = (address: number, field: number) => this.#layouts.record(type(address)).fields[field]!;
     const layouts = this.#layouts;
-    const statics = this.#found.filter((a) => a < this.#staticEnd);
+    const statics = this.#found.filter((a) => a < this.#static.end);
     const moved = this.#moved;
     const changes = projection({
       *objects() {
@@ -158,17 +157,22 @@ export class LiveHeap {
     if (this.#filler === undefined) return;
     const { elementSize, length } = this.#layouts.sequence(this.#filler);
     const number = this.#types.range(this.#filler).first;
-    const blocks = [...this.#staticObjects()];
-    const isUsed = (block: number): boolean => !this.#unused.has(blocks[block]!);
-    for (let block = 0; block < blocks.length; block++) {
-      if (isUsed(block)) continue;
-      const address = blocks[block]!;
-      while (block < blocks.length && !isUsed(block)) block++;
-      const end = block < blocks.length ? blocks[block]! - BLOCK_HEADER.size : this.#staticEnd;
-      new Uint8Array(this.#copy.buffer).fill(0, address, end);
-      this.#copy.setInt32(address + HEADER_TYPE.offset, number, true);
-      this.#copy.setInt32(address + length.offset, (end - address) / elementSize, true);
+    let gap: number | undefined;
+    const close = (end: number): void => {
+      if (gap === undefined) return;
+      new Uint8Array(this.#copy.buffer).fill(0, gap, end);
+      this.#copy.setInt32(gap + HEADER_TYPE.offset, number, true);
+      this.#copy.setInt32(gap + length.offset, (end - gap) / elementSize, true);
+      gap = undefined;
+    };
+    for (const address of this.#staticObjects()) {
+      const block = address - BLOCK_HEADER.size;
+      const unused = this.#unused.has(address);
+      // Copy collection resumes at textEnd. A filler must never span that address.
+      if (!unused || block === this.#static.textEnd) close(block);
+      if (unused) gap ??= address;
     }
+    close(this.#static.end);
   }
   /** Whether an object of `type` is a length and numbers behind it, so that it can be as small as any other. */
   #isNumbers(type: number): boolean {
@@ -213,7 +217,7 @@ export class LiveHeap {
   }
 
   #address(address: number): number {
-    if (address < this.#staticEnd) {
+    if (address < this.#static.end) {
       this.#use(address);
       return address;
     }

@@ -48,6 +48,72 @@ function chain(tx: PhysicalModuleReservations): void {
 }
 
 describe("#9441 what a program keeps", () => {
+  it("moves mixed runs of references, preserving gaps and both ends of each run", () => {
+    let count = 0;
+    const build = (tx: PhysicalModuleReservations) => {
+      const box = reserveRecord(tx, "cell", [I32]);
+      const zeros = tx.reserveType("zeros", { kind: "array", name: "zeros", element: I32, mutable: true }).typeIndex;
+      const fields = [
+        I32,
+        ...Array<ValType>(9).fill(nullable(box)),
+        I32,
+        ...Array<ValType>(8).fill(ANY),
+        I32,
+        ...Array.from({ length: 7 }, () => [nullable(box), nullable(box), I32]).flat(),
+        nullable(box),
+        I32,
+        I32,
+        ...Array.from({ length: 6 }, () => [ANY, ANY, I32]).flat(),
+        ANY,
+        I32,
+        I32,
+        ...Array.from({ length: 8 }, () => [nullable(box), I32]).flat(),
+        I32,
+        ...Array.from({ length: 6 }, () => [ANY, I32]).flat(),
+      ];
+      count = fields.length;
+      const row = reserveRecord(tx, "row", fields);
+      const root = tx.reserveGlobal("root", "root", nullable(row), true);
+      const waste = tx.reserveGlobal("discard", "discard", nullable(zeros), true);
+      const init: NeutralInstr[] = [];
+      const read: NeutralInstr[] = [constant(0)];
+      for (const [field, type] of fields.entries()) {
+        init.push(INPUT, constant(field + 1), { op: "i32.add" });
+        read.push({ op: "global.get", index: 0 }, { op: "record.get", type: row, field });
+        if (type !== I32) {
+          init.push({ op: "record.new", type: box });
+          if (type === ANY) read.push({ op: "object.as", type: box });
+          read.push({ op: "record.get", type: box, field: 0 });
+        }
+        read.push({ op: "i32.add" });
+      }
+      const fill = reserveBodies(tx, {
+        make: [...init, { op: "record.new", type: row }, { op: "global.set", index: 0 }, INPUT],
+        waste: [INPUT, { op: "sequence.new_default", type: zeros }, { op: "global.set", index: 1 }, INPUT],
+        read,
+      });
+      tx.freezeReservations();
+      tx.fillGlobal(root, [{ op: "object.null", type: row }]);
+      tx.fillGlobal(waste, [{ op: "object.null", type: zeros }]);
+      fill();
+    };
+    const { make, waste, read, memory } = run("linear", build) as WithMemory;
+    for (const n of [10, 1024]) {
+      waste!(MEGABYTE);
+      make!(n);
+      for (let j = 0; j < 20; j++) waste!(MEGABYTE);
+      expect(read!(0)).toBe(count * n + (count * (count + 1)) / 2);
+    }
+    expect(memory.buffer.byteLength).toBeLessThan(64 * MEGABYTE);
+    const names = lower("linear", build).functions.map((f) => f.name);
+    expect(names).toContain("__follow_fields_i32");
+    expect(names).toContain("__follow_fields_i64");
+    expect(names).toContain("__follow_fields_i32_2");
+    expect(names).toContain("__follow_fields_i64_2");
+    expect(names).toContain("__follow_fields_i32_1");
+    expect(names).toContain("__follow_fields_i64_1");
+  });
+
   it.each([
     ["1 MB", 1, 64],
     ["600 MB, more in all than there are addresses", 600, 4096],
