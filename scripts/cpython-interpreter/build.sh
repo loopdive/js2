@@ -139,11 +139,6 @@ fi
 if ! grep -q '^#define HAVE_PIPE 1$' "$build/pyconfig.h"; then
   printf '#define HAVE_PIPE 1\n#ifdef __cplusplus\nextern "C"\n#endif\nint pipe(int [2]);\n' >>"$build/pyconfig.h"
 fi
-# The upstream WASI config disables vector I/O for hosts that use only the first buffer.
-# The guest handles all buffers in one call, including atomic writes to pipes.
-if ! grep -q '^#define HAVE_READV 1$' "$build/pyconfig.h"; then
-  printf '#define HAVE_READV 1\n#define HAVE_WRITEV 1\n#define HAVE_PREADV 1\n#define HAVE_PWRITEV 1\n' >>"$build/pyconfig.h"
-fi
 # Preview 1 has socket types but no resolver header. Use the same SDK's
 # declarations with the conventional h_errno accessor for guest extensions.
 install_header() {
@@ -157,11 +152,13 @@ sed 's/^#ifdef __wasilibc_unmodified_upstream$/#ifdef __wasi__/' \
   "$sdk/share/wasi-sysroot/include/wasm32-wasip2/netdb.h" >"$stage/netdb.h"
 install_header "$stage/netdb.h" "$build/netdb.h"
 install_header "$here/loopback.h" "$build/sys/socket.h"
-for feature in SOCKET BIND LISTEN CONNECT GETSOCKNAME GETPEERNAME SETSOCKOPT SENDTO RECVFROM \
+# CPython disables vector I/O and fdopendir for older WASI hosts. Our guest
+# handles every iovec, and SDK 29 uses our fd_readdir for directory handles.
+for feature in READV WRITEV PREADV PWRITEV FDOPENDIR \
+               SOCKET BIND LISTEN CONNECT GETSOCKNAME GETPEERNAME SETSOCKOPT SENDTO RECVFROM \
                NETDB_H ADDRINFO GETADDRINFO GETNAMEINFO GAI_STRERROR GETHOSTBYNAME GETHOSTBYADDR; do
-  if ! grep -qx "#define HAVE_$feature 1" "$build/pyconfig.h"; then
-    printf '#define HAVE_%s 1\n' "$feature" >>"$build/pyconfig.h"
-  fi
+  define="#define HAVE_${feature} 1"
+  grep -Fqx "$define" "$build/pyconfig.h" || printf '%s\n' "$define" >>"$build/pyconfig.h"
 done
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
 make -C "$build" -j "$jobs" \
