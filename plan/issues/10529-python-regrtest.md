@@ -48,3 +48,10 @@ and reports ten upstream platform skips. The 492-module comparison
 with the worker fix gained those 42 worker successes and one snapshot
 success without losing a successful case. Seven report tests and the
 seven project gates passed. No test source, skip or platform flag changed.
+
+## Permanent regression coverage
+
+Run `tests/issue-10323-cpython-reports.test.ts` for the report and
+inventory checks. Run the original CPython `test_tracemalloc` and
+`test_build_details` with the guest runner to reproduce the entry
+point behavior.
