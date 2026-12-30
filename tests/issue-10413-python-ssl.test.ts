@@ -37,12 +37,54 @@ except ssl.SSLEOFError: print("no verified peer")`;
     expect(await linesOf(program)).toEqual(["needs peer", "localhost True 0", "True 0", "True", "no verified peer"]);
   });
 
-  it("refuses socket attachment even for a socket object created without a descriptor", async () => {
-    const program = `import socket, ssl
+  it("rejects a socket without a valid descriptor", async () => {
+    const program = `import errno, socket, ssl
 ctx = ssl.create_default_context()
 s = socket.socket.__new__(socket.socket)
 try: ctx._wrap_socket(s, False, "localhost")
-except NotImplementedError as error: print(error)`;
-    expect(await linesOf(program)).toEqual(["TLS sockets are unavailable on WASI"]);
+except OSError as error: print(error.errno == errno.EBADF)`;
+    expect(await linesOf(program)).toEqual(["True"]);
+  });
+
+  it("sends a TLS ClientHello through a non-owning socket BIO and rejects an unverified peer", async () => {
+    const program = `import socket, ssl
+ctx = ssl.create_default_context()
+client, peer = socket.socketpair()
+client.setblocking(False)
+with peer, ctx.wrap_socket(client, server_hostname='localhost', do_handshake_on_connect=False) as tls:
+    try: tls.do_handshake()
+    except ssl.SSLWantReadError: print("needs peer")
+    request = peer.recv(4096)
+    print(request[0] == 22, b'localhost' in request)
+    peer.shutdown(socket.SHUT_WR)
+    try: tls.do_handshake()
+    except ssl.SSLEOFError: print("no verified peer")`;
+    expect(await linesOf(program)).toEqual(["needs peer", "True True", "no verified peer"]);
+  });
+
+  it("honors nonblocking mode set via a duplicate after wrapping a socket", async () => {
+    const program = `import os, socket, ssl
+ctx = ssl.create_default_context()
+client, peer = socket.socketpair()
+with peer, ctx.wrap_socket(client, server_hostname='localhost', do_handshake_on_connect=False) as tls:
+    other = os.dup(tls.fileno())
+    try: os.set_blocking(other, False)
+    finally: os.close(other)
+    print(tls.gettimeout(), os.get_blocking(tls.fileno()))
+    try: tls.do_handshake()
+    except ssl.SSLWantReadError: print("needs peer")
+    print(peer.recv(1) == bytes([22]))`;
+    expect(await linesOf(program)).toEqual(["None False", "needs peer", "True"]);
+  });
+
+  it("reports failed connect_ex as terminal even when the BIO would normally retry", async () => {
+    const program = `import errno, socket, ssl
+ctx = ssl.create_default_context()
+with ctx.wrap_socket(socket.socket(), server_hostname='localhost') as tls:
+    tls.setblocking(False)
+    print(tls.connect_ex(('127.0.0.1', 1)) == errno.ECONNREFUSED)
+    try: tls.send(b'x')
+    except OSError as e: print(e.errno == errno.ENOTCONN)`;
+    expect(await linesOf(program)).toEqual(["True", "True"]);
   });
 });

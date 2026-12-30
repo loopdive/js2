@@ -134,8 +134,28 @@ fi
 if ! grep -q '^#define HAVE_READV 1$' "$build/pyconfig.h"; then
   printf '#define HAVE_READV 1\n#define HAVE_WRITEV 1\n#define HAVE_PREADV 1\n#define HAVE_PWRITEV 1\n' >>"$build/pyconfig.h"
 fi
+# Preview 1 has socket types but no resolver header. Use the same SDK's
+# declarations with the conventional h_errno accessor for guest extensions.
+install_header() {
+  if ! cmp -s "$1" "$2"; then
+    cp "$1" "$2"
+    touch "$build/pyconfig.h"
+  fi
+}
+mkdir -p "$build/sys"
+sed 's/^#ifdef __wasilibc_unmodified_upstream$/#ifdef __wasi__/' \
+  "$sdk/share/wasi-sysroot/include/wasm32-wasip2/netdb.h" >"$stage/netdb.h"
+install_header "$stage/netdb.h" "$build/netdb.h"
+install_header "$here/loopback.h" "$build/sys/socket.h"
+for feature in SOCKET BIND LISTEN CONNECT GETSOCKNAME GETPEERNAME SETSOCKOPT SENDTO RECVFROM \
+               NETDB_H ADDRINFO GETADDRINFO GETNAMEINFO GAI_STRERROR GETHOSTBYNAME GETHOSTBYADDR; do
+  if ! grep -qx "#define HAVE_$feature 1" "$build/pyconfig.h"; then
+    printf '#define HAVE_%s 1\n' "$feature" >>"$build/pyconfig.h"
+  fi
+done
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
-make -C "$build" -j "$jobs" OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
+make -C "$build" -j "$jobs" \
+  OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
   Modules/_decimal/libmpdec/libmpdec.a Modules/_hacl/libHacl_{HMAC,Hash_{BLAKE2,MD5,SHA1,SHA2,SHA3}}.a >"$build/make.log" 2>&1
 
 compile_as() { # <object name prefix> <source files> -- <options>
@@ -190,21 +210,38 @@ verified_source "$openssl" "https://github.com/openssl/openssl/releases/download
   make -j "$jobs" libcrypto.a libssl.a
 ) >"$work/libcrypto-build.log" 2>&1
 compile "$source/Modules/_hashopenssl.c" -- "${python[@]}" -I"$openssl/include"
-# OpenSSL no-sock omits SSL_set_fd. Refuse socket attachment at the one
-# call site and leave the memory BIO path to CPython. Compile from the
-# staging directory so _ssl's diagnostics never contain the build path.
+# OpenSSL no-sock has no SSL_set_fd. Supply the guest descriptor adapter at
+# that one call site, leaving CPython's memory BIO and certificate checks intact.
 awk '
+  $0 == "#include \"openssl/ssl.h\"" {
+    print
+    print "#include \"ssl-fd.h\""
+    headers++
+    next
+  }
   $0 == "        SSL_set_fd(self->ssl, Py_SAFE_DOWNCAST(sock->sock_fd, SOCKET_T, int));" {
-    print "        Py_DECREF(self);"
-    print "        PyErr_SetString(PyExc_NotImplementedError, \"TLS sockets are unavailable on WASI\");"
-    print "        return NULL;"
-    n++
+    print "        if (js2_ssl_set_fd(self->ssl, sock->sock_fd) < 0) {"
+    print "            Py_DECREF(self);"
+    print "            return NULL;"
+    print "        }"
+    calls++
+    next
+  }
+  # A duplicate descriptor can change O_NONBLOCK without changing the
+  # Python socket timeout. Re-check the shared flag before a blocking retry.
+  $0 == "            return SOCKET_IS_BLOCKING;" {
+    print "        {"
+    print "            int flags = fcntl(s->sock_fd, F_GETFL);"
+    print "            if (flags < 0) return SOCKET_HAS_BEEN_CLOSED;"
+    print "            return (flags & O_NONBLOCK) ? SOCKET_IS_NONBLOCKING : SOCKET_IS_BLOCKING;"
+    print "        }"
+    modes++
     next
   }
   {print}
-  END {exit n != 1}
+  END {exit headers != 1 || calls != 1 || modes != 1}
 ' "$source/Modules/_ssl.c" >"$stage/_ssl.c"
-(cd "$stage" && compile _ssl.c -- "${python[@]}" -I"$source/Modules" -I"$openssl/include")
+(cd "$stage" && compile _ssl.c -- "${python[@]}" -I"$source/Modules" -I"$openssl/include" -I"$here")
 
 # SQLite 3.55.0.
 sqlite="$stage/sqlite-autoconf-3550000"
@@ -232,7 +269,7 @@ compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.
 # performs ftruncate immediately before mremap. All other code uses the ordinary libc call.
 compile "$source/Modules/mmapmodule.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -DHAVE_MREMAP=1 -Dftruncate=js2_check_resize
 compile "$here/mappings.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -Wall
-compile "$here"/{files,modes,paths,pipes,program,rust-calls,storage,system,tree}.c -- "${python[@]}" -Wall
+compile "$here"/{datagrams,files,loopback,modes,paths,pipes,program,resolver,rust-calls,sockets,storage,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
@@ -251,7 +288,9 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 {
   cat "$stage/api.txt"
   nm --defined-only "${c[@]}" | awk '$2 ~ /[TWDBR]/ && ($3 !~ /^_/ || $3 ~ /^(_CLOCK|__wasilibc)_/) {print $3}'
-  nm --defined-only "$compiled"/{files,rust-calls,system}.o | awk '$3 ~ /^wasi_snapshot/ {print $3}'
+  nm --defined-only "$compiled"/{files,rust-calls,sockets,system}.o | awk '$3 ~ /^wasi_snapshot/ {print $3}'
+  nm --defined-only "$compiled"/{datagrams,loopback,resolver,sockets}.o |
+    awk '$2 == "T" && $3 !~ /^(js2_|__wasi_|wasi_snapshot)/ {print $3}'
   # Names with an underscore are the C library's own, but its headers bring some into the library of C++.
   comm -12 <(nm --defined-only "${c[@]}" | awk '$2 ~ /[TW]/ && $3 ~ /^_/ {print $3}' | sort -u) \
     <(nm --undefined-only "$libraries/libc++.a" "$libraries/libc++abi.a" | awk '{print $2}' | sort -u)

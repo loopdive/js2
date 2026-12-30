@@ -37,12 +37,25 @@ It links libcrypto and libssl statically. WASI supplies locks and thread-local s
 pool, locked pages, dynamic providers or host configuration files. Entropy comes through
 `getentropy` and the existing host random service. A missing random word returns an I/O error.
 
-CPython's `Modules/_ssl.c` provides contexts, certificate handling and TLS over `ssl.MemoryBIO`.
-The guest has no network or access to the host trust store. Supply the trusted certificates
-to a verifying context with `load_verify_locations` or `create_default_context(cadata=...)`.
-The build replaces the single `SSL_set_fd` call in a temporary copy with a
-`NotImplementedError` because OpenSSL's `no-sock` configuration omits that function.
-The memory BIO path and certificate checks use the upstream implementation.
+CPython's original `Modules/socketmodule.c` uses private IPv4 loopback sockets. Each interpreter
+has its own TCP listeners, UDP ports and bounded buffers. Bind to `127.0.0.1` or the guest wildcard.
+`localhost` names the guest. The resolver accepts numeric IPv4 addresses and the HTTP and HTTPS
+service names. Connections and datagrams can reach only that guest's loopback range. There is no
+host DNS lookup, host socket, external network access or IPv6 transport.
+
+Use nonblocking endpoints and `select` to drive peers on the same thread. A blocking call that
+would need another thread to make progress returns `EDEADLK`. Nonblocking calls return `EAGAIN`
+and timed waits use the guest clock. The socket and file interfaces share descriptor lifetimes,
+including `dup`, renumbering and close. TCP uses one pipe buffer in each direction and preserves
+the other direction on half-close. UDP keeps each message and its sender together.
+
+CPython's `Modules/_ssl.c` supports both `ssl.MemoryBIO` and TLS streams. OpenSSL is built with
+`no-sock`. The build redirects its one `SSL_set_fd` call to `ssl-fd.h`, which uses OpenSSL's
+non-owning descriptor BIO with guest reads and writes. A failed synchronous connection is final.
+Before retrying a blocking operation, CPython's `PySSL_select` checks the current descriptor flags
+because `os.set_blocking` on a duplicate can leave the socket object's timeout unchanged.
+The guest cannot access the host trust store. Supply trusted certificates to a verifying context
+with `load_verify_locations` or `create_default_context(cadata=...)`.
 
 WASI SDK 29 supplies pthread headers, locks and thread-local storage even in a single-threaded build.
 The guest's `pthread_create` always returns `ENOSYS`. The build adjusts CPython's `Include/pyport.h`
