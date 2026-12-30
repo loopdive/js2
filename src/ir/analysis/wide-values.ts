@@ -23,6 +23,9 @@ import { NumberedQuestions } from "./numbered-questions.js";
 import type { IntegerRanges } from "./value-ranges.js";
 import { ARITHMETIC } from "./word-operations.js";
 
+/** The usual relation on two integers, or a strict upper test against a rounded parameter. */
+export type WideRelation = NumberRelation | "belowCeiling";
+
 /** These operators answer an integer as it is, and NaN too. */
 export const ROUNDINGS: ReadonlySet<number> = new Set([Op["f64.trunc"], Op["f64.floor"], Op["f64.ceil"]]);
 
@@ -100,13 +103,40 @@ export class WideValues extends NumberedQuestions {
     return !this.staysNumberSlot(slot);
   }
 
-  /** The relation that `value` tells of two i64. */
-  wideRelationOf(value: IrValueId): NumberRelation | undefined {
+  /** For a nonnegative integer i, i < limit is i < ceil(limit). Saturating NaN to zero also rejects every i. */
+  private isCounterTest(result: IrValueId): boolean {
+    const { defs, loops } = this;
+    if (defs.operationOf(result) !== Op["f64.lt"]) return false;
+    const counter = defs.operandOf(result, 0);
+    if (!loops.isRead[counter] || !loops.isWrittenSlot[defs.slotOf(counter)]) return false;
+    const bound = defs.operandOf(result, 1);
+    if (defs.kindOf(bound) !== NONE || !this.packed.fn.params.some((p) => p.value === bound)) return false;
+    const range = this.ranges.rangeOf(counter);
+    if (!range || range.min < 0) return false;
+    // A shared limit can already guard a narrow copy. Only pay for a second representation
+    // in that case if widening also replaces a direct index conversion.
+    const dedicated = !this.uses.isPassedOn[bound] && this.uses.users.of(bound).length === 1;
+    return dedicated || this.indexesWith(defs.slotOf(counter));
+  }
+
+  private indexesWith(slot: number): boolean {
+    for (const read of this.uses.reads.of(slot)) {
+      if (!this.loops.isRead[read]) continue;
+      for (const user of this.uses.users.of(read)) {
+        if (this.loops.isRun[user] && this.isIndex(this.packed.result[user]! as IrValueId)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** The relation of two i64, or a counter below a parameter rounded up on entry. */
+  wideRelationOf(value: IrValueId): WideRelation | undefined {
     const comparison = comparisonOf(this.defs.operationOf(value));
     if (comparison?.operands !== "f64") return undefined;
     const [lhs, rhs] = [this.defs.operandOf(value, 0), this.defs.operandOf(value, 1)];
     if (!this.isWide(lhs) && !this.isWide(rhs)) return undefined;
-    return this.staysNumber(lhs) || this.staysNumber(rhs) ? undefined : comparison.relation;
+    if (!this.staysNumber(lhs) && !this.staysNumber(rhs)) return comparison.relation;
+    return this.isWide(lhs) && this.isCounterTest(value) ? "belowCeiling" : undefined;
   }
 
   /** The conversion of a number to the i32 `value` only makes an index: what it is for a number that is none does not count. */
@@ -253,7 +283,7 @@ export class WideValues extends NumberedQuestions {
   /** The operator that answers `result` takes the f64 of its operands. */
   private operatorTakesNumber(result: IrValueId): boolean {
     const operator = this.defs.operationOf(result);
-    if (isWordOperation(operator)) return false;
+    if (isWordOperation(operator) || this.isCounterTest(result)) return false;
     if (ARITHMETIC.has(operator)) return this.staysNumber(result);
     if (!comparisonOf(operator)) return true;
     return this.staysNumber(this.defs.operandOf(result, 0)) || this.staysNumber(this.defs.operandOf(result, 1));
