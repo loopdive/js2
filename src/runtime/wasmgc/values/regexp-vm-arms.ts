@@ -63,6 +63,8 @@ export interface RegExpRunOperands {
   runFuncIdx: FuncHandle;
   /** Mutable nullable `$__ReFrameArr` global: the backtrack stack kept between runs. */
   stackPoolGlobalIdx: GlobalHandle;
+  /** The physical VM (typedLocalJoins) keeps a second idle stack when a recursive assertion returns first. */
+  spareStackGlobalIdx: GlobalHandle;
   /** Immutable zero-length i32 array: the snapshot of a program with no slot to restore. */
   capsDummyGlobalIdx: GlobalHandle;
   /** Rewrite a dead frame in its stack slot instead of allocating one per SPLIT. */
