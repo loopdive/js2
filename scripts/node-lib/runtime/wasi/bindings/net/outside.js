@@ -70,7 +70,7 @@ class HostSocket {
       storeBytes(BYTES, bytes, taken, length);
       const size = move("fd_write", this.#descriptor, length);
       if (size === FAILED) return UV_EPIPE;
-      if (size === NOT_READY) this.#isFull = true;
+      if (size === NOT_READY || size === 0) this.#isFull = true;
       else taken += size;
     }
     this.flush();
@@ -81,7 +81,7 @@ class HostSocket {
   }
   /** Waits for what the program's end has room for, and for the host where it is full. */
   flush() {
-    this.#watch.wait(!this.#hasReadAll && this.#end.hasRoom, this.#isFull);
+    this.#watch.wait(!this.#hasReadAll && this.#end.receiveCapacity > 0, this.#isFull);
   }
   /** The program has closed its end. */
   fail() {
@@ -91,7 +91,10 @@ class HostSocket {
   }
 
   #read() {
-    const size = move("fd_read", this.#descriptor, BYTES_SIZE);
+    // Unlike a local sender, the host cannot replay a suffix after fd_read.
+    const room = Math.min(BYTES_SIZE, this.#end.receiveCapacity);
+    if (!room) return this.flush();
+    const size = move("fd_read", this.#descriptor, room);
     if (size > 0) this.#end.receive(loadBytes(BYTES, size));
     else if (size !== NOT_READY) {
       this.#hasReadAll = true;
@@ -142,4 +145,8 @@ function listenOutside(server, makeSocket) {
   sockets.find(({ isFree }) => isFree)?.serve(server, makeSocket);
 }
 
-module.exports = { listenOutside };
+// The descriptor is installed when the command reads its environment, after some modules have loaded.
+function family() {
+  if (library.familyDescriptor !== undefined) return library.internalBinding("net/family");
+}
+module.exports = { listenOutside, family };

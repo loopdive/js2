@@ -175,7 +175,7 @@ describe("#8549 what a clean finish cannot show", () => {
     ["export { x } from './main.js';", "links of ES modules"],
     ["if (typeof process !== 'undefined') process['exitCode'] = 1;", "which Node defines"],
     ["if (typeof globalThis.fetch === 'function') throw 1;", "which Node defines"],
-    ["require.resolve('x');", "which Node defines"],
+    ["require.resolve('x', { paths: unknown });", "which Node defines"],
     ["if (module.paths) throw 1;", "which Node defines"],
     ["export {};\nmodule.exports = 1;", "which Node defines"],
   ])("%s", (source, reason) => {

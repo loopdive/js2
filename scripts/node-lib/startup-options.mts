@@ -37,6 +37,13 @@ export function startupOptions(args: readonly string[]): { startup: StartupOptio
     }
     const equals = arg.indexOf("=");
     const name = (equals < 0 ? arg : arg.slice(0, equals)).replaceAll("_", "-");
+    // Node aliases the old experimental switch to --require-module.
+    // Only disabling synchronous ES loads is implemented by this runner.
+    if (name === "--no-require-module" || name === "--no-experimental-require-module") {
+      values["--require-module"] = false;
+      execArgv.push(arg);
+      continue;
+    }
     const positive = name.replace(/^--no-/, "--");
     // Node normalizes underscores after the two dashes. A boolean's spelling alone sets its value,
     // even for --no-warnings=false. Only the options below take a separate argument.

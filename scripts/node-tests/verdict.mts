@@ -31,6 +31,10 @@ export interface Verdict {
   readonly reason?: string;
 }
 
+// Both are exact TAP plans from common.skip under !common.isWindows in the
+// pinned Node suite. The guest reports Linux, regardless of the build host.
+const WINDOWS_ONLY = new Set(["1..0 # Skipped: Windows only", "1..0 # Skipped: this test is Windows-specific."]);
+
 export function verdictOf(observation: Observation): Verdict {
   const { missingModules, conditionalModules, refusal, thrown, ending, unverified } = observation;
   // A missing module refuses the file even where its `require` may not run: the program could catch the abort.
@@ -39,10 +43,8 @@ export function verdictOf(observation: Observation): Verdict {
   if (refusal !== undefined) return { status: "compile-refusal", reason: refusal };
   const failure = thrown ?? ending;
   if (failure !== undefined) return { status: "fail", reason: failure };
-  // The guest reports Linux even on another host. Keep other skips visible as failures.
-  if (observation.skipped === "1..0 # Skipped: Windows only")
-    return { status: "platform-skip", reason: observation.skipped };
-  if (observation.skipped !== undefined) return { status: "fail", reason: observation.skipped };
+  const reason = observation.skipped;
+  if (reason !== undefined) return { status: WINDOWS_ONLY.has(reason) ? "platform-skip" : "fail", reason };
   if (unverified.length > 0) return { status: "fail", reason: `finished, but unverified: ${unverified[0]}` };
   return { status: "pass" };
 }

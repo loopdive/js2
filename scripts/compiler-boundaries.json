@@ -3643,6 +3643,22 @@
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
+      "path": "src/stdlib/web/http-fetch.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/web/fetch.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
       "path": "src/stdlib/web/response.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -6781,6 +6797,14 @@
       "nextBoundary": "The project graph of compileProject (#9350), taken out of src/index.ts; moves with src/resolve.ts."
     },
     {
+      "path": "src/project-workers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Worker entry linking (#10618) moves with the compileProject graph in src/project-resolution.ts."
+    },
+    {
       "path": "src/resolve/browser-files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7198,6 +7222,22 @@
       "destination": "frontend-ts",
       "owner": "9227",
       "nextBoundary": "Joins Node's modules to a program's files (#9227); moves with ir-option/compile.ts."
+    },
+    {
+      "path": "src/node-library/generated/data-url.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "Generated text of Node's lib and scripts/node-lib/runtime (#9227), written by scripts/build-node-library.mts."
+    },
+    {
+      "path": "src/node-library/generated/commonjs.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10620",
+      "nextBoundary": "Move the generated CommonJS loader text with the guest module resolver into the frontend."
     },
     {
       "path": "src/node-library/generated/node-files.ts",
@@ -9813,12 +9853,44 @@
       "nextBoundary": "Moves with src/run/run-program.ts; it is the host of that program's threads."
     },
     {
+      "path": "src/run/command-children.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/command-port.ts as the supervisor for asynchronous children."
+    },
+    {
+      "path": "src/run/command-launch.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/command-port.ts as the registry of permitted WASI child invocations."
+    },
+    {
+      "path": "src/run/command-mailbox.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/command-children.ts as the private link between the two WASI commands."
+    },
+    {
       "path": "src/run/command-port.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9316",
       "nextBoundary": "Moves with src/run/wasi-command.ts as the Node host of its optional child process descriptor."
+    },
+    {
+      "path": "src/run/command-stdio.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/command-children.ts as the bridge to native child standard streams."
     },
     {
       "path": "src/run/wasi-command.ts",

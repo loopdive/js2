@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The files that one of Node's tests finds in the file system of its program: its own, and the fixtures it names. */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, sep } from "node:path";
 
 /** A call of `test/common/fixtures.js` with its arguments. */
 const FIXTURE_CALL = /\bfixtures\.(path|fileURL|readSync|readKey)\(([^)]*)\)/g;
@@ -29,11 +29,20 @@ function filesAt(path: string): string[] {
 }
 
 /** By name, the bytes as the characters of a string (`latin1`). */
-export function givenFiles(sources: readonly string[], checkout: string): Record<string, string> {
+export function givenFiles(
+  sources: readonly string[],
+  checkout: string,
+  reads: Iterable<string> = [],
+): Record<string, string> {
   const fixtures = sources
     .filter((file) => !file.endsWith(".json"))
     .flatMap((file) => fixturesNamed(readFileSync(file, "utf8")))
     .flatMap((name) => filesAt(join(checkout, "test/fixtures", name)));
+  const root = join(checkout, "test/fixtures") + sep;
+  for (const name of reads) {
+    if (name.startsWith(root) && existsSync(name) && realpathSync(name).startsWith(root) && statSync(name).isFile())
+      fixtures.push(name);
+  }
   return Object.fromEntries(
     [...new Set([...sources, ...fixtures])].map((file) => [file, readFileSync(file, "latin1")]),
   );

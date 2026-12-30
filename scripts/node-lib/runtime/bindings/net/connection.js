@@ -80,6 +80,8 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     if (this.#receivedSize === 0) {
       const outcome = this.#outcome;
       this.#outcome = undefined;
+      // A later IPC recipient owns a new reader, even if the previous one saw EOF.
+      this.readOutcome = outcome;
       this.readStop();
       this.#report(outcome);
       return;
@@ -102,6 +104,11 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     return this.onread(buffer);
   }
   #take(size) {
+    // A write already owns a snapshot. Hand it off when the read spans the
+    // whole allocation. A slice could expose other, still queued bytes.
+    const first = this.#received[0];
+    this.#receivedSize -= size;
+    if (first.length === size && first.buffer.byteLength === size) return this.#received.shift();
     const bytes = new Uint8Array(size);
     for (let at = 0; at < size; ) {
       const [first] = this.#received;
@@ -111,20 +118,20 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
       if (part.length === first.length) this.#received.shift();
       else this.#received[0] = first.subarray(part.length);
     }
-    this.#receivedSize -= size;
     return bytes;
   }
 
-  get hasRoom() {
-    return this.#receivedSize < CAPACITY;
+  get receiveCapacity() {
+    return CAPACITY - this.#receivedSize;
   }
   /** Takes of the bytes what it has room for; answers how many, or an error. `flush` of the other end follows for the rest. */
   receive(bytes) {
-    if (bytes.length === 0 || !this.hasRoom) return 0;
-    this.#received.push(bytes);
-    this.#receivedSize += bytes.length;
+    const size = Math.min(bytes.length, this.receiveCapacity);
+    if (!size) return 0;
+    this.#received.push(size === bytes.length ? bytes : bytes.subarray(0, size));
+    this.#receivedSize += size;
     this.#pump();
-    return bytes.length;
+    return size;
   }
   /** Nothing comes any more: the other end is done, or it is gone with an error. */
   finish(outcome) {
@@ -147,8 +154,10 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
         const taken = this.#peer.receive(bytes);
         if (taken < 0) return this.fail(taken);
         this.writeQueueSize -= taken;
-        first.bytes = bytes.subarray(taken);
-        if (first.bytes.length > 0) break;
+        if (taken < bytes.length) {
+          if (taken) first.bytes = bytes.subarray(taken);
+          break;
+        }
       }
       this.#waiting.shift();
       complete(() => this.#settle(request, 0));
@@ -166,7 +175,7 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     else request.oncomplete(status);
   }
 
-  #write(chunks) {
+  #write(chunks, supplied) {
     const size = chunks.reduce((sum, { byteLength }) => sum + byteLength, 0);
     streamBaseState[stream.kBytesWritten] = size;
     streamBaseState[stream.kLastWriteWasAsync] = 0;
@@ -190,15 +199,15 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     const taken = this.#waiting.length === 0 ? this.#peer.receive(bytes) : 0;
     if (taken < 0) return taken;
     if (taken === size) return 0;
-    const request = new stream.WriteWrap();
-    this.#waiting.push({ bytes: bytes.subarray(taken), request, complete: completer() });
+    const request = supplied ?? new stream.WriteWrap();
+    this.#waiting.push({ bytes: bytes.subarray(taken), request, complete: completer("SimpleWriteWrap") });
     this.writeQueueSize += size - taken;
     streamBaseState[stream.kLastWriteWasAsync] = 1;
     this.update();
-    return request;
+    return supplied ? 0 : request;
   }
   writeBuffer(request, buffer) {
-    return this.#write([buffer]);
+    return this.#write([buffer], request);
   }
   writev(request, chunks, areBuffers) {
     if (areBuffers) return this.#write(chunks);
@@ -210,11 +219,11 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     }
     return this.#write(buffers);
   }
-  #writeString(text, encoding) {
-    return this.#write([requireBuiltin("buffer").Buffer.from(text, encoding)]);
+  #writeString(text, encoding, request) {
+    return this.#write([requireBuiltin("buffer").Buffer.from(text, encoding)], request);
   }
   writeUtf8String(request, text) {
-    return this.#writeString(text, "utf8");
+    return this.#writeString(text, "utf8", request);
   }
   writeAsciiString(request, text) {
     return this.#writeString(text, "latin1");
@@ -229,7 +238,7 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
   shutdown(request) {
     if (this.#peer === undefined || this.#isEnded) return uv.UV_ENOTCONN;
     this.#isEnded = true;
-    this.#waiting.push({ request, complete: completer() });
+    this.#waiting.push({ request, complete: completer("SimpleShutdownWrap") });
     this.flush();
     return 0;
   }
@@ -282,27 +291,28 @@ module.exports.ListeningHandle = class ListeningHandle extends module.exports.St
     return this.#isListening && !this.isClosing;
   }
   /** Connects to the handle that `findServer` finds; `makeOther` makes the end that this one gives its program. */
-  startConnecting(request, findServer, makeOther) {
+  startConnecting(request, findServer, makeOther, connectOutside) {
     this.#isConnecting = true;
     this.update();
-    const complete = completer();
-    completeForSystem(() => {
+    const complete = completer("ConnectWrap");
+    const connected = (status) => {
       this.#isConnecting = false;
-      const server = this.isClosing ? uv.UV_ECANCELED : findServer();
-      let status = server;
-      if (typeof server !== "number") {
-        status = 0;
-        const other = makeOther(server);
-        this.join(other);
-        other.join(this);
-        server.accept(other);
-      }
       if (!this.isClosing) this.update();
       // A server hears of the connection before its client does, which may have closed its end by then.
       complete(() => {
         if (this.isClosing) status = uv.UV_ECANCELED;
         request.oncomplete?.(status, this, request, status === 0, status === 0);
       });
+    };
+    completeForSystem(() => {
+      const server = this.isClosing ? uv.UV_ECANCELED : findServer();
+      if (server === uv.UV_ECONNREFUSED && connectOutside) return connectOutside(connected);
+      if (typeof server === "number") return connected(server);
+      const other = makeOther(server);
+      this.join(other);
+      other.join(this);
+      server.accept(other);
+      connected(0);
     });
     return 0;
   }

@@ -24,6 +24,7 @@ import {
   namedElements,
   takesNamespace,
 } from "./module-statements.js";
+import { WORKER_THREADS_GLOBAL } from "../shared/contracts/thread-host.js";
 import { PROCESS } from "./module-names.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { privateFileSetup } from "./private-files.js";
@@ -31,7 +32,7 @@ import { MODULE_TYPES } from "./module-types.js";
 import { suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
 import { vmModule } from "./vm-module.js";
-import { LIBRARY_FILE, moduleFile, VM_FILE } from "../shared/contracts/node-library-files.js";
+import { LIBRARY_FILE, moduleFile, OBJECT_URL_FILE, VM_FILE } from "../shared/contracts/node-library-files.js";
 import { hasNodeGlobals, importsVm, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
 
 /** What a file takes of a module. */
@@ -100,17 +101,16 @@ function isTypeOnly(statement: ModuleStatement): boolean {
 
 /** The imports of Node's modules in the file `name` that nothing else in the program answers, the global `process` as one. */
 function nodeImports(
+  source: ts.SourceFile,
   name: string,
   { files, resolutions }: ProgramFiles,
   options: NodeImportOptions,
   mayUseAlias: boolean,
 ): NodeImport[] {
-  if (name.endsWith(".json")) return [];
   const answered = (specifier: string): boolean =>
     resolutions
       ? specifier in (resolutions[name] ?? {})
       : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier);
-  const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, true);
   let uses: ModuleUses | undefined;
   const imports = source.statements.flatMap((statement): NodeImport[] => {
     if (!isModuleStatement(statement)) return [];
@@ -242,8 +242,11 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const isCommand = options.provided !== undefined;
   const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
   const mayUseAlias = options.isForNode === true && words.has("global");
-  const imports = Object.keys(program.files).flatMap((file) =>
-    nodeImports(file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
+  const sources = Object.entries(program.files).flatMap(([file, text]) =>
+    file.endsWith(".json") ? [] : [{ file, source: ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true) }],
+  );
+  const imports = sources.flatMap(({ file, source }) =>
+    nodeImports(source, file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
   );
   const take = (id: string, { members, names, whole, typeOnly, ofGlobalObject }: Taking): void => {
     if (!typeOnly) addUse(uses, id, members);
@@ -255,13 +258,30 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
       ofGlobalObject: ofGlobalObject ?? known?.ofGlobalObject,
     });
   };
-  const beyond = notProvided(imports, options.provided);
+  // A Worker needs the same mutable process as the application, including changes before construction.
+  const exposed = options.forWorkerFiles
+    ? imports.map((item) => (item.id === PROCESS && !item.typeOnly ? { ...item, ofGlobalObject: true as const } : item))
+    : imports;
+  const beyond = notProvided(exposed, options.provided);
   // `mock.timers` of `node:test` puts a clock in place of `Date`, and on a compiled library that global stays the realm's.
   const mayReplaceDate = imports.some(({ id }) => id === "test") && words.has("mock") && words.has("timers");
+  const reads = (name: string) =>
+    sources.some(
+      ({ source }) =>
+        source.text.includes(name) && (readsGlobal(source, name) || readsOfGlobalObject(source, [name]).has(name)),
+    );
+  const objectURLs =
+    hasNodeGlobals(options) &&
+    (words.has("createObjectURL") || words.has("revokeObjectURL")) &&
+    (reads("URL") || reads("fetch") || reads("Blob") || reads("File"));
+  // A local HTTP client and its server must use the same TCP registry in the command.
+  const fetchHttp =
+    isCommand && beyond.some(({ id, typeOnly }) => !typeOnly && (id === HTTP || id === "net")) && reads("fetch");
   // A script of `vm` has a realm of its own, and a compiled library's cannot be made twice.
-  const fitsLibrary = !mayReplaceDate && !imports.some(({ id, typeOnly }) => importsVm(id) && !typeOnly);
+  const fitsLibrary =
+    !objectURLs && !fetchHttp && !mayReplaceDate && !imports.some(({ id, typeOnly }) => importsVm(id) && !typeOnly);
   const compiled = fitsLibrary && beyond.some(({ typeOnly }) => !typeOnly) ? options.compiledLibrary?.() : undefined;
-  for (const { file, place, id, ...taking } of compiled ? imports : beyond) {
+  for (const { file, place, id, ...taking } of compiled ? exposed : beyond) {
     take(id, taking);
     if (typeof place === "string") {
       append(file, place, moduleFile(id));
@@ -271,7 +291,20 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     files[file] = files[file]!.slice(0, start) + withoutScheme(place.text) + program.files[file]!.slice(place.end - 1);
     resolutions[file] = { ...resolutions[file], [withoutScheme(place.text)]: moduleFile(id) };
   }
-  if (taken.size === 0) return program;
+  if (objectURLs) {
+    // Both URL constructors and fetch must see the same Blob handles.
+    const members = new Set(["Blob", "File", "resolveObjectURL"]);
+    for (const member of members) words.add(member);
+    addUse(uses, "buffer", members);
+    addUse(uses, "url", new Set(["URL", "URLSearchParams"]));
+    addUse(uses, "internal/blob", new Set(["kHandle"]));
+    files[OBJECT_URL_FILE] = "";
+    append(OBJECT_URL_FILE, "import", LIBRARY_FILE);
+    for (const { file, source } of sources)
+      if (/\b(URL|Blob|File|fetch|Request|Response|FormData)\b/.test(source.text))
+        append(file, "import", OBJECT_URL_FILE);
+  }
+  if (taken.size === 0 && !objectURLs) return program;
   const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
   // A self-contained module supplies its own exports and needs no Node loader.
   const standalone = (id: string, text: string) => {
@@ -282,6 +315,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   // One side effect per realm, not a local const. A write through one spelling must be seen through the other.
   const alias = taken.has("global");
   if (alias) standalone("global", "globalThis.global = globalThis; export {};");
+  if (fetchHttp) addUse(uses, HTTP, new Set(["request"]));
   const http = uses.get(HTTP);
   if (http && !compiled && isLeanEnough(http, uses.keys(), program.files)) {
     const hasNodesBuffer = uses.has("buffer") || readsBuffers(program.files);
@@ -312,7 +346,12 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     if (ownProcess)
       for (const file of Object.keys(program.files))
         if (/\bset(Immediate|Interval|Timeout)\b/.test(program.files[file]!)) append(file, "import", LIBRARY_FILE);
-    const setUp = ownProcess?.setUp(library, "load") ?? privateFileSetup(options.privateFs);
+    let setUp = ownProcess?.setUp(library, "load") ?? privateFileSetup(options.privateFs);
+    // Node's beforeExit must also wait for referenced Worker ports. Hand over just the two handle operations.
+    if (ownProcess && words.has(WORKER_THREADS_GLOBAL))
+      setUp += `const {setHandleActive, complete} = load.library.internalBinding("timers");
+Object.defineProperty(globalThis.${WORKER_THREADS_GLOBAL}, "__js2wasm_handles", {value: {setHandleActive, complete}});
+`;
     if (compiled) onCompiledLibrary = { library: compiled, setsUpProcess: setUp !== "" };
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;
   }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 // The servers and connections of the lean `http` in a WASI command, on the sockets of its host (`net/outside.js`).
-const { encode } = internalBinding("wasi");
+const { encode, BYTES_SIZE } = internalBinding("wasi");
 const { listenOutside } = internalBinding("net/outside");
 const { setActive } = requireBuiltin("lean/http/timers");
 const { bytesOf } = requireBuiltin("lean/http/bytes");
@@ -29,8 +29,8 @@ class End {
       this.#connection.outside = this;
     });
   }
-  get hasRoom() {
-    return this.#connection.hasSpace();
+  get receiveCapacity() {
+    return this.#connection.hasSpace() ? BYTES_SIZE : 0;
   }
   join(socket) {
     this.#socket = socket;

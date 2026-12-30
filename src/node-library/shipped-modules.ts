@@ -54,6 +54,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "zlib",
   // Already in the generated image through net. Append to limit reordering in the generated sources.
   "cluster",
+  "module",
 ]);
 
 /** Those that Node knows only by their name with `node:`. */
@@ -80,6 +81,8 @@ const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
 
 /** The environment of the program that imports. */
 export interface NodeImportOptions {
+  /** A filename Worker snapshots its parent's process at construction. */
+  readonly forWorkerFiles?: boolean;
   /** Admit the shipped, instance-local filesystem for an explicitly isolated standalone graph. */
   readonly privateFs?: PrivateFiles;
   /** A request that cannot be represented, with the original importer's source location. */
@@ -104,7 +107,9 @@ export const hasNodeGlobals = ({ provided, isForNode }: NodeImportOptions): bool
 
 /** Whether a text of `files` may read a global that only Node has. */
 export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) => /\b(Buffer|process|global|URLPattern)\b/.test(text));
+  Object.values(files).some((text) =>
+    /\b(Buffer|process|global|URLPattern|createObjectURL|revokeObjectURL)\b/.test(text),
+  );
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>

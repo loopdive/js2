@@ -33,7 +33,7 @@ export interface ImportLink {
 
 type Imports = ReadonlyMap<string, readonly ImportLink[]>;
 
-/** The built-in for an ES module that makes require. Other parts of node:module need the full Node loader. */
+/** A pure createRequire import does not need the public module registry. */
 export function importsCreator(node: ModuleStatement): boolean {
   if (!ts.isImportDeclaration(node) || node.importClause?.name || takesNamespace(node)) return false;
   const names = namedElements(node);
@@ -100,6 +100,39 @@ function builtinNames(library: NodeLibrary, id: string, requests: readonly Modul
   return names.filter((name) => wanted.has(name));
 }
 
+/** Each CommonJS wrapper has its own base URL, even though all are emitted into START. */
+export type DynamicLinks = Map<ts.CallExpression, Map<string, string>>;
+function importSites(sites: DynamicLinks, keys: ReadonlyMap<string, string>, links: Record<string, string>) {
+  const edits = new Map<ts.SourceFile, ReturnType<typeof replacement>[]>();
+  const functions: string[] = [];
+  for (const [call, targets] of sites) {
+    const source = call.getSourceFile();
+    const changes = edits.get(source) ?? [];
+    edits.set(source, changes);
+    const cases: string[] = [];
+    for (const [name, file] of targets) {
+      const key = keys.get(file)!;
+      links[key] = key;
+      const literal = JSON.stringify(key);
+      if (ts.isStringLiteralLike(call.arguments[0]!)) changes.push(replacement(call.arguments[0]!, literal));
+      else cases.push(`if (name === ${JSON.stringify(name)}) return import(${literal});`);
+    }
+    if (!cases.length) continue;
+    // Replace just the keyword. Evaluation stays at the call site and ToString failures reject.
+    const fn = freshName(source, "__node_import_" + functions.length);
+    changes.push(replacement(call.expression, fn));
+    functions.push(`function ${fn}(value) {
+  try {
+    const name = \`\${value}\`;
+    ${cases.join("\n    ")}
+    return runtime.missing(name);
+  } catch (error) { return Promise.reject(error); }
+}`);
+  }
+  const wrappers = new Map([...edits].map(([source, changes]) => [source.fileName, applyEdits(source.text, changes)]));
+  return { wrappers, helpers: functions.join("\n") };
+}
+
 export function modulesOnNodeLibrary(
   library: NodeLibrary,
   graph: RequireGraph,
@@ -107,14 +140,18 @@ export function modulesOnNodeLibrary(
   parts: NodeParts,
   given: GivenFiles,
   imports: Imports,
+  dynamic: DynamicLinks = new Map(),
 ) {
   const modules = new Map([...imports.keys()].map((file, i) => [file, `./es${i}.mjs`]));
-  const start = programOnNodeLibrary(graph, main, parts, given, new Set(modules.keys()));
+  const links: Record<string, string> = Object.create(null);
+  const { wrappers, helpers } = importSites(dynamic, modules, links);
+  const start = programOnNodeLibrary(graph, main, parts, given, { keys: modules, wrappers });
+  const entry = modules.has(main) ? `import "${modules.get(main)}";\n` : "";
   const files: Record<string, string> = {
-    [START]: `export const runtime = ${start}`,
-    [ENTRY]: `${NODE}import "${modules.get(main)}";\nruntime.finish();`,
+    [START]: `${helpers}\nexport const runtime = ${start}`,
+    [ENTRY]: `${NODE}${entry}runtime.finish();`,
   };
-  const projectResolutions: ProjectModuleResolutions = {};
+  const projectResolutions: ProjectModuleResolutions = { [START]: links };
   const facades = new Map<string, { key: string; builtin: boolean; requests: ModuleStatement[] }>();
   for (const [file, requests] of imports) {
     const key = modules.get(file)!;
@@ -135,18 +172,28 @@ export function modulesOnNodeLibrary(
     }
     projectResolutions[key] = links;
   }
+  // Only the static closure reserves CommonJS records before entry. Lazy imports
+  // must not populate require.cache until the guest actually imports them.
+  const eager = new Set([main]);
+  for (const file of eager)
+    for (const { target } of imports.get(file) ?? [])
+      if ("file" in target && modules.has(target.file)) eager.add(target.file);
   const linked = new Set<string>();
   for (const [id, { key, builtin, requests }] of facades) {
-    if (builtin && id === "module") {
+    const registry = builtin && id === "module";
+    if (registry && requests.every(importsCreator)) {
       files[key] = NODE + "export const createRequire = runtime.createRequire;";
     } else {
       const seen = new Set<string>();
-      const names = builtin ? builtinNames(library, id, requests) : commonNames(graph, id, seen);
-      for (const file of seen) linked.add(file);
+      const names = new Set(builtin ? builtinNames(library, id, requests) : commonNames(graph, id, seen));
+      if (registry) names.add("createRequire");
+      if (requests.some((request) => eager.has(request.getSourceFile().fileName)))
+        for (const file of seen) linked.add(file);
       const load = key.replace("imports", "load");
+      const value = `runtime.${builtin ? "builtin" : "commonJS"}(${JSON.stringify(id)})`;
       files[load] =
         NODE +
-        `export function __cjs_load(){ return runtime.${builtin ? "builtin" : "commonJS"}(${JSON.stringify(id)}); }`;
+        `export function __cjs_load(){ return ${registry ? "Object.assign(" + value + ", {createRequire: runtime.createRequire})" : value}; }`;
       files[key] = commonJsFacade(load, names, !builtin);
     }
   }

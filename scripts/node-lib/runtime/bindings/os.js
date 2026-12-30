@@ -14,10 +14,9 @@ if (requireBuiltin.library.givenFiles) {
 module.exports.getAvailableParallelism = () => 1;
 // `os.cpus()` is then empty, Node's answer where the system does not describe its processors.
 module.exports.getCPUs = () => undefined;
-// The launcher can supply the physical memory of the machine running the program.
-const memory = requireBuiltin.library.totalMemory;
-if (memory === undefined) absent(module.exports, ["getTotalMem"]);
-else module.exports.getTotalMem = () => memory;
+// A builtin can load os before WASI has installed the launch metadata.
+module.exports.getTotalMem = () =>
+  requireBuiltin.library.totalMemory ?? requireBuiltin.library.missing("internalBinding('os').getTotalMem");
 // Of each address its interface, itself, its net, its family, the hardware's address, whether only the machine itself
 // reaches it, and the number of the interface for IPv6.
 module.exports.getInterfaceAddresses = () => [

@@ -150,7 +150,9 @@ function takesBuffer(source: ts.SourceFile): boolean {
 }
 
 const someFile = (files: Readonly<Record<string, string>>, test: (source: ts.SourceFile) => boolean): boolean =>
-  Object.entries(files).some(([name, text]) => test(ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)));
+  Object.entries(files).some(
+    ([name, text]) => !name.endsWith(".json") && test(ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)),
+  );
 
 /** Whether a program with the lean `http` needs Node's `Buffer` for the bodies of its requests. */
 export const readsBuffers = (files: Readonly<Record<string, string>>): boolean => someFile(files, takesBuffer);
