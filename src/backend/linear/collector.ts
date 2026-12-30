@@ -146,7 +146,8 @@ export class Collector {
     this.#compactor = new Compactor(sink, allocator, {
       from: () => this.#own.read("from"),
       follow: () => call(this.#block("follow")),
-      followOlder: (block, then) => this.#followAll(block, i32(image.start), this.#own.read("from"), then),
+      start: image.start,
+      followRange: (block, first, end) => this.#followAll(block, first, end),
       size: (block) => this.#blockSize([get(block), i32(BLOCK_HEADER.size), op("i32.add")]),
     });
   }
@@ -366,14 +367,11 @@ export class Collector {
     ]);
     return [i32(CALLS_THAT_FIT), call(again.funcIdx)];
   }
-  /** `[] -> []`: `__follow` for the blocks from the address `first` pushes to `end`, with `then` behind each. */
-  #followAll(block: number, first: Instr, end: Instr, then: readonly Instr[] = []): Instr[] {
+  /** `[] -> []`: `__follow` for the blocks from the address `first` pushes to `end`. */
+  #followAll(block: number, first: Instr, end: Instr): Instr[] {
     return [
       ...[first, set(block)],
-      loop([
-        ...[get(block), end, op("i32.ge_u"), LEAVE],
-        ...[get(block), call(this.#block("follow")), set(block), ...then],
-      ]),
+      loop([get(block), end, op("i32.ge_u"), LEAVE, get(block), call(this.#block("follow")), set(block)]),
     ];
   }
   /**

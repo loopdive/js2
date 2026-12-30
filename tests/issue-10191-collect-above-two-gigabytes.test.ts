@@ -24,10 +24,10 @@ const MEGABYTE = 2 ** 20;
  * a sequence behind. `sum(0)` adds up the numbers of the newest four boxes. Nothing writes the zeros, so that most of a
  * large sequence takes addresses, but no memory of the machine.
  *
- * `work(n)` has `n` passes, and each leaves 5 MB behind. The first one then makes a box with 100 MB, which a local variable
- * keeps, and one that the newest box of the list keeps. In the end it adds up the numbers in the two.
+ * `work(n)` has `n` passes, and each leaves 5 MB behind. The first pass links the older list entry to a local box and
+ * the newest to that same box or to another one. The final write checks aliasing after relocation.
  */
-function program(): WithMemory {
+function program(shared = false): WithMemory {
   return run("linear", (tx) => {
     const zeros = tx.reserveType("zeros", { kind: "array", name: "zeros", element: I32, mutable: true }).typeIndex;
     const box = reserveRecord(tx, "box", [I32, ANY, nullable(zeros)]);
@@ -48,9 +48,14 @@ function program(): WithMemory {
       ...[value, read, ...content],
       { op: "record.new", type: box },
     ];
-    const [pass, held] = [1, 2];
+    const [pass, held, older] = [1, 2, 3];
     const count: NeutralInstr = { op: "local.get", index: pass };
+    const local: NeutralInstr = { op: "local.get", index: held };
+    const oldLink = shared ? [local] : boxOf(constant(8), zerosOf(0));
+    const previous: NeutralInstr = { op: "local.get", index: older };
+    const value: NeutralInstr = { op: "record.get", type: box, field: 0 };
     const work: NeutralInstr[] = [
+      ...[read, ...before, { op: "local.set", index: older } as const],
       {
         op: "loop",
         ofProgram: true,
@@ -62,16 +67,27 @@ function program(): WithMemory {
             op: "if",
             blockType: EMPTY,
             then: [
-              ...[...boxOf(constant(7), zerosOf(25 * MEGABYTE)), { op: "local.set", index: held } as const],
-              ...[read, ...boxOf(constant(8), zerosOf(0)), { op: "record.set", type: box, field: 1 } as const],
+              // (#10631) Leave a hole before the box. Its 160 MiB force compaction on the very first collection.
+              ...[{ op: "object.null", type: zeros } as const, { op: "global.set", index: 1 } as const],
+              ...[...boxOf(constant(7), zerosOf(40 * MEGABYTE)), { op: "local.set", index: held } as const],
+              // The two older boxes lie on opposite sides of a large array without references.
+              ...[previous, local, { op: "record.set", type: box, field: 1 } as const],
+              ...[read, ...oldLink, { op: "record.set", type: box, field: 1 } as const],
             ],
           },
           ...[count, constant(1), { op: "i32.add" } as const, { op: "local.tee", index: pass } as const],
           ...[INPUT, { op: "i32.lt_s" } as const, { op: "br_if", depth: 0 } as const],
         ],
       },
-      ...[...number(1), { op: "local.get", index: held } as const, { op: "record.get", type: box, field: 0 } as const],
-      { op: "i32.add" },
+      ...[
+        local,
+        local,
+        value,
+        constant(12),
+        { op: "i32.add" } as const,
+        { op: "record.set", type: box, field: 0 } as const,
+      ],
+      ...[...number(1), previous, ...before, value, { op: "i32.add" } as const],
     ];
     const bodies = {
       work,
@@ -79,7 +95,7 @@ function program(): WithMemory {
       waste: [...newZeros, { op: "global.set", index: 1 }, INPUT],
       sum: [...number(0), ...[1, 2, 3].flatMap((index) => [...number(index), { op: "i32.add" } as const])],
     };
-    const fill = reserveBodies(tx, bodies, [I32, nullable(box)]);
+    const fill = reserveBodies(tx, bodies, [I32, nullable(box), nullable(box)]);
     tx.freezeReservations();
     tx.fillGlobal(list, [{ op: "object.null", type: box }]);
     tx.fillGlobal(wasted, [{ op: "object.null", type: zeros }]);
@@ -109,10 +125,10 @@ describe("#10191 a heap of which more than half is in use", () => {
     expect(memory.buffer.byteLength).toBeLessThan(2600 * MEGABYTE);
   });
 
-  it("collects in a loop when less room is left than the loop has in use", () => {
-    const { keep, work } = program();
-    for (let i = 0; i < 2; i++) keep!((3830 / 2 / 4) * MEGABYTE);
+  it.each([false, true])("updates old links during loop compaction, shared with a local %s", (shared) => {
+    const { keep, work } = program(shared);
+    for (const mb of [1850, 1980]) keep!((mb / 4) * MEGABYTE);
     // The loop leaves 1 GB behind, and there are 266 MB for it.
-    expect(work!(200)).toBe(8 + 7);
+    expect(work!(200)).toBe((shared ? 19 : 8) + 19);
   });
 });
