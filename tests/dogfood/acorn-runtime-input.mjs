@@ -141,3 +141,13 @@ function appendWideBlocks(appendSourceBlock64, source) {
   }
   return i;
 }
+
+// Linear memory may grow in reserveText. Acquire its buffer only after the call.
+export function loadUtf16(exports, source, [memory, begin, reserve, end]) {
+  exports[begin]();
+  const address = exports[reserve](source.length);
+  assert(Number.isSafeInteger(address) && address >= 0 && address % 2 === 0);
+  const bytes = Buffer.from(exports[memory].buffer, address, source.length * 2);
+  assert.equal(bytes.write(source, "utf16le"), bytes.length);
+  exports[end](0);
+}

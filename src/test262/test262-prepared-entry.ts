@@ -93,6 +93,7 @@ export interface RequiredPreparedRequest {
 }
 export interface Test262CompileOptions extends CompileOptions {
   readonly wholeProgram?: RequiredPreparedRequest;
+  readonly linearPropertyReadProfiling?: CompileOptions["propertyReadProfiling"];
   readonly backend?: "wasmgc" | "linear";
   /** (#8054) A Prepared compile of a package graph resolved on disk: the import edges `keyedProjectGraph` found. */
   readonly projectResolutions?: ProjectModuleResolutions;
@@ -401,7 +402,7 @@ export function sharedLinearEmission(result: CompileResult) {
 export function linearResult(result: CompileResult, laneWidth: LaneWidth = 128): CompileResult | undefined {
   const { linear, lacks } = linearResults.get(result) ?? {};
   const isLacking = lacks && [...lacks].some((step) => !(step === "wide loops" && laneWidth === "open"));
-  return isLacking ? undefined : linear;
+  return isLacking || !linear?.success ? undefined : linear;
 }
 function current(result: CompileResult): ResultRecord | undefined {
   const record = results.get(result);
@@ -1046,6 +1047,7 @@ function presentAnalyzed(
     joinSources,
     completeModule,
     besideLinear,
+    linearPropertyReadProfiling,
     ...own
   } = options;
   const strictSyntax = singleSource || options.moduleGoal === true ? { strictJsSyntax: true } : {};
@@ -1083,6 +1085,7 @@ function presentAnalyzed(
     joinSources,
     completeModule,
     besideLinear,
+    ...(linearPropertyReadProfiling && { linearPropertyReadProfiling }),
     },
     abortBodies,
     library,
@@ -1181,7 +1184,9 @@ function presentAnalyzed(
   const result = withEvidence(outcome.artifacts, requestedCompileTarget(options), profile.backend);
   // What a compile does next, such as joining the console library, depends on these two.
   const linear = outcome.linearArtifacts;
-  if (linear?.success && linear.startedWhileCompiling === result.startedWhileCompiling)
+  if (linear && !linear.success && linearPropertyReadProfiling)
+    linearResults.set(result, { linear: { ...linear, errors: [...linear.errors], sourceMap: undefined }, lacks: outcome.linearLacks });
+  else if (linear?.success && linear.startedWhileCompiling === result.startedWhileCompiling)
     linearResults.set(result, { linear: withEvidence(linear, "linear", "linear"), lacks: outcome.linearLacks });
   return result;
 }

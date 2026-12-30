@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-import { compilePreparedBenchmark, type PreparedBenchmarkOptions } from "../src/benchmarks/prepared-compile.js";
+import {
+  compilePreparedBenchmark,
+  compileSharedBenchmark,
+  type PreparedBenchmarkOptions,
+} from "../src/benchmarks/prepared-compile.js";
 import {
   type CallTargetProfile,
   registerCallTargetProfile,
@@ -137,7 +141,11 @@ it("trains the standalone benchmark and preserves replaced methods in the optimi
   if (!replay.ok) throw new Error(replay.error);
   expect(replay.optimized).toBe(true);
   expect(() => recordGuardedCalls(replay.binary, [], undefined, true)).toThrow(/instrumented/);
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(replay.binary)));
-  read(exports);
-  replaceMethod()(exports);
+  const shared = await compileSharedBenchmark(program, { callTargetProfiling: profile });
+  for (const result of [replay, shared.standalone, shared.linear]) {
+    if (!result.ok) throw new Error(result.error);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(result.binary)));
+    read(exports);
+    replaceMethod()(exports);
+  }
 }, 60_000);

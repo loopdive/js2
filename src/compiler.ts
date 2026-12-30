@@ -784,7 +784,10 @@ export function runPreparedIrPipelinePresentation(
     );
   const artifacts = preparedPipelineArtifacts(finalized);
   if (!finalized.success) return { kind: "output-failed", errors: finalized.errors, artifacts };
-  const linear = input.besideLinear && (!library || library.bodies) ? inLinearMemory(output, form) : undefined;
+  const linear =
+    input.besideLinear && (!library || library.bodies)
+      ? inLinearMemory(output, form, input.linearPropertyReadProfiling)
+      : undefined;
   return {
     kind: "artifacts",
     program: prepared.program,
