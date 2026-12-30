@@ -10,7 +10,7 @@ export const REQUEST_BYTES = 256;
 const LIBRARY = "python/lib/python3.14/";
 const asset = (name) => readFileSync(new URL("../../../third_party/cpython/" + name, import.meta.url));
 
-export function readLibrary(root) {
+function verifiedFiles(root, expected, label) {
   const paths = readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"))
@@ -24,8 +24,25 @@ export function readLibrary(root) {
     files.set(path, data);
   }
   const digest = hash.digest("hex");
-  if (digest !== "d3a847b3668312812f53316f112057baa699eb7792a520b7c03dda8e1c597b7c")
-    throw new Error(`Expected CPython ${VERSION} Lib/ (received ${files.size} files, ${digest})`);
+  if (digest !== expected) throw new Error(`Expected ${label} (received ${files.size} files, ${digest})`);
+  return files;
+}
+
+export function readLibrary(root, hashlibData) {
+  const files = verifiedFiles(
+    root,
+    "d3a847b3668312812f53316f112057baa699eb7792a520b7c03dda8e1c597b7c",
+    `CPython ${VERSION} Lib/`,
+  );
+  // test.support.open_urlresource looks in test/data before it tries the network.
+  if (hashlibData !== undefined) {
+    const vectors = verifiedFiles(
+      hashlibData,
+      "523306b59336839419c1d5027194a2f51630c787e5a701c057e992e3e86ad583",
+      "pythontestdotnet www/hashlib/",
+    );
+    for (const [name, data] of vectors) files.set("test/data/" + name, data);
+  }
   return files;
 }
 

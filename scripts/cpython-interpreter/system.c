@@ -33,9 +33,15 @@ __wasi_errno_t __wasi_clock_res_get(__wasi_clockid_t clock, __wasi_timestamp_t *
 }
 
 __wasi_errno_t __wasi_random_get(uint8_t *buffer, __wasi_size_t size) {
-  for (__wasi_size_t i = 0; i < size; i += 4) {
-    uint32_t bits = (uint32_t)random_bits();
-    memcpy(buffer + i, &bits, size - i < 4 ? size - i : 4);
+  while (size) {
+    // The host returns NaN when it cannot supply entropy. Never cast it to a word.
+    double value = random_bits();
+    if (!(value >= 0 && value <= UINT32_MAX) || value != (uint32_t)value) return __WASI_ERRNO_IO;
+    uint32_t bits = (uint32_t)value;
+    size_t count = size < sizeof(bits) ? size : sizeof(bits);
+    memcpy(buffer, &bits, count);
+    buffer += count;
+    size -= count;
   }
   return 0;
 }
