@@ -15,6 +15,7 @@ import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { memorySignature, numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import type { AllocatingCode } from "./allocating-code.js";
+import { byteRead } from "./byte-reads.js";
 import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when, writeGlobal } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
@@ -164,12 +165,24 @@ class FunctionLowering implements FunctionLocals {
   #sequence(body: readonly NeutralInstr[], results: readonly ValType[]): Instr[] {
     const stack = new OperandStack();
     let reachable = true;
-    for (const instr of body)
+    for (let at = 0; at < body.length; ) {
+      const instr = body[at]!;
+      stack.position = instr[SOURCE_POS] ?? stack.position;
+      if (instr.op === "sequence.get_unsigned") {
+        const word = byteRead(body, at, instr.type);
+        if (word && this.#module.layouts.sequence(instr.type).elements.storage === "i8") {
+          this.#objects.readElement(instr, stack, word.width);
+          at = word.lastOr;
+          continue;
+        }
+      }
+      at++;
       if (!this.#instruction(instr, stack)) {
         this.facts.resume(undefined);
         reachable = false;
         break;
       }
+    }
     if (reachable) this.#popAll(stack, results);
     return this.#module.heap.adjacent.combine(stack.finish(), this.#loops > 0);
   }
@@ -179,7 +192,6 @@ class FunctionLowering implements FunctionLocals {
 
   /** Whether control goes on behind the instruction. */
   #instruction(instr: NeutralInstr, stack: OperandStack): boolean {
-    stack.position = instr[SOURCE_POS] ?? stack.position;
     if (isObjectOperation(instr)) this.#objects.lower(instr, stack);
     else if (isNested(instr)) this.#nested(instr, stack);
     else if (instr.op === "function.call")
