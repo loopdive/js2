@@ -67,3 +67,7 @@ Safari (project lead, 2026-12-30): "Run all cells" ended with "the module 'torch
 imported the worker's own script, which Safari loads a second time, so `instanceof PythonCompileError` compared two copies of
 the class and the staged evaluation never started. `workerScriptAlone` puts the compiler into a chunk of its own. With the
 worker's script under a second address, Chromium showed the same error before the change and trains after it.
+
+The scene stayed empty in Safari on the project lead's iPhone (2026-12-30): a device, but `getContext("webgpu")` was null; why
+is not known. `SceneView.open` now falls back to `CanvasRenderer` by itself, which only the playground did before, and a line
+under the picture says so. With that failure forced in Chromium the three scenes run at 25 to 60 frames per second.
