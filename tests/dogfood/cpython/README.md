@@ -108,8 +108,8 @@ pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" \
 ```
 
 The build and runner share [the test extension list](../../../scripts/cpython-interpreter/test-modules.txt).
-The build reads each module's sources from CPython's `Modules/Setup.stdlib.in`. Rebuild older
-test directories to include `_testsinglephase`, which exercises extension initializers in subinterpreters.
+Rebuild the test directory when the list changes. CPython's `Modules/Setup.stdlib.in` supplies the sources,
+including the limited API examples (`xxlimited`, `xxlimited_35`) and the `_xxtestfuzz` regression module.
 The runner links the Wasm libraries before Python starts and installs their original bytes under
 the guest library directory with the `.so` suffix. CPython loads them through the same loader
 as other C extensions. Both targets use the same snapshot. The `testModules` field lists the
