@@ -10,7 +10,7 @@ import { trappingOnServices, withHostServices, withLibraryHosts } from "../runti
 import { askedPosition, contractPosition } from "../runtime/platform/host-functions.js";
 import { connectSharedBytes, usesSharedBytes } from "../runtime/platform/shared-bytes/connect-program.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
-import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
+import { hostAreaEnd, keptByCommand, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";
 import { COMPONENT_INVOKE } from "../shared/contracts/value-bridge-abi.js";
@@ -175,6 +175,19 @@ function lowerOnModule(
 /** A read profile names the emitted module. A cold region names a branch that startup can remove. */
 type FinishProgram = (passed: Packed<NeutralProgram>, stage?: "before-start") => FinishedModule;
 
+/** Only the command wrapper may see the exception payload. Keep the actual
+ * exports until the wrapper consumes them, including during profiling. */
+function commandRecords(program: NeutralProgram) {
+  if (
+    !program.javaScriptExports ||
+    program.exports.some(keptByCommand) ||
+    usesSharedBytes(program) ||
+    hasNestedCalls(program)
+  )
+    return program;
+  return { ...program, privateRecordReaders: program.javaScriptExports };
+}
+
 /** The passes over the closed program. */
 function optimizeProgram(
   program: NeutralProgram,
@@ -285,7 +298,13 @@ export function lowerPreparedProgram(
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
   const passed = passes
-    ? optimizeProgram(program, backend, options, keepsPositions, finish)
+    ? optimizeProgram(
+        command && !options.isThread ? commandRecords(program) : program,
+        backend,
+        options,
+        keepsPositions,
+        finish,
+      )
     : finalizeWithoutPasses(program, new PackedCode(keepsPositions, "neutral"));
   const module = finish(passed);
   const hidesTime = options.hideTime === true;

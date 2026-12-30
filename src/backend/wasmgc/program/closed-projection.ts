@@ -41,13 +41,13 @@ export function closedScalarInterface(mod: TypedStorage) {
 }
 
 /** No external reference can bypass the invalidator for a cached own field. */
-export function closedFieldInterface(mod: PhysicalModuleStorage<NeutralInstr>) {
+export function closedFieldInterface(mod: PhysicalModuleStorage<NeutralInstr>, privateReaders?: ReadonlySet<string>) {
   if (
     mod.tables.length ||
     mod.exports.some(({ desc }) => desc.kind === "global" && !isScalar(mod.globals[desc.index]!.type))
   )
     return;
-  return closedScalarInterface({ ...mod, javaScriptExports: undefined });
+  return closedScalarInterface({ ...mod, javaScriptExports: privateReaders });
 }
 
 /** Rewrite the shared instruction graph bottom-up, without recursing on Wasm block depth.

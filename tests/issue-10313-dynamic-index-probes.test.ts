@@ -92,9 +92,10 @@ const expected = expectedTexts(source, names.length);
 
 function probes(key: string, backend: Backend, feature = "js.object.dense-element") {
   // A mutable row keeps this test on the dynamic receiver path even with column projection.
+  // A computed string selects the row without introducing a separate Number probe.
   const js = `const rows=[[2],[3]];
     export function change(x){rows[0]=[x];}
-    export function run(i){return rows[i & 1][${key}];}`;
+    export function run(i){return rows[String(i & 1)][${key}];}`;
   const program = finalIr("rows.js", js, backend);
   return program.ir.functions.some((fn) =>
     functionContents(fn)

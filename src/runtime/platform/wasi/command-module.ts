@@ -49,7 +49,8 @@ import { thrownReportBody } from "./thrown-report.js";
 /** What a closed program exports for whoever runs it, besides its start-up: the text it keeps. */
 const PREPARE = "__stdout_prepare";
 const CHAR = "__stdout_char";
-const CLOSED_EXPORTS: readonly string[] = [START_UP, PREPARE, CHAR, ...Object.values(THROWN_VALUE_EXPORTS)];
+const CLOSED_EXPORTS = new Set([START_UP, PREPARE, CHAR, ...Object.values(THROWN_VALUE_EXPORTS)]);
+export const keptByCommand = ({ name }: WasmExport) => !CLOSED_EXPORTS.has(name);
 /** Where it keeps the text: as it prints, and as `PREPARE` leaves it for `CHAR`. */
 const TEXT = ["__stdout_acc", "__stdout_flat"];
 const SLEEP = sharedBytesStub("sleep");
@@ -216,7 +217,7 @@ class CommandModule {
     // The clock first: the first call starts the program, whose work it must not show.
     const before = [...(time?.called() ?? []), ...start];
     const command = [...start, ...this.#endWithStatus(call, flushed)];
-    const own = module.exports.filter(({ name }) => !CLOSED_EXPORTS.includes(name));
+    const own = module.exports.filter(keptByCommand);
     module.exports = [
       { name: MEMORY, desc: { kind: "memory", index: 0 } },
       ...own.map((entry) => (entry.desc.kind === "func" ? this.#flushing(entry, flushed, { before }) : entry)),
