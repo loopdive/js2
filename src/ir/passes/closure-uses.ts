@@ -16,6 +16,19 @@ import type { IrUnitId } from "../identity.js";
 import { usersIn } from "../packed/reading.js";
 import { preparedIrDataMismatch } from "../program/data.js";
 
+export interface Capture {
+  readonly make: IrInstrClosureNew;
+  readonly body: IrFunction;
+}
+
+/** One edge per captured cell. A nested edge can carry a value only when
+ * the first closure already received that value. */
+export interface CellEdge extends Capture {
+  readonly owner: IrFunction;
+  readonly first: IrInstrClosureNew;
+  readonly cell: IrValueId;
+}
+
 interface Declaration {
   readonly make: IrInstrClosureNew;
   readonly store: IrInstrRefCellSet;
@@ -100,6 +113,9 @@ function bodyUses(fn: IrFunction, creation: IrInstrClosureNew | undefined | null
 export interface LocalFunction extends Declaration {
   readonly body: IrFunction;
   readonly privateCalls: boolean;
+  readonly edges: readonly CellEdge[];
+  readonly readInOwner: boolean;
+  readonly retainedBy: ReadonlySet<IrUnitId>;
   readonly metadata: ReadonlySet<IrInstr>;
 }
 
@@ -151,6 +167,9 @@ export class ClosureUses {
     const uses = this.#of(body);
     const metadata = new Set<IrInstr>();
     const calls = new Set<IrInstr>();
+    const edges: CellEdge[] = [];
+    let readInOwner = false;
+
     const direct = (user: IrInstr, id: IrValueId) => {
       if (
         !onlyAsSelf(user, id) ||
@@ -166,18 +185,27 @@ export class ClosureUses {
       uses.closed &&
       this.#views(owner, decl.make.result!, (user, value) => {
         if (user === decl.store) return true;
-        if (!onlyAsSelf(user, value) || !initializesFunction(user)) return false;
+        if (!onlyAsSelf(user, value) || user.result !== null || !initializesFunction(user)) return false;
         metadata.add(user);
         return true;
       });
     if (
-      !this.#reads(owner, decl, (fn, value) => {
+      !this.#reads(owner, decl, edges, (fn, value) => {
+        if (fn === owner) readInOwner = true;
         privateCalls &&= this.#views(fn, value, direct);
       })
     )
       return undefined;
     privateCalls &&= calls.size > 0 && calls.size === this.#calls.get(body.unitId);
-    return { ...decl, body, privateCalls, metadata };
+    return {
+      ...decl,
+      body,
+      privateCalls,
+      metadata,
+      edges,
+      readInOwner,
+      retainedBy: new Set(edges.map((e) => e.body.unitId)),
+    };
   }
 
   #views(fn: IrFunction, value: IrValueId, accept: (i: IrInstr, value: IrValueId) => boolean): boolean {
@@ -194,9 +222,14 @@ export class ClosureUses {
   }
 
   /** Follow the cell itself through all levels of captures, even when a sibling escapes to a later call. */
-  #reads(owner: IrFunction, decl: Declaration, read: (fn: IrFunction, id: IrValueId) => void): boolean {
-    const pending: [IrFunction, IrValueId][] = [[owner, decl.cell]];
-    for (const [fn, cell] of pending) {
+  #reads(
+    owner: IrFunction,
+    decl: Declaration,
+    edges: CellEdge[],
+    read: (fn: IrFunction, id: IrValueId) => void,
+  ): boolean {
+    const pending: [IrFunction, IrValueId, IrInstrClosureNew?][] = [[owner, decl.cell]];
+    for (const [fn, cell, root] of pending) {
       const { readers, isPassedOn } = this.#of(fn);
       if (isPassedOn[cell]) return false;
       for (const user of new Set(readers(cell))) {
@@ -204,10 +237,20 @@ export class ClosureUses {
         if (user.kind === "refcell.get") read(fn, user.result!);
         else if (user.kind === "closure.new") {
           const child = this.#body(user);
-          if (!child) return false;
+          if (
+            !child ||
+            user.captures.some((id, i) => {
+              if (id !== cell) return false;
+              const field = user.captureFieldTypes[i];
+              return field?.kind !== "boxed" || !isPlainCarrier(field.inner);
+            })
+          )
+            return false;
+          const first = root ?? user;
+          edges.push({ owner: fn, make: user, body: child, cell, first });
           const { captures, closed } = this.#of(child);
           if (!closed) return false;
-          for (const id of captures.get(cell) ?? []) pending.push([child, id]);
+          for (const id of captures.get(cell) ?? []) pending.push([child, id, first]);
         } else return false;
       }
     }

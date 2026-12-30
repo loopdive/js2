@@ -54,6 +54,8 @@ export const END = "js2: the program ended with ";
 
 /** What the files of a CommonJS program take of Node. */
 export interface NodeParts {
+  /** The per-program context module. It cannot be shared across programs. */
+  readonly vm?: string;
   readonly startup: StartupOptions;
   /** Physical memory in bytes where the launcher knows the execution machine. */
   readonly totalMemory?: number;
@@ -90,7 +92,16 @@ export function needsRandomHost(library: NodeLibrary, { builtins, mentions }: No
  * An expression: the function that runs the file `main` of the CommonJS `files` in the directory `cwd` behind Node's
  * modules `builtins`, with Node's `globals`, and prints how the program ended. It runs one program.
  */
-function runnerText(library: NodeLibrary, builtins: readonly string[], mentions: Mentions, cwd: string): string {
+function runnerText(
+  library: NodeLibrary,
+  builtins: readonly string[],
+  mentions: Mentions,
+  cwd: string,
+  vm?: string,
+): string {
+  // The vm module is an import of the generated launcher, outside the user's wrapper.
+  const context =
+    vm && builtins.length > 0 ? `requireBuiltin.library.modules.vm = { loaded: true, exports: ${vm} };\n` : "";
   // Node's modules bring primordials and bindings, which a program of its own files alone does without.
   const [requireBuiltin, parts] =
     builtins.length > 0
@@ -101,7 +112,10 @@ function runnerText(library: NodeLibrary, builtins: readonly string[], mentions:
             ["defineGlobals", own(library, "globals")],
           ]),
         ]
-      : [wrap("id", "gaps.push(id);\nthrow new Error(id);"), "undefined"];
+      : [
+          wrap("id", (vm ? `if (id === "vm") return ${vm};\n` : "") + "gaps.push(id);\nthrow new Error(id);"),
+          "undefined",
+        ];
   return `(function () {
 const gaps = [];
 const textOf = (error) => {
@@ -113,7 +127,7 @@ const textOf = (error) => {
 };
 const runMain = ${own(library, "commonjs")};
 const requireBuiltin = ${requireBuiltin};
-const parts = ${parts};
+${context}const parts = ${parts};
 const onEnd = (exitCode, ...errors) => {
   const [reason = null] = [
     ...(gaps.length > 0 ? ["not provided: " + gaps.join(", ")] : []),
@@ -163,6 +177,7 @@ export function nodePartsOf(
   graph: RequireGraph,
   startup: StartupOptions = { execArgv: [], values: {} },
   imports: Iterable<string> = [],
+  vm?: string,
 ): NodeParts {
   const targets = [...graph.values()].flatMap((file) => [...file.values()]);
   const sources = [...graph.keys()].filter((file) => !file.endsWith(".json")).map((file) => readFileSync(file, "utf8"));
@@ -170,7 +185,7 @@ export function nodePartsOf(
   const builtins = [
     ...new Set([
       ...imports,
-      ...targets.flatMap((target) => ("builtin" in target ? [target.builtin] : [])),
+      ...targets.flatMap((target) => ("builtin" in target && !(vm && target.builtin === "vm") ? [target.builtin] : [])),
       ...globals.flatMap(({ modules }) => modules),
     ]),
   ];
@@ -178,7 +193,7 @@ export function nodePartsOf(
   const mentions = (name: string): boolean => words.has(name);
   const modules = libraryFiles(library, builtins, mentions);
   checkMembers(library, modules);
-  return { startup, globals, builtins, mentions, modules };
+  return { startup, globals, builtins, mentions, modules, vm };
 }
 
 /**
@@ -193,7 +208,10 @@ export function commonJsProgram(
   parts = nodePartsOf(library, graph),
   given: GivenFiles = {},
 ): string {
-  return `${runnerText(library, parts.builtins, parts.mentions, cwd)}(${programArguments(graph, main, parts, given)});\n`;
+  let vm = parts.vm && "__js2wasm_node_vm";
+  while (vm && parts.mentions(vm)) vm += "_";
+  const imported = vm ? `import ${vm} from "node:vm";\n` : "";
+  return `${imported}${runnerText(library, parts.builtins, parts.mentions, cwd, vm)}(${programArguments(graph, main, parts, given)});\n`;
 }
 
 /** The global that {@link nodeLibraryScript} leaves for one program, which takes it away: Node has no such name. */

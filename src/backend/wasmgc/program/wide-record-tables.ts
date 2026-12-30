@@ -19,7 +19,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { guardOrdinaryObject } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
-import { searchByIdentity } from "../../../runtime/wasmgc/values/object-key-bodies.js";
+import { advanceObjectPropertyProbe, searchByIdentity } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD as E } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
@@ -27,7 +27,7 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { liveField } from "./literal-field-tests.js";
+import { hintedPropertyCell, liveField, propertyCollision } from "./literal-field-tests.js";
 import { hashOf, PLACE, type WideLayout } from "./wide-record-layout.js";
 
 const and = { op: "i32.and" } as const;
@@ -106,13 +106,15 @@ function inheritedData(d: WideLayout, at: TableLocals) {
 
 const firstSlot = (at: TableLocals, hash: NeutralInstr[]): NeutralInstr[] => [...hash, get(at.mask), and];
 
+const dataRead = (d: WideLayout, at: TableLocals, leave = GENERAL): NeutralInstr[] => [
+  ...flagsAre(d, at, flags.accessor | flags.tombstone, 0, leave),
+  get(at.entry),
+  recordGet(d.propEntry, E.value),
+  { op: "return" },
+];
+
 function readEntry(d: WideLayout, at: TableLocals) {
-  return searchTable(d, at, [
-    ...flagsAre(d, at, flags.accessor | flags.tombstone, 0, GENERAL),
-    get(at.entry),
-    recordGet(d.propEntry, E.value),
-    { op: "return" },
-  ]);
+  return searchTable(d, at, dataRead(d, at));
 }
 
 /** An array counts its permanent length entry. Map and Set entries live outside the property table.
@@ -154,10 +156,16 @@ function collectionParent(d: WideLayout, at: TableLocals): NeutralInstr[] {
 export function firstTableRead(d: WideLayout, place: number, method = false) {
   const { at, locals } = localSlotTable(3, tableLocals(d));
   const index = firstSlot(at, [get(place), recordGet(d.place, PLACE.hash)]);
+  const cell = { map: at.map, cell: at.entry };
   const direct: NeutralInstr[] = [
     ...loadTable(d, at),
-    ...liveField(d, { map: at.map, cell: at.entry }, KEY, miss, index),
-    { op: "return" },
+    // Check the descriptor once, after matching either of the first two buckets.
+    ...propertyCollision(d, cell, KEY, miss, [...index, tee(at.slot)]),
+    ifEmpty<NeutralInstr>([
+      ...advanceObjectPropertyProbe(at.slot, at.mask),
+      ...hintedPropertyCell(d, cell, KEY, { op: "br_if", depth: 1 }, [get(at.slot)]),
+    ]),
+    ...dataRead(d, at, 0),
   ];
   const probe: NeutralInstr[] = method
     ? [block(direct), ...collectionParent(d, at), ...loadTable(d, at), ...index, set(at.slot), readEntry(d, at)]
