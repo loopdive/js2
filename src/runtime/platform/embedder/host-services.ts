@@ -19,7 +19,12 @@ import {
   EMBEDDER_WAKE,
 } from "../../../shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM, HOST_RANDOM } from "../../../shared/contracts/host-random.js";
-import { RUN_JOBS, VALUE_BRIDGE_PREFIX } from "../../../shared/contracts/value-bridge-abi.js";
+import {
+  COMPONENT_ADAPTER,
+  COMPONENT_INVOKE,
+  RUN_JOBS,
+  VALUE_BRIDGE_PREFIX,
+} from "../../../shared/contracts/value-bridge-abi.js";
 import { CALLS_WAITING, EMBEDDER_PAGE, PAGE_EXCHANGE } from "../../../shared/contracts/page-abi.js";
 import { FILL_UNITS, SEND_UNITS } from "../../../shared/contracts/text-copy-abi.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
@@ -184,6 +189,11 @@ function otherServices(
 ): readonly Service[] {
   const { fillUnits, sendUnits } = stringCopies(js);
   return [
+    {
+      contract: COMPONENT_INVOKE,
+      hosts: () => [{ ...COMPONENT_ADAPTER, params: [F64, F64], results: [F64] }],
+      code: ([invoke]) => bodyOnly(localGet(0), localGet(1), { op: "call", funcIdx: invoke! }),
+    },
     {
       contract: PAGE_EXCHANGE,
       hosts: () => (js ? [PAGE, pageText] : [PAGE]),

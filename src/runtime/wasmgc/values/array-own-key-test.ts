@@ -3,8 +3,10 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
+  asEq,
   i32Const as n,
   i32Local,
+  ifEmpty,
   localGet as get,
   localSet as set,
   localSlotTable,
@@ -12,14 +14,19 @@ import {
   nullableRef,
   objectAs,
   objectIs,
-  recordGet,
 } from "./emit-idioms.js";
 import { unequalKeyHash } from "./hashed-own-absence.js";
 import { searchByIdentity } from "./object-key-bodies.js";
 import { admitOrdinaryTable } from "./ordinary-data-groups.js";
-import { admitPlainObject, entryFlag, passedObject } from "./plain-own-entries.js";
+import { admitPlainObject, entryFlag, hasOnlyArrayLength, passedObject } from "./plain-own-entries.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, PLAIN_MARKS } from "./ordinary-object-descriptor-common.js";
-import { HASHED_STRING_HASH_FIELD, type NativeStringLayout } from "./string-layouts.js";
+import {
+  flatStringField,
+  flatStringStart,
+  NATIVE_STR_FIELD_LEN,
+  HASHED_STRING_HASH_FIELD,
+  type NativeStringLayout,
+} from "./string-layouts.js";
 
 /** What `js.object.try-array-has-own` answers where the general lookup has to. */
 export const UNKNOWN_OWN_KEY = 2;
@@ -32,6 +39,7 @@ export const UNKNOWN_OWN_KEY = 2;
 export function buildArrayOwnKeyTest(
   d: BuiltinFunctionPrototypeOperands,
   { nativeStrDataTypeIdx }: Pick<NativeStringLayout, "nativeStrDataTypeIdx">,
+  lengthKey: readonly NeutralInstr[],
 ): BuiltinFunctionDefinition {
   const KEY = 1;
   const { at, locals } = localSlotTable(2, {
@@ -47,7 +55,7 @@ export function buildArrayOwnKeyTest(
   });
   const unknown: NeutralInstr = { op: "br_if", depth: 0 };
   const unless: NeutralInstr[] = [{ op: "i32.eqz" }, unknown];
-  const name = (field: number): NeutralInstr[] => [get(at.key), recordGet(d.hashedStringType, field)];
+  const length = flatStringField(at.key, d.hashedStringType, NATIVE_STR_FIELD_LEN);
   return {
     locals,
     body: [
@@ -62,10 +70,30 @@ export function buildArrayOwnKeyTest(
           ...passedObject(KEY),
           objectAs(d.hashedStringType),
           set(at.key),
-          ...[...name(HASHED_STRING_HASH_FIELD), tee(at.hash), ...unless],
-          ...[...name(0), ...unless],
-          ...[...name(2), ...name(1), { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx } as const],
-          ...[n(48), { op: "i32.sub" } as const, n(10), { op: "i32.lt_u" } as const, unknown],
+          ...flatStringField(at.key, d.hashedStringType, HASHED_STRING_HASH_FIELD),
+          tee(at.hash),
+          ...unless,
+          ...length,
+          ...unless,
+          ...flatStringStart(at.key, d.hashedStringType),
+          { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx },
+          n(48),
+          { op: "i32.sub" },
+          n(10),
+          { op: "i32.lt_u" },
+          unknown,
+          ...hasOnlyArrayLength(d, at.owner),
+          ifEmpty([
+            ...length,
+            n("length".length),
+            { op: "i32.ne" },
+            ifEmpty([n(0), { op: "return" }]),
+            // A distinct string may still spell "length". Only identity proves a hit here.
+            get(at.key),
+            ...asEq(...lengthKey),
+            { op: "object.same" },
+            ifEmpty([n(1), { op: "return" }]),
+          ]),
           ...admitOrdinaryTable(d, at.owner, at.map, at.mask),
           get(at.mask),
           get(at.hash),
