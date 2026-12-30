@@ -55,16 +55,20 @@ function hintedReadSteps(
     { op: "object.as", type: d.objectTypeIdx },
     { op: "record.get", type: d.objectTypeIdx, field: fieldIdx },
   ];
-  const rejectStringWrapper = (): NeutralInstr[] =>
-    stringWrapperType === undefined ? [] : [get(base), { op: "object.is", type: stringWrapperType }, miss];
+  // Array elements and String wrappers' virtual code units use the same canonical index parser.
+  // Non-index keys still have to pass the ordinary table and prototype checks.
+  const indexed = [stringWrapperType, d.arrays?.arrayTypeIdx].filter((type) => type !== undefined);
   const rejectElement = (): NeutralInstr[] =>
-    d.arrays
+    indexed.length
       ? [
-          get(base),
-          { op: "object.is", type: d.arrays.arrayTypeIdx },
+          ...indexed.flatMap((type, i): NeutralInstr[] => [
+            get(base),
+            { op: "object.is", type },
+            ...(i ? [{ op: "i32.or" } as const] : []),
+          ]),
           ifEmpty([
             get(1),
-            { op: "call", funcIdx: d.arrayIndex },
+            call(d.arrayIndex),
             { op: "i64.const", value: 0n },
             { op: "i64.ge_s" },
             { op: "br_if", depth: 1 },
@@ -163,9 +167,6 @@ function hintedReadSteps(
     // An identity-only object may have unknown keys, and one stands for a proxy that is a parent (#9401): its live data
     // hits count, its misses only where the key is known to be none of those it has.
     ...rejectIdentityOnly(),
-    // A string wrapper and an array might have the own index, even on an empty-table miss. Today's callers ask
-    // `js.object.has` first, which moves an array's elements into its table; this Get does not rely on that.
-    ...rejectStringWrapper(),
     ...rejectElement(),
     ...rejectElementKey(),
     ...requireAbsent(),
