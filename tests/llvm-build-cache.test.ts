@@ -59,6 +59,7 @@ describe("LLVM builds", { timeout: 60000 }, () => {
   it("keys native objects by CPU and optimization level and relinks each executable", async () => {
     const binary = await assemble('(module (memory 1) (func (export "_start")))');
     const hits: boolean[] = [];
+    const perBuild: boolean[][] = [];
     const cache = openCacheDirectory(root, "native", command());
     const objects = {
       ...cache,
@@ -71,13 +72,21 @@ describe("LLVM builds", { timeout: 60000 }, () => {
     const cpu = process.arch === "x64" ? "x86-64-v2" : "generic";
     for (const options of [{}, { optimize: false }, { optimize: true }, { optimize: false }, { cpu }]) {
       const program = nativeProgram(binary, { ...options, objects });
+      perBuild.push(hits.splice(0));
       try {
         expect(program.run().status).toBe(0);
       } finally {
         program.remove();
       }
     }
-    expect(hits).toEqual([false, false, true, true, false]);
+    // Optimized builds look up the plan, code and runtime separately.
+    // Every lookup must agree on whether this CPU and optimization level were seen.
+    const expected = [false, false, true, true, false];
+    expect(perBuild).toHaveLength(expected.length);
+    for (const [i, reads] of perBuild.entries()) {
+      expect(reads.length).toBeGreaterThan(0);
+      expect(reads).toEqual(Array(reads.length).fill(expected[i]));
+    }
   });
 
   it("rejects a different clang identity, and skips opaque commands", () => {
