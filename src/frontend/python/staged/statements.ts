@@ -141,6 +141,12 @@ function changedInPlace(
   value: Value,
   at: Node,
 ): Value | undefined {
+  if (old.kind === "bytearray" && (operator === "+" || operator === "*")) {
+    const result = operated(run, operator, old, value, at, `${operator}=`);
+    if (result.kind !== "bytearray") return result;
+    old.replace(run, result.value, at);
+    return old;
+  }
   if (old.kind !== "list") return run.special(old, `__i${SPECIAL[operator]}__`, [value], at);
   if (operator === "+") run.callMethod(old, "extend", [value], at);
   else {

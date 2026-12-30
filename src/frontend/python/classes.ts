@@ -3,6 +3,7 @@
 import type { IrClassFieldDescriptor, IrType } from "../../ir/core/types.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonFunction, PythonModule } from "./module.js";
+import { NUMBER_METHODS } from "./number-calls.js";
 import { refuse } from "./diagnostics.js";
 import { type StructTypes, structTypes } from "./structs.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
@@ -14,6 +15,7 @@ export const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
   ["__lt__", "bool"],
   ["__str__", "str"],
   ["__repr__", "str"],
+  ...NUMBER_METHODS,
 ]);
 
 /** The field for `InstanceType.addHolder`. */
@@ -110,12 +112,18 @@ export class InstanceType extends ReferenceType {
   private checkSignature({ definition, parameters, returns }: PythonFunction): void {
     const { name } = definition;
     const result = SPECIAL_METHODS.get(name);
-    // If the answer can be of several types, `callSpecial` checks it.
-    if (result && returns !== result && (typeof returns === "string" || definition.returns))
+    // A direct obj.__int__() can return anything. Check the result at conversion time.
+    if (
+      result &&
+      !NUMBER_METHODS.has(name) &&
+      returns !== result &&
+      (typeof returns === "string" || definition.returns)
+    )
       refuse(`${name} has to return ${result}`, definition);
     if (name === "__lt__" && (parameters.length !== 2 || parameters[1] !== this))
       refuse(`${name} takes the instance and another ${this}`, definition);
-    if (result === "str" && parameters.length > 1) refuse(`${name} takes the instance alone`, definition);
+    if (name !== "__init__" && name !== "__lt__" && parameters.length > 1)
+      refuse(`${name} takes the instance alone`, definition);
   }
 
   hasMethod(name: string): boolean {

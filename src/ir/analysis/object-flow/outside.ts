@@ -37,7 +37,7 @@ import {
   INDEX,
   isIndex,
   type Key,
-  SYMBOL,
+  UNKNOWN_KEYS,
 } from "./objects.js";
 import { isGlobalObject } from "./built-ins.js";
 import { AFTER_THE_FILE } from "./clock.js";
@@ -61,8 +61,7 @@ const PASSED: ReadonlyMap<Key, readonly Known[]> = new Map<Key, readonly Known[]
  * other property that a file adds to a built-in object, as in `Object.prototype.inheritsFrom = …`, only the file reads.
  */
 const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
-  ANY,
-  SYMBOL,
+  ...UNKNOWN_KEYS,
   // Conversions, errors and constructors.
   ..."constructor prototype toString toLocaleString toISOString toJSON valueOf join name message cause stack".split(
     " ",
@@ -299,6 +298,8 @@ export class Outside {
     this.#reachedHandedOut ||= isReached(values);
     for (const object of objectsOf(values)) {
       if (object.isBuiltIn) {
+        // An exposed prototype invalidates a previous round's restriction on inherited reads.
+        if (!this.#builtInsHandedOut.has(object)) this.flow.growth.count++;
         this.#builtInsHandedOut.add(object);
         this.flow.audit?.giveBuiltIn(object, this.flow.at);
         continue;
@@ -337,7 +338,7 @@ export class Outside {
   }
 
   /** Runs what was handed out, each at the first moment that it can. */
-  callFromOutside(): void {
+  callFromOutside(closedScript: boolean): void {
     const { clock } = this.flow;
     const runEach = (objects: Iterable<AbstractObject>, run: (object: AbstractObject) => void): void => {
       for (const object of objects) clock.at(this.#since.get(object)!, () => run(object));
@@ -363,7 +364,14 @@ export class Outside {
     runEach(this.#exported, (object) =>
       this.handOut(object.code!.call(UNDEFINED, this.#argumentsFor(object, this.anything), this.source)),
     );
-    runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
+    // (#10512) In a standalone program the language's reads of Object.prototype are
+    // already covered by mayRead at the store. A real outside call restores all reads.
+    const roots =
+      closedScript && !this.#isCalled && this.#handedOut.size > 0
+        ? objectsOf(this.flow.builtIns.prototype("Object"))
+        : [];
+    const accounted = roots.filter((root) => !this.has(root));
+    runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object), accounted));
   }
 
   /** What code outside the file passes to the function: values of the types that are proven for its parameters, or any. */
@@ -386,12 +394,14 @@ export class Outside {
   }
 
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */
-  #use(object: AbstractObject, holders: Known | undefined): void {
+  #use(object: AbstractObject, holders: Known | undefined, accounted: readonly AbstractObject[]): void {
     const self = this.#handedOut.get(object)!;
     if (this.mayStore) this.flow.store(only(object), ANY, this.anything);
     const { listsReach } = this.flow.audit ?? {};
-    for (const key of [ANY, SYMBOL] as const) {
-      const value = this.flow.read(only(object), key, this.source);
+    for (const key of UNKNOWN_KEYS) {
+      // handOutLoose permits arbitrary reads, including JSON.stringify's inherited property list.
+      // Its open receiver follows values reached through this object, even after an earlier named store.
+      const value = this.flow.readExposed(object, key, self.open ? [] : accounted);
       this.handOut(listsReach ? withoutBuiltIns(value) : value, self);
     }
     this.#giveOwn(object);

@@ -4,7 +4,7 @@ const CLASSES = `
 Exception(BaseException) ArithmeticError(Exception) FloatingPointError(ArithmeticError)
 OverflowError(ArithmeticError) ZeroDivisionError(ArithmeticError) AssertionError(Exception)
 AttributeError(Exception) ImportError(Exception) ModuleNotFoundError(ImportError)
-LookupError(Exception) IndexError(LookupError) NameError(Exception) UnboundLocalError(NameError)
+BufferError(Exception) LookupError(Exception) IndexError(LookupError) NameError(Exception) UnboundLocalError(NameError)
 SystemError(Exception) RuntimeError(Exception) NotImplementedError(RuntimeError) RecursionError(RuntimeError)
 StopIteration(Exception) TypeError(Exception) ValueError(Exception) UnicodeError(ValueError)
 Warning(Exception) DeprecationWarning(Warning) FutureWarning(Warning) RuntimeWarning(Warning) UserWarning(Warning)

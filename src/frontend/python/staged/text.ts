@@ -66,6 +66,8 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       return str(quoted(value.value));
     case "bytes":
       return str("b" + quoted(value.value, true));
+    case "bytearray":
+      return str("bytearray(b" + quoted(value.value, true) + ")");
     case "int":
       return str(String(value.value));
     case "float":

@@ -10,12 +10,16 @@ import type { ArrayCopy } from "./array-copies.js";
 import { type ArrayMethod, isChanging, isCopying, isVisiting } from "./array-methods.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, onlyHolds, type Type } from "./known.js";
-import type { AbstractObject } from "./objects.js";
+import { type AbstractObject, oneObject } from "./objects.js";
+import { isFunction } from "./source-index.js";
 import type { NumberMemoryUses } from "./number-memory-uses.js";
 import { onlyBuiltIn, spelledBuiltIn } from "./only-built-in.js";
 import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
 export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+
+const isBridge = (node: ts.Node | undefined): boolean =>
+  !!node && api.isIdentifier(node) && isValueBridgeName(node.text);
 
 /** (#9872) What the call asks `Array.isArray` about. */
 export function askedForArray(call: ts.CallExpression, known: KnownTypes): ts.Expression | undefined {
@@ -215,7 +219,7 @@ export class ArrayUses {
       return parent.initializer === node;
     if (api.isBinaryExpression(parent)) return this.#isOperand(node, parent);
     if (api.isCallExpression(parent) || api.isNewExpression(parent))
-      return parent.expression !== node && (this.#runsOwnCode(parent) || this.#isStoredIn(parent));
+      return parent.expression !== node && (this.#runsOwnCode(parent, node) || this.#isStoredIn(parent));
     if (api.isPrefixUnaryExpression(parent)) return parent.operator === api.SyntaxKind.ExclamationToken;
     if (api.isReturnStatement(parent)) return isPlainFunction(api.findAncestor(parent, api.isFunctionLike));
     if (api.isArrowFunction(parent)) return isPlainFunction(parent);
@@ -265,15 +269,35 @@ export class ArrayUses {
     return api.isCallExpression(call) && this.methodAt(call) !== undefined;
   }
 
-  /** Whether the call runs functions of the program and no others. */
-  #runsOwnCode({ expression, arguments: args }: ts.CallExpression | ts.NewExpression): boolean {
+  /** Follow only a call whose arguments stay in the code we inspect. */
+  #runsOwnCode(call: ts.CallExpression | ts.NewExpression, argument: ts.Expression): boolean {
+    const { expression, arguments: args } = call;
     if (args?.some(api.isSpreadElement)) return false;
-    // The body of such a function never runs: the realm or the host gets the arguments (`realm/compiler-calls.ts`).
-    if (api.isIdentifier(expression) && isValueBridgeName(expression.text)) return false;
     if (expression.kind === api.SyntaxKind.SuperKeyword)
       return this.#derived(expression).every((fn) => this.#runsOwn(fn));
-    const { types, open } = this.known.expression(expression);
-    return !open && [...types].every((type) => isPrimitive(type) || (typeof type !== "string" && this.#runsOwn(type)));
+    // A bridge's body never runs: the realm or the host gets its arguments.
+    if (isBridge(expression)) return false;
+    const target = this.known.expression(expression);
+    if (
+      api.isPropertyAccessExpression(expression) &&
+      api.isCallExpression(call) &&
+      onlyBuiltIn(target) === "Function.prototype.call"
+    )
+      return argument !== call.arguments[0] && this.#forwardsToOwn(call, expression.expression);
+    return (
+      !target.open &&
+      [...target.types].every((type) => isPrimitive(type) || (typeof type !== "string" && this.#runsOwn(type)))
+    );
+  }
+
+  /** The original .call forwards the arguments after thisArg. A getter returning it can still run code. */
+  #forwardsToOwn(call: ts.CallExpression, owner: ts.Expression): boolean {
+    if (!api.isIdentifier(owner) || isBridge(owner) || api.isOptionalChain(call)) return false;
+    const fn = oneObject(this.known.expression(owner));
+    if (!fn?.code || fn.isBuiltIn || fn.isHandedOut) return false;
+    const { at } = fn.origin;
+    if (typeof at === "string" || !isFunction(at) || !isPlainFunction(at) || isBridge(at.name)) return false;
+    return this.known.flow.functions.isOnlyCallee(call, at);
   }
 
   /** (#9151) A class can hand on what it gets to its parent without an expression, so that has to be the program's too. */

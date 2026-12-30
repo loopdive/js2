@@ -2,6 +2,7 @@
 /** Truth, comparisons and operators between any two values. */
 import { refuse } from "../diagnostics.js";
 import type { ArithmeticOperator, ComparisonOperator, Node } from "../syntax.js";
+import { ByteArray, isBuffer, snapshot } from "./buffers.js";
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
@@ -98,14 +99,21 @@ export function operated(
   if (
     operator === "*" &&
     (left.kind === "int" || left.kind === "bool") &&
-    ["str", "bytes", "tuple", "list"].includes(right.kind)
+    ["str", "bytes", "bytearray", "tuple", "list"].includes(right.kind)
   )
     return operated(run, operator, right, left, at, sign);
   if (operator === "|" && (isType(left) || isType(right)))
     return { kind: "annotation", name: "Union", union: [left, right] };
-  if (operator === "+" && left.kind === "bytes" && right.kind === "bytes") return bytes(left.value + right.value);
-  if (operator === "*" && left.kind === "bytes" && (right.kind === "int" || right.kind === "bool"))
-    return bytes(repeated(left.value, right.value, at));
+  if (left.kind === "bytes" || left.kind === "bytearray") {
+    const make = (data: string) => (left.kind === "bytes" ? bytes(data) : new ByteArray(bytes(data)));
+    if (operator === "+" && isBuffer(right)) {
+      if (right.kind === "memoryview" && !right.check(at).contiguous)
+        return raise("BufferError", "memoryview: underlying buffer is not C-contiguous", at);
+      return make(left.value + snapshot(right, at).value);
+    }
+    if (operator === "*" && (right.kind === "int" || right.kind === "bool"))
+      return make(repeated(left.value, right.value, at));
+  }
   if (operator === "+" && left.kind === "tuple" && right.kind === "tuple")
     return { ...left, items: [...left.items, ...right.items] };
   if (operator === "+" && left.kind === "list" && right.kind === "list") {
@@ -158,6 +166,22 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
   const isNegated = operator === "!=" || operator === "is not" || operator === "not in";
   if (operator === "is" || operator === "is not") return bool(isSame(left, right) !== isNegated);
   if (operator === "in" || operator === "not in") return negatedIf(run, isNegated, contains(run, right, left, at));
+  if (isBuffer(left) && isBuffer(right)) {
+    if (left.kind === "memoryview" || right.kind === "memoryview") {
+      if (operator !== "==" && operator !== "!=")
+        return raise(
+          "TypeError",
+          `'${operator}' not supported between instances of '${left.kind}' and '${right.kind}'`,
+          at,
+        );
+      if (
+        (left.kind === "memoryview" && left.state.has("released")) ||
+        (right.kind === "memoryview" && right.state.has("released"))
+      )
+        return bool((left === right) !== isNegated);
+    }
+    return compared(run.residual, operator, snapshot(left, at), snapshot(right, at))!;
+  }
   const scalar = compared(run.residual, operator, left, right);
   if (scalar) return scalar;
   const [own, reflected] = COMPARISON[operator]!;
@@ -243,7 +267,7 @@ function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
     return bool(left.self === right.self && left.name === right.name);
   if (BY_IDENTITY.has(left.kind) || BY_IDENTITY.has(right.kind)) return bool(isSame(left, right));
   const isKnown = (value: Value): boolean =>
-    isScalar(value) || value.kind === "bytes" || value.kind === "tuple" || value.kind === "list";
+    isScalar(value) || isBuffer(value) || value.kind === "tuple" || value.kind === "list";
   if (isKnown(left) && isKnown(right) && typeName(left) !== typeName(right)) return bool(false);
   return refuse(`'==' of a ${typeName(left)} and a ${typeName(right)} is not supported`, at);
 }
@@ -270,8 +294,15 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
     return bool(container.cells.has(container.kind === "dict" ? keyName(value, at) : memberName(value, at)));
   }
   if (container.kind === "str" && value.kind === "str") return bool(container.value.includes(value.value));
-  if (container.kind === "bytes") {
-    if (value.kind === "bytes") return bool(container.value.includes(value.value));
+  if (container.kind === "memoryview") {
+    for (let i = 0; i < container.check(at).length; i++) {
+      const current = int(container.source.value.charCodeAt(container.place(i)));
+      if (isKnownTrue(run, isItem(run, current, value, at), at)) return bool(true);
+    }
+    return bool(false);
+  }
+  if (container.kind === "bytes" || container.kind === "bytearray") {
+    if (isBuffer(value)) return bool(container.value.includes(snapshot(value, at).value));
     if (value.kind === "int" || value.kind === "bool")
       return bool(container.value.includes(byteUnit(value.value, "byte", at)));
   }
@@ -292,7 +323,8 @@ export function truth(run: Evaluator, value: Value, at: Node): Scalar {
   if (value.kind === "NotImplementedType")
     return raise("TypeError", "NotImplemented should not be used in a boolean context", at);
   if (isScalar(value) && typeName(value) === "bool") return value;
-  if (isConstant(value) || value.kind === "bytes") return bool(Boolean(value.value));
+  if (value.kind === "memoryview") return bool(value.check(at).length !== 0);
+  if (isConstant(value) || value.kind === "bytes" || value.kind === "bytearray") return bool(Boolean(value.value));
   if (isNumber(value)) return compared(run.residual, "!=", value, int(0))!;
   if (isScalar(value)) return truth(run, lengthOf(run, value, at), at);
   if (value.kind === "none") return bool(false);
@@ -307,6 +339,9 @@ export function truth(run: Evaluator, value: Value, at: Node): Scalar {
 
 export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
   switch (value.kind) {
+    case "memoryview":
+      return int(value.check(at).length);
+    case "bytearray":
     case "bytes":
       return int(value.value.length);
     case "str":

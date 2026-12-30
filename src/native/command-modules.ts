@@ -38,13 +38,7 @@ export function commandModules(
       throw new NativeBuildError("a single LLVM definition and its declarations exceed the host string limit");
     const lines = declarations.slice();
     for (let i = first; i < end; i++) lines[i] = definitions[i]!;
-    try {
-      parts.push(frame(first === 0 ? lines.concat(start) : lines));
-    } catch (error) {
-      // The frame also adds helpers selected by the instructions in this part.
-      if (!(error instanceof RangeError) || error.message !== "Invalid string length") throw error;
-      throw new NativeBuildError("an LLVM part with its required helpers exceeds the host string limit");
-    }
+    parts.push(renderPart(frame, first === 0 ? lines.concat(start) : lines));
     first = end;
     size = reserved;
   }
@@ -56,4 +50,14 @@ export function commandModules(
   }
   finish(definitions.length);
   return parts;
+}
+
+export function renderPart(frame: TranslatedModule["frame"], lines: readonly string[]): string {
+  try {
+    return frame(lines);
+  } catch (error) {
+    // The frame also adds helpers selected by the instructions in this part.
+    if (!(error instanceof RangeError) || error.message !== "Invalid string length") throw error;
+    throw new NativeBuildError("an LLVM part with its required helpers exceeds the host string limit");
+  }
 }

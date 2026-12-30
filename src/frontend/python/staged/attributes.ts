@@ -5,6 +5,7 @@ import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { dictOf, enter } from "./dicts.js";
 import { raise } from "./errors.js";
+import { viewAttribute } from "./buffers.js";
 import { methodOfBuiltin } from "./methods.js";
 import { hasClass } from "./objects.js";
 import { descriptorAttribute, descriptorOf } from "./descriptors.js";
@@ -119,6 +120,8 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       const fallback = object.type.find("__getattr__");
       return fallback && run.call(fallback, { values: [object, str(name)], keywords: new Map() }, at);
     }
+    case "memoryview":
+      return viewAttribute(object, name, at) ?? methodOfBuiltin(run, object, name);
     case "super":
       return ofSuper(run, object, name, at);
     case "slice":

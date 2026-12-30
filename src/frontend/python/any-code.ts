@@ -119,6 +119,16 @@ def _to_float(value) -> float:
         return _number(value)
     raise TypeError("float() argument must be a string or a real number, not '" + _type_name(value) + "'")
 
+def _int_with_base(value, base) -> int:
+    if not isinstance(base, int):
+        raise TypeError("'" + _type_name(base) + "' object cannot be interpreted as an integer")
+    radix = _whole(base)
+    if isinstance(value, str):
+        return int(value, radix)
+    if radix != 0 and not 2 <= radix <= 36:
+        raise ValueError("int() base must be >= 2 and <= 36, or 0")
+    raise TypeError("int() can't convert non-string with explicit base")
+
 def _to_int(value) -> int:
     if isinstance(value, str):
         return int(value)

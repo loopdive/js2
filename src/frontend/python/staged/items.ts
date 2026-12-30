@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `object[index]`, and what an assignment can name. */
+import { indexIn, placesOf, position } from "./indices.js";
+import { bufferItem, writeBuffer } from "./buffers.js";
 import { refuse } from "../diagnostics.js";
 import type { Expression, Node } from "../syntax.js";
 import { chosen } from "./branches.js";
@@ -22,7 +24,6 @@ import { compared } from "./scalars.js";
 import { reprOf } from "./text.js";
 import {
   bool,
-  bytes,
   type DictObject,
   type Dynamic,
   int,
@@ -47,9 +48,9 @@ export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): V
     case "list":
       return itemOfSequence(run, object, index, at);
     case "bytes":
-      if (index.kind === "slice") return bytes(sliced([...object.value], index, at).join(""));
-      if (index.kind === "dynamic") return refuse("a bytes index known only at run time is not supported", at);
-      return int(object.value.charCodeAt(position(index, object.value.length, "byte", at)));
+    case "bytearray":
+    case "memoryview":
+      return bufferItem(run, object, index, at);
     case "str": {
       const letters = [...object.value];
       if (index.kind === "slice") return str(sliced(letters, index, at).join(""));
@@ -133,6 +134,10 @@ function slicedLater(run: Evaluator, list: ListObject, { start, stop, step }: Sl
 }
 
 export function setItem(run: Evaluator, object: Value, given: Value, value: Value, at: Node): void {
+  if (object.kind === "memoryview" || object.kind === "bytearray") {
+    writeBuffer(run, object, indexIn(run, given, at), value, at);
+    return;
+  }
   const index = object.kind === "list" ? indexIn(run, given, at) : given;
   if (object.kind === "list") {
     if (index.kind === "slice") refuse("an assignment to a part of a list is not supported", at);
@@ -154,55 +159,7 @@ export function setItem(run: Evaluator, object: Value, given: Value, value: Valu
     refuse(`an assignment to '${typeName(object)}[${typeName(index)}]' is not supported`, at);
 }
 
-/** What stands for an integer as an index or a bound. */
-export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
-  run.special(value, "__index__", [], at) ?? value;
-
-const indexIn = (run: Evaluator, index: Value, at: Node): Value =>
-  index.kind === "slice"
-    ? {
-        ...index,
-        start: indexOf(run, index.start, at),
-        stop: indexOf(run, index.stop, at),
-        step: indexOf(run, index.step, at),
-      }
-    : indexOf(run, index, at);
-
-/** The index in a list or text with `length` parts that `index` means. */
-export function position(index: Value, length: number, what: string, at: Node): number {
-  if (index.kind !== "int" && index.kind !== "bool") {
-    const [kinds, given] =
-      what === "string" ? ["integers", `'${typeName(index)}'`] : ["integers or slices", typeName(index)];
-    return raise("TypeError", `${what.split(" ")[0]} indices must be ${kinds}, not ${given}`, at);
-  }
-  const wanted = Number(index.value);
-  const place = wanted < 0 ? wanted + length : wanted;
-  return place >= 0 && place < length
-    ? place
-    : raise("IndexError", what === "byte" ? "index out of range" : `${what} index out of range`, at);
-}
-
-/** Where a slice of `length` items starts, where it stops and its steps, as `slice.indices` gives them. */
-function placesOf({ start, stop, step }: Slice, length: number, at: Node): readonly [number, number, number] {
-  const bound = (value: Value, otherwise: number): number =>
-    value.kind === "none"
-      ? otherwise
-      : value.kind === "int" || value.kind === "bool"
-        ? Number(value.value)
-        : value.kind === "dynamic"
-          ? refuse("a slice with bounds known only at run time is not supported here", at)
-          : raise("TypeError", "slice indices must be integers or None or have an __index__ method", at);
-  const by = bound(step, 1);
-  if (by === 0) return raise("ValueError", "slice step cannot be zero", at);
-  // Backwards the places go from the last to the one before the first.
-  const [least, most] = by > 0 ? [0, length] : [-1, length - 1];
-  const place = (value: Value, otherwise: number): number => {
-    if (value.kind === "none") return otherwise;
-    const wanted = bound(value, 0);
-    return Math.min(most, Math.max(least, wanted < 0 ? wanted + length : wanted));
-  };
-  return by > 0 ? [place(start, least), place(stop, most), by] : [place(start, most), place(stop, least), by];
-}
+export { indexOf, position } from "./indices.js";
 
 function sliced<T>(items: readonly T[], slice: Slice, at: Node): readonly T[] {
   const [start, stop, by] = placesOf(slice, items.length, at);
