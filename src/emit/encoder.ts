@@ -8,25 +8,15 @@ import type { BranchHint } from "./branch-hint-section.js";
  * key in the module.
  */
 const NAME_ENCODER = new TextEncoder();
+const INITIAL_CAPACITY = 1024;
 
 export class WasmEncoder {
   /** What the compiler knows of the branches in the code written so far. */
   readonly branchHints: BranchHint[] = [];
-  /**
-   * (#4415) A growable `Uint8Array`, not `number[]`.
-   *
-   * This was a boxed JS array pushed one byte at a time, with `finish()`
-   * copying the whole thing into a `Uint8Array`. A CPU profile of 40
-   * steady-state test262 compiles put `byte()` at **5.1% of total compile
-   * time** — the largest non-GC entry — with the garbage collector at 10.2%,
-   * fed largely by this array's repeated growth and the boxed elements.
-   *
-   * `section()` makes it worse than linear: it encodes into a sub-encoder,
-   * finishes it, then copied the result back one byte at a time, so nested
-   * sections re-copied their payload per level. `bytes()` is now a bulk
-   * `set()`.
-   */
-  private buf = new Uint8Array(1024);
+  /** Complete sections can stay in their own buffers until the final copy. */
+  private chunks?: Uint8Array[];
+  private chunkBytes = 0;
+  private buf: Uint8Array = new Uint8Array(INITIAL_CAPACITY);
   private len = 0;
   private sections = 0;
 
@@ -57,6 +47,13 @@ export class WasmEncoder {
 
   /** Writes the bytes between two places, and the hints that belong to them, once more. */
   repeat({ from, to, firstHint, endHint }: { from: number; to: number; firstHint: number; endHint: number }): void {
+    // A repeat may span sections. Instruction writers normally have a single buffer.
+    if (this.chunks) {
+      this.buf = this.finish();
+      this.len = this.buf.length;
+      this.chunks = undefined;
+      this.chunkBytes = 0;
+    }
     const moved = this.len - from;
     this.ensure(to - from);
     this.buf.copyWithin(this.len, from, to);
@@ -145,20 +142,43 @@ export class WasmEncoder {
 
   /** UTF-8 string with length prefix */
   name(s: string): void {
-    const encoded = NAME_ENCODER.encode(s);
-    this.u32(encoded.length);
-    this.bytes(encoded);
+    this.sized(NAME_ENCODER.encode(s));
   }
 
-  /** Section: id + length-prefixed content */
+  /** The written prefix never changes. Keep this view inside the encoder. */
+  private view(): Uint8Array {
+    return this.buf.subarray(0, this.len);
+  }
+
+  /** The offset after the length prefix is the base for positions and relocations. */
+  sized(body: WasmEncoder | Uint8Array, section?: number): number {
+    if (body === this) throw new Error("Cannot encode a buffer inside itself");
+    if (section !== undefined) {
+      this.sections++;
+      this.byte(section);
+    }
+    this.u32(body.length);
+    const start = this.length;
+    if (!(body instanceof WasmEncoder)) this.bytes(body);
+    else if (body.chunks || (section !== undefined && body.len > this.buf.length - this.len)) {
+      // A section that would grow the module can keep its own storage. Ordinary function
+      // bodies still pack together so thousands of small backing buffers can be collected.
+      const chunks = (this.chunks ??= []);
+      chunks.push(this.view());
+      if (body.chunks) for (const chunk of body.chunks) chunks.push(chunk);
+      chunks.push(body.view());
+      this.chunkBytes = start + body.length;
+      this.buf = new Uint8Array(INITIAL_CAPACITY);
+      this.len = 0;
+    } else this.bytes(body.view());
+    return start;
+  }
+
+  /** Section id, length and payload. */
   section(id: number, content: (enc: WasmEncoder) => void): void {
     const sub = new WasmEncoder();
     content(sub);
-    const data = sub.finish();
-    this.sections++;
-    this.byte(id);
-    this.u32(data.length);
-    this.bytes(data);
+    this.sized(sub, id);
   }
 
   /** Vector: u32 count + items */
@@ -167,27 +187,31 @@ export class WasmEncoder {
     for (const item of items) encode(item, this);
   }
 
-  /** Sections written so far with `section()`. */
+  /** Sections written so far. */
   get sectionCount(): number {
     return this.sections;
   }
 
   /** Get current buffer length */
   get length(): number {
-    return this.len;
+    return this.chunkBytes + this.len;
   }
 
   /** Get current write position (alias for length, used by relocation tracking) */
   get position(): number {
-    return this.len;
+    return this.length;
   }
 
-  /**
-   * A COPY of the bytes written so far. Deliberately `slice`, not `subarray`:
-   * the previous implementation returned a fresh array, and callers (notably
-   * `section()`) keep using the encoder afterwards, so a view would alias.
-   */
+  /** Each call returns an independent snapshot, even after the encoder accepts more writes. */
   finish(): Uint8Array {
-    return this.buf.slice(0, this.len);
+    if (!this.chunks) return this.buf.slice(0, this.len);
+    const result = new Uint8Array(this.length);
+    let at = 0;
+    for (const chunk of this.chunks) {
+      result.set(chunk, at);
+      at += chunk.length;
+    }
+    result.set(this.view(), at);
+    return result;
   }
 }
