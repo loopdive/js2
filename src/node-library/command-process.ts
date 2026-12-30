@@ -3,6 +3,7 @@
 import type { LibraryFiles } from "./library-file.js";
 import { observesPromises, own } from "./library-text.js";
 import { PROCESS } from "./module-names.js";
+import { COMMAND_PROCESS_USERS } from "./shipped-modules.js";
 import type { ModuleUses } from "./outline.js";
 
 /** By a part for standard streams: the streams, and the files of `lib/` behind them. */
@@ -13,9 +14,9 @@ const STREAM_PARTS = {
 /** Of `lib/`: what the parts can load. */
 export const PROCESS_MODULES: readonly string[] = Object.values(STREAM_PARTS).flatMap(({ modules }) => modules);
 
-/** The cluster primary and child processes need argv and the environment. The test runner also writes to stdout. */
+/** Implicit process users include domains for exception capture and the test runner for stdout. */
 export const usesProcess = (modules: ReadonlySet<string> | ModuleUses): boolean =>
-  modules.has("test") || modules.has("cluster") || modules.has("child_process");
+  COMMAND_PROCESS_USERS.some((id) => modules.has(id));
 
 /** js2's own parts (`scripts/node-lib/runtime/`) that a library needs for this. */
 export interface CommandProcess {
