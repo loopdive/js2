@@ -201,7 +201,7 @@ function optimizeProgram(
     program,
     keepsPositions,
     request && { request, fingerprint: (baseline) => artifactHash(emitBinary(finish(baseline))) },
-    options.experimentalCompactRecordParentCache !== false,
+    { compactRecordParentCache: options.experimentalCompactRecordParentCache !== false, backend },
   );
   // These two still take the program as objects.
   const pack = (neutral: NeutralProgram) => packModule(neutral, keepsPositions, "neutral");

@@ -28,9 +28,11 @@ export function takeText(): any {
 `,
 };
 
-export const textDriver = `
+/** The block and contiguous input exports can feed the same parser. */
+export function textInputDriver(buffer = 'const runtimeInputBuffer: any = { source: "" };') {
+  return `
 import { allocateText, takeText } from "./${moduleName}.js";
-const runtimeInputBuffer: any = { source: "" };
+${buffer}
 export function ${VALUES_BEGIN}(): void {}
 export function reserveText(n: number): number {
   if (!(n >= 0 && n <= ${NATIVE_STRING_MAX_LENGTH} && (n | 0) === n)) return -1;
@@ -40,7 +42,9 @@ export function ${VALUES_END}(from: number): void {
   runtimeInputBuffer.source = takeText();
 }
 `;
+}
 
+export const textDriver = textInputDriver();
 export const textFunctions = [VALUES_BEGIN, "reserveText", VALUES_END] as const;
 
 // No calls into the program between allocation and memcpy. Reacquire memory after possible growth.

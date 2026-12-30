@@ -30,6 +30,8 @@ export type PreparedPipelineInput = PipelineInput &
   > & {
     /** (#9668) Lower the program for linear memory too, or (#9840) make a library that such programs can be on. */
     readonly besideLinear?: boolean;
+    /** A property-read profile fingerprints the emitted binary, so the second emission needs its own. */
+    readonly linearPropertyReadProfiling?: CompileOptions["propertyReadProfiling"];
   };
 
 export function preparedPresentationRequest(
@@ -113,8 +115,16 @@ export function preparedPipelineArtifacts(
 export function inLinearMemory<
   Output extends { readonly options: CompileOptions; readonly errors: CompileError[] },
   Form extends { targetProfile: CompileTargetProfile },
->(output: Output, form: Form): { output: Output; form: Form } {
-  const options: CompileOptions = { ...output.options, ...linearMemoryOf(output.options) };
+>(
+  output: Output,
+  form: Form,
+  propertyReadProfiling = output.options.propertyReadProfiling,
+): { output: Output; form: Form } {
+  const options: CompileOptions = {
+    ...output.options,
+    ...linearMemoryOf(output.options),
+    ...(propertyReadProfiling && { propertyReadProfiling }),
+  };
   const targetProfile = resolveCompileTargetProfile(options);
   return { output: { ...output, options, errors: [...output.errors] }, form: { ...form, targetProfile } };
 }
