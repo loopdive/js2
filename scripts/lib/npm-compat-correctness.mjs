@@ -23,11 +23,20 @@
  * Derive a package's correctness verdict from the `tests` field the dogfood
  * harnesses produce.
  *
- * @param {TestsField|null|undefined} tests
+ * @param {(TestsField & { packageApiWorkload?: Partial<TestsField> })|null|undefined} tests
  * @param {{ compiles?: boolean }} [context]
  * @returns {{ status: "verified"|"divergent"|"unverified", passed?: number, total?: number, reason?: string }}
  */
 export function correctnessVerdict(tests, context = {}) {
+  const primary = workloadVerdict(tests, context);
+  if (primary.status === "divergent" || !tests?.packageApiWorkload) return primary;
+  // Keep the two denominators separate. A failed API comparison can disprove
+  // a passing suite, while a blocked comparison supplies no score.
+  const api = workloadVerdict(tests.packageApiWorkload, context);
+  return api.status === "divergent" ? { ...api, reason: `API check — ${api.reason}` } : primary;
+}
+
+function workloadVerdict(tests, context) {
   if (!tests || typeof tests !== "object") {
     return {
       status: "unverified",
