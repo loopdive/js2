@@ -618,6 +618,7 @@ for (const file of [
   "benchmark-table.js",
   "benchmark-targets.js",
   "benchmark-trend.js",
+  "node-test-results.js",
   "npm-compat-chart.js",
   "npm-sample-calls.js",
 ]) {

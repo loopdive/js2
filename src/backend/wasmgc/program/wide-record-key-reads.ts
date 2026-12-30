@@ -8,6 +8,7 @@ import {
   localSlotTable,
   nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { trainOwnRead } from "./wide-field-training.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { arrayMethodNames } from "./realm-feature-groups.js";
@@ -52,7 +53,10 @@ function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, method = fa
     locals: [...table.locals, ...locals, ...rows.locals],
     body: [
       table.body,
-      block([...loadWideRecord(d, at.owner, at.shape), ...rows.access([{ op: "return" }])]),
+      block([
+        ...loadWideRecord(d, at.owner, at.shape),
+        ...rows.access([...trainOwnRead(d, KEY_PLACE, OBJECT), { op: "return" }]),
+      ]),
       get(OBJECT),
       get(KEY),
       get(KEY_PLACE),
@@ -87,7 +91,11 @@ export function wideKeyFallback(
         block([
           ...guardLiveRecord(d, OBJECT, at.owner),
           ...hashedKey(d, at),
-          ...readBody(d, at, calls, access, { found: remember, ...table.inherited }),
+          ...readBody(d, at, calls, access, {
+            found: remember,
+            loaded: trainOwnRead(d, KEY_PLACE, OBJECT),
+            ...table.inherited,
+          }),
         ]),
       ],
       ask(general.index),

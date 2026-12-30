@@ -151,6 +151,7 @@ export interface PlacedKey {
   readonly place: number;
   read: number;
   write: number;
+  readonly name?: string;
   /** Storage hint only. Even these sites may hand the record to an unknown writer. */
   numeric?: "i32" | "f64";
 }
@@ -195,7 +196,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   const operands = literalOperands(mod, d.hashedString);
   const globals = [...mod.globals];
   const keys = new Map<number, PlacedKey>();
-  const placeOf = (key: number): PlacedKey => {
+  const placeOf = (key: number, name: string | undefined): PlacedKey => {
     const known = keys.get(key);
     if (known !== undefined) return known;
     const init: NeutralInstr[] = [
@@ -205,10 +206,11 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
       objectNull(d.shape),
       // A hint only. The reader always checks the live key and flags, even for an unknown initial hash.
       nativeWtf16LiteralData(mod.globals[key], d.hashedString)?.hash ?? n(0),
+      ...(d.countReads ? [{ op: "f64.const", value: 0 } as const] : []),
       { op: "record.new", type: d.place },
     ];
     const place = globals.push({ name: "widePlace", type: nullableRef(d.place), mutable: false, init }) - 1;
-    const placed = { place, read: 0, write: 0 };
+    const placed = { place, name, read: 0, write: 0 };
     keys.set(key, placed);
     return placed;
   };
@@ -224,13 +226,13 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
         const access = finders.find(({ index }) => calls(row, index));
         const keyRow = access?.keyOf(row, start);
         const key = keyRow === undefined ? undefined : literalKey(keyRow);
-        const funcIdx =
-          key === undefined || forcesMiss() ? undefined : access?.target(literalName(mod.globals[key], d));
+        const name = key === undefined ? undefined : literalName(mod.globals[key], d);
+        const funcIdx = key === undefined || forcesMiss() ? undefined : access?.target(name);
         if (!access || key === undefined || funcIdx === undefined) {
           out.push(keep(row));
           continue;
         }
-        const placed = placeOf(key);
+        const placed = placeOf(key, name);
         placed[access.kind]++;
         if (access.kind === "write" && placed.numeric !== "f64") {
           // setKeyRows requires a one-row receiver after the value.
