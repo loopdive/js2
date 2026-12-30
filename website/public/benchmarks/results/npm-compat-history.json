@@ -77065,6 +77065,561 @@
           "workloadId": "styled-css-v1"
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-30T23:03:33.430Z",
+      "sourceRevision": "7c947d443a2ecea70180631123e82dd62bc96425",
+      "optimizationLevels": {
+        "standalone": 4,
+        "linear": 4,
+        "native": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "semver": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.10273600700102782,
+            "dynamic": 0.17733441444394193
+          },
+          "linear": {
+            "dynamic": 0.16461549213218132
+          },
+          "native": {
+            "dynamic": 0.19285296816630032
+          }
+        },
+        "minimatch": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06989800621532424,
+            "dynamic": 0.11734081695317183
+          },
+          "linear": {
+            "dynamic": 0.1256855247438877
+          },
+          "native": {
+            "dynamic": 0.15266691855063763
+          }
+        },
+        "debug": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.060625307627086504,
+            "dynamic": 0.17941003227506935
+          },
+          "linear": {
+            "dynamic": 0.20795655126583085
+          },
+          "native": {
+            "dynamic": 0.2579215560468131
+          }
+        },
+        "ansi-styles": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15191693758256813,
+            "dynamic": 0.22071888532213943
+          },
+          "linear": {
+            "dynamic": 0.19848768388405402
+          },
+          "native": {
+            "dynamic": 0.22074275770181792
+          }
+        },
+        "brace-expansion": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2685863319213685,
+            "dynamic": 0.3521302675832407
+          },
+          "linear": {
+            "dynamic": 0.3182865574507791
+          },
+          "native": {
+            "dynamic": 0.46442753481828314
+          }
+        },
+        "lru-cache": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.08491256360218792,
+            "dynamic": 0.09560334607814376
+          },
+          "linear": {
+            "dynamic": 0.09599943751204974
+          },
+          "native": {
+            "dynamic": 0.13236625085416334
+          }
+        },
+        "ms": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.4191774007457769,
+            "dynamic": 0.47013978862913414
+          },
+          "linear": {
+            "dynamic": 0.38913200048259733
+          },
+          "native": {
+            "dynamic": 0.7645046560884401
+          }
+        },
+        "commander": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.056935880175592854,
+            "dynamic": 0.04913794650975323
+          }
+        },
+        "picomatch": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.21315137856699085,
+            "dynamic": 0.21386206910686176
+          },
+          "linear": {
+            "dynamic": 0.19223302021646677
+          },
+          "native": {
+            "dynamic": 0.2395852310585137
+          }
+        },
+        "string-width": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.16290980601987023,
+            "dynamic": 0.15576487453557375
+          },
+          "linear": {
+            "dynamic": 0.09049174916543734
+          },
+          "native": {
+            "dynamic": 0.22308179781688728
+          }
+        },
+        "strip-ansi": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.6386207174020262,
+            "dynamic": 0.7398176782225147
+          },
+          "linear": {
+            "dynamic": 0.6871204096703694
+          },
+          "native": {
+            "dynamic": 0.8095375290990804
+          }
+        },
+        "ansi-regex": {
+          "jsHost": {},
+          "standalone": {
+            "static": 2.6707516491538965,
+            "dynamic": 2.6098607148686623
+          },
+          "linear": {
+            "dynamic": 2.327571887609929
+          },
+          "native": {
+            "dynamic": 2.9986679958212332
+          }
+        },
+        "tslib": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.17443763649702404,
+            "dynamic": 0.1513717572132516
+          },
+          "linear": {
+            "dynamic": 0.1609427365564024
+          },
+          "native": {
+            "dynamic": 0.19329926027923064
+          }
+        },
+        "supports-color": {
+          "jsHost": {},
+          "standalone": {
+            "static": 2.1473125094841268,
+            "dynamic": 1.9494161496492448
+          },
+          "linear": {
+            "dynamic": 1.987500828687794
+          },
+          "native": {
+            "dynamic": 2.8160309059760755
+          }
+        },
+        "chalk": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.07303773058397896,
+            "dynamic": 0.07311249100404675
+          },
+          "linear": {
+            "dynamic": 0.10808295157783102
+          },
+          "native": {
+            "dynamic": 0.11012865738500346
+          }
+        },
+        "balanced-match": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1777136167575462,
+            "dynamic": 0.16601994524071811
+          },
+          "linear": {
+            "dynamic": 0.16239291101665027
+          },
+          "native": {
+            "dynamic": 0.2578263589633923
+          }
+        },
+        "emoji-regex": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15765676974235082,
+            "dynamic": 0.07547394062414609
+          },
+          "linear": {
+            "dynamic": 0.07619356408242658
+          },
+          "native": {
+            "dynamic": 0.09121167569841915
+          }
+        },
+        "wrap-ansi": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2518563042161574,
+            "dynamic": 0.27318795671546464
+          },
+          "linear": {
+            "dynamic": 0.2431804968960222
+          },
+          "native": {
+            "dynamic": 0.3296577808553824
+          }
+        },
+        "ajv": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.25066396872441915,
+            "dynamic": 0.26955049629772637
+          },
+          "linear": {
+            "dynamic": 0.32353500074968
+          },
+          "native": {
+            "dynamic": 0.3803417285999811
+          }
+        },
+        "eslint-visitor-keys": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.24123794766230677,
+            "dynamic": 1.7693831633433181
+          },
+          "linear": {
+            "dynamic": 1.6923712182181154
+          },
+          "native": {
+            "dynamic": 2.1401076225862243
+          }
+        },
+        "entities": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1965050014266967,
+            "dynamic": 0.22371152550669413
+          }
+        },
+        "escape-string-regexp": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.7815000718949627,
+            "dynamic": 1.8338008145889464
+          },
+          "linear": {
+            "dynamic": 1.6246206691314944
+          },
+          "native": {
+            "dynamic": 2.1684768335834788
+          }
+        },
+        "json-schema-traverse": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.28736296543441864,
+            "dynamic": 0.46694132894366963
+          },
+          "linear": {
+            "dynamic": 0.4975087878948021
+          },
+          "native": {
+            "dynamic": 0.6310766704570919
+          }
+        },
+        "source-map": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05169430364656056,
+            "dynamic": 0.0536928933315941
+          }
+        },
+        "react-is": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.08256998241427774,
+            "dynamic": 0.16492496686587735
+          },
+          "linear": {
+            "dynamic": 0.21311798434863888
+          },
+          "native": {
+            "dynamic": 0.2459855000556967
+          }
+        },
+        "postcss": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.05402451610982361
+          }
+        },
+        "zod": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.32998187021253794,
+            "dynamic": 0.2679428059258316
+          }
+        },
+        "safe-buffer": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.11499355615459891,
+            "dynamic": 0.1253530259754144
+          }
+        },
+        "ignore": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.21756475051974053,
+            "dynamic": 0.23072005753671532
+          },
+          "linear": {
+            "dynamic": 0.20689974206055095
+          },
+          "native": {
+            "dynamic": 0.26387505643482895
+          }
+        },
+        "color-name": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.9731283850044835,
+            "dynamic": 1.1961636304643937
+          },
+          "linear": {
+            "dynamic": 0.9869285163631878
+          },
+          "native": {
+            "dynamic": 1.6656558496974887
+          }
+        },
+        "p-limit": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.8856455722896373,
+            "dynamic": 0.6821385937742773
+          },
+          "linear": {
+            "dynamic": 0.9112770912159566
+          },
+          "native": {
+            "dynamic": 1.0824225227478586
+          }
+        },
+        "mime-db": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.949778431489026,
+            "dynamic": 0.7498839309343825
+          },
+          "linear": {
+            "dynamic": 0.6464184526884856
+          },
+          "native": {
+            "dynamic": 0.6629207968807607
+          }
+        },
+        "iconv-lite": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.02809756522025537
+          }
+        },
+        "color-convert": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2752022789036084,
+            "dynamic": 0.21101377378683542
+          },
+          "linear": {
+            "dynamic": 0.1844224834472781
+          },
+          "native": {
+            "dynamic": 0.2895504488976044
+          }
+        },
+        "glob-parent": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15440384684890052,
+            "dynamic": 0.23496653299266126
+          },
+          "linear": {
+            "dynamic": 0.20636468682014442
+          },
+          "native": {
+            "dynamic": 0.23958716358465407
+          }
+        },
+        "mime-types": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.08630339626421873,
+            "dynamic": 0.10904148229082349
+          }
+        },
+        "magic-string": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.02928087923406074,
+            "dynamic": 0.05588745254404633
+          },
+          "linear": {
+            "dynamic": 0.09914476186525317
+          },
+          "native": {
+            "dynamic": 0.10490385237441766
+          }
+        },
+        "path-key": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1864101117981277,
+            "dynamic": 0.690515107548725
+          },
+          "linear": {
+            "dynamic": 0.7070083422284215
+          },
+          "native": {
+            "dynamic": 0.743598052333304
+          }
+        },
+        "nanoid": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2414892723894828,
+            "dynamic": 0.2121644295637733
+          },
+          "linear": {
+            "dynamic": 0.24728152482621701
+          },
+          "native": {
+            "dynamic": 0.23850331796180907
+          }
+        },
+        "find-up": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06128049533953698,
+            "dynamic": 0.199890205828766
+          }
+        },
+        "@babel/parser": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.028330909127291835,
+            "dynamic": 0.04395808195937013
+          }
+        },
+        "@babel/types": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.10412454034612167
+          }
+        },
+        "signal-exit": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.07191025341072774,
+            "dynamic": 0.08830898068168697
+          },
+          "linear": {
+            "dynamic": 0.10779262549679655
+          },
+          "native": {
+            "dynamic": 0.1191705041567335
+          }
+        },
+        "content-type": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.04667697135067672,
+            "dynamic": 0.10872882210527758
+          },
+          "linear": {
+            "dynamic": 0.10487100648719247
+          },
+          "native": {
+            "dynamic": 0.15687314094318555
+          }
+        },
+        "tailwindcss": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.5701093751914992,
+            "dynamic": 0.5516891272305796
+          },
+          "linear": {
+            "dynamic": 0.6098534883527637
+          },
+          "native": {
+            "dynamic": 0.6933482215411727
+          }
+        },
+        "stylelint": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.16236190938014314,
+            "dynamic": 0.15970359934056808
+          }
+        },
+        "linkedom": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.08304371818659437,
+            "dynamic": 0.08123991378882306
+          }
+        },
+        "lit": {
+          "jsHost": {},
+          "standalone": {
+            "static": 2.000403120308694,
+            "dynamic": 3.952767708900264
+          },
+          "linear": {
+            "dynamic": 0.39999269788720154
+          },
+          "native": {
+            "dynamic": 0.4424730492756348
+          }
+        }
+      }
     }
   ]
 }
