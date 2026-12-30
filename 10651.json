@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "",
-  "reserved_at": "2026-12-30T22:26:36Z",
-  "claimed_at": "2026-12-30T22:26:36Z",
-  "updated_at": "2026-12-30T22:26:36Z",
-  "write_id": "56278-cdzxftyn",
-  "pr_scan": "ok"
+  "branch": "codex/10651-checked-element",
+  "claimed_at": "2026-12-30T22:29:55Z",
+  "updated_at": "2026-12-30T22:29:55Z",
+  "write_id": "62454-ccu0lnm5"
 }
