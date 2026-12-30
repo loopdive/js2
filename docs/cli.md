@@ -208,22 +208,113 @@ export function greetAll(names: string[]): string {
 
 A standalone component exposes the entry module's functions, including re-exports.
 The host must support the Component Model and the core WasmGC features used by js2.
-There are no JavaScript host imports. At the boundary, values are copied.
+The host supplies the WIT imports. Ordinary values are copied at the boundary.
 Names become kebab-case. Name collisions and unsupported signatures fail the build.
 
 | TypeScript | WIT |
 |---|---|
 | `number`, `boolean`, `string`, `void` | `f64`, `bool`, `string` (canonical UTF-16), no result |
-| `T[]`, `Array<T>` | `list<T>` |
+| Number aliases `s8`, `s16`, `s32`, `u8`, `u16`, `u32`, `f32` | Corresponding integer or float type |
+| BigInt aliases `s64` and `u64` | `s64` and `u64` |
+| `type char = string` | `char`, exactly one Unicode scalar |
+| `T[]`, `Array<T>`, fixed tuple `[A, B]` | `list<T>`, `tuple<A, B>` |
 | `T \| null` or `T \| undefined` | `option<T>` |
 | Plain object type with required fields | `record` |
+| String literal union | `enum` |
+| Boolean fields in an interface marked `/** @witFlags */` | `flags` |
 | Union of `{ tag: "name", val: T }` or `{ tag: "name" }` cases | `variant` with up to 256 cases |
 | Two cases tagged `"ok"` and `"err"` | `result`, with the success payload first |
+| `Own<File>`, `Borrow<File>` | Resource `file`, `borrow<file>` |
+| `Promise<T>` return type | `async func` returning `T` |
+| `WitFuture<T>`, `WitStream<T>` | `future<T>`, `stream<T>` |
 
-Use explicit result cases for expected errors. Uncaught exceptions trap.
-The library boundary requires a fixed synchronous signature and a standalone core.
-Resources, recursive types, overloads, optional arguments, untagged unions of
-different data types and custom host imports are unsupported.
+Declare aliases explicitly, for example `type u32 = number` or `type s64 = bigint`.
+Signed aliases also accept the `i` prefix. Keep the annotations on the public
+parameters and results. The checker erases numeric aliases during inference.
+Use fixed signatures. Recursive types, overloads, optional arguments and mixed
+untagged unions cannot be exposed.
+
+For an exported `result`, a throw or rejected promise selects `err`. A string
+payload uses `String(error)`. For other payloads, throw a value of the declared
+type. Uncaught errors without a result type trap.
+
+#### Host functions and resources
+
+Mark an ambient function in the entry module with `@witImport`. Without a name
+the function is a direct world import. To group functions, give the interface
+name or a qualified name such as `acme:tools/env@1.2.3`.
+
+```ts
+/** @witImport env */
+declare function shout(text: string): string;
+
+export function greet(name: string): string {
+  return shout("Hello " + name);
+}
+```
+
+Host resources are opaque. Declare a distinct interface for each resource,
+then use `type Own<T> = T` and `type Borrow<T> = T` on the boundary.
+A function can return an owned handle, pass it to another function, or
+let the adapter drop it at the end of the call. Borrowed handles expire
+at the end of the call. A borrow cannot be returned or moved. Keep all operations on the same
+resource in one interface.
+
+To implement a resource inside the component, mark its interface
+with `@witResource`. The compiler puts the resource and the public
+functions together in the exported `objects` interface. A host can
+keep the object alive across calls, then release it. For example,
+
+```ts
+/** @witResource */
+interface Counter { n: number }
+type Own<T> = T;
+type Borrow<T> = T;
+
+export function make(n: number): Own<Counter> { return { n }; }
+export function inc(counter: Borrow<Counter>): number { return ++counter.n; }
+```
+
+Another component can import `make` and `inc` with `/** @witImport objects */`
+on each declaration and an opaque `interface Counter {}`. Link it with
+`--component-link objects=counter.wasm`.
+
+#### Async calls
+
+An async function can await local promises and declared async imports.
+The adapter drains the realm's promise jobs. For timers it waits on the
+WASI Preview 2 monotonic clock and resumes the realm at the next deadline.
+A cancelled timeout no longer wakes the component. `Date.now()` requests
+the wall clock. The WIT lists the clock and poll interfaces in use, including
+those of linked providers. The host must supply these interfaces.
+
+```ts
+export async function later(n: number): Promise<number> {
+  await new Promise<void>(resolve => setTimeout(resolve, 10));
+  return n + 1;
+}
+```
+
+Timers run while the call is active. A promise that is still pending with
+no job, host operation or alarm capable of waking it traps.
+
+Declare a top-level endpoint with one of these interfaces.
+
+```ts
+interface WitFuture<T> { read(): T }
+interface WitStream<T> { read(): T | undefined }
+
+export async function source(): Promise<WitStream<number>> {
+  let i = 0;
+  return { read() { return i < 3 ? ++i : undefined; } };
+}
+```
+
+A producer returns a reader from an async export. A consumer calls `read()`
+once for a future or repeatedly until `undefined` for a stream. The adapter
+transfers one item at a time. Use a runtime with Component Model async,
+async builtins and stackful support. The integration tests use Wasmtime 44.
+For a JavaScript host using jco, see `--component-jspi` below.
 
 For a **WASI command**, `--target wasi --component` defaults to Preview 2.
 Use [`--wasi-version`](#--wasi-version) to select the command format.
@@ -233,6 +324,68 @@ in `result.component`, its interface in `result.wit`, and the ordinary core
 module in `result.binary`. Check `result.success` before using the bytes.
 When WIT is extracted from a component, tools assign the outer names
 `root:component` and `root`. The library's WIT file preserves the chosen names.
+
+### `--component-jspi`
+
+Use this option on **both** the provider and consumer when targeting
+jco 1.17.6 and a JavaScript runtime with WebAssembly JS Promise Integration
+(JSPI). It implies `--component` and emits `<name>.jspi.json` with the
+transpiler settings. The component uses canonical UTF-8 for string copies
+and synchronous WIT functions. JSPI suspends WebAssembly when an imported
+function returns a promise. Use the default native async mode for WIT
+`stream` and `future` endpoints.
+
+```bash
+js2wasm api.ts --component-jspi --wit -o dist
+```
+
+In the API, use `component: { jspi: true }`. The compiler returns the same
+settings in `result.componentJspi`. For example, a host for an async
+`shout` import and a `greet` export can use the following code with a
+trusted local component. The component takes its imports from the host.
+
+```js
+import { bindComponentJspi } from "@loopdive/js2";
+import { transpile } from "@bytecodealliance/jco";
+import { readFile } from "node:fs/promises";
+
+const settings = JSON.parse(await readFile("dist/api.jspi.json", "utf8"));
+const { files } = await transpile(await readFile("dist/api.wasm"), {
+  name: "api", instantiation: "async", base64Cutoff: 0, ...settings
+});
+const url = "data:text/javascript;base64," + Buffer.from(files["api.js"]).toString("base64");
+const { instantiate } = await import(url);
+const instance = await instantiate(file => WebAssembly.compile(files[file]), {
+  env: { shout: async text => text.toUpperCase() }
+});
+const api = bindComponentJspi(instance);
+console.log(await api.greet("Welt"));
+```
+
+Call `bindComponentJspi` once per instance. It queues overlapping calls
+until the previous one settles. Each wrapped function returns a promise.
+Separate instances can run in parallel. For timers, also supply the WASI
+clock and poll interfaces, for example from the Preview 2 shim.
+
+### `--component-link <name=file>`
+
+Link another component at compile time. For the `greet` example above,
+build a provider with `export function shout(text: string): string`.
+
+```bash
+js2wasm provider.ts --component -o dist
+js2wasm greet.ts --component-link env=dist/provider.wasm --wit -o dist
+```
+
+The flag implies `--component`. Repeat it for each import. A direct import
+binds to the matching exported function. A group binds to the provider's
+exports. Use providers with no outstanding function imports. A shared file
+is instantiated once. The linked WIT describes the resulting world.
+
+The API accepts `{ component: { link: { env: provider.component } } }`.
+Reusing the same `Uint8Array` shares one instance. For source with WIT imports,
+the unwrapped core needs the private `bindings.invoke` adapter. Use
+`result.component` to instantiate the linked application.
 
 ### `--wasi-version`
 
