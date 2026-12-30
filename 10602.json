@@ -1,11 +1,10 @@
 {
   "id": "10602",
-  "assignee": "",
+  "assignee": "codex/v8",
   "requested_by": "codex/v8",
-  "status": "reserved",
-  "branch": "",
-  "reserved_at": "2026-12-30T07:14:27Z",
-  "updated_at": "2026-12-30T07:14:27Z",
-  "write_id": "63853-73f0w126",
-  "pr_scan": "ok"
+  "status": "in-progress",
+  "branch": "codex/10602-optional-number-reads",
+  "claimed_at": "2026-12-30T07:22:31Z",
+  "updated_at": "2026-12-30T07:22:31Z",
+  "write_id": "73332-sxrhvl19"
 }
