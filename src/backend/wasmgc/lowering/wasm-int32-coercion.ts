@@ -4,9 +4,9 @@ import { INTEGER_BIAS } from "../../../shared/contracts/integer-bias.js";
 import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PackedCode } from "../../../wasm/physical/packed-code.js";
 
-/** Three reusable i64 locals required by the exact Wasm 32-bit coercion. */
+/** Keep the input in f64. Only the biased word and exponent need integer storage. */
 export interface WasmInt32CoercionScratch {
-  readonly bits: number;
+  readonly input: number;
   readonly exponent: number;
   readonly sign: number;
 }
@@ -25,13 +25,16 @@ export interface WasmInt32CoercionScratch {
  */
 export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32CoercionScratch): void {
   if (replaceInt32Producer(out)) return;
-  const { bits, exponent, sign } = scratch;
+  const { input, exponent, sign } = scratch;
   const biased = sign;
   const word: NeutralInstr[] = [{ op: "local.get", index: biased }, { op: "i32.wrap_i64" }];
-  const number: NeutralInstr[] = [{ op: "local.get", index: bits }, { op: "f64.reinterpret_i64" }];
+  // Turning arbitrary bits back into a number must guard against tagged NaNs on Linear Memory.
+  // Read bits only on a miss and keep the original number for comparison and truncation.
+  const number: NeutralInstr = { op: "local.get", index: input };
+  const bits: NeutralInstr[] = [number, { op: "i64.reinterpret_f64" }];
   // ((significand << (exponent - 52)) ^ sign) - sign, with a sign of 0 or -1
   const shifted: NeutralInstr[] = [
-    { op: "local.get", index: bits },
+    ...bits,
     { op: "i64.const", value: 0xfffffffffffffn },
     { op: "i64.and" },
     { op: "i64.const", value: 0x10000000000000n },
@@ -40,7 +43,7 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
     { op: "i64.const", value: 1023n + 52n },
     { op: "i64.sub" },
     { op: "i64.shl" },
-    { op: "local.get", index: bits },
+    ...bits,
     { op: "i64.const", value: 63n },
     { op: "i64.shr_s" },
     { op: "local.tee", index: sign },
@@ -63,7 +66,7 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
     either(below, others),
   ];
   const truncated: NeutralInstr[] = [
-    { op: "local.get", index: bits },
+    ...bits,
     { op: "i64.const", value: 52n },
     { op: "i64.shr_u" },
     { op: "i64.const", value: 0x7ffn },
@@ -71,25 +74,23 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
     { op: "local.set", index: exponent },
     ...choice(
       31n,
-      [...number, { op: "i32.trunc_f64_s" }],
+      [number, { op: "i32.trunc_f64_s" }],
       choice(
         63n,
-        [...number, { op: "i64.trunc_f64_s" }, { op: "i32.wrap_i64" }],
+        [number, { op: "i64.trunc_f64_s" }, { op: "i32.wrap_i64" }],
         choice(84n, shifted, [{ op: "i32.const", value: 0 }]),
       ),
     ),
   ];
   out.push(
-    { op: "i64.reinterpret_f64" },
-    { op: "local.tee", index: bits },
-    { op: "f64.reinterpret_i64" },
+    { op: "local.tee", index: input },
     { op: "f64.const", value: INTEGER_BIAS },
     { op: "f64.add" },
     { op: "i64.reinterpret_f64" },
     { op: "local.set", index: biased },
     ...word,
     { op: "f64.convert_i32_s" },
-    ...number,
+    number,
     { op: "f64.eq" },
     either(word, truncated),
   );
@@ -97,9 +98,19 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
 
 /** The last row of the {@link emitWasmInt32Coercion} that starts at the row `start` of a list that ends before `end`. */
 export function int32CoercionEnd(code: PackedCode, start: number, end: number): number | undefined {
-  const [bias, last] = [start + 3, start + 13];
-  if (last >= end || !code.is(start, "i64.reinterpret_f64") || !code.is(bias, "f64.const")) return;
-  return code.operand(bias, 0) === INTEGER_BIAS && code.is(last, "if") ? last : undefined;
+  const last = start + 10;
+  if (last >= end || !code.is(start, "local.tee") || !code.is(start + 1, "f64.const")) return;
+  if (code.operand(start + 1, 0) !== INTEGER_BIAS || !code.is(start + 4, "local.set")) return;
+  return code.is(start + 2, "f64.add") &&
+    code.is(start + 3, "i64.reinterpret_f64") &&
+    code.is(start + 5, "local.get", code.word(start + 4, 0)) &&
+    code.is(start + 6, "i32.wrap_i64") &&
+    code.is(start + 7, "f64.convert_i32_s") &&
+    code.is(start + 8, "local.get", code.word(start, 0)) &&
+    code.is(start + 9, "f64.eq") &&
+    code.is(last, "if")
+    ? last
+    : undefined;
 }
 
 /** Where `out` has just widened an i32 or pushed a constant, leaves the i32 instead: whether it did. */
