@@ -1,10 +1,11 @@
 {
   "id": "10541",
   "assignee": "ttraenkler/codex",
-  "requested_by": "ttraenkler/codex",
-  "status": "in-progress",
+  "requested_by": "git@thomas.traenkler.com",
+  "status": "done",
   "branch": "codex/10541-ts-peak",
   "claimed_at": "2026-12-29T23:20:50Z",
-  "updated_at": "2026-12-29T23:20:50Z",
-  "write_id": "29282-k1eo4ch3"
+  "updated_at": "2026-12-30T00:43:07Z",
+  "write_id": "83549-o6t0aj3k",
+  "released_at": "2026-12-30T00:43:07Z"
 }
