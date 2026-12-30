@@ -56,6 +56,7 @@ import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts, generateImportsHelper } from "../compiler/output.js";
+import { commandSource } from "../resolve/cjs-command.js";
 import { packageOfFile } from "../resolve/module-specifiers.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
@@ -530,7 +531,13 @@ async function prepareForIr(
   const preview3 = options.wasiVersion && wasiFormat(options.wasiVersion).startsWith("0.3.");
   const mayTakeLibrary = isCommand && !preview3 && !inLinearMemory && fitsImage && isLinkedInside && mayBeOnLibrary;
   const nodeLacks: Lack[] = [];
-  const program = await withNodeModules(python.program, {
+  const input = python.program;
+  const file = input.entry;
+  const nodeInput =
+    isCommand && (!options.platform || options.platform === "node") && isLoneText(input)
+      ? { ...input, files: { [file]: commandSource(file, input.files[file]!) } }
+      : input;
+  const program = await withNodeModules(nodeInput, {
     unsupported: (what, at) => nodeLacks.push({ what, at }),
     isForNode: options.platform === "node",
     forWorkerFiles: given.workerFiles !== undefined,
