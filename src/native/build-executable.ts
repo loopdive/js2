@@ -7,7 +7,15 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { sharedBytesModule } from "./shared-bytes-module.js";
 import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
-import { type LlvmObjects, madeFor, NativeBuildError, run, selectClang } from "./clang.js";
+import {
+  type LlvmObjects,
+  madeFor,
+  NativeBuildError,
+  PROGRAM_SUFFIX,
+  profileReader,
+  run,
+  selectClang,
+} from "./clang.js";
 import { llvmObjectStore, type NativeObjectStore } from "./llvm-objects.js";
 import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
@@ -17,7 +25,7 @@ import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
 
 /** A processor with one instruction for a product and a sum would round once where JavaScript rounds twice. */
-const FLAGS = ["-w", "-ffp-contract=off"];
+const FLAGS = ["-ffp-contract=off"];
 /** Names the processor whose instructions a program may use. */
 const PROCESSOR_FLAG = process.arch === "x64" ? "-march" : "-mcpu";
 
@@ -40,6 +48,8 @@ export interface NativeOptions {
   readonly optimize?: boolean;
   /** The CLI can keep the objects of the LLVM translation units. C headers and link inputs stay live. */
   readonly objects?: NativeObjectStore;
+  /** Run an instrumented executable on representative inputs. Return raw LLVM profiles in the temporary folder. */
+  readonly train?: (executable: string, folder: string) => readonly string[];
   /** clang's name of the processor. Without it the program is made for the one it is built on. */
   readonly cpu?: string;
   readonly compiler?: string;
@@ -128,6 +138,7 @@ export function buildExecutable(
     webgpu,
     library,
     objects,
+    train,
     optimize = true,
   }: NativeOptions = {},
   main: ProgramMain = COMMAND,
@@ -145,10 +156,32 @@ export function buildExecutable(
   const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
   try {
     const flags = [optimize ? "-O3" : "-O0", ...(webgpu ? webgpuFlags(webgpu, system) : [])];
-    const cache = objects && llvmObjectStore(objects, { ...chosen, flags: [...cpuFlags(cpu), ...flags, "-c"] });
+    // Instrumented and profile-dependent objects cannot use the unprofiled cache.
+    const cache =
+      !train && objects
+        ? llvmObjectStore(objects, {
+            ...chosen,
+            flags: [...cpuFlags(cpu), ...flags, "-c"],
+          })
+        : undefined;
     const files = Object.entries(parts).map(([name, text]) => nativeInput(join(folder, name), name, text, cache));
     const inputs = [...files, ...(library?.link ?? [])];
-    runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);
+    const build = (path: string, extra: string[]) =>
+      run(compiler, [...cpuFlags(cpu, !train), ...flags, ...extra, ...inputs, "-o", path, ...linkFlags(system)]);
+    if (train) {
+      const instrumented = join(folder, "training" + PROGRAM_SUFFIX);
+      build(instrumented, ["-fprofile-generate"]);
+      const profiles = train(instrumented, folder);
+      if (!profiles.length) throw new NativeBuildError("no training profiles");
+      const merged = join(folder, "training.profdata");
+      run(profileReader(chosen), ["merge", "-o", merged, ...profiles]);
+      build(unfinished, [
+        `-fprofile-use=${merged}`,
+        "-Werror=backend-plugin",
+        "-Werror=profile-instr-out-of-date",
+        "-Werror=profile-instr-unprofiled",
+      ]);
+    } else build(unfinished, []);
     renameSync(unfinished, output);
   } finally {
     rmSync(folder, { recursive: true, force: true });
@@ -174,7 +207,7 @@ function nativeInput(source: string, name: string, text: string, cache?: LlvmObj
   return object;
 }
 
-const cpuFlags = (cpu: string) => [...FLAGS, `${PROCESSOR_FLAG}=${cpu}`];
+const cpuFlags = (cpu: string, quiet = true) => [...(quiet ? ["-w"] : []), ...FLAGS, `${PROCESSOR_FLAG}=${cpu}`];
 
 /** Runs `compiler` for the processor `cpu` with the flags that give the numbers of JavaScript. */
 export function runClang(compiler: string, args: readonly string[], cpu = "native"): void {

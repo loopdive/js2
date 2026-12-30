@@ -96,7 +96,7 @@ export function translateModule(
         return { name: names.globals.of(i), kind, type: LLVM_TYPES[type], value: initial(names, type, init) };
       }),
       ...tables(module, names),
-      ...handedVariables(module.types, names.machine.handed),
+      ...handedVariables(module.types, names.machine.handed, system),
     ],
     start: [
       ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
@@ -280,7 +280,14 @@ function hostFunction(
       return { symbol: `@js2_${name}`, params: [], results: ["f64"], takesMemory: false };
   }
   const params = from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
-  return params && { symbol: `@js2_${name}`, params, results: name === "proc_exit" ? [] : ["i32"], takesMemory: true };
+  return (
+    params && {
+      symbol: `@js2_${name}`,
+      params,
+      results: name === "proc_exit" ? [] : ["i32"],
+      takesMemory: true,
+    }
+  );
 }
 
 /** The imports as functions of the module that call those of the host. */
@@ -288,7 +295,10 @@ function hostFunctions(
   module: NativeModule,
   names: ModuleNames,
   library: string | undefined,
-): { readonly declarations: Iterable<string>; readonly functions: readonly LlvmFunction[] } {
+): {
+  readonly declarations: Iterable<string>;
+  readonly functions: readonly LlvmFunction[];
+} {
   const memory = module.exports.find(({ kind, name }) => kind === "memory" && name === "memory")?.index;
   const declarations = new Set<string>();
   const functions = module.imports.map((imported, index): LlvmFunction => {

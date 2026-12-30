@@ -57,6 +57,16 @@ export function run(compiler: string, args: readonly string[]): void {
   if (status !== 0) throw new NativeBuildError(`${compiler} failed:\n${stderr.slice(0, 4000)}`);
 }
 
+/** Ask the selected driver for its own profile reader, including versioned LLVM installations. */
+export function profileReader({ compiler, version }: Pick<ClangTool, "compiler" | "version">): string {
+  const name = "llvm-profdata" + PROGRAM_SUFFIX;
+  const path = start(compiler, ["-print-prog-name=" + name]).stdout?.trim();
+  if (path && existsSync(path)) return path;
+  const numbered = `llvm-profdata-${clangVersion(version)}${PROGRAM_SUFFIX}`;
+  if (!version.includes("Apple clang") && start(numbered, ["--version"]).status === 0) return numbered;
+  return version.includes("Apple clang") ? "xcrun llvm-profdata" : name;
+}
+
 /** The major version of a clang; undefined for anything else, such as gcc. Apple's 14.0.3 is LLVM 15. */
 function clangVersion(stdout: string): number | undefined {
   const found = /(Apple )?clang version (\d+)\.(\d+)\.(\d+)/.exec(stdout ?? "");

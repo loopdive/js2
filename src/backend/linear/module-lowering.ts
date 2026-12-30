@@ -4,6 +4,7 @@
 // neutral program gets addresses in linear memory and `JSValue`s for its references. `function-places.ts`
 // says where its functions are.
 
+import type { StartupProjection, StartupExtension } from "../../wasm/physical/startup-records.js";
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef, GlobalDef, MemoryDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
 import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
@@ -55,6 +56,7 @@ const MAX_PAGES = 1 << 16;
 
 /** What the module begins with. */
 interface LinearStart {
+  readonly projection?: StartupProjection;
   /** Runs its top-level code now (#9024). */
   readonly start?: StartModule;
   /** Only with `start`, which makes columns of the code: whether they keep positions for a source map. */
@@ -72,14 +74,20 @@ interface LinearStart {
  */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
-  { start, keepsPositions = false, reserved, nestedCalls = false, library }: LinearStart = {},
+  { start, projection, keepsPositions = false, reserved, nestedCalls = false, library }: LinearStart = {},
 ): WithBodies<M, Instr> | Packed<WithBodies<M, Instr>> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length)
     throw new Error("linear backend: a program with objects cannot have an import or a table");
   const [own] = program.memories;
   const first = own ? own.min * PAGE_SIZE : (reserved ?? FIRST_ADDRESS);
-  const lowering = new ModuleLowering(program, nestedCalls, Math.max(first, sharedAreaEnd(program)), library);
+  const lowering = new ModuleLowering(
+    program,
+    nestedCalls,
+    Math.max(first, sharedAreaEnd(program)),
+    library,
+    projection,
+  );
   const lowered = { ...program, ...lowering.lower() };
   return start ? evaluateStartup(packModule(lowered, keepsPositions), lowering, start) : lowered;
 }
@@ -163,7 +171,13 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   /** Writes the helpers that library code asks for: their code may name entries of the program, which have no place yet. */
   #waiting: (() => void)[] | undefined;
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, nested: boolean, reserved: number, library = NO_LIBRARY) {
+  constructor(
+    program: PhysicalModuleStorage<NeutralInstr>,
+    nested: boolean,
+    reserved: number,
+    library = NO_LIBRARY,
+    private readonly projection?: StartupProjection,
+  ) {
     this.#program = program;
     this.#library = library;
     this.#waiting = library.functions ? [] : undefined;
@@ -295,18 +309,33 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     code: LeftCode,
     room: number,
   ): ProgramState | undefined {
-    const heap = new LiveHeap(this.types, this.layouts, memory, this.#image.start, this.#image.end);
-    const globals = new Map<number, number | bigint>();
-    for (const { mutable, index, type } of this.#globals)
-      if (mutable)
-        globals.set(index, heap.value(type, code.globals.has(index) ? global(index) : this.types.zero(type)));
-    for (const integer of code.integers) heap.integer(integer);
-    // The records of a list are static, so their addresses stay.
-    for (const index of this.#caches.globals) {
-      heap.integer(global(index));
-      globals.set(index, global(index));
+    const trace = (extensions?: ReadonlyMap<number, StartupExtension>) => {
+      const heap = new LiveHeap(this.types, this.layouts, memory, this.#image.start, this.#image.end, extensions);
+      const globals = new Map<number, number | bigint>();
+      for (const { mutable, index, type } of this.#globals)
+        if (mutable)
+          globals.set(index, heap.value(type, code.globals.has(index) ? global(index) : this.types.zero(type)));
+      for (const integer of code.integers) heap.integer(integer);
+      // The records of a list are static, so their addresses stay.
+      for (const index of this.#caches.globals) {
+        heap.integer(global(index));
+        globals.set(index, global(index));
+      }
+      const image = heap.image(room);
+      return { heap, globals, image };
+    };
+    let { heap, globals, image } = trace();
+    if (image && this.projection) {
+      const changes = heap.project(this.projection, (index) => {
+        const { read, type } = this.#globals[index]!;
+        if (!this.types.isReference(type)) return;
+        return read.op === "i32.const" || read.op === "i64.const" ? heap.referenceAddress(read.value) : undefined;
+      });
+      if (changes.size) {
+        const projected = trace(changes);
+        if (projected.image) ({ globals, image } = projected);
+      }
     }
-    const image = heap.image(room);
     if (!image) return undefined;
     if (this.#allocator.pointer !== undefined) globals.set(this.#allocator.pointer, image.length);
     for (const [index, value] of this.#collector.startingAt(image.length)) globals.set(index, value);

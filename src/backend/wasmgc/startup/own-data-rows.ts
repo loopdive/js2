@@ -10,6 +10,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import type { StartupExtension, StartupProjection, StartupRecords } from "../../../wasm/physical/startup-records.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { distinctTypes } from "../../../wasm/physical/canonical-types.js";
@@ -210,11 +211,7 @@ export function startedOwnDataRows(
   room: number,
   types = objectTypes(module.types),
 ): StartedHeap | undefined {
-  const flat = indexPhysicalTypes(module.types).entries;
-  // Preserve the primary row's object choice and budget even when a
-  // scanner reserved its own smaller layout earlier in the pipeline.
-  const rows = flat.filter(({ definition: d }) => d.kind === "struct" && (d as Row)[fields] !== undefined);
-  rows.sort((a, b) => Number(!!(a.definition as Row)[fixed]) - Number(!!(b.definition as Row)[fixed]));
+  const { flat, rows } = reservedRows(module);
   if (!rows.length) return;
   for (const obj of heap.objects) room -= startedObjectBytes(types.get(obj.type)!, obj.values.length);
   let current = heap;
@@ -227,10 +224,73 @@ export function startedOwnDataRows(
   return current === heap ? undefined : current;
 }
 
+function reservedRows(module: Pick<PhysicalModuleStorage<unknown>, "types">) {
+  const flat = indexPhysicalTypes(module.types).entries;
+  // Preserve the primary row's object choice and budget even when a
+  // scanner reserved its own smaller layout earlier in the pipeline.
+  const rows = flat.filter(({ definition: d }) => d.kind === "struct" && (d as Row)[fields] !== undefined);
+  rows.sort((a, b) => Number(!!(a.definition as Row)[fixed]) - Number(!!(b.definition as Row)[fixed]));
+  return { flat, rows };
+}
+
+/** The linear backend can only extend movable records. It applies the final size limit on relocation. */
+export function startupProjection(
+  module: Pick<PhysicalModuleStorage<unknown>, "types" | "globals">,
+): StartupProjection | undefined {
+  const { flat, rows } = reservedRows(module);
+  if (!rows.length) return;
+  return (records) => {
+    const changes = new Map<number, StartupExtension>();
+    for (const { typeIndex } of rows) {
+      const row = matchRows(module, records, flat, typeIndex);
+      if (row) for (const [object, extension] of row) if (!changes.has(object)) changes.set(object, extension);
+    }
+    return changes;
+  };
+}
+
 function materializeRow(
   module: Pick<PhysicalModuleStorage<unknown>, "types" | "globals">,
   heap: StartedHeap,
   room: number,
+  flat: ReturnType<typeof indexPhysicalTypes>["entries"],
+  type: number,
+) {
+  const id = (v?: StartedValue) => (v?.kind === "object" ? v.object : undefined);
+  const changes = matchRows(
+    module,
+    {
+      objects: () => heap.objects.keys(),
+      type: (i) => heap.objects[i]!.type,
+      key: (i) => id(heap.globals.get(i)),
+      reference: (i, field) => id(heap.objects[i]!.values[field]),
+      integer: (i, field) => {
+        const bits = heap.objects[i]!.values[field];
+        return bits?.kind === "number" ? Number(bits.value) : undefined;
+      },
+      *elements(i) {
+        for (const v of heap.objects[i]!.values) if (v.kind === "object") yield v.object;
+      },
+    },
+    flat,
+    type,
+  );
+  if (!changes?.size) return;
+  const objects = [...heap.objects];
+  for (const [i, { offset, cells }] of changes) {
+    const values = [...objects[i]!.values];
+    room -= (offset + cells.length - values.length) * VALUE_BYTES;
+    if (room < 0) return;
+    if (offset > values.length) values.push({ kind: "number", value: 0 });
+    for (const object of cells) values.push(object === undefined ? { kind: "null" } : { kind: "object", object });
+    objects[i] = { type, values };
+  }
+  return { heap: { ...heap, objects }, remaining: room };
+}
+
+function matchRows(
+  module: Pick<PhysicalModuleStorage<unknown>, "types" | "globals">,
+  records: StartupRecords,
   flat: ReturnType<typeof indexPhysicalTypes>["entries"],
   type: number,
 ) {
@@ -265,65 +325,54 @@ function materializeRow(
   )
     return;
   const slots = new Map<number, number>();
-  for (const [index, value] of heap.globals) {
-    const global = module.globals[index]!;
+  for (const [index, global] of module.globals.entries()) {
     const name = column(global);
-    if (!name || global.mutable || value.kind !== "object") continue;
+    if (!name || global.mutable) continue;
     const slot = keys.indexOf(name);
     if (slot < 0) continue;
-    if (slots.has(value.object)) return;
-    slots.set(value.object, slot);
+    const key = records.key(index);
+    if (key === undefined) continue;
+    if (slots.has(key)) return;
+    slots.set(key, slot);
   }
   const present = new Set(slots.values());
   if (present.size !== slots.size) return;
   for (let i = 0; i < required; i++) if (!present.has(i)) return;
-  // An owner-scoped proof cannot cover a descriptor also installed on
-  // another object. This checks property tables, excluding read-only caches.
+
+  // A descriptor shared between owners could be changed behind the invalidator.
   const sharedCells = new Set<number>();
   if (shared) {
     const owners = objectSubclasses(flat, base);
     owners.add(base);
     const seen = new Set<number>();
-    for (const owner of heap.objects) {
-      if (!owners.has(owner.type)) continue;
-      const map = owner.values[OBJECT_FIELD.props];
-      if (map?.kind !== "object") continue;
-      for (const ref of heap.objects[map.object]!.values) {
-        if (ref.kind !== "object") continue;
-        if (seen.has(ref.object)) sharedCells.add(ref.object);
-        seen.add(ref.object);
+    for (const owner of records.objects()) {
+      if (!owners.has(records.type(owner))) continue;
+      const map = records.reference(owner, OBJECT_FIELD.props);
+      if (map === undefined) continue;
+      for (const ref of records.elements(map)) {
+        if (seen.has(ref)) sharedCells.add(ref);
+        seen.add(ref);
       }
     }
   }
-  let changed = 0;
-  const objects = heap.objects.map((obj) => {
-    if (obj.type !== base) return obj;
-    const map = obj.values[OBJECT_FIELD.props];
-    if (map?.kind !== "object" || heap.objects[map.object]?.type !== props.typeIdx) return obj;
-    const cells: StartedValue[] = [];
-    let count = 0;
-    for (const ref of heap.objects[map.object]!.values) {
-      if (ref.kind !== "object") continue;
-      const desc = heap.objects[ref.object]!;
-      if (desc.type !== entry) continue;
-      const key = desc.values[PROP_ENTRY_FIELD.key];
-      const bits = desc.values[PROP_ENTRY_FIELD.flags];
-      if (key?.kind !== "object" || bits?.kind !== "number" || Number(bits.value) & (flags.accessor | flags.tombstone))
-        continue;
-      const slot = slots.get(key.object);
+  const changes = new Map<number, StartupExtension>();
+  objects: for (const object of records.objects()) {
+    if (records.type(object) !== base) continue;
+    const map = records.reference(object, OBJECT_FIELD.props);
+    if (map === undefined || records.type(map) !== props.typeIdx) continue;
+    const cells = new Array<number | undefined>(keys.length).fill(undefined);
+    for (const ref of records.elements(map)) {
+      if (records.type(ref) !== entry) continue;
+      const key = records.reference(ref, PROP_ENTRY_FIELD.key);
+      const bits = records.integer(ref, PROP_ENTRY_FIELD.flags);
+      if (key === undefined || bits === undefined || bits & (flags.accessor | flags.tombstone)) continue;
+      const slot = slots.get(key);
       if (slot === undefined) continue;
-      if (cells[slot] || sharedCells.has(ref.object)) return obj;
+      if (cells[slot] !== undefined || sharedCells.has(ref)) continue objects;
       cells[slot] = ref;
-      count++;
     }
-    if (count < required) return obj;
-    for (let i = 0; i < required; i++) if (!cells[i]) return obj;
-    for (let i = required; i < keys.length; i++) cells[i] ??= { kind: "null" };
-    changed++;
-    const values: StartedValue[] = [...obj.values];
-    if (shared) values.push({ kind: "number", value: 0 });
-    return { type, values: [...values, ...cells] };
-  });
-  const remaining = room - changed * (shape.fields.length - parent.fields.length) * VALUE_BYTES;
-  if (changed && remaining >= 0) return { heap: { ...heap, objects }, remaining };
+    for (let i = 0; i < required; i++) if (cells[i] === undefined) continue objects;
+    changes.set(object, { type, offset, cells });
+  }
+  return changes;
 }

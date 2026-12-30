@@ -2,7 +2,8 @@
 //
 // Arguments that a call hands over in variables. On Windows with an x64 processor LLVM cannot make a tail call that needs
 // more room on the stack than the caller got, and it passes a vector as an address in the caller's part of the stack,
-// which a tail call gives up.
+// which a tail call gives up. Apple ARM64 uses separate banks of eight integer and eight vector registers. For a
+// tail call that changes the signature, keep any overflow outside the frame that the caller is about to discard.
 
 import type { Signature, ValueType } from "./decode-module.js";
 import { LLVM_TYPES, zero } from "./llvm-constants.js";
@@ -18,6 +19,7 @@ const registersFor = (type: ValueType): number =>
 /** Which parameters of a function come in variables. */
 export type Handed = (signature: Signature) => ReadonlySet<number>;
 
+const appleArm = /^(?:arm64|aarch64)\b.*apple/;
 const NONE: ReadonlySet<number> = new Set();
 
 /**
@@ -25,6 +27,23 @@ const NONE: ReadonlySet<number> = new Set();
  * function with this signature to one with another, or the other way round.
  */
 export function handedFor(system: string, changes: (signature: Signature) => boolean): Handed {
+  if (appleArm.test(system))
+    return (signature) => {
+      if (!changes(signature)) return NONE;
+      let general = 8,
+        vector = 8;
+      return new Set(
+        signature.params.flatMap((type, i) => {
+          if (type === "exnref") return [i];
+          if (type === "f32" || type === "f64" || type === "v128") return vector-- > 0 ? [] : [i];
+          const count = type === "funcref" ? 2 : 1;
+          if (count > general) return [i];
+          general -= count;
+          return [];
+        }),
+      );
+    };
+
   if (!/^x86_64\b.*windows/.test(system)) return () => NONE;
   return (signature) => {
     let left = changes(signature) ? REGISTERS : Number.MAX_SAFE_INTEGER;
@@ -42,7 +61,7 @@ export function handedFor(system: string, changes: (signature: Signature) => boo
 const variable = (parameter: number, type: ValueType): string => `@handed${parameter}_${type}`;
 
 /** The variables for all signatures of a module. */
-export function handedVariables(types: readonly Signature[], handed: Handed): LlvmVariable[] {
+export function handedVariables(types: readonly Signature[], handed: Handed, system: string): LlvmVariable[] {
   const used = new Map(
     types.flatMap((signature) =>
       [...handed(signature)].map((parameter) => {
@@ -51,7 +70,14 @@ export function handedVariables(types: readonly Signature[], handed: Handed): Ll
       }),
     ),
   );
-  return [...used].map(([name, type]) => ({ name, kind: "global", type: LLVM_TYPES[type], value: zero(type) }));
+  // Hand-off slots only live from the last store to callee entry. Concurrent threads need distinct slots.
+  const kind = appleArm.test(system) ? "thread_local global" : "global";
+  return [...used].map(([name, type]) => ({
+    name,
+    kind,
+    type: LLVM_TYPES[type],
+    value: zero(type),
+  }));
 }
 
 /** The parameters of a function's definition, and the lines at its start that fetch the others. */
