@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
@@ -14,11 +13,11 @@ import {
   localTee as tee,
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { hasOnlyArrayLength, objectField } from "./plain-own-entries.js";
 import { searchByIdentity } from "./object-key-bodies.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   maskOwnDataEntryFlags,
-  testBrand,
 } from "./ordinary-object-descriptor-common.js";
 
 /**
@@ -62,20 +61,6 @@ export function buildSymbolMethodRead(d: BuiltinFunctionPrototypeOperands): Buil
     get(entry),
     { op: "object.is_null" },
   ];
-  const ownerField = (field: number): NeutralInstr[] => [
-    get(owner),
-    { op: "record.get", type: d.objectTypeIdx, field },
-  ];
-  // (#9968) The table of an array always holds `length`, which nothing can delete. With one entry it holds no symbol.
-  const hasOnlyLength: NeutralInstr[] = [
-    ...testBrand(ownerField(OBJECT_FIELD.flags), REALM_BRAND.array),
-    n(0),
-    { op: "i32.ne" },
-    ...ownerField(OBJECT_FIELD.count),
-    n(1),
-    { op: "i32.eq" },
-    { op: "i32.and" },
-  ];
   const missInBlock: NeutralInstr = { op: "br_if", depth: 1 };
   const miss: NeutralInstr = { op: "br_if", depth: 0 };
   return {
@@ -104,15 +89,15 @@ export function buildSymbolMethodRead(d: BuiltinFunctionPrototypeOperands): Buil
           { op: "value.to_object" },
           { op: "object.as", type: d.propertySymbolType },
           set(symbol),
-          ...hasOnlyLength,
+          ...hasOnlyArrayLength(d, owner),
           i32If([n(1)], find),
           ifEmpty([
             // Such an object can have the key without the realm's knowledge.
-            ...ownerField(OBJECT_FIELD.flags),
+            ...objectField(d, owner, OBJECT_FIELD.flags),
             n(BUILTIN_IDENTITY_ONLY_FLAG),
             { op: "i32.and" },
             missInBlock,
-            ...ownerField(OBJECT_FIELD.proto),
+            ...objectField(d, owner, OBJECT_FIELD.proto),
             tee(owner),
             { op: "object.is_null" },
             missInBlock,

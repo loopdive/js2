@@ -185,7 +185,7 @@ import {
 import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { carrierKindFlow } from "./carrier-kind-flow.js";
-import { directStringCalls } from "./direct-string-calls.js";
+import { directMethodCalls } from "./direct-method-calls.js";
 import { numberSlots } from "./number-slots.js";
 import { dynamicPrototypeMethodCall, sharedMethodCall } from "./dynamic-prototype-methods.js";
 import { sharedPrimitiveGet } from "./dynamic-member-reads.js";
@@ -585,7 +585,7 @@ export function legalizeDynamicValues(
 ): IrFunction {
   if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
-  // `directStringCalls` adds the values it defines.
+  // `directMethodCalls` adds the values it defines.
   const definitions = new Map(definitionsOf(fn));
   const admitted = admittedKinds(program);
   const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
@@ -848,15 +848,15 @@ export function legalizeDynamicValues(
         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
     }
   };
-  const strings = directStringCalls(objectStatics, fn, definitions, useCounts, expand);
+  const methods = directMethodCalls(objectStatics, definitions, useCounts, expand);
   const numbers = numberSlots(
     objectStatics,
-    carrierKindFlow(fn, definitions, objectStatics.kinds, objectStatics.admitted, strings.answerOf),
-    strings.expand,
+    carrierKindFlow(fn, definitions, objectStatics.kinds, objectStatics.admitted, methods.answerOf),
+    methods.expand,
   );
   const lower = (instr: IrInstr): IrInstr[] =>
     atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
-  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, strings.isCallee, slot);
+  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, methods.isCallee, slot);
   const count = program.objects.emulatesUndefined ? undefined : enumerableCount(fn, memberAccess, mapBuffer);
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, count ?? mapBuffer),

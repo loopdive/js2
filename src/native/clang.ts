@@ -4,6 +4,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { basename } from "node:path";
 
 /** The end of a program's name on this system. */
 export const PROGRAM_SUFFIX = process.platform === "win32" ? ".exe" : "";
@@ -45,16 +46,23 @@ export class NativeBuildError extends Error {
   override readonly name = "NativeBuildError";
 }
 
+/** A plain driver can take independent compile and link commands. A CC wrapper may add its own inputs. */
+export const isClangDriver = (compiler: string) =>
+  (!/\s/.test(compiler) || existsSync(compiler)) && /^(?:clang|cc)(?:-\d+)?(?:\.exe)?$/i.test(basename(compiler));
+
 function start(compiler: string, args: readonly string[]) {
   // A name may bring options along, but on Windows a folder has a space in its name.
   const [command, ...own] = existsSync(compiler) ? [compiler] : compiler.split(/\s+/);
   return spawnSync(command!, [...own, ...args], { encoding: "utf8" });
 }
 
+export const clangFailure = (compiler: string, stderr: string) =>
+  new NativeBuildError(`${compiler} failed:\n${stderr.slice(0, 4000)}`);
+
 export function run(compiler: string, args: readonly string[]): void {
   const { error, status, stderr } = start(compiler, args);
   if (error) throw new NativeBuildError(`cannot run ${compiler}: ${error.message}`);
-  if (status !== 0) throw new NativeBuildError(`${compiler} failed:\n${stderr.slice(0, 4000)}`);
+  if (status !== 0) throw clangFailure(compiler, stderr);
 }
 
 /** Ask the selected driver for its own profile reader, including versioned LLVM installations. */

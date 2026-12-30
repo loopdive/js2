@@ -4,22 +4,24 @@
 
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { sharedBytesModule } from "./shared-bytes-module.js";
+import { basename, dirname, join, resolve } from "node:path";
 import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
 import {
   type LlvmObjects,
-  madeFor,
   NativeBuildError,
+  isClangDriver,
+  madeFor,
   PROGRAM_SUFFIX,
   profileReader,
   run,
   selectClang,
 } from "./clang.js";
-import { llvmObjectStore, type NativeObjectStore } from "./llvm-objects.js";
-import { moduleToLlvm, type NativeEntries, translateModule, wholeModule } from "./module-to-llvm.js";
+import { compileRuntime } from "./compile-runtime.js";
+import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
+import { type NativeEntries, moduleToLlvm, translateModule, wholeModule } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
 import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { sharedBytesModule } from "./shared-bytes-module.js";
 import { threadWaitC } from "./thread-wait-c.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
@@ -148,7 +150,39 @@ function programParts(
 export function buildExecutable(
   binary: Uint8Array,
   output: string,
-  {
+  options: NativeOptions = {},
+  main: ProgramMain = COMMAND,
+): { compiler: string } {
+  const build = prepare(binary, output, options, main);
+  try {
+    return build.link(build.inputs());
+  } finally {
+    build.clean();
+  }
+}
+
+/** Compile the runtime while the CLI prepares LLVM objects. Both jobs must finish before cleanup. */
+export async function buildCommand(binary: Uint8Array, output: string, options: NativeOptions) {
+  const build = prepare(binary, output, options, COMMAND);
+  try {
+    // Without an object store a single driver invocation avoids two extra clang launches.
+    if (options.train || !options.objects || options.library || !isClangDriver(build.compiler))
+      return build.link(build.inputs());
+    const runtime = build.runtime();
+    let files: string[];
+    try {
+      files = build.inputs(true);
+    } finally {
+      await runtime;
+    }
+    return build.link(files);
+  } finally {
+    build.clean();
+  }
+}
+
+function prepare(binary: Uint8Array, output: string, options: NativeOptions, main: ProgramMain) {
+  const {
     cpu = "native",
     compiler: wanted = process.env.CC?.trim(),
     webgpu,
@@ -156,9 +190,7 @@ export function buildExecutable(
     objects,
     train,
     optimize = true,
-  }: NativeOptions = {},
-  main: ProgramMain = COMMAND,
-): { compiler: string } {
+  } = options;
   if (existsSync(output) && statSync(output).isDirectory())
     throw new NativeBuildError(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
@@ -166,45 +198,60 @@ export function buildExecutable(
   const chosen = selectClang(wanted);
   const { compiler } = chosen;
   const system = madeFor(compiler);
-  const { sources: parts, threaded } = programParts(binary, system, main, { webgpu, library });
-  // Beside the result, so that it appears there finished or not at all.
+  const { sources: parts, threaded } = programParts(binary, system, main, {
+    webgpu,
+    library,
+  });
+  const flags = [
+    ...cpuFlags(cpu, !train),
+    optimize ? "-O3" : "-O0",
+    ...(threaded ? ["-pthread"] : []),
+    ...(webgpu ? webgpuFlags(webgpu, system) : []),
+  ];
+  const tool = { ...chosen, flags: [...flags, "-c"] };
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
-  const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
-  try {
-    const flags = [
-      optimize ? "-O3" : "-O0",
-      ...(threaded ? ["-pthread"] : []),
-      ...(webgpu ? webgpuFlags(webgpu, system) : []),
-    ];
-    // Instrumented and profile-dependent objects cannot use the unprofiled cache.
-    const cache =
-      !train && objects
-        ? llvmObjectStore(objects, { ...chosen, flags: [...cpuFlags(cpu), ...flags, "-c"] })
-        : undefined;
-    const files = Object.entries(parts).map(([name, text]) => nativeInput(join(folder, name), name, text, cache));
-    const inputs = [...files, ...(library?.link ?? [])];
-    const build = (path: string, extra: string[]) =>
-      run(compiler, [...cpuFlags(cpu, !train), ...flags, ...extra, ...inputs, "-o", path, ...linkFlags(system)]);
-    if (train) {
-      const instrumented = join(folder, "training" + PROGRAM_SUFFIX);
-      build(instrumented, ["-fprofile-generate"]);
-      const profiles = train(instrumented, folder);
-      if (!profiles.length) throw new NativeBuildError("no training profiles");
-      const merged = join(folder, "training.profdata");
-      run(profileReader(chosen), ["merge", "-o", merged, ...profiles]);
-      build(unfinished, [
-        `-fprofile-use=${merged}`,
-        "-Werror=backend-plugin",
-        "-Werror=profile-instr-out-of-date",
-        "-Werror=profile-instr-unprofiled",
-      ]);
-    } else build(unfinished, []);
-    renameSync(unfinished, output);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-    rmSync(unfinished, { force: true });
-  }
-  return { compiler };
+  // Beside the result, so that it appears there finished or not at all.
+  const unfinished = join(dirname(output), "." + basename(folder));
+  const runtime = join(folder, "runtime.c");
+  return {
+    compiler,
+    runtime() {
+      return compileRuntime(tool, runtime, parts["runtime.c"]);
+    },
+    inputs(parallel = false) {
+      // Training and profile use both require the original LLVM and C sources.
+      const cache = !train && objects ? llvmObjectStore(objects, tool) : undefined;
+      return Object.entries(parts).map(([name, text]) => {
+        const source = join(folder, name);
+        if (parallel && source === runtime) return runtime + ".o";
+        return nativeInput(source, name, text, cache);
+      });
+    },
+    link(files: string[]) {
+      const build = (path: string, extra: string[]) =>
+        run(compiler, [...flags, ...extra, ...files, ...(library?.link ?? []), "-o", path, ...linkFlags(system)]);
+      if (train) {
+        const instrumented = join(folder, "training" + PROGRAM_SUFFIX);
+        build(instrumented, ["-fprofile-generate"]);
+        const profiles = train(instrumented, folder);
+        if (!profiles.length) throw new NativeBuildError("no training profiles");
+        const merged = join(folder, "training.profdata");
+        run(profileReader(chosen), ["merge", "-o", merged, ...profiles]);
+        build(unfinished, [
+          `-fprofile-use=${merged}`,
+          "-Werror=backend-plugin",
+          "-Werror=profile-instr-out-of-date",
+          "-Werror=profile-instr-unprofiled",
+        ]);
+      } else build(unfinished, []);
+      renameSync(unfinished, output);
+      return { compiler };
+    },
+    clean() {
+      rmSync(folder, { recursive: true, force: true });
+      rmSync(unfinished, { force: true });
+    },
+  };
 }
 
 /** The runtime depends on system headers. Only LLVM files are self-contained. */
