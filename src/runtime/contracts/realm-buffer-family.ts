@@ -7,6 +7,9 @@
 import { THREAD_HOST_CONTRACT } from "../../shared/contracts/thread-host.js";
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 
+/** Prefix before the original argument when a TypedArray length fails ToIndex. */
+export const TYPED_LENGTH_PREFIX = "Invalid typed array length: ";
+
 /** The buffers, `ArrayBuffer` and `DataView`. */
 export const BUFFER_CONSTRUCTORS = Object.freeze(["ArrayBuffer", "DataView"] as const);
 export type BufferConstructor = (typeof BUFFER_CONSTRUCTORS)[number];

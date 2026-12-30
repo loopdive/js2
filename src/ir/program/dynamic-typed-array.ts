@@ -13,6 +13,8 @@ import { REALM_BRAND, type BigIntArrayConstructor, type TypedArrayConstructor } 
 import { lengthOfArrayLike, requireInBounds, whereImmutable } from "./dynamic-array-like.js";
 import type { PropertyName } from "./dynamic-index-operations.js";
 import { branded, builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { TYPED_LENGTH_PREFIX } from "../../runtime/contracts/realm-buffer-family.js";
+import { checkedIndex } from "./dynamic-number-steps.js";
 import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
 import { listedOrItself } from "./dynamic-iterable-list.js";
 import { ELEMENT_CONSTRUCTORS, requireContentType } from "./dynamic-typed-array-content.js";
@@ -114,16 +116,29 @@ function typedArrayConstruction(
 ): IrInstr[] {
   // GetPrototypeFromConstructor precedes iteration and buffer offset coercion, but follows ToIndex of a primitive length.
   const first = args[0];
-  const ofLength: Arm = (r) => {
+  const ofLength = (kind: CarrierKind, r: IrValueId) => {
     const length = b.fresh();
-    return [...toIndex(b, instr, first, length), ...allocate(allocated(length)(element))(r)];
+    // Only strings and numbers can convert to an out-of-range primitive length.
+    const steps =
+      first !== undefined && (kind === "string" || kind === "number")
+        ? checkedIndex(b, instr, first, length, (message) => {
+            const [prefix, text] = [b.fresh(), b.fresh()];
+            return [
+              b.text(TYPED_LENGTH_PREFIX, prefix),
+              ...b.stringOf(instr, first, text, [kind]),
+              b.concat(prefix, text, message),
+            ];
+          })
+        : toIndex(b, instr, first, length);
+    return [...steps, ...allocate(allocated(length)(element))(r)];
   };
-  if (first === undefined) return ofLength(result);
+  if (first === undefined) return ofLength("undefined", result);
   return b.answeringProxies.kindChain(
     instr,
     first,
     result,
-    (kind, r) => (IS_OBJECT[kind] ? allocate((s) => fromObject(b, instr, element, args, s, kind))(r) : ofLength(r)),
+    (kind, r) =>
+      IS_OBJECT[kind] ? allocate((s) => fromObject(b, instr, element, args, s, kind))(r) : ofLength(kind, r),
     b.kinds.kindsOf(first),
     CARRIER,
   );
