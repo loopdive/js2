@@ -105,3 +105,30 @@ test("reject fixture results and differences in toolchain, budget or compile opt
     assert.throws(() => requireMatchingBuilds([real, { ...real, ...mismatch }]));
   }
 });
+
+test("field training replays one validated run and rejects mixed evidence", { timeout: 180000 }, async (t) => {
+  const { mkdtempSync, readFileSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { hash } = await import("node:crypto");
+  const { compileModule, checkWasm } = await import("./build.mjs");
+  const { replay } = await import("./run.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "js2-train-fields-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const order = { schema: "wasmgc-field-order-v1", layouts: [], wideFields: "instrument" };
+  const result = await compileModule(dir, "OK🌐", true, order);
+  assert.deepEqual(result.profile.wideFields.slice().sort(), ["x", "y"]);
+  const bytes = readFileSync(join(dir, "raw.wasm"));
+  const identity = { fixture: true, commit: "test" };
+  const artifacts = { "raw.wasm": { bytes: bytes.length, sha256: hash("sha256", bytes) } };
+  const save = (profile) => writeFileSync(join(dir, "fields.json"), JSON.stringify({ identity, artifacts, profile }));
+  save(result.profile);
+  assert.deepEqual((await replay(dir, identity, "OK🌐")).profile, result.profile);
+  await assert.rejects(checkWasm(bytes, "OK🌐"), /instrumentation/);
+  await assert.rejects(replay(dir, identity, "NO🌐"), /Wasm result/);
+  await assert.rejects(replay(dir, { ...identity, commit: "changed" }, "OK🌐"), /identical compiler/);
+  save({ ...result.profile, wideFields: ["changed"] });
+  await assert.rejects(replay(dir, identity, "OK🌐"), assert.AssertionError);
+  writeFileSync(join(dir, "raw.wasm"), bytes.subarray(1));
+  await assert.rejects(replay(dir, identity, "OK🌐"), /module changed/);
+});
