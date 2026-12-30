@@ -4,7 +4,8 @@ import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-la
 import { objectAs, recordGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { type CodeEntry, type PackedStorage, unpackFunction } from "../../../wasm/physical/packed-code.js";
+import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { CodeEntry, PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import type { PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
 import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import type { BuiltinSingletonReadSlots } from "./builtin-singleton-reads.js";
@@ -17,16 +18,18 @@ export function builtinOwnData(
   mod: PackedStorage,
   types: readonly PhysicalTypeEntry[],
   { ownData, functionObjects }: BuiltinSingletonReadSlots,
+  closed: readonly WasmFunction<NeutralInstr>[],
 ) {
   if (ownData?.get === undefined || !functionObjects) return;
   const propertyGet = ownData.get;
   const { code } = mod;
-  const packed = mod.functions[propertyGet];
-  const getter = packed && unpackFunction(code, packed);
-  const signature = getter && types[getter.typeIdx]?.definition;
-  const fast = getter?.body[0];
+  // Record layouts can prepend other probes to Get during specialization.
+  // Borrow the original ordinary read, but keep the final Get on every miss.
+  const getter = closed[propertyGet];
+  if (!getter || getter.typeIdx !== mod.functions[propertyGet]?.typeIdx) return;
+  const signature = types[getter.typeIdx]?.definition;
+  const fast = getter.body[0];
   if (
-    !getter ||
     fast?.op !== "block" ||
     !guardsOrdinaryBase(fast, ownData.object) ||
     signature?.kind !== "func" ||
@@ -43,14 +46,14 @@ export function builtinOwnData(
     const inline = ownDataInliner(probe, allocate);
     /** `load` reads the object that the getter in `row` answers. */
     return (row: number, listEnd: number, load: number) => {
-      const [save, base] = [row + 1, row + 2];
-      if (row + 5 >= listEnd || !(code.is(save, "local.set") || code.is(save, "local.tee"))) return;
+      const save = row + 1;
+      const base = builtinReceiverAfterCopies(code, save, listEnd);
+      if (base === undefined) return;
       const type = mod.globals[code.word(load, 0)]?.type;
       if ((type?.kind !== "ref_null" && type?.kind !== "ref") || !functionObjects.builtinTypes.has(type.typeIdx))
         return;
-      if (!code.is(base, "local.get", code.word(save, 0))) return;
       // A method call can leave a second copy below the Get operands.
-      const last = row + (code.sameLocal(base, row + 3) ? 6 : 5);
+      const last = base + (code.sameLocal(base, base + 1) ? 4 : 3);
       const [object, key, receiver] = [last - 3, last - 2, last - 1];
       if (
         last >= listEnd ||
@@ -67,4 +70,17 @@ export function builtinOwnData(
       return { last, body: [...rest, inline(bag, instruction(key), [object, key, receiver, last].map(instruction))] };
     };
   };
+}
+
+/** Replay copies in order, stopping before any write that could replace the saved builtin. */
+export function builtinReceiverAfterCopies(code: PackedCode, save: number, end: number): number | undefined {
+  if (save >= end || !(code.is(save, "local.set") || code.is(save, "local.tee"))) return;
+  const saved = code.word(save, 0);
+  let base = save + 1;
+  if (base < end && code.is(save, "local.tee") && code.is(base, "local.set")) base++;
+  while (base + 1 < end && code.is(base, "local.get") && code.is(base + 1, "local.set")) {
+    if (code.word(base + 1, 0) === saved) return;
+    base += 2;
+  }
+  return base + 3 < end && code.is(base, "local.get", saved) ? base : undefined;
 }
