@@ -252,12 +252,12 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
   return compileMulti({ ...program.files }, program.entry, {
     ...common,
     wholeProgram,
-    ...(besideLinear && { besideLinear }),
     ...(options.callTargetProfiling ? { callTargetProfiling: options.callTargetProfiling } : {}),
     ...(options.truthinessProfiling ? { truthinessProfiling: options.truthinessProfiling } : {}),
     ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
     ...(options.unsupportedCode ? { unsupportedCode: options.unsupportedCode } : {}),
     ...(options.exceptionKindExport ? { exceptionKindExport: true } : {}),
+    ...(besideLinear && { besideLinear }),
   });
 }
 
