@@ -46,7 +46,7 @@ export function alternativeStarts(
     mask,
     ranges,
   }: { cursor: number; resume: number; budget: number; mask: number; ranges: number },
-  mode: "search" | { outer: number; begin: X; include: (low: X, high: X) => X },
+  mode: "search" | { outer: number; begin: X; include: (low: X, high?: X) => X },
 ): X {
   const word = (offset: number, at = read(cursor)) => programWord(type, program, at, offset);
   const target = (offset: number) => mul(word(offset), c(INSTR_WIDTH));
@@ -55,7 +55,7 @@ export function alternativeStarts(
   const checkTable = (index: X) => brIf("unknown", geU(index, [...classes, { op: "sequence.length" }]));
   const is = (op: ReOp) => eq(word(0), c(op));
   const search = mode === "search";
-  const include = (unit: X) => (search ? write(mask, or(read(mask), shl(c(1), unit))) : mode.include(unit, unit));
+  const include = (unit: X) => (search ? write(mask, or(read(mask), shl(c(1), unit))) : mode.include(unit));
   // Rotate a contiguous run of bits into place, wrapping at residue 31.
   // A range of 32 units or more would accept every candidate.
   const table = (index: X): X => [...classes, ...index, { op: "sequence.get", type }];

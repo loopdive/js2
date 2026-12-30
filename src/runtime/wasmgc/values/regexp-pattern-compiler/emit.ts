@@ -547,7 +547,7 @@ function markReadOnly(E: RxEnv, owner: X, end: X, L: Locals): X {
   const offset = sg(E, F_CLEN);
   const limit = add(offset, c(ASCII_WORDS));
   const begin: X = [
-    ...brIf("unknown", geU(offset, c(0x1fffffff))),
+    ...brIf("unknown", geU(offset, c(-1 >>> LOOKAROUND_INDEX_SHIFT))),
     ...set(table, call(E.fn.grow, sg(E, F_CTAB), limit)),
     ...ss(E, F_CTAB, get(table)),
     ...get(table),

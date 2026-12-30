@@ -51,7 +51,7 @@ export function indexedAsciiMatch(offset: number, unit: number, negated: number,
   return if_(andThen(valid, eq(word(c(-1)), c(TAG))), ret(eq(member, eqz(get(negated)))));
 }
 
-/** Merge one inclusive interval into four ASCII words, clipping at 127. */
+/** Merge one unit or inclusive interval into four ASCII words, clipping at 127. */
 export function asciiRange(E: RxEnv, L: Locals, table: number, start: X) {
   const lo = L.add("lo");
   const hi = L.add("hi");
@@ -60,15 +60,21 @@ export function asciiRange(E: RxEnv, L: Locals, table: number, start: X) {
   // Wasm masks i32 shift counts to five bits. ~hi selects the number of bits above hi in this word.
   const high = sel(I32, ge(get(hi), last), c(-1), shrU(c(-1), xor(get(hi), c(-1))));
   const mask = and(shl(c(-1), get(lo)), high);
-  return (low: X, high: X): X => [
-    ...set(lo, low),
-    ...set(hi, high),
-    ...whileLoop("words", and(le(get(lo), get(hi)), lt(get(lo), c(128))), [
-      ...set(index, add(start, shrU(get(lo), c(5)))),
-      ...as(E, get(table), get(index), or(ag(E, get(table), get(index)), mask)),
-      ...set(lo, add(last, c(1))),
-    ]),
+  const merge = (bits: X): X => [
+    ...set(index, add(start, shrU(get(lo), c(5)))),
+    ...as(E, get(table), get(index), or(ag(E, get(table), get(index)), bits)),
   ];
+  return (low: X, upper?: X): X => {
+    if (!upper) return if_(geU(c(127), tee(lo, low)), merge(shl(c(1), get(lo))));
+    return [
+      ...set(lo, low),
+      ...set(hi, upper),
+      ...whileLoop("words", and(le(get(lo), get(hi)), lt(get(lo), c(128))), [
+        ...merge(mask),
+        ...set(lo, add(last, c(1))),
+      ]),
+    ];
+  };
 }
 
 // Class ranges arrive sorted and merged. The append-only destination starts zeroed.
