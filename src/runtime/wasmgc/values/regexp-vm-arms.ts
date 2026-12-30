@@ -32,7 +32,7 @@ import {
   or,
   sel,
   set,
-  shl,
+  shrU,
   sub,
   xor,
 } from "./regexp-pattern-compiler/dsl.js";
@@ -41,7 +41,7 @@ import {
   BACKREF_FOLDS,
   INSTR_WIDTH,
   LOOKAROUND_READ_ONLY,
-  LOOKAROUND_STARTS,
+  LOOKAROUND_INDEX_SHIFT,
   ReOp,
 } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
@@ -1037,14 +1037,14 @@ export function lookaroundArm(operands: Operands): NeutralInstr[] {
     ...set(TMPI, choiceUnitMatches(operands)),
     ...or(eqz(get(TMPI)), eq(next, c(ReOp.MATCH))),
   ]);
-  // A mask miss decides only a forward assertion strictly inside the subject.
-  // At the end an anchor could match. Colliding bits always take the full path.
-  const mask = and(get(B), c(LOOKAROUND_STARTS));
-  const possible = or(get(B), c(~LOOKAROUND_STARTS));
-  const bit = shl(c(1), neighbourUnit(operands, true));
-  const miss = and(lt(get(SP), get(SLEN)), eqz(and(possible, bit)));
-  // A nonempty mask proves the first opcode is SPLIT, so the unit test cannot apply.
-  const known = sel(I32, mask, [...set(TMPI, c(0)), ...miss], decided);
+  // The compiler only indexes forward SPLITs. Keep non-ASCII units
+  // and the end sentinel on the ordinary path, including any $ arm.
+  const offset = shrU(get(B), c(LOOKAROUND_INDEX_SHIFT));
+  const index = add(sub(offset, c(1)), shrU(get(CH), c(5)));
+  const bits: NeutralInstr[] = [...get(CTAB), ...index, { op: "sequence.get", type: operands.i32ArrayTypeIdx }];
+  const ascii = geU(c(127), tee(CH, neighbourUnit(operands, true)));
+  const miss = andThen(ascii, eqz(and(shrU(bits, get(CH)), c(1))));
+  const known = sel(I32, offset, [...set(TMPI, c(0)), ...miss], decided);
   return if_(known, if_(xor(get(TMPI), negatedAssertion()), inc(PC), set(FAILED, c(1))), fallback);
 }
 

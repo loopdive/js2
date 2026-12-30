@@ -31,8 +31,8 @@ export function programWord(type: TypeHandle, program: X, at: X, offset: number)
 }
 
 /**
- * A bit for each possible initial unit modulo 32. Collisions cost a normal
- * attempt. Publish only after every viable arm needs a known unit.
+ * Search checks residues modulo 32. The pattern compiler can keep exact
+ * ASCII ranges for assertions. Both discard incomplete proofs.
  */
 export function alternativeStarts(
   type: TypeHandle,
@@ -46,7 +46,7 @@ export function alternativeStarts(
     mask,
     ranges,
   }: { cursor: number; resume: number; budget: number; mask: number; ranges: number },
-  mode: "search" | { outer: number },
+  mode: "search" | { outer: number; begin: X; include: (low: X, high?: X) => X },
 ): X {
   const word = (offset: number, at = read(cursor)) => programWord(type, program, at, offset);
   const target = (offset: number) => mul(word(offset), c(INSTR_WIDTH));
@@ -54,7 +54,8 @@ export function alternativeStarts(
     brIf("unknown", geU(add(at, c(last)), [...program, { op: "sequence.length" }]));
   const checkTable = (index: X) => brIf("unknown", geU(index, [...classes, { op: "sequence.length" }]));
   const is = (op: ReOp) => eq(word(0), c(op));
-  const include = (unit: X) => write(mask, or(read(mask), shl(c(1), unit)));
+  const search = mode === "search";
+  const include = (unit: X) => (search ? write(mask, or(read(mask), shl(c(1), unit))) : mode.include(unit));
   // Rotate a contiguous run of bits into place, wrapping at residue 31.
   // A range of 32 units or more would accept every candidate.
   const table = (index: X): X => [...classes, ...index, { op: "sequence.get", type }];
@@ -73,8 +74,9 @@ export function alternativeStarts(
     ...if_(
       read(ranges),
       loop("range", [
-        ...brIf("unknown", geU(width, c(31))),
-        ...write(mask, or(read(mask), bits)),
+        ...(search
+          ? [...brIf("unknown", geU(width, c(31))), ...write(mask, or(read(mask), bits))]
+          : mode.include(table(low), table(high))),
         ...inc(ranges, -1),
         ...brIf("range", read(ranges)),
       ]),
@@ -90,7 +92,6 @@ export function alternativeStarts(
   // A forward lookahead uses its mask only before the end of the subject.
   // A non-multiline end anchor cannot succeed there, so contributes no units.
   const consuming = if_(is(ReOp.CHAR), include(word(1)), takeClass);
-  const search = mode === "search";
   const collect = search ? consuming : if_(is(ReOp.EOL), brIf("unknown", word(1)), consuming);
   // Search keeps one pending right arm. At pattern compilation time a
   // second local also handles a choice behind a one-unit assertion.
@@ -105,7 +106,7 @@ export function alternativeStarts(
         ...write(resume, c(-1)),
         ...(search ? [] : write(mode.outer, c(-1))),
         ...write(budget, c(search ? 16 : 64)),
-        ...write(mask, c(0)),
+        ...(search ? write(mask, c(0)) : mode.begin),
         ...loop("arm", [
           ...brIf("unknown", eqz(read(budget))),
           ...inc(budget, -1),
