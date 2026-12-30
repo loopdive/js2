@@ -24,10 +24,16 @@ the optional decoders for pre-1.0 Zstandard frames are disabled.
 CPython's original `Modules/_hashopenssl.c` provides `_hashlib` for `hashlib` and `hmac`, including
 `pbkdf2_hmac` and `scrypt`. The build verifies the OpenSSL 3.5.7 source with the SHA-256 digest from
 [CPython's installer](https://github.com/python/cpython/blob/v3.14.6/Mac/BuildScript/build-installer.py).
-It links libcrypto statically. WASI supplies locks and thread-local storage. The guest has no worker
+It links libcrypto and libssl statically. WASI supplies locks and thread-local storage. The guest has no worker
 pool, locked pages, dynamic providers or host configuration files. Entropy comes through
 `getentropy` and the existing host random service. A missing random word returns an I/O error.
-The separate offline `_ssl` interface remains unchanged.
+
+CPython's `Modules/_ssl.c` provides contexts, certificate handling and TLS over `ssl.MemoryBIO`.
+The guest has no network or access to the host trust store. Supply the trusted certificates
+to a verifying context with `load_verify_locations` or `create_default_context(cadata=...)`.
+The build replaces the single `SSL_set_fd` call in a temporary copy with a
+`NotImplementedError` because OpenSSL's `no-sock` configuration omits that function.
+The memory BIO path and certificate checks use the upstream implementation.
 
 WASI SDK 29 supplies pthread headers, locks and thread-local storage even in a single-threaded build.
 The guest's `pthread_create` always returns `ENOSYS`. The build adjusts CPython's `Include/pyport.h`
@@ -85,7 +91,6 @@ are denied. No host files, processes or executable memory are involved.
 | `calls.s` | calls a function of a package with as many arguments as it takes |
 | `library.mjs` | packs `Lib/` and the guest's `_sysconfigdata` module |
 | `build_settings.py` | reads the WASI Makefile and `pyconfig.h` for packages and the interpreter |
-| `library/` | the offline `_ssl` interface used by CPython’s `ssl` module |
 | `extension.py` | builds a package with parts in C, C++ or Rust |
 | `compiler.sh`, `exceptions.c` | clang as the build of a package calls it, and what C++ needs of its runtime |
 
