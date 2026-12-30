@@ -2,7 +2,14 @@
 import { describe, expect, it } from "vitest";
 import { finalIr } from "../scripts/annotate-ir.mts";
 import { calledIntrinsic, forEachBodyInstruction } from "../src/ir/core/node-questions.js";
-import { type Backend, expectSameNumber } from "./helpers/number-programs.js";
+import { watFunctionNames } from "./helpers/wat-functions.js";
+import {
+  type Backend,
+  buildNumberProgram,
+  expectedNumber,
+  numberProgramSource,
+  expectSameNumber,
+} from "./helpers/number-programs.js";
 
 const reads = `
   function read(o, k) { return o[k]; }
@@ -93,4 +100,31 @@ describe.each<Backend>(["wasmgc", "linear"])("#10577 object key enumeration (%s)
     expect(calls).not.toContain("js.object.get");
     expect(calls).toContain("js.object.own-enumerable-names");
   });
+});
+
+it.each<Backend>(["wasmgc", "linear"])("keeps receiver layouts across Object.assign on %s", async (backend) => {
+  const fields = Array.from({ length: 132 }, (_, i) => `p.f${i} = ${i};`).join("\n");
+  const source = numberProgramSource([
+    `function C(x) { this.x = x; }
+    const p = C.prototype;
+    ${fields}
+    p.read = function() {
+      return this.x + this.f1 + this.f2 + this.f3 + this.f4 + this.f5 + this.f6 + this.f7 + this.f8;
+    };`,
+    `const o = new C(1);
+    const before = o.read();
+    Object.assign(o, {x: 2});
+    const updated = o.read();
+    Object.assign(o, {extra: 3});
+    const inserted = o.read() + o.extra;
+    Object.assign(o, {x: 4, f1: 9});
+    const during = o.read();
+    delete o.f1;
+    return before*100000000 + updated*1000000 + inserted*10000 + during*100 + o.read();`,
+  ]);
+  const result = await buildNumberProgram(source, backend, false, { emitWat: true });
+  expect(result.value).toBe(expectedNumber(source));
+  const names = watFunctionNames(result.wat!);
+  expect(names.some((name) => name.endsWith("js.object.try-assign-own"))).toBe(true);
+  expect(names).toContain("__bind_layout");
 });

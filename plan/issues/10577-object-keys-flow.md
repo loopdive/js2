@@ -75,3 +75,23 @@ On main 176baa2ebc, including the direct-call and Acorn changes, the enumeration
 | 400k enumerations | 24.338 | 20.290 | 7.038 | 4.017 | 32/32 |
 | 200k reused pairs | 59.121 | 58.907 | 11.568 | 8.338 | 21/32 |
 | 200k fresh pairs | 59.189 | 59.602 | 11.632 | 9.576 | 16/32 |
+
+## Queue follow-up, 2026-12-30
+
+The speed lane in run 52686214176 measured Acorn at 51.7 vs 17.3 ms
+(WasmGC) and 51.5 vs 18.6 ms (linear). A diagnostic of structuralWriters
+found the sequence.set in js.object.try-assign-own. The widened survey
+retains Object.assign when a computed read can reach it. Its temporary
+sequence uses the property table type, so the global check declined all
+receiver layouts. Without the audit or the constructor key the same bytes
+were emitted. Keep both safeguards. Register the actual assign helper in
+the layout slots, admitting only its private gather write. Preserve all
+table replacement checks and test live updates and deletion on both targets.
+
+This exception trusts the helper by identity. Its only direct property
+map sequence.set must stay confined to the fresh, unpublished gather
+buffer. Any future direct table writes require revisiting this exception.
+Cover the independent in-place update and fresh insertion before testing
+the inherited-property fallback. The focused speed guard against 176baa2ebc
+measured 8.32 to 8.13 ms (WasmGC) and 8.02 to 7.93 ms (linear) locally,
+with zero regressions. These results establish recovery on this machine.
