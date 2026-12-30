@@ -249,21 +249,22 @@ export function ownProperty(
 ): IrInstr[] {
   const { instr } = call;
   const argument = call.args[0];
-  const [text, key] = [b.fresh(), b.fresh()];
+  const key = b.fresh();
   const known = constantArgumentOf(b.definitions, argument);
   const query = { object: call.receiver, key, known, enumerable: method === "propertyIsEnumerable" };
   const owns = ownsProperty(b, instr, query, call.detached);
-  return [
-    // A missing argument is `undefined`, whose ToString is "undefined".
-    ...(argument === undefined
-      ? [b.text("undefined", text), carried(text, key)]
-      : toPropertyKey(b, instr, argument, key)),
-    ...(query.enumerable || known !== undefined ? owns : unlessArrayKnows(b, instr, call.receiver, key, owns))(result),
-  ];
+  if (argument === undefined) {
+    const text = b.fresh();
+    return [b.text("undefined", text), carried(text, key), ...owns(result)];
+  }
+  const full: Arm = (r) => [...toPropertyKey(b, instr, argument, key, known), ...owns(r)];
+  // Only a primitive string can pass the probe. Any other input still goes through ToPropertyKey before ToObject.
+  if (query.enumerable || known !== undefined) return full(result);
+  return unlessTableKnows(b, instr, call.receiver, argument, full)(result);
 }
 
-/** (#9695) An array answers for a name that it finds at once, before the receiver's kind is asked. */
-const unlessArrayKnows =
+/** (#9695) An ordinary object or array can answer a hashed name before the general kind dispatch. */
+const unlessTableKnows =
   (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, key: IrValueId, otherwise: Arm): Arm =>
   (result) => {
     const [answer, unknown, asked] = [b.fresh(), b.fresh(), b.fresh()];

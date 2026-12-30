@@ -98,6 +98,7 @@ import {
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
 import { describeReceiver } from "./error-receiver.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
+import { enumerableCount } from "./enumerable-counts.js";
 import { atPlaceOf } from "./expansion-places.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
 import { IS_ARRAY_HELPER, isArray, REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
@@ -610,6 +611,8 @@ export function legalizeDynamicValues(
     definitions,
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
+    // This closed-realm proof includes Object.prototype. A descriptor reader can obtain its legacy accessor.
+    foldLiteralEdits: program.objects.deletes && !!program.arrayIterationIsRealms && !program.objects.readsDescriptors,
     sharesComputedAccess: sharesConverting(program),
     testedKey: uses.testedKey,
     sharedNames: program.sharedNames,
@@ -854,8 +857,14 @@ export function legalizeDynamicValues(
   const lower = (instr: IrInstr): IrInstr[] =>
     atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
   const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, strings.isCallee, slot);
+  const count = program.objects.emulatesUndefined ? undefined : enumerableCount(fn, memberAccess, mapBuffer);
   const legalized: IrFunction = {
-    ...inCarrierTypes(fn, mapBuffer),
+    ...inCarrierTypes(fn, count ?? mapBuffer),
+    // The closed Array iteration proof includes the unmodified Object.prototype above it.
+    // Reading descriptors also covers a legacy lookup of the __proto__ getter by a computed name.
+    ...(count && program.arrayIterationIsRealms && !program.objects.readsDescriptors && fn.params.length === 1
+      ? { countsLiteralFields: true }
+      : {}),
     valueCount: builders.valueCount(),
     ...(slots.length > 0 ? { slots: numbers.slotTypes(slots) } : {}),
   };

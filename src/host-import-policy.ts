@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { jsCapabilities, JS_IMPORTS } from "./shared/contracts/js-host.js";
 import { INTL_HOST, INTL_IMPORTS } from "./shared/contracts/direct-intl.js";
 import { DIRECT_DOM, DOM_CALLS, DOM_LITERALS } from "./shared/contracts/direct-dom.js";
 /** Says of every import of a module what it is for. On WasmGC, one that has no row here ends the compile. */
@@ -64,6 +65,11 @@ const EMBEDDER_SERVICES: ReadonlyMap<string, EmbedderService> = new Map([
   embedderService(EMBEDDER_CLOCK, "date_now", 4577, "explicit embedder clock"),
   embedderService(EMBEDDER_MONOTONIC_CLOCK, "monotonic_now", 9257, "explicit embedder clock that never goes back"),
   embedderService(EMBEDDER_WAKE, "wake_after", 9257, "explicit embedder timer that enters the program again"),
+  ...jsCapabilities.flatMap((capabilityId) =>
+    Object.keys(JS_IMPORTS[capabilityId]).map((name) =>
+      embedderService({ capabilityId, name }, "js_host", 10527, "direct JS host call"),
+    ),
+  ),
   ...Object.keys(INTL_IMPORTS).map((name) =>
     embedderService({ ...INTL_HOST, name }, "direct_intl", 10358, "host Intl receiver"),
   ),

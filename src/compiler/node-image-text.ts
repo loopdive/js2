@@ -22,9 +22,7 @@ export function nodeImageText(
  * (#10012) The same for commands, whose programs can import every module, and set up `process` where they use it. A test
  * has other `uses`, with `process` among them.
  */
-export function nodeCommandImageText(
-  uses: ModuleUses = wholeModules([...SHIPPED_MODULES].filter((id) => shippedModule(`node:${id}`, true))),
-): string {
+export function nodeCommandImageText(uses: ModuleUses = wholeModules(SHIPPED_MODULES)): string {
   const process = commandProcess(uses)!;
   const load = libraryText(WASI_LIBRARY, new Map([...process.modules, ...uses]), () => true, process.parts);
   return `const load = (${load})([], "/");

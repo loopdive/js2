@@ -226,7 +226,7 @@ const askedOf = (program: Module, services: readonly Service[]): AskedService[] 
   });
 
 /** Imports `hosts` into the open `module`. */
-function importHosts(module: Module, hosts: readonly Host[]): void {
+export function importHosts(module: Module, hosts: readonly Host[]): void {
   const imports = importHostFunctions(module, hosts);
   module.platformCapabilityImportProvenance = new Map(
     imports.flatMap((entry, index) => {
