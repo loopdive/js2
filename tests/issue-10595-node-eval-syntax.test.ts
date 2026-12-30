@@ -129,7 +129,7 @@ async function compareWithNode(cases: string[][]) {
   }
 }
 
-it("keeps static imports, unknown file types and unregistered guest paths distinct from absent modules", () => {
+it("distinguishes missing packages from unsupported imports in module eval", () => {
   writeFileSync(join(root, "addon.node"), "");
   const file = join(root, "[eval1].mjs");
   const graph = (moduleEval: string) =>
@@ -144,15 +144,22 @@ it("keeps static imports, unknown file types and unregistered guest paths distin
     'import("./addon.node");',
     'import("./bad%2fpath");',
     'import("./%zz");',
-    'import("unregistered");',
     "import(name);",
     'const id = flag ? "./bad%2fpath" : "./missing"; import(id);',
-    'const id = flag ? "unregistered" : "./missing"; import(id);',
     'const URL = other; const u = new URL("./missing", import.meta.url); import(u.href);',
   ]) {
     const { program } = graph(text);
     expect(program.files[program.entry]).toContain(text);
     expect(Object.values(program.files).join("\n")).not.toContain("rejectImport");
+  }
+  for (const text of ['import("unregistered");', 'const id = flag ? "unregistered" : "./missing"; import(id);']) {
+    const { program, failures } = graph(text);
+    expect(failures).toEqual([]);
+    const entry = program.files[program.entry];
+    expect(entry).toContain("rejectImport");
+    expect(entry).toContain("Cannot find package 'unregistered' imported from /[eval1].mjs");
+    expect(entry).toContain("ERR_MODULE_NOT_FOUND");
+    expect(entry).not.toContain(root);
   }
 });
 
