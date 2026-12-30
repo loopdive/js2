@@ -3,6 +3,7 @@
 import { refuse } from "../../diagnostics.js";
 import type { Node } from "../../syntax.js";
 import type { Call } from "../builtins.js";
+import { snapshot } from "../buffers.js";
 import { enter, keyName } from "../dicts.js";
 import { raise, Raised } from "../errors.js";
 import type { Evaluator } from "../evaluator.js";
@@ -29,6 +30,11 @@ function checked(input: Value, errors: Value | undefined, name: string, encode: 
       name + "() argument 1 must be str, not " + (input.kind === "none" ? "None" : typeName(input)),
       at,
     );
+  if (!encode && (input.kind === "bytearray" || input.kind === "memoryview")) {
+    if (input.kind === "memoryview" && !input.check(at).contiguous)
+      return raise("BufferError", "memoryview: underlying buffer is not C-contiguous", at);
+    input = snapshot(input, at);
+  }
   if (!encode && input.kind !== "bytes")
     return raise("TypeError", "a bytes-like object is required, not '" + typeName(input) + "'", at);
   if (errors && errors.kind !== "none") {

@@ -2,14 +2,16 @@
 /** Python's built-in functions and those of `math`. */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
-import { askAny, hasAny } from "./any.js";
+import { askAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { askFormats } from "./formats.js";
 import { MATH_MODULE } from "./library.js";
-import { asFloat, floatConstant, numberOf, rangeOf } from "./numbers.js";
+import { numberCallError } from "./number-calls.js";
+import { numericMethod } from "./special-methods.js";
+import { asFloat, floatConstant, intConstant, numberOf, rangeOf } from "./numbers.js";
 import { isInteger, isNumber, shortInteger } from "./objects/integer-values.js";
 import { comparedExactly, floatOfInteger, sizeOfInteger } from "./objects/integers.js";
 import { writeText } from "./runtime-calls.js";
@@ -51,13 +53,44 @@ const ofShortNumber =
       ? refuse("an integer of any length is not supported", at)
       : call(body, args, at);
 
-/** `int` or `float`: `ofAny` in `any-code.ts` and `ofText` in the prelude do it for what is no number. */
-const converting =
-  (ofAny: string, ofText: string, ofNumber: Builtin): Builtin =>
+const toInt: Builtin = (body, args, at) => {
+  const [value, base] = args;
+  if (!value) return intConstant(body, 0);
+  if (base) {
+    const index = numericMethod(body, base, "base", at) ?? base;
+    const radix = numberOf(body, shortInteger(body, index));
+    if (value.type !== "str" || radix.type !== "int") return askAny(body, "_int_with_base", [value, radix], at);
+    return body.callPrelude("_int_of_text", value, radix);
+  }
+  if (value.type === "str") return body.callPrelude("_int_of_text", value, intConstant(body, 10));
+  if (value.type === "float") return body.callPrelude("_int_of_float", value);
+  if (isNumeric(value.type)) return numberOf(body, value);
+  return numericMethod(body, value, "int", at) ?? askAny(body, "_to_int", args, at);
+};
+
+const toFloat: Builtin = (body, args, at) => {
+  const [value] = args;
+  if (!value) return { type: "float", id: floatConstant(body, 0) };
+  if (value.type === "str") return body.callPrelude("_float_of_text", value);
+  const scalar = numericMethod(body, value, "float", at) ?? value;
+  return isNumeric(scalar.type) ? asFloat(body, scalar) : askAny(body, "_to_float", args, at);
+};
+
+const conversion =
+  (name: "int" | "float", convert: Builtin): Builtin =>
   (body, args, at) => {
-    const [value, more] = args;
-    if (value && !more && hasAny(value)) return askAny(body, ofAny, [value], at);
-    return value?.type === "str" && !more ? body.callPrelude(ofText, value) : ofNumber(body, args, at);
+    if (at.kind === "call") {
+      const error = numberCallError(
+        name,
+        at.args.length,
+        at.keywords.map((k) => k.name!),
+      );
+      if (error) {
+        body.runPrelude("_conversion_error", textConstant(body, error));
+        return { type: name, id: floatConstant(body, 0) };
+      }
+    }
+    return convert(body, args, at);
   };
 
 /** `ofLong` does it for an integer of any length. */
@@ -99,16 +132,10 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
     type: "bool",
     id: truth(body, value),
   })),
-  float: ofInteger(floatOfInteger, converting("_to_float", "_float_of_text", ofNumber("float", asFloat))),
-  int: ofInteger(
-    (_, value) => value,
-    ofShortNumber(
-      converting(
-        "_to_int",
-        "_int_of_text",
-        ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
-      ),
-    ),
+  float: conversion("float", ofInteger(floatOfInteger, toFloat)),
+  int: conversion(
+    "int",
+    ofInteger((_, value) => value, ofShortNumber(toInt)),
   ),
   ord: ofValue("ord", (body, value, at) =>
     value.type === "str" ? body.callPrelude("_ord", value) : refuse("ord takes one character", at),

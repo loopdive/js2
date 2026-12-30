@@ -3,6 +3,15 @@
 import { refuse } from "./diagnostics.js";
 import type { Expression, ExpressionOf, Parameter } from "./syntax.js";
 
+export function builtinArguments(name: string, at: ExpressionOf<"call">): readonly Expression[] {
+  if ((name === "int" || name === "float") && at.keywords.length) {
+    if (at.keywords.some(({ name }) => name === undefined)) refuse("'**' in a call is not supported", at);
+    return [...at.args, ...at.keywords.map(({ value }) => value)];
+  }
+  if (name !== "print") refuseKeywords(at);
+  return at.args;
+}
+
 export function refuseKeywords({ keywords: [keyword] }: ExpressionOf<"call">): void {
   if (keyword)
     refuse("arguments by name are only supported for print and for functions with their own code", keyword.value);
