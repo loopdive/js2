@@ -28,6 +28,7 @@ import {
   type PartialOwnKeyReceiver,
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { countTruthyEntries, joinedKeyGuard } from "../../../runtime/wasmgc/values/plain-for-in-keys.js";
+import { ownIntegerSum } from "../../../runtime/wasmgc/values/own-integer-sum.js";
 import { buildPlainOwnAssign } from "../../../runtime/wasmgc/values/plain-own-assign.js";
 import { buildPlainOwnCopy } from "../../../runtime/wasmgc/values/plain-own-copy.js";
 import {
@@ -592,6 +593,7 @@ export const KEY_LIST_ROWS: Record<
   | "js.object.built-ins"
   | "js.object.built-in-keys"
   | "js.object.for-in-keys"
+  | "js.object.try-sum-integers"
   | "js.object.try-count-truthy"
   | "js.object.try-joined-keys"
   | "js.object.try-joined-key-length"
@@ -641,6 +643,10 @@ export const KEY_LIST_ROWS: Record<
         toBoolean?.handle,
         nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
       ),
+  },
+  "js.object.try-sum-integers": {
+    signature: { params: [EXTERNREF], results: [F64] },
+    body: ({ kernel }, tx) => ownIntegerSum(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.try-count-truthy": {
     signature: { params: [EXTERNREF], results: [I32] },

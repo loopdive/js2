@@ -98,7 +98,7 @@ import {
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
 import { describeReceiver } from "./error-receiver.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
-import { enumerableCount } from "./enumerable-counts.js";
+import { enumeration } from "./enumerable-counts.js";
 import { atPlaceOf } from "./expansion-places.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
 import { IS_ARRAY_HELPER, isArray, REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
@@ -855,9 +855,12 @@ export function legalizeDynamicValues(
     methods.expand,
   );
   const lower = (instr: IrInstr): IrInstr[] =>
-    atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
-  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, methods.isCallee, slot);
-  const count = program.objects.emulatesUndefined ? undefined : enumerableCount(fn, memberAccess, mapBuffer);
+    atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, ordinary))]).map(inCarrierForm);
+  const ordinary = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, methods.isCallee, slot);
+  // Only the whole block may take a reduction. Nested buffers always use ordinary lowering.
+  const reduction = program.objects.emulatesUndefined ? undefined : enumeration(fn, memberAccess, ordinary);
+  const count = reduction?.count;
+  const mapBuffer = reduction?.sum ?? ordinary;
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, count ?? mapBuffer),
     ...literalFieldQuery(fn, program, !!count, methods),
