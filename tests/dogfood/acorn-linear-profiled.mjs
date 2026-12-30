@@ -7,7 +7,8 @@ import { acornProgram } from "../../scripts/lib/acorn-benchmark.mjs";
 import { collectPropertyReadProfile, hotOwnDataSites } from "../../src/backend/wasmgc/program/property-read-profile.ts";
 import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../../src/benchmarks/native-program.ts";
 import { compilePreparedBenchmark, LINEAR_COMPILE } from "../../src/benchmarks/prepared-compile.ts";
-import { textDriver, textFunctions, textMemory, textModule } from "../../src/benchmarks/text-input.ts";
+import { textDriver, textFunctions, textModule } from "../../src/benchmarks/text-input.ts";
+import { TEXT_MEMORY_EXPORT } from "../../src/shared/contracts/text-copy-abi.ts";
 import { applyWasmBranchProfile, withoutBranchHints } from "../../src/emit/branch-hints.ts";
 import { WasmEncoder } from "../../src/emit/encoder.ts";
 import { writeFunctionNames } from "../../src/emit/name-section.ts";
@@ -33,7 +34,7 @@ const workloads = samples.map(({ source, bodyCount }) => (exports) => {
     begin();
     const offset = reserve(source.length);
     assert(Number.isSafeInteger(offset) && offset >= 0);
-    const units = new Uint16Array(exports[textMemory].buffer, offset, source.length);
+    const units = new Uint16Array(exports[TEXT_MEMORY_EXPORT].buffer, offset, source.length);
     for (let i = 0; i < source.length; i++) units[i] = source.charCodeAt(i);
     end(0);
   } else loadRuntimeInput(exports, source);

@@ -7,7 +7,7 @@ import {
   VALUES_BEGIN,
   VALUES_END,
 } from "../shared/contracts/value-bridge-abi.js";
-import { ADDRESS_CALL, TEXT_MEMORY } from "../shared/contracts/text-copy-abi.js";
+import { ADDRESS_CALL } from "../shared/contracts/text-copy-abi.js";
 
 // Only this generated module may reference the compiler's internal string operations.
 const moduleName = VALUE_BRIDGE_PREFIX + "text_input";
@@ -42,7 +42,6 @@ export function ${VALUES_END}(from: number): void {
 `;
 
 export const textFunctions = [VALUES_BEGIN, "reserveText", VALUES_END] as const;
-export const textMemory = VALUE_BRIDGE_PREFIX + TEXT_MEMORY;
 
 // No calls into the program between allocation and memcpy. Reacquire memory after possible growth.
 export const textHost = String.raw`
