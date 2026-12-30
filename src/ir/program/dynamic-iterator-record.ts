@@ -360,14 +360,15 @@ function familiesAt(b: ObjectStaticBuilders, { args }: Call): readonly StepFamil
  * `IR_DYN_ITERATOR_STEP(iteration)`: where [[Done]] is false, [[Done]] is set, then the family's step clears it where a
  * value comes; the answer is whether [[Done]] is false after it.
  */
-export function dynamicIteratorStep(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+export function dynamicIteratorStep(b: ObjectStaticBuilders, instr: Call, multiple = false): IrInstr[] {
   const slots = slotsOf(b, instr.args[0]!);
   const [done, after] = [b.fresh(), b.fresh()];
   const stepOf = (family: StepFamily): IrInstr[] => {
     if (family === "single") return singleStep(b, slots);
     return family === "iterator" ? protocolStep(b, instr, slots) : indexedStep(b, instr, slots, family);
   };
-  const step = byFamilyOf(b, slots, familiesAt(b, instr), stepOf);
+  const families = multiple ? familiesOf(b) : familiesAt(b, instr);
+  const step = byFamilyOf(b, slots, families, stepOf);
   return [
     readSlot(slots.done, done, BOOLEAN),
     statementIf(done, [], [...writeDone(b, slots, true), ...step]),

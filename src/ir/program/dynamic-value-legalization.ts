@@ -182,6 +182,7 @@ import {
   dynamicIteratorStep,
   dynamicIteratorValue,
 } from "./dynamic-iterator-record.js";
+import { singleValueLoops } from "./single-value-loop.js";
 import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { carrierKindFlow } from "./carrier-kind-flow.js";
@@ -854,8 +855,11 @@ export function legalizeDynamicValues(
     carrierKindFlow(fn, definitions, objectStatics.kinds, objectStatics.admitted, methods.answerOf),
     methods.expand,
   );
-  const lower = (instr: IrInstr): IrInstr[] =>
-    atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, ordinary))]).map(inCarrierForm);
+  const single = singleValueLoops(fn, objectStatics, useCounts);
+  const lower = (instr: IrInstr): IrInstr[] => {
+    const loop = instr.kind === "try" ? single(instr, ordinary) : undefined;
+    return atPlaceOf(instr, [...numbers.expand(loop ?? mapNestedBuffers(instr, ordinary))]).map(inCarrierForm);
+  };
   const ordinary = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, methods.isCallee, slot);
   // Only the whole block may take a reduction. Nested buffers always use ordinary lowering.
   const reduction = program.objects.emulatesUndefined ? undefined : enumeration(fn, memberAccess, ordinary);
