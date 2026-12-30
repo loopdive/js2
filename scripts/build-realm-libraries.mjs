@@ -106,6 +106,10 @@ const LIBRARIES = {
       "crypto",
     ],
     WEB_MESSAGES: ["body", "request", "response"],
+    WEB_FETCH: ["fetch"],
+    WEB_NODE_BLOBS: ["node-blob"],
+    WEB_BLOB_FETCH: ["blob-fetch"],
+    WEB_HTTP_FETCH: ["http-fetch"],
   },
   "worker-threads": {
     WORKER_THREADS: [

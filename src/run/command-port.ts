@@ -117,7 +117,7 @@ export function commandPort(
     const { timeout = 0, maxBuffer = MAX_OUTPUT } = request;
     if (!Number.isSafeInteger(timeout) || timeout < 0 || !Number.isSafeInteger(maxBuffer) || maxBuffer < 0)
       return response({ denied: true });
-    const header = Buffer.from(JSON.stringify(child) + "\n");
+    const header = Buffer.from(JSON.stringify({ ...child, totalMemory: command.totalMemory }) + "\n");
     const result = spawnSync(execPath, ["--no-warnings", "--input-type=commonjs", "-e", bootstrap], {
       env: {},
       input: Buffer.concat([header, binary]),

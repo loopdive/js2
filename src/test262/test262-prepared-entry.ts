@@ -843,7 +843,7 @@ function compileLibraries({
   const { options, entryFile, scriptGoal } = request;
   let misfit: CompileError | undefined;
   const compileWith = ({ sources, compiled }: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
-    const libraries = joinWebLibrary(sources);
+    const libraries = joinWebLibrary(sources, analyzedFiles);
     joins(libraries);
     // A library is finished Wasm, so a module on one has no text form.
     const target = compiled ? { ...request, options: { ...options, emitWat: false } } : request;

@@ -14,7 +14,7 @@ import {
   withChangedLists,
 } from "./packed-code.js";
 import { accessedLocal } from "./packed-lists.js";
-import { slotKind } from "./shared-locals.js";
+import { shareLocals, slotKind } from "./shared-locals.js";
 import { indexPhysicalTypes, physicalFunctionSignatures } from "./type-layout.js";
 
 // The startup replay in #10402 measured the trade-off between extra accesses and a smaller frame.
@@ -146,9 +146,13 @@ function reducedFrame(
 }
 
 /** For the closed WasmGC program, before counting stack depth and trying its start. */
-export function compactReferenceFrames<M extends PackedStorage>(module: M): M {
+export function compactReferenceFrames<M extends PackedStorage>(input: M, reuseLargeSlots = false): M {
   const large = (fn: PackedFunction) => fn.locals.length >= LARGE_FRAME;
-  if (!module.functions.some(large)) return module;
+  if (!input.functions.some(large)) return input;
+  // A quick build normally skips slot reuse. On an oversized frame it can make the difference
+  // between runnable native code and a single body larger than V8's code space.
+  const module = reuseLargeSlots ? shareLocals(input, LARGE_FRAME) : input;
+  if (reuseLargeSlots && !module.functions.some(large)) return module;
   const { entries } = indexPhysicalTypes(module.types);
   const signature = physicalFunctionSignatures(entries, "expected a function signature");
   const arrays: ArrayTypeDef[] = [];

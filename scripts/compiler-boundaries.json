@@ -3631,6 +3631,22 @@
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
+      "path": "src/stdlib/web/http-fetch.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/web/fetch.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
       "path": "src/stdlib/web/response.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7149,6 +7165,14 @@
       "destination": "frontend-ts",
       "owner": "9227",
       "nextBoundary": "Joins Node's modules to a program's files (#9227); moves with ir-option/compile.ts."
+    },
+    {
+      "path": "src/node-library/generated/data-url.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "Generated text of Node's lib and scripts/node-lib/runtime (#9227), written by scripts/build-node-library.mts."
     },
     {
       "path": "src/node-library/generated/node-files.ts",

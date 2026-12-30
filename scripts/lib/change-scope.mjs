@@ -44,6 +44,8 @@ import { join } from "node:path";
 function git(repoRoot, argv) {
   return execFileSync("git", argv, {
     cwd: repoRoot,
+    // Generated libraries exceed the default 1 MiB. A truncated git show looks like a new file to baseBlob.
+    maxBuffer: 16 * 1024 * 1024,
     encoding: "utf-8",
     stdio: ["ignore", "pipe", "ignore"],
   });

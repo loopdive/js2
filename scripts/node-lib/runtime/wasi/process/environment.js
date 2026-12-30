@@ -4,7 +4,13 @@
 module.exports = function readEnvironment({ library }) {
   const { programArguments, programEnvironment } = library.internalBinding("wasi");
   library.process.argv = programArguments();
-  const env = programEnvironment();
+  const env = programEnvironment(true);
+  // Preview 1 has no memory census. Use only a total the launcher explicitly supplied.
+  if (env.JS2_WASI_TOTAL_MEMORY !== undefined) {
+    const bytes = Number(env.JS2_WASI_TOTAL_MEMORY);
+    if (Number.isSafeInteger(bytes) && bytes > 0) library.totalMemory = bytes;
+    delete env.JS2_WASI_TOTAL_MEMORY;
+  }
   const executable = env.JS2_WASI_EXEC_PATH;
   if (executable) {
     delete env.JS2_WASI_EXEC_PATH;

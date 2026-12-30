@@ -132,6 +132,20 @@ it("keeps abstract anyref and eqref groups distinct and initialized to null", ()
   expect(execute(compact)(4)).toBe(-1);
 });
 
+it("reuses disjoint locals only in oversized quick-build frames before allocating arrays", () => {
+  const body: NeutralInstr[] = [...long];
+  for (let i = 1; i <= many.length; i++)
+    body.push(num(i), { op: "record.new", type: 0 }, set(i), get(i), { op: "record.get", type: 0, field: 0 }, set(0));
+  body.push(get(0));
+  const mod = program(many, body);
+  const compact = compactReferenceFrames(mod, true);
+  expect(compact.types).toHaveLength(2);
+  expect(compact.functions[0]!.locals).toHaveLength(1);
+  expect(execute(compact)(0)).toBe(many.length);
+  const small = program([box, box], [get(0)]);
+  expect(compactReferenceFrames(small, true)).toBe(small);
+});
+
 it("keeps all simultaneously live references distinct after slot reuse", () => {
   const body: NeutralInstr[] = [...long];
   for (let i = 1; i <= many.length; i++) body.push(num(i), { op: "record.new", type: 0 }, set(i));

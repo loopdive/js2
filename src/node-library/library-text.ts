@@ -312,6 +312,16 @@ export const shippedFiles = (
   );
 };
 
+/** Capture just the intrinsics referenced by the selected files. */
+export function libraryPrimordials(library: LibraryFiles, files: readonly LibraryFile[]): string {
+  const names = new Set(files.flatMap((file) => file.primordials));
+  const primordials = primordialsText(library.primordialsSource(), names);
+  if (primordials.unknown.length > 0)
+    throw new Error(`no definition for the primordials ${primordials.unknown.join(", ")}`);
+  return `const primordials = { __proto__: null };
+(${wrap("primordials", primordials.text)})(primordials);`;
+}
+
 /**
  * An expression: the function `(gaps, cwd) => require` for what `taken` has of the public modules. What the program
  * asks for beyond the files that load with them, or of a binding js2 lacks, throws and goes to the array `gaps`. An export such as
@@ -325,14 +335,9 @@ export function libraryText(
   parts: readonly string[] = [],
 ): string {
   const { files, bindings } = shippedFiles(library, taken, mentions, parts);
-  const names = new Set(files.flatMap((file) => file.primordials));
-  const primordials = primordialsText(library.primordialsSource(), names);
-  if (primordials.unknown.length > 0)
-    throw new Error(`no definition for the primordials ${primordials.unknown.join(", ")}`);
   const [standIns, modules] = [true, false].map((standIn) => files.filter((file) => file.standIn === standIn));
   return `function (gaps, cwd) {
-const primordials = { __proto__: null };
-(${wrap("primordials", primordials.text)})(primordials);
+${libraryPrimordials(library, files)}
 return ${own(library, "loader")}({
 gaps,
 primordials,

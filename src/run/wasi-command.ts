@@ -11,6 +11,8 @@ export interface CommandSurroundings {
   readonly preopens?: Readonly<Record<string, string>>;
   /** Absolute guest executable name. Grants the parent synchronous re-execution of this command only. */
   readonly selfSpawn?: string;
+  /** Physical memory in bytes reported to node:os. WASI Preview 1 does not expose a total by itself. */
+  readonly totalMemory?: number;
 }
 
 export interface EndedCommand {
@@ -28,9 +30,16 @@ export function runWasiCommand(
 ): EndedCommand {
   const { WASI } = load("node:wasi") as typeof import("node:wasi");
   const { args = [], env = {}, preopens = {} } = command;
-  const variables = port
-    ? { ...env, JS2_WASI_EXEC_PATH: command.selfSpawn!, JS2_WASI_SPAWN_FD: String(port.descriptor) }
-    : env;
+  const variables = { ...env };
+  if (port) {
+    variables.JS2_WASI_EXEC_PATH = command.selfSpawn!;
+    variables.JS2_WASI_SPAWN_FD = String(port.descriptor);
+  }
+  if (command.totalMemory !== undefined) {
+    if (!Number.isSafeInteger(command.totalMemory) || command.totalMemory <= 0)
+      throw new RangeError("totalMemory must be a positive safe integer in bytes");
+    variables.JS2_WASI_TOTAL_MEMORY = String(command.totalMemory);
+  }
   const wasi = new WASI({ version: "preview1", returnOnExit: true, args: [...args], env: variables, preopens });
   const system = wasi.getImportObject() as Record<"wasi_snapshot_preview1", Record<string, WebAssembly.ImportValue>>;
   const { wasi_snapshot_preview1: calls } = system;

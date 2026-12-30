@@ -136,10 +136,11 @@ const shared = new WeakMap<readonly LoweredInstr[], readonly LocalDef[]>();
  * (#8757) Shares the locals of each function of `module`, whose code this changes; V8 refuses a function with more than
  * 50,000. The result depends on that function alone. Steps that add locals run before this one.
  */
-export function shareLocals<M extends PackedStorage>(module: M): M {
+export function shareLocals<M extends PackedStorage>(module: M, minimum = 0): M {
   const { code } = module;
   const types = indexPhysicalTypes(module.types).entries;
   const functions = withOwnLists(code, module.functions).map((fn): PackedFunction => {
+    if (fn.locals.length < minimum) return fn;
     const finished = code.finishedBody(fn.list);
     if (finished && shared.get(finished) === fn.locals) return fn;
     const definition = types[fn.typeIdx]?.definition;

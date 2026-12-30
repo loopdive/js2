@@ -107,6 +107,15 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
     expect(error).toBe("!");
   });
 
+  it("passes the configured memory size to a child independently of the child environment", async () => {
+    const binary = await program(JSON.stringify(request));
+    const totalMemory = 2 ** 34;
+    const [, output] = frames(binary, { ...command, totalMemory });
+    expect(output!.split("\0")).toContain("JS2_WASI_TOTAL_MEMORY=" + totalMemory);
+    for (const invalid of [-1, 0, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1])
+      expect(() => runCommand(binary, { totalMemory: invalid })).toThrow(RangeError);
+  });
+
   it("has no endpoint by default, even with matching guest variables", async () => {
     const env = { JS2_WASI_EXEC_PATH: file, JS2_WASI_SPAWN_FD: "2147483646" };
     expect(frames(await program(JSON.stringify(request)), { args: [entry], env })).toEqual(["", "", ""]);
