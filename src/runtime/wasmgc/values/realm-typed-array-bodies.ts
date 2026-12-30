@@ -41,6 +41,7 @@ import {
   detached,
   resizable,
   viewOutOfBounds,
+  viewLength,
   viewedBuffer,
   writeBits,
   type CarrierOperands,
@@ -301,7 +302,8 @@ interface ElementLocals {
   readonly start: number;
 }
 
-/** `arm` of the layout of the element at the valid index in `place`, once `start` is set. */
+/** Compute the byte position for each layout. If only the byte bound is known,
+ * the arm must check the element index before accessing memory at `start`. */
 const elementArms = (
   d: RealmTypedArrayOperands,
   { view, place, start }: ElementLocals,
@@ -316,14 +318,34 @@ const elementArms = (
     some,
   )((layout) => [...elementStartAt(d, [get(view)], [get(place)], i32(layout.size)), set(start), ...arm(layout)]);
 
-/** The Number (an f64) that the element holds. */
-const readElement = (d: RealmTypedArrayOperands, at: ElementLocals, some?: SomeElements): NeutralInstr[] =>
+/** Fail the numeric probe for an invalid view or an unsigned index outside the given limit. */
+const missPast = (place: number, limit: NeutralInstr[], invalid?: NeutralInstr[]): NeutralInstr[] => [
+  ...(invalid ?? []),
+  get(place),
+  ...limit,
+  { op: "i32.ge_u" },
+  ...(invalid ? [{ op: "i32.or" } as const] : []),
+  { op: "if", blockType: empty, then: [f64(NaN), { op: "return" }] },
+];
+
+/** The full reader receives a valid index. At a numeric site the view's byte bound
+ * already covers one-byte elements. Wider elements need the tighter bound before the load. */
+const readElement = (
+  d: RealmTypedArrayOperands,
+  at: ElementLocals,
+  site?: SomeElements & { byteLength: number },
+): NeutralInstr[] =>
   elementArms(
     d,
     at,
     value({ kind: "f64" }),
-    ({ size, decode }) => decode(readBits(d, at.view, at.start, size, LITTLE_ENDIAN)),
-    some,
+    ({ size, decode }) => [
+      ...(site && size > 1
+        ? missPast(at.place, [get(site.byteLength), i32(Math.log2(size)), { op: "i32.shr_u" }])
+        : []),
+      ...decode(readBits(d, at.view, at.start, size, LITTLE_ENDIAN)),
+    ],
+    site,
   );
 
 const PLACE: LocalDef = { name: "place", type: I32 };
@@ -414,10 +436,9 @@ export interface NumberElementOperands extends RealmTypedArrayOperands {
 const DIRECT_READS = ["Uint8", "Int32", "Uint32", "Float64"] as const;
 
 /**
- * Leaves with `none` where the parameter is no TypedArray or has no element at the f64 parameter `index`;
- * else its carrier is in `view` and the index in `place`.
+ * Checks the brand and integer conversion. Each caller checks its own bound on `place`.
  */
-const elementOr = (
+const integerIndexOr = (
   d: NumberElementOperands,
   { view, place }: Pick<ElementLocals, "view" | "place">,
   none: NeutralInstr,
@@ -437,7 +458,6 @@ const elementOr = (
     leave,
     ...carrierOf(d, object),
     set(view),
-    ...unlessValidPlace(d, { view, place }, [none]),
   ];
 };
 
@@ -449,13 +469,24 @@ const elementOr = (
 export function buildReadNumberContract(d: NumberElementOperands): Definition {
   const at: ElementLocals = { view: 2, place: 3, start: 4 };
   const { view, place } = at;
+  const byteLength = 5;
+  const bytes = [get(byteLength)];
   return {
-    locals: [carrierLocal(d, "view"), PLACE, START],
+    locals: [carrierLocal(d, "view"), PLACE, START, { name: "byteLength", type: I32 }],
     body: [
-      ...elementOr(d, at, f64(NaN)),
+      ...integerIndexOr(d, at, f64(NaN)),
+      ...viewLength(d, [get(view)]),
+      set(byteLength),
+      ...missPast(place, bytes, viewOutOfBounds(d, [get(view)], bytes)),
       ...readElement(d, at, {
+        byteLength,
         elements: DIRECT_READS,
-        otherwise: [get(view), get(place), { op: "call", funcIdx: d.readElement }],
+        otherwise: [
+          ...missPast(place, elementCount(d, [get(view)], bytes)),
+          get(view),
+          get(place),
+          { op: "call", funcIdx: d.readElement },
+        ],
       }),
     ],
   };
@@ -471,7 +502,8 @@ export function buildWriteNumberDefinition(d: NumberElementOperands): Definition
   return {
     locals: [carrierLocal(d, "view"), PLACE, START, BITS],
     body: [
-      ...elementOr(d, at, i32(0)),
+      ...integerIndexOr(d, at, i32(0)),
+      ...unlessValidPlace(d, at, [i32(0)]),
       ...unlessNumbers(d, view, i32(0)),
       ...whereViewsImmutable(d, [get(view)], [i32(0), { op: "return" }]),
       ...elementArms(d, at, empty, ({ size, encode }) => [
