@@ -31,12 +31,13 @@
   },
   "bin": {
     "js2": "./cli.js",
-    "js2wasm": "./cli.js"
+    "js2wasm": "./js2wasm.js"
   },
   "files": [
     "index.js",
     "index.d.ts",
     "cli.js",
+    "js2wasm.js",
     "README.md",
     "LICENSE"
   ],

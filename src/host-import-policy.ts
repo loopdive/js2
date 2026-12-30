@@ -3,6 +3,7 @@ import { jsCapabilities, JS_IMPORTS } from "./shared/contracts/js-host.js";
 import { INTL_HOST, INTL_IMPORTS } from "./shared/contracts/direct-intl.js";
 import { DIRECT_DOM, DOM_CALLS, DOM_LITERALS } from "./shared/contracts/direct-dom.js";
 /** Says of every import of a module what it is for. On WasmGC, one that has no row here ends the compile. */
+import { COMPONENT_ADAPTER } from "./shared/contracts/value-bridge-abi.js";
 import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
 import { EMBEDDER_PAGE, EMBEDDER_PAGE_TEXT } from "./shared/contracts/page-abi.js";
@@ -99,6 +100,14 @@ function classifyImport(entry: WasmModule["imports"][number]): HostImportPolicy 
   const { module, name, desc } = entry;
   if (module === "env" && desc.kind === "tag" && name === "__exn")
     return policy("instance-lifecycle", "shared-exception-tag", 5226, true, "exception tag that linked modules share");
+  if (module === COMPONENT_ADAPTER.module && name === COMPONENT_ADAPTER.name && desc.kind === "func")
+    return policy(
+      "value-adapter",
+      "component-model",
+      639,
+      false,
+      "call a declared WIT function through the linked adapter",
+    );
   const service = embedderServiceOf(entry);
   if (service) return service.policy;
   if (

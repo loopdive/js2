@@ -23,8 +23,7 @@ type VariedOp =
   | "sequence.set_lanes"
   | "object.null"
   | "object.is"
-  | "object.as"
-  | "object.temporary";
+  | "object.as";
 type FormedOp = Exclude<ObjectOperation["op"], VariedOp>;
 /** A GC operation, and which field of the object operation each of its fields is. */
 type GcForm<Op extends FormedOp> = {
@@ -52,6 +51,8 @@ const FORMS = {
   "sequence.fill": { op: "array.fill", fields: OF_TYPE },
   "object.is_null": { op: "ref.is_null", fields: {} },
   "object.non_null": { op: "ref.as_non_null", fields: {} },
+  // The marker consumes a reference. The engine already owns the object lifetime.
+  "object.temporary": { op: "drop", fields: {} },
   "object.same": { op: "ref.eq", fields: {} },
   "value.null": { op: "ref.null.extern", fields: {} },
   "value.to_object": { op: "any.convert_extern", fields: {} },
@@ -160,8 +161,6 @@ export function gcInstruction(instr: LoweredInstr): LoweredInstr {
       return instr.nullable ? { op: "ref.test_null.eq" } : { op: "ref.test", typeIdx: instr.type };
     case "object.as":
       return { op: instr.nullable ? "ref.cast_null" : "ref.cast", typeIdx: instr.type };
-    case "object.temporary":
-      throw new Error("wasmgc backend: the engine manages the memory");
     case "sequence.get_lanes":
     case "sequence.set_lanes":
       throw new Error(`WasmGC has no ${instr.op}`);

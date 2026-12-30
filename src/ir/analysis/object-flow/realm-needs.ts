@@ -10,6 +10,8 @@ import type { AbstractObject } from "./objects.js";
 export interface RealmNeeds {
   /** (#9943) Whether nothing ever runs this function, so that its body needs no code. */
   readonly neverRuns: (fn: ts.Node) => boolean;
+  /** An unspelled key is read from the Object constructor or the global object. */
+  readonly computedObjectStatic: boolean;
   /** {@link mayBeIterator}. */
   readonly mayBeIterator: (value: ts.Expression) => boolean;
   /** {@link mayInheritFromFunction}. */
@@ -19,6 +21,7 @@ export interface RealmNeeds {
 /** `sourceFiles` can hold a library that the analysis has not seen, of which it answers what costs more. */
 export const realmNeeds = (known: KnownTypes, sourceFiles: readonly ts.SourceFile[]): RealmNeeds => ({
   neverRuns: (fn) => known.covers(fn) && !known.flow.functions.isEverReached(fn),
+  computedObjectStatic: known.flow.builtIns.isFoundUnspelled("Object.keys"),
   mayBeIterator: mayBeIterator(known),
   mayInheritFromFunction: () => !sourceFiles.every(known.covers) || mayInheritFromFunction(known),
 });

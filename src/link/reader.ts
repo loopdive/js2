@@ -50,6 +50,7 @@ export interface ImportEntry {
   tableMax?: number;
   memoryMin?: number;
   memoryMax?: number;
+  memoryShared?: true;
 }
 
 export interface FunctionEntry {
@@ -361,7 +362,7 @@ function parseImportSection(r: ByteReader, _end: number, obj: ParsedObject): voi
         ({ min: entry.tableMin, max: entry.tableMax } = r.limits());
         break;
       case 2: // memory
-        ({ min: entry.memoryMin, max: entry.memoryMax } = r.limits());
+        ({ min: entry.memoryMin, max: entry.memoryMax, shared: entry.memoryShared } = r.limits(true));
         break;
       case 3: // global
         entry.globalType = r.valueType();
@@ -395,7 +396,7 @@ function parseTableSection(r: ByteReader, _end: number, obj: ParsedObject): void
 
 function parseMemorySection(r: ByteReader, _end: number, obj: ParsedObject): void {
   const count = r.u32();
-  for (let i = 0; i < count; i++) obj.memories.push(r.limits());
+  for (let i = 0; i < count; i++) obj.memories.push(r.limits(true));
 }
 
 function parseGlobalSection(r: ByteReader, _end: number, obj: ParsedObject): void {

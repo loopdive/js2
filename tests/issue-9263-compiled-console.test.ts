@@ -172,7 +172,7 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
     const [input, cache] = [join(directory, "program.js"), join(directory, "cache")];
     writeFileSync(input, `console.log({ a: [1] });`);
     openCacheDirectory(cache, "libraries").write(CONSOLE_IMAGE.text, compiled);
-    const flags = ["--ir", "-O0", "--cache-dir", cache, "-o", directory];
+    const flags = ["--standalone", "--ir", "-O0", "--cache-dir", cache, "-o", directory];
     const cli = join(import.meta.dirname, "../src/cli.ts");
     await promisify(execFile)(process.execPath, ["--import", "tsx", cli, input, ...flags]);
     const binary = readFileSync(join(directory, "program.wasm"));

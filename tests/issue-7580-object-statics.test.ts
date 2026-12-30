@@ -320,18 +320,9 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
       `Object.defineProperty(Object, "getOwnPropertyDescriptor", { value: function () { return "g"; } });
 var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
     ],
-  ])("uses the current value when %s", async (_label, body) => agrees(body), SLOW);
-
-  it.each([
     [
       "defined by a defineProperties map on a descriptor's value, then called",
       `${UNSPELLED}Object.defineProperties(e.value, { create: { value: ${F} } });\nvar out = typeof Object.create(null);`,
-    ],
-    [
-      "defined the same way after the calling function is made",
-      `${UNSPELLED}var run = function () { return String(Object.getOwnPropertyDescriptor({ a: 1 }, "a")); };
-Object.defineProperties(e.value, { getOwnPropertyDescriptor: { value: ${F} } });
-var out = run();`,
     ],
     [
       "assigned on a descriptor's value, then called",
@@ -344,6 +335,15 @@ var out = run();`,
     [
       "written through the root's constructor, then called",
       'var C = ({}).constructor; C.defineProperty = function () { return "c"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
+    ],
+  ])("uses the current value when %s", async (_label, body) => agrees(body), SLOW);
+
+  it.each([
+    [
+      "defined the same way after the calling function is made",
+      `${UNSPELLED}var run = function () { return String(Object.getOwnPropertyDescriptor({ a: 1 }, "a")); };
+Object.defineProperties(e.value, { getOwnPropertyDescriptor: { value: ${F} } });
+var out = run();`,
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 

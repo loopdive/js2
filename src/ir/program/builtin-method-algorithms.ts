@@ -243,7 +243,7 @@ export function ownsProperty(
 /** §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then {@link ownsProperty} of the this value. */
 export function ownProperty(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  call: InPlaceCall,
   method: "hasOwnProperty" | "propertyIsEnumerable",
   result: IrValueId,
 ): IrInstr[] {

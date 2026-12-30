@@ -1,0 +1,64 @@
+---
+id: 10567
+title: "Website: a page about the Python compiler at /python/, in the style of the homepage"
+status: done
+sprint: current
+created: 2026-12-30
+updated: 2026-12-30
+completed: 2026-12-30
+priority: high
+horizon: s
+feasibility: easy
+reasoning_effort: low
+task_type: feature
+area: website, benchmarks
+language_feature: python
+goal: npm-library-support
+related: [10063, 10086, 10103, 10323]
+---
+
+# #10567: a page about the Python compiler
+
+## Problem
+
+The project lead on 2026-12-30: the website should have a page about the Python compiler under `/python`, similar to the
+homepage, with benchmarks (native included), a section on the speed against CPython, Python's official test suite with the
+homepage's circle and all its cases, why Python (speed, sandbox, integration with JavaScript), the PyTorch and transformer
+demos, and what the Python demo pages show. So far only demo pages mention Python.
+
+## Implementation Plan
+
+- `website/python/` is a page of the Vite build. The look and the moving parts of the homepage leave `website/index.html` for
+  `website/components/landing.css` and `landing.js`, which both pages load.
+- The demos stay where they are and become parts that both their own page and `/python/` show: `parts.js` of
+  `demos/python-import/`, `SceneDemo` of `demos/python-scene/scene-demo.js`, `spiralNotebook` of
+  `demos/notebook/notebook-page.ts`. Their workers with a compiler start when they are used or come into view.
+- `scripts/python-benchmarks/` compiles nine small programs for WasmGC, linear memory and this machine, and times them
+  against CPython 3.14. `<benchmark-speeds>` shows them as one more series, relative to CPython.
+- `scripts/cpython-results.mjs` turns the reports of `pnpm run test:cpython` (#10323) and the list of all cases, which regular
+  Python makes, into the file that the page shows with `<t262-donut>`.
+
+Acceptance criteria:
+
+- [x] The page says that the official tests measure the embedded interpreter and not compiled Python. The rate covers all
+      cases of the suite, those of skipped modules included.
+- [x] Slower results stay in: counting words is slower than CPython.
+- [x] The homepage looks the same as before at 1440, 1000, 800 and 390 pixels, but for its links to the new page.
+- [x] Quality: no second copy of the homepage's styles or scripts, of a demo, nor of the CPython timing.
+
+## Result
+
+Measured 2026-12-30 on `fa9c52513`, Node 22.24.0, 4 cores at 2.1 GHz.
+
+CPython 3.14.6's suite in WebAssembly, unchanged, 300 seconds for each module, without the C test modules: 492 modules, of
+which 123 pass with all cases, 191 pass with some cases skipped, 167 are skipped as a whole and 11 have failures or errors.
+28,597 of all 50,977 cases pass (56.1 %), 224 fail, and the others are skipped or in a module that is. No module ran out of
+time. 21 modules, most of them for other systems, have no cases on Linux either and are not in the total.
+
+Compiled Python against CPython, warm: WasmGC from 57 times as fast (n-body) to 0.75 times (counting words), linear memory 40
+to 0.52 times, native 54 to 1.0 times. With each target eight of nine programs are at least 1.8 times as fast.
+
+`docs/python-page.md` says how the figures are taken.
+
+The logo on the page reads Py² (project lead, 2026-12-30): `py2logo-white.svg` and `py2logo.svg`, siblings of the JS² files.
+`<site-nav logo="…">` takes the file.

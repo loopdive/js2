@@ -12,6 +12,15 @@ const PROGRAMS = {
   "objects, closures and a Map": `
     var seen = new Map(); [3, 1, 2].sort().forEach(function (n) { seen.set({ n: n }, n); });
     if (JSON.stringify([...seen.values()]) !== "[1,2,3]") throw new TypeError("order");`,
+  // Many reads of a reflected object keep ordinary constructors off the struct path (#9568).
+  "an ordinary temporary passed to a function": `
+    function Other() { this.x = 1; }
+    var one = new Other(); Object.keys(one);
+    function reads() { ${"one.x + one.x + one.x + one.x + one.x; ".repeat(24)} }
+    function Pair(a,b) { this.a = a; this.b = b; }
+    function sum(p) { return p.a + p.b; }
+    function run() { reads(); var pair = new Pair(7, 5); return sum(pair); }
+    if (run() + run() !== 24) throw new Error("bad pair");`,
   "typed arrays and a generator": `
     function* count() { yield* new Uint8Array([1, 2, 3]); }
     var sum = 0; for (var n of count()) sum += n; if (sum !== 6) throw new RangeError(String(sum));`,

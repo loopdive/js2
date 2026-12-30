@@ -14,10 +14,14 @@ export function projectGraphRoot(entry: string): string {
 }
 
 /** Use the original project boundary even if key collisions moved the resolver's internal root. */
-export function projectGuestFiles(root: string, keys: ReadonlyMap<string, string>): Record<string, string> {
+export function projectGuestFiles(
+  root: string,
+  keys: ReadonlyMap<string, string>,
+  dependencies?: ReadonlyMap<string, string>,
+): Record<string, string> {
   const paths: Record<string, string> = {};
   for (const [file, key] of keys) {
-    const guest = projectGuestFilename(root, file);
+    const guest = projectGuestFilename(root, file) ?? dependencies?.get(file);
     if (guest) paths[key] = guest;
   }
   return paths;
@@ -40,7 +44,7 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
   const rootDir = projectGraphRoot(resolvedEntry);
   // Only `resolveAllImports` narrows a barrel to what its consumer reads.
   const loadsLikeNode = !resolver.consumerDrivenBarrels;
-  const { files, fileKeys, projectResolutions } = loadsLikeNode
+  const { files, fileKeys, projectResolutions, dependencyFilenames } = loadsLikeNode
     ? resolveCjsLoaderGraph(resolvedEntry, rootDir, resolver, {
         exportsEntry: true,
         hasSystem: isWasiCommand(options),
@@ -55,7 +59,7 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
       files,
       entry,
       resolutions: projectResolutions,
-      ...(options?.privateFs && { guestFiles: projectGuestFiles(rootDir, fileKeys) }),
+      ...(options?.privateFs && { guestFiles: projectGuestFiles(rootDir, fileKeys, dependencyFilenames) }),
     },
     failures: resolver.getDiagnostics(),
     fileKeys,

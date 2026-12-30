@@ -83,6 +83,7 @@ export default defineConfig(async () => {
         input: {
           index: resolve(import.meta.dirname, "../index.html"),
           gettingStarted: resolve(websiteRoot, "getting-started/index.html"),
+          python: resolve(websiteRoot, "python/index.html"),
           playground: resolve(import.meta.dirname, "index.html"),
           packageSandbox: resolve(websiteRoot, "demos/package-sandbox/index.html"),
           notebook: resolve(websiteRoot, "demos/notebook/index.html"),

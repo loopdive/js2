@@ -10,11 +10,14 @@
 //   - docs/cli.md had drifted from `--help` (missing flags, a `--nativeStrings`
 //     flag that does not exist). The last block diffs the two.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { wasmCommand } from "../src/cli/output.js";
+import { PROGRAM_SUFFIX } from "../src/native/clang.js";
 
 const CLI = path.resolve("src/cli.ts");
 const TSX = path.resolve("node_modules/tsx/dist/cli.mjs");
@@ -51,6 +54,25 @@ function writeInput(name: string, source: string): string {
   writeFileSync(file, source);
   return file;
 }
+
+describe("#10576 — js2 builds an executable, js2wasm keeps the module default", () => {
+  it.each([".", "packages/js2wasm"])("recognizes symlinks and shims in %s", (folder) => {
+    const { bin, files } = JSON.parse(readFileSync(path.resolve(folder, "package.json"), "utf8"));
+    for (const command of ["js2", bin.js2]) expect(wasmCommand(command)).toBe(false);
+    for (const command of ["js2wasm", bin.js2wasm]) expect(wasmCommand(command)).toBe(true);
+    expect(files).toContain(bin.js2wasm.slice(2));
+    expect(existsSync(path.resolve(folder, bin.js2wasm))).toBe(true);
+  });
+
+  it("runs a program compiled without output flags", async () => {
+    const input = writeInput("hello.ts", 'console.log("hello");');
+    const result = await runCli([input]);
+    expect(result.status, result.stderr).toBe(0);
+    const program = path.join(workDir, "hello" + PROGRAM_SUFFIX);
+    expect(execFileSync(program, { encoding: "utf8" }).trim()).toBe("hello");
+    expect(existsSync(path.join(workDir, "hello.wasm"))).toBe(false);
+  }, 120_000);
+});
 
 describe("#6794 — -v is --verbose, -V is --version", () => {
   it("-V and --version print the package version", async () => {
@@ -99,7 +121,7 @@ describe("#6794 — usage errors and diagnostics", () => {
       `export function f(x: 1): number {\n  switch (x) { case 2: return 2; }\n  return 0;\n}\n`,
     );
     const outDir = mkdtempSync(path.join(workDir, "tolerated-out-"));
-    const r = await runCli([input, "-q", "--check-types", "--no-optimize", `--out=${outDir}`]);
+    const r = await runCli([input, "--standalone", "-q", "--check-types", "--no-optimize", `--out=${outDir}`]);
     expect(r.status).toBe(0);
     expect(r.stderr).toMatch(/tolerated\.ts:2:\d+ - error: Type '2' is not comparable to type '1'/);
     expect(r.stderr).toMatch(/note: 1 error-severity diagnostic\(s\) above did not block compilation/);
@@ -133,7 +155,15 @@ describe("#6794 — a build leaves nothing in the source tree", () => {
   it.each([false, true])("with --cache-dir: %s", { timeout: 120_000 }, async (isCached) => {
     const { root, sources, entry } = makeProject();
     const cache = path.join(root, "my-cache");
-    const r = await runCli([entry, "-q", "-O2", "-o", root, ...(isCached ? [`--cache-dir=${cache}`] : [])]);
+    const r = await runCli([
+      entry,
+      "--standalone",
+      "-q",
+      "-O2",
+      "-o",
+      root,
+      ...(isCached ? [`--cache-dir=${cache}`] : []),
+    ]);
     expect(r.status, r.stderr).toBe(0);
     expect(existsSync(path.join(root, "main.wasm"))).toBe(true);
     expect(readdirSync(sources).sort()).toEqual(["main.ts", "twice.ts"]);
