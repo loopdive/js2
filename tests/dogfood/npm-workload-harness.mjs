@@ -56,12 +56,13 @@ function diagnosticCategories(errors, timedOut, timeoutMs) {
   };
 }
 
-function compileOptions(options) {
+function compileOptions(options, privateFs) {
   return {
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
     ...options,
+    ...(options?.privateFs === true && privateFs && { privateFs }),
   };
 }
 
@@ -69,7 +70,7 @@ function compileOptions(options) {
  * @param {{
  *   name: string;
  *   issue: number | null;
- *   setup: () => {root:string, entryModulePath:string, version:string, pin:object};
+ *   setup: () => {root:string, entryModulePath:string, version:string, pin:object, privateFs?:Record<string,string>};
  *   driverPath: (setup: object) => string;
  *   driverSource: string;
  *   oracle: (setup: object) => Promise<number> | number;
@@ -102,7 +103,7 @@ export function createNpmWorkloadHarness(config) {
         "tsx",
         RUN_PROBE,
         driverPath,
-        JSON.stringify(compileOptions(config.compile)),
+        JSON.stringify(compileOptions(config.compile, setup.privateFs)),
         "runCase",
         ...(config.observeFunctions ? ["--observe-functions"] : []),
       ],

@@ -75,19 +75,18 @@ print(words.tally.__name__, words.Mark.__hash__)
 
   it("maps guest memory while keeping the filesystem and network restrictions", async () => {
     const program = `
-import mmap, os, ssl
+import mmap, os, socket, ssl
 print(ssl.Purpose.SERVER_AUTH.shortname, open(os.devnull, "w").write("text"), repr(open(os.devnull).read()))
 with mmap.mmap(-1, 10) as memory:
     memory[:4] = b'maps'
     print(memory[:4])
-for call in (ssl.create_default_context, lambda: open("new", "w")):
+for call in (lambda: socket.socket(socket.AF_INET), lambda: open("new", "w")):
     try: call()
     except OSError as error: print(error)
 `;
     const { binary } = await compile(program, {});
     expect((await runPython(binary)).output).toBe(
-      "serverAuth 4 ''\nb'maps'\n[Errno 1] none: a js2 program has no network\n" +
-        "[Errno 69] Read-only file system: 'new'\n",
+      "serverAuth 4 ''\nb'maps'\n[Errno 58] Not supported\n" + "[Errno 69] Read-only file system: 'new'\n",
     );
   });
 
