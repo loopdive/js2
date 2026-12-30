@@ -68,10 +68,10 @@ A pre-existing test worker could overlap the start.
 | Build | Native | Linear | WasmGC | Paired savings in target order |
 |---|---:|---:|---:|---|
 | 05c011eb7c | 244.5 | 284.5 | 395.5 | baseline |
-| Identical copy | 240.5 | 287 | 396.5 | +0.8%, -0.9%, -0.4% |
-| This change | 239 | 269.5 | 364.5 | 4.9%, 4.3%, 7.1% |
-| #10335 and #10339 | 220.5 | 259.5 | 387.5 | 12.0%, 9.7%, 0.7% |
-| All three | 204 | 243.5 | 368.5 | 17.7%, 13.7%, 7.0% |
+| Identical copy | 240.5 | 287 | 396.5 | +0.82%, -0.92%, -0.40% |
+| This change | 239 | 269.5 | 364.5 | 4.92%, 4.26%, 7.14% |
+| #10335 and #10339 | 220.5 | 259.5 | 387.5 | 12.04%, 9.65%, 0.66% |
+| All three | 204 | 243.5 | 368.5 | 17.65%, 13.74%, 6.96% |
 
 Relative to the two earlier changes together, the additional read
 saved 6.3%, 4.1% and 6.2% with 11, 10 and 11 wins out of 12.
