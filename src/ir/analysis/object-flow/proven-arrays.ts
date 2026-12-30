@@ -37,6 +37,8 @@ export interface ProvenArrays {
   readonly exist: boolean;
   /** Whether any typed array remains proven after all uses agree. */
   readonly hasTypedMemory: boolean;
+  /** Fixed arrays have their own carriers instead of the common struct header. */
+  fixedElements(): ReadonlySet<ElementKind>;
   /** What the arrays hold, where every value besides null and undefined is such an array of one kind, and there is one. */
   kindOf(value: Known): ArrayKind | undefined;
   /** What a read under some index can give. */
@@ -152,6 +154,11 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
   };
   return {
     exist: accepted.size > 0,
+    fixedElements() {
+      const fixed = new Set<ElementKind>();
+      for (const kind of accepted.values()) if (kind.form === "fixed") fixed.add(kind.elements);
+      return fixed;
+    },
     hasTypedMemory: [...accepted.values()].some((kind) => kind.form === "typed"),
     kindOf,
     elementOf: (value) => join(UNDEFINED, ...objectsOf(value).map((array) => array.indexed())),
