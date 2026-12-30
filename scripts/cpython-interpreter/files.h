@@ -24,6 +24,13 @@ struct inode;
 int js2_path_metadata(int fd, const char *path, bool follow, struct inode **inode);
 int js2_fd_metadata(int fd, struct inode **inode);
 
+/** Borrowed until the descriptor lock is released. Duplicates share the file position. */
+struct js2_range {
+  struct inode *inode;
+  uint64_t *position;
+};
+int js2_range_for(int fd, bool writing, struct js2_range *result);
+
 bool js2_is_stream(__wasi_fd_t fd);
 bool js2_stream_event(const __wasi_subscription_t *request, __wasi_event_t *event);
 

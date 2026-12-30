@@ -471,12 +471,28 @@ static __wasi_errno_t file_at(__wasi_fd_t fd, struct open **open) {
   return !*open ? __WASI_ERRNO_BADF : (*open)->file ? 0 : folder_of(*open) ? __WASI_ERRNO_ISDIR : __WASI_ERRNO_SPIPE;
 }
 
+static int transfer_file(int fd, bool writing, struct open **open) {
+  int error = file_at(fd, open);
+  if (error) return error;
+  __wasi_rights_t right = writing ? __WASI_RIGHTS_FD_WRITE : __WASI_RIGHTS_FD_READ;
+  return ((*open)->rights & right) ? 0 : EBADF;
+}
+
+int js2_range_for(int fd, bool writing, struct js2_range *result) {
+  struct open *open;
+  int error = transfer_file(fd, writing, &open);
+  if (error) return error == ESPIPE ? EINVAL : error;
+  if (open->file == null_device) return EINVAL;
+  if (writing && (open->flags & __WASI_FDFLAGS_APPEND)) return EBADF;
+  *result = (struct js2_range){open->file->inode, &open->offset};
+  return 0;
+}
+
 __wasi_errno_t __wasi_fd_pread(__wasi_fd_t fd, const __wasi_iovec_t *parts, size_t count, __wasi_filesize_t offset,
                                __wasi_size_t *read) {
   struct open *open;
-  __wasi_errno_t error = file_at(fd, &open);
+  __wasi_errno_t error = transfer_file(fd, false, &open);
   if (error) return error;
-  if (!(open->rights & __WASI_RIGHTS_FD_READ)) return __WASI_ERRNO_BADF;
   if (count > IOV_MAX) return __WASI_ERRNO_INVAL;
   struct inode *inode = open->file->inode;
   *read = 0;
@@ -529,9 +545,8 @@ __wasi_errno_t __wasi_fd_tell(__wasi_fd_t fd, __wasi_filesize_t *offset) {
 __wasi_errno_t __wasi_fd_pwrite(__wasi_fd_t fd, const __wasi_ciovec_t *parts, size_t count, __wasi_filesize_t offset,
                                 __wasi_size_t *written) {
   struct open *open;
-  __wasi_errno_t error = file_at(fd, &open);
+  __wasi_errno_t error = transfer_file(fd, true, &open);
   if (error) return error;
-  if (!(open->rights & __WASI_RIGHTS_FD_WRITE)) return __WASI_ERRNO_BADF;
   if (count > IOV_MAX) return __WASI_ERRNO_INVAL;
   struct file *file = open->file;
   bool discards = file == null_device;

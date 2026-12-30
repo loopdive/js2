@@ -147,6 +147,10 @@ sed 's/^#ifdef __wasilibc_unmodified_upstream$/#ifdef __wasi__/' \
   "$sdk/share/wasi-sysroot/include/wasm32-wasip2/netdb.h" >"$stage/netdb.h"
 install_header "$stage/netdb.h" "$build/netdb.h"
 install_header "$here/loopback.h" "$build/sys/socket.h"
+install_header "$here/copy-range.h" "$build/copy-range.h"
+if ! grep -qx '#define HAVE_COPY_FILE_RANGE 1' "$build/pyconfig.h"; then
+  printf '%s\n' '#define HAVE_COPY_FILE_RANGE 1' '#include "copy-range.h"' >>"$build/pyconfig.h"
+fi
 for feature in SOCKET BIND LISTEN CONNECT GETSOCKNAME GETPEERNAME SETSOCKOPT SENDTO RECVFROM \
                NETDB_H ADDRINFO GETADDRINFO GETNAMEINFO GAI_STRERROR GETHOSTBYNAME GETHOSTBYADDR; do
   if ! grep -qx "#define HAVE_$feature 1" "$build/pyconfig.h"; then
@@ -271,7 +275,7 @@ compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.
 # performs ftruncate immediately before mremap. All other code uses the ordinary libc call.
 compile "$source/Modules/mmapmodule.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -DHAVE_MREMAP=1 -Dftruncate=js2_check_resize
 compile "$here/mappings.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -Wall
-compile "$here"/{datagrams,files,loopback,modes,paths,pipes,program,resolver,rust-calls,sockets,storage,system,tree}.c -- "${python[@]}" -Wall
+compile "$here"/{copy-range,datagrams,files,loopback,modes,paths,pipes,program,resolver,rust-calls,sockets,storage,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
@@ -291,7 +295,7 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
   cat "$stage/api.txt"
   nm --defined-only "${c[@]}" | awk '$2 ~ /[TWDBR]/ && ($3 !~ /^_/ || $3 ~ /^(_CLOCK|__wasilibc)_/) {print $3}'
   nm --defined-only "$compiled"/{files,rust-calls,sockets,system}.o | awk '$3 ~ /^wasi_snapshot/ {print $3}'
-  nm --defined-only "$compiled"/{datagrams,loopback,resolver,sockets}.o |
+  nm --defined-only "$compiled"/{copy-range,datagrams,loopback,resolver,sockets}.o |
     awk '$2 == "T" && $3 !~ /^(js2_|__wasi_|wasi_snapshot)/ {print $3}'
   # Names with an underscore are the C library's own, but its headers bring some into the library of C++.
   comm -12 <(nm --defined-only "${c[@]}" | awk '$2 ~ /[TW]/ && $3 ~ /^_/ {print $3}' | sort -u) \
