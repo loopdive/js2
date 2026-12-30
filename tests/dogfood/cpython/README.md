@@ -95,14 +95,14 @@ pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" \
   test.test_pkgutil test.test_bytes test.test_traceback
 ```
 
-The build takes the source lists for `_testcapi`, `_testlimitedcapi`,
-`_testmultiphase`, `_testinternalcapi` and `_testbuffer` from CPython's
-Modules/Setup.stdlib.in. The runner links the five Wasm libraries before
-Python starts. It installs their original bytes under the guest library directory with the
-`.so` suffix. CPython loads them through the same file loader as other C extensions. Both targets use the same snapshot. The `testModules`
-field lists the registered extensions and is
-empty for ordinary runs. An incomplete test build fails before discovery.
-The same skip, failure and timeout rules apply to both modes.
+The build and runner share [the test extension list](../../../scripts/cpython-interpreter/test-modules.txt).
+The build reads each module's sources from CPython's `Modules/Setup.stdlib.in`. Rebuild older
+test directories to include `_testsinglephase`, which exercises extension initializers in subinterpreters.
+The runner links the Wasm libraries before Python starts and installs their original bytes under
+the guest library directory with the `.so` suffix. CPython loads them through the same loader
+as other C extensions. Both targets use the same snapshot. The `testModules` field lists the
+registered extensions and is empty for ordinary runs. An incomplete test build fails before
+discovery. The same skip, failure and timeout rules apply to both modes.
 
 Both targets run a single-threaded WASI guest. Rebuild the test modules
 when the interpreter's thread configuration changes. Older builds of
@@ -119,7 +119,9 @@ The guest uses CPython's `libregrtest.findtests` and checks its inventory
 against the release's 492 module names, including split packages. Each
 selected module runs through `unittest.TestLoader.loadTestsFromModule`
 and a subclass of CPython's `RegressionTestResult`. This preserves
-`load_tests`, fixtures and skips. The driver does not run regrtest's
+`load_tests`, fixtures and skips. Some tests store an interpreter number in
+`self.id`. In that case the result collector gets the successful test's ID from the class method.
+It still counts only cases reported to `addSuccess`. The driver does not run regrtest's
 process controller, resource options or environment checks.
 
 Progress goes to stderr. Stdout has one JSON line per target. Each row

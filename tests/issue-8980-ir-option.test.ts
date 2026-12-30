@@ -268,6 +268,7 @@ export function caught(): string {
       "tsx",
       resolve("src/cli.ts"),
       join(directory, "list.ts"),
+      "--standalone",
       "--ir",
       "-o",
       directory,

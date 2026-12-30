@@ -19,6 +19,7 @@ import {
 } from "../optimize.js";
 import {
   compileMulti,
+  sharedLinearEmission,
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
   requiredPreparedPerformanceReport,
@@ -227,7 +228,7 @@ export async function compilePreparedBenchmark(
   }
 }
 
-function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenchmarkOptions) {
+function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenchmarkOptions, besideLinear = false) {
   const { target, prefer, laneWidth, forcedMisses, performanceReport } = options;
   const common = {
     allowJs: true,
@@ -259,6 +260,7 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
     ...(options.unsupportedCode ? { unsupportedCode: options.unsupportedCode } : {}),
     ...(options.exceptionKindExport ? { exceptionKindExport: true } : {}),
+    ...(besideLinear && { besideLinear }),
   });
 }
 
@@ -307,7 +309,45 @@ async function buildPrepared(
       error:
         "Call-target and truthiness profiling require standalone Wasm without page imports. Collect probes before optimization.",
     };
-  const result = await compileProgram(program, options);
+  return finishBuild(await compileProgram(program, options), options, started);
+}
+
+/** One source preparation, two host-free modules. Native consumes the linear module after optimization. */
+export async function compileSharedBenchmark(program: PreparedBenchmarkProgram) {
+  const started = performance.now();
+  const options = { target: "standalone", unsupportedCode: "throw" } as const;
+  const result = await compileProgram(program, options, true);
+  const linear = sharedLinearEmission(result);
+  const sharedCompileMs = performance.now() - started;
+  const finish = async (target: "standalone" | "linear", module?: typeof result): Promise<PreparedBenchmarkBuild> => {
+    try {
+      if (!module) throw new Error("No linear emission for the shared program");
+      return await finishBuild(module, { ...options, target }, started);
+    } catch (error) {
+      return {
+        compilerPath: PREPARED_COMPILER_PATH,
+        target,
+        compileMs: sharedCompileMs,
+        ok: false,
+        stage: "threw",
+        error: String(error),
+      };
+    }
+  };
+  return {
+    standalone: await finish("standalone", result),
+    linear: await finish("linear", linear?.result),
+    omittedSteps: linear?.omittedSteps ?? [],
+    sharedCompileMs,
+  };
+}
+
+async function finishBuild(
+  result: Awaited<ReturnType<typeof compileProgram>>,
+  options: PreparedBenchmarkOptions,
+  started: number,
+): Promise<PreparedBenchmarkBuild> {
+  const { target } = options;
   const base = {
     compilerPath: PREPARED_COMPILER_PATH,
     target,

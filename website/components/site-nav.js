@@ -1,6 +1,6 @@
 class SiteNav extends HTMLElement {
   static get observedAttributes() {
-    return ["base", "links"];
+    return ["base", "links", "logo"];
   }
 
   constructor() {
@@ -46,6 +46,7 @@ class SiteNav extends HTMLElement {
   _render() {
     const base = this.getAttribute("base") ?? "./";
     const isLanding = !this.hasAttribute("base") || base === "./";
+    const logo = this.getAttribute("logo") ?? "js2logo-squaring-the-circle-white.svg";
     let customLinks = null;
     try {
       const raw = this.getAttribute("links");
@@ -339,7 +340,7 @@ class SiteNav extends HTMLElement {
       </style>
       <nav class="site-nav">
         <a class="nav-logo" href="${base}" aria-label="js2 home">
-          <img src="${base}js2logo-squaring-the-circle-white.svg" alt="JS² logo" />
+          <img src="${base}${logo}" alt="" />
         </a>
         <ul class="nav-links">
           ${navLinksHtml}
