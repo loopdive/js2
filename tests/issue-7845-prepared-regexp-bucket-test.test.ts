@@ -99,7 +99,10 @@ function observeSearch(original: WasmModule): Uint8Array {
       op.then[0].index === empty &&
       body[i + 1]?.op === "local.set",
   );
-  expect(selection).toMatchObject({ blockType: { kind: "val", type: signature.params[8] } });
+  expect(selection).toMatchObject({
+    blockType: { kind: "val", type: signature.params[8] },
+    else: [{ op: "local.get" }, { op: "array.new_default", typeIdx: program.typeIdx }],
+  });
   const typeIdx = program.typeIdx;
   const word = (slot: number): Instr[] => [get(0), n(slot), { op: "array.get", typeIdx }];
   const recordEnd = (): Instr[] => [

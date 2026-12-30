@@ -672,10 +672,10 @@ export function reserveNativeRealmRegExpMatch(
         local: allocate,
         acquireCaptures: (slots) => {
           const captures = allocate("captures", { kind: "ref", typeIdx: words.typeIndex });
+          // Each search initializes its own slots, including absent groups. A miss reads none.
           const ordinary: NeutralInstr[] = [
-            { op: "i32.const", value: -1 },
             { op: "local.get", index: slots },
-            { op: "sequence.new", type: words.typeIndex },
+            { op: "sequence.new_default", type: words.typeIndex },
           ];
           const captureArray = allowEmptyIndexedCaptures
             ? indexedBooleanCaptureArray(
