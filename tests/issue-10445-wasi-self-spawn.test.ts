@@ -77,10 +77,18 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
         sent = JSON.parse(bytes.toString());
       },
     };
-    const library = { spawnDescriptor: 2147483646, internalBinding: () => wasi };
+    const wrap = { exports: {} };
+    const library = {
+      spawnDescriptor: 2147483646,
+      internalBinding: (id: string) => (id === "process_wrap" ? wrap.exports : wasi),
+    };
     const requireBuiltin = Object.assign(() => ({ Buffer }), { library });
-    const source = WASI_LIBRARY.runtime("bindings/spawn_sync")!;
-    new Function("module", "absent", "requireBuiltin", source)(module, () => {}, requireBuiltin);
+    for (const [id, target] of [
+      ["process_wrap", wrap],
+      ["spawn_sync", module],
+    ] as const) {
+      new Function("module", "requireBuiltin", WASI_LIBRARY.runtime("bindings/" + id)!)(target, requireBuiltin);
+    }
     const options = { ...request, args: [file, entry, 0, undefined, true], stdio: Array(3).fill({ type: "pipe" }) };
     expect(() => module.exports.spawn({ ...options, shell: true })).toThrow(
       expect.objectContaining({ code: "ERR_ACCESS_DENIED" }),

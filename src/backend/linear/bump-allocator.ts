@@ -62,16 +62,21 @@ export class BumpAllocator {
   }
   /** `[] -> []`: traps where there is no room for as many bytes as `size` pushes. */
   #need(size: Instr): Instr[] {
-    if (this.#room !== undefined) return [...this.reserve([size]), op("i32.eqz"), trapIf()];
+    if (this.#room !== undefined) return [...this.fits([size]), op("i32.eqz"), trapIf()];
     return [
       ...[...free(this.top), size, op("i32.lt_u")],
       when([...grow(this.top, [size]), i32(-1), op("i32.eq"), trapIf()]),
     ];
   }
+  /** `[] -> [i32]`: whether the bytes already fit, without trying to grow memory. */
+  fits(size: readonly Instr[]): Instr[] {
+    const room = this.#room === undefined ? free(this.top) : [i32(this.firstEnd), this.top, op("i32.sub")];
+    return [...room, ...size, op("i32.ge_u")];
+  }
   /** `[] -> [i32]`: whether there is room for as many bytes as `size` pushes. Memory grows for it where it can. */
   reserve(size: readonly Instr[]): Instr[] {
-    if (this.#room !== undefined) return [i32(this.firstEnd), this.top, op("i32.sub"), ...size, op("i32.ge_u")];
-    const isEnough = [...free(this.top), ...size, op("i32.ge_u")];
+    const isEnough = this.fits(size);
+    if (this.#room !== undefined) return isEnough;
     return [...isEnough, when([i32(1)], [...grow(this.top, size), i32(-1), op("i32.ne")], I32)];
   }
   /** `[] -> [address]`: as many bytes as `size` pushes, a multiple of eight for which there is room. */

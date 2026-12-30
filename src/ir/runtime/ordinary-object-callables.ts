@@ -134,7 +134,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.try-read-symbol-method": declaration("js.object.try-read-symbol-method", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.keep-key-hash": declaration("js.object.keep-key-hash", [EXTERNAL], [EXTERNAL]),
-  // 1 for an own property of an array, 0 for none, 2 where `js.object.has-own` has to answer.
+  // 1 for an own property of a plain object or array, 0 for none, 2 where `js.object.has-own` has to answer.
   "js.object.try-array-has-own": declaration("js.object.try-array-has-own", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-read-fixed-data": declaration("js.object.try-read-fixed-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
@@ -703,6 +703,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.key-list-push": declaration("js.object.key-list-push", [EXTERNAL, EXTERNAL], []),
   // A negative result leaves the entire enumeration to the ordinary loop.
   "js.object.try-count-truthy": declaration("js.object.try-count-truthy", [EXTERNAL], [I32]),
+  "js.object.try-joined-key-length": declaration("js.object.try-joined-key-length", [EXTERNAL, I32], [I32]),
+  "js.object.try-joined-keys": declaration("js.object.try-joined-keys", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.key-list-length": declaration("js.object.key-list-length", [EXTERNAL], [I32]),
   "js.object.key-list-get": declaration("js.object.key-list-get", [EXTERNAL, I32], [EXTERNAL]),
   ...perArrayLiteral((name, length) =>
@@ -772,6 +774,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
   // (#10218) What it exchanges with the QuickJS in it (`engine-abi.ts`).
   "js.object.engine": declaration("js.object.engine", [FLAGS, FLAGS], [FLAGS]),
+  "js.object.component-invoke": declaration("js.object.component-invoke", [FLAGS, FLAGS], [FLAGS]),
   /** (#9387) `() -> bits`: 32 random bits of the host. */
   "js.object.host-random": declaration("js.object.host-random", [], [FLAGS]),
   // (#9314) A whole string between the module and its embedder (`text-copy-abi.ts`).

@@ -4,6 +4,11 @@
 /** Every export of the bridge starts with this; `wrapExports` hides them. */
 export const VALUE_BRIDGE_PREFIX = "__js2b_";
 
+/** A private request to the WIT adapter. Both parameters and the answer are bridge numbers. */
+export const COMPONENT_CALL = VALUE_BRIDGE_PREFIX + "component_call";
+export const COMPONENT_INVOKE = "js.object.component-invoke";
+export const COMPONENT_ADAPTER = { module: "bindings", name: "invoke" } as const;
+
 /**
  * (#9352) The exports `() -> ()` and `(from: number) -> ()` around the calls that carry the values of one call: the module
  * forgets the values from the number `from` on, and with linear memory gives back what the calls allocated. The pairs
