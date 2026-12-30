@@ -26,7 +26,7 @@ const SOURCE = `export function makePoint(x: number, y: number): { x: number; y:
 function compile(): { dir: string; helper: string } {
   const dir = mkdtempSync(path.join(tmpdir(), "cli-imports-helper-"));
   writeFileSync(path.join(dir, "pt.ts"), SOURCE);
-  execFileSync(TSX, [CLI, path.join(dir, "pt.ts"), "--quiet", "-o", dir], {
+  execFileSync(TSX, [CLI, path.join(dir, "pt.ts"), "--standalone", "--quiet", "-o", dir], {
     cwd: process.cwd(),
     stdio: "pipe",
     encoding: "utf-8",

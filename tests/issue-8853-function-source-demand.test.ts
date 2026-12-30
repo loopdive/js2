@@ -132,7 +132,15 @@ describe("#8853 — the source text of functions", () => {
     try {
       const file = join(directory, "main.js");
       writeFileSync(file, "export function main() { return String(main).length; }");
-      const cli = [resolve("src/cli.ts"), file, "-o", directory, "--omit-function-source", "--no-optimize"];
+      const cli = [
+        resolve("src/cli.ts"),
+        file,
+        "--standalone",
+        "-o",
+        directory,
+        "--omit-function-source",
+        "--no-optimize",
+      ];
       execFileSync(process.execPath, ["--import", "tsx", ...cli], {
         stdio: "pipe",
         env: { ...process.env, JS2WASM_DEFAULT_PATH: "" },
