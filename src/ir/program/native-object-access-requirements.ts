@@ -365,16 +365,7 @@ interface ObjectRows {
 function calculate(demands: NativeStringValueDemands) {
   const index = indexNativeStringValueOwners(demands);
   const rows: ObjectRows = { uses: [], getters: [], gaps: [], getterGaps: [] };
-  // The census visits both views of each owner together in program order. Keep just that owner's SSA index.
-  let at = 0;
-  for (const owner of demands.owners) {
-    const indices = index.occurrences.get(owner.unitId)!;
-    if (indices.length && (indices[0] !== at || indices.at(-1) !== at + indices.length - 1))
-      fail("property operation owner order differs from census");
-    at += indices.length;
-    readOwner(demands, index, owner, rows);
-  }
-  if (at !== demands.occurrences.bufferIndices.length) fail("missing buffer owner");
+  for (const owner of demands.owners) readOwner(demands, index, owner, rows);
   // Getter diagnostics follow the ordinary gaps of every owner, just as in the two whole-program walks.
   for (const gap of rows.getterGaps) rows.gaps.push(gap);
   return { uses: rows.uses, getters: rows.getters, gaps: rows.gaps };

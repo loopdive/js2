@@ -1392,6 +1392,7 @@ export function requireCompletedNativeRuntimeSlots(
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
           copyOwn: intrinsicIndex("js.object.try-copy-own"),
+          assignOwn: intrinsicIndex("js.object.try-assign-own"),
           ...(k.arrays && {
             arrays: {
               ...arrayReadSlots(tx, k.arrays, k.kernel.objects),

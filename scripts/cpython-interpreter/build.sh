@@ -23,6 +23,14 @@ fi
 source=$work/cpython-$PYTHON
 sdk=$work/wasi-sdk
 build=$work/interpreter
+# Cached objects can retain absolute paths or omit the Argument Clinic signatures.
+if [[ -f "$build/Makefile" ]] && {
+  grep -Eq '^srcdir[[:space:]]*=[[:space:]]*/' "$build/Makefile" ||
+    ! grep -qx '#define WITH_DOC_STRINGS 1' "$build/pyconfig.h"
+}; then
+  echo "Cached CPython build has an absolute source path or lacks docstrings. Use a fresh work folder." >&2
+  exit 1
+fi
 # A previous build may have left extra sources or objects matching the globs below.
 stage=$(mktemp -d "$work/interpreter-build.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -99,11 +107,11 @@ PY
 mkdir -p "$build" "$compiled"
 clang="$sdk/bin/clang --target=wasm32-wasip1"
 if [ ! -e "$build/Makefile" ]; then
-  # Without the libraries of this computer, which the configuration would find.
+  # Keep the host's libraries out of configure and absolute build paths out of __FILE__.
   (cd "$build" && PKG_CONFIG_LIBDIR=/nonexistent CONFIG_SITE=$source/Tools/wasm/wasi/config.site-wasm32-wasi CC=$clang \
-    CPP="$sdk/bin/clang-cpp --target=wasm32-wasip1" AR=$sdk/bin/llvm-ar RANLIB=$sdk/bin/ranlib "$source/configure" \
+    CPP="$sdk/bin/clang-cpp --target=wasm32-wasip1" AR=$sdk/bin/llvm-ar RANLIB=$sdk/bin/ranlib "../cpython-$PYTHON/configure" \
     --host=wasm32-wasip1 --build="$(uname -m)-linux-gnu" --with-build-python="$(command -v python3.14)" \
-    --without-doc-strings --without-mimalloc --with-ensurepip=no --disable-test-modules >configure.log 2>&1)
+    --without-mimalloc --with-ensurepip=no --disable-test-modules >configure.log 2>&1)
   # In files.c.
   printf '#define HAVE_DUP 1\n#define HAVE_DUP3 1\n#define dup3(from, to, flags) dup2(from, to)\n%s\n' \
     'int dup(int); int dup2(int, int);' >>"$build/pyconfig.h"
@@ -117,8 +125,37 @@ fi
 if ! grep -q '^#define JS2_WASI_PTHREAD_STUBS 1$' "$build/pyconfig.h"; then
   printf '#define JS2_WASI_PTHREAD_STUBS 1\n' >>"$build/pyconfig.h"
 fi
+# CPython's os.pipe uses the guest descriptor table in files.c, including in cached builds.
+if ! grep -q '^#define HAVE_PIPE 1$' "$build/pyconfig.h"; then
+  printf '#define HAVE_PIPE 1\n#ifdef __cplusplus\nextern "C"\n#endif\nint pipe(int [2]);\n' >>"$build/pyconfig.h"
+fi
+# The upstream WASI config disables vector I/O for hosts that use only the first buffer.
+# The guest handles all buffers in one call, including atomic writes to pipes.
+if ! grep -q '^#define HAVE_READV 1$' "$build/pyconfig.h"; then
+  printf '#define HAVE_READV 1\n#define HAVE_WRITEV 1\n#define HAVE_PREADV 1\n#define HAVE_PWRITEV 1\n' >>"$build/pyconfig.h"
+fi
+# Preview 1 has socket types but no resolver header. Use the same SDK's
+# declarations with the conventional h_errno accessor for guest extensions.
+install_header() {
+  if ! cmp -s "$1" "$2"; then
+    cp "$1" "$2"
+    touch "$build/pyconfig.h"
+  fi
+}
+mkdir -p "$build/sys"
+sed 's/^#ifdef __wasilibc_unmodified_upstream$/#ifdef __wasi__/' \
+  "$sdk/share/wasi-sysroot/include/wasm32-wasip2/netdb.h" >"$stage/netdb.h"
+install_header "$stage/netdb.h" "$build/netdb.h"
+install_header "$here/loopback.h" "$build/sys/socket.h"
+for feature in SOCKET BIND LISTEN CONNECT GETSOCKNAME GETPEERNAME SETSOCKOPT SENDTO RECVFROM \
+               NETDB_H ADDRINFO GETADDRINFO GETNAMEINFO GAI_STRERROR GETHOSTBYNAME GETHOSTBYADDR; do
+  if ! grep -qx "#define HAVE_$feature 1" "$build/pyconfig.h"; then
+    printf '#define HAVE_%s 1\n' "$feature" >>"$build/pyconfig.h"
+  fi
+done
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
-make -C "$build" -j "$jobs" OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
+make -C "$build" -j "$jobs" \
+  OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
   Modules/_decimal/libmpdec/libmpdec.a Modules/_hacl/libHacl_{HMAC,Hash_{BLAKE2,MD5,SHA1,SHA2,SHA3}}.a >"$build/make.log" 2>&1
 
 compile_as() { # <object name prefix> <source files> -- <options>
@@ -130,6 +167,8 @@ compile_as() { # <object name prefix> <source files> -- <options>
 }
 compile() { compile_as "" "$@"; }
 python=(-I"$source/Include" -I"$source/Include/internal" -I"$build" -DPy_BUILD_CORE_BUILTIN)
+# The upstream WASI configuration omits the standard subinterpreter modules.
+compile "$source"/Modules/{_interpreters,_interpqueues,_interpchannels}module.c -- "${python[@]}"
 # Both zlib and bzip2 have a compress.c.
 compile_as zlib- "$work/zlib/compress.c" --
 compile "$work"/zlib/{adler32,crc32,deflate,inffast,inflate,inftrees,trees,uncompr,zutil}.c --
@@ -155,6 +194,57 @@ compile_as zstd- "$zstd"/lib/{common,compress,decompress,dictBuilder}/*.c -- \
 compile_as cpython- "$source"/Modules/{_lzmamodule.c,_zstd/*.c} -- "${python[@]}" \
   -I"$xz/src/liblzma/api" -I"$zstd/lib"
 
+# CPython 3.14.6 pins this archive in Mac/BuildScript/build-installer.py.
+# The generic 32-bit target uses WASI's locks and thread-local storage. The
+# guest cannot spawn a thread pool, lock pages or load providers from disk.
+openssl="$stage/openssl-3.5.7"
+verified_source "$openssl" "https://github.com/openssl/openssl/releases/download/openssl-3.5.7/openssl-3.5.7.tar.gz" \
+  sha256 a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8
+(
+  cd "$openssl"
+  export PATH="$sdk/bin:$PATH" SOURCE_DATE_EPOCH=0
+  CC="clang --target=wasm32-wasip1" AR=llvm-ar RANLIB=llvm-ranlib \
+    CFLAGS="-Oz -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS" \
+    perl Configure gcc threads --with-rand-seed=getrandom --prefix=/python \
+      no-asm no-shared no-dso no-module no-engine no-autoload-config no-async no-sock \
+      no-ui-console no-thread-pool no-secure-memory no-filenames no-tests
+  make -j "$jobs" build_generated
+  make -j "$jobs" libcrypto.a libssl.a
+) >"$work/libcrypto-build.log" 2>&1
+compile "$source/Modules/_hashopenssl.c" -- "${python[@]}" -I"$openssl/include"
+# OpenSSL no-sock has no SSL_set_fd. Supply the guest descriptor adapter at
+# that one call site, leaving CPython's memory BIO and certificate checks intact.
+awk '
+  $0 == "#include \"openssl/ssl.h\"" {
+    print
+    print "#include \"ssl-fd.h\""
+    headers++
+    next
+  }
+  $0 == "        SSL_set_fd(self->ssl, Py_SAFE_DOWNCAST(sock->sock_fd, SOCKET_T, int));" {
+    print "        if (js2_ssl_set_fd(self->ssl, sock->sock_fd) < 0) {"
+    print "            Py_DECREF(self);"
+    print "            return NULL;"
+    print "        }"
+    calls++
+    next
+  }
+  # A duplicate descriptor can change O_NONBLOCK without changing the
+  # Python socket timeout. Re-check the shared flag before a blocking retry.
+  $0 == "            return SOCKET_IS_BLOCKING;" {
+    print "        {"
+    print "            int flags = fcntl(s->sock_fd, F_GETFL);"
+    print "            if (flags < 0) return SOCKET_HAS_BEEN_CLOSED;"
+    print "            return (flags & O_NONBLOCK) ? SOCKET_IS_NONBLOCKING : SOCKET_IS_BLOCKING;"
+    print "        }"
+    modes++
+    next
+  }
+  {print}
+  END {exit headers != 1 || calls != 1 || modes != 1}
+' "$source/Modules/_ssl.c" >"$stage/_ssl.c"
+(cd "$stage" && compile _ssl.c -- "${python[@]}" -I"$source/Modules" -I"$openssl/include" -I"$here")
+
 # SQLite 3.55.0.
 sqlite="$stage/sqlite-autoconf-3550000"
 verified_source "$sqlite" "https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz" \
@@ -176,7 +266,12 @@ awk '/^    cc = FFI_DEFAULT_ABI;/ {print "    flags |= FUNCFLAG_PYTHONAPI;"; n++
 ffi=(-I"$types" -I"$work/libffi/include" -I"$ctypes" -DHAVE_FFI_PREP_CIF_VAR=0 -DHAVE_FFI_PREP_CLOSURE_LOC=1)
 compile "$work/libffi/src/types.c" "$ctypes"/{_ctypes,callbacks,cfield,stgdict}.c "$stage/callproc.c" \
   "$here"/{ffi-closures,foreign-calls}.c -- "${python[@]}" "${ffi[@]}"
-compile "$here"/{files,modes,paths,program,rust-calls,storage,system,tree}.c -- "${python[@]}" -Wall
+# Use the SDK's declarations. mappings.c supplies the operations on guest files.
+# Defer truncation until the guest has reserved the resized view. Only this module
+# performs ftruncate immediately before mremap. All other code uses the ordinary libc call.
+compile "$source/Modules/mmapmodule.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -DHAVE_MREMAP=1 -Dftruncate=js2_check_resize
+compile "$here/mappings.c" -- "${python[@]}" -D_WASI_EMULATED_MMAN -Wall
+compile "$here"/{datagrams,files,loopback,modes,paths,pipes,program,resolver,rust-calls,sockets,storage,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
@@ -195,7 +290,9 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 {
   cat "$stage/api.txt"
   nm --defined-only "${c[@]}" | awk '$2 ~ /[TWDBR]/ && ($3 !~ /^_/ || $3 ~ /^(_CLOCK|__wasilibc)_/) {print $3}'
-  nm --defined-only "$compiled"/{files,rust-calls,system}.o | awk '$3 ~ /^wasi_snapshot/ {print $3}'
+  nm --defined-only "$compiled"/{files,rust-calls,sockets,system}.o | awk '$3 ~ /^wasi_snapshot/ {print $3}'
+  nm --defined-only "$compiled"/{datagrams,loopback,resolver,sockets}.o |
+    awk '$2 == "T" && $3 !~ /^(js2_|__wasi_|wasi_snapshot)/ {print $3}'
   # Names with an underscore are the C library's own, but its headers bring some into the library of C++.
   comm -12 <(nm --defined-only "${c[@]}" | awk '$2 ~ /[TW]/ && $3 ~ /^_/ {print $3}' | sort -u) \
     <(nm --undefined-only "$libraries/libc++.a" "$libraries/libc++abi.a" | awk '{print $2}' | sort -u)
@@ -205,7 +302,7 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 # The first definition of a function counts, so files.c and system.c take the place of wasi-libc's calls to a host.
 $clang -mexec-model=reactor "$compiled"/*.o "$xz/src/liblzma/.libs/liblzma.a" "$build/libpython3.14.a" \
   "$build"/Modules/_decimal/libmpdec/libmpdec.a \
-  "$build"/Modules/_hacl/*.a "$build/Modules/expat/libexpat.a" \
+  "$openssl/libssl.a" "$openssl/libcrypto.a" "$build"/Modules/_hacl/*.a "$build/Modules/expat/libexpat.a" \
   -lc-printscan-long-double -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \
   -Wl,--wrap=__wasilibc_nocwd_fstatat,--wrap=fstat \
   -Wl,--gc-sections,--allow-multiple-definition,--stack-first,-z,stack-size=16777216,--strip-all \
@@ -220,7 +317,7 @@ test_module() {
   )
   if [[ ${#files[@]} == 0 ]]; then echo "Missing CPython sources for $name" >&2; exit 1; fi
   bash "$here/compiler.sh" "$work" clang -I"$source/Include" -I"$source/Include/internal" -I"$build" \
-    -I"$source/Modules" -shared "${files[@]}" -o "$out/$name.so"
+    "-fmacro-prefix-map=$source/=" -I"$source/Modules" -shared "${files[@]}" -o "$out/$name.so"
 }
 
 if $tests; then

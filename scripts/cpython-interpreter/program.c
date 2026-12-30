@@ -11,12 +11,19 @@
 #error "Python.h advertises threads but the guest's pthread_create returns ENOSYS"
 #endif
 
-PyMODINIT_FUNC PyInit_zlib(void);
-PyMODINIT_FUNC PyInit__bz2(void);
-PyMODINIT_FUNC PyInit__lzma(void);
-PyMODINIT_FUNC PyInit__zstd(void);
-PyMODINIT_FUNC PyInit__ctypes(void);
-PyMODINIT_FUNC PyInit__sqlite3(void);
+// Each additional builtin has exactly one C initializer and one Python name.
+#define GUEST_MODULES(M) \
+  M(_hashlib) M(_ssl) M(mmap) M(zlib) M(_bz2) M(_lzma) M(_zstd) M(_ctypes) M(_sqlite3) \
+  M(_interpreters) M(_interpqueues) M(_interpchannels)
+
+#define DECLARE(name) PyMODINIT_FUNC PyInit_##name(void);
+GUEST_MODULES(DECLARE)
+#undef DECLARE
+
+#define ENTRY(name) {#name, PyInit_##name},
+static struct _inittab builtins[] = {GUEST_MODULES(ENTRY) {NULL, NULL}};
+#undef ENTRY
+#undef GUEST_MODULES
 
 /** What libbz2 calls at a fault of its own. */
 void bz_internal_error(int code) { abort(); }
@@ -31,12 +38,7 @@ __attribute__((export_name("js2_allocate"))) void *js2_allocate(uint32_t size) {
 
 __attribute__((export_name("js2_start"))) void js2_start(void) {
   js2_add_folders();
-  PyImport_AppendInittab("zlib", PyInit_zlib);
-  PyImport_AppendInittab("_bz2", PyInit__bz2);
-  PyImport_AppendInittab("_lzma", PyInit__lzma);
-  PyImport_AppendInittab("_zstd", PyInit__zstd);
-  PyImport_AppendInittab("_ctypes", PyInit__ctypes);
-  PyImport_AppendInittab("_sqlite3", PyInit__sqlite3);
+  if (PyImport_ExtendInittab(builtins) < 0) check(PyStatus_NoMemory());
   // Python's default without a language of the system: files are UTF-8, not ASCII.
   PyPreConfig before;
   PyPreConfig_InitIsolatedConfig(&before);

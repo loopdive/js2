@@ -34,6 +34,31 @@ for one. Native compilation needs Clang and can take several minutes.
 `--timeout-ms` sets the limit for each guest invocation, including discovery.
 The default is 60,000 ms. Compilation is outside that limit.
 
+The runner uses the compiler's bytecode cache for loaded frozen modules.
+CPython's source loader compiles the corresponding installed sources without
+executing them again. As in a compiled program, only the cached files enter
+the snapshot. The test sources and the guest's import state are unchanged.
+
+## Offline data for test_hashlib
+
+Eight cases use CPython's `test.support.open_urlresource`. Supply the
+[Python project's test data](https://github.com/python/pythontestdotnet/tree/a226968296ab3054903aa4d0b453714310ebf3e7/www/hashlib)
+to populate the guest's `test/data` cache. The runner verifies the names
+and contents of the eight files separately from the release tree. It
+checks regular files outside `__pycache__` in both directories and rejects
+missing, modified or extra files in that set. Keep the two directories separate.
+
+```sh
+rev=a226968296ab3054903aa4d0b453714310ebf3e7
+curl -fsSL "https://codeload.github.com/python/pythontestdotnet/tar.gz/$rev" -o .tmp/testdata.tar.gz
+data="pythontestdotnet-$rev/www/hashlib"
+tar -xzf .tmp/testdata.tar.gz -C .tmp "$data/"
+pnpm -s run test:cpython "$lib" --hashlib-data ".tmp/$data" --timeout-ms 900000 test.test_hmac test.test_hashlib
+```
+
+The report records `hashlibData`. With the option omitted, the offline
+guest has no cached download and CPython skips the eight cases.
+
 ## Prelinked interpreters
 
 To exercise a separate build with its C extensions linked into the
@@ -70,14 +95,14 @@ pnpm -s run test:cpython "$lib" --test-modules "$work/test-modules" \
   test.test_pkgutil test.test_bytes test.test_traceback
 ```
 
-The build takes the source lists for `_testcapi`, `_testlimitedcapi`,
-`_testmultiphase`, `_testinternalcapi` and `_testbuffer` from CPython's
-Modules/Setup.stdlib.in. The runner links the five Wasm libraries before
-Python starts. It installs their original bytes under the guest library directory with the
-`.so` suffix. CPython loads them through the same file loader as other C extensions. Both targets use the same snapshot. The `testModules`
-field lists the registered extensions and is
-empty for ordinary runs. An incomplete test build fails before discovery.
-The same skip, failure and timeout rules apply to both modes.
+The build and runner share [the test extension list](../../../scripts/cpython-interpreter/test-modules.txt).
+The build reads each module's sources from CPython's `Modules/Setup.stdlib.in`. Rebuild older
+test directories to include `_testsinglephase`, which exercises extension initializers in subinterpreters.
+The runner links the Wasm libraries before Python starts and installs their original bytes under
+the guest library directory with the `.so` suffix. CPython loads them through the same loader
+as other C extensions. Both targets use the same snapshot. The `testModules` field lists the
+registered extensions and is empty for ordinary runs. An incomplete test build fails before
+discovery. The same skip, failure and timeout rules apply to both modes.
 
 Both targets run a single-threaded WASI guest. Rebuild the test modules
 when the interpreter's thread configuration changes. Older builds of
@@ -94,7 +119,9 @@ The guest uses CPython's `libregrtest.findtests` and checks its inventory
 against the release's 492 module names, including split packages. Each
 selected module runs through `unittest.TestLoader.loadTestsFromModule`
 and a subclass of CPython's `RegressionTestResult`. This preserves
-`load_tests`, fixtures and skips. The driver does not run regrtest's
+`load_tests`, fixtures and skips. Some tests store an interpreter number in
+`self.id`. In that case the result collector gets the successful test's ID from the class method.
+It still counts only cases reported to `addSuccess`. The driver does not run regrtest's
 process controller, resource options or environment checks.
 
 Progress goes to stderr. Stdout has one JSON line per target. Each row

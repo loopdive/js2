@@ -5,7 +5,7 @@
  * widened from it. The f64 forms nobody uses die in the following hygiene round.
  */
 import { I32_MAX } from "../analysis/counter-bounds.js";
-import { int32Range } from "../analysis/integer-range.js";
+import { int32Range, uint32Range } from "../analysis/integer-range.js";
 import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { WordCalls } from "../analysis/word-calls.js";
@@ -256,8 +256,11 @@ class IntegerNarrowing {
       const rhs = this.wordOf(divisor, user, out);
       return this.added.word({ kind: "binary", op: "i32.div_s", lhs, rhs }, user, out);
     }
-    if (int32Range(this.ranges.rangeOf(value)))
-      return this.added.word({ kind: "unary", op: "i32.trunc_sat_f64_s", rand: value }, user, out);
+    // A slot can stay f64 even when this read is known to fit a word. Above INT32_MAX
+    // the signed conversion would saturate instead of preserving the high bit.
+    const range = this.ranges.rangeOf(value);
+    const op = int32Range(range) ? "i32.trunc_sat_f64_s" : uint32Range(range) ? "i32.trunc_sat_f64_u" : undefined;
+    if (op) return this.added.word({ kind: "unary", op, rand: value }, user, out);
     // A bitwise operator converts its operands itself.
     if (user.kind === "binary" && isWordOperator(user.op)) return value;
     return this.added.word(

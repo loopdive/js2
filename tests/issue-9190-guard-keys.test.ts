@@ -237,7 +237,7 @@ describe("#9190 guardKeys", () => {
       file,
       'export function main() { const k = ["constructor"][0]; return ({})[k] === undefined ? 1 : 2; }',
     );
-    const cli = [resolve("src/cli.ts"), file, "-o", directory, "--guard-keys", "--no-optimize"];
+    const cli = [resolve("src/cli.ts"), file, "--standalone", "-o", directory, "--guard-keys", "--no-optimize"];
     execFileSync(process.execPath, ["--import", "tsx", ...cli], { stdio: "pipe" });
     const { instance } = await WebAssembly.instantiate(readFileSync(join(directory, "main.wasm")), {});
     expect((instance.exports.main as () => number)()).toBe(1);

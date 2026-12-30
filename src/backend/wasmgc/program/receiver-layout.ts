@@ -88,7 +88,9 @@ function structuralWriters(
   mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
 ): ReadonlySet<number> | undefined {
-  const allowed = new Set([slots.insert, slots.grow, slots.copyOwn, ...slots.initializers]);
+  // assignOwn writes only its private gatherInOrder sequence. It adds target keys
+  // through defineData and updates existing values in place. It cannot replace a table.
+  const allowed = new Set([slots.insert, slots.grow, slots.copyOwn, slots.assignOwn, ...slots.initializers]);
   const writers = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
     for (const row of rowsOf(fn.body, STATE_WRITES)) {

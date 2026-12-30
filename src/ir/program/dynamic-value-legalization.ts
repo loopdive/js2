@@ -98,7 +98,7 @@ import {
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
 import { describeReceiver } from "./error-receiver.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
-import { enumerableCount } from "./enumerable-counts.js";
+import { enumeration } from "./enumerable-counts.js";
 import { atPlaceOf } from "./expansion-places.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
 import { IS_ARRAY_HELPER, isArray, REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
@@ -185,7 +185,7 @@ import {
 import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { carrierKindFlow } from "./carrier-kind-flow.js";
-import { directStringCalls } from "./direct-string-calls.js";
+import { directMethodCalls, literalFieldQuery } from "./direct-method-calls.js";
 import { numberSlots } from "./number-slots.js";
 import { dynamicPrototypeMethodCall, sharedMethodCall } from "./dynamic-prototype-methods.js";
 import { sharedPrimitiveGet } from "./dynamic-member-reads.js";
@@ -585,7 +585,7 @@ export function legalizeDynamicValues(
 ): IrFunction {
   if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
-  // `directStringCalls` adds the values it defines.
+  // `directMethodCalls` adds the values it defines.
   const definitions = new Map(definitionsOf(fn));
   const admitted = admittedKinds(program);
   const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
@@ -848,23 +848,22 @@ export function legalizeDynamicValues(
         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
     }
   };
-  const strings = directStringCalls(objectStatics, fn, definitions, useCounts, expand);
+  const methods = directMethodCalls(objectStatics, definitions, useCounts, expand);
   const numbers = numberSlots(
     objectStatics,
-    carrierKindFlow(fn, definitions, objectStatics.kinds, objectStatics.admitted, strings.answerOf),
-    strings.expand,
+    carrierKindFlow(fn, definitions, objectStatics.kinds, objectStatics.admitted, methods.answerOf),
+    methods.expand,
   );
   const lower = (instr: IrInstr): IrInstr[] =>
-    atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
-  const mapBuffer = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, strings.isCallee, slot);
-  const count = program.objects.emulatesUndefined ? undefined : enumerableCount(fn, memberAccess, mapBuffer);
+    atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, ordinary))]).map(inCarrierForm);
+  const ordinary = memberBuffers(fn, memberAccess, lower, program.ownDataGroups, uses, methods.isCallee, slot);
+  // Only the whole block may take a reduction. Nested buffers always use ordinary lowering.
+  const reduction = program.objects.emulatesUndefined ? undefined : enumeration(fn, memberAccess, ordinary);
+  const count = reduction?.count;
+  const mapBuffer = reduction?.sum ?? ordinary;
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, count ?? mapBuffer),
-    // The closed Array iteration proof includes the unmodified Object.prototype above it.
-    // Reading descriptors also covers a legacy lookup of the __proto__ getter by a computed name.
-    ...(count && program.arrayIterationIsRealms && !program.objects.readsDescriptors && fn.params.length === 1
-      ? { countsLiteralFields: true }
-      : {}),
+    ...literalFieldQuery(fn, program, !!count, methods),
     valueCount: builders.valueCount(),
     ...(slots.length > 0 ? { slots: numbers.slotTypes(slots) } : {}),
   };

@@ -30,7 +30,11 @@ import {
   sourceRunsUnseenCode,
 } from "../../shared/intrinsic-prototype-writes.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
-import { GLOBAL_FUNCTION_IDS, GLOBAL_OBJECT_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  GLOBAL_FUNCTION_IDS,
+  GLOBAL_OBJECT_ID,
+  OBJECT_STATIC_NAMES,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { checkerOracleOf, makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
@@ -38,7 +42,6 @@ import { literalFieldName } from "../objects/literal-field-name.js";
 import {
   identifierValueSymbol,
   isNonReferenceName,
-  occurrenceIsWriteTarget,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -49,6 +52,7 @@ import { keyValues, type NameKnowledge } from "../objects/key-values.js";
 import { isDirectMathCallee } from "./math-method-table.js";
 import {
   memberWrites,
+  writesMember,
   nameKeyValues,
   objectCreateCallee,
   realmMemberFacts,
@@ -105,12 +109,6 @@ function keepsValue(reference: ts.Identifier): boolean {
   if (ts.isBinaryExpression(parent))
     return parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && parent.right === use;
   return ts.isPropertyAccessExpression(parent);
-}
-
-/** (#8832) `reference` is the object of a dot member the program writes: `X.k = …`, `X.k++`, `delete X.k`, `[X.k] = …`. */
-function writesMember(reference: ts.Identifier): boolean {
-  const member = outermostParenthesized(reference).parent;
-  return ts.isPropertyAccessExpression(member) && occurrenceIsWriteTarget(member);
 }
 
 /** What one walk over the sources finds of the names they bind, write and use. */
@@ -260,7 +258,7 @@ interface BuiltinGlobalFacts {
     closedSites: ReadonlySet<ts.Node>,
     created: readonly string[],
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
-  readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
+  readonly foldsBuiltinMember: (identifier: ts.Identifier, keepsObjectKeys: boolean) => boolean;
   readonly mayReadComputedKey: (name: string) => boolean;
   readonly globalNames: GlobalNamesByKey;
 }
@@ -373,7 +371,7 @@ function builtinGlobalFacts(
     (libOnly(identifier) || (undeclaredByLib(identifier) && noUser(identifier)) || typeOnlyInLib(identifier));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && !written.has("Object") && createCallees.every(pristine);
-  const { writtenKeys, writesArraysByKey, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(
+  const { writtenKeys, storeKeys, writesArraysByKey, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(
     writes,
     bindings,
     createIsBuiltin,
@@ -399,9 +397,17 @@ function builtinGlobalFacts(
   // (#10446) Computed reads can obscure the written keys. Array.isArray
   // can also fold if no read exposes the constructor and no writer can name the method.
   let keepsArrayTest: boolean | undefined;
-  const keepsMember = (name: string, member: ts.PropertyAccessExpression): boolean => {
+  let noStaticStores: boolean | undefined;
+  const stableStatics = () =>
+    (noStaticStores ??= !!storeKeys && !OBJECT_STATIC_NAMES.some((key) => storeKeys.has(key)));
+  const keepsMember = (name: string, member: ts.PropertyAccessExpression, keepsObjectKeys: boolean): boolean => {
     if (escaped.has(name)) return false;
-    const untouched = writtenKeys?.has(member.name.text) === false && !written.has(name) && !writesArraysByKey;
+    const stableReceiver = !written.has(name) && !writesArraysByKey;
+    // A computed read may hide a writer. Only accept the independent proof for the precise static.
+    if (stableReceiver && keepsObjectKeys && name === "Object" && member.name.text === "keys" && !writtenKeys)
+      return stableStatics();
+    const untouched =
+      writtenKeys?.has(member.name.text) === false && stableReceiver && (name !== "Object" || stableStatics());
     if (name === "Array" && member.name.text === "isArray")
       return (keepsArrayTest ??= untouched
         ? !sourceFiles.some((file) => sourceRunsUnseenCode(file))
@@ -486,7 +492,7 @@ function builtinGlobalFacts(
         return mayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },
-    foldsBuiltinMember: (identifier) => {
+    foldsBuiltinMember: (identifier, keepsObjectKeys) => {
       const member = identifier.parent;
       return (
         ts.isPropertyAccessExpression(member) &&
@@ -495,7 +501,7 @@ function builtinGlobalFacts(
         // (#10220) The compiler's own files mean the built-in, whatever the program stores.
         (isValueBridgeFile(identifier.getSourceFile().fileName) ||
           isUnreached(identifier.text) ||
-          keepsMember(identifier.text, member)) &&
+          keepsMember(identifier.text, member, keepsObjectKeys)) &&
         pristine(identifier)
       );
     },
@@ -692,8 +698,12 @@ export function foldsBuiltinMember(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   repeated?: RepeatedGlobals,
+  keepsObjectKeys = false,
 ): (identifier: ts.Identifier) => boolean {
-  return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part, repeated).foldsBuiltinMember);
+  return perPart(sourceFiles, (part) => {
+    const facts = builtinGlobalFacts(checker, part, repeated);
+    return (id) => facts.foldsBuiltinMember(id, keepsObjectKeys);
+  });
 }
 
 /**

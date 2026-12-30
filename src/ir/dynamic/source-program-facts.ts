@@ -22,6 +22,7 @@ import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
 import {
+  functionSources,
   literalDynamicCodeCallees,
   literalEvalSites,
   type LiteralDynamicCodeSites,
@@ -85,6 +86,29 @@ const WHOLE_RUNTIME_COSTS: ProgramCosts = {
   closuresReadArgumentsEntry: true,
 };
 
+/** The startup Script installs its global properties. Eval and function texts share its realm. */
+export function globalObjectPlan(
+  ownStartup: readonly ts.SourceFile[],
+  beside: readonly ts.SourceFile[],
+  sourceGoal: SourceGoalPlan,
+  literalCode: LiteralDynamicCodeSites,
+  native: boolean,
+) {
+  const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const literalFunctions = new Set(functionSources(literalCode));
+  const entry = ownStartup[0];
+  const isScript = entry !== undefined && sourceGoal(entry) === "script";
+  const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
+    beside.every((source) => source === entry || sources.has(source));
+  const onlyFunctionTexts = !globalEvalSources.size && onlyEntryAnd(literalFunctions);
+  const scriptReceiverWrites = isScript && onlyFunctionTexts;
+  // (#9033) A module declares no property of the global object, so the modules of a program can share one plan.
+  const startsModules = ownStartup.length > 1 && ownStartup.every((source) => sourceGoal(source) !== "script");
+  const ownsGlobalObject =
+    native && (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || onlyFunctionTexts)));
+  return { entry, isScript, literalFunctions, scriptReceiverWrites, ownsGlobalObject };
+}
+
 interface ProgramAbsences {
   readonly globals: SurveyedGlobals;
   /** (#7773, #7713) The identifier is the primordial `Symbol` ({@link programIsolatesSymbol}). */
@@ -101,10 +125,11 @@ export function programAbsences(
   sourceGoal: SourceGoalPlan,
   functionObjects: boolean,
   repeatedGlobals: RepeatedGlobals,
+  keepsObjectKeys: boolean | undefined,
 ): ProgramAbsences {
   const globals: SurveyedGlobals = {
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
-    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals, keepsObjectKeys),
     replacesFunction: (name) => replacesGlobalFunction(checker, sourceFiles, name),
   };
   const symbolIsIsolated = perPart(sourceFiles, (part) => {

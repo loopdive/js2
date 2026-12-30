@@ -385,7 +385,7 @@ function emitCodeSection(
   // Build code section body to determine code section payload offset
   const codeSectionBody = new WasmEncoder();
   // Collect per-function relative offset entries
-  const funcRelativeEntries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos | undefined }[] = [];
+  const funcRelativeEntries: BodyRecordingContext["entries"] = [];
   const branchHints = new Map<number, readonly BranchHint[]>();
   const imported = mod.imports.filter(({ desc }) => desc.kind === "func").length;
 
@@ -415,25 +415,15 @@ function emitCodeSection(
       const params = resolveParamCount(f.typeIdx);
       valCtx.maxLocals = params >= 0 ? params + f.locals.length : -1;
     }
-    const hints = recordBodies
-      ? encodeRecordedFunction(f, mod.code, codeSectionBody, funcRelativeEntries)
-      : encodeFunction(f, mod.code, codeSectionBody);
+    const hints = encodeFunction(f, mod.code, codeSectionBody, recordBodies ? funcRelativeEntries : undefined);
     if (hints.length > 0) branchHints.set(imported + functionPosition, hints);
   }
 
-  const codeSectionData = codeSectionBody.finish();
   // They name functions by an index that neither a linker nor `appendModule` would look at.
   if (!isPart && !relocationSink) writeBranchHintSection(branchHints, enc);
 
-  // Write the code section: id byte + length + data
-  // The absolute offset of the code section payload within the final binary:
-  // current enc.length + 1 (section id byte) + sizeof(u32(codeSectionData.length))
   const codeSectionIndex = enc.sectionCount;
-  enc.byte(SECTION.code);
-  enc.u32(codeSectionData.length);
-  const codeSectionPayloadStart = enc.length;
-  enc.bytes(codeSectionData);
-
+  const codeSectionPayloadStart = enc.sized(codeSectionBody, SECTION.code);
   // Convert relative entries to absolute wasm byte offsets
   for (const entry of funcRelativeEntries) {
     if (sourceMapEntries.at(-1)?.sourcePos === entry.sourcePos) continue;
@@ -465,9 +455,7 @@ function emitDataSection(mod: PackedModule, enc: WasmEncoder): void {
         s.i32(seg.offset);
         s.byte(OP.end);
       }
-      // Data bytes
-      s.u32(seg.bytes.length);
-      s.bytes(seg.bytes);
+      s.sized(seg.bytes);
     }
   });
 }
@@ -505,71 +493,40 @@ function encodeLocalDecls(f: PackedFunction, body: WasmEncoder): void {
   });
 }
 
-function encodeBody(f: PackedFunction, code: PackedCode, body: WasmEncoder): void {
-  if (f.code) {
-    body.bytes(f.code);
-    return;
-  }
-  encodeLocalDecls(f, body);
-  new CodeWriter(code, body).write(f.list);
-  body.byte(OP.end);
-}
-
-/** Encode a function body when no source map was requested. Returns the hints for its branches. */
-function encodeFunction(f: PackedFunction, code: PackedCode, enc: WasmEncoder): readonly BranchHint[] {
-  const body = new WasmEncoder();
-  encodeBody(f, code, body);
-  const bodyBytes = body.finish();
-  enc.u32(bodyBytes.length);
-  enc.bytes(bodyBytes);
-  return body.branchHints;
-}
-
-/** The same, tracking actual instruction offsets at every nesting level. */
-function encodeRecordedFunction(
+/** Record body-relative positions only for source maps or relocations. */
+function encodeFunction(
   f: PackedFunction,
   code: PackedCode,
   enc: WasmEncoder,
-  entries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos | undefined }[],
+  entries: BodyRecordingContext["entries"] | undefined,
 ): readonly BranchHint[] {
-  const bodyStartInSection = enc.length;
+  if (f.code) {
+    enc.sized(f.code);
+    return [];
+  }
   const body = new WasmEncoder();
-  const recording: BodyRecordingContext = {
+  const recording: BodyRecordingContext | undefined = entries && {
     encoder: body,
     entries: [],
     relocations: relocationSink ? [] : undefined,
   };
-  const previousRecording = bodyRecording;
-  setBodyRecording(recording);
+  const previous = bodyRecording;
+  if (recording) setBodyRecording(recording);
   try {
     // Inside the recording scope, so typed locals' type indices are relocated too.
-    encodeBody(f, code, body);
+    encodeLocalDecls(f, body);
+    new CodeWriter(code, body).write(f.list);
+    body.byte(OP.end);
   } finally {
-    setBodyRecording(previousRecording);
+    if (recording) setBodyRecording(previous);
   }
-  const bodyBytes = body.finish();
-  const u32PrefixSize = leb128UnsignedSize(bodyBytes.length);
-  for (const entry of recording.entries)
-    entries.push({
-      bodyOffset: bodyStartInSection,
-      instrOffset: bodyStartInSection + u32PrefixSize + entry.instrOffset,
-      sourcePos: entry.sourcePos,
-    });
-  for (const r of recording.relocations ?? [])
-    relocationSink!.push({ ...r, offset: bodyStartInSection + u32PrefixSize + r.offset });
-  enc.u32(bodyBytes.length);
-  enc.bytes(bodyBytes);
+  const start = enc.sized(body);
+  if (entries && recording) {
+    for (const { instrOffset, sourcePos } of recording.entries)
+      entries.push({ instrOffset: start + instrOffset, sourcePos });
+    for (const r of recording.relocations ?? []) relocationSink!.push({ ...r, offset: start + r.offset });
+  }
   return body.branchHints;
-}
-
-/** Calculate the byte size of an unsigned LEB128 encoding */
-function leb128UnsignedSize(value: number): number {
-  let size = 0;
-  do {
-    value >>>= 7;
-    size++;
-  } while (value !== 0);
-  return size;
 }
 
 function encodeImport(imp: Import, enc: WasmEncoder): void {

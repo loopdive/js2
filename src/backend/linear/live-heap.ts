@@ -6,6 +6,7 @@
 // (#10228) Most static objects describe built-ins, and few programs reach many of them. The places of the others become
 // zeros, which a module need not hold. The collector reads static data block by block, so each gap is one block.
 
+import type { StartupExtension, StartupProjection } from "../../wasm/physical/startup-records.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
@@ -41,7 +42,14 @@ export class LiveHeap {
   #end: number;
 
   /** Static data lies from `staticStart` to `staticEnd`. */
-  constructor(types: DeclaredTypes, layouts: Layouts, memory: ArrayBuffer, staticStart: number, staticEnd: number) {
+  constructor(
+    types: DeclaredTypes,
+    layouts: Layouts,
+    memory: ArrayBuffer,
+    staticStart: number,
+    staticEnd: number,
+    private readonly extensions?: ReadonlyMap<number, StartupExtension>,
+  ) {
     this.#types = types;
     this.#layouts = layouts;
     this.#source = new DataView(memory);
@@ -61,6 +69,12 @@ export class LiveHeap {
       yield address;
       at = align(address + this.#size(this.#copy, address, this.#type(this.#copy, address)), 8);
     }
+  }
+
+  /** A number in a JSValue may have the same low bits as a live object address. */
+  referenceAddress(value: number | bigint): number | undefined {
+    if (typeof value === "number") return value || undefined;
+    return holdsAddress(this.#types.encoding, value) ? addressIn(value) || undefined : undefined;
   }
 
   /** Code holds `value`, which can be the address of a static object or a `JSValue` with one. */
@@ -92,6 +106,46 @@ export class LiveHeap {
     }
     this.#clearUnused();
     return new Uint8Array(this.#copy.buffer, 0, this.#end);
+  }
+
+  /** Evaluate only after tracing has completed. Include static owners in alias checks,
+   * but never resize them: the code may contain their addresses. */
+  project(projection: StartupProjection, key: (index: number) => number | undefined) {
+    const source = this.#source;
+    const type = (address: number) => this.#type(source, address);
+    const fieldAt = (address: number, field: number) => this.#layouts.record(type(address)).fields[field]!;
+    const layouts = this.#layouts;
+    const statics = this.#found.filter((a) => a < this.#staticEnd);
+    const moved = this.#moved;
+    const changes = projection({
+      *objects() {
+        yield* statics;
+        yield* moved.keys();
+      },
+      type,
+      key,
+      reference: (address, field) => {
+        const { offset, storage } = fieldAt(address, field);
+        if (storage === "i32") return source.getInt32(address + offset, true) || undefined;
+        if (storage !== "i64") return;
+        const value = source.getBigInt64(address + offset, true);
+        return this.referenceAddress(value);
+      },
+      integer(address, field) {
+        const { offset, storage } = fieldAt(address, field);
+        return storage === "i32" ? source.getInt32(address + offset, true) : undefined;
+      },
+      *elements(address) {
+        const { elements, length, elementSize } = layouts.sequence(type(address));
+        if (elements.storage !== "i32") throw new Error("Expected an array of descriptor references");
+        const count = source.getInt32(address + length.offset, true);
+        for (let i = 0; i < count; i++) {
+          const cell = source.getInt32(address + elements.offset + i * elementSize, true);
+          if (cell) yield cell;
+        }
+      },
+    });
+    return new Map([...changes].filter(([address]) => moved.has(address)));
   }
 
   /** The static object at `address` is in use, if there is one. */
@@ -152,7 +206,10 @@ export class LiveHeap {
 
   #jsValue(value: bigint): bigint {
     if (!holdsAddress(this.#types.encoding, value)) return value;
-    return jsValue(Number(value >> 32n), this.#address(addressIn(value)));
+    const address = addressIn(value);
+    const row = this.extensions?.get(address);
+    const tag = row ? this.#types.tags(row.type).first : Number(value >> 32n);
+    return jsValue(tag, this.#address(address));
   }
 
   #address(address: number): number {
@@ -165,10 +222,22 @@ export class LiveHeap {
     const start = address - BLOCK_HEADER.size;
     const bytes = BLOCK_HEADER.size + this.#size(this.#source, address, this.#type(this.#source, address));
     const target = this.#end;
-    this.#end = align(target + bytes, 8);
+    const extension = this.extensions?.get(address);
+    const layout = extension && this.#layouts.record(extension.type);
+    this.#end = align(target + (layout ? BLOCK_HEADER.size + layout.size : bytes), 8);
     this.#copy = withRoom(this.#copy, this.#end);
     new Uint8Array(this.#copy.buffer).set(new Uint8Array(this.#source.buffer, start, bytes), target);
     const moved = target + BLOCK_HEADER.size;
+    if (extension && layout) {
+      // The ordinary field walk below relocates these references too. The
+      // optional retirement flag begins at zero in the fresh output buffer.
+      this.#copy.setInt32(moved + HEADER_TYPE.offset, this.#types.range(extension.type).first, true);
+      extension.cells.forEach((cell, index) => {
+        const field = layout.fields[extension.offset + index]!;
+        if (field.storage !== "i32") throw new Error("Expected a descriptor address");
+        this.#copy.setInt32(moved + field.offset, cell ?? 0, true);
+      });
+    }
     this.#moved.set(address, moved);
     this.#found.push(moved);
     return moved;
