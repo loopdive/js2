@@ -1,12 +1,11 @@
 {
   "id": "10638",
   "assignee": "ttraenkler/codex-astra-runtime-calls",
-  "requested_by": "ttraenkler/codex-astra-runtime-calls",
-  "status": "in-progress",
+  "requested_by": "git@thomas.traenkler.com",
+  "status": "done",
   "branch": "codex/astra-runtime-calls",
-  "reserved_at": "2026-12-30T15:15:13Z",
   "claimed_at": "2026-12-30T15:15:13Z",
-  "updated_at": "2026-12-30T15:15:13Z",
-  "write_id": "29788-zgz2n9do",
-  "pr_scan": "ok"
+  "updated_at": "2026-12-30T16:06:09Z",
+  "write_id": "39429-ssslhdsi",
+  "released_at": "2026-12-30T16:06:09Z"
 }
