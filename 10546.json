@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "codex/python-tzset-dec30",
-  "reserved_at": "2026-12-30T00:43:33Z",
-  "claimed_at": "2026-12-30T00:43:33Z",
-  "updated_at": "2026-12-30T00:43:33Z",
-  "write_id": "81984-bnomouuf",
-  "pr_scan": "ok"
+  "branch": "codex/10546-python-tzset",
+  "claimed_at": "2026-12-30T01:24:17Z",
+  "updated_at": "2026-12-30T01:24:17Z",
+  "write_id": "73293-x94pv1ij"
 }
