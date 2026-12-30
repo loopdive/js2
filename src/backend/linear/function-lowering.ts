@@ -15,6 +15,7 @@ import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { memorySignature, numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import type { AllocatingCode } from "./allocating-code.js";
+import { checkedElement } from "./checked-element.js";
 import { byteRead } from "./byte-reads.js";
 import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when, writeGlobal } from "./emit.js";
@@ -166,7 +167,7 @@ class FunctionLowering implements FunctionLocals {
     const stack = new OperandStack();
     let reachable = true;
     for (let at = 0; at < body.length; ) {
-      const instr = body[at]!;
+      let instr = body[at]!;
       stack.position = instr[SOURCE_POS] ?? stack.position;
       if (instr.op === "sequence.get_unsigned") {
         const word = byteRead(body, at, instr.type);
@@ -176,6 +177,12 @@ class FunctionLowering implements FunctionLocals {
           continue;
         }
       }
+      if (
+        (instr.op === "sequence.get" || instr.op === "sequence.get_unsigned") &&
+        !instr.inBounds &&
+        checkedElement(body, at)
+      )
+        instr = { ...instr, inBounds: true };
       at++;
       if (!this.#instruction(instr, stack)) {
         this.facts.resume(undefined);

@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compileSharedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { dynamicTargets, measureSharedTargets, resolveStandalonePerfLanes } from "../scripts/lib/npm-compat-perf.mjs";
+import {
+  nativeOnlyTargets,
+  dynamicTargets,
+  measureSharedTargets,
+  resolveStandalonePerfLanes,
+} from "../scripts/lib/npm-compat-perf.mjs";
 
 describe("npm dynamic measurements", () => {
   it("lowers a typed driver into two runnable modules from one preparation", async () => {
@@ -63,3 +68,24 @@ describe("npm dynamic measurements", () => {
     }
   });
 });
+
+it.each(["compile-error", "runtime-error", "measured"])(
+  "keeps a native-only %s away from both unselected Wasm targets",
+  (status) => {
+    const probe = {
+      status,
+      inputMode: "runtime-dynamic",
+      placement: "standalone",
+      ...(status === "measured" ? { ratio: 1.2 } : { diagnostic: "driver refused" }),
+    };
+    const standalone = { status: "skipped" };
+    const result = nativeOnlyTargets({ standalone, standaloneDynamic: probe });
+    expect(result.standalone).toBe(standalone);
+    expect(result.nativeDynamic).toEqual({ ...probe, placement: "native" });
+    for (const row of [result.standaloneDynamic, result.linearDynamic]) {
+      expect(row.status).toBe("skipped");
+      expect(row).not.toHaveProperty("ratio");
+      expect(row).not.toHaveProperty("diagnostic");
+    }
+  },
+);

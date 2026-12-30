@@ -236,38 +236,55 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   runs: readonly (Run | undefined)[],
   fixed: ReadonlyMap<number, number>,
 ): Packed<M> {
-  /** The fillers by the slots that they fill. */
-  const fillers = new Map<string, { readonly slots: readonly (number | undefined)[]; readonly index: number }>();
+  const { code } = mod;
+  const fillers = new Map<string, { slots: (number | undefined)[]; integers: boolean[]; index: number }>();
   const slotsOf = (run: Run) => run.keys.map((key) => fixed.get(key));
-  const widths = new Set<number>();
   for (const run of runs) {
-    const slots = run && slotsOf(run);
-    if (!slots) continue;
-    widths.add(slots.length);
-    if (!fillers.has(slots.join())) fillers.set(slots.join(), { slots, index: fillers.size });
+    if (!run) continue;
+    const slots = slotsOf(run),
+      key = slots.join();
+    // A filler is shared by all constructors with this sequence. Intersect their proofs.
+    const known = fillers.get(key);
+    const integers = slots.map((slot, i) => {
+      if (slot === undefined || !d.expected?.has(slot) || known?.integers[i] === false) return false;
+      const rows = run.values[i]!;
+      return rows.length === 2 && code.is(rows[0]!, "i32.const") && code.is(rows[1]!, "integer.box");
+    });
+    fillers.set(key, { slots, integers, index: known?.index ?? fillers.size });
   }
   if (!fillers.size) return mod;
 
   const firstType = indexPhysicalTypes(mod.types).entries.length;
   const firstFunction = mod.functions.length;
   const learner = fillers.size;
-  const typeOf = new Map([...widths].map((width, i) => [width, firstType + i]));
-  const helpers = [
-    ...[...fillers.values()].map(({ slots }) => wideFiller(d, typeOf.get(slots.length)!, slots)),
-    wideFillLearner(d, firstType + widths.size),
-  ];
+  const signatures = new Map<string, number>();
+  const types = [...mod.types];
+  const helpers = [...fillers.values()].map(({ slots, integers }) => {
+    const key = integers.join();
+    if (!signatures.has(key)) {
+      signatures.set(key, firstType + signatures.size);
+      types.push(fillerType(d, integers));
+    }
+    return wideFiller(d, signatures.get(key)!, slots, integers);
+  });
+  helpers.push(wideFillLearner(d, firstType + signatures.size));
+  types.push(learnerType(d));
   const call = (helper: number): NeutralInstr => ({ op: "call", funcIdx: firstFunction + helper });
   const globals = [...mod.globals];
-  const { code } = mod;
   const functions = mod.functions.map((fn, index) => {
     const run = runs[index];
     if (!run) return fn;
     const { start, end, receiver, keys, values, definitions } = run;
     const fill = globalGet(globals.push(fillGlobal(d, keys)) - 1);
+    const filler = fillers.get(slotsOf(run).join())!;
+    // Match ref.i31 followed by i31.get_s, including truncated literal payloads.
+    const args = values.flatMap((rows, i): CodeEntry[] =>
+      filler.integers[i] ? [{ op: "i32.const", value: (code.word(rows[0]!, 0) << 1) >> 1 }] : [...rows],
+    );
     const general = code.add([...rowsBetween(start, end), get(receiver), fill, call(learner)]);
     const list = code.add([
       ...rowsBetween(code.start(fn.list), start),
-      ...[get(receiver), ...values.flat(), fill, call(fillers.get(slotsOf(run).join())!.index)],
+      ...[get(receiver), ...args, fill, call(filler.index)],
       { of: ifEmpty<NeutralInstr>([], []), nested: [code.add(definitions), general] } satisfies CodeEntry,
       ...rowsBetween(end, code.end(fn.list)),
     ]);
@@ -275,7 +292,7 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   });
   return {
     ...mod,
-    types: [...mod.types, ...[...widths].map((width) => fillerType(d, width)), learnerType(d)],
+    types,
     globals,
     functions: [...functions, ...helpers.map((fn) => packFunction(code, fn))],
   };
