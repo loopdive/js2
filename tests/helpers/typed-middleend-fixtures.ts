@@ -84,6 +84,7 @@ export function evaluateNumeric(fn: IrFunction, args = [2, 3]): number {
   const values = new Map(fn.params.map((param, i) => [param.value, args[i]!]));
   if (fn.blocks.length !== 1) throw new Error("fixture evaluator requires one block");
   for (const instr of fn.blocks[0]!.instrs) {
+    if (instr.result === null) throw new Error("fixture requires a numeric result");
     if (instr.kind === "binary" && instr.op === "f64.add")
       values.set(instr.result, values.get(instr.lhs)! + values.get(instr.rhs)!);
     else if (instr.kind === "const" && (instr.value.kind === "f64" || instr.value.kind === "i32"))
@@ -167,6 +168,10 @@ export function cleanedUp(fn: IrFunction, gvnMode: IrGvnMode, counters: GvnCount
     nativeBoolean: true,
     gvnMode,
     jamsLoops: false,
+    groupsIterations: false,
+    widensLoops: false,
+    searchesInRuns: false,
+    bulkElements: undefined,
     batch: "off",
     verifyDominanceNaive: false,
     verifyIntermediateAllocations: false,

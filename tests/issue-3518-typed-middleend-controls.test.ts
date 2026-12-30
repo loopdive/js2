@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import * as ownership from "../src/ir/analysis/ownership.js";
 import * as escapeAnalysis from "../src/ir/analysis/escape.js";
@@ -10,6 +11,7 @@ import * as dead from "../src/ir/passes/dead-code.js";
 import * as cfg from "../src/ir/passes/simplify-cfg.js";
 import * as core from "../src/ir/passes/gvn-core.js";
 import * as mono from "../src/ir/passes/monomorphize.js";
+import * as inlinedBodies from "../src/ir/prepared-program/inlined-bodies.js";
 import * as inline from "../src/ir/passes/inline-small.js";
 import * as tagged from "../src/ir/passes/tagged-unions.js";
 import * as batch from "../src/ir/passes/batch-string-concat.js";
@@ -32,6 +34,31 @@ import {
   sourceId,
   unitId,
 } from "./helpers/typed-middleend-fixtures.js";
+
+// A recursive call keeps the unit reference through inlining. A leaf has no calls to specialize.
+function withCall(fn: IrFunction): IrFunction {
+  const block = fn.blocks[0]!;
+  const result = asValueId(fn.valueCount);
+  return {
+    ...fn,
+    valueCount: fn.valueCount + 1,
+    blocks: [
+      {
+        ...block,
+        instrs: [
+          ...block.instrs,
+          {
+            kind: "call",
+            target: irUnitFuncRef(fn),
+            args: [asValueId(fn.valueCount - 1)],
+            result,
+            resultType: fn.resultTypes[0]!,
+          },
+        ],
+      },
+    ],
+  };
+}
 
 const disabled: IrPreparationControls = Object.freeze({
   gvnMode: "off",
@@ -157,7 +184,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
       }));
     const naive = vi.spyOn(dominance, "crossCheckDominance");
     optimizePreparedIrProgramIr(
-      producerInput(),
+      producerInput([withCall(identityFunction())]),
       new AllocSiteRegistry(),
       { ...disabled, verifyDominanceNaive: enabled },
       core.createGvnCounters(),
@@ -242,6 +269,8 @@ describe("resolved middle-end controls and historical compatibility", () => {
 
   it.each([true, false])("preserves module pass order and counters when batching applies: %s", (concat) => {
     ambient("off");
+    // Run all passes on an unchanged body so only batching adds another GVN pass.
+    vi.spyOn(inlinedBodies, "hasUnitReferences").mockReturnValue(true);
     const events: string[] = [];
     const implementations = {
       inline: inline.inlineSmall,
@@ -315,7 +344,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
   it.each(["valid", "contradictory", "missing-owner"])(
     "preserves derived insertion order and exact owners: %s",
     (scenario) => {
-      const input = producerInput([identityFunction(0), identityFunction(1)]);
+      const input = producerInput([withCall(identityFunction(0)), identityFunction(1)]);
       vi.spyOn(mono, "monomorphize").mockImplementation((module) => {
         const parents = [...module.functions].reverse();
         const records = parents.map((parent, ordinal) => {
