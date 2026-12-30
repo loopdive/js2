@@ -541,7 +541,7 @@ async function prepareForIr(
     undefined,
     {
       allowJs: true,
-      indexedGlobals: true,
+      indexedGlobals: !options.component && !options.wit,
       findTypes: (source, checker) => foundTypes(declaredFlow(source, checker, {}), checker),
       skipSemanticDiagnostics: options.skipSemanticDiagnostics || (options.checkTypes ? "of-javascript" : true),
       platform: options.platform,

@@ -9842,7 +9842,7 @@
       "nextBoundary": "Move with src/cli.ts."
     },
     {
-      "path": "src/cli-command-store.ts",
+      "path": "src/cli/command-store.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -9880,6 +9880,14 @@
       "destination": "compiler",
       "owner": "9580",
       "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/ir-option/project-build.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9375",
+      "nextBoundary": "Keep project resolution and the lookup of a finished build together with the compiler entry."
     },
     {
       "path": "src/ir-option/build-store.ts",

@@ -4,12 +4,12 @@
 // for different literal values. The ordinary build store still keys on the entire text.
 import { createHash } from "node:crypto";
 import { serialize, deserialize } from "node:v8";
-import type { CommandPassStore, SavedPasses } from "./compiler/command-pass-store.js";
-import type { StoredCode, LinearCodeStore } from "./backend/linear/previous-code.js";
-import type { PreviousImports } from "./resolve/cjs-loader-graph.js";
-import type { OptimizationStore } from "./ir/prepared-program/optimization-store.js";
-import type { CommandStore } from "./ir-option/watched-command.js";
-import type { openCacheDirectory } from "./cli-cache-directory.js";
+import type { CommandPassStore, SavedPasses } from "../compiler/command-pass-store.js";
+import type { StoredCode, LinearCodeStore } from "../backend/linear/previous-code.js";
+import type { PreviousImports } from "../resolve/cjs-loader-graph.js";
+import type { OptimizationStore } from "../ir/prepared-program/optimization-store.js";
+import type { CommandStore } from "../ir-option/watched-command.js";
+import type { openCacheDirectory } from "../cli-cache-directory.js";
 
 // (#9375) The serializer can encode the same list as dense or sparse, and an integer
 // field as a small integer or a double. Index the compiler's data graph by

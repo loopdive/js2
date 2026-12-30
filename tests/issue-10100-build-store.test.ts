@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildProject } from "../src/compiler/project-build.js";
+import { buildProject } from "../src/ir-option/project-build.js";
 import { openBuildStore } from "../src/cli-build-store.js";
 import { shippedLibraryFile } from "../src/cli-library-store.js";
 import { compile, type CompileOptions, compileProject, type CompileResult } from "../src/index.js";

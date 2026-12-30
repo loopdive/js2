@@ -802,7 +802,7 @@ async function installStores() {
 }
 
 // A watch process already keeps its own state between successful compiles.
-const snapshots = !watch && buildStore ? new (await import("./cli-command-store.js")).CommandWrites() : undefined;
+const snapshots = !watch && buildStore ? new (await import("./cli/command-store.js")).CommandWrites() : undefined;
 
 async function compileAndPublish(build: () => Promise<CompileResult>) {
   const driver =
@@ -820,7 +820,7 @@ async function compileAndPublish(build: () => Promise<CompileResult>) {
   }
 }
 
-const { buildProject, buildResolvedProject } = await import("./compiler/project-build.js");
+const { buildProject, buildResolvedProject } = await import("./ir-option/project-build.js");
 if (watch) {
   const { watchProject } = await import("./cli/watch.js");
   await watchProject(absInput, optionsFor, async (project) =>

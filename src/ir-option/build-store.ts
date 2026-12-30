@@ -6,7 +6,7 @@ import type { LlvmObjects } from "../native/clang.js";
 import type { CompileOptions, CompileResult } from "../index.js";
 import { OPTIMIZER_WARNING, completedRetry } from "../shared/contracts/optimizer-warning.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
-import type { OptimizeOptions, OptimizeResult } from "../optimize.js";
+import { useOptimizationStore, type OptimizationStore } from "../compiler/optimization-store.js";
 import type { IrPathProgram } from "./compile.js";
 
 /** All that a build is made from, beside the compiler and the machine it runs on. */
@@ -16,13 +16,8 @@ export interface BuildRequest {
 }
 
 /** Finished builds by request. A store may forget; it may not answer with the build of another request. */
-export interface BuildStore {
+export interface BuildStore extends OptimizationStore {
   readonly llvm?: LlvmObjects;
-  readonly optimize?: (
-    binary: Uint8Array,
-    options: OptimizeOptions,
-    run: () => Promise<OptimizeResult>,
-  ) => Promise<OptimizeResult>;
   read(request: BuildRequest): CompileResult | undefined;
   write(request: BuildRequest, build: CompileResult): void;
 }
@@ -32,20 +27,11 @@ let store: BuildStore | undefined;
 /** One store for all compiles of this process. It changes how long they take, not what they answer. */
 export function useBuildStore(next: BuildStore | undefined): void {
   store = next;
+  useOptimizationStore(next);
 }
 
 /** A self-check must actually run clang again, even if its input is unchanged. */
 export const llvmObjects = (): LlvmObjects | undefined => (preparedValidationEnabled() ? undefined : store?.llvm);
-
-/** The program's store already identifies the compiler, optimizer and switches. */
-export function keptOptimization(
-  binary: Uint8Array,
-  options: OptimizeOptions,
-  optimize: (input: Uint8Array, options: OptimizeOptions) => Promise<OptimizeResult>,
-): Promise<OptimizeResult> {
-  const run = () => optimize(binary, options);
-  return store?.optimize && !preparedValidationEnabled() ? store.optimize(binary, options, run) : run();
-}
 
 const isFinal = ({ success, errors, linear }: CompileResult): boolean =>
   success &&

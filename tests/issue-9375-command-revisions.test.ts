@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { commandStages, CommandWrites } from "../src/cli-command-store.js";
+import { commandStages, CommandWrites } from "../src/cli/command-store.js";
 import { compileMulti } from "../src/index.js";
 import { CheckedMagnitudes } from "../src/ir/analysis/checked-magnitudes.js";
 import { observingBound } from "../src/ir/analysis/observed-bound.js";

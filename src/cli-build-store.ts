@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deserialize, serialize } from "node:v8";
-import { commandStages, commandStore, importStore, type CommandWrites } from "./cli-command-store.js";
+import { commandStages, commandStore, importStore, type CommandWrites } from "./cli/command-store.js";
 import { openCacheDirectory } from "./cli-cache-directory.js";
 import { SHIPPED_LIBRARIES } from "./cli-library-store.js";
 import { openLlvmObjects } from "./cli/llvm-objects.js";

@@ -4,7 +4,7 @@ import { deserialize, serialize } from "node:v8";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { lowerToLinearMemory } from "../src/backend/linear/module-lowering.js";
 import { watchFunctions } from "../src/ir/function-objects/previous-functions.js";
-import { CommandWrites, linearCodeStore } from "../src/cli-command-store.js";
+import { CommandWrites, linearCodeStore } from "../src/cli/command-store.js";
 import { codeForImage, storeLinearCode } from "../src/backend/linear/previous-code.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { unpacked } from "../src/emit/finished-module.js";

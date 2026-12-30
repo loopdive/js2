@@ -3,7 +3,7 @@
 import { deserialize, serialize } from "node:v8";
 import { registerNumberSlots } from "../src/backend/wasmgc/program/number-projection.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { commandPassStore, CommandWrites } from "../src/cli-command-store.js";
+import { commandPassStore, CommandWrites } from "../src/cli/command-store.js";
 import { lowerToLinearMemory } from "../src/backend/linear/module-lowering.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { unpacked } from "../src/emit/finished-module.js";

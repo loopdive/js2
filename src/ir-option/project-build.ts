@@ -3,10 +3,10 @@
 // Resolve every time, including on a cache hit. Load the whole-program compiler only when there is work for it.
 
 import type { CompileOptions, CompileResult } from "../index.js";
-import { keptBuild } from "../ir-option/build-store.js";
-import type { IrPathProgram } from "../ir-option/compile.js";
+import { keptBuild } from "./build-store.js";
+import type { IrPathProgram } from "./compile.js";
 import { resolveProject, type ImportStore, type ResolvedProject } from "../project-resolution.js";
-import { failResult } from "./output.js";
+import { failResult } from "../compiler/output.js";
 
 type BeforeCompile = (program: IrPathProgram, options: CompileOptions) => Promise<void>;
 
@@ -17,7 +17,7 @@ export function buildProgram(
 ): Promise<CompileResult> {
   return keptBuild({ program, options }, async () => {
     await beforeCompile?.(program, options);
-    const { compileOnIrPath } = await import("../ir-option/compile.js");
+    const { compileOnIrPath } = await import("./compile.js");
     return compileOnIrPath(program, options);
   });
 }

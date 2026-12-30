@@ -654,7 +654,7 @@ export interface CompileOptions extends PreparedProfileOptions {
   strictNoHostImports?: boolean;
 }
 
-import { buildProgram, buildProject } from "./compiler/project-build.js";
+import { buildProgram, buildProject } from "./ir-option/project-build.js";
 import { buildCompiledImports } from "./runtime.js";
 import { printConsoleOutput } from "./runtime/console-output.js";
 import { linkLibrary } from "./runtime/library-link.js";

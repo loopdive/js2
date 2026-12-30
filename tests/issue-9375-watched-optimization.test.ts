@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CommandWrites, optimizationStore } from "../src/cli-command-store.js";
+import { CommandWrites, optimizationStore } from "../src/cli/command-store.js";
 import { storeOptimization } from "../src/ir/prepared-program/optimization-store.js";
 import { compileMulti } from "../src/index.js";
 import { observingBound, observedBound } from "../src/ir/analysis/observed-bound.js";

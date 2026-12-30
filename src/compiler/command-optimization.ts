@@ -7,7 +7,7 @@ import { BRANCH_HINT_SECTION } from "../emit/branch-hint-section.js";
 import { WasmEncoder } from "../emit/encoder.js";
 import { OP, SECTION } from "../emit/opcodes.js";
 import { MODULE_HEADER, readSections, type WasmSection } from "../emit/wasm-sections.js";
-import { keptOptimization } from "../ir-option/build-store.js";
+import { keptOptimization } from "./optimization-store.js";
 import { completedRetry } from "../shared/contracts/optimizer-warning.js";
 import { ByteReader } from "../link/byte-reader.js";
 import { optimizeBinaryAsync, validateEmittedBinary, type OptimizeOptions, type OptimizeResult } from "../optimize.js";

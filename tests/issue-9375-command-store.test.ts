@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openBuildStore } from "../src/cli-build-store.js";
-import { commandStore } from "../src/cli-command-store.js";
+import { commandStore } from "../src/cli/command-store.js";
 import { compileMulti } from "../src/index.js";
 import * as erasure from "../src/ir-option/javascript-program.js";
 import { storeCommandGraph } from "../src/ir-option/watched-command.js";
