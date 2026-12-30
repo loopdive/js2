@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "codex/ir-b-moved-fields-dec29",
-  "reserved_at": "2026-12-29T20:55:30Z",
-  "claimed_at": "2026-12-29T20:55:30Z",
-  "updated_at": "2026-12-29T20:55:30Z",
-  "write_id": "658-s3lqqjzq",
-  "pr_scan": "ok"
+  "branch": "codex/10523-fields-integration",
+  "claimed_at": "2026-12-30T22:25:04Z",
+  "updated_at": "2026-12-30T22:25:04Z",
+  "write_id": "57152-4e9dpv8w"
 }
