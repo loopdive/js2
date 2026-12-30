@@ -233,6 +233,8 @@ it("rebinds each exact scalar store and invalidates the plan when its target cha
 function disk() {
   let bytes: Buffer | undefined;
   let writes = 0;
+  let hits = 0;
+  let codeWrites = 0;
   const files = {
     read: () => bytes,
     write: (_: string | Uint8Array, data: string | Uint8Array) => {
@@ -243,13 +245,32 @@ function disk() {
   return {
     files,
     writes: () => writes,
+    reuse: () => ({ hits, codeWrites }),
     corrupt() {
       bytes![0] = bytes![0]! ^ 1;
     },
     build<T>(run: () => T, id = 1, success = true) {
       watchFunctions(false);
       const batch = new CommandWrites();
-      batch.register(storeLinearCode(linearCodeStore(batch.stage(files), Uint8Array.of(id))));
+      const store = linearCodeStore(batch.stage(files), Uint8Array.of(id));
+      // A hit can update the header if the same input was serialized differently.
+      batch.register(
+        storeLinearCode((input) => {
+          const entry = store(input);
+          if (!entry) return;
+          return {
+            read() {
+              const saved = entry.read();
+              if (saved) hits++;
+              return saved;
+            },
+            write(code) {
+              codeWrites++;
+              entry.write(code);
+            },
+          };
+        }),
+      );
       try {
         const result = run();
         batch.close(success);
@@ -269,13 +290,13 @@ it("reopens code in a new command while rebuilding the entire image and keeping 
   expect(cache.writes()).toBe(1);
   first.functions[0]!.body.length = 0;
   const second = cache.build(() => build(11));
-  expect(cache.writes()).toBe(1);
+  expect(cache.reuse()).toEqual({ hits: 1, codeWrites: 1 });
   const bytes = emitBinary(second);
   expect(instantiate(bytes).read!(0)).toBe(11);
   expect(emitBinary(build(11))).toStrictEqual(bytes);
   cache.build(() => build(12, 1));
   cache.build(() => build(13, 1, 8192));
-  expect(cache.writes()).toBe(3);
+  expect(cache.reuse()).toEqual({ hits: 1, codeWrites: 3 });
 });
 
 it("rebinds integer and floating stores without sharing values across commands", () => {
