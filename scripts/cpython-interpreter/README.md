@@ -5,6 +5,20 @@ sources of CPython 3.14.6, SQLite, zlib, bzip2, XZ Utils, Zstandard, OpenSSL and
 into the work folder. The build needs `python3.14`, Perl and Node on the PATH. For the interpreter design see
 [ADR-0026](../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md).
 
+The package includes the [tzdata 2026.6 wheel](https://pypi.org/project/tzdata/2026.6/)
+(IANA 2026f). The packer checks its SHA-256 digest even when reusing the cached
+wheel. CPython's `zoneinfo` reads the original TZif resources offline via
+`importlib.resources`. A project's installed packages still precede the bundled
+library on the import path. This provides named zones independently of the
+C library's local time settings.
+
+CPython 3.14.6 froze its zoneinfo fixtures at IANA 2020a. For a separate
+build with those historical rules, set `JS2_TZDATA_VERSION=2020.1` when
+running the build script. This selects the matching release of the complete
+wheel for every program in that build. Keep the default for normal use.
+Report the version with each result. A test failure caused by later changes
+to historic rules remains visible with the current database.
+
 CPython's built-in docstrings include the signatures that `inspect.signature`
 uses for C functions. Both builds keep them. The packaged library includes the
 original `pydoc_data` help topics, module links and stylesheet. For example,
@@ -44,11 +58,12 @@ Bind to `127.0.0.1` or the guest wildcard.
 service names. Connections and datagrams can reach only that guest's loopback range. There is no
 host DNS lookup, host socket, external network access or IPv6 transport.
 
-Use nonblocking endpoints and `select` to drive peers on the same thread. A blocking call that
-would need another thread to make progress returns `EDEADLK`. Nonblocking calls return `EAGAIN`
-and timed waits use the guest clock. The socket and file interfaces share descriptor lifetimes,
-including `dup`, renumbering and close. TCP uses one pipe buffer in each direction and preserves
-the other direction on half-close. UDP keeps each message and its sender together.
+TCP uses one pipe buffer in each direction and preserves the other direction on half-close.
+Data reaches the peer's buffer immediately, so positive linger needs no extra delay. Enabling
+`SO_LINGER` with a zero timeout resets the connection after the peer drains queued bytes.
+UDP keeps each message and its sender together. The guest has no out-of-band transport.
+`select` validates all descriptor sets and returns an empty exceptional set.
+A closed descriptor produces `POLLNVAL` in `poll` and `EBADF` in `select`.
 
 CPython's `Modules/_ssl.c` supports both `ssl.MemoryBIO` and TLS streams. OpenSSL is built with
 `no-sock`. The build redirects its one `SSL_set_fd` call to `ssl-fd.h`, which uses OpenSSL's
@@ -63,13 +78,23 @@ The build compiles CPython's original `_interpreters`, `_interpqueues` and `_int
 Use `Interpreter.exec()` or `Interpreter.call()` to run code synchronously, exchange values through
 `create_queue()` and close the interpreter when finished. Queues and channels support nonblocking
 operations. The guest filesystem and descriptors belong to the process and remain shared.
-A subinterpreter does not provide a new security boundary or the ability to start a thread.
+Subinterpreters share the same security boundary.
 
-WASI SDK 29 supplies pthread headers, locks and thread-local storage even in a single-threaded build.
-The guest's `pthread_create` always returns `ENOSYS`. The build adjusts CPython's `Include/pyport.h`
-and `Python/thread.c` in the work folder so extensions see no `Py_CAN_START_THREADS` and Python reports
-`sys.thread_info.name == "pthread-stubs"`. The SDK still handles thread-local keys for C, C++ and Rust.
-Rebuild extensions with the configured headers after updating an existing work folder.
+The bundled interpreter and the `--test-modules` build run one thread. In both, `pthread_create`
+returns `ENOSYS`, extensions see no `Py_CAN_START_THREADS` and Python reports
+`sys.thread_info.name == "pthread-stubs"`. WASI SDK 29 still provides locks and thread-local keys.
+A blocking operation that needs a peer on another thread returns `EDEADLK` in these builds.
+Use nonblocking endpoints and `select` to drive both peers on the same thread.
+
+`build.sh <work folder> --threads` builds an interpreter with shared memory, pthreads and
+six Wasm shared libraries in `<work folder>/threaded`. It keeps its own build cache.
+The C extensions use the same pthread target and obtain errno through the reactor's
+libc accessor. Each file retains all of its CPython initializers, including aliases.
+The descriptor lock protects each readiness check and registration for wakeup.
+Blocking operations release the lock while waiting. Poll rechecks every descriptor after
+a change and keeps the original deadline. A transfer already in progress retains its open
+file description across close or `dup2`. Poll, accept and datagram receive detect descriptor
+reuse. Nonblocking calls return `EAGAIN` in all builds.
 
 The private filesystem reports packaged files as read-only (0444), implicit directories as
 searchable (0555) and `/dev/null` as readable and writable (0666). Both path and descriptor forms of stat
@@ -83,11 +108,14 @@ rollback journals, serialization, FTS4, FTS5 and RTree. WAL and loadable SQLite 
 
 CPython's `os.pipe()` creates two guest descriptors sharing a 64 KiB FIFO. Writes of up to
 4096 bytes are atomic. Duplicates share blocking flags and keep their end open. An empty
-pipe reports EOF only after its last writer closes. An operation that would have to wait
-returns `EAGAIN` in nonblocking mode. In blocking mode it returns `EDEADLK` because the only
-guest thread would be waiting for itself. WASI polling can report queued data, remaining
-space and hangup. No host pipe is opened. CPython's vector I/O functions are enabled here
+pipe reports EOF only after its last writer closes. WASI polling can report queued data,
+remaining space and hangup. No host pipe is opened. CPython's vector I/O functions are enabled here
 because both the file and pipe implementations support multiple buffers in one request.
+
+`os.listdir(fd)` and `os.scandir(fd)` enumerate a guest directory through SDK 29's
+`fdopendir` and the guest's `fd_readdir`. CPython duplicates the descriptor, so
+closing the iterator leaves the caller's handle open. This also enables
+`os.fwalk` and the descriptor-based implementation of `shutil.rmtree`.
 
 The guest builds CPython's original `Modules/mmapmodule.c`. Anonymous and private
 maps have independent memory. Shared views of a file use ordinary guest storage
@@ -109,6 +137,7 @@ are denied. No host files, processes or executable memory are involved.
 | `program.c` | what the compiler and the program's host call |
 | `files.c`, `tree.c` | WASI's functions for files: those of the compiler, and temporary ones in `/tmp` that the program writes |
 | `paths.c` | resolves up to 40 symbolic links per lookup, relative to their parent or to the guest root. Temporary names can contain raw bytes. The compiler exchanges paths as UTF-8. |
+| `streams.c`, `streams.h` | guest descriptor locking, wakeups and descriptor reuse tracking |
 | `pipes.c` | bounded anonymous pipes shared by guest descriptors, including across subinterpreters |
 | `modes.c` | creation masks and file permissions for the single guest user |
 | `mappings.c` | anonymous memory, independent copies and shared mappings of guest file ranges |

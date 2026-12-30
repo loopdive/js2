@@ -2,7 +2,12 @@
 import { censusRows } from "./helpers/census-occurrences.js";
 import { describe, it, expect } from "vitest";
 import { freezePreparedIrRuntimeValue } from "../src/ir/program/data.js";
-import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
+import {
+  collectNativeStringValueDemands,
+  indexNativeStringValueOwners,
+  occurrencesOfKind,
+} from "../src/ir/program/native-string-value-demands.js";
+import { indexNativeValueDefinitions } from "../src/ir/program/native-value-definitions.js";
 import { bufferPathSteps } from "./helpers/buffer-path.js";
 import {
   asAllocSiteId,
@@ -285,6 +290,59 @@ describe("genuine preparation and decoded population", () => {
     });
 });
 describe("ordered borrowed buffers and occurrences", () => {
+  it("isolates empty owners and uneven views beyond 16-bit offsets", () => {
+    const empty = { ...owner([]), unitId: "empty" as IrUnitId };
+    const last = { ...owner([literal("original")]), unitId: "last" as IrUnitId };
+    const first = owner(
+      Array<IrInstr>(65536).fill({
+        kind: "const",
+        value: { kind: "i32", value: 1 },
+        result: asValueId(0),
+        resultType: { kind: "val", val: { kind: "i32" } },
+      }),
+    );
+    const { program, projection } = data([first, empty, last]);
+    const projected = { ...owner([literal("projected")]), unitId: last.unitId };
+    const runtime = {
+      ...projection,
+      prepared: { ...projection.prepared, functions: [owner([]), empty, projected] },
+    };
+    const demands = collect(freezePreparedIrRuntimeValue({ ...program, runtime: [runtime] }));
+    const index = indexNativeStringValueOwners(demands);
+    expect(index.ranges.get(first.unitId)).toEqual({ start: 0, projection: 65536, end: 65536 });
+    expect(index.ranges.get(empty.unitId)).toEqual({ start: 65536, projection: 65536, end: 65536 });
+    const rows = (id?: IrUnitId) => [...occurrencesOfKind(demands, ["string.const"], id)].map((r) => r.occurrence);
+    expect(rows()).toEqual([65536, 65537]);
+    expect(rows(last.unitId)).toEqual(rows());
+    expect(rows(empty.unitId)).toEqual([]);
+    expect(rows("absent" as IrUnitId)).toEqual([]);
+    const ambiguous = (): never => {
+      throw Error("mixed views");
+    };
+    for (const view of ["program", "projection"] as const) {
+      const def = indexNativeValueDefinitions(demands, index, last.unitId, view, ambiguous);
+      expect(def.get(asValueId(0))?.occurrence).toBe(view === "program" ? 65536 : 65537);
+    }
+  });
+  it("rejects interleaved owners, reversed views and missing ownership in replayed data", () => {
+    const a = owner([literal()]);
+    const b = { ...a, unitId: "other" as IrUnitId };
+    const census = collect(freezePreparedIrRuntimeValue(data([a, b]).program));
+    const rows = (id: IrUnitId) => [...occurrencesOfKind(census, ["string.const"], id)].map((r) => r.occurrence);
+    expect(rows(a.unitId)).toEqual([0, 1]);
+    expect(rows(b.unitId)).toEqual([2, 3]);
+    for (const bufferIndices of [
+      [0, 2, 1, 3],
+      [1, 0, 2, 3],
+      [0, 1, 2, 4],
+    ]) {
+      const occurrences = { ...census.occurrences, bufferIndices };
+      expect(() => indexNativeStringValueOwners({ ...census, occurrences })).toThrow("census owner or view");
+    }
+    expect(() => indexNativeStringValueOwners({ ...census, owners: [...census.owners, census.owners[0]!] })).toThrow(
+      "duplicate owner",
+    );
+  });
   it("retains a non-number intrinsic and its exact provider at every occurrence", () => {
     const provider = { kind: "callable", target: irRuntimeFuncRef("__extern_is_undefined") } as const;
     const instruction: IrInstrIntrinsic = {

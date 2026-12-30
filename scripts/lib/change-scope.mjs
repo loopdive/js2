@@ -45,6 +45,8 @@ function git(repoRoot, argv) {
   return execFileSync("git", argv, {
     cwd: repoRoot,
     encoding: "utf-8",
+    // Generated library sources exceed the 1 MiB default for git show.
+    maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "ignore"],
   });
 }
@@ -155,7 +157,8 @@ export function changedPaths(repoRoot, base, prefix) {
 export function baseBlob(repoRoot, base, path) {
   try {
     return git(repoRoot, ["show", `${base}:${path}`]);
-  } catch {
+  } catch (error) {
+    if (error.code === "ENOBUFS") throw error;
     return undefined;
   }
 }

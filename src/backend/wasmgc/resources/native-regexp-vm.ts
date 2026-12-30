@@ -60,14 +60,16 @@ export function declareNativeRegExpVmResources(
         ] satisfies NativeStringValueDeclaration[])),
     { key: frameKey, role: ["regexp-vm", "frame"], space: "type", shape: declareRegExpFrameType(wordKey) },
     { key: framesKey, role: ["regexp-vm", "frames"], space: "type", shape: declareRegExpFrameArrayType(frameKey) },
-    {
-      key: key + ":stack",
-      role: ["regexp-vm", "stack"],
-      space: "global",
-      name: "__re_stack_pool",
-      valueType: framesRef,
-      mutable: true,
-    },
+    ...["stack", "spare"].map(
+      (slot): NativeStringValueDeclaration => ({
+        key: key + ":" + slot,
+        role: ["regexp-vm", slot],
+        space: "global",
+        name: slot === "stack" ? "__re_stack_pool" : "__re_stack_spare",
+        valueType: framesRef,
+        mutable: true,
+      }),
+    ),
     {
       key: key + ":empty-captures",
       role: ["regexp-vm", "empty-captures"],
@@ -93,7 +95,7 @@ export function declareNativeRegExpVmResources(
     },
   ];
   const resources = declarations.filter(({ role: [, part] }) => {
-    if (part === "stack" || part === "run") return mode === "vm";
+    if (part === "stack" || part === "spare" || part === "run") return mode === "vm";
     if (part === "frame" || part === "frames" || part === "class-match") return mode !== "direct";
     return true;
   });
@@ -151,6 +153,7 @@ export function reserveNativeStaticRegExpVm(
     ? undefined
     : {
         stack: requireNativeDeclaredReservation(records, key + ":stack", "global"),
+        spare: requireNativeDeclaredReservation(records, key + ":spare", "global"),
         run: requireNativeDeclaredReservation(records, key + ":run", "function"),
       };
   const linear =
@@ -178,13 +181,14 @@ export function reserveNativeStaticRegExpVm(
       };
       linear?.fill({ ...shared, rangeFrames: true });
       if (vm) {
-        tx.fillGlobal(vm.stack, [{ op: "object.null", type: frames.typeIndex }]);
+        for (const slot of [vm.stack, vm.spare]) tx.fillGlobal(slot, [{ op: "object.null", type: frames.typeIndex }]);
         tx.fillFunction(
           vm.run,
           buildRegExpRunBody({
             ...shared,
             runFuncIdx: vm.run.handle,
             stackPoolGlobalIdx: tx.physicalIndex(vm.stack),
+            spareStackGlobalIdx: tx.physicalIndex(vm.spare),
             capsDummyGlobalIdx: tx.physicalIndex(emptyCaptures),
             reuseFrames: true,
             typedLocalJoins: true,
@@ -230,7 +234,7 @@ export function reserveNativeStaticRegExpVm(
       ...(borrowedWords ? [] : [words]),
       ...(withFrames ? [withFrames.frame, withFrames.frames] : []),
     ]),
-    globals: Object.freeze([...(vm ? [vm.stack] : []), emptyCaptures, ...(direct?.globals ?? [])]),
+    globals: Object.freeze([...(vm ? [vm.stack, vm.spare] : []), emptyCaptures, ...(direct?.globals ?? [])]),
     functions: Object.freeze([
       ...(withFrames ? [withFrames.classMatch] : []),
       ...(vm ? [vm.run] : []),

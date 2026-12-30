@@ -195,7 +195,7 @@ const elementAt = (place: number, index: number): ElementEntry => ({
   elemExprs: null,
 });
 
-/** The library as it is now, without its data and the start function that prepares it, and a module that exports the numbers it was loaded with. */
+/** Freeze the loaded globals. Initialization has already run against the host heap. */
 function constantsAndCode({ object, constants, variables }: LoadedLibrary, index: number): ParsedObject[] {
   const name = `constants ${index}`;
   const names = [...constants.keys()];
@@ -220,7 +220,11 @@ function constantsAndCode({ object, constants, variables }: LoadedLibrary, index
       imports,
       globals: object.globals.map((global, position) => ({ ...global, init: constant(variables[position]!.value) })),
       elements,
-      data: [],
+      // Active bytes are already in the heap. Keep passive segments at
+      // their original indices for memory.init and data.drop in SDK code.
+      data: object.data.some((segment) => !segment.target)
+        ? object.data.map((segment) => (segment.target ? { bytes: new Uint8Array(), offset: 0 } : segment))
+        : [],
       start: undefined,
     },
   ];

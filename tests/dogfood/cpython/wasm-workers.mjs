@@ -3,6 +3,7 @@
 // One CPython invocation. The supervisor stays outside Wasm so it can start a grandchild, report a trap
 // or stop all the workers even while the parent is blocked in pthread_join.
 import { Worker } from "node:worker_threads";
+import { observeSharedGrowth } from "../../../src/link/shared-growth.ts";
 import { interpreterMemory } from "../../../src/link/shared-snapshot.ts";
 import { MOST_THREADS } from "../../../src/shared/contracts/thread-host.ts";
 
@@ -10,8 +11,13 @@ const ENTRY = new URL("./wasm-worker.mjs", import.meta.url);
 
 /** Compile once for the suite. Each module starts in its own copy of the interpreter's heap. */
 export function wasmProgram(binary) {
-  const module = new WebAssembly.Module(binary);
   const shared = interpreterMemory(binary);
+  if (shared && shared.initial < shared.maximum) {
+    // Validate before introducing scratch locals, so an invalid local stays an error.
+    if (!WebAssembly.validate(binary)) throw new WebAssembly.CompileError("Invalid shared WASI program");
+    binary = observeSharedGrowth(binary);
+  }
+  const module = new WebAssembly.Module(binary);
   const spawn = WebAssembly.Module.imports(module).some(
     ({ module, name, kind }) => module === "wasi" && name === "thread-spawn" && kind === "function",
   );

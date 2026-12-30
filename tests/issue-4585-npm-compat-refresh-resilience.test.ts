@@ -62,12 +62,13 @@ describe("#4585 npm compatibility refresh resilience", () => {
     // the level that produced the artifact is known and recorded.
     expect(build).toContain("compileLane(lane.program");
     expect(build).toContain('unsupportedCode: "throw"');
-    expect(build).toContain("target: compileOptions.target");
+    expect(build).toContain("target: build.target");
     expect(build).toContain("optimizeStandaloneLaneBinary(build.binary");
     expect(build).toContain("requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL");
     expect(generator).toMatch(
-      /optimizationLevels:\s*\{\s*standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,\s*native: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,?\s*\}/,
+      /optimizationLevels:\s*\{\s*standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,\s*linear: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,\s*native: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,?\s*\}/,
     );
-    expect(build).toContain("NATIVE_COMPILE");
+    expect(generator).toContain("measureSharedTargets(group");
+    expect(generator).toContain("measureNativePackage(lane, binary)");
   });
 });

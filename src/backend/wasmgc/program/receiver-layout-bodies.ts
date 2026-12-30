@@ -68,6 +68,7 @@ export interface NativeReceiverSlots {
     /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
     readonly define?: number;
     readonly undefinedGlobal: number;
+    readonly objectPrototype?: number;
   };
   readonly recordsOnly?: boolean;
   /** (#9045) The places that make instances of sealed constructors, which are no records. */
@@ -120,6 +121,8 @@ export interface NativeReceiverSlots {
   readonly grow: number;
   /** (#10000) The copy of a whole table onto an object that has no property yet. */
   readonly copyOwn?: number;
+  /** Object.assign gathers entries in a fresh sequence of the property map type. */
+  readonly assignOwn?: number;
   readonly initializers: readonly number[];
   readonly arrays?: ArrayReadSlots & {
     readonly dense: DenseArrayTypes;

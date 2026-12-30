@@ -62,6 +62,7 @@ function expire() {
 
 /** What ends an operation of the system, with its frame (`completer`). Node calls these before the immediates. */
 const completions = [];
+let flushDestroyed;
 let immediate;
 function awaitImmediates() {
   // Not a timeout of 0, for which a host waits a whole millisecond.
@@ -73,7 +74,17 @@ const isImmediateAwaited = () => immediateInfo[REF_COUNT] > 0;
 function runImmediates() {
   immediate = undefined;
   // One at a time, as the program waits for the rest of them; those that come meanwhile have their turn later.
-  for (let count = completions.length; count > 0; count--) enterIn(...completions.shift());
+  for (let count = completions.length; count > 0; count--) {
+    enterIn(...completions.shift());
+    // Commands without the process entry still need the microtask checkpoint between I/O callbacks.
+    __js2wasm_run_jobs();
+  }
+  // Node drains destroy hooks after I/O and its jobs, before immediates and the next batch of I/O.
+  if (flushDestroyed) {
+    const flush = flushDestroyed;
+    flushDestroyed = undefined;
+    enterIn(undefined, flush);
+  }
   // Those the program does not wait for run too while it waits for something else.
   if (!isKept() && !isImmediateAwaited()) return;
   enter("processImmediate", () => {
@@ -102,7 +113,15 @@ Object.assign(module.exports, {
   setTimeout,
   /** For `entry.js`: whether the program goes on when its queues are empty. */
   isWaiting: () =>
-    (isAwaited && expiry !== Infinity) || completions.length > 0 || activeHandles.size > 0 || isImmediateAwaited(),
+    (isAwaited && expiry !== Infinity) ||
+    completions.length > 0 ||
+    !!flushDestroyed ||
+    activeHandles.size > 0 ||
+    isImmediateAwaited(),
+  afterPoll(flush) {
+    flushDestroyed = flush;
+    awaitImmediates();
+  },
   completer,
   /** Ends an operation that began now. */
   complete: (completion) => completer()(completion),

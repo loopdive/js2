@@ -141,3 +141,54 @@ Object.setPrototypeOf(a, new Proxy({run: minus}, {
 call(a); out += calls;`;
   await agreesWithNode(body, false, runnerOptions(), freshRealmOut);
 }, 180_000);
+
+const tableReads =
+  setup +
+  `
+function score(o) { return o.score; }
+function show(o) { out += String(score(o)) + ";"; }
+// key6575 and score have the same low 12 FNV-1a bits (0x095).
+var collision = {key6575: 99};
+collision.score = 13;
+show(collision);
+delete collision.key6575;
+show(collision);
+var x = {score: 41};
+for (var i = 0; i < ${reads}; i++) {
+  if (score(x) !== 41) throw i;
+  if (score(a) !== undefined) throw i;
+}
+x.score = null; show(x);
+for (var j = 0; j < 80; j++) x["key" + j] = j;
+x.score = x.key37; show(x);
+Object.setPrototypeOf(x, {score: 17});
+delete x.score; show(x);
+Object.defineProperty(x, "score", {
+  configurable: true, get() {
+    calls++; out += this === x;
+    Object.defineProperty(this, "score", {configurable: true, value: 42});
+    return 40;
+  }
+});
+show(x); show(x);
+a.score = 7; show(a);
+Object.defineProperty(a, "score", {
+  configurable: true, get() { calls++; throw this.f0; }
+});
+try { show(a); } catch (e) { out += e + ";"; }
+Object.defineProperty(a, "score", {value: 23}); show(a);
+show(new Proxy(x, { get(t, k, r) { calls++; return t[k] + 1; } }));
+out += calls;`;
+
+it("#10590 loads a live own entry and preserves wide and effectful misses", async () => {
+  const { count } = await measuredReads(tableReads, {
+    entered: /^__read_wide_key$/,
+    slow: /^__module_cold_chunk_wide_key$/,
+  });
+  expect(count("slow")).toBeGreaterThanOrEqual(reads);
+  expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(reads);
+}, 180_000);
+
+it("#10590 keeps literal table reads in agreement with Node in linear memory", async () => {
+  await agreesWithNode(tableReads, true, { ...runnerOptions(), target: "linear", backend: "linear" }, freshRealmOut);
+}, 180_000);

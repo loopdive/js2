@@ -8,8 +8,8 @@
 #include "files.h"
 #include "uuid.h"
 
-#ifdef Py_CAN_START_THREADS
-#error "Python.h advertises threads but the guest's pthread_create returns ENOSYS"
+#if defined(Py_CAN_START_THREADS) != defined(__wasm_atomics__)
+#error "Python's thread capability must match the WASI guest"
 #endif
 
 // Each additional builtin has exactly one C initializer and one Python name.

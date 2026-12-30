@@ -157,7 +157,10 @@ describe("#9476 the command", () => {
     });
   it("writes the report beside the module, unless told not to", async () => {
     const [silent, usual] = ["silent", "usual"].map((name) => join(folder, name)) as [string, string];
-    const [off, on] = await Promise.all([command("-o", silent, "--no-performance-report"), command("-o", usual)]);
+    const [off, on] = await Promise.all([
+      command("--standalone", "-o", silent, "--no-performance-report"),
+      command("--standalone", "-o", usual),
+    ]);
     expect([off.status, on.status]).toEqual([0, 0]);
     expect(existsSync(join(silent, "app.performance.json"))).toBe(false);
     expect(on.stdout).toMatch(

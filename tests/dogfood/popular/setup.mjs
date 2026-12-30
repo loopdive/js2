@@ -48,7 +48,8 @@ export function setupPopular(name) {
   if (!hasPopularEntry(name)) throw new Error("Unpinned package " + name);
   const root = installedRoot();
   const dir = join(root, "node_modules", name);
-  const meta = json(join(dir, "package.json"));
+  const manifest = readFileSync(join(dir, "package.json"), "utf8");
+  const meta = JSON.parse(manifest);
   const entryModule = entries[name];
   const entryModulePath = join(dir, entryModule);
   if (meta.name !== name || meta.version !== packages[name] || !existsSync(entryModulePath))
@@ -56,13 +57,22 @@ export function setupPopular(name) {
   // The ESM export of a dual package often has its own package.json in dist/esm.
   let scope = dirname(entryModulePath);
   while (scope !== dir && !existsSync(join(scope, "package.json"))) scope = dirname(scope);
-  const type = json(join(scope, "package.json")).type;
+  const type = scope === dir ? meta.type : json(join(scope, "package.json")).type;
   const shape = declarationsOnly(name)
     ? "declarations"
     : entryModule.endsWith(".mjs") || (type === "module" && !entryModule.endsWith(".cjs"))
       ? "esm-project"
       : "cjs-project";
+  // Materialize the install directory through its real package manifest.
+  const privateFs =
+    name === "find-up"
+      ? {
+          "/package.json": readFileSync(join(root, "package.json"), "utf8"),
+          [`/node_modules/${name}/package.json`]: manifest,
+        }
+      : undefined;
   return {
+    ...(privateFs && { privateFs }),
     root: dir,
     driverRoot: root,
     version: meta.version,

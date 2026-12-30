@@ -11,6 +11,7 @@
  * and a write calls a setter on it, or fails (§10.1.9.2 step 2.b). A
  * String object's index keys are virtual: the realm's own-property lookup answers them (#7350 B3c).
  */
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { literalStringText } from "../core/node-questions.js";
 import { probeElement, probeRead, type ReadProbe } from "./dynamic-read-probes.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
@@ -427,7 +428,13 @@ function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: Constan
   const ordinary: Arm = (r) => constantRead(b, { ...member, key }, name, r);
   const kinds = b.kindsOf(member.recv);
   let probe: ReadProbe;
-  if (NATIVE_STRING_METHOD_NAMES.has(name) && kinds.includes("string") && heldPrototype(b, "string") !== undefined) {
+  if (name === "isArray" && realmConstructorOf(member.recv, b.definitions)?.name === "Array" && !forcesMiss()) {
+    probe = "js.object.try-read-array-test";
+  } else if (
+    NATIVE_STRING_METHOD_NAMES.has(name) &&
+    kinds.includes("string") &&
+    heldPrototype(b, "string") !== undefined
+  ) {
     probe = "js.object.try-read-string-prototype-data";
   } else if (FUNCTION_PROTOTYPE_METHODS.some((method) => method === name) && kinds.includes("function")) {
     probe = "js.object.try-read-function-prototype-data";

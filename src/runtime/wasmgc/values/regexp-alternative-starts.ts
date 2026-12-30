@@ -46,7 +46,7 @@ export function alternativeStarts(
     mask,
     ranges,
   }: { cursor: number; resume: number; budget: number; mask: number; ranges: number },
-  mode: "search" | "lookahead",
+  mode: "search" | { outer: number },
 ): X {
   const word = (offset: number, at = read(cursor)) => programWord(type, program, at, offset);
   const target = (offset: number) => mul(word(offset), c(INSTR_WIDTH));
@@ -84,42 +84,48 @@ export function alternativeStarts(
   // a one-unit assertion with no captures or alternatives.
   const assertion = [
     ...check(target(1), 2 * INSTR_WIDTH - 1),
-    ...brIf("unknown", ne(word(0, target(1)), c(ReOp.CHAR))),
+    ...brIf("unknown", geU(word(0, target(1)), c(ReOp.CLASS + 1))),
     ...brIf("unknown", ne(word(INSTR_WIDTH, target(1)), c(ReOp.MATCH))),
   ];
   // A forward lookahead uses its mask only before the end of the subject.
   // A non-multiline end anchor cannot succeed there, so contributes no units.
   const consuming = if_(is(ReOp.CHAR), include(word(1)), takeClass);
-  const collect = mode === "lookahead" ? if_(is(ReOp.EOL), brIf("unknown", word(1)), consuming) : consuming;
-  // Follow the right spine of SPLITs. One saved right target suffices
-  // because a nested choice on the left cancels the entire filter.
+  const search = mode === "search";
+  const collect = search ? consuming : if_(is(ReOp.EOL), brIf("unknown", word(1)), consuming);
+  // Search keeps one pending right arm. At pattern compilation time a
+  // second local also handles a choice behind a one-unit assertion.
+  const pending = search ? resume : mode.outer;
+  const save = search ? [] : write(mode.outer, read(resume));
+  const pop = search ? write(resume, c(-1)) : [...write(resume, read(mode.outer)), ...write(mode.outer, c(-1))];
   return resolveLabels(
     block("finished", [
       ...block("unknown", [
         ...brIf("unknown", ne(word(0, entry), c(ReOp.SPLIT))),
         ...write(cursor, entry),
         ...write(resume, c(-1)),
-        ...write(budget, c(mode === "search" ? 16 : 64)),
+        ...(search ? [] : write(mode.outer, c(-1))),
+        ...write(budget, c(search ? 16 : 64)),
         ...write(mask, c(0)),
         ...loop("arm", [
           ...brIf("unknown", eqz(read(budget))),
           ...inc(budget, -1),
           ...check(read(cursor)),
           ...if_(is(ReOp.SPLIT), [
-            ...brIf("unknown", ne(read(resume), c(-1))),
+            ...brIf("unknown", ne(read(pending), c(-1))),
+            ...save,
             ...write(resume, target(2)),
             ...write(cursor, target(1)),
             ...br("arm"),
           ]),
-          ...if_(mode === "lookahead" ? is(ReOp.WBOUND) : or(is(ReOp.SAVE), is(ReOp.LOOKAROUND)), [
-            ...(mode === "search" ? if_(is(ReOp.LOOKAROUND), assertion) : []),
+          ...if_(or(is(search ? ReOp.SAVE : ReOp.WBOUND), is(ReOp.LOOKAROUND)), [
+            ...if_(is(ReOp.LOOKAROUND), assertion),
             ...inc(cursor, INSTR_WIDTH),
             ...br("arm"),
           ]),
           ...collect,
           ...if_(eq(read(resume), c(-1)), br("finished")),
           ...write(cursor, read(resume)),
-          ...write(resume, c(-1)),
+          ...pop,
           ...br("arm"),
         ]),
       ]),

@@ -55,13 +55,14 @@ try {
       console.error(target, name, row.status);
     }
     const result = summary(selected, rows);
-    const { testModules, prelinked } = program;
+    const { testModules, prelinked, tzdataVersion } = program;
     console.log(
       JSON.stringify({
         version: VERSION,
         engine: "embedded-cpython",
         target,
         testModules,
+        tzdataVersion,
         hashlibData: values["hashlib-data"] !== undefined,
         prelinked,
         timeout,

@@ -210,7 +210,7 @@ export function handleBridge(
   names: PreludeTarget["names"],
   texts: TextWay = "packs",
   callsMain = false,
-  requiredHandles?: ReadonlySet<string>,
+  component?: { handles: ReadonlySet<string>; extend: (helper: HelperWriter, forget: string) => string },
 ): HandleBridge {
   const sources = new BridgeSources();
   const program = JSON.stringify(specifiers.program);
@@ -228,9 +228,10 @@ export function handleBridge(
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
   const bridged = targets.filter(
-    (target) => target.mayAnswerOther || !takesOnlyNumbers(target) || requiredHandles?.has(target.exportName),
+    (target) => target.mayAnswerOther || !takesOnlyNumbers(target) || component?.handles.has(target.exportName),
   );
   if (bridged.length > 0) addValueFunctions(sources, bridged, names, texts);
+  if (component) sources.add(component.extend(sources.helper, FORGET));
   return sources.finish(specifiers.bridge, scalarExportSignatures(targets, bridged));
 }
 

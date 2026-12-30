@@ -182,7 +182,8 @@ os.close(fd)`;
     // WASI SDK's struct pollfd has an int and two shorts.
     const input = 1,
       output = 2,
-      hangup = 0x2000;
+      hangup = 0x2000,
+      invalid = 0x4000;
     function poll(fd: number, mode: number) {
       data.setInt32(8, fd, true);
       data.setInt16(12, mode, true);
@@ -201,5 +202,6 @@ os.close(fd)`;
     expect(poll(r, input)).toEqual([1, input | hangup]);
     expect(guest.read(r, pair, 1)).toBe(0);
     expect(guest.close(r)).toBe(0);
+    expect(poll(r, input)).toEqual([1, invalid]);
   });
 });
