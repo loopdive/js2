@@ -1203,14 +1203,21 @@ export function requireCompletedNativeRuntimeSlots(
   let next = 0;
   const take = (count: number) => indices.slice(next, (next += count));
   const functionIndices = take(functions.length);
+  const typeIndices = new Set(take(types.length));
+  const globalIndices = new Set(take(globals.length));
+  const intrinsics = Object.freeze(
+    take(sourceObjects.length).map((index, i) =>
+      Object.freeze({ feature: sourceObjects[i]!.feature, key: sourceObjects[i]!.key, index }),
+    ),
+  );
   const k = pack && owners.get(pack)?.kernel;
   const descriptorBodies =
     k && nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies).functions;
   const number = pack?.strings.number;
   const values = number?.values;
   const intrinsicIndices = (names: ReadonlySet<string>) =>
-    sourceObjects.filter(({ feature }) => names.has(feature)).map(({ token }) => tx.physicalIndex(token));
-  const intrinsicIndex = (name: NativeSourceObjectFeature): number | undefined => intrinsicIndices(new Set([name]))[0];
+    intrinsics.filter(({ feature }) => names.has(feature)).map(({ index }) => index);
+  const intrinsicIndex = (name: NativeSourceObjectFeature) => intrinsics.find(({ feature }) => name === feature)?.index;
   const create = intrinsicIndex("js.object.create-with-prototype");
   const fresh = intrinsicIndex(DISTINCT_RECORD_INITIALIZER);
   const literal = intrinsicIndex("js.object.create-default");
@@ -1264,6 +1271,7 @@ export function requireCompletedNativeRuntimeSlots(
           copyFour: intrinsicIndex("js.object.try-copy-four-own-data"),
           replace: intrinsicIndex("js.object.try-replace-data-pair"),
           fieldRead: intrinsicIndex("js.object.try-element-field-read"),
+          isProxy: intrinsicIndex("js.object.is-proxy"),
           ownElements: { keys: ownElements("keys"), values: ownElements("values") },
           set,
           define: element,
@@ -1446,12 +1454,8 @@ export function requireCompletedNativeRuntimeSlots(
     functions: Object.freeze(
       functions.map((token, i) => Object.freeze({ index: functionIndices[i]!, key: token.key })),
     ),
-    types: new Set(take(types.length)),
-    globals: new Set(take(globals.length)),
-    sourceObjects: Object.freeze(
-      take(sourceObjects.length).map((index, i) =>
-        Object.freeze({ feature: sourceObjects[i]!.feature, key: sourceObjects[i]!.key, index }),
-      ),
-    ),
+    types: typeIndices,
+    globals: globalIndices,
+    sourceObjects: intrinsics,
   });
 }
