@@ -17,7 +17,6 @@ it("loads Node object URLs for global calls without a node: import", async () =>
     platform: "node",
     target: "wasi",
     ir: true,
-    emitWat: false,
     performanceReport: false,
     skipSemanticDiagnostics: true,
   });
@@ -100,7 +99,6 @@ it.each(["wasi", "linear"] as const)(
       platform: "node",
       target,
       ir: true,
-      emitWat: false,
       performanceReport: false,
       skipSemanticDiagnostics: true,
     });

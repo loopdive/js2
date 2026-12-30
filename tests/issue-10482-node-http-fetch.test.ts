@@ -63,7 +63,6 @@ it.each(["wasi", "linear"] as const)(
       platform: "node",
       target,
       ir: true,
-      emitWat: false,
       performanceReport: false,
       skipSemanticDiagnostics: true,
     });
