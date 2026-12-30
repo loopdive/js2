@@ -10,7 +10,7 @@ import { readCustomSections } from "../emit/wasm-sections.js";
 import { ByteReader } from "./byte-reader.js";
 import { emitLinked, linkedExports } from "./emit.js";
 import { IMPORT_SPACES, layoutModules } from "./layout.js";
-import { type ElementEntry, type ParsedObject, parseObject } from "./reader.js";
+import { type ElementEntry, type ParsedObject, type TypeSection, parseObject } from "./reader.js";
 import { resolveSymbols } from "./resolver.js";
 
 /** The module that libraries are loaded into, which exports what they can use. */
@@ -20,6 +20,8 @@ export interface LibraryHost {
   readonly table: WebAssembly.Table;
   allocate(size: number): number;
 }
+
+type SelectFunction = (name: string, type: TypeSection) => boolean;
 
 interface LoadedLibrary {
   readonly object: ParsedObject;
@@ -49,8 +51,8 @@ export class SharedLibraries {
     for (let place = 1; place < host.table.length; place++) this.places.set(host.table.get(place), place);
   }
 
-  /** Answers the place in the host's table of the function that the library exports as `entry`. */
-  load(name: string, bytes: Uint8Array, entry: string): number {
+  /** Keep a table address for each selected function, including after the snapshot is restored. */
+  load(name: string, bytes: Uint8Array, select: SelectFunction): ReadonlyMap<string, number> {
     const { memory, table } = this.host;
     const object = this.withOwnFunctions(parseObject(name, bytes));
     const size = sizeOf(bytes, name);
@@ -80,7 +82,18 @@ export class SharedLibraries {
       (exports[step] as (() => void) | undefined)?.();
     const variables = object.globals.map((_, index) => exports[variableName(index)] as WebAssembly.Global);
     this.loaded.push({ object, constants, variables });
-    return this.place(exports[entry] as () => void, entry, object);
+    return this.placeExports(object, exports, select);
+  }
+
+  private placeExports(object: ParsedObject, exports: WebAssembly.Exports, select: SelectFunction) {
+    const entries = new Map<string, number>();
+    const first = object.imports.filter(({ kind }) => kind === FUNCTION).length;
+    for (const { name: symbol, kind, index } of object.exports) {
+      if (kind !== FUNCTION || index < first) continue;
+      const type = object.types[object.functions[index - first]!.typeIdx]!;
+      if (select(symbol, type)) entries.set(symbol, this.place(exports[symbol] as () => void, symbol, object));
+    }
+    return entries;
   }
 
   /** `module`, which the host runs, with the code of all libraries. Their data is in its memory only. */
@@ -182,7 +195,7 @@ const elementAt = (place: number, index: number): ElementEntry => ({
   elemExprs: null,
 });
 
-/** The library as it is now, without its data and the start function that prepares it, and a module that exports the numbers it was loaded with. */
+/** Freeze the loaded globals. Initialization has already run against the host heap. */
 function constantsAndCode({ object, constants, variables }: LoadedLibrary, index: number): ParsedObject[] {
   const name = `constants ${index}`;
   const names = [...constants.keys()];
@@ -207,7 +220,11 @@ function constantsAndCode({ object, constants, variables }: LoadedLibrary, index
       imports,
       globals: object.globals.map((global, position) => ({ ...global, init: constant(variables[position]!.value) })),
       elements,
-      data: [],
+      // Active bytes are already in the heap. Keep passive segments at
+      // their original indices for memory.init and data.drop in SDK code.
+      data: object.data.some((segment) => !segment.target)
+        ? object.data.map((segment) => (segment.target ? { bytes: new Uint8Array(), offset: 0 } : segment))
+        : [],
       start: undefined,
     },
   ];

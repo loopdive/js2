@@ -254,15 +254,7 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
 
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
 const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonly LibraryFile[]): OwnPart => ({
-  texts: [
-    // `runtime/loader.js` calls these when their modules load. The cutter ignores absent modules.
-    {
-      name: "loader",
-      text: `requireBuiltin("internal/util/debuglog").initializeDebugEnv;
-             requireBuiltin("internal/url").installObjectURLMethods;`,
-    },
-    ...parts.map((name) => ({ name, text: library.runtime(name)! })),
-  ],
+  texts: parts.map((name) => ({ name, text: library.runtime(name)! })),
   process: library.runtime("process")!,
   bindingNames: library.bindingNames(),
   binding(name) {

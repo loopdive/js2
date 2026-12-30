@@ -53,6 +53,13 @@ const CONTRACTS = [
   ["js.object.delete", [REF, REF], [BOOL]],
   // (#7377) EnumerateObjectProperties as a snapshot list, the list's length and its key at an index
   ["js.object.for-in-keys", [REF], [REF]],
+  ["js.object.try-count-truthy", [REF], [{ kind: "val", val: { kind: "i32" } }]],
+  [
+    "js.object.try-joined-key-length",
+    [REF, { kind: "val", val: { kind: "i32" } }],
+    [{ kind: "val", val: { kind: "i32" } }],
+  ],
+  ["js.object.try-joined-keys", [REF, REF, { kind: "val", val: { kind: "i32" } }], [REF]],
   ["js.object.key-list-create", [], [REF]],
   ["js.object.key-list-push", [REF, REF], []],
   ["js.object.key-list-length", [REF], [{ kind: "val", val: { kind: "i32" } }]],

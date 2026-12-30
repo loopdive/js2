@@ -4,7 +4,7 @@ title: "Tell a Claude session when a workflow turns red on main"
 status: done
 sprint: current
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 completed: 2026-12-28
 priority: high
 horizon: s
@@ -56,3 +56,18 @@ workflow):
 
 `issue-tests` raises none because it has not been green in that time. Such a run can be handed over by hand: start the
 workflow with its `run_id`.
+
+## Follow-up of 2026-12-29: judge the job, not the run
+
+Of the first three alarms for a turn to red, all three compared a red run with a "green" one that had skipped the
+failed job, so checks that had long been red looked new:
+
+- [CI, `root-suite / issue-tests-gate`](https://github.com/loopdive/js2/actions/runs/52461924136): red before; the
+  green run 52452527722 skipped `root-suite`.
+- Refresh npm-compat, `typescript` (runs 52470508473 and 52508359114): red since 2026-12-27; the runs in between only
+  planned the matrix.
+
+Plan and result: `newlyRed` in `scripts/main-red-alarm.mjs` builds the history of each failed job from the runs that
+ran it, and asks the unchanged `greenBefore` about that. A job without any history raises the alarm too, so a new or
+renamed job is heard. The comment names the last green run for each job. Replayed on those three runs, it raises no
+alarm; `tests/issue-10391-main-red-alarm.test.ts` covers the rule.

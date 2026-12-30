@@ -7,6 +7,7 @@
 // that kind takes its block from. The list goes through the count of the header, which nothing reads in a record.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
+import { AdjacentBlocks } from "./adjacent-blocks.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import type { FreeRecords } from "./free-records.js";
@@ -24,12 +25,14 @@ import {
   type SequenceLayout,
   store,
 } from "./record-layout.js";
+import { copyUnits } from "./short-unit-copy.js";
 import { addressOf } from "./weak-records.js";
 
 /** The most fields one function gets: with an address that is 1,000 parameters, above which V8 refuses a module. */
 const MAX_FIELDS = 999;
 
 export class Heap {
+  readonly adjacent: AdjacentBlocks;
   readonly #sink: ModuleSink;
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
@@ -45,6 +48,7 @@ export class Heap {
     allocator: BumpAllocator,
     free: FreeRecords,
   ) {
+    this.adjacent = new AdjacentBlocks(sink, allocator);
     this.#sink = sink;
     this.#types = types;
     this.#layouts = layouts;
@@ -53,21 +57,17 @@ export class Heap {
     this.#free = free;
   }
 
-  /** `[payload bytes] -> []`: a new block of `type` in `address`, its header written but for the length of a sequence. */
-  #block(type: number, address: number): Instr[] {
-    return [
-      call(this.#allocator.allocate),
-      set(address),
-      ...header(address, HEADER_TYPE, [i32(this.#types.range(type).first)]),
-    ];
+  #tag(type: number, address: number) {
+    return header(address, HEADER_TYPE, [i32(this.#types.range(type).first)]);
+  }
+
+  #fresh(type: number, address: number) {
+    return [call(this.#allocator.allocate), set(address), ...this.#tag(type, address)];
   }
 
   /** `[fields…] -> [address]`. */
   record(type: number): Instr[] {
-    return this.#record(`__new_${type}`, type, (address) => [
-      i32(this.#layouts.record(type).size),
-      ...this.#block(type, address),
-    ]);
+    return this.#record(`__new_${type}`, type);
   }
 
   /** The same in the block of a record that is no longer in use, where there is one. */
@@ -78,13 +78,13 @@ export class Heap {
       tee(address),
       when(
         [...headerWord(address, HEADER_COUNT), ...load({ ...HEADER_COUNT, offset: 0 }), free.write],
-        [i32(this.#layouts.record(type).size), ...this.#block(type, address)],
+        [i32(this.#layouts.record(type).size), ...this.#fresh(type, address)],
       ),
     ]);
   }
 
-  /** `block` puts the address of a block of `type` in the local. */
-  #record(name: string, type: number, block: (address: number) => Instr[]): Instr[] {
+  /** Only a temporary record supplies its own way to acquire the payload address. */
+  #record(name: string, type: number, block?: (address: number) => Instr[]): Instr[] {
     const params = this.#types.record(type).fields.map((field) => this.#types.carrier(field.type));
     // The last fields are on top of the stack, so they come first.
     let first = Math.max(0, params.length - MAX_FIELDS);
@@ -103,18 +103,21 @@ export class Heap {
     type: number,
     params: ValType[],
     first: number,
-    block: (address: number) => Instr[],
+    block?: (address: number) => Instr[],
   ): number {
     const address = params.length;
-    return this.#sink.helper(name, params, [I32], [I32], () => {
-      const { words } = this.#layouts.record(type);
-      return [
-        ...block(address),
-        ...header(address, HEADER_COUNT, [i32(1)]),
-        ...words.flatMap(({ offset, value }) => [get(address), i32(value), ...store({ storage: "i32", offset })]),
-        ...this.#storeFields(type, first, address),
-      ];
-    });
+    const { size, words } = this.#layouts.record(type);
+    const fields = () => [
+      ...header(address, HEADER_COUNT, [i32(1)]),
+      ...words.flatMap(({ offset, value }) => [get(address), i32(value), ...store({ storage: "i32", offset })]),
+      ...this.#storeFields(type, first, address),
+    ];
+    const index = this.#sink.helper(name, params, [I32], [I32], () => [
+      ...(block ? block(address) : [i32(size), ...this.#fresh(type, address)]),
+      ...fields(),
+    ]);
+    if (!block && !first) this.adjacent.register(index, size, params, () => [...this.#tag(type, address), ...fields()]);
+    return index;
   }
 
   /** The `code` of a tidy function, and the memory it allocated goes. The local `start` is for its beginning. */
@@ -216,25 +219,33 @@ export class Heap {
   /** `[length] -> [address]`: every element is zero. */
   zeroed(type: number): number {
     const [length, address] = [0, 1];
-    return this.#sink.helper(`__new_${type}`, [I32], [I32], [I32], () => {
-      const { elements, elementSize, length: lengthField, longest } = this.#layouts.sequence(type);
-      const inHeader = lengthField === HEADER_COUNT;
-      return [
-        get(length),
-        i32(longest),
-        op("i32.gt_u"),
-        trapIf(),
-        get(length),
-        i32(elementSize),
-        op("i32.mul"),
-        i32(elements.offset),
-        op("i32.add"),
-        ...this.#block(type, address),
-        ...header(address, HEADER_COUNT, [inHeader ? get(length) : i32(1)]),
-        ...(inHeader ? [] : [get(address), get(length), ...store(lengthField)]),
-        get(address),
-      ];
-    });
+    const { elements, elementSize, length: lengthField, longest } = this.#layouts.sequence(type);
+    const inHeader = lengthField === HEADER_COUNT;
+    const fields = () => [
+      ...header(address, HEADER_COUNT, [inHeader ? get(length) : i32(1)]),
+      ...(inHeader ? [] : [get(address), get(length), ...store(lengthField)]),
+      get(address),
+    ];
+    const index = this.#sink.helper(`__new_${type}`, [I32], [I32], [I32], () => [
+      get(length),
+      i32(longest),
+      op("i32.gt_u"),
+      trapIf(),
+      get(length),
+      i32(elementSize),
+      op("i32.mul"),
+      i32(elements.offset),
+      op("i32.add"),
+      ...this.#fresh(type, address),
+      ...fields(),
+    ]);
+    this.adjacent.register(
+      index,
+      (n) => (n >= 0 && n <= longest ? n * elementSize + elements.offset : undefined),
+      [I32],
+      () => [...this.#tag(type, address), ...fields()],
+    );
+    return index;
   }
 
   /** `[sequence, start, value, count] -> []`. */
@@ -273,10 +284,9 @@ export class Heap {
         : []),
       ...elementAddress(target, targetStart, layouts.to),
       ...elementAddress(source, sourceStart, layouts.from),
-      get(count),
-      i32(layouts.to.elementSize),
-      op("i32.mul"),
-      op("memory.copy"),
+      ...(layouts.to.elements.storage === "i16"
+        ? copyUnits(targetStart, sourceStart, count)
+        : [get(count), i32(layouts.to.elementSize), op("i32.mul"), op("memory.copy")]),
     ]);
   }
 }

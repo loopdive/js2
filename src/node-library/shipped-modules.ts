@@ -4,18 +4,29 @@ import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { ts } from "../ts-api.js";
 import type { ProvidedModule } from "./provided-modules.js";
 
+/** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
+const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set([
+  "child_process",
+  ...FILE_MODULES,
+  "cluster",
+  "http",
+  "net",
+  "test",
+]);
+
 /** Node's modules that a program can import, by the names their import has without `node:`. */
 export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "assert",
   "assert/strict",
   "async_hooks",
   "buffer",
+  "child_process",
   "constants",
   "crypto",
   "diagnostics_channel",
   "events",
-  "fs",
-  "fs/promises",
+  ...FILE_MODULES,
   "http",
   "net",
   "os",
@@ -45,10 +56,6 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "cluster",
 ]);
 
-/** A standalone graph can explicitly accept storage that lasts only for the life of its instance. */
-const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
-const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, "cluster", "http", "net", "test"]);
-
 /** Those that Node knows only by their name with `node:`. */
 const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);
 
@@ -57,9 +64,11 @@ export function shippedModule(
   specifier: string,
   hasSystem: boolean,
   privateFs: NodeImportOptions["privateFs"] = false,
+  forNode = false,
 ): string | undefined {
   const id = specifier.replace(/^node:/, "");
   if (id === specifier && WITH_SCHEME.has(id)) return undefined;
+  if (forNode && id === "child_process") return id;
   if (privateFs && FILE_MODULES.has(id)) return id;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }

@@ -3,8 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { basename } from "node:path";
-import type { ClangTool, LlvmObjects } from "./clang.js";
+import { type ClangTool, type LlvmObjects, isClangDriver } from "./clang.js";
 
 /** One store per version of the compiler that produces LLVM. */
 export interface NativeObjectStore {
@@ -18,7 +17,7 @@ const digest = (key: string, data: Uint8Array) => createHash("sha256").update(ke
  * A custom CC command may depend on other files. Leave such builds uncached. */
 function identify(tool: ClangTool): string | undefined {
   const { compiler, flags } = tool;
-  if (!/^(?:clang|cc)(?:-\d+)?(?:\.exe)?$/i.test(basename(compiler))) return undefined;
+  if (!isClangDriver(compiler)) return undefined;
   const { status, stderr } = spawnSync(compiler, [...flags, "-###", "-x", "ir", "-", "-o", "-"], { encoding: "utf8" });
   if (status !== 0) return undefined;
   const executable = /^\s*"([^"]+)" "-cc1" /m.exec(stderr)?.[1];

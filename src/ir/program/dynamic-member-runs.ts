@@ -6,7 +6,8 @@ import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
-import { repeatedElementReads } from "./repeated-element-reads.js";
+import { loopReadPairs } from "./loop-read-pairs.js";
+import { joinsTruthyKeys } from "./joined-keys.js";
 import { indexedWord } from "./indexed-word.js";
 import { guardedStringScan } from "./guarded-string-scans.js";
 import { atPlaceOf } from "./expansion-places.js";
@@ -94,7 +95,7 @@ function literalArrayReads(
 /** Record initializers delimit runs. Within a run, isolate single-use literals before grouping adjacent ordinary accesses. */
 export function memberBuffers(
   fn: IrFunction,
-  b: MemberAccessBuilders,
+  b: MemberAccessBuilders & { readonly foldLiteralEdits: boolean },
   lower: (instr: IrInstr) => IrInstr[],
   group: boolean | undefined,
   {
@@ -114,10 +115,14 @@ export function memberBuffers(
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const synchronous = !suspendsFunction(fn);
   const inLoops = synchronous && !b.guardsKeys && loopReads.size > 0;
-  const expand = inLoops ? repeatedElementReads(b, isLoopIndex, lower) : lower;
-  const one = (instr: IrInstr) => {
+  const expand = inLoops ? loopReadPairs(b, isLoopIndex, lower) : lower;
+  const one = (instr: IrInstr): IrInstr[] => {
     const ordinary = expand(instr);
     if (!synchronous || instr.kind !== "for.loop") return ordinary;
+    if (inLoops && ordinary.length === 1 && ordinary[0]?.kind === "for.loop") {
+      const separator = joinsTruthyKeys(instr, b.definitions);
+      if (separator !== undefined && !forcesMiss()) return [{ ...ordinary[0], joinsTruthyKeys: separator }];
+    }
     return (
       indexedWord(fn, instr, b, ordinary) ?? guardedStringScan(instr, b, parameters, useCounts, ordinary) ?? ordinary
     );
@@ -130,5 +135,6 @@ export function memberBuffers(
       ? fixedMemberPairs(b, choices, loopReads, useCounts, isCallee, slot, ordinary)
       : ordinary;
   const lowerRun = readsLiteral && synchronous ? literalArrayReads(b, choices, useCounts, isCallee, pairs) : pairs;
-  return (buffer) => legalizeFreshOrdinaryRecordWrites(buffer, b.definitions, b.fresh, lowerRun);
+  return (buffer) =>
+    legalizeFreshOrdinaryRecordWrites(buffer, b.definitions, b.fresh, lowerRun, synchronous && b.foldLiteralEdits);
 }

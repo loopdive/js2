@@ -13,6 +13,7 @@ import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";
+import { COMPONENT_INVOKE } from "../shared/contracts/value-bridge-abi.js";
 import { DOM_BUFFER } from "../shared/contracts/direct-dom.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
 import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
@@ -108,7 +109,7 @@ type LoweringOptions = PreparedProfileOptions & Pick<CompileOptions, "prefer" | 
 
 /** Whether what the program calls may call it in turn, before it answers. */
 const hasNestedCalls = (program: NeutralProgram): boolean =>
-  [PAGE_EXCHANGE, ENGINE].some((contract) => askedPosition(program, contract) !== undefined);
+  [PAGE_EXCHANGE, ENGINE, COMPONENT_INVOKE].some((contract) => askedPosition(program, contract) !== undefined);
 
 interface LinearLowering {
   readonly start?: StartModule;
@@ -244,9 +245,9 @@ export function lowerPreparedProgram(
   const keepsPositions = options.sourceMap === true;
   const lowerToGc = (neutral: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
     const code = toGcModule(neutral);
-    const lowered = start ? evaluateStartup(code, start) : code;
     // Another module that is joined with this one has data of its own, or none.
-    return separate ? lowered : withStoredTexts(lowered, lowered !== code);
+    const lowered = start ? evaluateStartup(code, start, separate ? undefined : withStoredTexts) : code;
+    return separate || lowered !== code ? lowered : withStoredTexts(code, false);
   };
   // (#10080) The passes know functions by the shape of their code, and a frame is as large as its locals.
   const overflow = program.stackOverflow;

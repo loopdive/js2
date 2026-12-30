@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** CPython running inside of the compiler (`scripts/cpython-interpreter/`), up to the point where a program goes on. */
+import { TYPE } from "../../emit/opcodes.js";
 import { interpreterMemory, type SharedImport } from "../../link/shared-snapshot.js";
 import { SharedLibraries } from "../../link/shared-libraries.js";
 import { withStoredMemory } from "../../link/stored-memory.js";
@@ -16,10 +17,10 @@ interface InterpreterExports {
   readonly memory: WebAssembly.Memory;
   _initialize(): void;
   readonly __indirect_function_table: WebAssembly.Table;
-  js2_add_extension(name: number, initialize: number): void;
+  js2_add_initializer(file: number, name: number, address: number): number;
   js2_start(): void;
   js2_allocate(size: number): number;
-  js2_add_file(name: number, nameLength: number, data: number, size: number): void;
+  js2_add_file(name: number, nameLength: number, data: number, size: number): number;
   js2_file_at(place: number): number;
   js2_run(code: number): number;
   js2_set_main(name: number): void;
@@ -70,11 +71,9 @@ export class RunningInterpreter {
 
   /**
    * Only for the interpreter as it was built, whose files are there by then. `extensions`: the parts of packages in C, by
-   * the name of their module.
+   * their file path in the guest.
    */
   start(extensions: ReadonlyMap<string, Uint8Array>): void {
-    if (extensions.size && this.shared)
-      throw new Error("Threaded Python does not support dynamically linked C extensions");
     this.exports._initialize();
     if (extensions.size) this.loadExtensions(extensions);
     this.exports.js2_start();
@@ -82,25 +81,42 @@ export class RunningInterpreter {
 
   private loadExtensions(extensions: ReadonlyMap<string, Uint8Array>): void {
     const { memory, __indirect_function_table: table, js2_allocate: allocate } = this.exports;
+    if (!table) throw new Error("Python needs a function table for dynamically linked extensions");
     this.libraries = new SharedLibraries({
       exports: this.exports as unknown as WebAssembly.Exports,
       memory,
       table,
       allocate,
     });
-    for (const [name, library] of extensions) {
-      const place = this.libraries.load(name, library, `PyInit_${name.slice(name.lastIndexOf(".") + 1)}`);
-      this.exports.js2_add_extension(this.bytes(utf8.encode(name)), place);
-    }
+    for (const [path, library] of extensions) this.addExtension(this.libraries, path, library);
+  }
+
+  /** CPython selects the entry point from the requested module name, which may differ from the filename. */
+  private addExtension(libraries: SharedLibraries, path: string, library: Uint8Array): void {
+    const entries = libraries.load(path, library, (symbol, { params, results }) => {
+      if (!/^PyInitU?_.+$/u.test(symbol) || symbol.includes("\0")) return false;
+      if (params.length || results.length !== 1 || results[0] !== TYPE.i32)
+        throw new Error(`${path}: ${symbol} must take no arguments and return a Python object pointer`);
+      return true;
+    });
+    const file = this.install(path, library).file;
+    for (const [symbol, address] of entries)
+      if (!this.exports.js2_add_initializer(file, this.bytes(utf8.encode(symbol)), address))
+        throw new Error(`Could not register ${symbol} for ${path}`);
   }
 
   /** The address of the file's contents, also in a snapshot taken before the program runs. */
   addFile(name: string, contents: Uint8Array): number {
+    return this.install(name, contents).address;
+  }
+
+  /** The file identity survives path changes. The compiler also needs direct access to some file contents. */
+  private install(name: string, contents: Uint8Array): { file: number; address: number } {
     const path = utf8.encode(name);
     const at = this.bytes(path);
     const address = this.bytes(contents);
-    this.exports.js2_add_file(at, path.length, address, contents.length);
-    return address;
+    const file = this.exports.js2_add_file(at, path.length, address, contents.length);
+    return { file, address };
   }
 
   /** The file that the module runs when its host starts it. */
@@ -144,13 +160,16 @@ export class RunningInterpreter {
 
   /** A module that goes on from here. */
   stored(): Uint8Array {
+    // Linking can move the memory import behind the function imports.
+    const module = this.libraries?.joinedTo(this.module) ?? this.module;
+    const memory = module === this.module ? this.shared : interpreterMemory(module);
     // Allocating the permanent word may grow memory. Take the view afterwards.
-    const shared = this.shared && {
-      ...this.shared,
-      guard: (this.guard ??= this.shared.previous?.guard ?? this.exports.js2_allocate(4) >>> 0),
+    const shared = memory && {
+      ...memory,
+      guard: (this.guard ??= memory.previous?.guard ?? this.exports.js2_allocate(4) >>> 0),
     };
     return withStoredMemory(
-      this.libraries?.joinedTo(this.module) ?? this.module,
+      module,
       new Uint8Array(this.exports.memory.buffer),
       STACK_SIZE,
       (name) => EXPORTS_OF_A_PROGRAM.test(name),

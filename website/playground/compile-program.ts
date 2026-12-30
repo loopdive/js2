@@ -15,5 +15,5 @@ export const compileProgram = (
   options: CompileOptions,
 ): Promise<CompileResult> =>
   isLoneScript(sources, entry)
-    ? compiler.compile(sources[entry]!, options)
+    ? compiler.compile(sources[entry]!, { jsHost: true, ...options })
     : compiler.compileMulti({ ...sources }, entry, options);

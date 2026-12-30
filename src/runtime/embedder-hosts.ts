@@ -49,6 +49,8 @@ export function hostService(
       });
     case "random_bits":
       return createRandomHost();
+    case "js_host":
+      throw new TypeError("JS host imports need a named binding");
     case "direct_intl":
       throw new TypeError("Direct Intl imports need a named binding");
     case "direct_dom":

@@ -14,7 +14,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../core/nodes.js";
-import { isPlainCarrier } from "../core/node-questions.js";
+import { calledIntrinsic, isPlainCarrier } from "../core/node-questions.js";
 import type { IrType } from "../core/types.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
 import { Part } from "../packed/fixed-parts.js";
@@ -22,7 +22,8 @@ import { operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
+import { SHARED_OBJECT_OPERATION } from "./dynamic-object-operations.js";
+import { isArrayLiteralCall, isRuntimeCall } from "./dynamic-realm-calls.js";
 import {
   admittedKinds,
   carrierKindOf,
@@ -178,6 +179,17 @@ function slotNodes(graph: KindGraph, offset: number, fresh: () => number) {
 
 /** What the definition alone says about a value. */
 function definedFact({ types, definitions, prepared, made }: FlowBody, i: IrInstr): Fact | undefined {
+  // Both for-in snapshots spell indices as strings. proxyForInKeys filters own symbols
+  // before appending the prototype's for-in snapshot. Other key lists can hold symbols.
+  if (i.kind === "call" && calledIntrinsic(i) === "js.object.key-list-get") {
+    const keys = definitions.get(i.args[0]!);
+    if (
+      keys &&
+      (calledIntrinsic(keys) === "js.object.for-in-keys" ||
+        isRuntimeCall(keys, SHARED_OBJECT_OPERATION.helperOf("for-in-keys")))
+    )
+      return onlyKind.string;
+  }
   if (prepared) return preparedValueFact(i, definitions);
   const projected = functionValueOperand(i);
   const kind =
