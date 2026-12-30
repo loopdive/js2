@@ -4,7 +4,14 @@
  * compiler asked TypeScript's inference before (`checker/value-types.ts`).
  */
 import type { FoundType, FoundTypes } from "../../shared/found-types.js";
-import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
+import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
+import {
+  type IdentifierWrite,
+  identifierValueSymbol,
+  identifierWritesOf,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
 import { isFunctionConstructor, referencesOwnNewTarget } from "../../shared/new-target-reads.js";
 import { ts } from "../../ts-api.js";
@@ -25,7 +32,11 @@ import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
 import { isToNumericOperation } from "../analysis/operand-admissibility.js";
-import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
+import {
+  isInitializedInModule,
+  literalBindingType,
+  preparedOtherWrites,
+} from "../modules/module-binding-script-var.js";
 import { irFunctionBodyReturnsValue, returnedExpressions } from "./function-body-shape.js";
 import { isDeclaredNumber } from "./number-parameters.js";
 
@@ -193,4 +204,60 @@ function annotatedPrimitive(node: ts.Node): string | undefined {
   if (!ts.isParameter(node)) return undefined;
   if (isDeclaredNumber(node)) return "number";
   return node.type?.kind === ts.SyntaxKind.StringKeyword ? "string" : undefined;
+}
+
+/**
+ * A private module lexical initialized to a literal has that type at every successful read if
+ * nothing writes its name. The read still needs its usual initialization proof or TDZ check.
+ * Let the first other question pay for the file's object flow, once, including a failed analysis.
+ */
+export function moduleTypes(
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  analyze: () => KnownTypes | undefined,
+): FoundTypes {
+  const literals = privateLiterals(source, checker);
+  if (!literals.size) return foundTypes(analyze(), checker);
+  let complete: FoundTypes | undefined;
+  const all = () => (complete ??= foundTypes(analyze(), checker));
+  const local = (node: ts.Expression) => {
+    if (!ts.isIdentifier(node) || !isValueReference(node)) return undefined;
+    const declaration = identifierValueSymbol(checker, node)?.valueDeclaration;
+    return declaration && literals.get(declaration);
+  };
+  return {
+    ofDeclaration: (declaration) => literals.get(declaration) ?? all().ofDeclaration(declaration),
+    ofValue: (node) => local(node) ?? all().ofValue(node),
+    ofResult: (fn) => all().ofResult(fn),
+    holderOf: (node) => all().holderOf(node),
+    membersOf: (receiver, key) => all().membersOf(receiver, key),
+  };
+}
+
+function privateLiterals(source: ts.SourceFile, checker: ts.TypeChecker): Map<ts.Declaration, FoundType> {
+  const literals = new Map<ts.Declaration, FoundType>();
+  const byName = new Map<string, ts.VariableDeclaration>();
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement) || !isLetOrConstDeclarationList(statement.declarationList)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      const type = literalBindingType(declaration);
+      if (!type || !ts.isIdentifier(declaration.name) || !isInitializedInModule(declaration, checker)) continue;
+      byName.set(declaration.name.text, declaration);
+      literals.set(declaration, type);
+    }
+  }
+  // Even a write in a parameter default can reach past a body-local var. Count all stores by
+  // spelling to rule them out. Reads above still have to resolve to the exact declaration.
+  const exclude = (name: string) => {
+    const declaration = byName.get(name);
+    if (declaration) literals.delete(declaration);
+  };
+  const visit = (node: ts.Node): void => {
+    if (!literals.size) return;
+    if (ts.isExportSpecifier(node)) exclude((node.propertyName ?? node.name).text);
+    for (const { target } of identifierWritesOf(node)) exclude(target.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return literals;
 }

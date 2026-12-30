@@ -105,6 +105,8 @@ export interface ProgramObjectFacts {
   /** (#10174) Whether the program's own code leaves the methods of `String.prototype` as they are. */
   readonly keepsStringMethods?: boolean;
   readonly objectMethods?: { readonly keys: boolean; readonly ownPropertyCalls: boolean };
+  /** Whether even computed stores and calls leave the console methods alone. */
+  readonly keepsConsoleMethods?: boolean;
 }
 
 type WholeProgramInput = Pick<
@@ -164,6 +166,7 @@ export function programObjectFacts(
             builtIns.keepsMethods("Object.prototype." + name, ["call"]),
         ),
     },
+    keepsConsoleMethods: builtIns.keepsMethods("console"),
   };
   if (!known.hasLayouts) return uses;
   const isVector = typedArrayVectors(checker, sourceFiles, program.entry);

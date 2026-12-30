@@ -7,10 +7,9 @@ import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { EQUALITY_OPERATORS, isUnshadowedUndefined, NEGATED_EQUALITIES } from "../../../shared/ambient-intrinsics.js";
 import { ts as api } from "../../../ts-api.js";
-import { leavesEarly } from "../../control-flow/jumps.js";
 import { canBeFalsy, isNullish, isPrimitive, join, keep, type Known, type Type, UNDEFINED } from "./known.js";
 import { runsApart } from "./start-up.js";
-import type { Tested } from "./tested-names.js";
+import type { PriorTests, Tested } from "./tested-names.js";
 
 const { SyntaxKind } = api;
 
@@ -39,7 +38,10 @@ export class TestedValues {
   hasAll = false;
 
   /** `declarationOf`: the declaration of what a name means, where it gives the variable its only value. */
-  constructor(private readonly declarationOf: (name: ts.Identifier) => ts.Declaration | undefined) {}
+  constructor(
+    private readonly prior: PriorTests,
+    private readonly declarationOf: (name: ts.Identifier) => ts.Declaration | undefined,
+  ) {}
 
   /** What is left of `value`, all that the variable can be, where `name` reads it. `tests`: those of `typeof` (#10164). */
   at(name: ts.Identifier, value: Known, tests: readonly Tested[]): Known {
@@ -63,7 +65,7 @@ export class TestedValues {
   #find(name: ts.Identifier): Finding[] {
     const declaration = this.declarationOf(name);
     if (!declaration) return [];
-    return [...passedBefore(name)]
+    return [...passedBefore(this.prior, name)]
       .filter(({ condition }) => api.isParameter(declaration) || condition.pos >= declaration.end)
       .flatMap(({ condition, holds }) => this.#told(condition, holds, declaration));
   }
@@ -97,7 +99,7 @@ function nullishOf(node: ts.Expression): "null" | "undefined" | undefined {
 }
 
 /** The conditions that code around `node`, or a statement before it that would have left, has asked in the same run. */
-function* passedBefore(node: ts.Node): Generator<Passed> {
+function* passedBefore(prior: PriorTests, node: ts.Node): Generator<Passed> {
   for (let at = node, { parent } = at; parent && !runsApart(parent); at = parent, { parent } = at) {
     if (api.isIfStatement(parent) && at !== parent.expression)
       yield { condition: parent.expression, holds: at === parent.thenStatement };
@@ -107,17 +109,9 @@ function* passedBefore(node: ts.Node): Generator<Passed> {
       const { kind } = parent.operatorToken;
       const isAnd = kind === SyntaxKind.AmpersandAmpersandToken;
       if (isAnd || kind === SyntaxKind.BarBarToken) yield { condition: parent.left, holds: isAnd };
-    } else if (api.isBlock(parent)) yield* leftBefore(parent.statements, at);
-  }
-}
-
-/** `if (c) return;` among the statements before `end`. */
-function* leftBefore(statements: readonly ts.Node[], end: ts.Node): Generator<Passed> {
-  for (const statement of statements) {
-    if (statement === end) return;
-    if (!api.isIfStatement(statement)) continue;
-    const { expression: condition, thenStatement, elseStatement } = statement;
-    if (leavesEarly(thenStatement)) yield { condition, holds: false };
-    else if (elseStatement && leavesEarly(elseStatement)) yield { condition, holds: true };
+    } else if (api.isBlock(parent)) {
+      const { exits, end } = prior.exitsBefore(parent, at);
+      for (let i = 0; i < end; i++) yield exits[i]!;
+    }
   }
 }

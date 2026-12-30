@@ -141,8 +141,8 @@ import { unlistedProperties } from "../../runtime/contracts/realm-unlisted-membe
 import { REALM_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
-const propertiesOf = (intrinsicIds: readonly string[]): readonly NativeRealmProperty[] =>
-  NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => intrinsicIds.includes(id)).flatMap(({ properties }) => properties);
+const ROWS = new Map(NATIVE_REALM_CATALOG.intrinsics.map((row) => [row.id, row]));
+const propertiesOf = (id: string): readonly NativeRealmProperty[] => ROWS.get(id)?.properties ?? [];
 const stringKeys = (properties: readonly NativeRealmProperty[]): ReadonlySet<string> =>
   new Set(properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : [])));
 
@@ -285,7 +285,7 @@ export interface RealmObject {
 }
 const realmObject = (name: string, family: RealmObject["family"]): RealmObject => {
   const id = intrinsicId(name);
-  const row = NATIVE_REALM_CATALOG.intrinsics.find((candidate) => candidate.id === id)!;
+  const row = ROWS.get(id)!;
   const methods = [...stringKeys(row.properties.filter((p) => p.kind === "data" && p.value.kind === "intrinsic"))];
   const modelled = row.initialStringKeys ? undefined : row.identityOnly?.filter((key) => methods.includes(key));
   return { name, id, family, methods, modelled };
@@ -578,10 +578,8 @@ export function identityOnlyKeyRefusal(ctor: RealmConstructor, key: string): str
  */
 export function nativeConstantStatic(name: string, key: string): number | undefined {
   const ctor = realmConstructorId(name);
-  const row = NATIVE_REALM_CATALOG.intrinsics.find(({ id }) => id === ctor?.id);
-  const property = (row && modelledRow(row))?.properties.find(
-    (own) => own.key.kind === "string" && own.key.value === key,
-  );
+  const property =
+    ctor && modelledRow(ctor)?.properties.find((own) => own.key.kind === "string" && own.key.value === key);
   return property?.kind === "data" && property.value.kind === "number" && !property.writable && !property.configurable
     ? property.value.value
     : undefined;
@@ -692,9 +690,19 @@ export const OBJECT_OF_PRIMITIVE = {
 /** (#7354 P1, G1) The realm's selector of the built-in function object `id` (`js.object.intrinsic`). */
 export { realmIntrinsicSelector } from "../../runtime/contracts/native-realm-catalog.js";
 
-/** The string keys the catalog gives the named intrinsics (Annex B members included). */
-export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet<string> {
-  return stringKeys(propertiesOf(intrinsicIds));
+const memberKeys = new Map<string, ReadonlySet<string>>();
+/** The string keys the catalog gives the named intrinsics, in catalog order (Annex B members included). */
+export function realmStringKeys(...ids: readonly string[]): ReadonlySet<string> {
+  if (ids.length !== 1)
+    return stringKeys(
+      NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => ids.includes(id)).flatMap((row) => row.properties),
+    );
+  const id = ids[0]!;
+  const keys = memberKeys.get(id);
+  if (keys) return keys;
+  const names = stringKeys(propertiesOf(id));
+  if (ROWS.has(id)) memberKeys.set(id, names);
+  return names;
 }
 
 /**
@@ -850,8 +858,8 @@ export const inheritedGlobalKey = (name: string): boolean =>
   !isProvidedGlobalName(name) &&
   !REALM_GLOBAL_NAMES.has(name);
 
-const accessorKeys = (...intrinsicIds: readonly string[]): ReadonlySet<string> =>
-  stringKeys(propertiesOf(intrinsicIds).filter((property) => property.kind === "accessor"));
+const accessorKeys = (id: string): ReadonlySet<string> =>
+  stringKeys(propertiesOf(id).filter((property) => property.kind === "accessor"));
 
 /** (#7354 M1, C6) The string keys `Object.prototype` holds as accessor properties (Annex B.2.2.1 `__proto__`). */
 export const OBJECT_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Object.prototype%");
@@ -868,10 +876,10 @@ export { SLOPPY_FUNCTION_OWN_CALLER_KEY };
 /** The keys of the realm object `object` whose value is a member of a family (`member`), seeded with the family. */
 const familyKeys = (
   object: string,
-  member = (id: string) => NATIVE_REALM_CATALOG.intrinsics.some((row) => row.heldWith !== undefined && row.id === id),
+  member = (id: string) => ROWS.get(id)?.heldWith !== undefined,
 ): ReadonlySet<string> =>
   stringKeys(
-    propertiesOf([object]).filter(
+    propertiesOf(object).filter(
       (property) => property.kind === "data" && property.value.kind === "intrinsic" && member(property.value.id),
     ),
   );

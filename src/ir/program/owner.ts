@@ -19,12 +19,13 @@ export const preparedIrProgramOwner = (input: OwnedUnits, unitId: IrUnitId): Pre
 
 /** (#8962) `preparedIrProgramOwner` for a pass that asks about every unit of `input`. */
 export function preparedIrProgramOwners(input: OwnedUnits): (unitId: IrUnitId) => PreparedIrProgramOwner | undefined {
-  const { allUnits, terminalUnits } = input.inventory;
+  const { allUnits, terminalUnits, sources } = input.inventory;
+  const sourceKeys = new Map(sources.map((source) => [source.id, source.sourceKey]));
   const ownerIds = new Map([...allUnits, ...input.derivedUnits].map((unit) => [unit.id, unit.terminalOwnerId]));
   const terminals = new Map(terminalUnits.map((unit) => [unit.id, unit]));
   return (unitId) => {
     const owner = terminals.get(ownerIds.get(unitId) ?? unitId);
-    return owner && ownerAt(input.inventory, owner.id, owner);
+    return owner && locatedOwner(sourceKeys.get(owner.sourceId), owner.id, owner);
   };
 }
 
@@ -49,11 +50,19 @@ export function ownerAt<U extends IrUnitId | null>(
   location: PreparedIrSourceLocation,
 ): FailureOwner<U> | undefined {
   const sourceRecord = inventory.sources.find((record) => record.id === location.sourceId);
-  if (!sourceRecord) return undefined;
+  return locatedOwner(sourceRecord?.sourceKey, unitId, location);
+}
+
+function locatedOwner<U extends IrUnitId | null>(
+  sourceFile: string | undefined,
+  unitId: U,
+  location: PreparedIrSourceLocation,
+): FailureOwner<U> | undefined {
+  if (sourceFile === undefined) return undefined;
   const { sourceId, line, column, declarationStart, declarationEnd } = location;
   return Object.freeze({
     unitId,
-    sourceFile: sourceRecord.sourceKey,
+    sourceFile,
     location: Object.freeze({ sourceId, line, column, declarationStart, declarationEnd }),
   });
 }

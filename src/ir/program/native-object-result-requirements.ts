@@ -254,7 +254,7 @@ function calculate(source: NativeSourceClosureRequirements, access: NativeObject
       const types = preparedValueTypes(fn),
         definitions = objectResultDefinitions(access.demands, index, owner.unitId, view);
       const population: { get: number | undefined; resultType: IrType | null }[] = [];
-      const rows = occurrencesOfKind(access.demands, INTENT_KINDS, owner.unitId);
+      const rows = occurrencesOfKind(access.demands, INTENT_KINDS, owner.unitId, index);
       for (const { occurrence, bufferIndex, instruction } of rows) {
         const buffer = access.demands.buffers[bufferIndex]!;
         if (buffer.view !== view || !nativeValueBufferSelected(index, buffer)) continue;

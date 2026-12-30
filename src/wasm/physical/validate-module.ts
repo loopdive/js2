@@ -20,7 +20,15 @@ import type { TypeDef, FuncTypeDef, ImportDesc, WasmExport } from "../model/modu
 import type { PackedStorage } from "./packed-code.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { STABLE_FUNC_BASE } from "./function-handles.js";
-import { indexPhysicalTypes, physicalTypeDefinition, planPhysicalTypeSection } from "./type-layout.js";
+import {
+  indexPhysicalTypes,
+  isExtensible,
+  physicalTypeDefinition,
+  planPhysicalTypeSection,
+  supertypeOf,
+  type PhysicalTypeEntry,
+  type PhysicalTypeTable,
+} from "./type-layout.js";
 import { PreparedIrProgramInvariantError } from "../../shared/contracts/prepared-ir-program-errors.js";
 
 type FlatType = Exclude<TypeDef, { kind: "rec" }>;
@@ -71,27 +79,21 @@ function assertValue(typeAt: TypeLookup, value: ValType): void {
 export const assertPhysicalValue = (module: PhysicalModuleStorage<unknown>, value: ValType): void =>
   assertValue((index) => physicalTypeDefinition(module.types, index), value);
 
-/** Match emitted finality, including implicit final plain types and rec/sub wrappers. */
-export function assertPhysicalFinalParents(types: readonly TypeDef[]): void {
-  const entries = indexPhysicalTypes(types).entries;
-  for (const { definition } of entries) {
-    const parentIndex =
-      definition.kind === "sub"
-        ? definition.superType
-        : definition.kind === "struct"
-          ? definition.superTypeIdx
-          : undefined;
+/** A group can contain its own parents. Remember only coordinates beyond it until another
+ * reservation supplies them. The closing resource check reads every live definition again. */
+export function assertPhysicalFinalParents(
+  entries: readonly PhysicalTypeEntry[],
+  from = 0,
+  forward?: Set<number>,
+): void {
+  for (let i = from; i < entries.length; i++) {
+    const { definition } = entries[i]!;
+    if (forward?.delete(i) && !isExtensible(definition)) fail(`cannot extend final parent type ${i}`);
+    const parentIndex = supertypeOf(definition);
     if (parentIndex === undefined || parentIndex === null || parentIndex === -1) continue;
     const parent = entries[parentIndex]?.definition;
-    // Forward coordinates may still be unresolved during reservation; the resource check rejects them.
-    if (!parent) continue;
-    const final =
-      parent.kind === "sub"
-        ? !!parent.final
-        : parent.kind === "struct"
-          ? parent.superTypeIdx === undefined || !!parent.final
-          : true;
-    if (final) fail(`cannot extend final parent type ${parentIndex}`);
+    if (!parent) forward?.add(parentIndex);
+    else if (!isExtensible(parent)) fail(`cannot extend final parent type ${parentIndex}`);
   }
 }
 
@@ -122,23 +124,23 @@ function assertType(typeAt: TypeLookup, type: TypeDef): void {
   }
 }
 
-function assertCanonicalGroup(module: PhysicalModuleStorage<unknown>): void {
+function assertCanonicalGroup(module: PhysicalModuleStorage<unknown>, table: PhysicalTypeTable): void {
   const group = module.canonicalRuntimeRecGroup;
   if (group === undefined) return;
-  const count = indexPhysicalTypes(module.types).entries.length;
+  const count = table.entries.length;
   checkIndex(group.start, count, "canonical rec-group start");
   checkIndex(group.end, count, "canonical rec-group end");
   if (group.end < group.start || !Number.isInteger(group.abiVersion) || group.abiVersion < 1)
     fail("invalid canonical runtime rec-group descriptor");
-  planPhysicalTypeSection(indexPhysicalTypes(module.types), [[group.start, group.end]]);
+  planPhysicalTypeSection(table, [[group.start, group.end]]);
 }
 
 /** Every type, import, function, global, tag, table, memory and data declaration resolves. */
-export function assertPhysicalResources(module: PhysicalModuleStorage<unknown>): void {
-  assertCanonicalGroup(module);
-  assertPhysicalFinalParents(module.types);
+export function assertPhysicalResources(module: PhysicalModuleStorage<unknown>): TypeLookup {
   const table = indexPhysicalTypes(module.types);
-  const typeAt: TypeLookup = (index) => table.entries[index]?.definition;
+  assertCanonicalGroup(module, table);
+  assertPhysicalFinalParents(table.entries);
+  const typeAt: TypeLookup = (index) => (Number.isInteger(index) ? table.entries[index]?.definition : undefined);
   const signatureAt = (index: number) => signatureOf(typeAt(index), index);
   for (const type of module.types) assertType(typeAt, type);
   planPhysicalTypeSection(table);
@@ -174,6 +176,7 @@ export function assertPhysicalResources(module: PhysicalModuleStorage<unknown>):
       if (!Number.isInteger(data.offset) || data.offset < 0) fail("invalid active data offset");
     }
   }
+  return typeAt;
 }
 
 export function physicalFunctionIndex(module: FunctionSpace, handle: FuncHandle): number {
@@ -207,24 +210,17 @@ export const rowCallMatcher = (module: PackedStorage) => {
   return (row: number, target: number | undefined): boolean => target !== undefined && callee(row) === target;
 };
 
-/** Shared by neutral object operations and their WasmGC forms. */
-function declaredType(
-  module: PhysicalModuleStorage<unknown>,
-  op: LoweredInstr["op"],
-  index: number,
-  kind?: FlatType["kind"],
-) {
-  const type = physicalType(module, index);
-  if (kind && type.kind !== kind) fail(`wrong resource kind for ${op}`);
-  return type;
-}
-
-function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: LoweredInstr): void {
+function assertObjectOperation(typeAt: TypeLookup, instr: LoweredInstr): void {
+  const declared = (type: number, kind: FlatType["kind"]) => {
+    const found = unwrapped(typeAt(type), type);
+    if (found.kind !== kind) fail(`wrong resource kind for ${instr.op}`);
+    return found;
+  };
   switch (instr.op) {
     case "record.new":
     case "record.get":
     case "record.set": {
-      const record = declaredType(module, instr.op, instr.type, "struct");
+      const record = declared(instr.type, "struct");
       if (instr.op !== "record.new" && record.kind === "struct")
         checkIndex(instr.field, record.fields.length, "record field");
       break;
@@ -240,20 +236,20 @@ function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: Lo
     case "sequence.fill":
     case "sequence.scan":
     case "sequence.matches":
-      declaredType(module, instr.op, instr.type, "array");
+      declared(instr.type, "array");
       break;
     case "sequence.copy":
-      declaredType(module, instr.op, instr.to, "array");
-      declaredType(module, instr.op, instr.from, "array");
+      declared(instr.to, "array");
+      declared(instr.from, "array");
       break;
     case "object.is":
     case "object.as":
     case "object.null":
-      if (instr.type !== undefined && !UNDECLARED_OBJECTS.has(instr.type)) physicalType(module, instr.type);
+      if (instr.type !== undefined && !UNDECLARED_OBJECTS.has(instr.type)) unwrapped(typeAt(instr.type), instr.type);
       break;
     case "function.call":
     case "function.tail_call":
-      declaredType(module, instr.op, instr.type, "func");
+      declared(instr.type, "func");
   }
 }
 
@@ -262,30 +258,35 @@ export function assertPhysicalInstructions(
   module: PhysicalModuleStorage<unknown>,
   body: readonly LoweredInstr[],
   refTargets?: Set<number>,
+  typeAt: TypeLookup = (index) => physicalTypeDefinition(module.types, index),
 ): void {
   for (const instr of body) {
-    assertObjectOperation(module, instr);
+    assertObjectOperation(typeAt, instr);
     if (instr.op === "function.value") refTargets?.add(physicalFunctionIndex(module, instr.function));
     if ("funcIdx" in instr) {
       const index = physicalFunctionIndex(module, instr.funcIdx);
       if (instr.op === "ref.func") refTargets?.add(index);
     }
     if ("typeIdx" in instr && !(ABSTRACT_HEAP_OPS.has(instr.op) && ABSTRACT_HEAP_TYPES.has(instr.typeIdx))) {
-      const kind = instr.op.startsWith("struct.") ? "struct" : instr.op.startsWith("array.") ? "array" : undefined;
-      const type = declaredType(module, instr.op, instr.typeIdx, kind);
+      const type = unwrapped(typeAt(instr.typeIdx), instr.typeIdx);
+      if (
+        (instr.op.startsWith("struct.") && type.kind !== "struct") ||
+        (instr.op.startsWith("array.") && type.kind !== "array")
+      )
+        fail(`wrong resource kind for ${instr.op}`);
       if (
         instr.op === "call_indirect" ||
         instr.op === "return_call_indirect" ||
         instr.op === "call_ref" ||
         instr.op === "return_call_ref"
       )
-        physicalFunctionType(module, instr.typeIdx);
+        signatureOf(type, instr.typeIdx);
       if ("fieldIdx" in instr && type.kind === "struct") checkIndex(instr.fieldIdx, type.fields.length, "struct field");
     }
     if (instr.op === "array.copy") {
       if (
-        physicalType(module, instr.dstTypeIdx).kind !== "array" ||
-        physicalType(module, instr.srcTypeIdx).kind !== "array"
+        unwrapped(typeAt(instr.dstTypeIdx), instr.dstTypeIdx).kind !== "array" ||
+        unwrapped(typeAt(instr.srcTypeIdx), instr.srcTypeIdx).kind !== "array"
       )
         fail("array.copy requires array types");
     }
@@ -297,13 +298,13 @@ export function assertPhysicalInstructions(
     if (instr.op.startsWith("memory.") || "align" in instr)
       checkIndex(0, importCount(module, "memory") + module.memories.length, "memory");
     if ("blockType" in instr) {
-      if (instr.blockType.kind === "val") assertPhysicalValue(module, instr.blockType.type);
-      if (instr.blockType.kind === "type") physicalFunctionType(module, instr.blockType.typeIdx);
+      if (instr.blockType.kind === "val") assertValue(typeAt, instr.blockType.type);
+      if (instr.blockType.kind === "type") signatureOf(typeAt(instr.blockType.typeIdx), instr.blockType.typeIdx);
     }
-    if ("body" in instr) assertPhysicalInstructions(module, instr.body, refTargets);
+    if ("body" in instr) assertPhysicalInstructions(module, instr.body, refTargets, typeAt);
     if (instr.op === "if") {
-      assertPhysicalInstructions(module, instr.then, refTargets);
-      if (instr.else) assertPhysicalInstructions(module, instr.else, refTargets);
+      assertPhysicalInstructions(module, instr.then, refTargets, typeAt);
+      if (instr.else) assertPhysicalInstructions(module, instr.else, refTargets, typeAt);
     }
     if (instr.op === "try" || instr.op === "try_table") {
       for (const clause of instr.catches) {
@@ -311,9 +312,9 @@ export function assertPhysicalInstructions(
           checkIndex(clause.tagIdx, importCount(module, "tag") + module.tags.length, "catch tag");
         else if ("kind" in clause && (clause.kind === "catch" || clause.kind === "catch_ref"))
           fail("tagged catch has no tag");
-        if ("body" in clause) assertPhysicalInstructions(module, clause.body, refTargets);
+        if ("body" in clause) assertPhysicalInstructions(module, clause.body, refTargets, typeAt);
       }
-      if (instr.op === "try" && instr.catchAll) assertPhysicalInstructions(module, instr.catchAll, refTargets);
+      if (instr.op === "try" && instr.catchAll) assertPhysicalInstructions(module, instr.catchAll, refTargets, typeAt);
     }
   }
 }
@@ -385,11 +386,11 @@ function assertStart(module: PhysicalModuleStorage<unknown>): void {
 
 /** Stage 4 entry: the finished module's every index resolves; exports are unique; the start function is `() -> ()`. */
 export function assertPhysicalModule(module: PhysicalModuleStorage<LoweredInstr>): void {
-  assertPhysicalResources(module);
+  const typeAt = assertPhysicalResources(module);
   const used = module.functions.map((fn) => {
-    for (const local of fn.locals) assertPhysicalValue(module, local.type);
+    for (const local of fn.locals) assertValue(typeAt, local.type);
     const targets = new Set<number>();
-    assertPhysicalInstructions(module, fn.body, targets);
+    assertPhysicalInstructions(module, fn.body, targets, typeAt);
     return [fn.name, targets] as const;
   });
   assertDeclaredFunctionReferences(module, used);

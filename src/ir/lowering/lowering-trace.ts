@@ -88,6 +88,10 @@ class LoweringTrace {
     this.options.observeStringMethods?.(places);
   }
 
+  get recording(): boolean {
+    return this.running;
+  }
+
   get placesCode(): boolean {
     return this.options.placesCode === true;
   }

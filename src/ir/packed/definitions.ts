@@ -111,7 +111,7 @@ export class Definitions {
   /** The number that a constant is; a truth value is 0 or 1. NaN for any other value. */
   constantOf(value: IrValueId): number {
     const part = this.#part[value] ?? NONE;
-    return part === NONE ? NaN : this.#parts.constant[part]!;
+    return part === NONE ? NaN : this.#parts.constantOf(part);
   }
 
   /** The instruction that defines `value`, as an object. */

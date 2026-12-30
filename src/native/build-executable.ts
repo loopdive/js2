@@ -23,6 +23,12 @@ import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
 import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { sharedBytesModule } from "./shared-bytes-module.js";
 import { threadWaitC } from "./thread-wait-c.js";
+import { execFile } from "node:child_process";
+import { availableParallelism } from "node:os";
+import { type DriverAnswer, nativeLevel, objectFlags, nativeToolchain } from "./clang.js";
+import type { BodyTranslation } from "./command-bodies.js";
+import { commandSources } from "./command-sources.js";
+import { nativeObjects, type ObjectTask } from "./object-store.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WASI_THREADS_C } from "./wasi-threads-c.js";
@@ -106,14 +112,19 @@ function programParts(
   system: string,
   main: ProgramMain = COMMAND,
   { webgpu, library }: Pick<NativeOptions, "webgpu" | "library"> = {},
+  translate?: BodyTranslation,
 ) {
-  const module = translateModule(binary, main.entries, system, library?.module);
-  const text = wholeModule(module);
+  const module = translateModule(binary, main.entries, system, library?.module, translate);
+  const parts =
+    system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
+      ? { "program.ll": wholeModule(module) }
+      : commandSources(module);
+  const text = Object.values(parts).join("\n");
   const threaded = !!module.workers;
   const forks = text.includes("@js2_ask_threads(");
   if (threaded && forks) throw new NativeBuildError("cannot fork process workers in a program with WASI threads");
   const threads = forks ? nativeThreads(binary, system) : undefined;
-  const modules = { "program.ll": text, ...threads?.modules };
+  const modules = { ...parts, ...threads?.modules };
   const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
   const shares = threads !== undefined || text.includes(`@${SHARED_BYTES_PREFIX}`);
   const direct = uses("declare i32 @js2_atomic_");
@@ -147,7 +158,90 @@ function programParts(
  * Writes `binary`, which keeps its objects in linear memory, as a program for this machine. It is a WASI command unless
  * `main` starts it in another way.
  */
-export function buildExecutable(
+export function buildExecutable(binary: Uint8Array, output: string, options: NativeOptions = {}, main = COMMAND) {
+  if (main !== COMMAND || !independent(binary, options)) return standardBuild(binary, output, options, main);
+  const build = executable(binary, output, options, main);
+  try {
+    const plan = build.objects();
+    if (plan) {
+      for (const task of plan.pending) {
+        run(build.compiler, task.args);
+        task.save();
+      }
+    }
+    return build.link(plan?.inputs(plan.runtime()));
+  } finally {
+    build.dispose();
+  }
+}
+
+/** Build the independent LLVM parts beside the runtime. Never link or remove the folder while clang is writing. */
+export async function buildCommand(binary: Uint8Array, output: string, options: NativeOptions, answer?: DriverAnswer) {
+  // Reserve a processor for the runtime and the driver. On larger hosts
+  // schedule up to two waves of three inputs together, independent of how
+  // the command was partitioned or which of its objects were restored.
+  const available = availableParallelism();
+  const limit = Math.min(available - 1, 6, Math.max(3, Math.floor(available / 2)));
+  if (!independent(binary, options)) {
+    const build = prepare(binary, output, options, COMMAND);
+    try {
+      if (options.train || !options.objects || options.library || !isClangDriver(build.compiler))
+        return build.link(build.inputs());
+      const runtime = build.runtime();
+      let files: string[];
+      try {
+        files = build.inputs(true);
+      } finally {
+        await runtime;
+      }
+      return build.link(files);
+    } finally {
+      build.clean();
+    }
+  }
+  if (!options.objects || limit < 1) return buildExecutable(binary, output, options);
+  const build = executable(binary, output, options, COMMAND, answer);
+  try {
+    const plan = build.objects();
+    if (!plan) return build.link();
+    let next = 0;
+    const workers = Array.from({ length: Math.min(limit, plan.pending.length) }, async () => {
+      while (next < plan.pending.length) await compileObject(build.compiler, plan.pending[next++]!);
+    });
+    const [runtime, ...compiled] = await Promise.allSettled([Promise.resolve().then(plan.runtime), ...workers]);
+    for (const answer of compiled) if (answer.status === "rejected") throw answer.reason;
+    if (runtime.status === "rejected") throw runtime.reason;
+    return build.link(plan.inputs(runtime.value));
+  } finally {
+    build.dispose();
+  }
+}
+
+// Only the one-command driver that answered the object-cache query can have outstanding work.
+async function compileObject(compiler: string, task: ObjectTask) {
+  await new Promise<void>((resolve, reject) => {
+    execFile(compiler, task.args, (error, _stdout, stderr) => {
+      if (!error) resolve();
+      else if (typeof error.code === "number")
+        reject(new NativeBuildError(`${compiler} failed:\n${stderr.slice(0, 4000)}`));
+      else reject(new NativeBuildError(`cannot run ${compiler}: ${error.message}`));
+    });
+  });
+  task.save();
+}
+
+// WASI workers need separate C sources and thread flags. An incidental match just uses the full driver.
+function independent(binary: Uint8Array, options: NativeOptions) {
+  return (
+    !options.train &&
+    options.optimize !== false &&
+    !options.library &&
+    !options.webgpu &&
+    !Buffer.from(binary.buffer, binary.byteOffset, binary.length).includes("thread-spawn")
+  );
+}
+
+function standardBuild(
   binary: Uint8Array,
   output: string,
   options: NativeOptions = {},
@@ -156,26 +250,6 @@ export function buildExecutable(
   const build = prepare(binary, output, options, main);
   try {
     return build.link(build.inputs());
-  } finally {
-    build.clean();
-  }
-}
-
-/** Compile the runtime while the CLI prepares LLVM objects. Both jobs must finish before cleanup. */
-export async function buildCommand(binary: Uint8Array, output: string, options: NativeOptions) {
-  const build = prepare(binary, output, options, COMMAND);
-  try {
-    // Without an object store a single driver invocation avoids two extra clang launches.
-    if (options.train || !options.objects || options.library || !isClangDriver(build.compiler))
-      return build.link(build.inputs());
-    const runtime = build.runtime();
-    let files: string[];
-    try {
-      files = build.inputs(true);
-    } finally {
-      await runtime;
-    }
-    return build.link(files);
   } finally {
     build.clean();
   }
@@ -191,6 +265,7 @@ function prepare(binary: Uint8Array, output: string, options: NativeOptions, mai
     train,
     optimize = true,
   } = options;
+
   if (existsSync(output) && statSync(output).isDirectory())
     throw new NativeBuildError(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
@@ -269,6 +344,55 @@ function nativeInput(source: string, name: string, text: string, cache?: LlvmObj
     cache.write(text, name, readFileSync(object));
   }
   return object;
+}
+function executable(
+  binary: Uint8Array,
+  output: string,
+  { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu, library, objects }: NativeOptions = {},
+  main: ProgramMain = COMMAND,
+  answer?: DriverAnswer,
+) {
+  if (existsSync(output) && statSync(output).isDirectory())
+    throw new NativeBuildError(
+      `the program cannot be written: ${output} is a directory. Choose another one with --out`,
+    );
+  const { compiler, system, invocation } = nativeToolchain(
+    wanted,
+    cpu,
+    !!objects && main === COMMAND && !webgpu && !library,
+    answer,
+  );
+  const sources = (translate?: BodyTranslation) => nativeSources(binary, system, main, { webgpu, library }, translate);
+  // Beside the result, so that it appears there finished or not at all.
+  // The macOS linker signs the file under its temporary name. Keep the process id out of the signature.
+  const folder = mkdtempSync(join(dirname(resolve(output)), ".js2-native-"));
+  const unfinished = join(folder, "program");
+  return {
+    compiler,
+    objects: () =>
+      objects && invocation
+        ? nativeObjects(
+            { compiler, invocation, flags: objectFlags(cpu), folder, store: objects, output },
+            binary,
+            sources,
+          )
+        : undefined,
+    link(compiled?: string[]) {
+      const flags = [nativeLevel, ...(webgpu ? webgpuFlags(webgpu, system) : [])];
+      const inputs =
+        compiled ??
+        Object.entries(sources()).map(([name, part]) => {
+          const path = join(folder, name);
+          writeFileSync(path, part);
+          return path;
+        });
+      inputs.push(...(library?.link ?? []));
+      runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);
+      renameSync(unfinished, output);
+      return { compiler };
+    },
+    dispose: () => rmSync(folder, { recursive: true, force: true }),
+  };
 }
 
 const cpuFlags = (cpu: string, quiet = true) => [...(quiet ? ["-w"] : []), ...FLAGS, `${PROCESSOR_FLAG}=${cpu}`];

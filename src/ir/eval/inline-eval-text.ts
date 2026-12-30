@@ -58,6 +58,10 @@ import { runTimeTextEdits } from "./run-time-text.js";
 import { codeOfValueTexts } from "./value-texts.js";
 import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
+/** The same source filter for an entire graph and for each individual rewrite. */
+export const mayInlineEvalText = (file: ts.SourceFile): boolean =>
+  /eval|Function|\.constructor\b/.test(file.text) && !file.text.includes(WRITTEN_NAME_PREFIX);
+
 /** The edits that write every literal eval of `file` that can run in its caller there. */
 export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): readonly TextEdit[] {
   const optional = new OptionalVars();
@@ -77,7 +81,7 @@ function editsWith(
 ): readonly TextEdit[] {
   const edits: TextEdit[] = [];
   // The names the rewrite makes are no names of the program.
-  if (!/eval|Function|\.constructor\b/.test(file.text) || file.text.includes(WRITTEN_NAME_PREFIX)) return edits;
+  if (!mayInlineEvalText(file)) return edits;
   const holders = facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
   const rewrite = newRewrite(file, facts, holders, letsOfScripts(file, facts), optional);
   /** The calls with code for the texts that they give `eval`, and those with code for a constructor's. */

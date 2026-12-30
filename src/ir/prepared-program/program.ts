@@ -8,6 +8,7 @@ export {
   preparedIrReadonlyMap,
   preparedIrDataMismatch,
   freezePreparedIrValue,
+  isDeeplyFrozenPreparedIrValue,
   freezePreparedIrRuntimeValue,
 } from "../program/data.js";
 export { PreparedIrProgramInvariantError } from "../program/errors.js";

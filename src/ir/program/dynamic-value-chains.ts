@@ -12,7 +12,7 @@ import type { IrType } from "../core/types.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
 import { replaceInstruction } from "../packed/edits.js";
 import type { PackedFunction } from "../packed/packed-function.js";
-import { onPacked } from "../packed/reading.js";
+import { onPacked, readingOf } from "../packed/reading.js";
 import {
   mapPreparedValues,
   preparedCarrier,
@@ -117,6 +117,22 @@ export function byCode<K>(
 /** What changes a function after its tests are folded, as far as `values` of it before that say. */
 type FinishFolding = (values: PreparedValues) => ((packed: PackedFunction) => boolean) | undefined;
 
+/** Without a test there is no use for the whole program's kind graph. Include tests inside branches and loops. */
+function hasKindTest(fn: IrFunction): boolean {
+  const packed = readingOf(fn);
+  return packed.someRow((row) => {
+    const instr = packed.sources[row]!;
+    if (instr.kind === "call") {
+      const symbol = calledIntrinsic(instr);
+      return symbol === "js.object.is-ordinary-carrier" || symbol === "js.object.try-read-own-data";
+    }
+    return (
+      preparedTagProbe(instr) !== undefined ||
+      (instr.kind === "intrinsic" && (instr.id === "js.value.strict_eq" || instr.id === "js.value.to_boolean"))
+    );
+  });
+}
+
 /** Compute return and SSA facts together on the whole legalized Prepared IR.
  * A nominal unit reference is an exact call; a prototype method name or a
  * dispatcher operand is a prediction and grants no return fact. */
@@ -124,8 +140,9 @@ export const specializePreparedKindTests = (
   functions: readonly IrFunction[],
   unboxBoolean: boolean,
   finish?: FinishFolding,
-): readonly IrFunction[] =>
-  mapPreparedValues(functions, (values) => {
+): readonly IrFunction[] => {
+  if (!finish && !functions.some(hasKindTest)) return functions;
+  return mapPreparedValues(functions, (values) => {
     const finishing = finish?.(values);
     return onPacked(values.fn, (packed) => {
       const folded = rewriteByPath(values, packed, (instr, scope, out) =>
@@ -134,6 +151,7 @@ export const specializePreparedKindTests = (
       return finishing?.(packed) || folded;
     });
   });
+};
 
 /** Replaces the kind test, the truth test or the realm's question at `instr` by its answer, where that is known. */
 function foldKindTest(

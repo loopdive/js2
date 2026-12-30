@@ -123,9 +123,15 @@ export function perPart<N extends ts.Node, T>(
   sources: Sources,
   answer: (part: Sources) => (node: N) => T,
 ): (node: N) => T {
+  // A predicate such as "is this the built-in typed array constructor?" can require
+  // a complete binding and call analysis. Only the first actual use in a part needs it.
+  const predicate = (part: Sources) => {
+    let ask: ((node: N) => T) | undefined;
+    return (node: N) => (ask ??= answer(part))(node);
+  };
   const parts = programParts(sources);
-  if (parts.length === 1) return answer(sources);
-  const answers = new Map(parts.map((part) => [part, answer(part)]));
+  if (parts.length === 1) return predicate(sources);
+  const answers = new Map(parts.map((part) => [part, predicate(part)]));
   return (node) => answers.get(partOf(sources, node))!(node);
 }
 

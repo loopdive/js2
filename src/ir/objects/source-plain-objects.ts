@@ -21,6 +21,7 @@ import {
   type PrimitiveObjectConstructor,
 } from "../../runtime/contracts/primitive-object-constructors.js";
 import { objectUseSurvey } from "./object-static-uses.js";
+import { visitRealmUses } from "./visit-realm-uses.js";
 import { functionPrototypeSurvey } from "./function-prototypes.js";
 import { hasArgumentsFrame, materializesStableArguments, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import {
@@ -506,17 +507,6 @@ export interface ProgramLane extends AgentLane {
 
 const NO_NAMES: ReadonlySet<string> = new Set();
 
-/** (#9999) What is directly under `node` and may run: of a dead function its computed name and its decorators. */
-function forEachPart(node: ts.Node, needs: RealmNeeds | undefined, visit: (node: ts.Node) => void): void {
-  if (!ts.isFunctionLike(node) || !needs?.neverRuns(node)) {
-    ts.forEachChild(node, visit);
-    return;
-  }
-  const { name, modifiers } = node as ts.MethodDeclaration;
-  if (name) visit(name);
-  modifiers?.forEach(visit);
-}
-
 /** (#8361, #9999) Whether `read`, of the member `key`, may give a method of an iterator. */
 const mayReadIteratorMember = (lane: ProgramLane, read: MemberAccess, key: ts.Node): boolean =>
   lane.needs?.mayBeIterator(read.expression) !== false && lane.mayReadIteratorMember?.(key) !== false;
@@ -818,7 +808,7 @@ export function programObjects(
   const realmRead = realmReader(globals, isolatedSymbolBinding, objects.folded);
   const isFoldedTagName = foldedTagNameTest(globals);
   const madeFunctions: ts.Node[] = [];
-  const visit = (node: ts.Node): void => {
+  visitRealmUses(sourceFiles, lane.needs, (node) => {
     computedRead ||= computedReadKey(node) !== undefined;
     spelled.visit(node);
     if (ts.isIdentifier(node)) identifiers.add(node.text);
@@ -834,7 +824,7 @@ export function programObjects(
     if (read !== undefined) methods.noteComputed(read, node);
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     newTargets.note(node, ctor, use === "value");
-    for (const name of COLLECTION_ITERATOR_KINDS) if (name === ctor?.name) iterableCollections.add(name);
+    if (ctor) for (const name of COLLECTION_ITERATOR_KINDS) if (name === ctor.name) iterableCollections.add(name);
     withEnvironment ||= ts.isWithStatement(node);
     iterates ||= iteratesValue(node);
     functions ||= disposes(node);
@@ -922,9 +912,7 @@ export function programObjects(
       methodNames.noteNode(node);
       if (!conversionPresenceKeys?.has(node)) methods.note(node);
     }
-    forEachPart(node, lane.needs, visit);
-  };
-  sourceFiles.forEach(visit);
+  });
   const { staticValues, readsObjectValue, fixedDataSites } = objects;
   reserveGlobalNames(readsGlobal, storedGlobals, realmFamilies, wrappers, methodValues);
   const passed = handsOnConstructor ? spelledConstructors(sourceFiles, ({ family }) => realmFamilies.has(family)) : [];

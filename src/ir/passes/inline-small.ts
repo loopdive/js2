@@ -128,6 +128,7 @@ import {
   type InlinePredicateFold,
   type IntegerTarget,
 } from "../analysis/prepared-integer-contexts.js";
+import type { Rebuild } from "../function-objects/previous-functions.js";
 import type { preparedCallPlan } from "../analysis/prepared-call-plan.js";
 
 const MAX_CALLEE_INSTRS = 10;
@@ -159,6 +160,7 @@ interface InlineBody {
 }
 
 export interface InlineOptions {
+  readonly rebuild?: Rebuild;
   /** Copies callees of several blocks too. */
   readonly cfg?: boolean;
   readonly integerPredicates?: boolean;
@@ -206,6 +208,7 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
   const inlined = new Map<IrUnitId, IrFunction>();
   const versions = new InstanceVersions();
   const sites: InlineSites = {
+    rebuild: options.rebuild,
     isHot: (call) => hotCalls.has(call),
     isRare: (callee) => callSiteCounts.get(callee.unitId)! <= MAX_RARE_CALLS,
     bodiesOf: (caller, call, callee) => {
@@ -338,6 +341,7 @@ function canCopy(callee: IrFunction, repeats: boolean): boolean {
 
 /** What the module knows about a call, by the instruction the caller had before the pass. */
 interface InlineSites {
+  readonly rebuild?: InlineOptions["rebuild"];
   /** The direct operands of a proven dispatcher call, only for the copy. */
   readonly direct?: (call: IrInstrCall) => IrInstrCall | undefined;
   /** Whether its copy is worth any size. */
@@ -364,6 +368,16 @@ export function inlineIntoFunction(
 ): IrFunction {
   const copies = planCopies(caller, isRecursive, byUnitId, sites);
   if (copies.size === 0) return caller;
+  const run = () => applyCopies(caller, copies, replacedCalls, registry);
+  return sites.rebuild ? sites.rebuild.inline(caller, copies, run) : run();
+}
+
+function applyCopies(
+  caller: IrFunction,
+  copies: ReadonlyMap<number, PlannedCopy>,
+  replacedCalls: IrInstrCall[],
+  registry?: AllocSiteRegistry,
+) {
   return onPacked(caller, (packed) => {
     const copier = new BodyCopier(packed, registry);
     // (#3213) An inlined result can be used in any dominated buffer, and SSA ids are unique across the function.

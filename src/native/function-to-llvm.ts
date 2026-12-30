@@ -47,7 +47,7 @@ export interface ModuleNames {
   readonly convention: (type: number) => "fastcc" | "tailcc";
   /** With the `@` in front. */
   readonly functionName: (index: number) => string;
-  readonly globals: StableGlobalNames;
+  readonly globals: Pick<StableGlobalNames, "of" | "usedBy">;
   /** Equal signatures have equal ids, from 1; a call through a table compares them. */
   readonly signatureId: (type: number) => number;
   /** The value of a global that never changes. */

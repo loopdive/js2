@@ -72,7 +72,7 @@ function localLifetimes(code: PackedCode, body: number, parameters: number): Lif
     if (lists.has(list)) {
       // A list with several parents has one text for all of them, so one lifetime does not describe its locals.
       code.walk(list, (row) => {
-        if (isLocalAccess(code.op[row]!)) keepSlot(code.first[row]!);
+        if (isLocalAccess(code.op[row]!)) keepSlot(code.word(row, 0));
       });
       return;
     }
@@ -81,7 +81,7 @@ function localLifetimes(code: PackedCode, body: number, parameters: number): Lif
     for (let row = code.start(list); row < code.end(list); row++) {
       position++;
       const op = code.op[row]!;
-      if (isLocalAccess(op)) access(code.first[row]!, op !== READ, region);
+      if (isLocalAccess(op)) access(code.word(row, 0), op !== READ, region);
       else {
         const kept = code.kept(row);
         if (kept) for (const inner of kept.nested) visit(inner, region, kept.instr.op === "loop");
@@ -148,7 +148,7 @@ export function shareFunctionLocals(
   }
   const list = !owned || finished ? code.copyOf(fn.list) : fn.list;
   code.walk(list, (row) => {
-    const slot = isLocalAccess(code.op[row]!) ? slots.get(code.first[row]!) : undefined;
+    const slot = isLocalAccess(code.op[row]!) ? slots.get(code.word(row, 0)) : undefined;
     if (slot !== undefined) code.setWord(row, 0, slot);
   });
   return { ...fn, list, locals };

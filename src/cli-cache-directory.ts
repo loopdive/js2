@@ -47,13 +47,32 @@ export function defaultCacheDirectory(start: string): string {
 
 /** Answers by question. A directory that cannot be read or written makes the build slower, not wrong and not a failure. */
 export function openCacheDirectory(cacheDir: string, kind: string, commandLine = fileURLToPath(import.meta.url)) {
-  const directory = join(cacheDir, kind, fingerprintOf(commandLine));
+  const compiler = fingerprintOf(commandLine);
+  const open = (name: string) => openContentStore(join(cacheDir, name, compiler), name === "functions");
+  return { ...open(kind), sibling: open };
+}
+
+/** A store whose keys already identify all inputs, including the compiler. */
+function openContentStore(directory: string, sharesAnswers: boolean) {
+  // Many functions have the same relocatable body. Keep small stage answers for this build only (at most 1 MiB).
+  const recent = sharesAnswers ? new Map<string, Buffer>() : undefined;
+  const remember = (file: string, answer: string | Uint8Array) => {
+    if (!recent) return;
+    if (recent.size === 256) recent.clear();
+    if (typeof answer === "string" || answer.byteLength > 4096) recent.delete(file);
+    else recent.set(file, Buffer.from(answer));
+  };
   const fileOf = (question: string | Uint8Array) =>
     join(directory, createHash("sha256").update(question).digest("hex"));
   return {
     read(question: string | Uint8Array): Buffer | undefined {
       try {
-        return readFileSync(fileOf(question));
+        const file = fileOf(question);
+        const cached = recent?.get(file);
+        if (cached) return Buffer.from(cached);
+        const bytes = readFileSync(file);
+        remember(file, bytes);
+        return bytes;
       } catch {
         return undefined;
       }
@@ -66,6 +85,7 @@ export function openCacheDirectory(cacheDir: string, kind: string, commandLine =
         mkdirSync(directory, { recursive: true });
         writeFileSync(unfinished, answer);
         renameSync(unfinished, file);
+        remember(file, answer);
       } catch {
         // The next build makes the answer again.
       }

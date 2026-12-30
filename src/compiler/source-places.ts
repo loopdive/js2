@@ -12,7 +12,7 @@ export const codeOf = (node: ts.Node): string => shortened(onOneLine(node.getTex
 
 /** `place`, located in `text`, which the author wrote: with its line there where the compiler has rewritten the code. */
 export function asWritten(place: SourcePlace, text: string): SourcePlace {
-  if (onOneLine(text).includes(place.code.replace(/…$/, ""))) return place;
+  if (onOneLine(text).includes(place.code.replace(/\u2026$/, ""))) return place;
   return {
     ...place,
     code: shortened(onOneLine(text.split(/\r?\n/)[place.line - 1] ?? "")),

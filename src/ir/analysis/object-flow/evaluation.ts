@@ -96,7 +96,7 @@ export class Evaluation {
   readonly #walks = new Map<ts.Statement, Walk>();
   /** What the checker answers for a name does not change from round to round. */
   readonly #symbols = new Map<ts.Identifier, ts.Symbol | undefined>();
-  readonly tested = new TestedValues((name) => this.names.onlyDeclarationOf(this.symbolOf(name), name));
+  readonly tested: TestedValues;
   place: Place = {};
 
   constructor(
@@ -117,6 +117,7 @@ export class Evaluation {
       this.#keys(at && placedArgument(at, index), value);
     this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, limit, audit);
     this.names = names(this.flow);
+    this.tested = new TestedValues(this.names.prior, (name) => this.names.onlyDeclarationOf(this.symbolOf(name), name));
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
     this.stores = new Stores(this, entry);

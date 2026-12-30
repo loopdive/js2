@@ -130,9 +130,9 @@ export function postponeFunctionObjects<
   const closures = subtypesOf(table, canonicalTypes(mod.types, new Map(), { id: 0 }), closureRoot);
   const isBagRead = (row: number): boolean =>
     code.op[row] === RECORD_GET &&
-    code.second[row] === CLOSURE_BAG_FIELD_IDX &&
-    closures.has(code.first[row]!) &&
-    !builtinTypes.has(code.first[row]!);
+    code.word(row, 1) === CLOSURE_BAG_FIELD_IDX &&
+    closures.has(code.word(row, 0)) &&
+    !builtinTypes.has(code.word(row, 0));
   const sites = new Map(initializers.map((index, i) => [index, pending[i]!]));
   const metadata = sharedFunctionMetadata(mod.globals, closureRoot);
   const initializerAt = (row: number): Pending | undefined => {

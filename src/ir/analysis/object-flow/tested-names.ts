@@ -51,24 +51,52 @@ function testOf(node: ts.Node): Tested | undefined {
   return isAnd || kind === api.SyntaxKind.BarBarToken ? tested(parent.left, isAnd, node) : undefined;
 }
 
-/** `if (test) return;` before `node` in the same block. */
-function* exitsBefore(node: ts.Node): Generator<Tested> {
-  const { parent } = node;
-  if (!(api.isBlock(parent) || api.isSourceFile(parent)) || isHoisted(node)) return;
-  const { statements } = parent;
-  for (let index = statements.indexOf(node as ts.Statement) - 1; index >= 0; index--) {
-    const exit = statements[index]!;
-    if (api.isIfStatement(exit) && !exit.elseStatement && leavesEarly(exit.thenStatement))
-      yield tested(exit.expression, false, statements[index + 1]!, statements.at(-1));
-  }
+interface Exit {
+  readonly condition: ts.Expression;
+  readonly holds: boolean;
+  readonly test?: Tested;
 }
 
-/** The tests that have run before `node`, the nearest first. */
-function* testsBefore(node: ts.Node): Generator<Tested> {
-  for (let at = node; at.parent; at = at.parent) {
-    const test = testOf(at);
-    if (test) yield test;
-    yield* exitsBefore(at);
+/** Index both kinds of early exit once. A name with stores only uses an `if` without an else. */
+function indexExits(statements: readonly ts.Statement[]) {
+  const exits: Exit[] = [];
+  const count = new Map<ts.Node, number>();
+  for (let i = 0; i < statements.length; i++) {
+    const statement = statements[i]!;
+    if (exits.length) count.set(statement, exits.length);
+    const next = statements[i + 1];
+    if (!next || !api.isIfStatement(statement)) continue;
+    const { expression: condition, thenStatement, elseStatement } = statement;
+    if (leavesEarly(thenStatement)) {
+      const test = elseStatement ? undefined : tested(condition, false, next, statements.at(-1));
+      exits.push({ condition, holds: false, test });
+    } else if (leavesEarly(elseStatement)) exits.push({ condition, holds: true });
+  }
+  return { exits, count };
+}
+
+/** One index per analysis. Name narrowing needs nearest first, single-value tests use source order. */
+export class PriorTests {
+  readonly #blocks = new Map<ts.Node, ReturnType<typeof indexExits>>();
+
+  exitsBefore(block: ts.Block | ts.SourceFile, at: ts.Node) {
+    if (!this.#blocks.has(block)) this.#blocks.set(block, indexExits(block.statements));
+    const { exits, count } = this.#blocks.get(block)!;
+    return { exits, end: count.get(at) ?? 0 };
+  }
+
+  *before(node: ts.Node): Generator<Tested> {
+    for (let at = node; at.parent; at = at.parent) {
+      const test = testOf(at);
+      if (test) yield test;
+      const { parent } = at;
+      if (!(api.isBlock(parent) || api.isSourceFile(parent)) || isHoisted(at)) continue;
+      const { exits, end } = this.exitsBefore(parent, at);
+      for (let i = end - 1; i >= 0; i--) {
+        const { test } = exits[i]!;
+        if (test) yield test;
+      }
+    }
   }
 }
 
@@ -79,7 +107,12 @@ const mentions = (code: ts.Node, name: string): boolean =>
  * The tests that say something of `name` at this read. `stores` are all places that store in what `declaration` declares:
  * none can run between a test and the read, where all are elsewhere in the code that has the variable for itself.
  */
-export function testsOn(name: ts.Identifier, declaration: ts.Node, stores: readonly ts.Node[]): readonly Tested[] {
+export function testsOn(
+  prior: PriorTests,
+  name: ts.Identifier,
+  declaration: ts.Node,
+  stores: readonly ts.Node[],
+): readonly Tested[] {
   const code = codeAround(name);
   if (stores.length > 0 && [declaration, ...stores].some((each) => codeAround(each) !== code)) return [];
   const isKept = ({ condition, first, last }: Tested): boolean => {
@@ -89,5 +122,5 @@ export function testsOn(name: ts.Identifier, declaration: ts.Node, stores: reado
     const isBetween = (store: ts.Node): boolean => isBehind(store) || isInside(store, condition);
     return stores.length === 0 || (codeAround(first) === code && !stores.some(isBetween));
   };
-  return [...testsBefore(name)].filter(isKept);
+  return [...prior.before(name)].filter(isKept);
 }

@@ -6,6 +6,7 @@
  */
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { functionContents } from "../analysis/function-contents.js";
 import { hasNestedBuffers } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall } from "../core/nodes.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
@@ -30,7 +31,15 @@ export function unfoldRecursion(
     instr.kind === "call" && instr.target.binding.kind === "unit" && instr.target.binding.unitId === fn.unitId;
   const leadsBackThroughOthers = (instr: IrInstr): boolean =>
     !callsItself(instr) && !hasNestedBuffers(instr) && startsAgain(instr);
-  if (countInstrs(fn, callsItself) === 0 || hasCountedStringAppend(fn)) return fn;
+  // A body restored after inlining may have no packed form. Ask the same call
+  // inventory as the inliner before building columns for the recursive cases.
+  if (
+    levels <= 0 ||
+    fn.asyncPlan ||
+    !functionContents(fn).ofKind("call").some(callsItself) ||
+    hasCountedStringAppend(fn)
+  )
+    return fn;
   const body = inlineBody(fn, 1, MAX_OPERATIONS, true);
   if (!body || body.hasLoop || body.returnValue === undefined || countInstrs(fn, leadsBackThroughOthers) > 0) return fn;
   const itself = new Map([[fn.unitId, fn]]);

@@ -43,9 +43,7 @@ export function sourceProgram(
   const { files, modules } = programFiles(roots, options, host);
   const byName = new Map(files.map((file) => [file.fileName, file]));
   const getSourceFile = (name: string) => byName.get(name);
-  let made: ts.Program | undefined;
-  const checked = (): ts.Program => (made ??= createProgram(roots, options, { ...host, getSourceFile }));
-  return {
+  return withFreshChecker(host, {
     getSourceFile,
     moduleOf: (specifier) => getSourceFile(modules.get(specifier) ?? ""),
     getSourceFiles: () => files,
@@ -58,6 +56,22 @@ export function sourceProgram(
       ) as readonly ts.DiagnosticWithLocation[],
     isSourceFileDefaultLibrary: ({ fileName, isDeclarationFile, hasNoDefaultLib }) =>
       isDeclarationFile && (hasNoDefaultLib || fileName === host.getDefaultLibFileName(options)),
+  });
+}
+
+/** Declaring inferred types needs a fresh checker but leaves all import nodes and their targets intact. */
+export function withFreshChecker(
+  host: ts.CompilerHost,
+  graph: Omit<OwnProgram, "getSemanticDiagnostics" | "getTypeChecker">,
+): OwnProgram {
+  let made: ts.Program | undefined;
+  const checked = () =>
+    (made ??= createProgram(graph.getRootFileNames(), graph.getCompilerOptions(), {
+      ...host,
+      getSourceFile: graph.getSourceFile,
+    }));
+  return {
+    ...graph,
     getSemanticDiagnostics: (...asked) => checked().getSemanticDiagnostics(...asked),
     getTypeChecker: () => checked().getTypeChecker(),
   };

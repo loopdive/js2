@@ -654,12 +654,9 @@ export interface CompileOptions extends PreparedProfileOptions {
   strictNoHostImports?: boolean;
 }
 
-import { failResult } from "./compiler/output.js";
-import { resolveProject } from "./project-resolution.js";
+import { buildProgram, buildProject } from "./compiler/project-build.js";
 import { buildCompiledImports } from "./runtime.js";
 import { printConsoleOutput } from "./runtime/console-output.js";
-import { keptBuild } from "./ir-option/build-store.js";
-import { compileOnIrPath, type IrPathProgram } from "./ir-option/compile.js";
 import { linkLibrary } from "./runtime/library-link.js";
 
 /**
@@ -680,11 +677,10 @@ import { linkLibrary } from "./runtime/library-link.js";
  */
 export async function compile(source: string, options?: CompileOptions): Promise<CompileResult> {
   const entry = options?.fileName ?? "input.ts";
-  return compileProgram({ files: { [entry]: source }, entry }, options);
+  return withImports(await buildProgram({ files: { [entry]: source }, entry }, options));
 }
 
-const compileProgram = async (program: IrPathProgram, options: CompileOptions = {}): Promise<CompileResult> => {
-  const result = await keptBuild({ program, options }, () => compileOnIrPath(program, options));
+const withImports = (result: CompileResult): CompileResult => {
   if (result.linear) withImportObject(result.linear);
   return withImportObject(result);
 };
@@ -735,7 +731,7 @@ export async function compileMulti(
   entryFile: string,
   options?: CompileOptions,
 ): Promise<CompileResult> {
-  return compileProgram({ files, entry: entryFile }, options);
+  return withImports(await buildProgram({ files, entry: entryFile }, options));
 }
 
 /**
@@ -774,10 +770,7 @@ export async function compileToWat(source: string): Promise<string> {
  * @param options - Compile options including resolve and externals settings
  */
 export async function compileProject(entryFile: string, options?: CompileOptions): Promise<CompileResult> {
-  const project = resolveProject(entryFile, options);
-  if (project.failures.length > 0)
-    return withImportObject(failResult(project.failures.map((failure) => ({ ...failure }))));
-  return compileProgram(project.program, project.options);
+  return withImports(await buildProject(entryFile, options));
 }
 
 /**

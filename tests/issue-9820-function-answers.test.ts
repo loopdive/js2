@@ -50,6 +50,17 @@ describe("#9820 answers remembered by function", () => {
 });
 
 describe("#9820 functions that may hold an i64", () => {
+  it("keeps all arithmetic feeding a returned number as f64, but checks other uses", () => {
+    const body = fn([num(1, 1), bin(2, "f64.add", 1, 90), bin(3, "f64.sub", 2, 1)], 0);
+    const returns = (value: number): IrFunction => ({
+      ...body,
+      resultTypes: [F64],
+      blocks: [{ ...body.blocks[0]!, terminator: { kind: "return", values: [asValueId(value)] } }],
+    });
+    expect(mayHoldWideValues(returns(3))).toBe(false);
+    expect(mayHoldWideValues(returns(2))).toBe(true);
+  });
+
   const unary = (op: string): IrInstr =>
     ({ kind: "unary", op, rand: asValueId(90), result: asValueId(5), resultType: F64 }) as IrInstr;
   const select = (resultType: IrInstr["resultType"]): IrInstr =>

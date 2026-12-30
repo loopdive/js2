@@ -303,7 +303,12 @@ function tryFoldInstr(
   }
   if (instr.kind === "string.concat") return tryFoldStringConcat(instr, textOf);
   const value = (isFoldable(instr) ? foldedValue(instr, constantOf) : null) ?? answers?.(instr, constantOf);
-  return value ? { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site } : instr;
+  return value ? asConstant(instr, value) : instr;
+}
+
+/** Replace the definition, keeping the result and its source location. */
+export function asConstant(instr: IrInstr, value: IrConst): IrInstr {
+  return { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site };
 }
 
 function foldedValue(

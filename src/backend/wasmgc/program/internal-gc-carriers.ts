@@ -22,7 +22,7 @@ import { copyRealms } from "./realm-copies.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
-import { fusePropertyReads } from "./fused-property-read.js";
+import { fusePropertyReads, registeredPropertyReadSlots } from "./fused-property-read.js";
 import { outlineFailureArms, outlineRelationalMissArms } from "./cold-branches.js";
 import { literalEqualities } from "./literal-string-equality.js";
 import { retypeCode, retypeDefinition, TYPED_BLOCKS } from "./retype-module.js";
@@ -31,7 +31,7 @@ import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
 import { outlineTypeErrorThrows } from "./type-error-throws.js";
-import { registeredI31Difference } from "./number-projection.js";
+import { registeredI31Difference, registeredNumberSlots } from "./number-projection.js";
 import { readStringMethodsFromCells } from "./string-method-cells.js";
 import { keepSmallIntegers } from "./small-integers.js";
 import { applyTruthinessProfile, hasTruthinessProfile } from "./truthiness-profile.js";
@@ -41,6 +41,14 @@ import { carryLocalReferenceFacts } from "./local-reference-facts.js";
 import { populateLiteralTables } from "./literal-tables.js";
 import { postponeFunctionObjects } from "./pending-function-objects.js";
 import { markBuiltinReads, readBuiltinsInPlace, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
+
+/** (#9375) Registrations used by the closed passes in addition to the module itself.
+ * Profiles and copies of realms require their own work on each compilation. */
+export function closedPassInputs({ types, realmCopies }: ClosedProjection): readonly unknown[] | undefined {
+  if (realmCopies || preparedCallTargets(types) || preparedGuardedCallHeat(types) || hasTruthinessProfile(types))
+    return;
+  return [registeredBuiltinRealm(types), registeredPropertyReadSlots(types), registeredNumberSlots(types)];
+}
 
 type ClosedProjection = JavaScriptReadModule & {
   invocationContext?: InvocationContextSlots;

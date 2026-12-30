@@ -171,7 +171,9 @@ class StoredTexts<M extends ProgramModule> {
     for (let list = 0; list < code.lists; list++) {
       const end = code.end(list);
       code.replaceRows(list, (row) => {
-        const [op, first, second] = [code.op[row]!, code.first[row]!, code.second[row]!];
+        const op = code.op[row]!;
+        if (op !== GLOBAL_GET && op !== CALL && op !== STRUCT_GET) return;
+        const [first, second] = [code.word(row, 0), code.word(row, 1)];
         const text = textOf(op, first);
         if (text !== undefined) return [getGlobal(text), ...(useOf(row, end) === "kept" ? [] : [call(this.#read)])];
         const type = op === STRUCT_GET ? kept(first, second) : undefined;

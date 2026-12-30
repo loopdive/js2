@@ -70,8 +70,8 @@ export function carryLocalReferenceFacts<M extends PackedStorage>(mod: M): M {
   const useful = (id: number) =>
     graph.followed[id]!.sites.size > 0 || (exitFloors[id] !== undefined && graph.callers[id]!.size > 0);
   for (const [id] of mod.functions.entries()) if (useful(id)) pending.add(id);
-  while (pending.size) {
-    const id = pending.values().next().value!;
+  // One live iterator also visits entries requeued after deletion.
+  for (const id of pending) {
     pending.delete(id);
     const sig = signatures[id];
     if (!sig || rounds[id]! >= 4) continue;

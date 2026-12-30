@@ -6,6 +6,7 @@
 // the authoritative source/unit inventory and is consumed by later planning
 // layers as an immutable projection.
 
+import { grouped } from "../analysis/grouped.js";
 import { ts } from "../../ts-api.js";
 import { irUnitCallableBindingId } from "../callable-bindings.js";
 import { createIrBindingId, type IrBindingId, type IrSourceId, type IrUnitId } from "../identity.js";
@@ -819,14 +820,13 @@ function collectCallableGraphUses(
     visit(root.declaration);
   };
 
+  const bySource = grouped(callableByUnitId.values(), (callable) => callable.sourceId);
   for (const source of identityContext.inventory.sources) {
-    const callables = [...callableByUnitId.values()]
-      .filter((callable) => callable.sourceId === source.id)
-      .sort(
-        (a, b) =>
-          a.declaration.getStart(maps.sourceFileBySourceId.get(source.id)!) -
-          b.declaration.getStart(maps.sourceFileBySourceId.get(source.id)!),
-      );
+    const callables = [...bySource(source.id)].sort(
+      (a, b) =>
+        a.declaration.getStart(maps.sourceFileBySourceId.get(source.id)!) -
+        b.declaration.getStart(maps.sourceFileBySourceId.get(source.id)!),
+    );
     for (const callable of callables) visitCalls(callable);
   }
   uses.sort((a, b) => {

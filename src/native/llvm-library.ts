@@ -26,12 +26,19 @@ export function intrinsic(name: string, result: string, ...operands: readonly st
   return `call ${result} @${name}(${operands.join(", ")})`;
 }
 
+/** Some intrinsics register only when an instruction is translated. Carry them across CLI invocations. */
+export function snapshotLibrary(previous?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  const snapshot = new Map(previous);
+  for (const [name, definition] of LIBRARY) snapshot.set(name, definition);
+  return snapshot;
+}
+
 /** Everything of the library that `text` needs, directly or through another function of it. */
-export function libraryFor(text: string): string[] {
+export function libraryFor(text: string, previous?: ReadonlyMap<string, string>): string[] {
   const found = new Set<string>();
   const search = (within: string): void => {
     for (const [, name] of within.matchAll(/@([\w.]+)\(/g)) {
-      const definition = LIBRARY.get(name!);
+      const definition = LIBRARY.get(name!) ?? previous?.get(name!);
       if (!definition || found.has(definition)) continue;
       found.add(definition);
       search(definition);

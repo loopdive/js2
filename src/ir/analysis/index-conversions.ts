@@ -61,8 +61,10 @@ export function indexTestOf(value: IrValueId, defs: Definitions): IndexTest | un
 
 /** (#10028) What the function computes for such tests: their answers, what these compare, and the length. */
 export function valuesOfIndexTests(fn: IrFunction): ReadonlySet<IrValueId> {
-  const defs = definitionsIn(fn);
   const found = new Set<IrValueId>();
+  // Even the nested test in indexTestOf must contain this conversion.
+  if (!readingOf(fn).does(Op["i32.trunc_sat_f64_s"])) return found;
+  const defs = definitionsIn(fn);
   for (const answer of defs.order as Iterable<IrValueId>) {
     const test = indexTestOf(answer, defs);
     if (!test) continue;

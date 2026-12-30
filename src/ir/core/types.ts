@@ -504,9 +504,12 @@ export function irDynamic(tag?: TagId): IrType {
 export function containsDynamic(value: unknown, seen = new Set<object>()): boolean {
   if (value === null || typeof value !== "object" || seen.has(value)) return false;
   seen.add(value);
-  return (
-    (value as { kind?: unknown }).kind === "dynamic" || Object.values(value).some((part) => containsDynamic(part, seen))
-  );
+  if ((value as { kind?: unknown }).kind === "dynamic") return true;
+  const fields = value as Record<string, unknown>;
+  for (const key in fields) {
+    if (Object.hasOwn(fields, key) && containsDynamic(fields[key], seen)) return true;
+  }
+  return false;
 }
 
 /** (#4503) Is this the boolean-branded `i32` carrier (`boolean-brand.ts`)? */

@@ -2,7 +2,7 @@
 import { successorsOf } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
-  directUses,
+  forEachDirectUse,
   nestedBuffers,
   type IrBlock,
   type IrFunction,
@@ -23,10 +23,13 @@ function roomFor(fn: IrFunction) {
   // Growing the instruction table moves eight columns. Their old rows can stay
   // live beside another function's columns in the same buffer.
   const room = { instructions: 0, operands: 0, buffers: 0, blocks: fn.blocks.length };
+  function countOperand(): void {
+    room.operands++;
+  }
   function count(buffer: readonly IrInstr[]): void {
     room.instructions += buffer.length;
     for (const instr of buffer) {
-      room.operands += directUses(instr).length;
+      forEachDirectUse(instr, countOperand);
       const inside = nestedBuffers(instr);
       room.buffers += inside.length;
       for (const nested of inside) count(nested);

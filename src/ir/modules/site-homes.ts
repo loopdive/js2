@@ -68,13 +68,12 @@ export const siteBindings = (
 
 /** Each site's home, on the binding its source's startup plan holds for it. */
 export function siteHomes(
-  sites: readonly HomeSite[],
   startup: readonly IrModuleInitPlan[],
-  sourceIds: ReadonlyMap<ts.SourceFile, IrSourceId>,
+  sitesIn: (source: IrSourceId) => readonly HomeSite[],
 ): ReadonlyMap<HomeSite, FunctionValueGlobal> {
   return new Map(
     startup.flatMap(({ unitId, sourceId, bindings }) => {
-      const own = sites.filter((site) => sourceIds.get(site.getSourceFile()) === sourceId);
+      const own = sitesIn(sourceId);
       const rows = bindings.filter((row) => row.declarationKind === "site");
       return rows.map(({ globalBindingId, names }, index) => {
         const options = { type: irDynamic(), mutable: true };

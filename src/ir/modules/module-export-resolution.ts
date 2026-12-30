@@ -224,23 +224,26 @@ function importGraph(
 
 /**
  * The modules on a cycle of the program's import graph (a module importing only itself is on none), and the modules
- * those import, directly or not. One search per module.
+ * those import, directly or not. Peel off modules with no remaining importers. Every survivor can follow
+ * importers back to a cycle, and no member of a cycle or its dependencies can be peeled off.
  */
 function modulesRunnableBeforeTheirImports(imports: ImportGraph): ReadonlySet<ts.SourceFile> {
-  const reachable = (from: ts.SourceFile): Set<ts.SourceFile> => {
-    const seen = new Set<ts.SourceFile>();
-    const pending = (imports.get(from) ?? []).filter((imported) => imported !== from);
-    for (let next = pending.pop(); next; next = pending.pop()) {
-      if (seen.has(next)) continue;
-      seen.add(next);
-      pending.push(...(imports.get(next) ?? []));
+  const incoming = new Map<ts.SourceFile, number>();
+  for (const [source, dependencies] of imports)
+    for (const dependency of dependencies)
+      if (dependency !== source) incoming.set(dependency, (incoming.get(dependency) ?? 0) + 1);
+
+  const pending = [...imports.keys()].filter((source) => !incoming.has(source));
+  for (let source = pending.pop(); source; source = pending.pop()) {
+    for (const dependency of imports.get(source) ?? []) {
+      if (dependency === source) continue;
+      const left = incoming.get(dependency)! - 1;
+      if (left) incoming.set(dependency, left);
+      else {
+        incoming.delete(dependency);
+        pending.push(dependency);
+      }
     }
-    return seen;
-  };
-  const early = new Set<ts.SourceFile>();
-  for (const source of imports.keys()) {
-    const reached = reachable(source);
-    if (reached.has(source)) for (const module of reached) early.add(module);
   }
-  return early;
+  return new Set(incoming.keys());
 }

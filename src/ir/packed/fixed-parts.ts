@@ -4,6 +4,7 @@
  * types, names, constants. Two instructions with the same number and the same operands do the same, and what the passes
  * ask about an instruction is a look into a column.
  */
+import { observedBound, type Bound } from "../analysis/observed-bound.js";
 import { changesAnything, ownEffectsOf, stateSlotsOf, type IrEffects } from "../analysis/effects.js";
 import type { IrMemory } from "../analysis/memory-kinds.js";
 import { isFoldable, isNaNConstant } from "../analysis/operator-results.js";
@@ -97,6 +98,38 @@ const jsonOf = (value: unknown): string =>
 const ONE = -1;
 const listOf = (count: number): number => -2 - count;
 
+// Only the exact JSON field order of a frozen class type can stand for another wrapper.
+// Keep the usual textual comparison for independent shapes, including classes with the same id.
+function classTypeShape(value: object): object | undefined {
+  if (!("shape" in value) || !Object.isFrozen(value) || "toJSON" in value) return;
+  const keys = Object.keys(value);
+  if (keys.length !== 2 || keys[0] !== "kind" || keys[1] !== "shape") return;
+  const shape = Object.getOwnPropertyDescriptor(value, "shape")?.value;
+  if (
+    Object.getOwnPropertyDescriptor(value, "kind")?.value === "class" &&
+    shape &&
+    typeof shape === "object" &&
+    Object.isFrozen(shape)
+  )
+    return shape;
+}
+
+// Even a frozen wrapper around a frozen shape can contain mutable field lists.
+// Check the graph on the first successful serialization, which already rules out cycles.
+function fixedShapeData(value: unknown, seen: Set<object>): boolean {
+  if (value === null || typeof value !== "object") return typeof value !== "function";
+  if (seen.has(value)) return true;
+  if (!Object.isFrozen(value) || "toJSON" in value) return false;
+  seen.add(value);
+  const keys = Object.keys(value);
+  if (Array.isArray(value) && keys.length !== value.length) return false;
+  for (const key of keys) {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (!field || !("value" in field) || !fixedShapeData(field.value, seen)) return false;
+  }
+  return true;
+}
+
 export class FixedParts {
   readonly flags = new GrowingWords();
   /** What it does, see `operation`. */
@@ -117,7 +150,12 @@ export class FixedParts {
   readonly slot = new GrowingWords();
   /** What a number or a truth value that is a constant is held in, `Held.none` for any other instruction, and its value. */
   readonly constantIn = new GrowingWords();
-  readonly constant: number[] = [];
+  readonly #constant: (number | Bound)[] = [];
+
+  constantOf(part: number): number {
+    const value = this.#constant[part]!;
+    return typeof value === "number" ? value : value.value;
+  }
 
   /** How much is kept to tell the parts apart: characters of texts, and words. */
   size = 0;
@@ -130,12 +168,21 @@ export class FixedParts {
   readonly #byText = new Map<string, number>();
   /** Types and references are shared by many instructions, so each is written out once. */
   readonly #objects = new WeakMap<object, number>();
+  /** Canonical class type wrappers share the text of their entire shape, including its parents. */
+  readonly #classTypes = new WeakMap<object, number>();
   #valueCount = 0;
   readonly #kindNumbers = new Map<IrMemoryKind, number>();
 
   numberOf(instr: IrInstr): number {
     const known = this.#numbers.get(instr);
     if (known !== undefined) return known;
+    const original = instr;
+    if (observedBound && instr.kind === "const" && instr.value === observedBound.literal) {
+      // Intern the same fields as an ordinary f64. The original object
+      // remains in the IR and in the column used for numerical queries.
+      observedBound.tables.add(this.#byText);
+      instr = { ...instr, value: observedBound.plain };
+    }
     const hasKey = this.#listFields(instr);
     let number = hasKey ? this.#byFields.find() : undefined;
     if (number === undefined) {
@@ -145,7 +192,7 @@ export class FixedParts {
         this.size += this.#byFields.key.length;
       }
     }
-    this.#numbers.set(instr, number);
+    this.#numbers.set(original, number);
     return number;
   }
 
@@ -178,7 +225,15 @@ export class FixedParts {
   #valueNumber(value: unknown): number {
     if (typeof value === "object" && value !== null) {
       let number = this.#objects.get(value);
-      if (number === undefined) this.#objects.set(value, (number = this.#textNumber(jsonOf(value))));
+      if (number === undefined) {
+        const shape = classTypeShape(value);
+        number = shape && this.#classTypes.get(shape);
+        if (number === undefined) {
+          number = this.#textNumber(jsonOf(value));
+          if (shape && fixedShapeData(shape, new Set())) this.#classTypes.set(shape, number);
+        }
+        this.#objects.set(value, number);
+      }
       return number;
     }
     // A map takes -0 for 0.
@@ -193,6 +248,8 @@ export class FixedParts {
 
   #textNumber(text: string): number {
     let number = this.#byText.get(text);
+    // A second object with this key may make two SSA values identical.
+    if (number !== undefined && observedBound && text === observedBound.key) observedBound.required = true;
     if (number === undefined) {
       this.#byText.set(text, (number = this.#valueCount++));
       this.size += text.length;
@@ -215,7 +272,13 @@ export class FixedParts {
     this.slot.push(instr.kind === "slot.read" || instr.kind === "slot.write" ? instr.slotIndex : NONE);
     const constant = instr.kind === "const" ? instr.value : undefined;
     this.constantIn.push(CONSTANTS.get(constant?.kind) ?? Held.none);
-    this.constant.push(constant && "value" in constant ? Number(constant.value) : NaN);
+    this.#constant.push(
+      observedBound && constant === observedBound.plain
+        ? observedBound.literal
+        : constant && "value" in constant
+          ? Number(constant.value)
+          : NaN,
+    );
     this.#list(effects.reads, this.reads, this.readCount);
     this.#list(effects.writes, this.writes, this.writeCount);
     return this.flags.push(flagsOf(instr, effects));
@@ -232,6 +295,8 @@ export class FixedParts {
     }
   }
 }
+
+const PART_NAMES = Object.keys(Part) as (keyof typeof Part)[];
 
 function flagsOf(instr: IrInstr, effects: IrEffects): number {
   const hasEffect = changesAnything(effects);
@@ -262,6 +327,6 @@ function flagsOf(instr: IrInstr, effects: IrEffects): number {
     isDynamicOperation: instr.kind.startsWith("dyn."),
   };
   let flags = 0;
-  for (const name of Object.keys(Part) as (keyof typeof Part)[]) if (answers[name]) flags |= Part[name];
+  for (const name of PART_NAMES) if (answers[name]) flags |= Part[name];
   return flags;
 }

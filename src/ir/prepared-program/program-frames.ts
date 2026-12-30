@@ -111,32 +111,37 @@ export interface FrameFillContext {
   readonly errors: NativeErrorReservations | undefined;
   readonly generators: NativeRealmGenerators | undefined;
   /** The acceptance check of the emission that owns `fn`. */
-  assertAccepted(): void;
+  assertAccepted(fn: PreparedIrFunction, index: number): void;
 }
 
-/** Fill the frame `fn` owns; false when it owns none and keeps its primary body. */
-export function fillOwnedFrame(frames: PreparedFrames, fn: PreparedIrFunction, context: FrameFillContext): boolean {
-  const { reservations, functionsByKey, exceptionTag, lane, errors, generators, assertAccepted } = context;
-  const asyncFrame = frames.async.get(fn.unitId);
-  const generatorFrame = frames.generator.get(fn.unitId);
-  if (asyncFrame) {
-    if (!exceptionTag) emissionFailed("async exception tag vanished");
-    fillPreparedAsyncFrame(reservations, asyncFrame, fn, functionsByKey, exceptionTag, assertAccepted);
-  } else if (generatorFrame) {
-    if (!lane || !errors || !generators || exceptionTag?.kind !== "tag")
-      emissionFailed("generator frame lost its lane, its errors, its realm or its exception tag");
-    const calls = new Map(
-      [...functionsByKey].filter((row): row is [string, FunctionReservation] => row[1].kind === "function"),
-    );
-    fillPreparedNativeGeneratorFrame(
-      reservations,
-      generatorFrame,
-      nativeGeneratorFrameDependencies(reservations, lane, errors, generators, {
-        tag: exceptionTag,
-        calls,
-        assertAccepted,
-      }),
-    );
-  }
-  return Boolean(asyncFrame || generatorFrame);
+/** Bind the emission once. Only a frame owner needs the acceptance check for its position. */
+export function preparedFrameFiller(frames: PreparedFrames, context: FrameFillContext) {
+  if (!frames.async.size && !frames.generator.size) return;
+  const { reservations, functionsByKey, exceptionTag, lane, errors, generators } = context;
+  return (fn: PreparedIrFunction, index: number): boolean => {
+    const asyncFrame = frames.async.get(fn.unitId);
+    const generatorFrame = frames.generator.get(fn.unitId);
+    if (!asyncFrame && !generatorFrame) return false;
+    const assertAccepted = () => context.assertAccepted(fn, index);
+    if (asyncFrame) {
+      if (!exceptionTag) emissionFailed("async exception tag vanished");
+      fillPreparedAsyncFrame(reservations, asyncFrame, fn, functionsByKey, exceptionTag, assertAccepted);
+    } else if (generatorFrame) {
+      if (!lane || !errors || !generators || exceptionTag?.kind !== "tag")
+        emissionFailed("generator frame lost its lane, its errors, its realm or its exception tag");
+      const calls = new Map(
+        [...functionsByKey].filter((row): row is [string, FunctionReservation] => row[1].kind === "function"),
+      );
+      fillPreparedNativeGeneratorFrame(
+        reservations,
+        generatorFrame,
+        nativeGeneratorFrameDependencies(reservations, lane, errors, generators, {
+          tag: exceptionTag,
+          calls,
+          assertAccepted,
+        }),
+      );
+    }
+    return true;
+  };
 }

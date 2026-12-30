@@ -3,6 +3,10 @@
 // The passes of the Prepared middle end that read one function at a time, as the two runs around the passes that read
 // the whole program. (#9188) Each run is a stage, so its functions can come from a store.
 
+import { invocation } from "./optimization-store.js";
+import { localBodies } from "./local-bodies.js";
+import { hasNestedBuffers } from "../core/node-questions.js";
+import { type LocalStage, previousFunctions } from "../function-objects/previous-functions.js";
 import { functionStage, type StageState } from "../function-objects/function-stage.js";
 import type { IrFunction } from "../nodes.js";
 import type { PackedFunction } from "../packed/packed-function.js";
@@ -29,6 +33,7 @@ import { specializePreparedKindTests } from "../program/dynamic-value-chains.js"
 import { type StringConcatManyPolicy, stringConcatManyArityCap } from "../runtime/manifest.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
+import { cleanScalarBody } from "./scalar-cleanup.js";
 import { PreparedIrProgramInvariantError } from "./program.js";
 
 /** All that the passes below know beside the function. It is part of what a store is asked, so it is plain data. */
@@ -80,44 +85,85 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     specializePreparedKindTests(functions, unboxBoolean, unwrapNumbers).map((fn) =>
       validateStep(hygiene(forwardBoxedNumbers(constantSlots(fn)))),
     );
-  const stage = (name: string, run: (fn: IrFunction) => IrFunction) =>
-    functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
+  const variant = JSON.stringify(choices);
+  // Explicit intermediate checks must see this build's registry even on a watch rebuild.
+  const rebuild = choices.validatesSteps ? undefined : previousFunctions(variant, state);
+  const verifySettled = rebuild ? (fn: IrFunction) => rebuild.validated(fn, validate) : validate;
+  const scalar = (fn: IrFunction, answers?: ProgramAnswers) => {
+    const result = cleanScalarBody(fn, answers);
+    if (result && !finished.has(result)) {
+      if (gvnMode !== "off") counters.functions++;
+      finished.add(result);
+    }
+    return result;
+  };
+  const stage = (name: LocalStage, run: (fn: IrFunction) => IrFunction) => {
+    const local = functionStage(`${name} ${variant}`, state, run);
+    const runLocal =
+      name === "before inlining" && !choices.validatesSteps ? (fn: IrFunction) => scalar(fn) ?? local(fn) : local;
+    return rebuild?.stage(name, runLocal) ?? runLocal;
+  };
+  // A clean straight-line body has no loops or branches. Without slots, string concatenation
+  // or index conversions, none of the last three stages can change it. Decide this before even
+  // asking the store. A program pass between stages may have replaced the function.
+  const settled = (fn: IrFunction) =>
+    finished.has(fn) &&
+    !fn.asyncPlan &&
+    !fn.slots?.length &&
+    fn.blocks.length === 1 &&
+    !fn.blocks[0]!.instrs.some(
+      (instr) =>
+        hasNestedBuffers(instr) ||
+        instr.kind === "string.concat" ||
+        (instr.kind === "unary" && instr.op === "i32.trunc_sat_f64_s"),
+    );
+  /** After the ranges are read, which is what `splitTestedValues` made slots for: they are in the way of all that follows. */
+  const unrolled = stage("unrolled", (fn) => {
+    const plain = hygiene(plainSlotsToValues(fn));
+    const clean = choices.bulkElements === undefined ? plain : hygiene(storeInBulk(plain, choices.bulkElements));
+    return groupsIterations ? hygiene(unrollAndJam(clean)) : clean;
+  });
+  /** After `staticArrays`, which is no stage: it asks which functions of the program lead back to this one. */
+  const afterInlining = stage("after inlining", (fn) => {
+    const optimized = hygiene(widensLoops ? widenLoops(fn) : fn);
+    const batched =
+      batch === "off" ? optimized : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
+    const searched = choices.searchesInRuns ? hygiene(searchInRuns(batched)) : batched;
+    return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(searched))), standalone));
+  });
+  /** After `unfoldRecursion`, which is no stage for the same reason. */
+  const finish = stage("finished", (fn) => {
+    const clean = hygiene(fn);
+    return validate(repeatComparisons(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(clean) : clean)));
+  });
+  const beforeInlining = stage("before inlining", (fn) => {
+    const forwarded = withoutBoxes(fn, (whole) => projectConversion(whole, "js.number.unbox"));
+    return validateStep(
+      hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded),
+    );
+  });
   return {
-    hygiene,
+    rebuild,
+    folding: { finished, rebuild },
+    hygiene: (fn: IrFunction) =>
+      (!choices.validatesSteps && fn.blocks[0]?.terminator.kind === "unreachable" ? scalar(fn) : undefined) ??
+      hygiene(fn),
     /** A function that `change` changes, cleaned up. */
     cleanedAfter: (fn: IrFunction, change: (packed: PackedFunction) => boolean) => cleanUp(fn, cleaning, change),
     foldAnswers: (fn: IrFunction, answers: ProgramAnswers) =>
+      (!choices.validatesSteps && finished.has(fn) ? scalar(fn, answers) : undefined) ??
       cleanUp(fn, cleaning, (packed) => foldConstants(packed, { ...cleaning, answers })),
     validate,
     validateStep,
     withoutBoxes,
     withKnownNumbers,
-    beforeInlining: stage("before inlining", (fn) => {
-      const forwarded = withoutBoxes(fn, (whole) => projectConversion(whole, "js.number.unbox"));
-      return validateStep(
-        hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded),
-      );
-    }),
-    /** After the ranges are read, which is what `splitTestedValues` made slots for: they are in the way of all that follows. */
-    unrolled: stage("unrolled", (fn) => {
-      const plain = hygiene(plainSlotsToValues(fn));
-      const clean = choices.bulkElements === undefined ? plain : hygiene(storeInBulk(plain, choices.bulkElements));
-      return groupsIterations ? hygiene(unrollAndJam(clean)) : clean;
-    }),
-    /** After `staticArrays`, which is no stage: it asks which functions of the program lead back to this one. */
-    afterInlining: stage("after inlining", (fn) => {
-      const optimized = hygiene(widensLoops ? widenLoops(fn) : fn);
-      const batched =
-        batch === "off"
-          ? optimized
-          : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const searched = choices.searchesInRuns ? hygiene(searchInRuns(batched)) : batched;
-      return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(searched))), standalone));
-    }),
-    /** After `unfoldRecursion`, which is no stage for the same reason. */
-    finished: stage("finished", (fn) => {
-      const clean = hygiene(fn);
-      return validate(repeatComparisons(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(clean) : clean)));
-    }),
+    beforeInlining,
+    beforeInliningAll: (functions: IrFunction[]) =>
+      choices.validatesSteps
+        ? functions.map(beforeInlining)
+        : localBodies(functions, variant, state, beforeInlining, invocation?.source, invocation?.previous?.source),
+    unrolled: (fn: IrFunction) => (settled(fn) ? fn : unrolled(fn)),
+    afterInlining: (fn: IrFunction) => (settled(fn) ? fn : afterInlining(fn)),
+    finished: (fn: IrFunction) => (settled(fn) ? verifySettled(fn) : finish(fn)),
   };
 }

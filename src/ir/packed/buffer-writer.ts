@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { directUses, nestedBuffers, type IrInstr } from "../core/nodes.js";
+import { forEachDirectUse, nestedBuffers, type IrInstr } from "../core/nodes.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
 
 /** (#9908) Links instructions to a buffer, one behind the other. */
@@ -79,16 +79,16 @@ export function readInstruction(packed: PackedFunction, object: IrInstr): number
   if (nested.length === 0) return instr;
   const start = packed.addBuffers(nested.length);
   packed.bufferCount[instr] = nested.length;
-  nested.forEach((buffer, index) => {
-    const first = readBuffer(packed, buffer);
+  for (let index = 0; index < nested.length; index++) {
+    const first = readBuffer(packed, nested[index]!);
     packed.firsts[start + index] = first;
-  });
+  }
   return instr;
 }
 
 /** Gives `instr` the operands of `object`. */
 export function readOperands(packed: PackedFunction, instr: number, object: IrInstr): void {
   packed.uses[instr] = packed.operandCount;
-  for (const value of directUses(object)) packed.addOperand(value);
+  forEachDirectUse(object, (value) => packed.addOperand(value));
   packed.useCount[instr] = packed.operandCount - packed.uses[instr]!;
 }

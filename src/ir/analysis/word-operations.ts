@@ -99,10 +99,11 @@ export class WordOperations {
     const { defs } = this;
     if (defs.operationOf(test) !== Op["f64.gt"]) return undefined;
     const number = defs.operandUnder(Op["f64.abs"], defs.operandOf(test, 0));
+    if (number === undefined) return;
     const bound = defs.operandOf(test, 1);
     // Either zero.
     const isZero = defs.constantIn(bound) === Held.f64 && defs.constantOf(bound) === 0;
-    return number !== undefined && isZero && this.isInWord(number) ? number : undefined;
+    return isZero && this.isInWord(number) ? number : undefined;
   }
 
   isTruthTest(value: IrValueId): boolean {

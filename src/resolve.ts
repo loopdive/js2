@@ -18,6 +18,7 @@ import {
   parseModule,
   staticRequireSpecifiers,
 } from "./resolve/module-specifiers.js";
+import { ProjectFiles } from "./resolve/project-files.js";
 import { isStaticFile, StaticFiles } from "./resolve/static-files.js";
 import { requestedCompileTarget } from "./target-profile.js";
 
@@ -52,6 +53,7 @@ function getFs(): typeof import("node:fs") | null {
  * (e.g., "./utils") to actual file paths on disk.
  */
 export class ModuleResolver {
+  private readonly projectFiles = new ProjectFiles();
   private compilerOptions: ts.CompilerOptions;
   private host: ts.ModuleResolutionHost;
   private externals: Set<string>;
@@ -108,13 +110,7 @@ export class ModuleResolver {
         : (source) => source;
 
     this.host = {
-      fileExists: (fileName) => {
-        try {
-          return getFs()!.statSync(fileName).isFile();
-        } catch {
-          return false;
-        }
-      },
+      fileExists: (fileName) => this.projectFiles.isFile(fileName),
       readFile: (fileName) => {
         try {
           return getFs()!.readFileSync(fileName, "utf-8");
@@ -122,13 +118,7 @@ export class ModuleResolver {
           return undefined;
         }
       },
-      directoryExists: (dirName) => {
-        try {
-          return getFs()!.statSync(dirName).isDirectory();
-        } catch {
-          return false;
-        }
-      },
+      directoryExists: (dirName) => this.projectFiles.isDirectory(dirName),
       getCurrentDirectory: () => rootDir,
       getDirectories: (dirPath) => {
         try {
@@ -140,13 +130,7 @@ export class ModuleResolver {
           return [];
         }
       },
-      realpath: (p) => {
-        try {
-          return getFs()!.realpathSync(p);
-        } catch {
-          return p;
-        }
-      },
+      realpath: this.projectFiles.realpath,
     };
 
     // Build compiler options for TS resolver
@@ -258,7 +242,7 @@ export class ModuleResolver {
       // file with no body beside it stays.
       if (!pkgName && (/^\.{1,2}(\/|$)/.test(specifier) || path.isAbsolute(specifier))) {
         const body = resolved.replace(/\.d\.([cm]?)ts$/i, ".$1js");
-        if (body !== resolved && this.tryStatFile(body)) resolved = this.host.realpath?.(body) ?? body;
+        if (body !== resolved && this.projectFiles.isFile(body)) resolved = this.host.realpath?.(body) ?? body;
       }
 
       // TypeScript's standard resolver prefers `.d.ts` declarations over
@@ -385,7 +369,7 @@ export class ModuleResolver {
     while (!seenDirs.has(dir)) {
       seenDirs.add(dir);
       const pkgRoot = path.join(dir, "node_modules", pkgName);
-      if (this.tryStatDir(pkgRoot)) {
+      if (this.projectFiles.isDirectory(pkgRoot)) {
         const found = this.probeImplementationPath(pkgRoot, afterPkg, probeExtensions);
         if (found) return found;
       }
@@ -398,7 +382,7 @@ export class ModuleResolver {
     // Fall back to rootDir/node_modules/<pkg> in case the containing file
     // lives outside the normal project tree (e.g. synthetic test inputs).
     const rootPkg = path.join(this.rootDir, "node_modules", pkgName);
-    if (this.tryStatDir(rootPkg)) {
+    if (this.projectFiles.isDirectory(rootPkg)) {
       const found = this.probeImplementationPath(rootPkg, afterPkg, probeExtensions);
       if (found) return found;
     }
@@ -438,7 +422,7 @@ export class ModuleResolver {
         : null;
     if (target === null || !target.startsWith("./")) return null;
     const targetPath = path.resolve(pkgRoot, target);
-    if (!this.tryStatFile(targetPath)) return null;
+    if (!this.projectFiles.isFile(targetPath)) return null;
     return this.host.realpath?.(targetPath) ?? targetPath;
   }
 
@@ -447,32 +431,10 @@ export class ModuleResolver {
     let dir = path.dirname(containingFile);
     for (;;) {
       const pkgRoot = path.join(dir, "node_modules", pkgName);
-      if (this.tryStatFile(path.join(pkgRoot, "package.json"))) return this.host.realpath?.(pkgRoot) ?? pkgRoot;
+      if (this.projectFiles.isFile(path.join(pkgRoot, "package.json"))) return this.host.realpath?.(pkgRoot) ?? pkgRoot;
       const parent = path.dirname(dir);
       if (parent === dir) return null;
       dir = parent;
-    }
-  }
-
-  /** True if `p` exists and is a directory. */
-  private tryStatDir(p: string): boolean {
-    const fs = getFs();
-    if (!fs) return false;
-    try {
-      return fs.statSync(p).isDirectory();
-    } catch {
-      return false;
-    }
-  }
-
-  /** True if `p` exists and is a file. */
-  private tryStatFile(p: string): boolean {
-    const fs = getFs();
-    if (!fs) return false;
-    try {
-      return fs.statSync(p).isFile();
-    } catch {
-      return false;
     }
   }
 
@@ -485,17 +447,17 @@ export class ModuleResolver {
     // Bare specifier (no subpath): read package.json `main` / `module`.
     if (afterPkg === "") {
       const pkgJsonPath = path.join(pkgRoot, "package.json");
-      if (this.tryStatFile(pkgJsonPath)) {
+      if (this.projectFiles.isFile(pkgJsonPath)) {
         try {
           const pkg = JSON.parse(getFs()!.readFileSync(pkgJsonPath, "utf-8"));
           const mainField: string | undefined = pkg.module ?? pkg.main;
           if (typeof mainField === "string" && mainField.length > 0) {
             const mainPath = path.resolve(pkgRoot, mainField);
-            if (this.tryStatFile(mainPath)) return mainPath;
+            if (this.projectFiles.isFile(mainPath)) return mainPath;
             for (const ext of exts) {
               if (ext === "") continue;
               const withExt = mainPath + ext;
-              if (this.tryStatFile(withExt)) return withExt;
+              if (this.projectFiles.isFile(withExt)) return withExt;
             }
           }
         } catch {
@@ -506,7 +468,7 @@ export class ModuleResolver {
       for (const ext of exts) {
         if (ext === "") continue;
         const indexPath = path.join(pkgRoot, "index" + ext);
-        if (this.tryStatFile(indexPath)) return indexPath;
+        if (this.projectFiles.isFile(indexPath)) return indexPath;
       }
       return null;
     }
@@ -514,20 +476,20 @@ export class ModuleResolver {
     // Subpath specifier: try the exact path first, then strip `.d.ts` or
     // probe additional extensions.
     const direct = path.join(pkgRoot, afterPkg);
-    if (this.tryStatFile(direct)) return direct;
+    if (this.projectFiles.isFile(direct)) return direct;
 
     // If the specifier ended in `.js` but only a `.ts` body exists on disk,
     // swap the extension.
     if (afterPkg.endsWith(".js")) {
       const asTs = path.join(pkgRoot, afterPkg.slice(0, -3) + ".ts");
-      if (this.tryStatFile(asTs)) return asTs;
+      if (this.projectFiles.isFile(asTs)) return asTs;
       const asMjs = path.join(pkgRoot, afterPkg.slice(0, -3) + ".mjs");
-      if (this.tryStatFile(asMjs)) return asMjs;
+      if (this.projectFiles.isFile(asMjs)) return asMjs;
     }
 
     // A dot does not make an extension: `get-proto/Object.getPrototypeOf`.
     for (const ext of exts) {
-      if (ext !== "" && this.tryStatFile(direct + ext)) return direct + ext;
+      if (ext !== "" && this.projectFiles.isFile(direct + ext)) return direct + ext;
     }
     return null;
   }
@@ -569,7 +531,7 @@ export class ModuleResolver {
     const root = path.parse(dir).root;
     for (;;) {
       const file = path.join(dir, "package.json");
-      if (this.tryStatFile(file)) {
+      if (this.projectFiles.isFile(file)) {
         try {
           return { directory: dir, manifest: JSON.parse(getFs()!.readFileSync(file, "utf-8")) };
         } catch {

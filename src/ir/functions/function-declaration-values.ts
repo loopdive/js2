@@ -163,7 +163,7 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
 /** What {@link declarationsReadAsValues} asks about the declarations of one part of the program (`programParts`). */
 export interface DeclarationValueFacts {
   /** The declarations some call of the part names (`declarationsCalledByName`). */
-  readonly calledByName: ReadonlySet<ts.Node>;
+  readonly calledByName: () => ReadonlySet<ts.Node>;
   readonly moduleExports: ModuleExports;
   readonly isStrict: (declaration: ts.FunctionDeclaration) => boolean;
   /** The declaration's parameters let it have a home where none is required. */
@@ -285,13 +285,15 @@ export function declarationsReadAsValues(
   const bindsReceiver = (node: ts.Node): node is ts.FunctionDeclaration =>
     ts.isFunctionDeclaration(node) &&
     ts.isSourceFile(node.parent) &&
-    calledByName.has(node) &&
     readsAmbientThisGlobal(node) &&
-    !hasUndefinedReceiver(node, isStrict(node));
+    !hasUndefinedReceiver(node, isStrict(node)) &&
+    calledByName().has(node);
   // In a module such a home is optional, and each such declaration or none has one: with one the program holds
   // function values, and then a direct call of another refuses.
-  const bindsReceivers =
-    !modules || [...calledByName].every((node) => !bindsReceiver(node) || canHaveHome(node) || hasOwnHome(node));
+  let allowed: boolean | undefined;
+  const bindsReceivers = () =>
+    (allowed ??=
+      !modules || [...calledByName()].every((node) => !bindsReceiver(node) || canHaveHome(node) || hasOwnHome(node)));
   // (#7372 2a-3, #8300) A declaration that stores into the binding (an Annex B block function, an initialized `var`)
   // needs the home it stores into.
   // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
@@ -308,7 +310,7 @@ export function declarationsReadAsValues(
           (read.has(statement) || called.has(statement) || !isInertDefaultExport(checker, moduleExports, statement))) ||
         (ts.isFunctionDeclaration(statement) &&
           liveFunctionDeclaration(statement) === statement &&
-          (hasOwnHome(statement) || (bindsReceivers && bindsReceiver(statement)))),
+          (hasOwnHome(statement) || (bindsReceiver(statement) && bindsReceivers()))),
     );
     const importMeta = importMetaDeclaration(source);
     return [

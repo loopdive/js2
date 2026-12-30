@@ -127,8 +127,8 @@ function countUsers({ globals, objects }: StartedHeap): Uint32Array {
 
 /** Rewrites code for a module that has its globals at `positions`. */
 function moveGlobals(code: PackedCode, positions: ReadonlyMap<number, number>): void {
-  const { op, first } = code;
+  const { op } = code;
   for (let list = 0; list < code.lists; list++)
     for (let row = code.start(list); row < code.end(list); row++)
-      if (op[row] === GLOBAL_GET || op[row] === GLOBAL_SET) first[row] = positions.get(first[row]!)!;
+      if (op[row] === GLOBAL_GET || op[row] === GLOBAL_SET) code.setWord(row, 0, positions.get(code.word(row, 0))!);
 }

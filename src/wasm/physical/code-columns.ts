@@ -337,9 +337,21 @@ const mayHold = (list: number, { mask }: Sought): boolean => {
   return false;
 };
 
+// An opcode query on a flat record can rule out a match without decoding
+// its operands. In particular this need not read any of a text's code units.
+function excludesRecord(body: Code, sought: Sought) {
+  if (body[body.length - 1]?.op !== "record.new" || preparedValidationEnabled()) return false;
+  for (const { op } of body) {
+    if (op !== "i32.const" && op !== "object.null" && op !== "sequence.new_fixed" && op !== "record.new") return false;
+    if (sought.ops[opNumber(op)]) return false;
+  }
+  return true;
+}
+
 /** False only for code that holds nothing of what is `sought`, at any depth. */
 export function mayContain(body: Code, sought: Sought): boolean {
   const known = columns.listOf.get(body);
+  if (known === undefined && excludesRecord(body, sought)) return false;
   const found = mayHold(known ?? describe(body as NeutralInstr[]), sought);
   // After a yes the caller goes on and asks about the nested lists itself.
   if (known !== undefined && preparedValidationEnabled()) assertUnchanged(body, found);
@@ -362,6 +374,7 @@ export function contains(body: Code, sought: Sought): boolean {
 
 function search(body: Code, sought: Sought, onlyFirst: boolean): number[] {
   const found: number[] = [];
+  if (excludesRecord(body, sought)) return found;
   const root = listFor(body);
   const { nested, lists } = columns;
   const { op, operand, firstNested, nestedCount } = columns.rows;

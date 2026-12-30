@@ -7,7 +7,7 @@ import {
   buildProjectModuleResolutionLookup,
   normalizeMultiFileName,
   type ProjectModuleResolutions,
-  resolveMultiFileModule,
+  multiFileResolver,
 } from "../checker/multi-file-paths.js";
 import { writtenLater } from "../ir/analysis/later-writes.js";
 import { suspendsAtAwait } from "../ir/async/generator-selection.js";
@@ -134,6 +134,7 @@ export function moduleGraph({ files, entry, resolutions }: ProgramFiles): Module
   const names = new Map(Object.keys(files).map((file) => [normalizeMultiFileName(file), file]));
   const bare = buildBareSpecifierLookup(names);
   const resolved = buildProjectModuleResolutionLookup(resolutions);
+  const resolveImport = multiFileResolver(names, bare, resolved);
   const modules = new Map<string, ParsedModule>();
   const waiting: ParsedModule[] = [];
   const moduleOf = (file: string): ProgramModule => {
@@ -147,7 +148,7 @@ export function moduleGraph({ files, entry, resolutions }: ProgramFiles): Module
   };
   const find: FindModule = (specifier) => {
     if (!ts.isStringLiteralLike(specifier)) return undefined;
-    const target = resolveMultiFileModule(specifier, specifier.getSourceFile().fileName, names, bare, resolved);
+    const target = resolveImport(specifier, specifier.getSourceFile().fileName);
     return target && moduleOf(names.get(target.resolvedFileName)!);
   };
   const root = moduleOf(entry);

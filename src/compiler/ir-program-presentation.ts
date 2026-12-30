@@ -18,7 +18,7 @@ import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
 import { runsInitializer } from "../shared/class-syntax.js";
 import { takesFunctionObject } from "../ir/functions/arguments-object.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
-import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
+import { primitiveKind, primitiveSignature, type PrimitiveSignature } from "../frontend/function-export-signature.js";
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
 import type { PipelineOutputContext } from "../compiler.js";
@@ -26,6 +26,7 @@ import type { CompileOptions, CompileResult } from "../index.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import {
   freezePreparedIrValue,
+  preparedIrDataMismatch,
   type PreparedIrBackendOptions,
   type PreparedIrProgram,
   type EmittedPreparedIrProgram,
@@ -43,8 +44,9 @@ import type { IrUnitId, IrBindingId, IrSyntheticUnitRole } from "../shared/contr
 import { exportSignatureForSlots, type ValType, type TypeDef, type Instr, type ExportSignature } from "../ir/types.js";
 import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes.js";
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
+import { rowsByKey } from "../shared/contracts/rows-by-key.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
-import { preparedIrDataMismatch } from "../ir/program/data.js";
+import { numberProof } from "../ir/prepared-program/numeric-declarations.js";
 import type { LinearOnlyStep } from "../ir/prepared-program/linear-only-steps.js";
 import { hasStartupWork, moduleEnforcesStartup, opensAtStart, runsAtStartup } from "../ir/program/startup.js";
 import { regExpEngineSlots } from "./regexp-link.js";
@@ -416,6 +418,12 @@ interface PresentationCapture {
   declarations: DeclarationCapture[];
   globals: GlobalCapture[];
 }
+// (#9375) Previous capture checked every parameter and return slot. The
+// signature is independent of literal values, but the declaration is fresh.
+function numberSignature(node: ts.FunctionDeclaration): PrimitiveSignature {
+  return { params: node.parameters.map(() => "number"), result: "number", synchronous: true };
+}
+
 function capturePresentation(request: IrProgramPresentationRequest, gap: GapRecorder): PresentationCapture {
   const { preparation, output } = request;
   // Only plain option data is copied. Compiler-owned AST/checker/link identities stay intact.
@@ -439,8 +447,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       "entry AST, checker, diagnostic anchor and preparation source must be identical",
     );
   const names = new Set<string>();
+  const analyzed = new Set(output.entryAst.program.getSourceFiles());
   for (const source of input.sourceFiles) {
-    if (names.has(source.fileName) || !output.entryAst.program.getSourceFiles().includes(source))
+    if (names.has(source.fileName) || !analyzed.has(source))
       gap("source", "source-association", "source graph contains a duplicate or foreign source", {
         sourceFile: source.fileName,
       });
@@ -470,6 +479,12 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
     );
   if (options.optimize)
     gap("options", "unproved-output-option", "optimization requires a separate complete presentation contract");
+  const proof =
+    input.isCommand && !options.wit && !preparedValidationEnabled()
+      ? numberProof(input.sourceFiles, input.entrySource)
+      : undefined;
+  const reuse = proof?.restored;
+  let numericSlots = true;
   const declarations: DeclarationCapture[] = [];
   const globals: GlobalCapture[] = [];
   for (const source of input.sourceFiles) {
@@ -486,10 +501,13 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       if (!ts.isIdentifier(declaration.name)) continue;
       // A Boolean global keeps its own `i32` storage, which no global export presents. (#9041) A pattern leaf is a
       // carrier whatever its type.
-      const kind = ts.isBindingElement(declaration)
-        ? undefined
-        : primitiveKind(input.checker.getTypeAtLocation(declaration));
+      const kind = reuse
+        ? "number"
+        : ts.isBindingElement(declaration)
+          ? undefined
+          : primitiveKind(input.checker.getTypeAtLocation(declaration));
       const slot = kind === "number" ? "number" : kind !== "boolean" && values ? "value" : undefined;
+      if (kind !== "number") numericSlots = false;
       const modified = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
       if (modified && exportLeavesProgram(declaration, input) && !slot)
         gap(
@@ -515,9 +533,11 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
         // (#9348) Nor does one that leads with its function object.
         const lane = createsFunctionObjects(input.policy);
-        const leads = newTargetParameter(node, lane) || takesFunctionObject(node, lane ? input.checker : undefined);
-        const signature = leads ? undefined : primitiveSignature(input.checker, node);
-        const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
+        const leads =
+          !reuse && (newTargetParameter(node, lane) || takesFunctionObject(node, lane ? input.checker : undefined));
+        const signature = reuse ? numberSignature(node) : leads ? undefined : primitiveSignature(input.checker, node);
+        if (node.parent !== source) numericSlots = false;
+        const loc = { ...span(node), name: node.name?.text };
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
         const hostExport = exported && exportLeavesProgram(node, input);
@@ -561,10 +581,24 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
             }),
           );
       }
-      ts.forEachChild(node, visit);
+      if (!reuse) ts.forEachChild(node, visit);
     };
-    visit(source);
+    // Numeric replay checked all source texts and every editable operand.
+    // Positions still come from the current parse, including after width changes.
+    if (reuse) source.statements.forEach(visit);
+    else visit(source);
   }
+  if (proof && !reuse)
+    proof.presented =
+      numericSlots &&
+      declarations.every(
+        (row) =>
+          row.slots === "primitive" &&
+          row.synchronous &&
+          row.results.length === 1 &&
+          row.results[0] === "number" &&
+          row.params.every((slot) => slot === "number"),
+      );
   return { input, backend, context, names, declarations, globals };
 }
 function joinDeclarations(
@@ -579,21 +613,20 @@ function joinDeclarations(
   )
     gap("inventory.sources", "source-census", "prepared source population differs from captured analyzed graph");
   const captures = new Map<IrUnitId, DeclarationCapture>();
+  const files = new Map(program.inventory.sources.map((row) => [row.id, row.originalFileName]));
+  const key = (file: string, start: number, end: number) => `${start}:${end}:${file}`;
+  const atSpan = rowsByKey(declarations, (row) => key(row.sourceFile, row.start, row.end));
   for (const unit of program.inventory.terminalUnits) {
     if (unit.kind === "module-init") continue;
-    const source = program.inventory.sources.find((row) => row.id === unit.sourceId);
-    const matches = declarations.filter(
-      (row) =>
-        row.sourceFile === source?.originalFileName &&
-        row.start === unit.declarationStart &&
-        row.end === unit.declarationEnd,
-    );
-    if (matches.length !== 1)
+    const sourceFile = files.get(unit.sourceId);
+    const matches =
+      sourceFile === undefined ? undefined : atSpan.get(key(sourceFile, unit.declarationStart, unit.declarationEnd));
+    if (matches?.length !== 1)
       gap(
         "inventory.terminalUnits",
         "declaration-join",
         "terminal unit has no unique exact source/declaration capture",
-        { unitId: unit.id, sourceFile: source?.originalFileName },
+        { unitId: unit.id, sourceFile },
       );
     else captures.set(unit.id, matches[0]!);
   }
@@ -925,14 +958,12 @@ function joinStartup(
     if (adapterIndex !== undefined) {
       const adapter = mod.functions[adapterIndex - importCount(mod, "func")];
       const signature = adapter && mod.types[adapter.typeIdx];
+      const required = rowsByKey(program.abi.entries, ({ plan }) =>
+        plan.intent.kind === "callable" && plan.slotPolicy === "required" ? plan.intent.unitId : undefined,
+      );
       const slots = unitIds.map((unitId) => {
-        const matches = program.abi.entries.filter(
-          (entry) =>
-            entry.plan.intent.kind === "callable" &&
-            entry.plan.intent.unitId === unitId &&
-            entry.plan.slotPolicy === "required",
-        );
-        return matches.length === 1 ? emittedProgramBindingIndex(emission, matches[0]!.plan.id) : undefined;
+        const matches = required.get(unitId);
+        return matches?.length === 1 ? emittedProgramBindingIndex(emission, matches[0]!.plan.id) : undefined;
       });
       const calls = adapter && startupAdapterCalls(mod, adapter, boundary?.guard);
       slots.unshift(...libraryStart.map((index) => ({ space: "function" as const, index })));

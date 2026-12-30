@@ -320,15 +320,38 @@ function withoutComments(name) {
   return kept.replace(/\s*\n\s*/g, "\n").trim();
 }
 const quoted = (content) => `\`${content.replace(/[\\`]|\$(?=\{)/g, "\\$&")}\``;
+// (#9375) Let the compiler bind a global with all its overloads and augmentations, in source order.
+// Only the two large static texts need an index. A change to the shape of the library must update it.
+function libraryIndex(text) {
+  const file = ts.createSourceFile("lib.d.ts", text, ts.ScriptTarget.ES2022);
+  const rows = file.statements.map((statement) => {
+    const declarations = ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement];
+    const [{ name }] = declarations;
+    if (declarations.length !== 1 || !name || !ts.isIdentifier(name))
+      throw new Error(`Expected one global name at ${statement.pos}`);
+    return [name.escapedText, statement.end];
+  });
+  return JSON.stringify({ header: file.statements[0].getStart(file), rows });
+}
+const ecmascript = ECMASCRIPT_LIBRARY.map(withoutComments).join("\n");
+const dom = withoutComments("dom");
 const library = `${header}
-export const ECMASCRIPT = ${quoted(ECMASCRIPT_LIBRARY.map(withoutComments).join("\n"))};
-export const DOM = ${quoted(withoutComments("dom"))};
+export const ECMASCRIPT = ${quoted(ecmascript)};
+export const DOM = ${quoted(dom)};
+export const ECMASCRIPT_INDEX = ${libraryIndex(ecmascript)};
+export const DOM_INDEX = ${libraryIndex(dom)};
 export const DECORATORS = ${quoted(withoutComments("decorators"))};
 export const LEGACY_DECORATORS = ${quoted(withoutComments("decorators.legacy"))};
 `;
 const libraryDeclarations = `${header}
 export const ECMASCRIPT: string;
 export const DOM: string;
+interface LibraryIndex {
+  readonly header: number;
+  readonly rows: readonly (readonly [string, number])[];
+}
+export const ECMASCRIPT_INDEX: LibraryIndex;
+export const DOM_INDEX: LibraryIndex;
 export const DECORATORS: string;
 export const LEGACY_DECORATORS: string;
 `;

@@ -259,6 +259,7 @@ import {
 import { readsAtInteger } from "./analysis/loop-counter.js";
 import { rememberAccessor } from "./classes/shared-accessors.js";
 import { IrFunctionBuilder } from "./builder.js";
+import { emitLiteral, numericLiteral } from "./lowering/output-literal.js";
 import { loweringTrace } from "./lowering/lowering-trace.js";
 import {
   entersSourceSite,
@@ -4073,7 +4074,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     return lowerAwaitExpression(expr, cx, hint);
   }
   if (ts.isNumericLiteral(expr)) {
-    return cx.builder.emitConst({ kind: "f64", value: Number(expr.text) }, irVal({ kind: "f64" }));
+    return cx.builder.emitConst(numericLiteral(expr), irVal({ kind: "f64" }));
   }
   if (expr.kind === ts.SyntaxKind.TrueKeyword) {
     return cx.builder.emitConst({ kind: "bool", value: true }, IR_BOOL);
@@ -4083,8 +4084,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   }
   // Slice 1 (#1169a) — strings, templates, typeof, .length, null-keyword.
   if (ts.isStringLiteral(expr) || expr.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral) {
-    const lit = expr as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral;
-    return cx.builder.emitStringConst(lit.text);
+    return emitLiteral(cx.builder, expr as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral);
   }
   if (ts.isTaggedTemplateExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver))
     return lowerPreparedTemplate(expr, cx.resolver?.siteHome?.(expr), functionObjectLoweringHost(cx));

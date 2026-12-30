@@ -229,23 +229,21 @@ interface NumberCallRow {
 /** Whether the program calls a Number conversion, each checked against its declaration and across the projection. */
 function convertsNumbers(access: NativeObjectAccessRequirements): boolean {
   const { demands } = access;
-  // One pass groups the Number conversion calls by owner and view, so the derivation is linear in the occurrences
-  // rather than owners × occurrences.
-  const calls = new Map<string, NumberCallRow[]>();
-  const callKey = (unitId: IrUnitId, view: string) => JSON.stringify([unitId, view]);
+  const calls = new Map<IrUnitId, { program: NumberCallRow[]; projection: NumberCallRow[] }>();
   for (const { bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"])) {
     const declaration = irNumberConversionCallableDeclaration(call.target);
     if (!declaration) continue;
     const region = demands.buffers[bufferIndex]!;
-    const key = callKey(region.ownerUnitId, region.view);
-    const entry = { call, declaration };
-    const rows = calls.get(key);
-    if (rows) rows.push(entry);
-    else calls.set(key, [entry]);
+    let pair = calls.get(region.ownerUnitId);
+    if (!pair) calls.set(region.ownerUnitId, (pair = { program: [], projection: [] }));
+    pair[region.view].push({ call, declaration });
   }
+  if (!calls.size) return false;
   for (const owner of demands.owners) {
+    const pair = calls.get(owner.unitId);
+    if (!pair) continue;
     const rows = (view: "program" | "projection") => {
-      const found = calls.get(callKey(owner.unitId, view)) ?? [];
+      const found = pair[view];
       if (!found.length) return found;
       const types = preparedValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
       for (const { call, declaration } of found) {
@@ -263,7 +261,7 @@ function convertsNumbers(access: NativeObjectAccessRequirements): boolean {
       same(row.call.site, original.call.site, "Number source site differs across projection");
     });
   }
-  return calls.size > 0;
+  return true;
 }
 type Use = NativeObjectAccessRequirements["uses"][number];
 /** The selector of `use`, if it is a call of `js.object.intrinsic`. */
@@ -485,7 +483,7 @@ function pinDataMethods(uses: readonly Use[]) {
           (computed.some(addresses) ||
             uses.some((use) => WHOLE_KEY_QUERIES.has(use.feature) && addresses(use)) ||
             (id === MATH_ID && (definesMap || uses.some((use) => use.feature === "js.object.for-in-keys"))));
-    const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
+    const row = modelledRow({ id });
     return row.properties.flatMap((p) =>
       !OBJECT_LINKS.includes(p.key.value) && (all || keys.has(p.key.value) || always.includes(p.key.value))
         ? propertyFunctions(p).filter((id) => !SPELLED_VALUES.has(id))

@@ -26,6 +26,7 @@ import type { RegExpBuildAnswers } from "../regexp/regexp-literal-admission.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
+import { recordFunctionText } from "../lowering/output-literal.js";
 import { countedArguments, hasSpreadArgument } from "./counted-arguments.js";
 import { isAsyncFunction, isAsyncGeneratorFunction, isGeneratorFunction } from "../async/generator-selection.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
@@ -357,7 +358,7 @@ export function emitFunctionObjectInit(
     ...(identity && { isAsciiMethod: true }),
     // (#9902) A text that nothing can read is null. Another initializer without one would cost a further test at every
     // read of a function's properties (`pending-function-objects.ts`).
-    source: metadata && !identity && resolver?.becomesText?.(fn) === false ? null : metadata,
+    source: recordFunctionText(fn, metadata && !identity && resolver?.becomesText?.(fn) === false ? null : metadata),
   });
   const kind = isAsyncGeneratorFunction(fn)
     ? IR_DYN_ASYNC_GENERATOR_FUNCTION
@@ -603,6 +604,7 @@ export function dynamicStoreOperand(
     | "member receiver"
     | "construct argument"
     | "realm static argument"
+    | "console argument"
     | "conversion operand"
     | "array element"
     | "iterable"

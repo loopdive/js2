@@ -73,6 +73,9 @@ export function runsAtStart(source: ts.SourceFile): boolean {
   );
 }
 
+export const startupSuffix = `\n${STARTUP_STATEMENT}`;
+const startAtEnd = (text: string): TextEdit => [text.length, text.length, startupSuffix];
+
 /** The source as JavaScript, with a statement for a module that has none; every line that is left stays as it is. */
 function javaScriptText(source: ts.SourceFile, program: TypeErasure, stores?: SourceEdits): EditedText {
   const edits: TextEdit[] = isTypeScriptName(source.fileName)
@@ -82,7 +85,7 @@ function javaScriptText(source: ts.SourceFile, program: TypeErasure, stores?: So
       : [];
   const startsNothing =
     !source.isDeclarationFile && ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
-  if (startsNothing) edits.push([source.text.length, source.text.length, `\n${STARTUP_STATEMENT}`]);
+  if (startsNothing) edits.push(startAtEnd(source.text));
   return editText(source.text, edits);
 }
 
@@ -139,4 +142,21 @@ export function javaScriptProgram(
     nameOf: (fileName) => names.get(normalizeMultiFileName(fileName))!,
     origins,
   };
+}
+
+/** The unused startup statements are blanked without moving any places. Rebuild the map for
+ * the new end of each declaration-only module, including when a literal changes width. */
+export function moveStartup(
+  previous: Pick<JavaScriptProgram, "entry" | "resolutions" | "nameOf">,
+  input: Readonly<Record<string, string>>,
+  appended: readonly string[],
+  files: JavaScriptProgram["files"],
+): JavaScriptProgram {
+  const origins = new Map<string, FileOrigin>();
+  for (const name of appended) {
+    const source = input[name]!;
+    const edited = editText(source, [startAtEnd(source)]);
+    origins.set(normalizeMultiFileName(name), { file: name, edited });
+  }
+  return { ...previous, files, origins };
 }

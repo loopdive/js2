@@ -66,7 +66,8 @@ import {
   refuseUnadmittedThrows,
 } from "../program/dynamic-value-legalization.js";
 import { sourceBuiltinCalls } from "../program/dynamic-builtin-call.js";
-import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { hasOnlyScalarOperations, legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
 import { copyInBlocks } from "../program/block-copy-loops.js";
 import { guardNumberLoops } from "../program/guarded-number-loops.js";
@@ -111,6 +112,7 @@ import {
 } from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
+  valueFacts,
   sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
@@ -647,6 +649,7 @@ export interface DynamicSourceInput {
   /** (#7829) The entry's carrier exports (`exportCarrierProjection`); absent: none. */
   readonly exportCarrierProjection?: "standalone-native";
   readonly asyncFamilyProjection?: "disabled" | "standalone-native";
+  readonly nativeStringOutputProjection?: "standalone-native";
   /** (#8853) `Function.prototype.toString` answers the NativeFunction text for every function. */
   readonly omitsFunctionSource?: boolean;
   /** (#9190) `CompileOptions.guardKeys`. */
@@ -760,18 +763,14 @@ function declarationReceivers(
   // A Script's certified dynamic sources share its bindings.
   const naming = (part: readonly ts.SourceFile[]) =>
     part === ownStartup && !part.every(ts.isExternalModule) ? beside : part;
-  const callsByName = new Map(
-    [...ownParts, ...programParts(startupSources).slice(1)].map((part) => [
-      part,
-      declarationsCalledByName(checker, naming(part)),
-    ]),
-  );
+  // A named call matters only where the receiver can be observed. Share the survey with the global-object query.
+  const callsByName = remembered((part: readonly ts.SourceFile[]) => declarationsCalledByName(checker, naming(part)));
   const isStrict = (code: ts.Node): boolean => codeStrictness?.(code) === true;
   const evaluated = new Set(imports.asyncGraph?.modules);
   const declarationValues = functionObjects
-    ? [...callsByName].flatMap(([part, calledByName]) =>
+    ? [...ownParts, ...programParts(startupSources).slice(1)].flatMap((part) =>
         declarationsReadAsValues(checker, part, {
-          calledByName,
+          calledByName: () => callsByName(part),
           moduleExports,
           isStrict,
           canHaveHome: (fn) => runsTopLevelCode(fn.getSourceFile()) && takesDynamicValues(checker, policy, fn),
@@ -785,7 +784,7 @@ function declarationReceivers(
   const homes = new Set<ts.Node>(declarationValues);
   const receiverless = remembered(
     (part: readonly ts.SourceFile[]) =>
-      new Set([...callsByName.get(part)!, ...declarationsPassedByName(checker, naming(part))]),
+      new Set([...callsByName(part), ...declarationsPassedByName(checker, naming(part))]),
   );
   let detachesMethods: boolean | undefined;
   return {
@@ -801,6 +800,21 @@ function declarationReceivers(
 
 /** The shared function that a property read starts with, and the functions that call it. */
 const sharedReadBase = (id: IrFunctionIdentity) => ({ ref: irUnitFuncRef(id), usedBy: new WeakSet<IrFunction>() });
+
+interface ContractOptions {
+  /** Analyze object flow only once the inventory has survived the check for idle initializers. */
+  readonly analyzeObjects?: () => ProgramObjectFacts;
+  readonly literalCode?: LiteralDynamicCodeSites;
+  readonly imports?: DynamicImports;
+  readonly numberFormatOwner: IrSourceId;
+  readonly sharedFunctionInitializer?: IrUnitId;
+  readonly sharedFunctionFallback?: IrUnitId;
+  readonly identity: SealedIdentity;
+  readonly propertyReadBase?: IrFunctionIdentity;
+  /** (#9218) `LegalizationProgram.realmCode`. */
+  readonly realmCode?: IrFuncRef;
+  readonly moduleExports: ModuleExports;
+}
 
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
@@ -818,7 +832,7 @@ const sharedReadBase = (id: IrFunctionIdentity) => ({ ref: irUnitFuncRef(id), us
  * (#8093) `moduleExports`: the program's export resolution, which
  * names the binding a namespace import's member reads. (#8894) `imports`: what the program's `import()` calls load.
  */
-export function programDynamicContracts(
+export function programDynamicContracts<Restart = never>(
   input: DynamicSourceInput,
   sourceFiles: readonly ts.SourceFile[],
   allocations: AllocSiteRegistry,
@@ -833,24 +847,10 @@ export function programDynamicContracts(
     propertyReadBase,
     realmCode,
     moduleExports,
-    sealedFacts,
-    tableMemory,
-    keepsStringMethods,
-    objectMethods,
-    needs,
-  }: ProgramObjectFacts & {
-    readonly literalCode?: LiteralDynamicCodeSites;
-    readonly imports?: DynamicImports;
-    readonly numberFormatOwner: IrSourceId;
-    readonly sharedFunctionInitializer?: IrUnitId;
-    readonly sharedFunctionFallback?: IrUnitId;
-    readonly identity: SealedIdentity;
-    readonly propertyReadBase?: IrFunctionIdentity;
-    /** (#9218) `LegalizationProgram.realmCode`. */
-    readonly realmCode?: IrFuncRef;
-    readonly moduleExports: ModuleExports;
-  },
-): ProgramDynamicContracts {
+    analyzeObjects,
+  }: ContractOptions,
+  restart?: (homes: Pick<ProgramDynamicContracts, "declarationValues" | "homeSites">) => Restart | undefined,
+): (ProgramDynamicContracts & { readonly sourceObjects: ProgramObjectFacts }) | Restart {
   const { checker, libraryRole } = input;
   // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
   const exportedAsValue = remembered((fn: ts.FunctionDeclaration) => exportsAsValue(checker, fn, input));
@@ -885,6 +885,11 @@ export function programDynamicContracts(
     runsTopLevelCode: (file) => identity.moduleInitUnitIdBySourceFile.has(file),
     imports,
   });
+  const sites = functionObjects ? homeSites(checker, own, identity.moduleInitUnitIdBySourceFile) : [];
+  const retry = restart?.({ declarationValues, homeSites: sites });
+  if (retry !== undefined) return retry;
+  const sourceObjects = analyzeObjects?.() ?? {};
+  const { sealedFacts, tableMemory, objectMethods, keepsStringMethods, keepsConsoleMethods, needs } = sourceObjects;
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const wholeRuntime = libraryRole !== undefined;
   if (libraryRole) refuseReplacedGlobal(sourceFiles, libraryRole);
@@ -895,6 +900,10 @@ export function programDynamicContracts(
     functionObjects,
     repeatedGlobals,
     objectMethods?.keys,
+    // A selected string or async projection resolves console.log itself, including its argument checks.
+    input.nativeStringOutputProjection || input.asyncFamilyProjection === "standalone-native"
+      ? undefined
+      : { keepsMethods: keepsConsoleMethods === true },
   );
   const { globals, isolatedSymbolBinding } = absent;
   const { isPristineGlobal } = globals;
@@ -1015,9 +1024,21 @@ export function programDynamicContracts(
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
   const sourceBuiltins = sourceBuiltinCalls(legalizationProgram);
+  let sourceProgram: LegalizationProgram | undefined;
+  const sourceLegalization = (): LegalizationProgram =>
+    // The selector's demand is read off the source units' lowering, before a derived helper is legalized
+    // (`legalizeDerived`): only this legalization may call it, or (#9600) a shared named access, which needs it.
+    (sourceProgram ??= {
+      ...legalizationProgram(),
+      sourceBuiltins,
+      sharedNames,
+      ownDataGroups: true,
+      ...(readBase ? { propertyReadBase: readBase } : {}),
+    });
   const arrayType = arrayTypes(provenance.numberVectors);
   return {
     ...provenance,
+    sourceObjects,
     conversions,
     sharedFunctionOwner,
     evalGlobalNames,
@@ -1033,7 +1054,7 @@ export function programDynamicContracts(
     ...globalVarTests(repeatedGlobals, propertyVars),
     declarationValues,
     blockFunctions,
-    homeSites: functionObjects ? homeSites(checker, own, identity.moduleInitUnitIdBySourceFile) : [],
+    homeSites: sites,
     codeStrictness,
     ambientThisMayBeGlobal: facts.absent.ambientThisMayBeGlobal,
     parameter: (declaration, place) => arrayType(place) ?? sourceDynamicParameter(checker, policy, declaration, place),
@@ -1086,25 +1107,17 @@ export function programDynamicContracts(
         }
       : {}),
     legalize: (roots, functions, owners, converts) => {
-      if (nativeDynamicLane(policy)) refuseVarOfRealmGlobal("kind" in roots ? roots : undefined, owners.aborted);
+      if (!nativeDynamicLane(policy)) return functions;
+      refuseVarOfRealmGlobal("kind" in roots ? roots : undefined, owners.aborted);
       return legalizeSourceDynamicValues(
         checker,
         policy,
         roots,
         functions,
         provenance,
-        sourceFiles,
         globals,
         allocations,
-        // The selector's demand is read off the source units' lowering, before a derived helper is legalized
-        // (`legalizeDerived`): only this legalization may call it, or (#9600) a shared named access, which needs it.
-        {
-          ...legalizationProgram(),
-          sourceBuiltins,
-          sharedNames,
-          ownDataGroups: nativeDynamicLane(policy),
-          ...(readBase ? { propertyReadBase: readBase } : {}),
-        },
+        sourceLegalization,
         owners,
         converts,
         sealedFacts,
@@ -1130,23 +1143,6 @@ function hostCalledExports(
   );
   return (fn) => exportLeavesProgram(fn, input) && exportsOf(fn.getSourceFile()).has(fn) && !exportedAsValue(fn);
 }
-
-/** The resolver's questions about what a value may be, which the provenance answers. */
-const valueFacts = ({
-  localNeedsDynamicCarrier,
-  localStoresOther,
-  localHoldsLateNumbers,
-  vectorNumberStaysDynamic,
-  mayBeBigInt,
-  mayAnswerBigInt,
-}: SourceDynamicProvenance) => ({
-  localNeedsDynamicCarrier,
-  localStoresOther,
-  localHoldsLateNumbers,
-  vectorNumberStaysDynamic,
-  mayBeBigInt,
-  mayAnswerBigInt,
-});
 
 /** The resolver facts that the program's objects and the types of its receivers decide. */
 const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
@@ -1391,16 +1387,17 @@ function legalizeSourceDynamicValues(
   declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
   functions: readonly IrFunction[],
   provenance: SourceDynamicProvenance,
-  sourceFiles: readonly ts.SourceFile[],
   globals: RealmGlobals,
   allocations: AllocSiteRegistry,
-  program: LegalizationProgram,
+  programOf: () => LegalizationProgram,
   owners: RefusalOwners,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
   sealedFacts: Pick<SealedFacts, "bodies"> | undefined,
 ): readonly IrFunction[] {
+  const scalar = functions.every(hasOnlyScalarOperations);
+  if (scalar && !preparedValidationEnabled()) return functions;
+  const program = programOf();
   const roots = "kind" in declaration ? [declaration] : declaration;
-  if (!nativeDynamicLane(policy)) return functions;
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
   const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners));
@@ -1425,6 +1422,8 @@ function legalizeSourceDynamicValues(
       landingReturns.has(fn) || provenance.numberVectors.isInPlace(fn) || isDecoratorCode(fn);
     refuseImplicitDynamicFlows(checker, policy, roots, provenance, runsNever, globals, converts, landsReturn);
   }
+  if (scalar && legalized.some((fn, i) => fn !== functions[i]))
+    throw new Error("scalar source body changed during dynamic legalization");
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
 }

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { indexedLibrary, libraryGlobals } from "./library-globals.js";
 import { createProgram } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 import {
@@ -7,7 +8,7 @@ import {
   importedFileNames,
   multiFileScriptKind,
   normalizeMultiFileName,
-  resolveMultiFileModule,
+  multiFileResolver,
   type ProjectModuleResolutions,
 } from "./multi-file-paths.js";
 import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
@@ -72,6 +73,7 @@ const LIB_SOURCE_FILES = new Map<string, ts.SourceFile>();
 
 /** Identity of a currently cached compiler library; invalidation revokes old nodes. */
 export function isCurrentCompilerLibrarySourceFile(source: ts.SourceFile): boolean {
+  if (libraryGlobals(source)) return true;
   for (const current of LIB_SOURCE_FILES.values()) if (current === source) return true;
   return false;
 }
@@ -93,6 +95,8 @@ export function getLibSourceFile(
 }
 
 export interface AnalyzeOptions {
+  /** Internal name and flow analysis can ask for library globals on demand. */
+  indexedGlobals?: boolean;
   /** Allow JavaScript source files (enables allowJs + checkJs in TS compiler) */
   allowJs?: boolean;
   /** Skip semantic diagnostics (faster — checker still answers), or (#9818) only those of JavaScript, which has no types. */
@@ -868,6 +872,7 @@ export function analyzeMultiSource(
 
   const bareSpecifierLookup = buildBareSpecifierLookup(normalizedFiles, specifierMap);
   const projectResolutionLookup = buildProjectModuleResolutionLookup(projectResolutions);
+  const resolve = multiFileResolver(normalizedFiles, bareSpecifierLookup, projectResolutionLookup);
 
   // Asked only for a file without an import or export.
   let imported: ReadonlySet<string> | undefined;
@@ -878,6 +883,13 @@ export function analyzeMultiSource(
   const jsDocParsingMode = analyzeOptions?.jsDocIsComment ? ts.JSDocParsingMode.ParseNone : undefined;
   const defaultLib = defaultLibNameForPlatform(analyzeOptions);
   const shadowed = shadowedLibTypes(normalizedFiles, multiFileScriptKind, defaultLib, getLibSource);
+  const indexed =
+    analyzeOptions?.indexedGlobals &&
+    analyzeOptions.findTypes &&
+    !shadowed.length &&
+    (analyzeOptions.skipSemanticDiagnostics === true ||
+      (analyzeOptions.skipSemanticDiagnostics === "of-javascript" &&
+        rootNames.every((name) => multiFileScriptKind(name) === ts.ScriptKind.JS)));
   const compilerHost: ts.CompilerHost = {
     // createProgram forwards this into the options each source is parsed with.
     jsDocParsingMode,
@@ -889,6 +901,10 @@ export function analyzeMultiSource(
         const source = parse(moduleGoal?.has(name) ? asModule(languageVersion) : languageVersion);
         const lacksGoal = !ts.isExternalModule(source) && isImported(name);
         return separateDefaultExport(lacksGoal ? parse(asModule(languageVersion)) : source);
+      }
+      if (indexed && name === defaultLib) {
+        const library = indexedLibrary(name, languageVersion, compilerOptions);
+        if (library) return library;
       }
       return getLibSourceFile(name, languageVersion, shadowed);
     },
@@ -905,13 +921,7 @@ export function analyzeMultiSource(
     directoryExists: () => true,
     resolveModuleNameLiterals(moduleLiterals, containingFile) {
       return moduleLiterals.map((literal) => ({
-        resolvedModule: resolveMultiFileModule(
-          literal,
-          containingFile,
-          normalizedFiles,
-          bareSpecifierLookup,
-          projectResolutionLookup,
-        ),
+        resolvedModule: resolve(literal, containingFile),
       }));
     },
   };
@@ -965,10 +975,9 @@ export function analyzeMultiSource(
     program,
     entrySourceFile,
     rootNames.filter((name) => name !== NODE_ENV_DTS_NAME),
-    // Re-use the same resolver the program used so cycles are treated identically.
-    (specifier, importer) =>
-      resolveMultiFileModule(specifier, importer, normalizedFiles, bareSpecifierLookup, projectResolutionLookup)
-        ?.resolvedFileName,
+    // Program construction resolved these very nodes, including typed modules.
+    // Fall back for a specifier absent from that graph (for example an empty name).
+    (specifier, importer) => program.moduleOf(specifier)?.fileName ?? resolve(specifier, importer)?.resolvedFileName,
   );
 
   // The proof is a large part of an analysis, and one that only chooses the texts to compile never asks for it.

@@ -4,6 +4,8 @@
 import { describe, expect, it } from "vitest";
 import {
   NATIVE_REALM_CATALOG,
+  NATIVE_INTRINSIC_SELECTORS,
+  realmIntrinsicSelector,
   NATIVE_WRAPPER_CONSTRUCTORS,
   modelledRow,
   type NativeRealmIntrinsic,
@@ -19,6 +21,24 @@ const host = { String, Number, Boolean } as const;
 // The global functions themselves (§21.1.2.12-13): rows once `parseFloat` / `parseInt` are.
 
 describe("#7350 B3b-0 wrapper catalog rows", () => {
+  it("uses the first selector of a repeated intrinsic and keeps the missing sentinel", () => {
+    const ids = [...new Set(NATIVE_INTRINSIC_SELECTORS)];
+    expect(ids.length).toBeLessThan(NATIVE_INTRINSIC_SELECTORS.length);
+    expect(ids.map(realmIntrinsicSelector)).toEqual(ids.map((id) => NATIVE_INTRINSIC_SELECTORS.indexOf(id)));
+    expect(realmIntrinsicSelector("%not-an-intrinsic%")).toBe(-1);
+  });
+
+  it("preserves catalog order across overlapping requests and ignores unknown rows", () => {
+    const ids = ["%Number.prototype%", "%Number.prototype%", "%String.prototype%"];
+    const expected = new Set(
+      NATIVE_REALM_CATALOG.intrinsics
+        .filter((entry) => ids.includes(entry.id))
+        .flatMap((entry) => entry.properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []))),
+    );
+    expect([...realmStringKeys(...ids)]).toEqual([...expected]);
+    expect(realmStringKeys("%not-an-intrinsic%").size).toBe(0);
+  });
+
   for (const name of NATIVE_WRAPPER_CONSTRUCTORS) {
     const ctor = row(`%${name}%`),
       prototype = row(`%${name}.prototype%`),

@@ -49,16 +49,18 @@ export function leavesRealmGlobals(source: ts.SourceFile): boolean {
  * What the plan of one of the `startupSources` says of the global object's keys; `vars`: the program's stored ones,
  * `names`: (#8679) the built-ins the object stores.
  */
-export const globalKeyPlans =
-  (
-    startupSources: readonly ts.SourceFile[],
-    goalOf: SourceGoalPlan,
-    vars: GlobalVars | undefined,
-    { stored, live, unseeded, pinned }: GlobalNamesByKey & DetachedGlobalFunctions,
-    /** (#9812) A write or `delete` names a global function, so that its property may be gone when its name is read. */
-    replacesFunctions: boolean,
-  ) =>
-  (
+export function globalKeyPlans(
+  startupSources: readonly ts.SourceFile[],
+  goalOf: SourceGoalPlan,
+  vars: GlobalVars | undefined,
+  { stored, live, unseeded, pinned }: GlobalNamesByKey & DetachedGlobalFunctions,
+  /** (#9812) A write or `delete` names a global function, so that its property may be gone when its name is read. */
+  replacesFunctions: boolean,
+) {
+  const startup = new Set(startupSources);
+  const names = libraryGlobals(startupSources);
+  const first = ownSources(startupSources)[0];
+  return (
     source: ts.SourceFile,
     receiverMayEscape: boolean,
   ):
@@ -66,12 +68,12 @@ export const globalKeyPlans =
         readonly readsUnstoredGlobalKey: boolean;
       })
     | undefined =>
-    startupSources.includes(source)
+    startup.has(source)
       ? {
-          globalKeys: declaredGlobalKeys(source, goalOf(source), vars ?? {}, libraryGlobals(startupSources)),
+          globalKeys: declaredGlobalKeys(source, goalOf(source), vars ?? {}, names),
           readsUnstoredGlobalKey:
             isLibrarySource(source) || replacesFunctions || vars?.readsUnstoredKey(receiverMayEscape) === true,
-          ...(stored.size + unseeded.length + pinned.length > 0 && source === ownSources(startupSources)[0]
+          ...(stored.size + unseeded.length + pinned.length > 0 && source === first
             ? {
                 globalNames: Object.freeze({
                   stored: Object.freeze([...stored]),
@@ -83,3 +85,4 @@ export const globalKeyPlans =
             : {}),
         }
       : undefined;
+}

@@ -39,34 +39,39 @@ export function indexPhysicalTypes(types: readonly TypeDef[]): PhysicalTypeTable
   for (let recordIndex = 0; recordIndex < types.length; recordIndex++) {
     const record = types[recordIndex];
     if (!Object.hasOwn(types, recordIndex) || !record) throw new Error("missing type record");
-    const members = record.kind === "rec" ? record.types : [record];
-    if (!members.length) throw new Error("empty recursive type reservation has no physical member");
-    const start = entries.length;
-    for (let memberIndex = 0; memberIndex < members.length; memberIndex++) {
-      const definition = members[memberIndex];
-      if (!Object.hasOwn(members, memberIndex) || !definition) throw new Error("missing recursive type member");
-      if (definition.kind === "rec") throw new Error("nested rec wrappers are not Wasm subtype members");
-      if (definition.kind === "sub" && !["func", "struct", "array"].includes(definition.type?.kind))
-        throw new Error("nested rec/sub wrappers are not Wasm subtype members");
-      if (
-        definition.kind === "sub" &&
-        definition.type.kind === "struct" &&
-        definition.type.superTypeIdx !== undefined
-      ) {
-        throw new Error("double subtype wrappers are not Wasm subtype members");
-      }
-      entries.push({
-        typeIndex: entries.length,
-        recordIndex,
-        ...(record.kind === "rec" ? { memberIndex } : {}),
-        definition,
-      });
-    }
-    const range = { start, end: entries.length - 1, recordIndex };
+    const range = appendPhysicalType(entries, record, recordIndex);
     recordRanges.push(range);
     if (record.kind === "rec") explicitGroups.push(range);
   }
   return { entries, recordRanges, explicitGroups };
+}
+
+/** Add one outer record in physical order. Recursive groups include one position per member. */
+export function appendPhysicalType(
+  entries: PhysicalTypeEntry[],
+  record: TypeDef,
+  recordIndex: number,
+): PhysicalTypeRange {
+  const members = record.kind === "rec" ? record.types : [record];
+  if (!members.length) throw new Error("empty recursive type reservation has no physical member");
+  const start = entries.length;
+  for (let memberIndex = 0; memberIndex < members.length; memberIndex++) {
+    const definition = members[memberIndex];
+    if (!Object.hasOwn(members, memberIndex) || !definition) throw new Error("missing recursive type member");
+    if (definition.kind === "rec") throw new Error("nested rec wrappers are not Wasm subtype members");
+    if (definition.kind === "sub" && !["func", "struct", "array"].includes(definition.type?.kind))
+      throw new Error("nested rec/sub wrappers are not Wasm subtype members");
+    if (definition.kind === "sub" && definition.type.kind === "struct" && definition.type.superTypeIdx !== undefined) {
+      throw new Error("double subtype wrappers are not Wasm subtype members");
+    }
+    entries.push({
+      typeIndex: entries.length,
+      recordIndex,
+      ...(record.kind === "rec" ? { memberIndex } : {}),
+      definition,
+    });
+  }
+  return { start, end: entries.length - 1, recordIndex };
 }
 
 /** The type index `definition` extends, where it extends one; also a negative one, which names no type. */

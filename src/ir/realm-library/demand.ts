@@ -64,6 +64,11 @@ export function namesLibrary(
   { absent, isHeld }: GlobalObjectUse,
 ): boolean {
   if (isNeededBy?.(entry)) return true;
+  // Most modules mention no key. Include all globals in the cheap test so we
+  // can defer even the script declaration checks until a spelling is possible.
+  const possible = ({ text }: ts.SourceFile) =>
+    text.includes("\\") || globals.some((key) => text.includes(key)) || members.some((key) => text.includes(key));
+  if (!possible(entry) && !texts.some(possible)) return false;
   // A Script's function of the name replaces the property (§16.1.7): of that global there is nothing left to read.
   const keys = new Set([...globals.filter((name) => !(scriptGoal && moduleDeclares(entry, name, true))), ...members]);
   const files = [entry, ...texts];
@@ -77,9 +82,7 @@ export function namesLibrary(
   const mayBeKey = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
     members.includes(node.text) || isKeyOfGlobalObject(node) || (!isMemberOf(node, absent) && isHeld());
   const visit = (node: ts.Node): boolean => namesKey(node) || ts.forEachChild(node, visit) === true;
-  return (
-    files.some(({ text }) => text.includes("\\") || [...keys].some((key) => text.includes(key))) && files.some(visit)
-  );
+  return files.some(visit);
 }
 
 /**

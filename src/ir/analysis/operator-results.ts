@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What an operator answers for constant operands, bit for bit what the emitted code would. */
+import { observedBound } from "./observed-bound.js";
 import type {
   IrBinop,
   IrConst,
@@ -57,7 +58,7 @@ export function truthOf(condition: IrConst | undefined): boolean | undefined {
 }
 
 export const isNaNConstant = (constant: IrConst | undefined): boolean =>
-  constant?.kind === "f64" && Number.isNaN(constant.value);
+  constant?.kind === "f64" && constant !== observedBound?.literal && Number.isNaN(constant.value);
 
 // ---------------------------------------------------------------------------
 // Opcode dispatch tables

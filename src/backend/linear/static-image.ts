@@ -18,7 +18,8 @@ import { type DeclaredTypes, isNeverNull } from "./declared-types.js";
 import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import { i32, i64 } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
-import { nonZeroSegments, withRoom } from "./memory-image.js";
+import { withRoom } from "./memory-image.js";
+import { imageInputs, ImageWord, nonZeroSegments } from "../../wasm/physical/image-inputs.js";
 import { align, type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts } from "./record-layout.js";
 
 /** Address zero is null. The three words behind it are the block of the region of a call from the host (#8531). */
@@ -51,7 +52,10 @@ export class StaticImage {
   }
   /** The bytes that are not zero, as memory is already. */
   segments(): { offset: number; bytes: Uint8Array }[] {
-    return nonZeroSegments(new Uint8Array(this.#view.buffer, 0, this.#end), this.start);
+    const image = new Uint8Array(this.#view.buffer, 0, this.#end);
+    const segments = nonZeroSegments(image, this.start);
+    imageInputs?.finish(this, image, this.start, segments);
+    return segments;
   }
 
   /** What a global of `type` starts with. `sourceType` is the type its initializer gives the value. */
@@ -65,6 +69,13 @@ export class StaticImage {
     const stack: Constant[] = [];
     const take = (count: number): Constant[] => stack.splice(stack.length - count, count);
     for (const instr of initializer) {
+      if (imageInputs && instr.op === "i32.const") {
+        const index = imageInputs.indices.get(instr);
+        if (index !== undefined) {
+          stack.push(new ImageWord(instr, index));
+          continue;
+        }
+      }
       switch (instr.op) {
         case "i32.const":
         case "i64.const":
@@ -151,7 +162,7 @@ export class StaticImage {
     this.#store(address, HEADER_COUNT, 1);
     for (const { offset, value } of words) this.#store(address, { offset, storage: "i32" }, value);
     this.#types.record(typeIdx).fields.forEach((field, index) => {
-      this.#store(address, fields[index]!, this.#convert(values[index]!, field.type));
+      this.#field(address, fields[index]!, values[index]!, field.type);
     });
     return { type: { kind: "ref", typeIdx }, value: address };
   }
@@ -164,9 +175,21 @@ export class StaticImage {
     this.#store(address, length, values.length);
     values.forEach((value, index) => {
       const at = { ...elements, offset: elements.offset + index * elementSize };
-      this.#store(address, at, this.#convert(value, element));
+      this.#field(address, at, value, element);
     });
     return { type: { kind: "ref", typeIdx }, value: address };
+  }
+
+  #field(address: number, field: FieldLayout, value: Constant, type: ValType) {
+    if (
+      imageInputs &&
+      value instanceof ImageWord &&
+      (type.kind === "i32" || type.kind === "i16" || type.kind === "i8")
+    ) {
+      const width = field.storage === "i32" ? 4 : field.storage === "i16" ? 2 : field.storage === "i8" ? 1 : 0;
+      if (width) return this.#store(address, field, imageInputs.write(this, address + field.offset, width, value));
+    }
+    this.#store(address, field, this.#convert(value, type));
   }
 
   #block(typeIdx: number, bytes: number): number {

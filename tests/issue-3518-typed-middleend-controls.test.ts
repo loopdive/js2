@@ -240,7 +240,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
     },
   );
 
-  it("preserves module pass order and uses the same counter for the additional batching hygiene", () => {
+  it.each([true, false])("preserves module pass order and counters when batching applies: %s", (concat) => {
     ambient("off");
     const events: string[] = [];
     const implementations = {
@@ -272,15 +272,41 @@ describe("resolved middle-end controls and historical compatibility", () => {
       expect(args[2]).toBe(counter);
       return implementations.gvn(...args);
     });
-    const input = producerInput();
+    const fn = identityFunction();
+    const string = { kind: "string" } as const;
+    const input = producerInput([
+      concat
+        ? {
+            ...fn,
+            params: [{ name: "x", type: string, value: asValueId(0) }],
+            resultTypes: [string],
+            valueCount: 2,
+            blocks: [
+              {
+                ...fn.blocks[0]!,
+                instrs: [
+                  {
+                    kind: "string.concat",
+                    lhs: asValueId(0),
+                    rhs: asValueId(0),
+                    result: asValueId(1),
+                    resultType: string,
+                  },
+                ],
+                terminator: { kind: "return", values: [asValueId(1)] },
+              },
+            ],
+          }
+        : fn,
+    ]);
     const result = optimizePreparedIrProgramIr(
       { ...input, policy: { ...input.policy, stringConcatMany: { batch: "native" } } },
       new AllocSiteRegistry(),
       { ...disabled, gvnMode: "on" },
       counter,
     );
-    expect(events).toEqual(["gvn", "inline", "mono", "tagged", "batch", "gvn"]);
-    expect(counter).toEqual({ functions: 2, merged: 0, poisoned: 0 });
+    expect(events).toEqual(["gvn", "inline", "mono", "tagged", ...(concat ? ["batch", "gvn"] : [])]);
+    expect(counter).toEqual({ functions: concat ? 2 : 1, merged: 0, poisoned: 0 });
     expect(result.ir.functions[0]).toEqual(input.ir.functions[0]);
   });
 

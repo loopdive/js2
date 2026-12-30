@@ -10,11 +10,11 @@
  */
 import type { IrCallEffects, IrMemoryKind } from "../core/call-effects.js";
 import { forEachBodyInstruction, isLoop, successorsOf, suspendsFunction } from "../core/node-questions.js";
-import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
+import type { IrFunction, IrInstr, IrInstrCall } from "../core/nodes.js";
 import { strongComponents } from "../../shared/contracts/strong-components.js";
 import { closureRunsOf } from "./closure-runs.js";
 import { ownEffectsOf } from "./effects.js";
-import { joinMemory, NO_MEMORY, type IrMemory } from "./memory-kinds.js";
+import { NO_MEMORY, type IrMemory } from "./memory-kinds.js";
 import { indexCallUnits } from "./prepared-call-effects.js";
 import { CALLS_CLOSURE, runtimeOperation, type RuntimeOperation } from "./runtime-operations.js";
 
@@ -40,13 +40,24 @@ interface Sum {
 const NOTHING: Sum = { reads: NO_MEMORY, writes: NO_MEMORY, throws: false, creates: false, runsClosures: false };
 const ANYTHING: Sum = { reads: "any", writes: "any", throws: true, creates: true, runsClosures: true };
 
-const join = (a: Sum, b: Sum): Sum => ({
-  reads: joinMemory(a.reads, b.reads),
-  writes: joinMemory(a.writes, b.writes),
-  throws: a.throws || b.throws,
-  creates: a.creates || b.creates,
-  runsClosures: a.runsClosures || b.runsClosures,
-});
+/** Each function and each component owns its two sets. Adding one new field must not copy all earlier fields. */
+class Summary implements Sum {
+  reads: Set<IrMemoryKind> | "any" = new Set();
+  writes: Set<IrMemoryKind> | "any" = new Set();
+  throws = false;
+  creates = false;
+  runsClosures = false;
+
+  add(other: Sum): void {
+    if (other.reads === "any") this.reads = "any";
+    else if (this.reads !== "any") for (const kind of other.reads) this.reads.add(kind);
+    if (other.writes === "any") this.writes = "any";
+    else if (this.writes !== "any") for (const kind of other.writes) this.writes.add(kind);
+    this.throws ||= other.throws;
+    this.creates ||= other.creates;
+    this.runsClosures ||= other.runsClosures;
+  }
+}
 
 /** What an instruction does itself, and what it runs on top. */
 interface Deed {
@@ -74,8 +85,9 @@ export function callEffectsIn(functions: readonly IrFunction[], program: Program
   const closures = new Set<Runnable>();
   let closuresOwn = program.hasAllClosures ? NOTHING : ANYTHING;
   for (const fn of functions) {
-    const own = suspendsFunction(fn) || loopsByJumps(fn) ? ANYTHING : { ...NOTHING, throws: stops(fn) };
-    const part = { own, runs: new Set<Runnable>() };
+    const part = { own: new Summary(), runs: new Set<Runnable>() };
+    if (suspendsFunction(fn) || loopsByJumps(fn)) part.own.add(ANYTHING);
+    else part.own.throws = stops(fn);
     forEachBodyInstruction(fn, (instr) => {
       if (instr.kind === "closure.new") {
         const { binding } = instr.liftedFunc;
@@ -84,7 +96,7 @@ export function callEffectsIn(functions: readonly IrFunction[], program: Program
         else closuresOwn = ANYTHING;
       }
       const { own, runs } = deedOf(fn, instr);
-      part.own = join(part.own, own);
+      part.own.add(own);
       for (const run of runs) part.runs.add(run);
     });
     parts.set(fn, part);
@@ -93,25 +105,41 @@ export function callEffectsIn(functions: readonly IrFunction[], program: Program
 
   const sums = new Map<Runnable, Sum>();
   for (const group of strongComponents(parts.keys(), (node) => parts.get(node)!.runs)) {
-    const members = group.map((node) => parts.get(node)!);
-    const isCycle = members.some(({ runs }) => group.some((node) => runs.has(node)));
-    let sum: Sum = { ...NOTHING, throws: isCycle };
-    for (const { own, runs } of members) {
-      sum = join(sum, own);
-      for (const run of runs) sum = join(sum, sums.get(run) ?? NOTHING);
+    const sum = new Summary();
+    sum.throws = group.length > 1 || parts.get(group[0]!)!.runs.has(group[0]!);
+    for (const node of group) {
+      const { own, runs } = parts.get(node)!;
+      sum.add(own);
+      for (const run of runs) {
+        const callee = sums.get(run);
+        if (callee) sum.add(callee); // Other members of this cycle contribute their own effects above.
+      }
     }
     for (const node of group) sums.set(node, sum);
   }
 
   const shared = new Map<string, IrCallEffects>();
-  return (fn: IrFunction, call: IrInstrCall): IrCallEffects | undefined => {
-    const { own, runs } = deedOf(fn, call);
-    const { reads, writes, ...others } = runs.reduce((sum, run) => join(sum, sums.get(run)!), own);
+  const direct = new Map<Sum, IrCallEffects | undefined>();
+  const publish = ({ reads, writes, throws, creates, runsClosures }: Sum) => {
     if (reads === "any" || writes === "any") return undefined;
-    const effects: IrCallEffects = { reads: inOrder(reads), writes: inOrder(writes), ...others };
+    const effects: IrCallEffects = { reads: inOrder(reads), writes: inOrder(writes), throws, creates, runsClosures };
     const key = JSON.stringify(effects);
     if (!shared.has(key)) shared.set(key, Object.freeze(effects));
     return shared.get(key);
+  };
+  return (fn: IrFunction, call: IrInstrCall): IrCallEffects | undefined => {
+    const { own, runs } = deedOf(fn, call);
+    // Every ordinary direct call to a member of the same component has the same answer.
+    if (own === NOTHING && runs.length === 1) {
+      const callee = sums.get(runs[0]!)!;
+      if (!direct.has(callee)) direct.set(callee, publish(callee));
+      return direct.get(callee);
+    }
+    if (runs.length === 0) return publish(own);
+    const sum = new Summary();
+    sum.add(own);
+    for (const run of runs) sum.add(sums.get(run)!);
+    return publish(sum);
   };
 }
 

@@ -2316,12 +2316,17 @@ export function mapNestedBuffers(
  */
 export function directUses(instr: IrInstr): readonly IrValueId[] {
   const uses: IrValueId[] = [];
+  forEachDirectUse(instr, (value) => uses.push(value));
+  return uses;
+}
+
+/** Visit each operand in field order, including repeated uses, without materializing a list. */
+export function forEachDirectUse(instr: IrInstr, visit: (value: IrValueId) => void): void {
   for (const name of operandFields(instr.kind)) {
     const operand = (instr as unknown as FieldsOf<OperandValue>)[name];
-    if (typeof operand === "number") uses.push(operand);
-    else if (operand) for (const use of operand) uses.push(use);
+    if (typeof operand === "number") visit(operand);
+    else if (operand) for (const use of operand) visit(use);
   }
-  return uses;
 }
 
 /** The operands of `instr` that it reads at the end of one of its own buffers. */
@@ -2394,19 +2399,14 @@ export function mapTerminatorUses(t: IrTerminator, mapUse: (use: IrValueId) => I
 /**
  * Collect the SSA-value uses of `instr`. Shallow by default (== `directUses`);
  * with `{ deep: true }` it also walks every nested buffer via
- * `forEachNestedBuffer`, surfacing buffer-interior uses too: who asks what an
+ * `forEachInstrDeep`, surfacing buffer-interior uses too: who asks what an
  * instruction needs from outside must not miss a value that only a buffer reads
  * (#1922).
  */
 export function collectUses(instr: IrInstr, opts?: { readonly deep?: boolean }): readonly IrValueId[] {
   if (!opts?.deep) return directUses(instr);
   const out: IrValueId[] = [];
-  const visit = (i: IrInstr): void => {
-    for (const u of directUses(i)) out.push(u);
-    forEachNestedBuffer(i, (buffer) => {
-      for (const sub of buffer) visit(sub);
-    });
-  };
-  visit(instr);
+  const add = (value: IrValueId) => out.push(value);
+  forEachInstrDeep(instr, (instruction) => forEachDirectUse(instruction, add));
   return out;
 }

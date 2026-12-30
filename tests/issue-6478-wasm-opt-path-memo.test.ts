@@ -1,6 +1,4 @@
-// #6478 — the wasm-opt path resolution (a `which` spawn plus a `--version`
-// spawn of binaryen's 10 MB bundled Node script) must happen once per process,
-// not once per compile.
+// #6478 — One successful package probe gives both the executable and its supported flags.
 import { describe, it, expect, afterAll } from "vitest";
 import { createRequire } from "node:module";
 
@@ -34,12 +32,12 @@ const hasBinaryen = (() => {
 const EMPTY_MODULE = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 
 describe("#6478 wasm-opt path probe memoisation", () => {
-  it("probes --version once across repeated optimize calls", async () => {
+  it("uses one package probe for resolution and features across repeated optimize calls", async () => {
     const { optimizeBinaryAsync } = await import("../src/optimize.js");
 
     // With no PATH the lookup goes on to the packages: the native build where npm
     // installed it (#9368), else binaryen's JavaScript build. Either is probed with
-    // `--version`.
+    // `--help`.
     const savedPath = process.env.PATH;
     process.env.PATH = "";
     try {
@@ -47,11 +45,11 @@ describe("#6478 wasm-opt path probe memoisation", () => {
       const first = await optimizeBinaryAsync(EMPTY_MODULE, { level: 1 });
       const second = await optimizeBinaryAsync(EMPTY_MODULE, { level: 1 });
 
-      const versionProbes = spawns.filter((s) => s[1] === "--version");
+      const probes = spawns.filter((s) => s[1] === "--version" || s[1] === "--help");
       // Exactly one when the binaryen package is installed (the probed
       // candidate); zero only if the package is missing entirely, in which
       // case there is nothing to memoise.
-      expect(versionProbes.length).toBe(hasBinaryen ? 1 : 0);
+      expect(probes.map((args) => args[1])).toEqual(hasBinaryen ? ["--help"] : []);
 
       // And the memo must not change what is produced.
       expect(second.optimized).toBe(first.optimized);

@@ -99,7 +99,20 @@ describe("IR-only async preparation extraction", () => {
     ]);
     expect(verifyIrAsyncPlan(prepared.main.asyncPlan!)).toEqual([]);
     expect(prepared.main.asyncPlan!.states.map((state) => state.body.length)).toEqual([0, 0, 1]);
-    expect(prepared.stateFunctions[0]!.blocks[0]!.instrs).toEqual([two.blocks[0]!.instrs[2]]);
+    // The call names the owner's two await results. The helper numbers its own parameters from zero.
+    const helper = prepared.stateFunctions[0]!;
+    expect(prepared.main.asyncPlan!.states[2]!.body[0]).toMatchObject({
+      kind: "call",
+      target: { binding: { unitId: helper.unitId } },
+      args: [asValueId(1), asValueId(2)],
+      result: asValueId(3),
+    });
+    expect(helper.params.map((param) => param.value)).toEqual([asValueId(0), asValueId(1)]);
+    const block = helper.blocks[0]!;
+    expect(block.instrs).toEqual([
+      { ...two.blocks[0]!.instrs[2], lhs: asValueId(0), rhs: asValueId(1), result: asValueId(2) },
+    ]);
+    expect(block.terminator).toEqual({ kind: "return", values: [asValueId(2)] });
     expect(prepared.main.asyncPlan!.spills.map((spill) => spill.value)).toContain(asValueId(1));
     expect(prepared.provenance.map((record) => record.id)).toEqual([
       createDerivedIrUnitId({ parentId: fn.unitId, role: "ir-async-state", ordinal: 0 }),

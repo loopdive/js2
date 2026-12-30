@@ -108,7 +108,7 @@ function shortestStored({ code }: PackedProgram, useOf: UseOfText): ReadonlyMap<
     const end = code.end(list);
     for (let row = code.start(list); row < end; row++) {
       if (code.op[row] !== GLOBAL_GET) continue;
-      const index = code.first[row]!;
+      const index = code.word(row, 0);
       shortest.set(index, Math.max(shortest.get(index) ?? 0, SHORTEST[useOf(row, end)]));
     }
   }

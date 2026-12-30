@@ -65,9 +65,9 @@ const VIEW_FIELDS = new Set<string | undefined>(["global.get", "object.null"]);
 
 /** Whether both rows are the same: the same words, or a choice between the same two constants. */
 function isSame(code: PackedCode, a: number, b: number): boolean {
-  if (code.op[a] !== code.op[b] || code.first[a] !== code.first[b]) return false;
+  if (code.op[a] !== code.op[b] || code.columnWord(a, 0) !== code.columnWord(b, 0)) return false;
   const [left, right] = [code.nestedIn(a), code.nestedIn(b)];
-  if (!left.length) return code.second[a] === code.second[b];
+  if (!left.length) return code.columnWord(a, 1) === code.columnWord(b, 1);
   return left.length === 2 && [0, 1].every((arm) => left[arm] === right[arm] && isConstant(code, left[arm]!));
 }
 const isConstant = (code: PackedCode, list: number) => {

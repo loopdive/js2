@@ -5,6 +5,7 @@
  */
 import { arePairedIrModuleGlobalBindingIds } from "../abi-bindings.js";
 import { FunctionEvaluator } from "../analysis/evaluate-function.js";
+import { rememberedByFunction } from "../analysis/function-answers.js";
 import { functionContents } from "../analysis/function-contents.js";
 import { directTargets } from "../analysis/prepared-call-effects.js";
 import {
@@ -17,6 +18,7 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { forEachBodyInstruction, suspendsFunction } from "../core/node-questions.js";
+import type { Rebuild } from "../function-objects/previous-functions.js";
 import type { ProgramAnswers } from "./constant-fold.js";
 import { foldCallPairs } from "./fold-call-pairs.js";
 
@@ -28,14 +30,15 @@ export function foldProgramConstants(
   functions: readonly IrFunction[],
   exported: ReadonlySet<string>,
   fold: (fn: IrFunction, answers: ProgramAnswers) => IrFunction,
+  reuse?: { finished: WeakSet<IrFunction>; rebuild?: Rebuild },
 ): readonly IrFunction[] {
   let current = functions;
   let globals: ReadonlyMap<string, IrConst> = new Map();
-  let targetOf = directTargets(current);
+  let targetOf: ReturnType<typeof directTargets> | undefined;
   const globalValue = (instr: IrInstr): IrConst | undefined =>
     instr.kind === "global.get" ? globals.get(instr.target.binding.bindingId) : undefined;
   const calleeOf = (call: IrInstrCall) => {
-    const target = targetOf(call);
+    const target = (targetOf ??= directTargets(current))(call);
     return target && !suspendsFunction(target) ? target : undefined;
   };
   // One budget for all functions and rounds.
@@ -55,13 +58,50 @@ export function foldProgramConstants(
   for (;;) {
     const known = globals.size;
     globals = constantGlobals(current, exported);
-    const folded = mapArray(current, (fn) => fold(fn, answers));
+    const run = (fn: IrFunction) => fold(fn, answers);
+    const fromGlobals =
+      current === functions && globals.size && reuse?.rebuild
+        ? reuse.rebuild.stage("global reads", run, (fn) => functionContents(fn).ofKind("global.get").map(globalValue))
+        : run;
+    const folded = mapArray(current, (fn) => {
+      if (!reuse || mayEvaluateCall(fn)) return run(fn);
+      if (globals.size && functionContents(fn).ofKind("global.get").some(globalValue)) return fromGlobals(fn);
+      // A clean body needs a new round only if the program can supply a constant.
+      return reuse.finished.has(fn) ? fn : run(fn);
+    });
+    // A cleaned function can learn only from a global read or an evaluable call.
+    // Once the last such use is gone there is no second census, even for a
+    // program with many remaining stores. A parameter cannot be a number pair.
+    if (
+      reuse &&
+      folded.every(
+        (fn) => reuse.finished.has(fn) && !functionContents(fn).ofKind("global.get").length && !mayEvaluateCall(fn),
+      )
+    )
+      return folded;
     // Give single answers first use of the budget. A choice needs the same proof for each of its two paths.
     if (folded === current || (current !== functions && globals.size === known))
       return mapArray(folded, (fn) => foldCallPairs(fn, calleeOf, evaluator));
     current = folded;
-    targetOf = directTargets(current);
+    targetOf = undefined;
   }
+}
+
+/** Only a direct call with a result can spend the shared evaluator budget. Parameters are
+ * never SSA constants in this pass. A potentially evaluable call always runs against today's graph. */
+function mayEvaluateCall(fn: IrFunction): boolean {
+  let parameters: Set<IrValueId> | undefined;
+  for (const call of functionContents(fn).ofKind("call")) {
+    if (call.result === null || call.target.binding.kind !== "unit") continue;
+    if (fn.params.length === 0 || call.args.length === 0) return true;
+    if (fn.params.length === 1) {
+      if (!call.args.includes(fn.params[0]!.value)) return true;
+    } else {
+      parameters ??= new Set(fn.params.map((param) => param.value));
+      if (!call.args.some((arg) => parameters!.has(arg))) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -72,25 +112,46 @@ function constantGlobals(
   functions: readonly IrFunction[],
   exported: ReadonlySet<string>,
 ): ReadonlyMap<string, IrConst> {
-  const writes = new Map<string, number>();
+  const written = new Set<string>();
   const constants = new Map<string, IrConst>();
   for (const fn of functions) {
-    if (functionContents(fn).ofKind("global.set").length === 0) continue;
-    const values = new Map<IrValueId, IrConst>();
-    let previous: IrInstrGlobalSet | undefined;
-    // The states of a suspended function write as well, and are not in its columns.
-    forEachBodyInstruction(fn, (instr) => {
-      if (instr.kind === "const" && HELD_AS_NUMBERS.has(instr.value.kind)) values.set(instr.result!, instr.value);
-      if (instr.kind !== "global.set") return;
-      const { bindingId } = instr.target.binding;
-      writes.set(bindingId, (writes.get(bindingId) ?? 0) + 1);
-      const value = previous && values.get(previous.value);
-      if (value && isInitialization(previous!, instr)) constants.set(previous!.target.binding.bindingId, value);
-      previous = instr;
-    });
+    const contents = functionContents(fn);
+    if (!contents.ofKind("global.set").length) continue;
+    for (const { id, initial } of assignmentsOf(fn)) {
+      if (written.has(id)) constants.delete(id);
+      else {
+        written.add(id);
+        if (initial && !exported.has(id)) constants.set(id, initial);
+      }
+    }
   }
-  return new Map([...constants].filter(([global]) => writes.get(global) === 1 && !exported.has(global)));
+  return constants;
 }
+
+interface Assignment {
+  readonly id: string;
+  initial?: IrConst;
+}
+
+// (#9375) Only the stores and the adjacent TDZ pairs belong to a body. Count all writers again
+// in each round, including those in another module.
+const assignmentsOf = rememberedByFunction((fn): readonly Assignment[] => {
+  const rows: Assignment[] = [];
+  const values = new Map<IrValueId, IrConst>();
+  let previous: IrInstrGlobalSet | undefined;
+  // The states of a suspended function write as well, and are not in its columns.
+  forEachBodyInstruction(fn, (instr) => {
+    if (instr.kind === "const" && HELD_AS_NUMBERS.has(instr.value.kind)) values.set(instr.result!, instr.value);
+    if (instr.kind !== "global.set") return;
+    if (previous) {
+      const value = values.get(previous.value);
+      if (value && isInitialization(previous, instr)) rows[rows.length - 1]!.initial = value;
+    }
+    rows.push({ id: instr.target.binding.bindingId });
+    previous = instr;
+  });
+  return rows;
+});
 
 const HELD_AS_NUMBERS: ReadonlySet<IrConst["kind"]> = new Set(["f64", "i32", "bool"]);
 

@@ -61,11 +61,7 @@ export function parseIrModuleGlobalBindingId(id: IrBindingId): IrModuleGlobalBin
 /** Prove that one value global and one TDZ global belong to the exact same declaration. */
 export function arePairedIrModuleGlobalBindingIds(valueId: IrBindingId, tdzId: IrBindingId): boolean {
   const value = parseIrModuleGlobalBindingId(valueId);
-  const tdz = parseIrModuleGlobalBindingId(tdzId);
   return (
-    value?.role === "module-binding" &&
-    tdz?.role === "module-tdz" &&
-    value.sourceId === tdz.sourceId &&
-    value.declarationOrdinal === tdz.declarationOrdinal
+    value?.role === "module-binding" && tdzId === irModuleTdzGlobalBindingId(value.sourceId, value.declarationOrdinal)
   );
 }

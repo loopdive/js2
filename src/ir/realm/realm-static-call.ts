@@ -45,6 +45,8 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { NUMBER_OF_NUMERIC_HELPER } from "../program/dynamic-realm-calls.js";
 import { REALM_STRING_FUNCTIONS } from "../program/realm-string-function-contracts.js";
 import { IS_ARRAY_HELPER } from "../program/dynamic-array-species.js";
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { consoleHelper } from "../program/dynamic-console.js";
 import { objectStaticHelper, readsEveryArgument } from "../program/dynamic-object-statics.js";
 import {
   identityOnlyKeyRefusal,
@@ -55,6 +57,21 @@ import {
   realmConstructorId,
   WRAPPER_CONVERSIONS,
 } from "../program/builtin-prototype-keys.js";
+
+/** A direct static call needs no lookup only when the program cannot replace the member.
+ * Optional chains and spread argument lists still use the ordinary member call. */
+function staticMember(call: ts.CallExpression, owner: string, acceptsReceiver: (identifier: ts.Identifier) => boolean) {
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
+  if (callee.expression.text !== owner || callee.questionDotToken || call.questionDotToken) return undefined;
+  if (hasSpreadArgument(call)) return undefined;
+  return acceptsReceiver(callee.expression) ? callee.name.text : undefined;
+}
+
+function consoleOutput(call: ts.CallExpression, acceptsReceiver: RealmGlobals["foldsBuiltinMember"]) {
+  const key = staticMember(call, "console", acceptsReceiver);
+  return key === undefined ? undefined : CONSOLE_METHODS.find((name) => name === key);
+}
 
 /**
  * Direct calls to Object statics and Array.isArray with a proven receiver.
@@ -126,7 +143,8 @@ export function realmReceiverRead(
     ts.isCallExpression(call) &&
     call.expression === callee &&
     (callee === access
-      ? realmStaticCall(call, globals.foldsBuiltinMember) !== undefined ||
+      ? consoleOutput(call, globals.foldsBuiltinMember) !== undefined ||
+        realmStaticCall(call, globals.foldsBuiltinMember) !== undefined ||
         answersRealmNumber(call, globals.foldsBuiltinMember)
       : objectTagCallReceiver(call) === receiver);
   return { ...read, folded };
@@ -531,6 +549,13 @@ export function tryLowerRealmStaticCall(call: ts.CallExpression, host: FunctionO
   if (!createsFunctionObjects(host)) return null;
   const ofNumber = numberStringFunctionCall(call, host.foldsBuiltinMember);
   if (ofNumber !== undefined) return lowerRealmStringFunctionCall(call, host, ofNumber);
+  const output = consoleOutput(call, host.foldsBuiltinMember);
+  if (output) {
+    const args = call.arguments.map((argument) =>
+      dynamicStoreOperand(host.lowerExpression(argument), argument, host, "console argument"),
+    );
+    return host.builder.emitCall(irRuntimeFuncRef(consoleHelper(output)), args, irDynamic());
+  }
   const native = realmStaticCall(call, host.foldsBuiltinMember);
   if (!native) return null;
   const { object, helper, length } = native;

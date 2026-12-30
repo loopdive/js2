@@ -588,3 +588,20 @@ function isRealmValue(node: ts.Expression): boolean {
     ts.isClassExpression(node)
   );
 }
+
+/** The resolver's questions about what a value may be, which the provenance answers. */
+export const valueFacts = ({
+  localNeedsDynamicCarrier,
+  localStoresOther,
+  localHoldsLateNumbers,
+  vectorNumberStaysDynamic,
+  mayBeBigInt,
+  mayAnswerBigInt,
+}: SourceDynamicProvenance) => ({
+  localNeedsDynamicCarrier,
+  localStoresOther,
+  localHoldsLateNumbers,
+  vectorNumberStaysDynamic,
+  mayBeBigInt,
+  mayAnswerBigInt,
+});
