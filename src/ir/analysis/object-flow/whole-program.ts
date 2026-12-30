@@ -6,6 +6,7 @@
  */
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { isValueBridgeFile } from "../../../shared/contracts/value-bridge-abi.js";
 import { sourceConstructorMembers } from "../../../shared/intrinsic-prototype-writes.js";
 import { anyNode } from "../../../shared/identifier-positions.js";
 import { type BuildPreference, buildLimits } from "../../../shared/contracts/build-preference.js";
@@ -86,8 +87,11 @@ function objectStaticUse(
   checker: ts.TypeChecker,
   assumptions: Assumptions,
 ): "absent" | "stable" | "unknown" {
+  // The value bridge uses Object.keys for the host. Only a use in the program can benefit from this audit.
   if (
-    !sources.some((file) => sourceConstructorMembers(file, "Object").has("keys")) ||
+    !sources.some(
+      (file) => !isValueBridgeFile(file.fileName) && sourceConstructorMembers(file, "Object").has("keys"),
+    ) ||
     !sources.some((file) => anyNode(file, (node) => computedReadKey(node) !== undefined))
   )
     return "absent";
