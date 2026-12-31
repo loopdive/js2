@@ -2,7 +2,6 @@
 /** (#8537) The body of a callback in place of its call (`functions/in-place-callback.ts`). */
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import type { Slot } from "../classes/proven-array-slots.js";
 import {
   type InPlaceCall,
   inPlaceCall,
@@ -12,6 +11,7 @@ import {
 } from "../functions/in-place-callback.js";
 import { irVal, type IrType, type IrValueId } from "../nodes.js";
 import { coerceIrNumeric } from "../numeric/numeric-slot-coercion.js";
+import { newSlot, type Slot } from "./slots.js";
 
 const I32: IrType = irVal({ kind: "i32" });
 const F64: IrType = irVal({ kind: "f64" });
@@ -36,13 +36,11 @@ export interface InPlaceHost<C> {
 }
 
 /** Where the answer of a body with statements stays until its end. */
-function answerSlot(b: IrFunctionBuilder, returns: Exclude<InPlaceResult, "nothing"> | "number"): Slot {
+function answerSlot(b: IrFunctionBuilder, returns: Exclude<InPlaceResult, "nothing">): Slot {
   if (typeof returns === "function") return returns();
-  const isTruth = returns === "truth";
-  const index = b.declareSlot("__answer", { kind: isTruth ? "i32" : "f64" });
+  if (returns === "number") return newSlot(b, "__answer", "f64");
   // A callback that ends without a value answers `undefined`, which is not true.
-  if (isTruth) b.emitSlotWrite(index, b.emitConst({ kind: "i32", value: 0 }, I32));
-  return { read: () => b.emitSlotRead(index), write: (value) => b.emitSlotWrite(index, value) };
+  return newSlot(b, "__answer", "i32", b.emitConst({ kind: "i32", value: 0 }, I32));
 }
 
 /** Runs the callback of `call` on `values`, and answers what the method reads of its result. */
@@ -51,7 +49,7 @@ export function lowerInPlaceCallback<C extends InPlaceContext<C>>(
   values: readonly IrValueId[],
   cx: C,
   host: InPlaceHost<C>,
-  returns: "number" | InPlaceResult = call.shape.returns,
+  returns: InPlaceResult = call.shape.returns,
 ): IrValueId | null {
   const { builder: b } = cx;
   const inner = host.enter(call, values, cx);

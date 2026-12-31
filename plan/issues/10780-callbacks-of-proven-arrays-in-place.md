@@ -16,8 +16,8 @@ sprint: current
 related: [8537, 9115, 9944, 10764]
 assignee: "ttraenkler/claude-number-arrays"
 layer-budget-allow-middle:
-  count: 49
-  reason: "2026-12-31: the way in for proven arrays to the bodies in place that number vectors already have. It adds an answer of any type (15), a slot of the proven type (18) and the wiring; nothing else in the layer does the same and could go for it."
+  count: 55
+  reason: "2026-12-31: the way in for proven arrays to the bodies in place that number vectors already have. It adds an answer of any type, a slot of the proven type, the frame check for bodies in place and the wiring; the slot helpers that existed twice are one now."
 ---
 
 # Callbacks that methods of proven arrays call run in place of their calls
@@ -39,6 +39,9 @@ asks what a function captures knows that it is no function of its own. Proven ar
   which the caller supplies the slot. `inPlaceFunction` is the way in.
 - `classes/proven-array-callbacks.ts` asks its source for the function in place, and calls the closure where there is none.
 - `SealedArrayCall.answer` has the type of what the function of `reduce` or `map` answers, so the total stays an f64 where it is a number.
+- A body in place has the frame of the function around it, so the checks in `classes/sealed-locals.ts` that keep references to structs out of
+  the frames of generators and async functions look there. At the top level of a script it has variables of its own, not the script's.
+- `lowering/slots.ts` has the slot helper that this lowering and the array methods each had.
 - Which literals qualify stays the rule of #8537 (`functions/in-place-callback.ts`).
 
 Acceptance: same answers as the engine on both backends for every kind of body, capture and exit; `reduce` and `forEach` near V8; no second

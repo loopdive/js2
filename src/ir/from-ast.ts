@@ -11441,20 +11441,19 @@ const IN_PLACE_HOST: InPlaceHost<LowerCtx> = {
     const outer = conservativeStringEncodingScope(callback, cx);
     joinScopeStringEncodingFacts(cx.scope, [outer]);
     const { referenced } = collectFreeBindings([callback.body], callback, cx.checker);
+    const scope = new Map([...outer].filter(([name]) => referenced.has(name)));
+    parameterNames.forEach((name, i) =>
+      scope.set(name, { kind: "local", value: values[i]!, type: cx.builder.typeOf(values[i]!) }),
+    );
     return {
       ...cx,
-      scope: new Map([
-        ...[...outer].filter(([name]) => referenced.has(name)),
-        ...values.map((value, i): [string, ScopeBinding] => [
-          parameterNames[i]!,
-          { kind: "local", value, type: cx.builder.typeOf(value) },
-        ]),
-      ]),
+      scope,
       mutatedLets: hoisting.functionMutations(callback, cx).mutatedLets,
       i32PureNames: i32PureNamesOf(callback, cx.resolver),
       dynamicStringLocals: new Set(),
       stringLiteralLens: undefined,
       latticeParamFacts: undefined,
+      moduleBindings: undefined,
     };
   },
 };

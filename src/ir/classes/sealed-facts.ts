@@ -104,7 +104,7 @@ export type SealedArrayCall = SealedArray & {
   readonly made: SealedArray | undefined;
   /** (#9944) How many arguments the function that the method calls can read; 0 for a method that calls none. */
   readonly read: number;
-  /** (#10780) What the call answers, and so the function of `reduce`; for `map`, what its function does. */
+  /** (#10780) What the call answers, and so the function of `reduce` and the element of `find`; for `map`, what its function does. */
   readonly answer: FieldType;
 };
 

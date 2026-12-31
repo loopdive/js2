@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #10780: a function literal that a method of a proven array calls takes the place of its calls. */
-import { describeArrays, type Program } from "./helpers/array-programs.js";
+import { describe, expect, it } from "vitest";
+import { describeArrays, type Program, SHOW, TARGETS } from "./helpers/array-programs.js";
+import { engineAnswerOf, run } from "./helpers/sealed-programs.js";
 
 const PROGRAMS: readonly Program[] = [
   [
@@ -86,6 +88,42 @@ const PROGRAMS: readonly Program[] = [
     "const a = [1, 2]; function* g(k) { let t = 0; a.forEach((x) => { t += x * k; }); yield t; yield a.reduce((s, x) => s + x, t); } return [...g(3)].join();",
     ["[1, 2]"],
   ],
+  [
+    "instances in a generator",
+    "const a = [new P(1, 2), new P(3, 4)]; function* g() { yield a.find((q) => q.y === 4).x; yield a.reduce((s, q) => q.x > s.x ? q : s).y; yield a.map((q) => { return new P(q.y, 0); })[1].x; let t = 0; a.forEach((q) => { let w = q; var z = q.add(w); if (w.x > 1) w = z; t += w.x; }); yield t; } return [...g()].join();",
+    ["[new P(1, 2), new P(3, 4)]", "a.map((q) => { return new P(q.y, 0); })"],
+  ],
+  [
+    "elements of a number vector as answers",
+    "const a = [1, 2, 3]; const b = [1.5, 2.5, 3.5]; let s = 0; for (let i = 0; i < 3; i++) s += b[i]; return s + all(a.map((x) => b[x])) + show(a.reduce((t, x) => b[x], 0)) + show(a.reduce((t, x) => { return b[x - 1]; }, 0)) + a.some((x) => b[x + 5]) + show(a.find((x) => b[x] > 3));",
+    ["[1, 2, 3]", "[1.5, 2.5, 3.5]", "a.map((x) => b[x])"],
+  ],
 ];
 
 describeArrays("#10780 callbacks in place", PROGRAMS);
+
+/** The variables of a script are those of the program, and the callback has its own beside them. */
+const SCRIPTS: readonly (readonly [name: string, code: string])[] = [
+  ["a `var` of the same name", "var k = 'g'; A.forEach((x) => { var k = x; s += k; }); out = s + k;"],
+  ["a `let` of the same name", "let k = 'g'; A.forEach((x) => { var k = x; s += k; }); out = s + k;"],
+  [
+    "the counter of a loop",
+    "for (var i = 0; i < 3; i++) A.forEach((x) => { for (var i = 0; i < 2; i++) s += x; }); out = s + ':' + i;",
+  ],
+  ["a `var` that is read first", "var k = 1; A.forEach((x) => { out += show(k); k = x; var k; }); out += k;"],
+  [
+    "variables of the script",
+    "var k = 1; let m = 0; A.forEach((x) => { k *= 2; m += k + x; let own = m; s += own; }); out = [k, m, s].join();",
+  ],
+  [
+    "instances",
+    "var B = [new P(1, 2), new P(3, 4)]; out = B.find((q) => q.y > 2).x + B.reduce((t, q) => q.x > t.x ? q : t).y;",
+  ],
+];
+
+describe("#10780 callbacks in place in a script", { timeout: 120_000 }, () => {
+  it.each(SCRIPTS)("%s", async (_name, code) => {
+    const source = `${SHOW} var out = "", s = 0; var A = [1, 2, 3]; ${code} function test() { return out + s; }`;
+    for (const target of TARGETS) expect((await run(source, "real", { target })).answer).toBe(engineAnswerOf(source));
+  });
+});

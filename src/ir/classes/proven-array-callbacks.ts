@@ -12,16 +12,19 @@ import { indexLoop } from "../arrays/place-loops.js";
 import { throwIfNothingToReduce } from "../arrays/vector-method-lowering.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
+import type { InPlaceFunction } from "../functions/in-place-callback.js";
+import { newSlot, type Slot } from "../lowering/slots.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { when } from "./proven-array-forms.js";
 import { provenArray } from "./proven-array-views.js";
 import { provenElements } from "./proven-array-iteration.js";
 import { number } from "./proven-array-keys.js";
 import { arrayToFill, type FilledArray } from "./proven-array-making.js";
-import { isPlace, noPlace, type Slot, slot, slotOf } from "./proven-array-slots.js";
+import { isPlace, noPlace, slotOf } from "./proven-array-slots.js";
 import type { SealedCallSource } from "./sealed-calls.js";
 import type { SealedArrayCall } from "./sealed-facts.js";
 import { F64, I32, type SealedShapes } from "./sealed-shapes.js";
+import { answerStorage } from "./sealed-locals.js";
 import { boxed } from "./sealed-values.js";
 
 /** One call while it is lowered. Its arguments are evaluated. */
@@ -56,7 +59,7 @@ const VISITS: Readonly<Record<VisitingMethod, (visit: Visit) => IrValueId>> = {
   },
   filter({ builder, count, at, isTrue, make }) {
     const made = make(number(builder, 0));
-    const chosen = slot(builder, "__chosen", number(builder, 0));
+    const chosen = newSlot(builder, "__chosen", "f64", number(builder, 0));
     indexLoop(builder, count, (index) => {
       const element = at(index);
       when(builder, isTrue(element, index), () => {
@@ -96,28 +99,34 @@ export function visitArray(
   shapes: SealedShapes,
   source: SealedCallSource,
 ): IrValueId {
-  const inPlace = source.inPlace(call.arguments[0]!);
-  const callback = inPlace ? undefined : source.value(call.arguments[0]!);
+  const [callback] = call.arguments;
+  const run = source.inPlace(callback!) ?? called(builder, source.value(callback!), source);
   const initial = call.arguments[1] && source.value(call.arguments[1]);
   const { length, at } = provenElements(builder, provenArray(builder, receiver, known, shapes));
   const read = (given: readonly IrValueId[]) =>
     [...given, receiver].slice(0, known.read).map((value) => boxed(builder, value));
-  const answer = (...given: readonly IrValueId[]) =>
-    inPlace
-      ? inPlace(read(given), () => slotOf(builder, "__answer", known.answer, shapes))!
-      : source.callFunction(callback!, read(given));
+  const storage = answerStorage(call, known, shapes);
+  const answers = (name: string, start?: IrValueId) => slotOf(builder, name, storage, start);
   return VISITS[method]({
     builder,
     count: length(),
     initial,
     at,
-    answers: (name, start) => slotOf(builder, name, known.answer, shapes, start),
-    answer,
-    isTrue: (...given) => (inPlace ? inPlace(read(given), "truth")! : builder.emitDynTruthy(answer(...given))),
-    run: (...given) => void (inPlace ? inPlace(read(given), "nothing") : answer(...given)),
+    answers,
+    answer: (...given) => run(read(given), () => answers("__answer"))!,
+    isTrue: (...given) => run(read(given), "truth")!,
+    run: (...given) => void run(read(given), "nothing"),
     make: (size) => arrayToFill(builder, known.made, shapes, size),
   });
 }
+
+/** The same for a function that is not put in place of its call. */
+const called =
+  (builder: IrFunctionBuilder, callback: IrValueId, { callFunction }: SealedCallSource): InPlaceFunction =>
+  (given, returns) => {
+    const answer = callFunction(callback, given);
+    return returns === "truth" ? builder.emitDynTruthy(answer) : answer;
+  };
 
 /** The first element for which the function answers `wanted`. It is asked for no other after that one. */
 const search = (visit: Visit, wanted: boolean, found: (index: IrValueId, element: IrValueId) => void): void =>
