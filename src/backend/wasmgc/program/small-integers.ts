@@ -128,13 +128,13 @@ function usesOf(code: PackedCode, native: NumericProjection, choices: ReadonlySe
   }
 
   /** The constant for another primitive or the number in this local. Keep a quieting add on doubles. */
-  function optionalRead(row: number, end: number): "plain" | "quiet" | undefined {
+  function optionalRead(row: number, end: number): "number" | "quiet" | undefined {
     if (!isAt(row + 2, end, "if") || !native.isPrimitiveTest(row + 1) || native.isNumber(row + 1, end)) return;
     const [then, otherwise] = code.nestedIn(row + 2) as Iterable<number>;
     if (otherwise === undefined || !code.rowsOf(then!).every((at) => HOLE.has(code.name(at)))) return;
     const [first, last] = [code.start(otherwise), code.end(otherwise)];
     if (!isAt(first, last, "local.get", code.word(row, 0)) || !native.isUnbox(first + 1, last)) return;
-    if (last === first + 2) return "plain";
+    if (last === first + 2) return "number";
     if (
       last === first + 4 &&
       code.is(first + 2, "f64.const") &&

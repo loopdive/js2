@@ -11,6 +11,7 @@ import type {
   IrUnitId,
 } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
+import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
 import { sourceRunsDynamicCode, sourceMayWriteUnspelledMember } from "../../shared/intrinsic-prototype-writes.js";
 import { makesRealms } from "../realm/realm-entry.js";
 import { classFields } from "../../shared/class-syntax.js";
@@ -115,6 +116,8 @@ export interface ProgramObjectFacts {
   readonly objectMethods?: { readonly keys: boolean; readonly ownPropertyCalls: boolean };
   /** Whether even computed stores and calls leave the console methods alone. */
   readonly keepsConsoleMethods?: boolean;
+  /** The methods of `Math` with a direct call that even computed stores and calls leave alone. */
+  readonly keptMathMethods?: ReadonlySet<string>;
 }
 
 type WholeProgramInput = Pick<
@@ -154,15 +157,16 @@ export function programObjectFacts(
   const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
   const { builtIns } = known.types.flow;
   const intactLibraries = sourcesOfLibraries(sourceFiles).every(leavesBuiltIns);
+  // The flow follows local aliases. Other realms are outside it.
+  const seesBuiltIns = intactLibraries && !makesRealms(sourceFiles);
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
     needs: realmNeeds(known.types, sourceFiles),
     keepsStringMethods: builtIns.keepsMethods("String.prototype"),
     objectMethods: {
-      // The flow follows local aliases. Other realms and code compiled from text are outside it.
+      // Code compiled from text is outside the flow too.
       keys:
-        intactLibraries &&
-        !makesRealms(sourceFiles) &&
+        seesBuiltIns &&
         !sourceFiles.some((file) => sourceRunsDynamicCode(file) || sourceMayWriteUnspelledMember(file)) &&
         builtIns.keepsMethods("Object") &&
         known.keepsObjectStatics,
@@ -175,7 +179,10 @@ export function programObjectFacts(
             builtIns.keepsMethods("Object.prototype." + name, ["call"]),
         ),
     },
-    keepsConsoleMethods: builtIns.keepsMethods("console"),
+    keepsConsoleMethods: seesBuiltIns && builtIns.keepsMethods("console"),
+    keptMathMethods: new Set(
+      seesBuiltIns ? REALM_MATH_ALGORITHMS.filter((name) => builtIns.keepsMethods("Math", [name])) : [],
+    ),
   };
   if (!known.hasLayouts) return uses;
   const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
