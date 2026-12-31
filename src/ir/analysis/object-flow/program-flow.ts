@@ -162,8 +162,7 @@ export class ProgramFlow implements Machine {
       roles.set(role, new AbstractObject({ at, site, context, isOnlyOne: this.#onlyOne(at, role) }, shape, this));
     const object = roles.get(role)!;
     object.born = Math.min(object.born, this.clock.now);
-    if (shape.prototype)
-      object.prototypes.add(keep(shape.prototype, (type) => typeof type !== "string" || type === "null"));
+    if (shape.prototype) object.inherit(shape.prototype);
     return object;
   }
 
@@ -405,7 +404,7 @@ export class ProgramFlow implements Machine {
       // An object without a prototype takes `__proto__` for any other key.
       const isPrototype =
         key === "__proto__" || (this.#canBePrototype(key) && !object.isBuiltIn && object.hasSetPrototype);
-      if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
+      if (isPrototype) object.addPrototype(value);
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn?.(self));
       else if (runOn && this.#canBeOwn()) object.runSetters(ANY, runOn(self));
