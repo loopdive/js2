@@ -1,0 +1,150 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { realmConstructorId, realmGlobalMayHold } from "../ir/program/builtin-prototype-keys.js";
+import { REALM_CODE, REALM_CODE_STOP } from "../ir/program/dynamic-realm-code.js";
+import { ts } from "../ts-api.js";
+import { resolvesToSourceBinding } from "../ir/analysis/ast-scope.js";
+import { freeNames } from "../ir/realm/realm-script-names.js";
+import { isDeleteOperand, isStoreTarget, skipOuterExpressions } from "../shared/binding-writes.js";
+import { takenMember } from "./module-names.js";
+
+/** A value expression whose only references are to the new realm's intrinsics.
+ * No function literals, this, calls, computed property names or caller bindings. */
+function closedValue(node: ts.Expression, constructors: boolean): boolean {
+  const expr = skipOuterExpressions(node);
+  if (ts.isStringLiteralLike(expr) || ts.isNumericLiteral(expr) || ts.isBigIntLiteral(expr)) return true;
+  if (ts.isObjectLiteralExpression(expr))
+    return expr.properties.every(
+      (part) =>
+        ts.isPropertyAssignment(part) &&
+        !ts.isComputedPropertyName(part.name) &&
+        closedValue(part.initializer, constructors),
+    );
+  if (ts.isArrayLiteralExpression(expr)) return expr.elements.every((element) => closedValue(element, constructors));
+  if (ts.isPropertyAccessExpression(expr)) return !expr.questionDotToken && closedValue(expr.expression, constructors);
+  if (constructors && ts.isNewExpression(expr)) {
+    const callee = expr.expression;
+    return (
+      ts.isIdentifier(callee) &&
+      realmConstructorId(callee.text) !== undefined &&
+      callee.text !== "Function" &&
+      (expr.arguments ?? []).every((arg) => closedValue(arg, true))
+    );
+  }
+  return (
+    expr.kind === ts.SyntaxKind.TrueKeyword ||
+    expr.kind === ts.SyntaxKind.FalseKeyword ||
+    expr.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
+/** A terminal global assignment has the RHS as its completion value, even
+ * when an ordinary read-only property ignores this non-strict write. */
+function singleValue(file: ts.SourceFile, explicit: boolean): string | undefined {
+  if (file.statements.length !== 1) return undefined;
+  const [statement] = file.statements;
+  if (!statement || !ts.isExpressionStatement(statement)) return undefined;
+  const expr = skipOuterExpressions(statement.expression);
+  // No name is looked up in the caller's lexical scope. In an explicit
+  // sandbox even a constructor name can denote the sandbox's own property.
+  if (explicit && ts.isIdentifier(expr) && !realmGlobalMayHold(expr.text)) {
+    const key = JSON.stringify(expr.text);
+    return `if (!(${key} in sandbox)) return ${REALM_CODE_STOP}; return sandbox[${key}];`;
+  }
+  let right: ts.Expression = expr,
+    write = "";
+  if (explicit && ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    if (!ts.isIdentifier(expr.left) || realmGlobalMayHold(expr.left.text)) return undefined;
+    right = expr.right;
+    write = `setGlobal(sandbox, ${JSON.stringify(expr.left.text)}, value);`;
+  }
+  if (!closedValue(right, !explicit)) return undefined;
+  const text = JSON.stringify(`(${right.getText(file)})`);
+  // The dispatcher is otherwise reachable only from the IR runtime, after module shaking.
+  return `if (typeof ${REALM_CODE} !== "function") return ${REALM_CODE_STOP};
+    const value = realm.eval(${text}); ${write} return value;`;
+}
+
+/** A fresh object with data properties has no alias in the caller. Its input bindings
+ * may be captured by nested functions, but a write would need a global environment. */
+function inputsOf(sandbox: ts.Expression): Set<string> | undefined {
+  const object = skipOuterExpressions(sandbox);
+  if (!ts.isObjectLiteralExpression(object)) return;
+  const names = new Set<string>();
+  for (const property of object.properties) {
+    if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) return;
+    const name = takenMember(property);
+    if (!name || name === "__proto__") return;
+    names.add(name);
+  }
+  return names;
+}
+
+function changesScope(node: ts.Node): boolean {
+  return (
+    node.kind === ts.SyntaxKind.ThisKeyword ||
+    node.kind === ts.SyntaxKind.ImportKeyword ||
+    ts.isMetaProperty(node) ||
+    ts.isWithStatement(node) ||
+    ts.isTaggedTemplateExpression(node) ||
+    (ts.isIdentifier(node) && ["eval", "arguments", "globalThis", "Function"].includes(node.text)) ||
+    ts.forEachChild(node, changesScope) === true
+  );
+}
+
+function scriptInputs(file: ts.SourceFile, available: Set<string>): string[] | undefined {
+  const inputs = new Set<string>();
+  for (const name of freeNames(file)) {
+    if (resolvesToSourceBinding(name)) continue;
+    if (isStoreTarget(name) || isDeleteOperand(name)) return;
+    const key = name.text;
+    if (
+      realmConstructorId(key) !== undefined ||
+      ["Infinity", "NaN", "undefined", "Math", "JSON", "Reflect"].includes(key)
+    ) {
+      if (available.has(key)) return;
+    } else if (available.has(key)) inputs.add(key);
+    else return;
+  }
+  return [...inputs];
+}
+
+const isLexical = (statement: ts.Statement): boolean =>
+  ts.isVariableStatement(statement) &&
+  (statement.declarationList.flags & ts.NodeFlags.BlockScoped) !== 0 &&
+  statement.declarationList.declarations.every(({ name }) => ts.isIdentifier(name));
+
+/** Keep the last value (or throw) of a sequence of expressions and lexical declarations. */
+function scriptBody(file: ts.SourceFile): string | undefined {
+  const last = file.statements.at(-1);
+  if (!last) return "";
+  if (
+    !file.statements.every(
+      (statement) =>
+        ts.isExpressionStatement(statement) ||
+        isLexical(statement) ||
+        (statement === last && ts.isThrowStatement(statement)),
+    )
+  )
+    return;
+  if (ts.isThrowStatement(last) || file.statements.every(isLexical)) return file.text;
+  // A trailing declaration can propagate a preceding expression's value.
+  if (!ts.isExpressionStatement(last)) return;
+  return `${file.text.slice(0, last.getStart(file))}\nreturn (${last.expression.getText(file)}\n);`;
+}
+
+/** Keep all source expressions, including functions handed to the caller, in the new realm.
+ * A fresh literal sandbox cannot be reused by a subsequent Script to observe its lexicals. */
+export function execution(file: ts.SourceFile, sandbox?: ts.Expression): string | undefined {
+  const simple = singleValue(file, !!sandbox);
+  if (simple) return simple;
+  const available = sandbox ? inputsOf(sandbox) : new Set<string>();
+  if (!available || changesScope(file)) return;
+  const statements = scriptBody(file);
+  if (statements === undefined) return;
+  const inputs = scriptInputs(file, available);
+  if (!inputs) return;
+  const body = `((${inputs.join(", ")}) => {\n${statements}\n})`;
+  const args = inputs.map((key) => `sandbox[${JSON.stringify(key)}]`);
+  return `if (typeof ${REALM_CODE} !== "function") return ${REALM_CODE_STOP};
+    const run = realm.eval(${JSON.stringify(body)}); return run(${args.join(", ")});`;
+}

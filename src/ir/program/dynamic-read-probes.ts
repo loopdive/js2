@@ -2,7 +2,7 @@
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { isArrayIndexKey } from "./builtin-prototype-keys.js";
-import type { MemberAccessBuilders } from "./dynamic-member-access.js";
+import type { MemberAccessBuilders, MemberSite } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
@@ -29,6 +29,15 @@ export function probeRead(b: MemberAccessBuilders, probe: Probe, recv: IrValueId
     const { check, answer } = readProbe(b, probe, recv, key);
     return [...check, answer(fallback, r)];
   };
+}
+
+/** Probe a likely string lookup before receiver dispatch. A known string
+ * keeps its narrower fallback and the caller's own diagnostic sites. */
+export function probeStringKey(b: MemberAccessBuilders, site: MemberSite, keys: readonly CarrierKind[]): boolean {
+  const { instr, mode, guarded, recv, key } = site;
+  if (guarded || mode.kind !== "read" || mode.receiver !== undefined || !keys.includes("string")) return false;
+  if (keys.length === 1) return instr.kind === "dyn.member_get" && b.kindsOf(recv).includes("object") && !forcesMiss();
+  return b.testedKey?.(key) || keys.every((kind) => kind === "string" || kind === "undefined");
 }
 
 /** (#10313) Keep the string character path first. A dense element can then answer before

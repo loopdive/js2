@@ -2,6 +2,8 @@
 //
 // (#9448) Objects of constructors as wide records, in programs whose constructors the compact records do not know
 // (`compact-records.ts`). TypeScript's own compiler is one: its nodes come from functions that are chosen at run time.
+import { exportFieldCounts } from "./wide-field-training.js";
+import type { FieldOrderProfile } from "./profiled-field-order.js";
 import { distinctTypes } from "../../../wasm/physical/canonical-types.js";
 import { arrayKeyWriter } from "./wide-record-array-keys.js";
 import { localGet as get, localTee as tee, nullableRef, objectAs } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -13,10 +15,14 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { NativeReceiverSlots, ReceiverReadTargets } from "./receiver-layout-bodies.js";
+import type { PredicateAccess } from "./compact-record-inline.js";
+import { compactRecords } from "./compact-records.js";
 import { hasWideReceiver } from "./compact-record-sites.js";
 import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation.js";
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
 import { type Block, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
+import type { NativeNumberSlots } from "./number-projection.js";
+import { expectedFields } from "./wide-record-expected.js";
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
 import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
@@ -28,29 +34,6 @@ import { type PlacedAccess, usePlaces } from "./wide-record-places.js";
 import { installShapeGlobals, wideAppends, wideRoot, wideSlot, wideStep, wideTable } from "./wide-record-shapes.js";
 
 type Fn = WasmFunction<NeutralInstr>;
-
-/**
- * (#10640) Wide readers ask about proxies on every lookup. Keep the live flag and the direct tag test from
- * buildIsProxyDefinition in the caller. The linked arm can return early and uses a cursor. It starts with
- * only the argument live, so it can run as a function with the original signature and locals.
- */
-function separateProxyWalk(fn: Fn, sig: FuncTypeDef, append: (fn: Fn) => number): Fn {
-  const [flag, branch] = fn.body;
-  if (fn.body.length !== 2 || flag?.op !== "global.get" || branch?.op !== "if") return fn;
-  const direct = branch.else;
-  if (
-    sig.params.length !== 1 ||
-    sig.results.length !== 1 ||
-    sig.results[0]?.kind !== "i32" ||
-    direct?.length !== 2 ||
-    direct[0]?.op !== "local.get" ||
-    direct[0].index !== 0 ||
-    direct[1]?.op !== "object.is"
-  )
-    return fn;
-  const walk = append({ ...fn, exported: false, name: "__module_cold_chunk_proxy_link", body: branch.then });
-  return { ...fn, locals: [], body: [flag, { ...branch, then: [get(0), { op: "call", funcIdx: walk }] }] };
-}
 
 /** The constructor's allocation makes a record where the prototype has a root. */
 function createWideRecord(creator: Fn, ordinary: OrdinaryAllocation, d: WideLayout, root: number): Fn {
@@ -85,16 +68,19 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   slots: NativeReceiverSlots,
   reads: ReceiverReadTargets,
   fast: Block,
+  numbers?: NativeNumberSlots,
+  numericLoop = false,
+  wideFields?: FieldOrderProfile["wideFields"],
 ): {
   readonly module: M;
   readonly fast: Block;
-  readonly placeKeys?: (complete: Packed<M>) => Packed<M>;
+  readonly placeKeys?: (complete: Packed<M>, projection?: number) => Packed<M>;
 } {
   const old = { module: mod, fast };
   const source = slots.records;
   const object = indexPhysicalTypes(mod.types).entries[slots.object]?.definition;
   if (!source || mod.imports.length || object?.kind !== "struct" || object.final) return old;
-  if (slots.recordsOnly && !hasWideReceiver(mod, slots, source)) return old;
+  if (slots.recordsOnly && !numericLoop && !hasWideReceiver(mod, slots, source)) return old;
   const guarded = profileProbe(fast, slots.object);
   const creator = mod.functions[source.create]!;
   const ordinary = ordinaryAllocation(creator, mod, slots);
@@ -109,6 +95,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     values: first + 2,
     record: first + 3,
     place: first + 4,
+    countReads: wideFields === "instrument",
     fill: first + 5,
     shapeField: object.fields.length,
     valuesField: object.fields.length + 1,
@@ -179,6 +166,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     [reads.get, { kind: "get", get: reads.get, receiver: 2 }],
     [reads.fused, { kind: "get", get: reads.get, receiver: 0 }],
     [source.fieldRead, { kind: "probe" }],
+    [source.ownWrite, { kind: "ownWrite" }],
     [source.set, { kind: "set" }],
     [source.define, { kind: "define" }],
   ];
@@ -186,21 +174,60 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     rewrite(index, (fn, { params }) => wideAccess(fn, params.length, d, calls, access));
   for (const index of [source.replace, source.copy, source.copyFour, ...slots.initializers])
     rewrite(index, (fn, type) => leaveRecord(fn, type, d));
-  functions[source.create] = createWideRecord(creator, ordinary, d, root);
-  rewrite(source.isProxy, (fn, sig) => separateProxyWalk(fn, sig, append));
+  const allocate = (layout: WideLayout) => createWideRecord(creator, ordinary, layout, root);
+  functions[source.create] = allocate(d);
   return {
     module: { ...mod, types, functions, globals },
     fast: guarded,
-    placeKeys: (complete) => {
-      const { module, keys, allAccesses } = usePlaces(complete, d, placed);
+    placeKeys: (complete, projection) => {
+      const { module, keys, allAccesses } = usePlaces(complete, d, placed, numbers?.boxNumber);
       const runs = assignmentRuns(module, d, {
         write,
         initializers: new Set(slots.initializers),
         isOrdinary: source.construction?.isOrdinary,
         undefinedGlobal: source.undefinedGlobal,
       });
-      const fixed = chooseFixedKeys(keys, new Set(runs.flatMap((run) => run?.keys ?? [])), shapeGlobals.fixedKeys);
-      return useFixedFields(fillRecords(module, d, runs, fixed), d, allAccesses, keys, fixed, shapeGlobals.fixedKeys);
+      const fixed = chooseFixedKeys(
+        keys,
+        new Set(runs.flatMap((run) => run?.keys ?? [])),
+        shapeGlobals.fixedKeys,
+        wideFields === "instrument" ? undefined : wideFields,
+      );
+      const storage = { object, expand, allocate, create: source.create };
+      const selected = expectedFields(module, d, storage, keys, fixed, numbers);
+      const filled = fillRecords(selected.module, selected.layout, runs, fixed);
+      const result = useFixedFields(
+        filled,
+        selected.layout,
+        allAccesses,
+        keys,
+        fixed,
+        shapeGlobals.fixedKeys,
+        projection,
+      );
+      return d.countReads ? exportFieldCounts(result, selected.layout, keys, shapeGlobals.fixedKeys) : result;
     },
   };
+}
+
+/** A small record with repeated numeric reads can use the typed slots directly. Otherwise
+ * let the compact representation take known constructors first, as before. */
+export function recordsForReads<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: M,
+  layout: NativeReceiverSlots | undefined,
+  access: PredicateAccess,
+  fused: number,
+  fast: Block,
+  numbers?: NativeNumberSlots,
+  retire?: number,
+  wideFields?: FieldOrderProfile["wideFields"],
+): ReturnType<typeof compactRecords<M>> & ReturnType<typeof wideRecords<M>> {
+  if (!layout?.records) return { module: mod, fast };
+  const reads = { get: access.get, fused };
+  if (layout.recordsOnly && numbers && hasWideReceiver(mod, layout, layout.records, { fused, numbers })) {
+    const typed = wideRecords(mod, layout, reads, fast, numbers, true, wideFields);
+    if (typed.module !== mod) return typed;
+  }
+  const compact = compactRecords(mod, layout, access, fused, fast, rewriteChildren, retire, numbers);
+  return compact.module === mod ? wideRecords(mod, layout, reads, fast, numbers, false, wideFields) : compact;
 }

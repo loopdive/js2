@@ -69,6 +69,6 @@ describe("#4585 npm compatibility refresh resilience", () => {
       /optimizationLevels:\s*\{\s*standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,\s*linear: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,\s*native: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,?\s*\}/,
     );
     expect(generator).toContain("measureSharedTargets(group");
-    expect(generator).toContain("measureNativePackage(lane, binary)");
+    expect(generator).toContain("measureNativePackage(lane, binary, trainSeed)");
   });
 });

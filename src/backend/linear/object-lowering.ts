@@ -340,7 +340,7 @@ export class ObjectLowering {
     const value = this.#locals.scratch(this.#kind(type), 2);
     const { regions } = this.#module;
     const isCached = this.#types.role(into) === "cache" && this.#types.isReference(type);
-    const written = isCached ? regions.cached(address, into) : regions.written(address, value, type);
+    const written = isCached ? regions.cached(address, into) : regions.written(address, value, type, into);
     if (nonNull && !written.length) return [];
     const hold = nonNull ? [set(address)] : [tee(address), op("i32.eqz"), trapIf()];
     return [set(value), ...hold, ...written, get(address), get(value)];

@@ -3,7 +3,7 @@
 // Runs the machine's own clang on a translated module and the runtime beside it.
 
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
 import {
@@ -12,11 +12,18 @@ import {
   isClangDriver,
   madeFor,
   PROGRAM_SUFFIX,
-  profileReader,
   run,
   selectClang,
 } from "./clang.js";
-import { commandModules } from "./command-modules.js";
+
+import {
+  type NativeProfile,
+  type Train,
+  linkWithProfile,
+  profileConflict,
+  trainingStages,
+} from "./execution-profile.js";
+import { programFiles } from "./program-units.js";
 import { compileRuntime } from "./compile-runtime.js";
 import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
 import { type NativeEntries, moduleToLlvm, translateModule } from "./module-to-llvm.js";
@@ -24,21 +31,14 @@ import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
 import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { sharedBytesModule } from "./shared-bytes-module.js";
 import { threadWaitC } from "./thread-wait-c.js";
-import { execFile } from "node:child_process";
-import { availableParallelism } from "node:os";
-import { type DriverAnswer, nativeLevel, objectFlags, nativeToolchain } from "./clang.js";
+import { compileTasks, profileLinker } from "./compile-tasks.js";
+import { type DriverAnswer, machineFlags, nativeLevel, objectFlags, nativeToolchain } from "./clang.js";
 import type { BodyTranslation } from "./command-bodies.js";
-import { commandSources } from "./command-sources.js";
-import { nativeObjects, type ObjectTask } from "./object-store.js";
+import { nativeObjects } from "./object-store.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WASI_THREADS_C } from "./wasi-threads-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
-
-/** A processor with one instruction for a product and a sum would round once where JavaScript rounds twice. */
-const FLAGS = ["-ffp-contract=off"];
-/** Names the processor whose instructions a program may use. */
-const PROCESSOR_FLAG = process.arch === "x64" ? "-march" : "-mcpu";
 
 const WINDOWS_LIBRARIES = ["-lbcrypt", "-lshell32"];
 /** As much stack as Linux and macOS give, where Windows has 1 MB. */
@@ -54,13 +54,22 @@ export function linkFlags(system: string): string[] {
   return ["-Wl,--as-needed", "-lm", "-s"];
 }
 
+interface NativeResult {
+  readonly compiler: string;
+  readonly warnings?: string;
+}
+
 export interface NativeOptions {
   /** Native code defaults to clang -O3. Development builds skip the optimizer. */
   readonly optimize?: boolean;
   /** The CLI can keep the objects of the LLVM translation units. C headers and link inputs stay live. */
   readonly objects?: NativeObjectStore;
   /** Run an instrumented executable on representative inputs. Return raw LLVM profiles in the temporary folder. */
-  readonly train?: (executable: string, folder: string) => readonly string[];
+  readonly train?: Train;
+  /** Collect counters at run time or use a previously merged profile. */
+  readonly profile?: NativeProfile;
+  /** Opt-in limit on LLVM body text for automatic training. Larger bodies compile once at -O0. */
+  readonly maxTrainingBodyBytes?: number;
   /** clang's name of the processor. Without it the program is made for the one it is built on. */
   readonly cpu?: string;
   readonly compiler?: string;
@@ -112,19 +121,23 @@ function programParts(
   binary: Uint8Array,
   system: string,
   main: ProgramMain = COMMAND,
-  { webgpu, library, train }: Pick<NativeOptions, "webgpu" | "library" | "train"> = {},
+  {
+    webgpu,
+    library,
+    train,
+    profile,
+    maxTrainingBodyBytes,
+  }: Pick<NativeOptions, "webgpu" | "library" | "train" | "profile" | "maxTrainingBodyBytes"> = {},
   translate?: BodyTranslation,
 ) {
   const module = translateModule(binary, main.entries, system, library?.module, translate);
   // Training bypasses the object cache. Let the optimizer see callers and callees
   // together in both passes, subject to the same module size limit.
   const layout =
-    train || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
+    train || profile || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
       ? "whole"
       : "incremental";
-  const parts = commandModules(module, undefined, layout);
-  const modules: Record<string, string> = parts.length ? {} : commandSources(module);
-  for (const [i, text] of parts.entries()) modules[i ? `program-${i}.ll` : "program.ll"] = text;
+  const modules = programFiles(module, layout, maxTrainingBodyBytes);
   const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
   const threaded = !!module.workers;
   const forks = uses("@js2_ask_threads(");
@@ -163,7 +176,12 @@ function programParts(
  * Writes `binary`, which keeps its objects in linear memory, as a program for this machine. It is a WASI command unless
  * `main` starts it in another way.
  */
-export function buildExecutable(binary: Uint8Array, output: string, options: NativeOptions = {}, main = COMMAND) {
+export function buildExecutable(
+  binary: Uint8Array,
+  output: string,
+  options: NativeOptions = {},
+  main = COMMAND,
+): NativeResult {
   if (main !== COMMAND || !independent(binary, options)) return standardBuild(binary, output, options, main);
   const build = executable(binary, output, options, main);
   try {
@@ -181,7 +199,12 @@ export function buildExecutable(binary: Uint8Array, output: string, options: Nat
 }
 
 /** Build the independent LLVM parts beside the runtime. Never link or remove the folder while clang is writing. */
-export async function buildCommand(binary: Uint8Array, output: string, options: NativeOptions, answer?: DriverAnswer) {
+export async function buildCommand(
+  binary: Uint8Array,
+  output: string,
+  options: NativeOptions,
+  answer?: DriverAnswer,
+): Promise<NativeResult> {
   // Reserve a processor for the runtime and the driver. On larger hosts
   // schedule up to two waves of three inputs together, independent of how
   // the command was partitioned or which of its objects were restored.
@@ -190,7 +213,7 @@ export async function buildCommand(binary: Uint8Array, output: string, options: 
   if (!independent(binary, options)) {
     const build = prepare(binary, output, options, COMMAND);
     try {
-      if (options.train || !options.objects || options.library || !isClangDriver(build.compiler))
+      if (options.train || options.profile || !options.objects || options.library || !isClangDriver(build.compiler))
         return build.link(build.inputs());
       const runtime = build.runtime();
       let files: string[];
@@ -209,12 +232,11 @@ export async function buildCommand(binary: Uint8Array, output: string, options: 
   try {
     const plan = build.objects();
     if (!plan) return build.link();
-    let next = 0;
-    const workers = Array.from({ length: Math.min(limit, plan.pending.length) }, async () => {
-      while (next < plan.pending.length) await compileObject(build.compiler, plan.pending[next++]!);
-    });
-    const [runtime, ...compiled] = await Promise.allSettled([Promise.resolve().then(plan.runtime), ...workers]);
-    for (const answer of compiled) if (answer.status === "rejected") throw answer.reason;
+    const [runtime, compiled] = await Promise.allSettled([
+      Promise.resolve().then(plan.runtime),
+      compileTasks(build.compiler, plan.pending, limit),
+    ]);
+    if (compiled.status === "rejected") throw compiled.reason;
     if (runtime.status === "rejected") throw runtime.reason;
     return build.link(plan.inputs(runtime.value));
   } finally {
@@ -222,23 +244,70 @@ export async function buildCommand(binary: Uint8Array, output: string, options: 
   }
 }
 
-// Only the one-command driver that answered the object-cache query can have outstanding work.
-async function compileObject(compiler: string, task: ObjectTask) {
-  await new Promise<void>((resolve, reject) => {
-    execFile(compiler, task.args, (error, _stdout, stderr) => {
-      if (!error) resolve();
-      else if (typeof error.code === "number")
-        reject(new NativeBuildError(`${compiler} failed:\n${stderr.slice(0, 4000)}`));
-      else reject(new NativeBuildError(`cannot run ${compiler}: ${error.message}`));
-    });
-  });
-  task.save();
+interface TrainingOptions extends Pick<NativeOptions, "cpu" | "compiler"> {
+  readonly train: Train;
+  readonly maxTrainingBodyBytes: number;
+  readonly jobs: number;
+  /** Optional plain executable beside the trained result, built from exactly the same inputs. */
+  readonly control?: string;
+}
+
+/** Compile independent units concurrently in each pass of automatic training. */
+export async function buildTrainedExecutable(
+  binary: Uint8Array,
+  output: string,
+  options: TrainingOptions,
+  main: ProgramMain = COMMAND,
+) {
+  const { jobs, train, control } = options;
+  if (typeof train !== "function" || options.maxTrainingBodyBytes === undefined)
+    throw new NativeBuildError("parallel training requires a training callback and compiler budget");
+  if (!Number.isSafeInteger(jobs) || jobs < 1) throw new NativeBuildError("expected a positive clang job count");
+  if (control !== undefined) {
+    checkOutput(control);
+    if (
+      dirname(resolve(control)) !== dirname(resolve(output)) ||
+      basename(control).normalize().toLowerCase() === basename(output).normalize().toLowerCase()
+    )
+      throw new NativeBuildError("choose a separate control file beside the trained executable");
+  }
+  const build = prepare(binary, output, options, main);
+  const { compiler, chosen, folder, unfinished } = build;
+  const plain = unfinished + ".plain";
+  try {
+    if (!isClangDriver(compiler)) throw new NativeBuildError("parallel training requires a plain clang driver");
+    const link = profileLinker(
+      compiler,
+      build.flags,
+      build.inputs(),
+      build.linkFiles,
+      Math.min(jobs, availableParallelism()),
+    );
+    const stage = trainingStages(chosen, folder, train);
+    await link(stage.program, stage.generate);
+    const use = stage.collect();
+    let controlMs: number | undefined;
+    if (control !== undefined) {
+      const start = performance.now();
+      await link(plain, ["-w"]);
+      controlMs = performance.now() - start;
+    }
+    await link(unfinished, use);
+    if (control !== undefined) renameSync(plain, control);
+    renameSync(unfinished, output);
+    return { compiler, controlMs };
+  } finally {
+    build.clean();
+    rmSync(plain, { force: true });
+  }
 }
 
 // WASI workers need separate C sources and thread flags. An incidental match just uses the full driver.
 function independent(binary: Uint8Array, options: NativeOptions) {
   return (
     !options.train &&
+    !options.profile &&
+    options.maxTrainingBodyBytes === undefined &&
     options.optimize !== false &&
     !options.library &&
     !options.webgpu &&
@@ -246,18 +315,20 @@ function independent(binary: Uint8Array, options: NativeOptions) {
   );
 }
 
-function standardBuild(
-  binary: Uint8Array,
-  output: string,
-  options: NativeOptions = {},
-  main: ProgramMain = COMMAND,
-): { compiler: string } {
+function standardBuild(binary: Uint8Array, output: string, options: NativeOptions = {}, main: ProgramMain = COMMAND) {
   const build = prepare(binary, output, options, main);
   try {
     return build.link(build.inputs());
   } finally {
     build.clean();
   }
+}
+
+function checkOutput(output: string) {
+  if (statSync(output, { throwIfNoEntry: false })?.isDirectory())
+    throw new NativeBuildError(
+      `the program cannot be written: ${output} is a directory. Choose another one with --out`,
+    );
 }
 
 function prepare(binary: Uint8Array, output: string, options: NativeOptions, main: ProgramMain) {
@@ -268,19 +339,23 @@ function prepare(binary: Uint8Array, output: string, options: NativeOptions, mai
     library,
     objects,
     train,
+    profile,
+    maxTrainingBodyBytes: budget,
     optimize = true,
   } = options;
 
-  if (existsSync(output) && statSync(output).isDirectory())
-    throw new NativeBuildError(
-      `the program cannot be written: ${output} is a directory. Choose another one with --out`,
-    );
+  if (profile && train) throw new NativeBuildError("choose either automatic training or a manual profile");
+  const conflict = profileConflict(profile, [output], optimize);
+  if (conflict) throw new NativeBuildError(conflict);
+  if (budget !== undefined && (!train || !optimize || !Number.isSafeInteger(budget) || budget <= 0))
+    throw new NativeBuildError("a positive compiler budget requires automatic training and optimization");
+  checkOutput(output);
   const chosen = selectClang(wanted);
   const { compiler } = chosen;
   const system = madeFor(compiler);
   const { sources: parts, threaded } = programParts(binary, system, main, options);
   const flags = [
-    ...cpuFlags(cpu, !train),
+    ...machineFlags(cpu, !train && profile?.kind !== "use"),
     optimize ? "-O3" : "-O0",
     ...(threaded ? ["-pthread"] : []),
     ...(webgpu ? webgpuFlags(webgpu, system) : []),
@@ -290,39 +365,42 @@ function prepare(binary: Uint8Array, output: string, options: NativeOptions, mai
   // Beside the result, so that it appears there finished or not at all.
   const unfinished = join(dirname(output), "." + basename(folder));
   const runtime = join(folder, "runtime.c");
+  function linkFiles(files: string[], path: string, extra: string[], log?: string) {
+    const args = [...flags, ...extra, ...files, ...(library?.link ?? []), "-o", path, ...linkFlags(system)];
+    return log ? run(compiler, args, log) : run(compiler, args);
+  }
   return {
     compiler,
+    chosen,
+    flags,
+    folder,
+    linkFiles,
+    unfinished,
     runtime() {
       return compileRuntime(tool, runtime, parts["runtime.c"]);
     },
     inputs(parallel = false) {
       // Training and profile use both require the original LLVM and C sources.
-      const cache = !train && objects ? llvmObjectStore(objects, tool) : undefined;
+      const cache = !train && !profile && objects ? llvmObjectStore(objects, tool) : undefined;
       return Object.entries(parts).map(([name, text]) => {
         const source = join(folder, name);
         if (parallel && source === runtime) return runtime + ".o";
+        if (budget !== undefined && name.startsWith("quick-")) {
+          // Link the identical object into the instrumented and the final program.
+          writeFileSync(source, text);
+          const object = source + ".o";
+          run(compiler, [...flags, "-O0", "-c", source, "-o", object]);
+          return object;
+        }
         return nativeInput(source, name, text, cache);
       });
     },
     link(files: string[]) {
-      const build = (path: string, extra: string[]) =>
-        run(compiler, [...flags, ...extra, ...files, ...(library?.link ?? []), "-o", path, ...linkFlags(system)]);
-      if (train) {
-        const instrumented = join(folder, "training" + PROGRAM_SUFFIX);
-        build(instrumented, ["-fprofile-generate"]);
-        const profiles = train(instrumented, folder);
-        if (!profiles.length) throw new NativeBuildError("no training profiles");
-        const merged = join(folder, "training.profdata");
-        run(profileReader(chosen), ["merge", "-o", merged, ...profiles]);
-        build(unfinished, [
-          `-fprofile-use=${merged}`,
-          "-Werror=backend-plugin",
-          "-Werror=profile-instr-out-of-date",
-          "-Werror=profile-instr-unprofiled",
-        ]);
-      } else build(unfinished, []);
+      const warnings = linkWithProfile(chosen, folder, unfinished, train, profile, (path, extra, log) =>
+        linkFiles(files, path, extra, log),
+      );
       renameSync(unfinished, output);
-      return { compiler };
+      return warnings ? { compiler, warnings } : { compiler };
     },
     clean() {
       rmSync(folder, { recursive: true, force: true });
@@ -354,10 +432,7 @@ function executable(
   main: ProgramMain = COMMAND,
   answer?: DriverAnswer,
 ) {
-  if (existsSync(output) && statSync(output).isDirectory())
-    throw new NativeBuildError(
-      `the program cannot be written: ${output} is a directory. Choose another one with --out`,
-    );
+  checkOutput(output);
   const { compiler, system, invocation } = nativeToolchain(
     wanted,
     cpu,
@@ -397,9 +472,7 @@ function executable(
   };
 }
 
-const cpuFlags = (cpu: string, quiet = true) => [...(quiet ? ["-w"] : []), ...FLAGS, `${PROCESSOR_FLAG}=${cpu}`];
-
 /** Runs `compiler` for the processor `cpu` with the flags that give the numbers of JavaScript. */
 export function runClang(compiler: string, args: readonly string[], cpu = "native"): void {
-  run(compiler, [...cpuFlags(cpu), ...args]);
+  run(compiler, [...machineFlags(cpu), ...args]);
 }

@@ -62,7 +62,7 @@ export interface NativeReceiverSlots {
     readonly copyFour?: number;
     readonly replace?: number;
     readonly fieldRead?: number;
-    readonly isProxy?: number;
+    readonly ownWrite?: number;
     /** What answers the elements of a list of keys or values (`plain-own-lists.ts`). */
     readonly ownElements: Readonly<Partial<Record<RecordField, number>>>;
     readonly set: number;

@@ -251,7 +251,12 @@ export class ProgramFlow implements Machine {
     return { listed };
   }
 
-  #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known): Known {
+  /** Only the synthetic traversal of exposed objects can have accounted for a prototype already. */
+  readExposed(object: AbstractObject, key: Key, accounted: readonly AbstractObject[]): Known {
+    return this.#lookUp(only(object), key, this.source, UNDEFINED, undefined, accounted);
+  }
+
+  #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known, accounted?: readonly AbstractObject[]): Known {
     // A built-in can still be iterating receivers after a getter has spent the remaining calls.
     if (this.limit.left <= 0) return NONE;
     const found = new Cell();
@@ -279,7 +284,7 @@ export class ProgramFlow implements Machine {
       if (typeof type !== "string" && this.audit?.listsReach)
         for (const holder of type.chain()) if (holder.isBuiltIn) this.audit.readBuiltIn(holder, key, at);
       const run = runOn(only(type));
-      if (typeof type !== "string") type.read(key, run, found, absent);
+      if (typeof type !== "string") type.read(key, run, found, absent, accounted && new Set(accounted));
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
       else if (type === "string" && key === "length") found.add(INT32);
       else if (type === "string" && (key === INDEX || (typeof key === "string" && isIndexName(key))))

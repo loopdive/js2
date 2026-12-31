@@ -116,8 +116,14 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
         (index, node) => itemsOf(value, node)[index],
         placesOf(run, value),
       );
+    case "memoryview":
+      value.check(at);
+      return counting(run, "memory_iterator", (index, node) =>
+        index < value.check(node).length ? int(value.source.value.charCodeAt(value.place(index))) : undefined,
+      );
+    case "bytearray":
     case "bytes":
-      return counting(run, "bytes_iterator", (index) =>
+      return counting(run, value.kind + "_iterator", (index) =>
         index < value.value.length ? int(value.value.charCodeAt(index)) : undefined,
       );
     case "str": {

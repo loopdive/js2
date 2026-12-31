@@ -61,7 +61,7 @@ export interface TypedEntryExport {
 
 /** Collect on raw standalone Wasm, then apply on a separate compile before optimization. */
 type BenchmarkProfiles = Readonly<
-  Pick<CompileOptions, "truthinessProfiling" | "callTargetProfiling" | "propertyReadProfiling">
+  Pick<CompileOptions, "truthinessProfiling" | "callTargetProfiling" | "propertyReadProfiling" | "fieldOrderProfile">
 >;
 
 export interface PreparedBenchmarkOptions extends BenchmarkProfiles {
@@ -261,6 +261,7 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
   return compileMulti({ ...program.files }, program.entry, {
     ...common,
     wholeProgram,
+    ...(options.fieldOrderProfile ? { fieldOrderProfile: options.fieldOrderProfile } : {}),
     ...(options.propertyReadProfiling ? { propertyReadProfiling: options.propertyReadProfiling } : {}),
     ...(options.callTargetProfiling ? { callTargetProfiling: options.callTargetProfiling } : {}),
     ...(options.truthinessProfiling ? { truthinessProfiling: options.truthinessProfiling } : {}),

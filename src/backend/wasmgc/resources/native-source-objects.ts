@@ -539,7 +539,7 @@ type Row =
       readonly readsDescriptors?: true;
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
-      readonly own?: readonly OwnHelper[];
+      readonly own?: readonly OwnHelper[] | ((features: readonly string[]) => readonly OwnHelper[]);
       /** {@link OwnHelper.isLibraryText}. */
       readonly isLibraryText?: boolean;
     }
@@ -1307,8 +1307,9 @@ export function reserveNativeSourceObjectResources(
   };
   const own = new Map(
     served.flatMap(({ feature }) => {
-      const rows = adapterOf(feature)?.own;
-      if (rows === undefined) return [];
+      const offered = adapterOf(feature)?.own;
+      if (offered === undefined) return [];
+      const rows = typeof offered === "function" ? offered(features) : offered;
       const reserved = rows.map(
         (helper) => served.find((candidate) => candidate.feature === helper.servedAs)?.token ?? reserveOwn(helper),
       );

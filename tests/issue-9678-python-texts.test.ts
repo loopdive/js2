@@ -4,6 +4,39 @@ import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
 import { pythonProgram } from "../src/frontend/python/program.js";
 
+it.each(["wasmgc", "linear"] as const)("converts Unicode decimal digits at runtime on %s", async (backend) => {
+  // The starts of the 37 BMP decimal blocks in CPython 3.14.6.
+  const source = `
+def check(zero: str) -> int:
+    count = 0
+    for i in range(10):
+        digit = chr(ord(zero) + i)
+        if int(digit) == i and float(digit) == i:
+            count += 1
+    return count
+
+total = 0
+for zero in "0٠۰߀०০੦૦୦௦౦೦൦෦๐໐༠၀႐០᠐᥆᧐᪀᪐᭐᮰᱀᱐꘠꣐꤀꧐꧰꩐꯰０":
+    total += check(zero)
+print(total, int("١٢٣٤٥٦٧٨٩٠"), float("  ٣.١٤  "))
+print(int("\\u2002-３_४\\xa0"), float("+.٢_٥e+２"), float("-۰"))
+for text in ["²", "⅓", "१_٢_", "１ ２", "\\x1c１", "1\\x1f", "١__٢"]:
+    try:
+        print(int(text))
+    except ValueError:
+        pass
+    try:
+        print(float(text))
+    except ValueError:
+        pass
+print("\\x1c１\\x1f".strip())
+`;
+  expect(await runPython(compilePython(source, { backend }))).toMatchObject({
+    output: "370 1234567890 3.14\n-34 25.0 -0.0\n１\n",
+    error: undefined,
+  });
+});
+
 it("refuses what it would not run as Python does", () => {
   const refused: Record<string, RegExp> = {
     'print("a".encode())': /the method 'encode' of str is not supported/,
@@ -27,7 +60,8 @@ it.each(["wasmgc", "linear"] as const)("reports what ends a program with texts o
     'import json\njson.loads("1").upper()': "AttributeError: 'int' object has no attribute 'upper'",
     'import textwrap\ntextwrap.wrap("a", 0)': "ValueError: invalid width 0 (must be > 0)",
     'import textwrap\ntextwrap.wrap("a", 3, max_lines=1)': "ValueError: placeholder too large for max width",
-    'print(int("١٢"))': "TypeError: a number in digits other than 0 to 9 is not supported",
+    'print(int("١__٢"))': "ValueError: invalid literal for int() with base 10: '١__٢'",
+    'print(float("٣١٤!"))': "ValueError: could not convert string to float: '٣١٤!'",
     'print("ǆ".title())': "TypeError: the title case of this letter is not supported",
   };
   for (const [source, error] of Object.entries(reports))

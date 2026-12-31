@@ -23,6 +23,21 @@ for (var i = 0; i < 130; ++i) {
   check("(?=[\\x1e-\\x22A-_|\\x7e-\\x84]|a|$)(.)", "sy", text);
   check("(?![\\x1e-\\x22A-_|\\x7e-\\x84]|a|$)(.)", "sy", text);
 }
+// A failed preferred assertion must leave older choices and captures intact.
+check("^([ab]*?)(?:(?=z|b).|c)X$", "y", "abbbX");
+check("^(?:a(?:(?=x|y)x|z)|a)(b)$", "g", "ab");
+check("^(?:(?!x|y)(a)|b)$", "y", "a");
+// The initial character is possible, but the rest can still fail.
+// On success an older alternative must survive a later mismatch.
+check("^(?:(?=ax|by).|(.))$", "y", "a");
+check("^(?:(?!ax|by)(.)|.)$", "y", "a");
+check("^(?:(?!ax|by)..|(..))$", "y", "ax");
+check("^(?:(?=ax|by).z|(..))$", "y", "ax");
+check("^(?:(?=ax|by)(..)|..)$", "y", "by");
+check("^(?:(?=é|a)(.)|.)$", "u", "é");
+check("^(?:(?=a|$)()|b)$", "g", "");
+check("(?<=a(?:(?=b|X)|b))X", "g", "aX");
+check("a(?:(?<=a|b)(.)|z)", "g", "az");
 check("(?=z|$)", "g", "");
 check("(?=z|$)", "gm", "x\ny");
 check("(?=x|é|😀)(.)", "u", "à😀");
@@ -46,6 +61,10 @@ describe("#10636 dynamic lookahead start sets", () => {
       try {
         await compileDeferredModule(
           `
+          export function choice(n:number):number {
+            const re = new RegExp("^(?:" + (n ? "(?=@|a|x)" : "") + "@| )$", "y");
+            return re.test(n === 2 ? "@" : " ") ? 1 : 0;
+          }
           export function check(n:number):number {
             const re = new RegExp("(?=@|a|" + (n ? "~" : "x") + ").", "y");
             return re.test(n ? "@" : " ") ? 1 : 0;
@@ -56,6 +75,9 @@ describe("#10636 dynamic lookahead start sets", () => {
         const mod = structuredClone(lastEmitted(spy));
         const run = mod?.functions.find((fn) => fn.name === "__regex_run");
         if (!mod || !run) throw new Error("Missing RegExp VM");
+        const dispatch = run.body.find((op) => op.op === "loop");
+        if (!dispatch || dispatch.op !== "loop") throw new Error("Missing VM dispatch loop");
+        dispatch.body.unshift(...counter(mod, "turns"));
         run.body.unshift(
           { op: "local.get", index: 8 },
           { op: "if", blockType: { kind: "empty" }, then: counter(mod, "children") },
@@ -68,6 +90,19 @@ describe("#10636 dynamic lookahead start sets", () => {
         expect(children.value).toBe(0);
         expect(check(1)).toBe(1);
         expect(children.value).toBe(1);
+        // Both choices can reject their first arm in the split itself.
+        const choice = exports.choice as (n: number) => number;
+        const turns = exports.turns as WebAssembly.Global;
+        turns.value = 0;
+        expect(choice(0)).toBe(1);
+        const direct = turns.value;
+        expect(direct).toBeGreaterThan(0);
+        turns.value = 0;
+        expect(choice(1)).toBe(1);
+        expect(turns.value).toBe(direct);
+        expect(children.value).toBe(1);
+        expect(choice(2)).toBe(1);
+        expect(children.value).toBe(2);
       } finally {
         spy.mockRestore();
       }

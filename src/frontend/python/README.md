@@ -108,7 +108,12 @@ as they are here without the option `objects`; with it, the program tells the ty
 The methods of `str` ([#9678](../../../plan/issues/9678-python-texts.md)) are Python code (`text-code.ts`): all but `casefold`, `encode`, `format_map`, `isidentifier`,
 `maketrans` and `translate`. `str.lower` and the others can be a `key` or the function of `map`. `title` and `capitalize` end the program for `ŉ`, `ǆ` and the Greek letters
 from U+1F80 on, whose title case is no capital letter. An argument whose type only the run knows gets Python's `TypeError` if the type is wrong
-(`text-arguments.ts`); one of a type that is known and wrong is refused. `int` and `float` of a text with digits other than 0 to 9, such as `"١٢"`, end the program.
+(`text-arguments.ts`). An argument of a known wrong type is refused. `int` and `float` accept Unicode decimal digits
+within the supported character range up to U+FFFF, including mixed scripts, as in `float("٣.1٤")`.
+The typed frontend and staged evaluator use the same Python parser (`number-text.ts`).
+`int(text, base)` accepts bases 2 through 36, or 0 for prefix detection. The base can be passed
+by keyword or supplied by an object's `__index__`. One-argument conversion uses `__int__` or
+`__float__` before `__index__`.
 
 `textwrap` is our own code (`textwrap-code.ts`), since CPython's needs regular expressions: `wrap`, `fill`, `shorten`, `dedent` and `indent` with all their
 options, but not the class `TextWrapper`. An `Any` of a wrong type raises `TypeError` or `AttributeError` with another text than in Python.
@@ -467,6 +472,22 @@ and embedded zeros. Rebinding the name `bytes` does not affect a literal.
 
 The evaluator can work with known bytes, including iteration, indexing, slicing,
 comparison, membership, concatenation, repetition, `hex()` and dictionary keys.
+For `int` and `float` it feeds ASCII bytes to the same parser as strings.
+Invalid input keeps the original bytes in the error. A non-ASCII byte is
+invalid even when the corresponding Unicode character is whitespace.
+Staged calls can also pass a string or integer base computed at run time
+to the typed frontend. A bytes value still needs a known base.
+
+Known `bytearray` values share their storage with one-dimensional unsigned
+`memoryview` objects (format `B`). Slices of a view preserve the original
+exporter, offset and stride, including for reversed and read-only views.
+An array slice makes a copy. Writes, in-place repetition and concatenation
+preserve the array's identity. Release every view explicitly before resizing
+an array. Evaluation refuses a resize if it cannot prove the views have
+been released. It cannot observe when Python drops a temporary reference.
+Numeric conversion accepts contiguous views without an explicit base.
+Errors requiring an object address in the representation remain unsupported.
+
 The residual program has no bytes type. Run
 `node --import tsx tests/dogfood/python-quopri.mjs /path/to/Python-3.13.18/Lib`
 to compare four unmodified functions from CPython's `quopri.py` with the host's

@@ -9,6 +9,7 @@ import { findPackageJSON } from "node:module";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { resolvesToSourceBinding } from "../../src/ir/analysis/ast-scope.ts";
 import { ts } from "../../src/ts-api.ts";
 import { isMemberName, NODE_GLOBALS } from "../node-lib/globals.mts";
 import type { LibraryFile } from "../node-lib/lib-source.mts";
@@ -117,9 +118,43 @@ function mayReadFunction(node: ts.Node): boolean {
   return isRead && !(ts.isPropertyAccessExpression(parent) && parent.expression === node);
 }
 
+/** A direct member read, without optional chaining or a computed name. */
+function member(node: ts.Node, name: string): node is ts.PropertyAccessExpression {
+  return ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === name;
+}
+
+/** In Function.call.bind(Object.prototype.method), call receives the method, never Function. */
+function uncurriesMethod(node: ts.Identifier): boolean {
+  const call = node.parent;
+  if (!member(call, "call") || call.expression !== node) return false;
+  const bind = call.parent;
+  if (!member(bind, "bind")) return false;
+  const use = bind.parent;
+  if (!ts.isCallExpression(use) || use.expression !== bind || use.questionDotToken || use.arguments.length !== 1)
+    return false;
+  const [method] = use.arguments;
+  if (!ts.isPropertyAccessExpression(method) || method.questionDotToken || method.name.text === "constructor")
+    return false;
+  const proto = method.expression;
+  if (!member(proto, "prototype")) return false;
+  const root = proto.expression;
+  if (!ts.isIdentifier(root) || resolvesToSourceBinding(root) || resolvesToSourceBinding(node)) return false;
+  const prototype = PROTOTYPES.get(root.text);
+  return !!prototype && typeof Object.getOwnPropertyDescriptor(prototype, method.name.text)?.value === "function";
+}
+
+const PROTOTYPES = new Map<string, object>([
+  ["Object", Object.prototype],
+  ["Array", Array.prototype],
+  ["String", String.prototype],
+]);
+
 /** {@link unverifiedBy} for a program's own file. Node's files make no code from strings by a `constructor`. */
-export const unverifiedInProgram = (node: ts.Node, inModule: boolean): string | undefined =>
-  mayReadFunction(node) ? DYNAMIC_CODE : unverifiedBy(node, inModule);
+export function unverifiedInProgram(node: ts.Node, inModule: boolean): string | undefined {
+  if (mayReadFunction(node)) return DYNAMIC_CODE;
+  if (ts.isIdentifier(node) && node.text === "Function" && uncurriesMethod(node)) return undefined;
+  return unverifiedBy(node, inModule);
+}
 
 const LIBRARY_NAMES = new Set(LIBRARY_PARAMETERS.split(", "));
 

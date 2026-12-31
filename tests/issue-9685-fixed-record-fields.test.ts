@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { watFunction, watFunctionNames } from "./helpers/wat-functions.js";
+import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
 
@@ -99,6 +99,9 @@ describe("#9685 fields for the keys that a program names most", () => {
       // An x stands for a key without a field.
       expect(fillers.filter(makesArray)).toEqual(fillers.filter((name) => name.includes("x")));
       expect(new Set(fillers.map(makesArray))).toEqual(new Set([true, false]));
+      const append = watFunction(result.wat!, "__wide_append");
+      expect(append).toContain("array.set");
+      expect(watCallTargets(result.wat!, append)).toContain("__wide_store");
       expect(result.wat).toContain("__read_fixed_field_17");
       expect(result.wat).not.toContain("__read_fixed_field_18");
     },

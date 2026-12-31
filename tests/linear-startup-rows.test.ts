@@ -105,13 +105,14 @@ function fixture(closed: boolean, flags = 0, alias = false) {
     const image = heap.image(limit);
     return { image, ptr, boxed };
   };
-  const heap = new LiveHeap(types, layouts, memory, 32, 48);
+  const bounds = { start: 32, textEnd: 32, end: 48 };
+  const heap = new LiveHeap(types, layouts, memory, bounds);
   const original = trace(heap);
   const project = startupProjection(mod)!;
   const coincident = jsValue(0, key);
   expect(heap.project(project, () => heap.referenceAddress(coincident)).size).toBe(0);
   const changes = heap.project(project, () => heap.referenceAddress(jsValue(types.tags(4).first, key)));
-  const replay = (limit?: number) => trace(new LiveHeap(types, layouts, memory, 32, 48, changes), limit);
+  const replay = (limit?: number) => trace(new LiveHeap(types, layouts, memory, bounds, changes), limit);
   return { types, layouts, ownerField, row, changes, original, replay };
 }
 
