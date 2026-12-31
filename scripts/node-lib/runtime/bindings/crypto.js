@@ -2,7 +2,7 @@
 "use strict";
 /**
  * Node's C++ over OpenSSL (`src/crypto/`), as far as js2 has it: hashes and codes, random numbers, derived and secret
- * keys. Ciphers, signatures, key pairs and certificates are absent, and say so by their names.
+ * keys, ciphers. Signatures, key pairs and certificates are absent, and say so by their names.
  */
 const { library } = requireBuiltin;
 const { hashNames, requireDigest } = library.internalBinding("crypto/digests");
@@ -11,6 +11,9 @@ const { Job, ...jobModes } = library.internalBinding("crypto/jobs");
 const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
 const { Hmac } = library.internalBinding("cryptography/hmac");
 const { randomFillSync, RandomBytesJob, RandomPrimeJob, CheckPrimeJob } = library.internalBinding("crypto/random");
+const { AES_VARIANTS, ...cipherUses } = library.internalBinding("crypto/aes-variants");
+/** A program holds this only where it asks for a cipher. */
+const cipherList = () => library.internalBinding("crypto/cipher-list");
 const [kSignJobModeSign, kSignJobModeVerify] = [0, 1];
 
 /** `crypto.subtle.digest`. */
@@ -69,10 +72,12 @@ Object.assign(
   library.internalBinding("crypto/derivations"),
   jobModes,
   { randomFillSync, RandomBytesJob, RandomPrimeJob, CheckPrimeJob, HashJob, HmacJob, timingSafeEqual },
+  cipherUses,
   { kSignJobModeSign, kSignJobModeVerify },
   {
     getHashes: () => hashNames,
-    getCiphers: () => [],
+    getCiphers: () => cipherList().getCiphers(),
+    getCipherInfo: (...given) => cipherList().getCipherInfo(...given),
     getCurves: () => [],
     getMacs: () => ["hmac"],
     /** Node looks a hash up by a number where C++ has given it one. */
@@ -91,11 +96,8 @@ Object.assign(
   { kKeyFormatRawSeed: 5, kKeyFormatStore: 6 },
   numbered("kKeyEncodingPKCS1", "kKeyEncodingPKCS8", "kKeyEncodingSPKI", "kKeyEncodingSEC1"),
   numbered("kWebCryptoKeyFormatRaw", "kWebCryptoKeyFormatPKCS8", "kWebCryptoKeyFormatSPKI"),
-  numbered("kWebCryptoCipherEncrypt", "kWebCryptoCipherDecrypt"),
+  numbered(...AES_VARIANTS.map(({ constant }) => constant)),
   numbered("kKeyVariantRSA_SSA_PKCS1_v1_5", "kKeyVariantRSA_PSS", "kKeyVariantRSA_OAEP"),
-  numbered(
-    ...["CTR", "CBC", "GCM", "KW"].flatMap((mode) => [128, 192, 256].map((bits) => `kKeyVariantAES_${mode}_${bits}`)),
-  ),
   numbered("kSigEncDER", "kSigEncP1363"),
   numbered("kTypeArgon2d", "kTypeArgon2i", "kTypeArgon2id"),
   numbered(
@@ -105,14 +107,17 @@ Object.assign(
   numbered("OPENSSL_EC_EXPLICIT_CURVE", "OPENSSL_EC_NAMED_CURVE"),
   // As in a Node over an OpenSSL without them, which Node's files ask.
   { Argon2Job: undefined, KmacJob: undefined, setEngine: undefined },
-  { kKeyVariantAES_OCB_128: undefined, kKeyVariantAES_OCB_192: undefined, kKeyVariantAES_OCB_256: undefined },
 );
+/** Members of a part that a program holds only with the file of Node that takes them. */
+function addLate(load, ...names) {
+  for (const name of names)
+    Object.defineProperty(module.exports, name, { configurable: true, enumerable: true, get: () => load()[name] });
+}
+addLate(() => library.internalBinding("crypto/ciphers"), "CipherBase");
+addLate(() => library.internalBinding("crypto/cipher-jobs"), "AESCipherJob", "ChaCha20Poly1305CipherJob");
 // Those of TLS, which js2 does not have.
 module.exports.startLoadingCertificatesOffThread = () => {};
 absent(module.exports, [
-  "AESCipherJob",
-  "ChaCha20Poly1305CipherJob",
-  "CipherBase",
   "DHBitsJob",
   "DhKeyPairGenJob",
   "DiffieHellman",
@@ -138,7 +143,6 @@ absent(module.exports, [
   "certVerifySpkac",
   "getBundledRootCertificates",
   "getCertificateCompressionAlgorithms",
-  "getCipherInfo",
   "getExtraCACertificates",
   "getSSLCiphers",
   "getSystemCACertificates",

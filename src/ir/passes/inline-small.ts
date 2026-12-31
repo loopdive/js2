@@ -118,7 +118,11 @@ import { Kind } from "../packed/codes.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { BodyCopier, type CopiedCall } from "./copy-body.js";
+import { effectsOf } from "../analysis/effects.js";
 import { functionContents } from "../analysis/function-contents.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
+import { irValueTypes } from "../analysis/value-types.js";
+import { knownClassOf } from "./fold-instance-tests.js";
 import { InstanceVersions } from "./instance-versions.js";
 import { planInlineCfg } from "../analysis/inline-cfg.js";
 import { directInlinePredicates } from "../analysis/prepared-return-facts.js";
@@ -144,7 +148,7 @@ const MIN_PROFILED_HITS = 64;
 // Low-density inlining can displace the backend's specialized receiver calls.
 const MIN_STRUCTURED_HITS_PER_COST = 16;
 
-interface InlineBody {
+export interface InlineBody {
   /** The body as a function of one block, with the parameters, slots and labels it names. */
   readonly fn: IrFunction;
   readonly instrs: readonly IrInstr[];
@@ -214,7 +218,9 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
     bodiesOf: (caller, call, callee) => {
       const grown = inlined.get(callee.unitId) ?? callee;
       const bodies = hotCalls.has(call) ? [largeBody(callee)] : [smallBody(grown), smallBody(callee)];
-      const version = versions.of(caller, call, grown);
+      const version = versions.of(call, grown, (value) =>
+        knownClassOf(value, definitionsOf(caller), irValueTypes(caller)),
+      );
       if (version) bodies.push(smallBody(version));
       return bodies.filter((body) => body !== undefined);
     },
@@ -284,7 +290,7 @@ function hotCallerOf(caller: IrFunction): HotCaller {
 }
 
 /** Where a call stands. */
-const Place = {
+export const Place = {
   /** It can run more than once in one call of the function. */
   repeated: 1 << 0,
   /** It runs less often than a loop beside it, in the same function or in the same pass of a loop. */
@@ -296,7 +302,7 @@ const Place = {
 } as const;
 
 /** The `Place` of each instruction. */
-function placesIn(packed: PackedFunction): Uint8Array {
+export function placesIn(packed: PackedFunction): Uint8Array {
   const places = new Uint8Array(packed.instrCount);
   const firsts = packed.blockFirst.subarray(0, packed.blockCount);
   const place = firsts.some((first) => holdsLoop(packed, first)) ? Place.besideLoop : 0;
@@ -330,9 +336,20 @@ function holdsLoop(packed: PackedFunction, first: number): boolean {
   return false;
 }
 
-/** A slot starts out as zero in every call, but only once in a copy that runs again. */
-function canCopy(callee: IrFunction, repeats: boolean): boolean {
-  return !repeats || !callee.slots?.length;
+/**
+ * A slot starts out as zero in every call, but only once in a copy that runs again. (#10696) That is no matter for one
+ * that the function always writes before it reads it.
+ */
+export function canCopy(callee: IrFunction, repeats: boolean): boolean {
+  if (!repeats || !callee.slots?.length) return true;
+  const written = new Set<number>();
+  return callee.blocks.every(({ instrs }, block) =>
+    instrs.every((instr) => {
+      const { allSlots, readSlots } = effectsOf(instr);
+      if (block === 0 && instr.kind === "slot.write") written.add(instr.slotIndex);
+      return !allSlots && [...readSlots].every((slot) => written.has(slot));
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -353,12 +370,26 @@ interface InlineSites {
 }
 
 /** A call that a copy of `body` takes the place of. */
-interface PlannedCopy extends CopiedCall {
+export interface PlannedCopy extends CopiedCall {
   readonly original: IrInstrCall;
   readonly body: InlineBody;
 }
 
-export function inlineIntoFunction(
+/** `caller` with the body that `bodyOf` gives for a call in the place of the call, whatever its size. */
+export function replaceCalls(
+  caller: IrFunction,
+  byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
+  bodyOf: (call: IrInstrCall) => InlineBody | undefined,
+  replacedCalls: IrInstrCall[],
+  registry: AllocSiteRegistry,
+  direct?: InlineSites["direct"],
+): IrFunction {
+  const bodiesOf = (_: IrFunction, call: IrInstrCall) => [bodyOf(call)].filter((body) => body !== undefined);
+  const sites = { direct, isHot: () => true, isRare: () => true, bodiesOf, foldOf: () => undefined };
+  return inlineIntoFunction(caller, false, byUnitId, sites, replacedCalls, registry);
+}
+
+function inlineIntoFunction(
   caller: IrFunction,
   isRecursive: boolean,
   byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
@@ -372,7 +403,7 @@ export function inlineIntoFunction(
   return sites.rebuild ? sites.rebuild.inline(caller, copies, run) : run();
 }
 
-function applyCopies(
+export function applyCopies(
   caller: IrFunction,
   copies: ReadonlyMap<number, PlannedCopy>,
   replacedCalls: IrInstrCall[],
@@ -448,8 +479,17 @@ function planCopies(
 // Inlinability check
 // ---------------------------------------------------------------------------
 
-/** What a call of `callee` would become, with at most `limit` operations; `undefined` where the call has to stay. */
-export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg = false): InlineBody | undefined {
+/**
+ * What a call of `callee` would become, with at most `limit` operations; `undefined` where the call has to stay.
+ * `finish` changes the body, as a function of one block, before anything is counted.
+ */
+export function inlineBody(
+  callee: IrFunction,
+  calls: number,
+  limit: number,
+  cfg = false,
+  finish = (fn: IrFunction): IrFunction => fn,
+): InlineBody | undefined {
   if (callee.closureSubtype !== undefined || callee.asyncRuntime !== undefined || suspendsFunction(callee)) return;
   // (#8781) A function that runs in its operand's realm is called there, never copied into a caller's realm.
   if (callee.realmOfParameter !== undefined) return;
@@ -458,8 +498,9 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
   if (callee.slots?.some(({ stringBuilder }) => stringBuilder)) return;
   // `BodyCopier` finds a slot by its place, which `IrFunctionBuilder.declareSlot` guarantees.
   if (callee.slots?.some(({ index }, place) => index !== place)) return;
-  const fn = straightBody(callee) ?? (cfg ? structuredBody(callee, limit) : undefined);
-  if (!fn) return;
+  const whole = straightBody(callee) ?? (cfg ? structuredBody(callee, limit) : undefined);
+  if (!whole) return;
+  const fn = finish(whole);
   const [{ instrs, terminator }] = fn.blocks as [IrBlock];
   const isFree = freeOperations(fn);
   let operations = 0;
@@ -521,7 +562,8 @@ function structuredBody(callee: IrFunction, limit: number): IrFunction | undefin
   const body = planInlineCfg(callee, limit, renameInstrOperands);
   if (!body) return;
   const terminator: IrTerminatorReturn = { kind: "return", values: [body.returnValue] };
-  return { ...callee, blocks: [{ ...callee.blocks[0]!, instrs: body.instrs, terminator }] };
+  const { instrs, valueCount } = body;
+  return { ...callee, blocks: [{ ...callee.blocks[0]!, instrs, terminator }], valueCount };
 }
 
 function inlineInstructionSupported(instr: IrInstr): boolean {

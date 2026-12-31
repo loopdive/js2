@@ -81,7 +81,7 @@ export class ArrayUses {
       this.#add(object.prototypes);
       if (object.isContainer && !arrays.has(object) && !this.#isUnusedArguments(object)) this.#add(object.held());
     }
-    for (const object of flow.conversions.reached()) this.others.add(object);
+    flow.conversions.collectInspected(this.others);
     this.#add(flow.thrown);
     this.#add(flow.takenApart);
   }

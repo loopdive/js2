@@ -9,7 +9,7 @@ import type { IrClassShape } from "../../../ir/core/nodes.js";
 import type { PythonCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
-import type { Annotation, Definition, Expression, ImportedNames } from "../syntax.js";
+import type { Annotation, Definition, Expression, ExpressionOf, ImportedNames } from "../syntax.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
 import { type BorderType, Entries, type Entry, isPython } from "./entries.js";
 import type { Exit } from "./exits.js";
@@ -257,12 +257,12 @@ class FacadeText {
     const { definition, parameters } = callee;
     const own = definition.parameters.slice(first);
     const text = own.map((parameter, index) => {
-      const { standard } = parameter;
+      const { standard, isMade } = parameter;
       const type = this.typeText(
         parameters[first + index]!,
         standard?.kind === "none" ? undefined : parameter.annotation,
       );
-      return `$_${parameter.name}: ${type}${standard ? ` = ${literal(standard)}` : ""}`;
+      return `$_${parameter.name}: ${type}${standard ? ` = ${isMade ? this.madeBy(callee, standard) : literal(standard)}` : ""}`;
     });
     // Between the look at the list and the end of the call no code of the program may run, which could change it: none
     // that Python calls, and none that looks at a later argument, as a getter or a replaced `charCodeAt` does.
@@ -275,6 +275,13 @@ class FacadeText {
       return this.inward(parameters[first + index]!, `$_${parameter.name}`, where, isLent(first + index));
     });
     return { parameters: text.join(", "), args };
+  }
+
+  /** The value that the call `standard` of a function of Python makes. */
+  private madeBy({ module }: FunctionSignature, standard: Expression): string {
+    const { callee } = standard as ExpressionOf<"call">;
+    const made = module.function((callee as ExpressionOf<"name">).name)!;
+    return this.outward(made.returns as ValueType, `${this.entries.call(made)}()`);
   }
 
   private answer(callee: PythonFunction, args: readonly string[]): string {

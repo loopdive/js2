@@ -8,7 +8,7 @@ import { adoptedNumbers, sharedNumbers } from "./shared-lists.js";
 import type { PythonBody, PythonValue } from "../body.js";
 import { HOLDER, type InstanceType } from "../classes.js";
 import type { PythonCode } from "../code.js";
-import { construct, readField, writeField } from "../instances.js";
+import { construct, readField, changeField } from "../instances.js";
 import type { PythonFunction } from "../module.js";
 import type { Node } from "../syntax.js";
 import { textOf } from "../texts.js";
@@ -69,7 +69,7 @@ export class Entries {
 
   write(type: InstanceType, field: string): string {
     return this.values(`set ${type}.${field}`, [type, type.field(field)!], "None", (body, [self, value]) => {
-      writeField(body, self!, field, value!, NOWHERE);
+      changeField(body, self!, field, value!, NOWHERE);
       return undefined;
     });
   }

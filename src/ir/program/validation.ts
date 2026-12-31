@@ -22,6 +22,7 @@ import { irCallableBindingKey, irUnitCallableBindingId } from "../core/callable-
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
 import { irTypeBindingKey } from "../core/type-binding-keys.js";
 import { irBindingKey } from "../core/declared-types.js";
+import { forgetManyAnswers } from "../analysis/function-answers.js";
 import { functionContents } from "../analysis/function-contents.js";
 import { forEachNestedBuffer } from "../core/nodes.js";
 import type { IrDeclaredSignature } from "../core/nodes.js";
@@ -415,6 +416,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
       invalid(`body ${fn.unitId} lacks its exact declared ABI`);
     if (callablePlanAbiMismatch(own.contract, fn.asyncPlan))
       invalid(`body ${fn.unitId} has a contradictory Promise or generator contract`);
+    forgetManyAnswers();
     const contents = functionContents(fn);
     for (const { instr, ref } of contents.callables) {
       const key = irCallableBindingKey(ref.binding);
