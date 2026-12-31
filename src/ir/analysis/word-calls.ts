@@ -20,8 +20,9 @@ export class WordCalls {
   private readonly signatures = new Map<IrUnitId, WordSignature>();
 
   constructor(functions: readonly IrFunction[], program: ProgramRanges) {
-    for (const { unitId } of functions) {
-      const ranges = program.callRangesOf(unitId);
+    for (const { unitId, closureSubtype } of functions) {
+      // The type of its environment names the signature of such a function.
+      const ranges = closureSubtype ? undefined : program.callRangesOf(unitId);
       if (!ranges) continue;
       this.signatures.set(unitId, {
         parameters: ranges.parameters.map(isWordRange),

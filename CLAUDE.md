@@ -57,6 +57,34 @@ regression in functionality or performance.
   regressions was checked, or in one line why there was nothing to simplify
   (e.g. a docs-only PR).
 
+## ⚠ The compiler's layers do not grow (project-lead decision, 2026-12-31)
+
+**Applies to every PR that changes `src/`.** `check:loc-budget` fails a
+change-set that adds code lines to a layer of the compiler (#10761). Blank
+lines, comments and imports do not count, so explaining and splitting are free.
+
+- **middle**: `src/ir/`
+- **built-ins**: `src/stdlib/`, `src/ir/program/dynamic-*`, `src/ir/realm/`,
+  `src/ir/realm-library/`, `src/runtime/wasmgc/values/`,
+  `src/backend/wasmgc/resources/`
+- **output**: the rest of `src/backend/` and `src/runtime/`, and `src/wasm/`,
+  `src/emit/`, `src/native/`, `src/link/`
+
+Generated sources and the rest of `src/` are not budgeted.
+
+- **Offset first.** Take as many code lines out of the same layer as the PR
+  adds. A layer that shrinks does not pay for one that grows.
+- **A grant is the exception.** Where the growth cannot be offset, state it in
+  the frontmatter of the PR's own issue file, with the number and the reason:
+  ```yaml
+  layer-budget-allow-middle:
+    count: 412
+    reason: "2026-12-31: why this cannot be offset here"
+  ```
+  One key per layer: `-middle`, `-built-ins`, `-output`.
+- `node scripts/check-loc-budget.mjs --layers` prints the size of each layer;
+  `scripts/lib/layer-budget.mjs` defines them.
+
 ## ⚠ IR path: code quality comes first (project-lead rule, 2026-10-22)
 
 **Applies to every change under `src/ir/` and `src/backend/`.** Quality
@@ -80,9 +108,10 @@ What "clean" means here:
   - no speculative abstractions with one user;
   - no dead parameters;
   - no comments that narrate the code instead of explaining why.
-- **Size budgets are a ceiling, not a target.** A `func-budget-allow:` or
-  `loc-budget-allow:` grant is the exception, and the review must agree that
-  the growth cannot reasonably be split.
+- **Size budgets are a ceiling, not a target.** A `func-budget-allow:`,
+  `loc-budget-allow:` or `layer-budget-allow-<layer>:` grant is the exception,
+  and the review must agree that the growth cannot reasonably be split or
+  offset.
 
 How it is enforced:
 

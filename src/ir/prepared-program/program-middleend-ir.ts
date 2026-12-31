@@ -30,6 +30,7 @@ import { specializePreparedKindTests } from "../program/dynamic-value-chains.js"
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { scalarArguments } from "../passes/scalar-arguments.js";
 import { projectStringLengths } from "../passes/project-string-length.js";
+import { constantArgumentVersions } from "../passes/constant-arguments.js";
 import { guessParameters, type GuessedModule } from "../passes/guess-parameters.js";
 import { wholeNumberVersions } from "../passes/whole-number-versions.js";
 import { localCallbacks } from "../passes/inline-callbacks.js";
@@ -238,6 +239,11 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   for (const fn of functions) analyzeEncoding(fn, allocations);
   replaceFunctions(functions, withInlinedCalls(functions, pipeline));
   if (hasUnitReferences(functions)) specializeCalls(functions, pipeline);
+  if (allowsDirectSpecialization(pipeline)) {
+    const constant = constantArgumentVersions(functions, passes.hygiene, allocations);
+    replaceFunctions(functions, constant.functions);
+    for (const unit of constant.derivedUnits) derived.add(unit);
+  }
   // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
   const truthTells = !functions.some(makesUndefinedEmulation);
   if (nativeNumbers && limits.guessesParameters && truthTells) {
