@@ -326,7 +326,8 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
         return [Object.keys(r).join(), n.length, r.a + r.b + r.c, s].join(); }`;
     const hasRecords = async (source: string) =>
       Buffer.from(await binaryOf(source, "real")).includes("__create_compact_record");
-    const structs = "var p = new P(1, 2), q = new P(3, 4); s = p.add(q).dot(q);";
+    // The array keeps them: an object that nothing keeps is not made (#10696).
+    const structs = "var all = [new P(1, 2), new P(3, 4), new P(5, 6)]; s = all[n.length % 3].dot(all[1]);";
     const records = "r = new R(1, 2, 3); r = new R(4, 5, 6); r = new R(7, 8, 9);";
     expect(await hasRecords(program(""))).toBe(true);
     expect(await hasRecords(program(structs))).toBe(false);

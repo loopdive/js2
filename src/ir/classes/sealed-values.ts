@@ -12,7 +12,7 @@ import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { isA } from "../core/node-questions.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic, irTypeIsBoolean, type IrClassShape, type IrType } from "../core/types.js";
+import { irDynamic, irTypeIsBoolean, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import {
@@ -22,7 +22,6 @@ import {
   type HiddenStorage,
   I32,
   type OptionalNumberStorage,
-  PROTOTYPE_SLOT,
   type ReferenceStorage,
   referenceTo,
   type SlotStorage,
