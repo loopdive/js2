@@ -3,6 +3,7 @@ import { codeText, nests, rewriteChildren, withoutOrigin } from "../model/instru
 import { atPosition, type LocalDef, type ValType } from "../model/instructions.js";
 import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
+import { opNumber } from "./operation-numbers.js";
 import { escapes } from "./packed-escapes.js";
 import type { Packed, PackedCode, PackedStorage } from "./packed-code.js";
 import { accessedLocal, firstPosition, listRewriter, readsIncoming, writtenLocal } from "./packed-lists.js";
@@ -19,9 +20,13 @@ const LARGEST = 1000;
 const SMALLEST_SAVING = 200;
 const MOST_PARAMETERS = 8;
 
+const savesEnough = (sites: number, size: number): boolean => (sites - 1) * size >= SMALLEST_SAVING;
+
 interface Arm {
   readonly list: number;
   readonly size: number;
+  /** Equal for arms with equal code, and nearly always different otherwise. */
+  readonly shape: number;
   readonly results: ValType[];
 }
 
@@ -53,24 +58,32 @@ interface Group {
   readonly sites: Site[];
 }
 
+const mixed = (hash: number, word: number): number => (Math.imul(hash, 31) + word) | 0;
+
 /** The arms below `root` that can be worth a function, by their instructions as often as they are emitted. */
 function findArms(code: PackedCode, root: number): Arm[] {
-  const sizes = new Map<number, number>();
+  const measured = new Map<number, { readonly size: number; readonly shape: number }>();
   const arms: Arm[] = [];
   for (const list of code.innerFirst(root)) {
     let size = code.end(list) - code.start(list);
+    let shape = size;
     for (let row = code.start(list); row < code.end(list); row++) {
       const nested = code.nestedIn(row);
-      for (const inner of nested) size += sizes.get(inner)!;
       const part = code.part(row);
+      shape = mixed(shape, part ? opNumber(part.op) : code.op[row]!);
+      for (const inner of nested) {
+        const own = measured.get(inner)!;
+        size += own.size;
+        shape = mixed(shape, own.shape);
+      }
       if (part?.op !== "if" || part.blockType.kind === "type") continue;
       const results = part.blockType.kind === "val" ? [part.blockType.type] : [];
       for (const arm of nested) {
-        const own = sizes.get(arm)!;
-        if (own >= SMALLEST && own <= LARGEST) arms.push({ list: arm, size: own, results });
+        const own = measured.get(arm)!;
+        if (own.size >= SMALLEST && own.size <= LARGEST) arms.push({ list: arm, ...own, results });
       }
     }
-    sizes.set(list, size);
+    measured.set(list, { size, shape });
   }
   return arms;
 }
@@ -173,13 +186,25 @@ function codeKey(code: PackedCode, list: number, arm: Movable): string {
   return words.join();
 }
 
+/**
+ * The arms of each function that can save enough together. The text of an arm costs much more than its shape, and most
+ * arms have a shape of their own.
+ */
+function repeatedArms({ code, functions }: PackedStorage, isFunction: (typeIdx: number) => boolean): Arm[][] {
+  const found = functions.map(({ list, typeIdx }) => (isFunction(typeIdx) ? findArms(code, list) : []));
+  const counts = new Map<number, number>();
+  for (const { shape } of found.flat()) counts.set(shape, (counts.get(shape) ?? 0) + 1);
+  return found.map((arms) => arms.filter(({ shape, size }) => savesEnough(counts.get(shape)!, size)));
+}
+
 /** The movable arms of the module, those with equal code together. */
 function groupArms(mod: PackedStorage, types: ReturnType<typeof indexPhysicalTypes>["entries"]): Group[] {
   const { code } = mod;
   const groups = new Map<string, Group>();
+  const armsOf = repeatedArms(mod, (typeIdx) => types[typeIdx]?.definition.kind === "func");
   for (const [owner, fn] of mod.functions.entries()) {
     const signature = types[fn.typeIdx]?.definition;
-    const arms = signature?.kind === "func" ? findArms(code, fn.list) : [];
+    const arms = armsOf[owner]!;
     if (signature?.kind !== "func" || !arms.length) continue;
     const { ofProgram } = fn;
     const typeOf = (local: number) => signature.params[local] ?? fn.locals[local - signature.params.length]!.type;
@@ -249,7 +274,7 @@ function shareOnce<M extends PhysicalModuleStorage<LoweredInstr>>(mod: Packed<M>
   const edits = new Map<number, Edits>();
   for (const group of groupArms(mod, entries).sort((a, b) => b.size - a.size)) {
     const sites = group.sites.filter(({ owner, list }) => !edits.get(owner)?.gone.has(list));
-    if ((sites.length - 1) * group.size < SMALLEST_SAVING) continue;
+    if (!savesEnough(sites.length, group.size)) continue;
     const { params, passed, body } = sharedFunction(code, group, sites);
     if (params.length > MOST_PARAMETERS) continue;
     const funcIdx = functions.length;
