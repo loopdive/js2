@@ -4,7 +4,9 @@
  * thread, whose code is the text of functions (`CODE` below), which may use nothing from outside. Every thread is a host for those that it starts, because the one that started it may be asleep.
  */
 import { getSyncNodeLoader } from "../env.js";
-import { type CommandPort, commandPort } from "./command-port.js";
+import { serveChildren } from "./child-broker.js";
+import { childStreams } from "./child-streams.js";
+import { type ChildCommand, type CommandPort, commandPort } from "./command-port.js";
 import { SHARED_BYTES_IMPORT, SHARED_BYTES_PAGES } from "../shared/contracts/shared-bytes.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
@@ -215,7 +217,7 @@ export function runCommand(binary: Uint8Array, command: CommandSurroundings = {}
   // Keep the child image independent of later writes to a caller's buffer.
   const image = command.selfSpawn === undefined ? binary : new Uint8Array(binary);
   const module = new WebAssembly.Module(image as BufferSource);
-  const port = command.selfSpawn === undefined ? undefined : commandPort(image, command, childBootstrap(), load);
+  const port = command.selfSpawn === undefined ? undefined : selfPort(image, command, load);
   const root = { module, command, errorStream: THREAD_ERROR_STREAM } as const;
   return runRoot(root, threadsOf(module, command), load, runWasiCommand, port);
 }
@@ -233,6 +235,7 @@ function runRoot(
     ended = run(root, threads?.imports ?? {}, load, port);
   } finally {
     threads?.end(ended);
+    port?.settle();
   }
   return ended.exitCode;
 }
@@ -283,10 +286,32 @@ function firstThread(
   };
 }
 
-/** Fixed launcher source. The command header and Wasm travel as data on stdin. */
+/** The code of the thread that has the children of a command. */
+const BROKER = `const __name = value => value;
+const { port, news } = require("node:worker_threads").workerData;
+(${serveChildren})(port, news, require);`;
+
+const selfPort = (image: Uint8Array, command: CommandSurroundings, load: Load): CommandPort =>
+  commandPort(image, command, { bootstrap: childBootstrap(), streams: childStreams(BROKER, load) }, load);
+
+/** For a child: the streams that it has from its parent, if any. */
+function givenPort(
+  { given = [] }: ChildCommand,
+  streams: () => ReturnType<typeof childStreams>,
+): CommandPort | undefined {
+  if (given.length === 0) return undefined;
+  const { adopt, extend, settle } = streams();
+  given.forEach(adopt);
+  return { variables: {}, extend, settle };
+}
+
+/**
+ * Fixed launcher source. The command header and Wasm travel as data on stdin, or on the stream whose number is the
+ * argument.
+ */
 function childBootstrap(): string {
   return `const __name = value => value;
-const input = require("node:fs").readFileSync(0);
+const input = require("node:fs").readFileSync(Number(process.argv[1] ?? 0));
 const split = input.indexOf(10);
 const command = JSON.parse(input.subarray(0, split).toString());
 const program = new WebAssembly.Module(input.subarray(split + 1));
@@ -294,5 +319,6 @@ const config = ${JSON.stringify(CONFIG)};
 const own = (${firstThread})(program, command, config, ${JSON.stringify(CODE)});
 const threads = own && (${hostThreads})(own, require);
 const root = { module: program, command, errorStream: config.errorStream };
-process.exitCode = (${runRoot})(root, threads, require, ${runWasiCommand});`;
+const port = (${givenPort})(command, () => (${childStreams})(${JSON.stringify(BROKER)}, require));
+process.exitCode = (${runRoot})(root, threads, require, ${runWasiCommand}, port);`;
 }
