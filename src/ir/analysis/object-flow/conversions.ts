@@ -233,11 +233,10 @@ export class Conversions {
       return;
     const texts = join(self, argumentsFrom(args, 0), joinedBy(path, self));
     this.flow.leadingKeys.lose(texts, PUTS_TOGETHER.test(path));
+    const isOpened = (type: Type): boolean => typeof type !== "string" && type.name !== "RegExp";
     if (path === "JSON.stringify") this.#opened.add(texts);
     else if (!LEAVES_HELD.some((each) => each.test(path)))
-      this.#opened.add(
-        keep(convertedBy(path, self, args), (type) => typeof type !== "string" && type.name !== "RegExp"),
-      );
+      this.#opened.add(keep(convertedBy(path, self, args), isOpened));
   }
 
   /** (#9698) The same for the texts that objects hold where they are converted, or a built-in can take them apart. */
@@ -360,11 +359,8 @@ export class Conversions {
   #resultsOf({ origin: { at } }: AbstractObject): Known {
     if (typeof at === "string" || !isFunction(at)) return NONE;
     const { contexts, functions } = this.flow;
-    const resultHere = (): Known => {
-      if (!functions.isReached(at)) return NONE;
-      const { result, yielded } = functions.activation(at);
-      return join(result, yielded);
-    };
+    const given = ({ result, yielded }: ReturnType<typeof functions.activation>): Known => join(result, yielded);
+    const resultHere = (): Known => (functions.isReached(at) ? given(functions.activation(at)) : NONE);
     return join(...contexts.within(undefined, () => contexts.each(at, resultHere)));
   }
 }
