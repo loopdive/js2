@@ -388,14 +388,11 @@ export function specializeRecordAllocations(
     callers.add(index);
   }
   if (!callers.size) return;
+  const layouts = [...eligible.values()].filter((keys) => keys !== undefined);
+  // Unknown constructors alone can benefit. If every resolved one failed, avoid caches at every named read.
+  if (eligible.size && !layouts.length) return;
+  // Without a fresh literal initializer, single-field layouts do not pay for the record helpers.
+  if (source.fresh === undefined && !layouts.some((keys) => keys.length >= 2)) return;
   functions.push({ ...creator, name: "__create_compact_record", exported: false });
-  return {
-    readers,
-    replacements,
-    callers,
-    eligible,
-    constructorLayouts,
-    factory,
-    layouts: [...eligible.values()].filter((keys) => keys !== undefined),
-  };
+  return { readers, replacements, callers, eligible, constructorLayouts, factory, layouts };
 }
