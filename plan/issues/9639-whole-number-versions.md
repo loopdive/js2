@@ -68,7 +68,7 @@ machine, Node 25, before and after | WasmGC | linear:
 
 | | before | after | V8 |
 | --- | --- | --- | --- |
-| `prime(1000003)` | 12,817 / 14,499 | 3,181 / 3,185 | 3,606 to 4,866 |
+| `prime(1000003)` | 12,817 / 14,499 | 3,181 to 4,235 / 3,185 to 4,230 | 3,606 to 4,866 |
 | `gcd(1071000, 46224)` | 186 / 196 | 101 / 109 | 115 to 206 |
 | `digits(987654321)` | 146 to 228 / 184 to 281 | 134 to 194 / 141 to 182 | 180 to 241 |
 
@@ -81,11 +81,11 @@ the test of what can have versions and their provenance stand once.
 
 - `tests/issue-9639-whole-number-versions.test.ts`: 12 functions with every pair of 33 values, on both backends, answer
   as the engine does; the same for the functions of #9569.
-- 168 tests around the ranges, the divisions and the loops pass. The 22 failures in
+- 210 tests around the ranges, the divisions and the loops pass, after the merge of main too. The 22 failures in
   `issue-10374-direct-string-identities` are the same on main 21720db28b.
 - `check:speed` against the commit before: the code of Acorn on both backends and of five Octane programs is identical,
   crypto takes 7.79 instead of 7.74 ms.
-- SAMPLE
+- 276 files of test262 on the IR path (Math, number loops, remainders, arrays) all pass.
 - A program that divides in loops builds the ranges of the program once more: 1.2 % of the compile time for Acorn with
   one such function. Without one the pass costs 5 ms over two compiles of Acorn.
 
