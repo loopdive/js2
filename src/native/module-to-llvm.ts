@@ -128,6 +128,7 @@ export function translateModule(
         `%exception = type { i32, [${slots} x i64] }`,
         "declare void @js2_trap(i32) cold noreturn nounwind",
         "declare i32 @js2_memory_grow(ptr, i32) nounwind",
+        "declare void @js2_memory_image(ptr, ptr, i64) cold nounwind",
         "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)",
         "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)",
         "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)",

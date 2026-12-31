@@ -1,0 +1,75 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** #10749: with `evaluateStart`, a command for linear memory runs the modules before the first that asks its host. */
+import { describe, expect, it } from "vitest";
+import { compileMulti } from "../src/index.js";
+import { runWasiModule } from "./helpers/wasi-command.js";
+
+const LIBRARY = `export const table = new Map();
+for (let i = 0; i < 2000; i++) table.set("k" + i, { i, text: "v" + i * 3 });
+export const state = { calls: 0 };`;
+
+async function command(files: Record<string, string>, evaluateStart = true) {
+  const options = { target: "linear", environment: "wasi", ir: true, emitWat: false, evaluateStart } as const;
+  const { binary, errors, startedWhileCompiling } = await compileMulti(files, "./main.js", options);
+  expect(errors.filter(({ severity }) => severity === "error")).toEqual([]);
+  return { binary, errors, startedWhileCompiling };
+}
+
+/** What the command does, which is the same as when nothing of it ran before. */
+async function runBoth(files: Record<string, string>, args: string[] = []) {
+  const ahead = await command(files);
+  expect(ahead.startedWhileCompiling).toBe(true);
+  expect(ahead.errors).toEqual([]);
+  const result = await runWasiModule(ahead.binary, { args: ["command", ...args] });
+  const { binary } = await command(files, false);
+  expect(result).toEqual(await runWasiModule(binary, { args: ["command", ...args] }));
+  return result;
+}
+
+describe("#10749 commands that start ahead", () => {
+  it("keeps what the first modules prepared", async () => {
+    const result = await runBoth(
+      {
+        "./library.js": LIBRARY,
+        "./main.js": `import { table } from "./library.js";
+          console.log(table.size, table.get(process.argv[2]).text);
+          Promise.resolve().then(() => console.log("later"));`,
+      },
+      ["k7"],
+    );
+    expect(result).toEqual({ out: "2000 v21\nlater\n", err: "", status: 0 });
+  });
+
+  it("runs a module once that stops midway while compiling", async () => {
+    const result = await runBoth({
+      "./library.js": LIBRARY,
+      "./clock.js": `import { state } from "./library.js";
+        state.calls++; export const now = Date.now(); state.calls++;`,
+      "./main.js": `import { state } from "./library.js"; import { now } from "./clock.js";
+        console.log(state.calls, now > 1.7e12);`,
+    });
+    expect(result.out).toBe("2 true\n");
+  });
+
+  it("prints in order, and ends as the program does", async () => {
+    const files = {
+      "./library.js": `${LIBRARY} console.log("library");`,
+      "./main.js": `import { table } from "./library.js"; console.log("main", process.argv.length);
+        if (table.size) throw new TypeError("no");`,
+    };
+    const { out, err, status } = await runBoth(files);
+    expect([out, status]).toEqual(["library\nmain 2\n", 1]);
+    expect(err).toContain("TypeError: no");
+  });
+
+  it("leaves random numbers to the host", async () => {
+    const files = {
+      "./library.js": LIBRARY,
+      "./random.js": "export const first = Math.random();",
+      "./main.js": `import "./library.js"; import { first } from "./random.js"; console.log(first);`,
+    };
+    const { binary } = await command(files);
+    const outputs = [await runWasiModule(binary), await runWasiModule(binary)].map(({ out }) => out);
+    expect(outputs[0]).not.toBe(outputs[1]);
+  });
+});

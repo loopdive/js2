@@ -55,9 +55,10 @@ import { callDictMethod, internalDictCall } from "./dictionary-methods.js";
 import { callDequeMethod, internalDequeCall } from "./deque-methods.js";
 import { askDeque, isDequeValue } from "./deques.js";
 import { isDictValue } from "./dictionaries.js";
-import { COLLECTIONS_MODULE, DATACLASSES_MODULE, isOwnCode, libraryNumber } from "./library.js";
+import { COLLECTIONS_MODULE, DATACLASSES_MODULE, FUNCTOOLS_MODULE, isOwnCode, libraryNumber } from "./library.js";
 import { classCall, dictCall } from "./collection-classes.js";
 import { ofCounters } from "./counters.js";
+import { newPartial } from "./partials.js";
 import { functionOfLibrary } from "./library-calls.js";
 import { runtimeCall } from "./runtime-calls.js";
 import { callSetMethod, lowerSet, setCall } from "./set-methods.js";
@@ -196,7 +197,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
         () => result.id,
       );
     };
-    return next(lowerExpression(body, at.operands[0]!), 0);
+    return lowerNothingIn(body, at) ?? next(lowerExpression(body, at.operands[0]!), 0);
   },
   conditional: (body, at, expected) => {
     const { condition, whenTrue, whenFalse } = at;
@@ -238,8 +239,6 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     return sliced(body, object, bounds, at);
   },
   call: (body, at, expected) =>
-    setCall(body, at, expected) ??
-    dictCall(body, at, expected) ??
     lowerCall(body, at, expected) ??
     body.objects?.none(body) ??
     refuse("this call returns None, which is no value here", at),
@@ -272,6 +271,16 @@ function lowerTyped(body: PythonBody, expression: Expression, expected?: ValueTy
   if (missing === NONE && isInstance(expected)) return none(body, expected);
   if (isOptional(expected) && missing === expected.nothing) return nothing(body, expected);
   return adapted(body, lower(body, expression, typeWithin(body, expression, expected)), expected);
+}
+
+/** `None in values`, where the type of the values says of which type None is; undefined for another comparison. */
+function lowerNothingIn(body: PythonBody, at: ExpressionOf<"comparison">): PythonValue | undefined {
+  const { operands, operators } = at;
+  const [left, right] = operands;
+  if (left!.kind !== "none" || operators.length > 1 || !["in", "not in"].includes(operators[0]!)) return undefined;
+  const values = lowerExpression(body, right!);
+  const [element] = partsOf(values.type);
+  return comparison(body, operators[0]!, lowerExpression(body, left!, element), values, at);
 }
 
 /** `value is None`, or the same for another nothing; undefined for a comparison of two values. */
@@ -469,6 +478,8 @@ export function lowerCall(
   const at = withoutStars(body, given);
   const { callee } = at;
   if (callee.kind === "attribute") return lowerAttributeCall(body, at, callee, expected);
+  const made = setCall(body, at, expected) ?? dictCall(body, at, expected);
+  if (made) return made;
   if (callee.kind !== "name") {
     noteUsedNow(callee);
     const value = lowerExpression(body, callee);
@@ -497,6 +508,11 @@ function callLibrary(
   if (module.name === DATACLASSES_MODULE) {
     if (definition.name !== "replace") refuse(`${definition.name}() is only supported in front of or in a class`, at);
     return replaced(body, at, (value, type, { name }) => lowerAs(body, value, type, `the field '${name}'`));
+  }
+  if (module.name === FUNCTOOLS_MODULE && definition.name !== "reduce") {
+    if (definition.name === "partial") return newPartial(body, at);
+    const use = definition.name === "cmp_to_key" ? "as the key of sorted() and sort()" : "in front of a function";
+    refuse(`${definition.name}() is only supported ${use}`, at);
   }
   return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, module));
 }
@@ -631,6 +647,14 @@ function lowerAttributeCall(
   const { object, name } = callee;
   const generic = functionOfLibrary(body, callee);
   if (generic) return callLibrary(body, generic, at, expected);
+  if (
+    object.kind === "name" &&
+    !body.isVariable(object.name) &&
+    body.module.definition(object.name)?.kind === "function"
+  ) {
+    const own = callOwn(body, body.module, methodName(object.name, name), at);
+    if (own) return own.result;
+  }
   if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);
   if (given.type === OBJECT) return callMethod(body, given, name, objectArguments(body, name, at), at);

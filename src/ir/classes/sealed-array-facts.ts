@@ -9,7 +9,7 @@ import { takenApart } from "../analysis/object-flow/pattern-parts.js";
 import type { ProvenArrays } from "../analysis/object-flow/proven-arrays.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { arrayTestAt } from "./proven-array-tests.js";
-import type { SealedArray, SealedArrayCall, SealedArrays, SealedMemory } from "./sealed-facts.js";
+import type { MadeArray, SealedArray, SealedArrayCall, SealedArrays, SealedMemory } from "./sealed-facts.js";
 import { type Access, found, type Places } from "./sealed-places.js";
 
 /** `here` asks in the context whose code the places belong to. */
@@ -30,7 +30,10 @@ export function sealedArraysAt(
     };
   };
   const arrayAt = (node: ts.Expression) => arrayOf(known.expression(node));
-  const arrayMadeAt = (node: ts.Expression) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined);
+  const arrayMadeAt = (node: ts.Expression): MadeArray | undefined => {
+    const array = arrays.kindMadeAt(node) && arrayAt(node);
+    return array && { ...array, canBeShared: array.form === "fixed" && !arrays.isCompared(node) };
+  };
   const memoryAt = (node: ts.Expression): SealedMemory | undefined => {
     const value = known.expression(node);
     const kind = arrays.kindOf(value);
