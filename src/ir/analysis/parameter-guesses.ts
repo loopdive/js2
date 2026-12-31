@@ -8,6 +8,7 @@
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { calledIntrinsic, isPlainCarrier } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrInstrIntrinsic } from "../core/nodes.js";
+import { Op } from "../packed/codes.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
@@ -21,11 +22,13 @@ export type PassedKinds = ReadonlyMap<IrUnitId, ReadonlyMap<number, ReadonlySet<
 /** What the calls inside the program show. */
 export interface CallsInside {
   readonly passed: PassedKinds;
-  /** The functions that a loop or they themselves call. */
-  readonly repeated: ReadonlySet<IrUnitId>;
+  /** By function: the positions of the values whose kind is known in a loop that calls it. */
+  readonly knownInLoops: ReadonlyMap<IrUnitId, ReadonlySet<number>>;
+  /** The functions that call themselves. */
+  readonly recursive: ReadonlySet<IrUnitId>;
 }
 
-/** A loop counts as this many passes, and a function that a loop or itself calls as this many calls. */
+/** A loop counts as this many passes, and a function as this many calls if it or a loop calls it again. */
 const REPEATED = 8;
 /** The tests, weighted like that, that one at the entry has to replace to be worth a second version. */
 const MIN_TESTS = 8;
@@ -38,9 +41,15 @@ const TESTS: ReadonlyMap<string, GuessedKind> = new Map([
 /** Those of `functions` that are worth a version of their own, with their guesses. */
 export function parameterGuesses(
   functions: readonly IrFunction[],
-  { passed, repeated }: CallsInside,
+  { passed, knownInLoops, recursive }: CallsInside,
 ): ReadonlyMap<IrFunction, ParameterGuesses> {
-  const uses = new Map(functions.map((fn) => [fn, new ParameterUses(fn, repeated.has(fn.unitId))]));
+  const uses = new Map(
+    functions.map((fn) => {
+      const isRepeated = (position: number) =>
+        recursive.has(fn.unitId) || knownInLoops.get(fn.unitId)?.has(position) === true;
+      return [fn, new ParameterUses(fn, isRepeated)];
+    }),
+  );
   const guesses = new Map<IrFunction, ParameterGuesses>();
   const known = new Map<IrUnitId, ParameterGuesses>();
   // A function that only hands a parameter on wants what the function that gets it wants.
@@ -115,9 +124,15 @@ class ParameterUses {
   /** The parameters whose text is good for more than its length. */
   readonly #asText = new Set<number>();
   readonly #asArray = new Set<number>();
-  #weight: number;
+  /** (#10710) The conditions of numbers that only make an index: a box answers that from the integer in it, without an f64. */
+  readonly #forIndexes: ReadonlySet<number>;
+  #weight = 1;
 
-  constructor(fn: IrFunction, isRepeated: boolean) {
+  constructor(
+    fn: IrFunction,
+    /** (#10710) A test at the entry leaves a loop only where the loop knows the answer. Otherwise it is one test more. */
+    private readonly isRepeated: (position: number) => boolean,
+  ) {
     const packed = readingOf(fn);
     this.#packed = packed;
     const range = Math.max(packed.valueRange, packed.valueCount);
@@ -133,13 +148,17 @@ class ParameterUses {
       if (source.kind === "slot.write" && this.#origins[source.value] !== NONE)
         this.#slots[source.slotIndex] = this.#origins[source.value]!;
     }
-    this.#weight = isRepeated ? REPEATED : 1;
+    this.#forIndexes = indexConditions(packed);
     for (let block = 0; block < packed.blockCount; block++) this.#visitBuffer(packed.blockFirst[block]!);
   }
 
   /** The read of a field asks for a string too, and an array has a length and elements as a string has characters. */
   isText(parameter: number): boolean {
     return this.#asText.has(parameter) && !this.#asArray.has(parameter);
+  }
+
+  #weightOf(parameter: number): number {
+    return this.isRepeated(parameter) ? this.#weight * REPEATED : this.#weight;
   }
 
   #visitBuffer(first: number): void {
@@ -173,14 +192,15 @@ class ParameterUses {
     // Unboxing a proven number alone is no reason to guess its kind.
     if (id === "js.number.unbox") {
       const parameter = this.#origins[args[0]!]!;
-      if (this.tests.get(parameter)?.has("number")) add(this.tests, parameter, "number", this.#weight);
+      if (this.tests.get(parameter)?.has("number")) add(this.tests, parameter, "number", this.#weightOf(parameter));
       return;
     }
     const kind = TESTS.get(id);
     const parameter = kind ? this.#origins[args[0]!]! : NONE;
     if (parameter === NONE) return;
     this.#testedBy[result!] = parameter;
-    if (!this.#failed.includes(parameter)) add(this.tests, parameter, kind!, this.#weight);
+    if (!this.#failed.includes(parameter) && !this.#forIndexes.has(result!))
+      add(this.tests, parameter, kind!, this.#weightOf(parameter));
   }
 
   #noteText(instr: number, source: IrInstr): void {
@@ -202,9 +222,31 @@ class ParameterUses {
     call.args.forEach((value, position) => {
       const parameter = this.#origins[value]!;
       if (parameter !== NONE && !this.#failed.includes(parameter))
-        this.handedOn.push({ parameter, to, position, weight: this.#weight });
+        this.handedOn.push({ parameter, to, position, weight: this.#weightOf(parameter) });
     });
   }
+}
+
+/** The conditions of the `if`s whose value is only rounded to an i32. */
+function indexConditions(packed: PackedFunction): ReadonlySet<number> {
+  const order = packed.inOrder();
+  const otherUses = new Uint8Array(packed.valueRange);
+  const rounded = new Uint8Array(packed.valueRange);
+  const noteUses = (start: number, count: number) => {
+    for (const value of packed.operands.subarray(start, start + count)) otherUses[value] = 1;
+  };
+  for (const instr of order)
+    if (packed.operationOf(instr) === Op["i32.trunc_sat_f64_s"]) rounded[packed.operandOf(instr, 0)] = 1;
+    else noteUses(packed.uses[instr]!, packed.useCount[instr]!);
+  for (let block = 0; block < packed.blockCount; block++)
+    noteUses(packed.blockUses[block]!, packed.blockUseCount[block]!);
+  const conditions = new Set<number>();
+  for (const instr of order) {
+    const value = packed.result[instr]!;
+    if (packed.flagsOf(instr) & Part.isIf && value !== NONE && rounded[value] && !otherUses[value])
+      conditions.add(packed.operandOf(instr, 0));
+  }
+  return conditions;
 }
 
 /** The function of the program that `instr` calls. */

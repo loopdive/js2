@@ -24,22 +24,23 @@ export interface Constructor {
 
 const fillMap = (call: Call): void => {
   const { machine } = call.in;
-  const parts = machine.elements(machine.iterate(present(first(call)), call.at), call.at);
-  machine.define(call.self, KEYS, parts);
-  insert(call, parts);
-  fillWith("set", call, parts);
+  const entries = machine.iterate(present(first(call)), call.at);
+  const [key, value] = [machine.read(entries, "0", call.at), machine.read(entries, "1", call.at)];
+  machine.define(call.self, KEYS, key);
+  insert(call, value);
+  fillWith("set", call, key, value);
 };
 
 const fillSet = (call: Call): void => {
   const values = call.in.machine.iterate(present(first(call)), call.at);
   insert(call, values);
-  fillWith("add", call, values);
+  fillWith("add", call, values, values);
 };
 
 /** The constructor calls the method that the file may have put in place of the built-in one. */
-function fillWith(method: string, { self, at, in: { machine } }: Call, values: Known): void {
+function fillWith(method: string, { self, at, in: { machine } }: Call, ...listed: Known[]): void {
   const own = ownObjects(machine.read(self, method, at));
-  machine.call(only(...own), self, { listed: [values, values] }, at);
+  machine.call(only(...own), self, { listed }, at);
 }
 
 const CONSTRUCTORS: Record<string, Constructor> = {

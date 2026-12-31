@@ -41,6 +41,10 @@ function handsSymbolOn(node: ts.Identifier): boolean {
   );
 }
 
+/** Whether `node` is a use of the name `Symbol` that may give the program `Symbol` itself. */
+export const givesSymbolItself = (node: ts.Node): boolean =>
+  ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && handsSymbolOn(node);
+
 /** Whether `node` may read a static that lists symbol keys: by its name, or by a key made at run time. */
 const mayListSymbolKeys = (node: ts.Node): boolean =>
   isNameOrText(node)
@@ -88,7 +92,7 @@ export function reachableSymbols(
     if (symbol === "species") reached.add("split");
     if (isNameOrText(node)) for (const name of TELLING_NAMES) if (node.text === name) reached.add(name);
     listsKeys ||= mayListSymbolKeys(node) && !isLibrarySource(node.getSourceFile());
-    handedOn ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && handsSymbolOn(node);
+    handedOn ||= givesSymbolItself(node);
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);

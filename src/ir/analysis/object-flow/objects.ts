@@ -602,6 +602,11 @@ export class AbstractObject {
     for (const type of this.prototypes.types) if (typeof type !== "string") type.#addChain(found);
   }
 
+  /** The chain without the object, and without what code outside the file may have stored in it. */
+  inherited(): readonly AbstractObject[] {
+    return [...this.chain()].filter((each) => each !== this && each !== this.#anyHandedOut);
+  }
+
   /** Whether each object of the chain has one known prototype for good, or none. */
   get hasOneChain(): boolean {
     return [...this.chain()].every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);

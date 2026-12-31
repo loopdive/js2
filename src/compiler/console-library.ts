@@ -6,8 +6,13 @@
  */
 import type { MultiTypedAST } from "../checker/index.js";
 import { CONSOLE_ABORT_PREFIX } from "../ir/program/dynamic-console.js";
+import { isAssignmentPatternPart } from "../ir/bindings/assignment-patterns.js";
+import { givesSymbolItself } from "../ir/objects/reachable-symbols.js";
+import { memberName } from "../ir/objects/well-known-symbol-reads.js";
 import type { RealmLibrary } from "../ir/realm-library/demand.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
+import { EQUALITY_OPERATORS } from "../shared/ambient-intrinsics.js";
+import { isStoreOnlyTarget } from "../shared/binding-writes.js";
 import { isNodeLibraryFile, LIBRARY_FILE } from "../shared/contracts/node-library-files.js";
 import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import {
@@ -78,29 +83,62 @@ const makesWrapper = (node: ts.Node): boolean =>
     ? isWrapperClass(node.expression) && node.arguments?.length !== 0
     : ts.isExpressionWithTypeArguments(node) && isWrapperClass(node.expression);
 
-/** `Symbol.for(name)`: only a name that the code spells tells that it is not Node's `nodejs.util.inspect.custom`. */
-const mayMakeAnySymbol = (node: ts.Node): boolean => {
-  if (!(ts.isIdentifier(node) || ts.isStringLiteralLike(node)) || node.text !== "for") return false;
-  const { parent: access } = node;
-  const [name] =
-    ts.isCallExpression(access.parent) && access.parent.expression === access ? access.parent.arguments : [];
-  return name === undefined || !ts.isStringLiteralLike(name);
-};
+/** Whether the program has a node like the one that is sought. */
+type Search = (isSought: (node: ts.Node) => boolean) => boolean;
+const any =
+  (isSought: (node: ts.Node) => boolean) =>
+  (has: Search): boolean =>
+    has(isSought);
 
-/** Each optional part, by the nodes without one of which a program makes no object of its kinds. */
-export const CONSOLE_PARTS: readonly (readonly [text: string, isNeededBy: (node: ts.Node) => boolean])[] = [
-  [CONSOLE_COLLECTIONS, spells(/^(Map|Set)$/)],
-  [CONSOLE_DATES, spells(/^Date$/)],
-  [CONSOLE_REGEXPS, (node) => ts.isRegularExpressionLiteral(node) || spells(/^RegExp$/)(node)],
-  [CONSOLE_BINARIES, spells(/^(.+Array|(Shared)?ArrayBuffer|DataView|TextEncoder)$/)],
-  [CONSOLE_WRAPPERS, makesWrapper],
-  [CONSOLE_CUSTOM_TEXTS, (node) => mayMakeAnySymbol(node) || spells(/^inspect$/)(node)],
+/** The name of the member that `node` reads or takes out of an object, where it spells one. */
+function readMember(node: ts.Node): string | undefined {
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+    return isStoreOnlyTarget(node) ? undefined : memberName(node);
+  const isTaken = ts.isBindingElement(node) || (ts.isPropertyAssignment(node) && isAssignmentPatternPart(node.parent));
+  const key = isTaken ? (ts.isBindingElement(node) ? (node.propertyName ?? node.name) : node.name) : undefined;
+  if (key === undefined) return undefined;
+  const name = ts.isComputedPropertyName(key) ? key.expression : key;
+  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined;
+}
+
+/** `Symbol.for` other than with a name that the code spells. */
+function readsSymbolFor(node: ts.Node): boolean {
+  if (readMember(node) !== "for") return false;
+  const { parent: call } = node;
+  const [name] = ts.isCallExpression(call) && call.expression === node ? call.arguments : [];
+  return name === undefined || !ts.isStringLiteralLike(name);
+}
+
+/** A text "for" that can be the key of a read elsewhere: it is not only compared. */
+const isKeyFor = (node: ts.Node): boolean =>
+  ts.isStringLiteralLike(node) &&
+  node.text === "for" &&
+  !(ts.isBinaryExpression(node.parent) && EQUALITY_OPERATORS.has(node.parent.operatorToken.kind));
+
+/**
+ * Whether an object may have a method under Node's `Symbol.for("nodejs.util.inspect.custom")`. (#10710) The word `for`
+ * alone does not tell: TypeScript has a table with `for: 99` and a list with "for".
+ */
+const mayPrintItself = (has: Search): boolean =>
+  has((node) => readsSymbolFor(node) || spells(/^inspect$/)(node)) ||
+  (has(isKeyFor) && has((node) => givesSymbolItself(node) || readMember(node) === "Symbol"));
+
+/** Each optional part, by what a program has that makes an object of its kinds. */
+export const CONSOLE_PARTS: readonly (readonly [text: string, isNeededBy: (has: Search) => boolean])[] = [
+  [CONSOLE_COLLECTIONS, any(spells(/^(Map|Set)$/))],
+  [CONSOLE_DATES, any(spells(/^Date$/))],
+  [CONSOLE_REGEXPS, any((node) => ts.isRegularExpressionLiteral(node) || spells(/^RegExp$/)(node))],
+  [CONSOLE_BINARIES, any(spells(/^(.+Array|(Shared)?ArrayBuffer|DataView|TextEncoder)$/))],
+  [CONSOLE_WRAPPERS, any(makesWrapper)],
+  [CONSOLE_CUSTOM_TEXTS, mayPrintItself],
 ];
 
-function holds(sources: readonly ts.SourceFile[], isSought: (node: ts.Node) => boolean): boolean {
-  const visit = (node: ts.Node): boolean => isSought(node) || (ts.forEachChild(node, visit) ?? false);
-  return sources.some(visit);
-}
+const searchIn =
+  (sources: readonly ts.SourceFile[]): Search =>
+  (isSought) => {
+    const visit = (node: ts.Node): boolean => isSought(node) || (ts.forEachChild(node, visit) ?? false);
+    return sources.some(visit);
+  };
 
 export const CONSOLE_LIBRARY: RealmLibrary = {
   name: "console",
@@ -136,6 +174,6 @@ export function consoleLibrary(ast: MultiTypedAST): SourceSupply | undefined {
   // Classes of Node's library give their own texts.
   const isGiven = (text: string): boolean => text === CONSOLE_CUSTOM_TEXTS && holdsNodeLibrary(ast);
   return consoleWith(
-    CONSOLE_PARTS.filter(([text, isNeededBy]) => isGiven(text) || holds(sources, isNeededBy)).map(([text]) => text),
+    CONSOLE_PARTS.filter(([text, isNeededBy]) => isGiven(text) || isNeededBy(searchIn(sources))).map(([text]) => text),
   );
 }
