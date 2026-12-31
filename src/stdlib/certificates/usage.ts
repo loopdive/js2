@@ -6,19 +6,23 @@ import { authorityOf, checkExtensions, constraintsOf, keyUsageOf, subjectKeyOf }
 import { DIRECTORY, readDirectory } from "./general-names.js";
 import { keyOf } from "./names.js";
 
-/** A bit of the first byte of the usage. */
-const SIGNS_CERTIFICATES = 0x04;
+/** Bits of the first byte of the usage. */
+export const SIGNS = 0x80;
+export const HIDES_KEYS = 0x20;
+export const AGREES_ON_KEYS = 0x08;
+export const SIGNS_CERTIFICATES = 0x04;
+export const SIGNS_REVOCATIONS = 0x02;
 
 /** Every use is allowed where the certificate says nothing. */
-function mayBeUsed(certificate: Certificate, use: number): boolean {
+export function mayBeUsed(certificate: Certificate, ...uses: readonly number[]): boolean {
   const usage = keyUsageOf(certificate);
-  return usage === undefined || (usage[0]! & use) !== 0;
+  return usage === undefined || uses.some((use) => (usage[0]! & use) !== 0);
 }
 
 /** Whether the certificate says that others may be issued with its key. Throws where an extension cannot be read. */
 export function isIssuer(certificate: Certificate): boolean {
   checkExtensions(certificate);
-  return constraintsOf(certificate) === true && mayBeUsed(certificate, SIGNS_CERTIFICATES);
+  return constraintsOf(certificate)?.isIssuer === true && mayBeUsed(certificate, SIGNS_CERTIFICATES);
 }
 
 /** Whether what a certificate says of its issuer's key fits to `issuer`. */
@@ -33,13 +37,13 @@ function fitsAuthority(certificate: Certificate, issuer: Certificate): boolean {
   return serial === undefined || serial === issuer.serial;
 }
 
-/**
- * Whether `issuer` can have issued `certificate`, by all that they say; the signature is not looked at. Throws where an
- * extension of either cannot be read.
- */
-export function canHaveIssued(issuer: Certificate, certificate: Certificate): boolean {
+/** Whether `certificate` names `issuer` as its issuer. Throws where an extension of either cannot be read. */
+export function names(certificate: Certificate, issuer: Certificate): boolean {
   if (keyOf(issuer.subject) !== keyOf(certificate.issuer)) return false;
   checkExtensions(issuer);
   checkExtensions(certificate);
-  return fitsAuthority(certificate, issuer) && mayBeUsed(issuer, SIGNS_CERTIFICATES);
+  return fitsAuthority(certificate, issuer);
 }
+/** The same, and whether `issuer` may issue any; the signature is not looked at. */
+export const canHaveIssued = (issuer: Certificate, certificate: Certificate): boolean =>
+  names(certificate, issuer) && mayBeUsed(issuer, SIGNS_CERTIFICATES);

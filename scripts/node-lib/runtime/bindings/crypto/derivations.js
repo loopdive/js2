@@ -5,28 +5,11 @@ const { library } = requireBuiltin;
 const { requireDigest, digestNamed } = library.internalBinding("crypto/digests");
 const { bytesOf, failure } = library.internalBinding("crypto/bytes");
 const { left } = library.internalBinding("cryptography/block-hasher");
-const { Hmac } = library.internalBinding("cryptography/hmac");
+const { expanded, extracted } = library.internalBinding("cryptography/hkdf");
 const { pbkdf2 } = library.internalBinding("cryptography/pbkdf2");
 const { Job } = library.internalBinding("crypto/jobs");
 
 const noBits = () => new Error("Deriving bits failed");
-
-function hkdf(make, secret, salt, info, length) {
-  const key = new Uint8Array(length);
-  const extracting = Hmac.of(make, salt);
-  extracting.update(secret);
-  const code = Hmac.of(make, extracting.finish());
-  let last = new Uint8Array(0);
-  for (let at = 0, block = 1; at < length; at += code.size, block++) {
-    const next = code.copy();
-    next.update(last);
-    next.update(info);
-    next.update(new Uint8Array([block]));
-    last = next.finish();
-    key.set(last.subarray(0, length - at), at);
-  }
-  return key;
-}
 
 /** Salsa20/8 on the 16 words `x`; `before` holds what comes in. */
 function salsa(x, before) {
@@ -117,7 +100,7 @@ class HKDFJob extends Job {
     const [secret, salted, context] = [bytesOf(key), bytesOf(salt), bytesOf(info)];
     super(mode, () => {
       if (isExtendable || length === 0) throw noBits();
-      return hkdf(make, secret, salted, context, length).buffer;
+      return expanded(make, extracted(make, salted, secret), context, length).buffer;
     });
   }
 }

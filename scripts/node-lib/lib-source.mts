@@ -8,10 +8,12 @@ import { fileURLToPath } from "node:url";
 import { LibraryFiles } from "../../src/node-library/library-file.ts";
 
 import { idnaBinding } from "./idna.mts";
+import { rootsBinding } from "./root-certificates.mts";
 import { stdlibBinding, stdlibBindings } from "./stdlib-bindings.mts";
 
 export { COMPUTED_SPECIFIER, type LibraryFile, libraryFacts } from "../../src/node-library/library-file.ts";
 
+const ROOTS = "tls/bundled-roots";
 const RUNTIME = fileURLToPath(new URL("runtime/", import.meta.url));
 
 const read = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf8") : undefined);
@@ -43,11 +45,12 @@ export class NodeLibrary extends LibraryFiles {
 
   runtime(name: string): string | undefined {
     if (name === "bindings/idna") return idnaBinding();
+    if (name === `bindings/${ROOTS}`) return rootsBinding(this.checkout);
     return read(join(RUNTIME, `${name}.js`)) ?? stdlibBinding(name);
   }
 
   bindingNames(): string[] {
-    return [...scripts(join(RUNTIME, "bindings")), "idna", ...stdlibBindings()];
+    return [...scripts(join(RUNTIME, "bindings")), "idna", ROOTS, ...stdlibBindings()];
   }
 
   /** The parts of js2 in the directory `path`. */
