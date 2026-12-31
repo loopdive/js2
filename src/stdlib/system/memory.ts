@@ -17,6 +17,13 @@ export function __js2b_store_word(address: number, _word: number): number {
 export function __js2b_load_bytes(_array: Uint8Array, _from: number, _address: number, count: number): number {
   return count;
 }
+export function __js2b_new_text(length: number): string {
+  return " ".repeat(length);
+}
+export function __js2b_put_unit(_text: string, _index: number, _unit: number): void {}
+export function __js2b_unit_at(_text: string, index: number): number {
+  return index;
+}
 export function __js2b_store_bytes(_array: Uint8Array, _from: number, _address: number, count: number): number {
   return count;
 }
@@ -30,13 +37,11 @@ export const WORDS = SHARED;
 export const BYTES = SHARED + 256;
 export const BYTES_SIZE = SHARED_SIZE - 256;
 
-/** Stores `size` bytes of a whole number. */
-export function storeNumber(address: number, value: number, size = 4): void {
-  let rest = value;
-  for (let index = 0; index < size; index++) {
-    __js2b_store(address + index, rest % 256);
-    rest = Math.floor(rest / 256);
-  }
+const WORD_VALUES = 2 ** 32;
+/** Stores a whole number that is not negative in four bytes, or in eight. */
+export function storeNumber(address: number, value: number, size: 4 | 8 = 4): void {
+  __js2b_store_word(address, value % WORD_VALUES);
+  if (size === 8) __js2b_store_word(address + 4, Math.floor(value / WORD_VALUES));
 }
 
 export const loadBytes = (address: number, length: number): Uint8Array<ArrayBuffer> => {
@@ -48,6 +53,24 @@ export const loadBytes = (address: number, length: number): Uint8Array<ArrayBuff
 /** In the order of `loadBytes`, a part of an array: only a Uint8Array has the bytes that the host gets. */
 export const storeBytes = (address: number, bytes: Uint8Array, from: number, length: number): number =>
   __js2b_store_bytes(bytes, from, address, length);
+
+/*
+ * Texts with one character for each byte, without an array between, for a host that sends text. The library is compiled
+ * without its types: `| 0` and `"" +` say what the parameters are, so that nothing in the loops is looked up.
+ */
+export function loadText(address: number, length: number): string {
+  const [start, count] = [address | 0, length | 0];
+  const text = __js2b_new_text(count);
+  for (let index = 0; index < count; index++) __js2b_put_unit(text, index, __js2b_load(start + index));
+  return text;
+}
+
+/** In the order of `storeBytes`. */
+export function storeText(address: number, text: string, from: number, length: number): void {
+  const units = "" + text;
+  const [start, first, count] = [address | 0, from | 0, length | 0];
+  for (let index = 0; index < count; index++) __js2b_store(start + index, __js2b_unit_at(units, first + index));
+}
 
 export const ERROR = { again: 6, isDirectory: 31, nameTooLong: 37, noEntry: 44, notGranted: 76 };
 
