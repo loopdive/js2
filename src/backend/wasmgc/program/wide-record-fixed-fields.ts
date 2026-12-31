@@ -66,22 +66,25 @@ function fixedAccess(
 }
 
 /**
- * The slots of the fixed keys: those that a constructor assigns and then the other ones that the program writes, each with
- * the most accesses first. Their literals must come before the global that lists them.
+ * The slots of the fixed keys: those that a constructor assigns, then the other ones that the program writes, and with
+ * `parsed` objects, whose keys come from a text, those that it only reads. Each group has the most accesses first. Their
+ * literals must come before the global that lists them.
  */
 export function chooseFixedKeys(
   keys: ReadonlyMap<number, PlacedKey>,
   constructed: ReadonlySet<number>,
   list: number,
   names?: readonly string[],
+  parsed = false,
 ): ReadonlyMap<number, number> {
   const preferred = rankedNames(names);
   const byAccesses = [...keys]
-    .filter(([key, { write }]) => key < list && write)
+    .filter(([key, { write }]) => key < list && (write || parsed))
     .sort(
       ([a, one], [b, other]) =>
         (preferred ? (preferred.get(one.name) ?? FIXED) - (preferred.get(other.name) ?? FIXED) : 0) ||
         +constructed.has(b) - +constructed.has(a) ||
+        +!!other.write - +!!one.write ||
         other.read + other.write - (one.read + one.write),
     );
   return new Map(byAccesses.slice(0, FIXED).map(([key], slot) => [key, slot]));

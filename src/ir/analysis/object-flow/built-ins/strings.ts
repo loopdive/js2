@@ -2,7 +2,7 @@
 //
 // (#8869) What the functions of strings and regular expressions give and call.
 import { RE_FLAGS } from "../../../../runtime/contracts/regexp-bytecode.js";
-import { From, join, type Known, NUMBER, only, open, STRING, UNDEFINED } from "../known.js";
+import { From, join, type Known, WHOLE, only, open, STRING, UNDEFINED } from "../known.js";
 import { argument, argumentsFrom, SYMBOL } from "../objects.js";
 import { type Call, callAdded, first, type Row } from "./calls.js";
 
@@ -35,7 +35,7 @@ const replace = ({ args, at, in: { machine } }: Call): Known => {
 
 export const STRINGS: Record<string, Row> = {
   "String.prototype.split": unlessDelegated((call) => call.in.array(call.at, only("string", "undefined"))),
-  "String.prototype.search": unlessDelegated(() => NUMBER),
+  "String.prototype.search": unlessDelegated(() => WHOLE),
   "String.prototype.match": unlessDelegated(matches),
   "String.prototype.matchAll": unlessDelegated(({ at, in: builtIns }) => builtIns.iterator(at, builtIns.match(at))),
   "String.prototype.replace": unlessDelegated(replace),

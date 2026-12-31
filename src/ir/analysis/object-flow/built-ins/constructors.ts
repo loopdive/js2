@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What `new` on the constructors of the language makes, and what they store in it.
-import { type Known, NUMBER, only, ownObjects, present, STRING, UNDEFINED } from "../known.js";
+import { type Known, WHOLE, only, ownObjects, present, STRING, UNDEFINED } from "../known.js";
 import { BUFFERS_AND_VIEWS } from "./buffers-and-views.js";
 import { type Call, first, insert, PROMISE } from "./calls.js";
 import { KEYS } from "./collections.js";
@@ -63,7 +63,7 @@ const CONSTRUCTORS: Record<string, Constructor> = {
       call.in.machine.call(first(call), UNDEFINED, { listed }, call.at);
     },
   },
-  RegExp: { makes: "RegExp", fill: ({ self, in: { machine } }) => machine.store(self, "lastIndex", NUMBER) },
+  RegExp: { makes: "RegExp", fill: ({ self, in: { machine } }) => machine.store(self, "lastIndex", WHOLE) },
   Set: { makes: "Set<any>", isIterable: true, fill: fillSet },
   String: { makes: "String", fill: (call) => insert(call, STRING) },
   WeakMap: { makes: "WeakMap<any, any>", fill: fillMap },

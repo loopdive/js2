@@ -48,6 +48,9 @@ function canonical(address) {
   return groups && textOf(groups);
 }
 
+/** An address of IPv6 as its 16 bytes, or undefined for a text that is none. */
+const bytesOfIPv6 = (address) => groupsOf(address)?.flatMap((group) => [group >> 8, group & 255]);
+
 /** The IPv4 address in one that IPv6 maps it to, else the address itself. */
 const unmapped = (address) => (address.startsWith(MAPPED) ? address.slice(MAPPED.length) : address);
 const isAny = (address) => address === "0.0.0.0" || address === "::";
@@ -67,4 +70,4 @@ function describe(place, out, error) {
   return 0;
 }
 
-module.exports = { MAPPED, describe, groupsOf, isIPv4, canonical, unmapped, isAny, isLocal, isMulticast };
+module.exports = { bytesOfIPv6, MAPPED, describe, groupsOf, isIPv4, canonical, unmapped, isAny, isLocal, isMulticast };

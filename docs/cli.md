@@ -980,7 +980,8 @@ js2wasm app.js --native --native-profile-use app.profdata
 ./app < test.txt
 ```
 
-Only running the first executable collects counters. The second build replaces
+`--train` does all of this in one step. Only running the first executable collects counters. SIGTERM and SIGINT end it with
+status 0 after it has written them. The second build replaces
 it. Recreate the profile when the program or toolchain changes. Compare the
 result on a separate input against the ordinary optimized build. LLVM can
 discard counters when the control flow changes. The CLI forwards clang's
@@ -1011,11 +1012,27 @@ js2wasm parser.ts --target standalone --train train.mjs
 - The program does the same as without it, also for data that the sample does not show. Only the place of the code changes.
 - The function runs 8 to 16 times, each time with a new instance or a second time with the same one. It has to end before it returns.
 - With a source map, which describes the places in the code, only the hints about branches are added.
-- For standalone and linear modules without imports. Native programs have `--native-profile-generate`.
+- For standalone and linear modules without imports, and for native programs (below).
 - If the run fails, js2 says why and writes the module without it.
 
 In the API, `train` of `compile()` gets the instance's exports and the compile result:
 `train: (exports, result) => wrapCompiledExports(result, exports).parse(text)`.
+
+#### Native programs
+
+With `--native` the default export gets the path of the program with counters. It starts the program, uses it, and waits
+until it has ended. Then clang optimizes the program by what has run. That needs clang's profiling runtime and a matching
+`llvm-profdata`.
+
+```bash
+js2wasm server.cjs --native --train train.mjs
+```
+
+- SIGTERM and SIGINT end a program with counters, which writes them first. So a script can train a server:
+  [`examples/http-server/train.mjs`](../examples/http-server/train.mjs). On Windows only programs that end by themselves
+  can be trained.
+- If the script fails, or no process writes counters, js2 says why and writes no program.
+- Programs with workers cannot be trained.
 
 ### `--native-webgpu <dir>`
 
