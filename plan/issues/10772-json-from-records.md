@@ -14,6 +14,12 @@ task_type: performance
 area: compiler, runtime
 language_feature: objects, json
 goal: performance
+layer-budget-allow-built-ins:
+  count: 130
+  reason: "2026-12-31: four steps of the writer of plain data become functions that records share; the copies they replace are already taken out here"
+layer-budget-allow-output:
+  count: 212
+  reason: "2026-12-31: a way to write records from their shape is new (wide-record-json.ts); this layer has no older way that it replaces, records without it still get a table"
 related: [9239, 9448, 10723, 10765]
 origin: "Found while measuring JSON.stringify against V8 (project lead: overtake V8)."
 ---
@@ -45,7 +51,7 @@ property table of an object, and a record that is asked for its table becomes an
 
 - The same texts as node on both backends, for names of every kind, values without a text, changed prototypes, accessors,
   frozen objects, cycles, and objects that are read and changed after they were written.
-- Written records stay records.
+- Written records stay records, where their prototype is %Object.prototype%.
 - No loss for object literals and arrays.
 - Quality: one new module for the new way, no second copy of the steps for a value or the end of an object.
 
@@ -66,3 +72,9 @@ property table of an object, and a record that is asked for its table becomes an
 
 - A list of texts takes 3 to 4 % longer, although nothing in its way changed: engines lay out the larger writer differently.
 - Object literals are no records in a program without classes, so they keep the longer way.
+- **Not covered:** instances of classes and constructors, whose prototype could have a `toJSON`, still get a table (200
+  instances: 163 µs before and after). In a small program with classes the compact records are chosen instead of the wide
+  ones, and then parsed objects gain nothing either (85 and 84 µs to parse and write 200).
+- The module grows by 0.8 kB on WasmGC and 1.2 kB on linear memory where the program has wide records, by at most 55 bytes
+  elsewhere.
+- Octane and Acorn on WasmGC: the same code. Acorn on linear memory: no change.

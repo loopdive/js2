@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#10772) JSON.stringify writes the members of a record from its shape and its values. The writer's own way reads the
-// property table, and a record that gets one is an ordinary object from then on, also for the reads that follow.
+// property table, and a record that gets one is an ordinary object from then on, also for the reads that follow. That is
+// still so for a record with another prototype than %Object.prototype%, such as an instance of a class.
 import {
   block,
   eqz,
@@ -21,6 +22,7 @@ import {
   recordSet,
   whileLoopInstrs,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { NOT_PLAIN, OPEN } from "../../../runtime/wasmgc/values/json-plain-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -53,6 +55,8 @@ export function wideMembers(d: WideLayout, typeIdx: number, { quotedKey, readObj
     recordSet(d.shape, SHAPE.members),
     get(at.members),
   ];
+  // A longer or a shorter object with the same keys may have made it.
+  const quoted: NeutralInstr[] = [get(at.cursor), recordGet(d.shape, SHAPE.quoted)];
   const refuse: NeutralInstr[] = [
     ...publish([
       get(shape),
@@ -86,13 +90,16 @@ export function wideMembers(d: WideLayout, typeIdx: number, { quotedKey, readObj
         get(at.left),
         eqz,
         { op: "br_if", depth: 1 },
-        get(at.cursor),
-        get(at.cursor),
-        recordGet(d.shape, SHAPE.key),
-        { op: "call", funcIdx: quotedKey },
-        recordSet(d.shape, SHAPE.quoted),
-        get(at.cursor),
-        recordGet(d.shape, SHAPE.quoted),
+        ...quoted,
+        isNull,
+        ifEmpty<NeutralInstr>([
+          get(at.cursor),
+          get(at.cursor),
+          recordGet(d.shape, SHAPE.key),
+          { op: "call", funcIdx: quotedKey },
+          recordSet(d.shape, SHAPE.quoted),
+        ]),
+        ...quoted,
         isNull,
         ifEmpty<NeutralInstr>(refuse),
         ...increment(at.left, -1),
@@ -125,7 +132,6 @@ export function wideJson(d: WideLayout, typeIdx: number, writer: Writer, makeMem
     start: i32Local("start"),
     next: i32Local("next"),
   });
-  const open = "{".charCodeAt(0);
   return {
     name: "__wide_json",
     typeIdx,
@@ -155,7 +161,7 @@ export function wideJson(d: WideLayout, typeIdx: number, writer: Writer, makeMem
         miss,
         n(0),
         set(at.index),
-        n(open),
+        n(OPEN),
         set(at.next),
         ...whileLoopInstrs<NeutralInstr>([
           get(at.index),
@@ -185,7 +191,7 @@ export function wideJson(d: WideLayout, typeIdx: number, writer: Writer, makeMem
           { op: "call", funcIdx: memberValue },
           tee(at.next),
           eqz,
-          ifEmpty<NeutralInstr>([n(0), ret]),
+          ifEmpty<NeutralInstr>([n(NOT_PLAIN), ret]),
           ...increment(at.index),
         ]),
         get(out),

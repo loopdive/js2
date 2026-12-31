@@ -32,7 +32,7 @@ import {
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
-import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
+import { NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
 import {
   type JsonOutputOperands,
   type JsonWriterDefinition as Definition,
@@ -40,9 +40,10 @@ import {
   units,
   writeOutputField,
 } from "./json-output-bodies.js";
+import { copyFlat } from "./string-unit-copy.js";
 
 /** What the writer of a value answers: the value is not plain, its text is written, or it has none (`undefined`). */
-const NOT_PLAIN = 0;
+export const NOT_PLAIN = 0;
 const WRITTEN = 1;
 const WITHOUT_TEXT = 2;
 
@@ -60,7 +61,8 @@ const LARGEST_QUOTED_KEY = 64;
 const FIRST_ROOM = 64;
 const FIRST_ORDER = 32;
 
-const [OPEN, COMMA, COLON] = Array.from("{,:", (unit) => unit.charCodeAt(0)) as [number, number, number];
+export const OPEN = "{".charCodeAt(0);
+const [COMMA, COLON] = Array.from(",:", (unit) => unit.charCodeAt(0)) as [number, number];
 
 const I32: ValType = { kind: "i32" };
 const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
@@ -535,19 +537,17 @@ export function buildJsonMemberName(d: JsonPlainOperands): Definition {
   const [out, name, separator] = [0, 1, 2];
   const { nativeStrTypeIdx, nativeStrDataTypeIdx: type } = d.strings;
   const { at, locals } = localSlotTable(3, {
-    from: { name: "from", type: nullableRef(type) },
-    to: { name: "to", type: nullableRef(type) },
+    source: { name: "source", type: nullableRef(type) },
+    data: { name: "data", type: nullableRef(type) },
+    from: i32Local("from"),
     count: i32Local("count"),
     start: i32Local("start"),
-    w: i32Local("w"),
-    i: i32Local("i"),
+    at: i32Local("at"),
+    cursor: i32Local("cursor"),
   });
   return {
     locals,
     body: [
-      get(name),
-      recordGet(nativeStrTypeIdx, NATIVE_STR_FIELD_DATA),
-      set(at.from),
       get(name),
       recordGet(nativeStrTypeIdx, NATIVE_STR_FIELD_LEN),
       set(at.count),
@@ -556,7 +556,7 @@ export function buildJsonMemberName(d: JsonPlainOperands): Definition {
       n(1),
       { op: "i32.add" },
       call(d.room),
-      tee(at.to),
+      tee(at.data),
       ...outputField(d, out, "length"),
       tee(at.start),
       get(separator),
@@ -564,27 +564,18 @@ export function buildJsonMemberName(d: JsonPlainOperands): Definition {
       get(at.start),
       n(1),
       { op: "i32.add" },
-      set(at.w),
-      ...counterLoopInstrs<NeutralInstr>({
-        i: at.i,
-        bound: [get(at.count)],
-        body: [
-          get(at.to),
-          get(at.w),
-          get(at.from),
-          get(at.i),
-          { op: "sequence.get_unsigned", type },
-          { op: "sequence.set", type },
-          ...increment(at.w),
-        ],
-      }),
-      ...writeOutputField(d, out, "length", [get(at.w)]),
+      set(at.at),
+      ...copyFlat({ strTypeIdx: nativeStrTypeIdx, strDataTypeIdx: type }, name, at.count, at),
+      ...writeOutputField(d, out, "length", [get(at.at), get(at.count), { op: "i32.add" }]),
       get(at.start),
     ],
   };
 }
 
-/** `(output, value, depth, start, separator) -> i32`: {@link memberValue} as a function, for a member of a record. */
+/**
+ * `(output, value, depth, start, separator) -> i32`: {@link memberValue} as a function, for a member of a record. It
+ * answers the unit that comes before the next member, or {@link NOT_PLAIN}.
+ */
 export function buildJsonMemberValue(d: JsonPlainOperands): Definition {
   const [out, value, depth, start, separator] = [0, 1, 2, 3, 4];
   const result = 5;

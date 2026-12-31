@@ -100,7 +100,7 @@ export const SHAPE = {
   tailSeq: 17,
   /** The shapes of the keys in the order they came, made when the first object is written as JSON (`wide-record-json.ts`). */
   members: 18,
-  /** The key as the name of a member in JSON. */
+  /** The key as the name of a member in JSON, a string whose type only the writer knows (`RecordOperations.jsonWriter`). */
   quoted: 19,
 } as const;
 

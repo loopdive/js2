@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #10772: objects with fixed fields are written as JSON as Node writes them, and stay what they were. */
-import { it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const RECORDS = `
@@ -35,10 +36,6 @@ const RECORDS = `
   twice('{"a":1,"b":2}', function (o) { Object.setPrototypeOf(o, { toJSON: function () { return "inherited"; } }); });
   twice('{"a":1,"b":2}', function (o) { Object.setPrototypeOf(o, null); });
   twice('{"a":1,"b":2}');
-  function P() { this.a = 1; this.b = 2; }
-  put(function () { return [new P(), new P()]; });
-  P.prototype.toJSON = function () { return this.b; };
-  put(function () { return [new P(), JSON.parse('{"a":1,"b":2}')]; });
   Object.prototype.toJSON = function () { return "all"; };
   twice('{"a":1,"b":2}');
   delete Object.prototype.toJSON;
@@ -53,11 +50,30 @@ const RECORDS = `
   out += JSON.stringify(o) + ("b" in o);
 `;
 
-it.each(["wasmgc", "linear"] as const)(
-  "writes records as Node does on %s",
-  (backend) => {
-    const target = backend === "linear" ? "linear" : "standalone";
-    return agreesWithNode(RECORDS, true, { ...runnerOptions(), target, backend }, freshRealmOut);
-  },
-  120_000,
-);
+// The object with 128 names is what makes the instances of a constructor records of the same kind.
+const wide = Array.from({ length: 128 }, (_, i) => `o.wide${i} = ${i};`).join(" ");
+const CONSTRUCTORS = `
+  (function (o) { ${wide} delete o.wide0; })({});
+  var out = "";
+  function P(b) { this.a = 1; this.b = b; this.c = 0.5; }
+  function Q(b) { this.b = b; this.a = 2; this.c = "q"; }
+  function make(i) { return new [P, Q][i % 2](i); }
+  function put(v) { out += JSON.stringify(v) + ";"; }
+  function both() { var o = JSON.parse('{"a":1,"b":2,"c":3}'); put([make(0), make(1), o, make(2), o]); o.b = -0; o.c = "x"; put(o); }
+  both(); both();
+  P.prototype.toJSON = function () { return this.b; };
+  both();
+`;
+
+describe.each(["wasmgc", "linear"] as const)("records as JSON on %s", (backend) => {
+  const options = { ...runnerOptions(), target: backend === "linear" ? "linear" : "standalone", backend } as const;
+  it.each(Object.entries({ parsed: RECORDS, constructed: CONSTRUCTORS }))(
+    "writes %s ones as Node does",
+    async (_name, source) => {
+      const { wat } = await compileAfterRpc(source, { ...options, emitWat: true });
+      expect(wat).toContain("__wide_json");
+      await agreesWithNode(source, false, options, freshRealmOut);
+    },
+    120_000,
+  );
+});
