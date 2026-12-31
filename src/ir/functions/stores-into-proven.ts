@@ -10,17 +10,20 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import { asVal, type IrType, type IrValueId } from "../nodes.js";
 
-/** `value` as `target`, a variable of `type`, takes it. */
-export function asProvenNumber(
-  target: ts.Identifier,
+type Lowering = { readonly builder: IrFunctionBuilder; readonly checker?: ts.TypeChecker };
+
+/**
+ * `value` as a variable of `type` takes it. (#9591) A body for direct calls gives what may be a missing element as a
+ * number or undefined. A variable that holds plain numbers has no use that can tell undefined from NaN: one that has
+ * holds the dynamic value. Any other dynamic value becomes a number where the compiler proved so for `target`.
+ */
+export function asStoredNumber(
   value: IrValueId,
   type: IrType,
-  { builder, checker }: { readonly builder: IrFunctionBuilder; readonly checker?: ts.TypeChecker },
+  { builder, checker }: Lowering,
+  target?: ts.Identifier,
 ): IrValueId {
-  const converts =
-    asVal(type)?.kind === "f64" &&
-    builder.typeOf(value).kind === "dynamic" &&
-    checker !== undefined &&
-    takesProven(target, checkerOracleOf(checker));
-  return converts ? builder.emitDynToNumber(value) : value;
+  if (asVal(type)?.kind !== "f64" || builder.typeOf(value).kind !== "dynamic") return value;
+  const isProven = target && checker && takesProven(target, checkerOracleOf(checker));
+  return isProven || builder.numberContent(value) !== undefined ? builder.emitDynToNumber(value) : value;
 }
