@@ -17,7 +17,8 @@ import {
   neutralModule,
   nullable,
   outcome,
-  runsNow,
+  RUNS_LATER,
+  RUNS_NOW,
 } from "./helpers/neutral-programs.js";
 
 const ANY: ValType = { kind: "eqref" };
@@ -286,7 +287,7 @@ describe("#9617 what reaches a place from elsewhere", () => {
 
 describe("#9617 a program whose start ran while compiling", () => {
   /** The global begins with null. The start gives it a holder whose link `value` makes. */
-  const started = (value: Op[], run = runsNow) => {
+  const started = (value: Op[], run = RUNS_NOW) => {
     const holder: Op[] = [
       { op: "global.get", index: KEPT },
       { op: "object.as", type: HOLDER },
@@ -318,7 +319,7 @@ describe("#9617 a program whose start ran while compiling", () => {
     expect(outcome(() => f!(0))).toBe("trap");
   });
   it("a start that must stay counts as code of the program", () => {
-    const lowered = started(left(), () => undefined);
+    const lowered = started(left(), RUNS_LATER);
     expect(lowered.startFuncIdx).toBeDefined();
     expect(instantiate(emitBinary(lowered)).f!(0)).toBe(7);
   });

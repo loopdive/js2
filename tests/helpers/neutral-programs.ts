@@ -16,7 +16,7 @@ import { neutralProgram } from "../../src/wasm/physical/neutral-program.js";
 import { gcProgram } from "../../src/wasm/physical/neutral-to-gc.js";
 import { type Packed, unpackModule } from "../../src/wasm/physical/packed-code.js";
 import { toGcModule } from "../../src/wasm/physical/packed-gc-form.js";
-import type { StartModule } from "../../src/wasm/physical/started-module.js";
+import { type ModuleStart, USUAL_START } from "../../src/wasm/physical/started-module.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
 import { inColumns, inGcForm } from "./gc-module.js";
 
@@ -53,17 +53,23 @@ export function declines(pass: ColumnStep, mod: NeutralModule): boolean {
 export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(toGcModule(inColumns(program)));
 
 /** Runs the start of a program while it is compiled. */
-export const runsNow: StartModule = (module) => {
-  const binary = emitBinary({ ...createEmptyModule(), ...module });
-  try {
-    return { exports: instantiate(binary) as unknown as WebAssembly.Exports, size: binary.length };
-  } catch {
-    return undefined;
-  }
+export const RUNS_NOW: ModuleStart = {
+  ...USUAL_START,
+  run(module) {
+    const binary = emitBinary({ ...createEmptyModule(), ...module });
+    try {
+      return { exports: instantiate(binary) as unknown as WebAssembly.Exports, size: binary.length };
+    } catch {
+      return undefined;
+    }
+  },
 };
 
-/** `program` as linear memory has it, with what the whole program shows (#9617). A start runs only if `start` runs it. */
-export const inLinearMemory = (program: NeutralModule, start: StartModule = () => undefined) =>
+/** Leaves the start of a program to its run time. */
+export const RUNS_LATER: ModuleStart = { ...USUAL_START, run: () => undefined };
+
+/** `program` as linear memory has it, with what the whole program shows (#9617). */
+export const inLinearMemory = (program: NeutralModule, start = RUNS_LATER) =>
   gcProgram(unpacked(lowerToLinearMemory(program, { start, keepsPositions: true })));
 
 /** The module a backend makes of the program `build` writes into a ledger. */

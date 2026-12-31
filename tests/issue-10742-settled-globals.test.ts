@@ -15,7 +15,8 @@ import {
   instantiate,
   neutralModule,
   nullable,
-  runsNow,
+  RUNS_LATER,
+  RUNS_NOW,
 } from "./helpers/neutral-programs.js";
 
 const [BOX, ENTRY, START] = [0, 1, 2];
@@ -29,7 +30,7 @@ const inBox = (index: number): Op[] => [read(index), { op: "record.get", type: B
 const add: Op = { op: "i32.add" };
 
 /** Four globals begin empty, and the start fills them. Then `sum` reads them all, and `change` writes one. */
-function program(run = runsNow) {
+function program(run = RUNS_NOW) {
   const mod = neutralModule();
   mod.types.push(
     { kind: "struct", name: "box", superTypeIdx: -1, fields: [{ name: "value", type: I32, mutable: true }] },
@@ -85,15 +86,10 @@ describe("#10742 globals after the start", () => {
   it("are looked at for objects only if they can change", () => {
     const visits = (name: string) => name.startsWith("__");
     expect(named(program(), visits)).toEqual(["changing"]);
-    expect(
-      named(
-        program(() => undefined),
-        visits,
-      ),
-    ).toEqual(["kept", "changing"]);
+    expect(named(program(RUNS_LATER), visits)).toEqual(["kept", "changing"]);
   });
   it("are read when the start stays at run time", () => {
-    const lowered = program(() => undefined);
+    const lowered = program(RUNS_LATER);
     expect(named(lowered, (name) => name === "sum")).toEqual(NAMES);
     expect(instantiate(emitBinary(lowered)).sum!(0)).toBe(4321);
   });
