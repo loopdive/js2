@@ -72,12 +72,23 @@ library from another one below `prepared-lowering.ts`.
 
 ## Result
 
-FIGURES
+2026-12-31, main of 23:30 UTC merged, the same box: `js2 --native -O0 --cache-dir`, seconds for the whole command run
+through `tsx`, two new versions of each program, one after the other:
+
+| program | main | on the object |
+| --- | --- | --- |
+| prints an object | 10.6, 8.9 | 7.0, 6.0 |
+| a class and a `Map` | 10.2, 9.4 | 8.4, 8.9 |
+| `async` with a timer | 12.8, 11.2 | 8.2, 8.3 |
+| `URL`, JSON and `sort` | 23.0, 18.6 | 9.3, 9.2 |
+| the first build of all | 12.0 | 66.3 |
+
+Their output is the same. Programs that are on no library are byte for byte those of main (three programs, five targets).
 
 - The first build after an update of js2 takes about a minute, as it makes the library. The package ships the compiled
   library (`web-command`), so there it is only the lowering and the object.
 - Endless recursions through the library's callbacks are caught after about half as many levels as before. One that stays
-  inside the library, such as a proxy that is the prototype of itself, ends the program.
+  inside the library, such as `JSON.stringify` of 50,000 nested arrays, ends the program instead of throwing.
 - The rest of the time: js2's start 1.1 s, its front half 2.8 s, the lowering 1.7 s, clang and the linker 0.7 s.
 
 What is left for optimized builds, each with a gain measured in the prototype: object flow and the closed passes for the
