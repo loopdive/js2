@@ -4,8 +4,8 @@ title: "Contracts: the app states what it accepts from a package"
 status: done
 sprint: current
 created: 2026-12-26
-updated: 2026-12-26
-completed: 2026-12-26
+updated: 2026-12-31
+completed: 2026-12-31
 priority: medium
 horizon: m
 feasibility: medium
@@ -45,7 +45,7 @@ Acceptance:
 
 `tests/issue-9671-contracts.test.ts`. On the page a total that is a thousand times too high is refused in all three
 WebAssembly builds. A new row shows a total that is one too high, which passes everywhere. One sum of the merged build
-takes 1.92 µs as before (1.91), measured by `scripts/module-sandbox/build.mts` on 2026-12-26.
+takes 1.75 µs as before (1.77), measured by `scripts/module-sandbox/build.mts` on 2026-12-31.
 
 A review with fresh context got no wrong value past a check. It found contracts that silently held nothing: a condition in
 an earlier comment or on a type, a mistyped file, `result => 0` for `result >= 0`. Each is an error now.
