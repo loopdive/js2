@@ -34,6 +34,9 @@ functions. js2 refused the whole program for the import.
 - Bindings for what they ask of C++: `tls_wrap`, `js_stream`, `contextify`, `v8`, `heap_utils`, `internal_only_v8` and
   `serdes`. js2 has nothing behind them yet, so each member throws `js2 does not provide <name>` when it is called.
 - `runtime/loader.js` sets the order of addresses of `dns`, as Node does before a program starts.
+- A program that takes only `node:fs/promises` gets the files behind `cp`, `rm`, `readLines`, `createReadStream`,
+  `createWriteStream` and `readableWebStream` too (`FIRST_USE_OF` in `src/node-library/library-text.ts`); before, those
+  threw `js2 does not provide the module 'internal/fs/streams'`.
 
 ## Acceptance criteria
 

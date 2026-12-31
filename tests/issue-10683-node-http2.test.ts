@@ -131,9 +131,103 @@ await failing("destroyed", (stream) => {
 });
 `;
 
+const SURPRISES = `
+import http from "node:http";
+import http2 from "node:http2";
+import net from "node:net";
+import { duplexPair } from "node:stream";
+process.on("uncaughtException", (error) => console.log("uncaught " + error.message));
+const overPair = (server) => {
+  const [near, far] = duplexPair();
+  server.emit("connection", far);
+  return http2.connect("http://localhost", { createConnection: () => near });
+};
+const ask = (session, headers = {}) => new Promise((done) => {
+  const request = session.request(headers);
+  let text = "";
+  request.setEncoding("utf8");
+  request.on("response", (headers) => console.log("status " + headers[":status"]));
+  request.on("data", (data) => { text += data; });
+  request.on("error", (error) => console.log("client " + error.code));
+  request.on("close", () => { console.log("close " + request.rstCode + " " + text); done(); });
+});
+
+const destroying = http2.createServer().on("stream", (stream) => {
+  stream.respond({ ":status": 200 }, { waitForTrailers: true });
+  stream.on("wantTrailers", () => stream.destroy());
+  stream.end("hello");
+});
+const pair = overPair(destroying);
+await ask(pair);
+await ask(pair);
+pair.close();
+
+// What the program queues waits until its function ends, though a stream of the program is what brings the bytes.
+const [left, right] = duplexPair();
+const passing = http2.createServer().on("stream", (stream) => {
+  stream.respond();
+  stream.on("data", (data) => {
+    process.nextTick(() => console.log("tick"));
+    Promise.resolve().then(() => console.log("reaction"));
+    stream.write(data);
+    console.log("listener ends");
+  });
+  stream.on("end", () => stream.end());
+});
+passing.emit("connection", right);
+const over = http2.connect("http://localhost", { createConnection: () => left });
+await new Promise((done) => {
+  const request = over.request({ ":method": "POST" });
+  request.on("data", (data) => console.log("back " + data));
+  request.on("close", done);
+  request.end("ping");
+});
+over.close();
+
+const failing = http2.createServer().on("stream", (stream) => {
+  stream.respond();
+  stream.on("data", () => { throw new Error("in http2"); });
+  stream.on("end", () => stream.end("still there"));
+});
+const hurt = overPair(failing);
+await new Promise((done) => {
+  const request = hurt.request({ ":method": "POST" });
+  request.on("data", (data) => console.log("" + data));
+  request.on("close", done);
+  request.end("x");
+});
+hurt.close();
+
+const exchange = (server, text) => new Promise((done) => server.listen(0, () => {
+  const socket = net.connect(server.address().port, () => socket.write(text));
+  let answer = "";
+  socket.on("data", (data) => { answer += data; });
+  socket.on("close", () => { console.log(JSON.stringify(answer)); server.close(done); });
+}));
+const upgrading = http.createServer().on("upgrade", (request, socket, head) => {
+  console.log(request.url + " " + Buffer.isBuffer(head) + " " + head);
+  socket.end("switched");
+});
+await exchange(upgrading, "GET /up HTTP/1.1\\r\\nHost: a\\r\\nConnection: Upgrade\\r\\nUpgrade: x\\r\\n\\r\\nHEAD");
+const throwing = http.createServer((request, response) => {
+  console.log("request " + request.url);
+  request.on("data", () => { setTimeout(() => request.socket.destroy(), 20); throw new Error("in http"); });
+  request.on("end", () => console.log("end " + request.url));
+});
+const post = "POST /a HTTP/1.1\\r\\nHost: a\\r\\nContent-Length: 1\\r\\n\\r\\nx";
+await exchange(throwing, post + "GET /b HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n");
+const wrong = http.createServer().on("clientError", (error, socket) => {
+  console.log(error.code + " " + Buffer.isBuffer(error.rawPacket) + " " + error.rawPacket.length);
+  socket.end("wrong");
+});
+await exchange(wrong, "NONSENSE\\r\\n\\r\\n");
+console.log("done");
+`;
+
 it.each([
   ["answers of every kind", ANSWERS],
   ["the compatible API and failing listeners", COMPATIBLE_AND_FAILING],
+  ["listeners that destroy, throw and queue", SURPRISES],
 ])("#10683 a WASI command has Node's http2: %s", { timeout: 1_800_000 }, async (_name, program) => {
   const { wasi, node } = await runOnWasiAndNode(program);
   expect(node.lines.length).toBeGreaterThan(10);

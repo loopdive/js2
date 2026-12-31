@@ -36,6 +36,8 @@ export const sizeOf = (name: string, value: string): number => name.length + val
 export class HeaderTable {
   /** The oldest first; the number of the newest is the first after the static ones. */
   #entries: Header[] = [];
+  /** Those before this place have made room; they go when they are half of all, so that each is moved only once. */
+  #start = 0;
   size = 0;
   #limit: number;
 
@@ -53,12 +55,13 @@ export class HeaderTable {
   }
 
   #makeRoom(size: number): void {
-    let count = 0;
-    for (; this.size + size > this.#limit && count < this.#entries.length; count++) {
-      const { name, value } = this.#entries[count]!;
+    for (; this.size + size > this.#limit && this.#start < this.#entries.length; this.#start++) {
+      const { name, value } = this.#entries[this.#start]!;
       this.size -= sizeOf(name, value);
     }
-    if (count > 0) this.#entries = this.#entries.slice(count);
+    if (this.#start * 2 <= this.#entries.length) return;
+    this.#entries = this.#entries.slice(this.#start);
+    this.#start = 0;
   }
 
   /** One that is larger than the whole table leaves it empty. */
@@ -71,8 +74,8 @@ export class HeaderTable {
   }
 
   at(index: number): Header {
-    const header =
-      index <= STATIC.length ? STATIC[index - 1] : this.#entries[this.#entries.length + STATIC.length - index];
+    const place = this.#entries.length + STATIC.length - index;
+    const header = index <= STATIC.length ? STATIC[index - 1] : place < this.#start ? undefined : this.#entries[place];
     if (header === undefined) throw new HeaderError();
     return header;
   }
@@ -82,7 +85,7 @@ export class HeaderTable {
     const whole = staticHeaders.get(`${name}=${value}`);
     if (whole !== undefined) return whole;
     let named = staticNames.get(name) ?? 0;
-    for (let place = this.#entries.length - 1; place >= 0; place--) {
+    for (let place = this.#entries.length - 1; place >= this.#start; place--) {
       const entry = this.#entries[place]!;
       if (entry.name !== name) continue;
       const index = STATIC.length + this.#entries.length - place;

@@ -27,6 +27,8 @@ export class SettingsFrames {
   /** How many entries a frame may have. */
   readonly #most: number;
   #isFirst = true;
+  /** What the other end said first of NO_RFC7540_PRIORITIES; it has to stay so. */
+  #ignoresPriorities: number | undefined;
 
   constructor(connection: Connection, verdicts: Verdicts, reader: HeaderReader, writer: HeaderWriter, most: number) {
     this.#connection = connection;
@@ -53,8 +55,9 @@ export class SettingsFrames {
       const refusal = this.#apply(setting, value);
       if (refusal !== undefined) return this.#verdicts.refuseFrame(...refusal);
     }
+    this.#ignoresPriorities ??= 0;
     if (!connection.isClosing()) connection.answer(FRAME.SETTINGS, new Uint8Array(0));
-    this.#verdicts.tell(Object.assign(frame, { settings }));
+    this.#verdicts.tell(frame, { settings });
   }
 
   /** The error and its reason, if the other end may not ask for that. */
@@ -86,6 +89,12 @@ export class SettingsFrames {
         if (value > 1) return [ERROR.PROTO, "SETTINGS: invalid SETTINGS_ENABLE_CONNECT_PROTOCOL"];
         if (!isServer && value < remote[setting]!)
           return [ERROR.PROTO, "SETTINGS: server attempted to disable SETTINGS_ENABLE_CONNECT_PROTOCOL"];
+        break;
+      case SETTING.NO_RFC7540_PRIORITIES:
+        if (value > 1) return [ERROR.PROTO, "SETTINGS: invalid SETTINGS_NO_RFC7540_PRIORITIES"];
+        this.#ignoresPriorities ??= value;
+        if (this.#ignoresPriorities !== value)
+          return [ERROR.PROTO, "SETTINGS: SETTINGS_NO_RFC7540_PRIORITIES cannot be changed"];
     }
     if (setting in remote) remote[setting] = value;
     return undefined;

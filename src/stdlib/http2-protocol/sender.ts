@@ -7,6 +7,7 @@ import { CODE, ERROR, FLAG, FRAME, FRAME_HEADER, SETTING, USUAL_FRAME, frameHead
 import {
   CLOSING,
   NO_BODY,
+  INITIAL,
   OPENED,
   OPENING,
   READY,
@@ -67,7 +68,7 @@ export class Sender {
   }
 
   #openRequest({ streamId, headers }: Outgoing): void {
-    const stream = this.#connection.open(streamId, 0);
+    const stream = this.#connection.open(streamId, INITIAL);
     stream.rules.method = headers!.find(({ name }) => name === ":method")?.value ?? "";
   }
 

@@ -38,11 +38,11 @@ const texts = {
   534: "Internal error",
   535: "Cancel",
   536: "When a local endpoint expects to receive SETTINGS frame, it receives an other type of frame",
+  537: "SETTINGS frame contained more than the maximum allowed entries",
   901: "Out of memory",
   902: "The user callback function failed",
   903: "Received bad client magic byte string",
   904: "Flooding was detected in this HTTP/2 session, and it must be closed",
-  537: "SETTINGS frame contained more than the maximum allowed entries",
   905: "Too many CONTINUATION frames following a HEADER frame",
 };
 module.exports.nghttp2ErrorString = (error) => texts[-error] ?? "Unknown error code";

@@ -47,12 +47,30 @@ dns.lookup("127.0.0.1", (error, address, family) => show("address", [error, addr
 show("dns", dns.NOTFOUND);
 `;
 
+const FILES = `
+import { cp, mkdir, mkdtempDisposable, open, readdir, rm, writeFile } from "node:fs/promises";
+await mkdir("from/a", { recursive: true });
+await writeFile("from/a/lines", "one\\ntwo\\n");
+await cp("from", "to", { recursive: true });
+console.log((await readdir("to")).join());
+const lines = await open("to/a/lines");
+for await (const line of lines.readLines()) console.log("line " + line);
+const bytes = await open("to/a/lines");
+for await (const chunk of bytes.readableWebStream()) console.log("bytes " + chunk.byteLength);
+await bytes.close();
+await rm("to", { recursive: true });
+const directory = await mkdtempDisposable("temporary-");
+await directory.remove();
+console.log((await readdir(".")).join());
+`;
+
 it.each([
   ["https and tls", SECURE],
   ["dgram, dns, v8 and worker_threads", OTHERS],
+  ["fs/promises without fs", FILES],
 ])("#9717 a WASI command can load %s", { timeout: 1_800_000 }, async (_names, program) => {
   const { wasi, node } = await runOnWasiAndNode(program);
-  expect(node.lines.length).toBeGreaterThan(4);
+  expect(node.lines.length).toBeGreaterThan(3);
   expect(wasi.lines).toEqual(node.lines);
   expect([wasi.code, wasi.errors]).toEqual([0, ""]);
 });

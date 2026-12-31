@@ -39,7 +39,7 @@ export class ReceiveWindow {
     return free;
   }
 
-  /** Makes it that large; answers how many more bytes the other end may send, or an error. */
+  /** Makes it that large; answers how many more bytes the other end may send. */
   resize(size: number): number {
     const change = size - this.size;
     this.size = size;

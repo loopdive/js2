@@ -24,7 +24,7 @@ export class ControlFrames {
     if (frame.streamId === 0) return this.#verdicts.refuseFrame(ERROR.PROTO, "PRIORITY: stream_id == 0");
     if ((uint32At(payload, 0) & LAST_STREAM) === frame.streamId)
       return this.#connection.terminate(CODE.PROTOCOL_ERROR, "depend on itself");
-    this.#verdicts.tell(Object.assign(frame, priorityOf(payload)));
+    this.#verdicts.tell(frame, priorityOf(payload));
   }
 
   reset(frame: Frame, code: number) {
@@ -68,7 +68,7 @@ export class ControlFrames {
       if (connection.answerCount >= MOST_ANSWERS) throw new Failure(ERROR.FLOODED);
       connection.answer(FRAME.PING, payload.slice());
     }
-    this.#verdicts.tell(Object.assign(frame, { data: payload }));
+    this.#verdicts.tell(frame, { data: payload });
   }
 
   goaway(frame: Frame, payload: Uint8Array) {
@@ -78,7 +78,7 @@ export class ControlFrames {
       return this.#verdicts.refuseFrame(ERROR.PROTO, "GOAWAY: invalid last_stream_id");
     connection.hasGoaway = true;
     connection.remoteLastId = lastStreamId;
-    this.#verdicts.tell(Object.assign(frame, { lastStreamId, code: uint32At(payload, 4), data: payload.subarray(8) }));
+    this.#verdicts.tell(frame, { lastStreamId, code: uint32At(payload, 4), data: payload.subarray(8) });
     connection.closeAfter(lastStreamId, true);
   }
 
@@ -92,7 +92,7 @@ export class ControlFrames {
     if ((streamId === 0) !== (origin !== "") || value === "") return this.#verdicts.tellInvalid(ERROR.PROTO);
     const stream = connection.streams.get(streamId);
     if (streamId === 0 || (stream !== undefined && stream.phase !== CLOSING))
-      this.#verdicts.tell(Object.assign(frame, { origin, value }));
+      this.#verdicts.tell(frame, { origin, value });
   }
 
   origins(frame: Frame, payload: Uint8Array) {
@@ -104,7 +104,7 @@ export class ControlFrames {
       if (end > at + 2) origins.push(textOf(payload.subarray(at + 2, end)));
       at = end;
     }
-    this.#verdicts.tell(Object.assign(frame, { origins }));
+    this.#verdicts.tell(frame, { origins });
   }
 }
 

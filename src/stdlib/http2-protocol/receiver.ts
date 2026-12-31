@@ -16,7 +16,6 @@ import {
   FRAME,
   FRAME_HEADER,
   FRAME_NAMES,
-  LARGEST_FRAME,
   LARGEST_WINDOW,
   LAST_STREAM,
   PREFACE,
@@ -134,7 +133,7 @@ export class Receiver {
       this.#hasSettings = true;
     }
     if (this.#headers.openStream !== undefined) return this.#readContinuationHeader(frame, header[4]!);
-    if (length > Math.min(connection.local[SETTING.MAX_FRAME_SIZE]!, LARGEST_FRAME))
+    if (length > connection.local[SETTING.MAX_FRAME_SIZE]!)
       return connection.terminate(CODE.FRAME_SIZE_ERROR, "too large frame size");
     if (type === FRAME.CONTINUATION) return connection.terminate(CODE.PROTOCOL_ERROR, "CONTINUATION: unexpected");
     if (!isSizeRight(frame)) return connection.terminate(CODE.FRAME_SIZE_ERROR);

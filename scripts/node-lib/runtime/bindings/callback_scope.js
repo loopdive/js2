@@ -19,29 +19,42 @@ function withFrame(frame, part) {
   }
 }
 
-/** Whether nothing of the program is on the stack, so that its queues run after each callback and not after them all. */
-let isAtLoop = false;
-/** Runs `part`, which calls the program more than once from a completion of the system. */
-function fromLoop(part) {
-  isAtLoop = true;
+/**
+ * Who runs: the system, which calls the program more than once and lets its queues run after each callback; or the
+ * program, whose queues wait until it is done. Undefined where a completion calls it only once and ends with it.
+ */
+const [SYSTEM, PROGRAM] = [1, 2];
+let running;
+
+function runAs(who, part) {
+  const before = running;
+  running = who;
   try {
-    part();
+    return part();
   } finally {
-    isAtLoop = false;
+    running = before;
   }
 }
+/** Runs `part`, a completion of the system, unless the program itself has led to it. */
+const fromLoop = (part) => (running === PROGRAM ? part() : runAs(SYSTEM, part));
+/** Runs `part`, which is the program, or what it calls. Its queues wait, and its errors go to the caller. */
+const inProgram = (part) => runAs(PROGRAM, part);
 
-/** Calls the program's `callback`; answers undefined where it throws and a listener takes the error. */
+/** Calls the program with `part`; false where that, or what it left in the queues, throws and a listener takes the error. */
+function enterProgram(frame, part) {
+  const isFromLoop = running === SYSTEM;
+  const inFrame = () => withFrame(frame, part);
+  return inProgram(() => {
+    if (isFromLoop) return library.call(inFrame);
+    inFrame();
+    return true;
+  });
+}
+/** The same for its `callback`; answers what that does, undefined where it throws. */
 function call(frame, callback, receiver, ...args) {
-  if (!isAtLoop) return withFrame(frame, () => Reflect.apply(callback, receiver, args));
-  isAtLoop = false;
-  try {
-    let answer;
-    library.call(() => withFrame(frame, () => (answer = Reflect.apply(callback, receiver, args))));
-    return answer;
-  } finally {
-    isAtLoop = true;
-  }
+  let answer;
+  enterProgram(frame, () => (answer = Reflect.apply(callback, receiver, args)));
+  return answer;
 }
 
-module.exports = { currentFrame, withFrame, fromLoop, call };
+module.exports = { currentFrame, withFrame, fromLoop, inProgram, enterProgram, call };

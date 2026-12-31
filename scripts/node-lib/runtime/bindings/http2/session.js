@@ -23,6 +23,8 @@ const SESSION_SIZE = 1000;
 const USUAL_MEGABYTES = 10;
 const USUAL_HEADERS = 128;
 const USUAL_QUESTIONS = 10;
+/** `MAX_MAX_HEADER_LIST_SIZE` */
+const MOST_HEADER_BYTES = 16777215;
 
 const sessionState = new Float64Array(9);
 
@@ -100,9 +102,13 @@ class Http2Session extends HandleWrap {
       this.memory += bytes.length;
       this.#incoming.errorName = null;
       this.isReceiving = true;
-      const error = this.protocol.receive(bytes);
-      this.isReceiving = false;
-      this.memory -= bytes.length;
+      let error;
+      try {
+        error = this.protocol.receive(bytes);
+      } finally {
+        this.isReceiving = false;
+        this.memory -= bytes.length;
+      }
       this.#finishLater?.();
       if (!this.#incoming.isAborted) {
         if (error === 0) this.outgoing.flush();
@@ -139,7 +145,7 @@ class Http2Session extends HandleWrap {
     return this.streams.size < most && this.hasMemory(STREAM_SIZE);
   }
   mostHeaderBytes() {
-    return Math.min(this.protocol.localSettings[SETTING.MAX_HEADER_LIST_SIZE], constants.MAX_MAX_FRAME_SIZE);
+    return Math.min(this.protocol.localSettings[SETTING.MAX_HEADER_LIST_SIZE], MOST_HEADER_BYTES);
   }
   addStream(stream) {
     this.streams.set(stream.id(), stream);

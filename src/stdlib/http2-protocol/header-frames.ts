@@ -70,7 +70,7 @@ export class HeaderFrames {
     const promisedId = isPromise ? uint32At(payload, at) & LAST_STREAM : 0;
     const dependsOn = fixed === PRIORITY_SIZE ? uint32At(payload, at) & LAST_STREAM : 0;
     const kind = isPromise ? HEADERS_OF.REQUEST : this.#kindOf(streamId);
-    const block = Object.assign(frame, { kind, promisedId });
+    const block = { ...frame, kind, promisedId };
     const isAccepted = isPromise ? this.#acceptPromise(block) : this.#acceptHeaders(block, dependsOn);
     if (connection.isEnding) return;
     if (!isAccepted) connection.glitch();
@@ -97,53 +97,63 @@ export class HeaderFrames {
     return HEADERS_OF.REST;
   }
 
+  /** The connection ends over these headers, so that nobody wants them. */
+  #refuse(error: number, reason: string): false {
+    this.#verdicts.refuseFrame(error, reason);
+    return false;
+  }
+
   /** Whether the headers of a stream are wanted; where the connection ends over them that is asked for too. */
   #acceptHeaders({ streamId, kind }: HeaderFrame, dependsOn: number): boolean {
+    if (streamId === 0) return this.#refuse(ERROR.PROTO, "HEADERS: stream_id == 0");
+    if (kind === HEADERS_OF.REQUEST) return this.#acceptRequest(streamId, dependsOn);
+    const stream = this.#connection.streams.get(streamId)!;
+    return kind === HEADERS_OF.PUSH_RESPONSE ? this.#acceptPushResponse(stream) : this.#acceptFurther(stream, kind);
+  }
+
+  #acceptRequest(streamId: number, dependsOn: number): boolean {
     const connection = this.#connection;
-    const refuse = (error: number, reason: string): false => {
-      this.#verdicts.refuseFrame(error, reason);
-      return false;
-    };
-    if (streamId === 0) return refuse(ERROR.PROTO, "HEADERS: stream_id == 0");
-    if (kind === HEADERS_OF.REQUEST) {
-      if (!connection.isServer) {
-        if (connection.isIdle(streamId)) refuse(ERROR.PROTO, "request HEADERS: client received request");
-        return false;
-      }
-      if (connection.isOwn(streamId)) return refuse(ERROR.PROTO, "request HEADERS: invalid stream_id");
-      if (!connection.isNewFromPeer(streamId)) return false;
-      connection.lastReceivedId = streamId;
-      if (!this.#hasPlace("request", refuse)) return false;
-      if (dependsOn === streamId) return refuse(ERROR.PROTO, "request HEADERS: depend on itself");
-      if (!this.#hasAskedPlace(streamId)) return false;
-      connection.open(streamId, OPENING);
-      connection.lastProcessedId = streamId;
-      return this.#tellBegin(streamId, streamId, kind);
-    }
-    const stream = connection.streams.get(streamId)!;
-    if (kind === HEADERS_OF.PUSH_RESPONSE) {
-      if (connection.isServer) return refuse(ERROR.PROTO, "HEADERS: no HEADERS allowed from client in reserved state");
-      if (!this.#hasPlace("push response", refuse) || !this.#hasAskedPlace(streamId)) return false;
-      stream.phase = OPENED;
-      stream.isPromised = false;
-      connection.promisedCount--;
-      connection.peerCount++;
-      return this.#tellBegin(streamId, streamId, kind);
-    }
-    if (stream.isReadEnded) return refuse(ERROR.STREAM_CLOSED, "HEADERS: stream closed");
+    if (!connection.isServer)
+      return connection.isIdle(streamId) && this.#refuse(ERROR.PROTO, "request HEADERS: client received request");
+    if (connection.isOwn(streamId)) return this.#refuse(ERROR.PROTO, "request HEADERS: invalid stream_id");
+    if (!connection.isNewFromPeer(streamId)) return false;
+    connection.lastReceivedId = streamId;
+    if (!this.#hasPlace("request")) return false;
+    if (dependsOn === streamId) return this.#refuse(ERROR.PROTO, "request HEADERS: depend on itself");
+    if (!this.#hasAskedPlace(streamId)) return false;
+    connection.open(streamId, OPENING);
+    connection.lastProcessedId = streamId;
+    return this.#tellBegin(streamId, HEADERS_OF.REQUEST);
+  }
+
+  #acceptPushResponse(stream: Stream): boolean {
+    const connection = this.#connection;
+    if (connection.isServer)
+      return this.#refuse(ERROR.PROTO, "HEADERS: no HEADERS allowed from client in reserved state");
+    if (!this.#hasPlace("push response") || !this.#hasAskedPlace(stream.id)) return false;
+    stream.phase = OPENED;
+    stream.isPromised = false;
+    connection.promisedCount--;
+    connection.peerCount++;
+    return this.#tellBegin(stream.id, HEADERS_OF.PUSH_RESPONSE);
+  }
+
+  /** The answer to a request, or what comes after the first headers of a stream. */
+  #acceptFurther(stream: Stream, kind: number): boolean {
+    if (stream.isReadEnded) return this.#refuse(ERROR.STREAM_CLOSED, "HEADERS: stream closed");
     if (kind === HEADERS_OF.RESPONSE) stream.phase = OPENED;
-    else if (stream.rules.method === "CONNECT" && (connection.isServer || isSuccess(stream.rules.status))) {
-      this.#verdicts.refuseStream(streamId, ERROR.PROTO);
+    else if (stream.rules.method === "CONNECT" && (this.#connection.isServer || isSuccess(stream.rules.status))) {
+      this.#verdicts.refuseStream(stream.id, ERROR.PROTO);
       return false;
     }
-    return stream.phase !== CLOSING && this.#tellBegin(streamId, streamId, kind);
+    return stream.phase !== CLOSING && this.#tellBegin(stream.id, kind);
   }
 
   /** Whether another stream of the other end is allowed. */
-  #hasPlace(what: string, refuse: (error: number, reason: string) => false): boolean {
+  #hasPlace(what: string): boolean {
     const connection = this.#connection;
     if (connection.local[SETTING.MAX_CONCURRENT_STREAMS]! <= connection.peerCount)
-      return refuse(ERROR.PROTO, `${what} HEADERS: max concurrent streams exceeded`);
+      return this.#refuse(ERROR.PROTO, `${what} HEADERS: max concurrent streams exceeded`);
     return !connection.isEnding && !connection.hasSentGoaway;
   }
 
@@ -155,27 +165,25 @@ export class HeaderFrames {
     return false;
   }
 
-  /** The owner sees headers begin for `subject`. */
-  #tellBegin(streamId: number, subject: number, kind: number): boolean {
-    const answer = this.#connection.reader.beginHeaders(subject, kind);
+  /** The owner sees headers begin for `streamId`; if it wants none, the stream they came on ends. */
+  #tellBegin(streamId: number, kind: number, carrierId = streamId): boolean {
+    const answer = this.#connection.reader.beginHeaders(streamId, kind);
     if (answer === null) throw new Failure(ERROR.CALLBACK_FAILURE);
     if (answer) return true;
-    this.#connection.reset(streamId, CODE.INTERNAL_ERROR);
+    this.#connection.reset(carrierId, CODE.INTERNAL_ERROR);
     return false;
   }
 
   #acceptPromise({ streamId, promisedId }: HeaderFrame): boolean {
     const connection = this.#connection;
-    const refuse = (reason: string, error = ERROR.PROTO): false => {
-      this.#verdicts.refuseFrame(error, `PUSH_PROMISE: ${reason}`);
-      return false;
-    };
-    if (streamId === 0) return refuse("stream_id == 0");
-    if (connection.isServer || connection.local[SETTING.ENABLE_PUSH] === 0) return refuse("push disabled");
-    if (!connection.isOwn(streamId)) return refuse("invalid stream_id");
+    if (streamId === 0) return this.#refuse(ERROR.PROTO, "PUSH_PROMISE: stream_id == 0");
+    if (connection.isServer || connection.local[SETTING.ENABLE_PUSH] === 0)
+      return this.#refuse(ERROR.PROTO, "PUSH_PROMISE: push disabled");
+    if (!connection.isOwn(streamId)) return this.#refuse(ERROR.PROTO, "PUSH_PROMISE: invalid stream_id");
     if (connection.isEnding || connection.hasSentGoaway) return false;
-    if (!connection.isNewFromPeer(promisedId)) return refuse("invalid promised_stream_id");
-    if (connection.isIdle(streamId)) return refuse("stream in idle");
+    if (!connection.isNewFromPeer(promisedId))
+      return this.#refuse(ERROR.PROTO, "PUSH_PROMISE: invalid promised_stream_id");
+    if (connection.isIdle(streamId)) return this.#refuse(ERROR.PROTO, "PUSH_PROMISE: stream in idle");
     connection.lastReceivedId = promisedId;
     const stream = connection.streams.get(streamId);
     const isUnwanted = connection.asked[SETTING.ENABLE_PUSH] === 0;
@@ -184,12 +192,12 @@ export class HeaderFrames {
       connection.reset(promisedId, CODE.CANCEL);
       return false;
     }
-    if (stream.isReadEnded) return refuse("stream closed", ERROR.STREAM_CLOSED);
+    if (stream.isReadEnded) return this.#refuse(ERROR.STREAM_CLOSED, "PUSH_PROMISE: stream closed");
     if (stream.rules.method === "CONNECT" && isSuccess(stream.rules.status))
-      return refuse("not allowed in CONNECT stream");
+      return this.#refuse(ERROR.PROTO, "PUSH_PROMISE: not allowed in CONNECT stream");
     connection.open(promisedId, RESERVED);
     connection.lastProcessedId = promisedId;
-    return this.#tellBegin(streamId, promisedId, HEADERS_OF.REQUEST);
+    return this.#tellBegin(promisedId, HEADERS_OF.REQUEST, streamId);
   }
 
   #end() {
@@ -251,7 +259,7 @@ export class HeaderFrames {
       if (endsStream) stream.isReadEnded = true;
       return;
     }
-    this.#verdicts.tell(frame);
+    this.#verdicts.tell(frame, { promisedId: frame.promisedId });
     if (endsStream) connection.endReading(stream);
   }
 }

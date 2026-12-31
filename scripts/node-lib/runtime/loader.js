@@ -94,6 +94,7 @@ module.exports = function createLoader(library, builtinIds) {
   library.call = library.enter = (part) => {
     part();
     library.loadedBindings.task_queue?.exports.endEntry();
+    return true;
   };
   library.missing = (what) => missing(library, what);
   return library.require;

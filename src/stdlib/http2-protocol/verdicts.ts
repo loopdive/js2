@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What becomes of a frame of the other end that the rules allow, or do not. */
 import type { Connection } from "./connection.js";
-import { ERROR, codeOf, type Frame } from "./protocol.js";
+import { ERROR, codeOf, type Frame, type FrameDetails } from "./protocol.js";
 
 /** What ends the connection at once, without a word to the other end; the owner gets the number. */
 export class Failure extends Error {
@@ -19,8 +19,8 @@ export class Verdicts {
     this.#connection = connection;
   }
 
-  tell(frame: Frame): void {
-    if (!this.#connection.reader.frame(frame)) throw new Failure(ERROR.CALLBACK_FAILURE);
+  tell(frame: Frame, details?: FrameDetails): void {
+    if (!this.#connection.reader.frame({ ...frame, ...details })) throw new Failure(ERROR.CALLBACK_FAILURE);
   }
 
   refuseStream(streamId: number, error: number): void {

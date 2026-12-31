@@ -16,6 +16,8 @@ export class HeaderReader {
   #allowed = USUAL_TABLE;
   /** Whether the next block has to begin with a new size, as this end allows less than before. */
   #expectsSize = false;
+  /** The smallest table that this end has asked for since the last block: the first new size may not be above it. */
+  #smallest = Infinity;
   #bytes: Uint8Array = new Uint8Array(0);
   #at = 0;
 
@@ -27,6 +29,7 @@ export class HeaderReader {
     this.#allowed = limit;
     if (limit >= this.#table.limit) return;
     this.#expectsSize = true;
+    this.#smallest = Math.min(this.#smallest, limit);
     this.#table.limit = limit;
   }
 
@@ -61,7 +64,8 @@ export class HeaderReader {
   }
 
   #resize(limit: number): void {
-    if (limit > this.#allowed) throw new HeaderError();
+    if (limit > Math.min(this.#allowed, this.#smallest)) throw new HeaderError();
+    this.#smallest = Infinity;
     this.#table.limit = limit;
     this.#expectsSize = false;
   }

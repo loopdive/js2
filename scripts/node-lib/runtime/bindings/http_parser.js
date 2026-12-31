@@ -5,12 +5,15 @@ const { library } = requireBuiltin;
 const { LENIENT, ParseFailure } = library.internalBinding("http/grammar");
 const { MessageParser } = library.internalBinding("http/messages");
 const { allMethods, methods } = library.internalBinding("http/methods");
-const { call, currentFrame, fromLoop } = library.internalBinding("callback_scope");
+const { currentFrame, enterProgram, fromLoop, inProgram } = library.internalBinding("callback_scope");
 const [REQUEST, RESPONSE] = [1, 2];
 const [ON_BEGIN, ON_HEADERS, ON_HEADERS_COMPLETE, ON_BODY, ON_COMPLETE, ON_EXECUTE, ON_TIMEOUT] = [0, 1, 2, 3, 4, 5, 6];
 /** Node gives a program so many headers at a time, less one. */
 const MOST_HEADERS = 32;
 const USUAL_HEADER_SIZE = 16 * 1024;
+
+/** Ends the reading where a listener has taken an error of the program: what follows is not read. */
+const PROGRAM_FAILED = Symbol("the program has thrown");
 
 const now = () => library.internalBinding("timers").getLibuvNow();
 
@@ -73,7 +76,7 @@ class HTTPParser {
         this.#hasHeaders = false;
         this.startedAt = now();
         this.isExpired = false;
-        this[ON_BEGIN]?.();
+        inProgram(() => this[ON_BEGIN]?.());
       },
       onHeader: (name, value) => {
         // A program can say how many it takes, by twice the count.
@@ -92,13 +95,13 @@ class HTTPParser {
       onMessageComplete: () => {
         this.startedAt = undefined;
         if (this.#headers.length > 0) this.#flush();
-        this[ON_COMPLETE]?.();
+        inProgram(() => this[ON_COMPLETE]?.());
       },
     };
   }
   /** Calls the program so that its queues run at once, where nothing else of it does. */
   #call(name, ...args) {
-    if (this[name]) call(this.#frame, this[name], this, ...args);
+    if (this[name] && !enterProgram(this.#frame, () => Reflect.apply(this[name], this, args))) throw PROGRAM_FAILED;
   }
   #flush() {
     if (!this.#hasHeaders && !this.#hasFlushed) this.#url = this.#parser.url;
@@ -121,16 +124,18 @@ class HTTPParser {
     this.#headers = [];
     this.#fieldCount = 0;
     this.#hasHeaders = true;
-    return this[ON_HEADERS_COMPLETE]?.(
-      parser.major,
-      parser.minor,
-      headers,
-      isRequest ? allMethods.indexOf(parser.method) : undefined,
-      url,
-      isRequest ? undefined : parser.status,
-      isRequest ? undefined : parser.statusMessage,
-      parser.upgrade,
-      parser.shouldKeepAlive(),
+    return inProgram(() =>
+      this[ON_HEADERS_COMPLETE]?.(
+        parser.major,
+        parser.minor,
+        headers,
+        isRequest ? allMethods.indexOf(parser.method) : undefined,
+        url,
+        isRequest ? undefined : parser.status,
+        isRequest ? undefined : parser.statusMessage,
+        parser.upgrade,
+        parser.shouldKeepAlive(),
+      ),
     );
   }
 
@@ -181,11 +186,15 @@ class HTTPParser {
   onRead(count, bytes) {
     const source = this.#source;
     if (count < 0) return source.tell(count);
+    // The program can get a part of these.
+    const buffer = requireBuiltin("buffer").Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
     fromLoop(() => {
-      const outcome = this.execute(bytes);
-      this.#lastRead = bytes;
       try {
+        const outcome = this.execute(buffer);
+        this.#lastRead = buffer;
         this.#call(ON_EXECUTE, outcome);
+      } catch (error) {
+        if (error !== PROGRAM_FAILED) throw error;
       } finally {
         this.#lastRead = undefined;
       }

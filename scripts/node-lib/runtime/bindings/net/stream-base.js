@@ -11,6 +11,9 @@ const { streamBaseState } = stream;
 
 const bufferOf = (text, encoding) => requireBuiltin("buffer").Buffer.from(text, encoding);
 
+/** So many bytes come at once at most. */
+module.exports.LONGEST_READ = 65536;
+
 module.exports.StreamBase = class StreamBase extends HandleWrap {
   isStreamBase = true;
   bytesRead = 0;

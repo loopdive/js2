@@ -4,13 +4,12 @@
 const { library } = requireBuiltin;
 const { constants } = library.internalBinding("http2/constants");
 const { callbacks } = library.internalBinding("http2/callbacks");
-const { ERROR, FRAME, codeOf } = library.internalBinding("http2-protocol/protocol");
+const { ERROR, FRAME, FRAME_HEADER, codeOf } = library.internalBinding("http2-protocol/protocol");
 const { fromLoop } = library.internalBinding("callback_scope");
 const { completeForSystem } = library.internalBinding("timers");
 
 /** With padding, the lengths of whole frames are multiples of this. */
 const ALIGNMENT = 8;
-const FRAME_HEADER = 9;
 /** The program need not hear of a frame that is late for its stream or session. */
 const LATE = new Set([ERROR.SESSION_CLOSING, ERROR.STREAM_CLOSED, ERROR.STREAM_CLOSING]);
 
@@ -20,6 +19,8 @@ module.exports.Outgoing = class Outgoing {
   #isScheduled = false;
   #isInScope = false;
   #isSending = false;
+  /** The stream whose body goes out now; the program can destroy it while it is asked for that. */
+  #bodyStream;
   /** Whether the socket has something that it could not take at once. */
   isWriting = false;
   /** What the protocol gives, with the requests that end when it is on its way. */
@@ -41,11 +42,11 @@ module.exports.Outgoing = class Outgoing {
     this.#parts.push({ bytes });
   }
   body(streamId, room) {
-    const stream = this.#session.streams.get(streamId);
-    return stream === undefined ? null : stream.body(room);
+    this.#bodyStream = this.#session.streams.get(streamId);
+    return this.#bodyStream === undefined ? null : this.#bodyStream.body(room);
   }
-  sendBody(streamId, size) {
-    this.#parts.push(...this.#session.streams.get(streamId).takeBody(size));
+  sendBody(_streamId, size) {
+    this.#parts.push(...this.#bodyStream.takeBody(size));
   }
   pad(length, most) {
     if (this.#padding === constants.PADDING_STRATEGY_NONE) return length;
@@ -97,7 +98,12 @@ module.exports.Outgoing = class Outgoing {
     this.#isScheduled = false;
     if (this.#isSending || session.isReceiving) return false;
     this.#isSending = true;
-    session.protocol.send();
+    try {
+      session.protocol.send();
+    } catch (error) {
+      this.#isSending = false;
+      throw error;
+    }
     const buffers = this.#parts.map(({ bytes }) => bytes);
     if (buffers.length === 0) {
       this.#settle();

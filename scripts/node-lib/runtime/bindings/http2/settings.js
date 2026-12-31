@@ -81,5 +81,4 @@ module.exports = {
   takeOptions,
   /** Node counts `ENABLE_CONNECT_PROTOCOL`, which has the number 8, among these too. */
   isFurther: (setting) => setting >= FLAGS,
-  MOST_FURTHER: MOST_MORE,
 };

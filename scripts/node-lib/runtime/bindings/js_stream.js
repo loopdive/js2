@@ -3,6 +3,7 @@
 /** The other way round: a stream of the program as a connection of the system (`src/js_stream.cc`). */
 const { library } = requireBuiltin;
 const { StreamBase } = library.internalBinding("net/stream-base");
+const { inProgram } = library.internalBinding("callback_scope");
 const { WriteWrap } = library.internalBinding("stream_wrap");
 const { UV_EOF } = library.internalBinding("uv");
 
@@ -35,18 +36,18 @@ module.exports.JSStream = class JSStream extends StreamBase {
     return error || request;
   }
   finishWrite(request, status) {
-    this.settle(request, status);
+    inProgram(() => this.settle(request, status));
   }
   finishShutdown(request, status) {
-    this.settle(request, status);
+    this.finishWrite(request, status);
   }
   readBuffer(buffer) {
     // The reader may keep the bytes; they are the program's.
     const bytes = new Uint8Array(buffer);
     this.bytesRead += bytes.length;
-    if (bytes.length > 0) this.give(bytes.length, bytes);
+    if (bytes.length > 0) inProgram(() => this.give(bytes.length, bytes));
   }
   emitEOF() {
-    this.give(UV_EOF);
+    inProgram(() => this.give(UV_EOF));
   }
 };

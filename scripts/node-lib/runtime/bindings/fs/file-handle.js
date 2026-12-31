@@ -4,9 +4,8 @@
 const { library } = requireBuiltin;
 const files = library.internalBinding("fs/files");
 const { kUsePromises, answer } = library.internalBinding("fs/answers");
-const { StreamBase } = library.internalBinding("net/stream-base");
+const { LONGEST_READ, StreamBase } = library.internalBinding("net/stream-base");
 const { UV_EOF } = library.internalBinding("uv");
-const LONGEST_READ = 65536;
 
 module.exports.FileHandle = class FileHandle extends StreamBase {
   /** Where the next bytes lie, or where the descriptor stands, and how many are left; negative for all. */

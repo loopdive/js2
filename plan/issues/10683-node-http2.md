@@ -42,7 +42,9 @@ C library nghttp2 and on a binding of 3,300 lines of C++.
 - Node lets the protocol read a socket by itself. `net/stream-base.js` (`StreamBase`) takes over what
   `net/connection.js` had for that and gains `consume`; `http_parser.js` uses it as Node does, and so do `js_stream.js`
   (a connection over any `Duplex`), `stream_pipe.js` and `fs/file-handle.js` (`respondWithFile`).
-- `callback_scope.js` is how the system calls a program; `timers.js` had a part of it.
+- `callback_scope.js` is how the system calls a program: the queues of `nextTick` and of promises run after each
+  callback that comes from the system, and never while the program is on the stack. An error in one stops what called it.
+  `timers.js` had a part of it.
 
 ## Acceptance criteria
 
@@ -54,7 +56,8 @@ C library nghttp2 and on a binding of 3,300 lines of C++.
 ## Result
 
 `tests/issue-10683-node-http2.test.ts` holds the second point and compares two WASI programs with Node: files, pushes,
-trailers, resets, settings, pings, GOAWAY, and errors that listeners throw.
+trailers, resets, settings, pings, GOAWAY, streams of the program as connections, and listeners that throw, destroy and
+queue. The last one also covers `http`: the bytes behind an upgrade, and a request whose listener throws.
 
 ## Left open
 

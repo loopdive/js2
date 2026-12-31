@@ -6,12 +6,11 @@
  * the host (`net/outside.js`). What an end calls of the other: `isClosing`, `receive`, `finish`, `flush`, `fail`.
  */
 const { library } = requireBuiltin;
-const { StreamBase } = library.internalBinding("net/stream-base");
+const { LONGEST_READ, StreamBase } = library.internalBinding("net/stream-base");
 const { completeForSystem, completer } = library.internalBinding("timers");
 const uv = library.internalBinding("uv");
 const { WriteWrap } = library.internalBinding("stream_wrap");
 const CAPACITY = 1024 * 1024;
-const LONGEST_READ = 65536;
 
 module.exports.StreamHandle = class StreamHandle extends StreamBase {
   writeQueueSize = 0;

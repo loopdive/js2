@@ -35,17 +35,13 @@ export const CODE = {
 export const ERROR = {
   INVALID_ARGUMENT: -501,
   PROTO: -505,
-  DEFERRED: -508,
   STREAM_ID_NOT_AVAILABLE: -509,
   STREAM_CLOSED: -510,
   STREAM_CLOSING: -511,
   STREAM_SHUT_WR: -512,
-  INVALID_STREAM_ID: -513,
   INVALID_STREAM_STATE: -514,
   START_STREAM_NOT_ALLOWED: -516,
-  INVALID_STATE: -519,
   FRAME_SIZE_ERROR: -522,
-  HEADER_COMP: -523,
   FLOW_CONTROL: -524,
   PUSH_DISABLED: -528,
   DATA_EXIST: -529,
@@ -53,7 +49,6 @@ export const ERROR = {
   HTTP_HEADER: -531,
   HTTP_MESSAGING: -532,
   REFUSED_STREAM: -533,
-  INTERNAL: -534,
   CALLBACK_FAILURE: -902,
   BAD_CLIENT_MAGIC: -903,
   FLOODED: -904,
@@ -65,8 +60,6 @@ export function codeOf(error: number): number {
   switch (error) {
     case ERROR.STREAM_CLOSED:
       return CODE.STREAM_CLOSED;
-    case ERROR.HEADER_COMP:
-      return CODE.COMPRESSION_ERROR;
     case ERROR.FRAME_SIZE_ERROR:
       return CODE.FRAME_SIZE_ERROR;
     case ERROR.FLOW_CONTROL:
@@ -93,9 +86,9 @@ export const SETTING = {
   MAX_FRAME_SIZE: 5,
   MAX_HEADER_LIST_SIZE: 6,
   ENABLE_CONNECT_PROTOCOL: 8,
+  NO_RFC7540_PRIORITIES: 9,
 };
 
-/** A frame as the owner of the connection sees it; which members it has depends on `type`. */
 /** So many answers may wait for an end that asks and does not read. */
 export const MOST_ANSWERS = 1000;
 /** What a client says first. */
@@ -115,6 +108,24 @@ export interface Frame {
   readonly flags: number;
   readonly streamId: number;
   readonly length: number;
+}
+
+/** What the owner of the connection hears of a frame beside that; which of it depends on the type. */
+export interface FrameDetails {
+  readonly settings?: readonly (readonly [setting: number, value: number])[];
+  /** Of PING and GOAWAY. */
+  readonly data?: Uint8Array;
+  readonly lastStreamId?: number;
+  readonly code?: number;
+  readonly dependsOn?: number;
+  readonly isExclusive?: boolean;
+  readonly weight?: number;
+  /** Of ALTSVC. */
+  readonly origin?: string;
+  readonly value?: string;
+  readonly origins?: readonly string[];
+  /** The stream that PUSH_PROMISE begins. */
+  readonly promisedId?: number;
 }
 
 export const FRAME_HEADER = 9;
