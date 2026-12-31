@@ -611,10 +611,16 @@ const isArgumentsObjectScope = (scope: ts.Node, child: ts.Node): scope is Argume
  * switch, loop head or catch binds its lexical declarations.
  */
 function scopeNames(scope: ts.Node): ReadonlySet<string> {
-  let names = ownScopeNames.get(scope);
-  if (!names) ownScopeNames.set(scope, (names = collectScopeNames(scope)));
+  const known = ownScopeNames.get(scope);
+  if (known) return known;
+  const own = collectScopeNames(scope);
+  const names = own.size > 0 ? own : NO_NAMES;
+  ownScopeNames.set(scope, names);
   return names;
 }
+
+/** (#10717) Whoever looks a name up asks every node above it, and nearly all of those open no scope. */
+const NO_NAMES: ReadonlySet<string> = new Set();
 
 const ownScopeNames = new WeakMap<ts.Node, ReadonlySet<string>>();
 
