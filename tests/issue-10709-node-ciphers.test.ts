@@ -234,7 +234,7 @@ it("#10709 tells of each cipher what OpenSSL tells", async () => {
 });
 
 const PROGRAM = `
-import { createCipheriv, createDecipheriv, getCipherInfo } from "node:crypto";
+import { createCipheriv, createDecipheriv, getCipherInfo, webcrypto } from "node:crypto";
 const say = (...values) => process.stdout.write(values.join(" ") + "\\n");
 const failure = (action) => { try { return action(); } catch ({ name, code, message }) { return [name, code, message]; } };
 const [key, start, block] = [Buffer.alloc(32, 7), Buffer.alloc(12, 9), Buffer.alloc(16)];
@@ -254,7 +254,7 @@ say(failure(() => createCipheriv("aes-256-cbc", key, start)), failure(() => crea
 say(failure(() => createCipheriv("nope", key, start)), failure(() => createCipheriv("aes-256-ccm", key, start)));
 say(failure(() => createCipheriv("aes-256-gcm", key, start, { authTagLength: 3 })));
 say(JSON.stringify(getCipherInfo("AES-256-GCM", { ivLength: 5 })), getCipherInfo("aes-256-cbc", { keyLength: 5 }));
-const { subtle } = globalThis.crypto;
+const { subtle } = webcrypto;
 const web = await subtle.importKey("jwk", { kty: "oct", k: key.toString("base64url") }, "AES-GCM", true, ["encrypt", "decrypt"]);
 const text = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: start }, web, Buffer.from("hello")));
 say("web", Buffer.from(text).toString("hex"));
