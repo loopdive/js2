@@ -28,8 +28,8 @@ Maps, and in a profile of its native build these searches are the largest single
 - `js.object.try-read-collection-method(object, key)`, beside the probe for the String methods: a keyed collection that
   has no property of its own reads the live data of the prototype it has at that moment. Every other case is a miss, and
   the ordinary read runs.
-- `namedRead` picks the probe for the methods that take a key (`COLLECTION_KEY_METHODS`), where the program holds
-  collections.
+- `namedRead` picks the probe for the methods that take a key (`COLLECTION_KEY_METHODS`), where the program names a
+  collection.
 - Reuse: `buildStringPrototypeDataRead` and the new read are one body (`buildPrototypeMethodRead` in
   `prototype-method-read.ts`), which differs in the test of the receiver and in where the prototype comes from.
 - Acceptance: the programs of the test print what Node prints; `check:speed` no slower; the String probe's code
@@ -54,5 +54,26 @@ Native build, best of alternating runs, 2026-12-31, on 29944d1795 (before, after
 | new scope, one `set`, one `get`     | 39.7 ns | 34.9 ns |
 | small interpreter (`interpret.js`)  | 11.0 ms | 10.2 ms |
 
-The review's 140 programs were run again on both backends. All print what Node prints, except 12 that print the same on
-main without this change.
+Where the read of the prototype misses, its tests are lost time. One million `has` or `get` calls in one loop, native,
+best of 9, the same in three alternating runs:
+
+| Receiver                                         | Before  | After   |
+| ------------------------------------------------ | ------- | ------- |
+| `class M extends Map {}`, method found one higher | 10.0 ns | 12.1 ns |
+| Map with a property of its own                   | 8.2 ns  | 9.3 ns  |
+| subclass with its own `has`                      | 9.7 ns  | 7.6 ns  |
+| other classes with a `get`, beside a Map         | 6.3 ns  | 6.3 ns  |
+
+The loss of 1 to 2 ns for the first two is accepted: a second step up needs the proof that the first prototype lacks the
+key (`proveHashedOwnAbsence`), which the ordinary read already does.
+
+The 140 programs of the first review were run again on both backends. All print what Node prints, except 12 that print
+the same on main without this change.
+
+## Review record
+
+A second review by an agent with a fresh context ran 47 more programs on both backends, and several with frozen
+built-ins, lockdown and forced misses: no output differs from main. Its findings: the cost of a miss was not reported
+(measured above), the test did not show that the read ever answers (it now checks the emitted body), the receiver was
+cast twice and the prototype tested for its type instead of null, and two comments said too much. All are fixed. Kept:
+the read is also built where a program only names a collection (`typeof Map`), and answers null there.

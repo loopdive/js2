@@ -60,7 +60,7 @@ const KEYED: readonly Member[] = [
   ["getOrInsertComputed", 2],
   ["set", 2],
 ];
-/** (#10737) The methods that find or store the entry of a key: what a program calls most often. */
+/** (#10737) The methods that work on the entry of one key, so that finding the method is much of their time. */
 export const COLLECTION_KEY_METHODS: ReadonlySet<string> = new Set([
   "add",
   ...[...LOOKUPS, ...KEYED].map(([name]) => name),

@@ -82,9 +82,11 @@ describe("a method called on a Map or a Set is the one that the object finds", (
 
   it("asks the prototype first only where the program has collections", async () => {
     const asks = async (receiver: string) => {
-      const result = await compileAfterRpc(`${USE} use(${receiver});`, runnerOptions());
+      const result = await compileAfterRpc(`${USE} use(${receiver});`, { ...runnerOptions(), emitWat: true });
       expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
-      return Buffer.from(result.binary).includes("js.object.try-read-collection-method");
+      const probe = result.wat.split("(func $").find((text) => text.includes("js.object.try-read-collection-method"));
+      // A probe that never answers has no `return`.
+      return probe !== undefined && /\breturn\b/.test(probe);
     };
     expect(await asks("new Map()")).toBe(true);
     expect(await asks("{ has: function () { return 1; } }")).toBe(false);
