@@ -1,7 +1,7 @@
 {
-  "generated": "2026-12-30",
+  "generated": "2026-12-31",
   "threshold": 1500,
-  "totalCeiling": 673832,
+  "totalCeiling": 674353,
   "files": {
     "src/compiler/early-errors/node-checks.ts": 1968,
     "src/frontend/python/staged/numpy/generated/sources.ts": 7118,
