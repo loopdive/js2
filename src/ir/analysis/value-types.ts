@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
+import { asVal, type IrType } from "../core/types.js";
 import { ByValue } from "./by-value.js";
 import { readingOf } from "../packed/reading.js";
 import { rememberedByFunction } from "./function-answers.js";
@@ -29,6 +29,8 @@ export const irValueTypes = rememberedByFunction((fn): ReadonlyMap<IrValueId, Ir
   return types;
 });
 
+export const isF64 = (type: IrType | null | undefined): boolean => !!type && asVal(type)?.kind === "f64";
+
 /** The `f64` that `value` is the box of, if it is one. */
 export function numberInBox(
   value: IrValueId,
@@ -37,6 +39,5 @@ export function numberInBox(
 ): IrValueId | undefined {
   const box = definitions.get(value);
   if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
-  const type = types.get(box.value);
-  return type?.kind === "val" && type.val.kind === "f64" ? box.value : undefined;
+  return isF64(types.get(box.value)) ? box.value : undefined;
 }

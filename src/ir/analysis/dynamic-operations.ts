@@ -6,7 +6,7 @@ import {
   RELATIONAL_OPERATORS,
 } from "../../shared/contracts/dynamic-operator-helpers.js";
 import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
-import { asVal } from "../core/types.js";
+import { isF64 } from "./value-types.js";
 
 /** An operation of two operands of any kind, and what it is on two Numbers. */
 export interface DynamicOperation {
@@ -32,10 +32,7 @@ export function dynamicOperationOf(instr: IrInstr): DynamicOperation | undefined
 
 /** The value of any kind that `instr` takes for a Number, or for what its conversion to one gives. */
 export const convertedToNumber = (instr: IrInstr): IrValueId | undefined =>
-  instr.kind === "dyn.to_number" ||
-  (instr.kind === "unbox" && instr.resultType !== null && asVal(instr.resultType)?.kind === "f64")
-    ? instr.value
-    : undefined;
+  instr.kind === "dyn.to_number" || (instr.kind === "unbox" && isF64(instr.resultType)) ? instr.value : undefined;
 
 export const isOnNumbers = (operation: DynamicOperation | undefined, numbers: ReadonlySet<IrValueId>): boolean =>
   operation !== undefined && operation.operands.every((operand) => numbers.has(operand));
