@@ -23,6 +23,8 @@ export type FieldType = { readonly nullable: Nullable } & (
   | { readonly kind: "instance"; readonly layouts: readonly SealedLayout[] }
 );
 
+export const ANYTHING: FieldType = { kind: "dynamic", nullable: "both" };
+
 export const holdsNumber = ({ kind }: FieldType): boolean => kind === "int32" || kind === "number";
 
 export interface Field {

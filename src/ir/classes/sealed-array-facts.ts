@@ -7,7 +7,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known } from "../analysis/object-flow/known.js";
 import { takenApart } from "../analysis/object-flow/pattern-parts.js";
 import type { ProvenArrays } from "../analysis/object-flow/proven-arrays.js";
-import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { ANYTHING, type SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { arrayTestAt } from "./proven-array-tests.js";
 import type { MadeArray, SealedArray, SealedArrayCall, SealedArrays, SealedMemory } from "./sealed-facts.js";
 import { type Access, found, type Places } from "./sealed-places.js";
@@ -47,7 +47,10 @@ export function sealedArraysAt(
     const method = arrays.methodAt(call);
     const array = method && arrayAt((call.expression as Access).expression);
     const read = isVisiting(method) ? mostRead(known.expression(call.arguments[0]!)) : 0;
-    return array && { ...array, method, made: arrayMadeAt(call), read };
+    if (!array) return undefined;
+    const made = arrayMadeAt(call);
+    const answer = method === "map" ? (made?.element ?? ANYTHING) : layouts.typeOf(call);
+    return { ...array, method, made, read, answer };
   };
   return {
     exist: arrays.exist,

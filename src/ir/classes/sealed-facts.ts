@@ -19,6 +19,7 @@ import type { ListKind } from "../analysis/object-flow/array-forms.js";
 import { type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type OwnDefinitions, ownDefinitions } from "../analysis/object-flow/own-definitions.js";
 import {
+  ANYTHING,
   type FieldType,
   holdsNumber,
   type SealedLayouts,
@@ -103,6 +104,8 @@ export type SealedArrayCall = SealedArray & {
   readonly made: SealedArray | undefined;
   /** (#9944) How many arguments the function that the method calls can read; 0 for a method that calls none. */
   readonly read: number;
+  /** (#10780) What the call answers, and so the function of `reduce` and the element of `find`; for `map`, what its function does. */
+  readonly answer: FieldType;
 };
 
 /** (#10028) What is known of a value that is a typed array of `proven-arrays.ts`, or null or undefined. */
@@ -205,7 +208,6 @@ export interface SealedFacts extends SealedView {
 }
 
 const MOST_GENERAL = { besideStructs: 2, besideArrays: 4 } as const;
-const ANYTHING: FieldType = { kind: "dynamic", nullable: "both" };
 
 const NONE_RUNS: Running = new Map();
 
