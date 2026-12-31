@@ -11,6 +11,8 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { tsImport } from "tsx/esm/api";
+import { wholeRealmLibraries } from "./test262-whole-library.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(process.argv[2] ?? join(ROOT, "dist", "js2"));
@@ -18,6 +20,12 @@ const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 25 || (major === 25 && minor < 5)) {
   throw new Error(`Node 25.5 or newer is needed for --build-sea, this is ${process.version}`);
 }
+
+const libraries = await wholeRealmLibraries({
+  ...(await tsImport("../src/compiler/temporal-library.ts", import.meta.url)),
+  ...(await tsImport("../src/compiler/intl-library.ts", import.meta.url)),
+});
+const { compileRealmLibrary } = await tsImport("../src/test262/compile-realm-library.ts", import.meta.url);
 
 const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const work = mkdtempSync(join(tmpdir(), "js2-executable-"));
@@ -34,14 +42,23 @@ try {
     external: ["binaryen", "typescript", "typescript7", "typescript7/*"],
     define: {
       JS2_VERSION: JSON.stringify(process.env.JS2_BUILD_VERSION ?? version),
+      REALM_LIBRARIES: JSON.stringify(libraries.map(({ library }) => library)),
       "import.meta.url": "__fileUrl",
     },
     banner: { js: 'const __fileUrl = require("node:url").pathToFileURL(__filename).href;' },
     logLevel: "warning",
   });
   mkdirSync(dirname(output), { recursive: true });
+  const assets = {};
+  for (const { library, text } of libraries) {
+    assets[library.name] = join(work, `${library.name}.wasm`);
+    writeFileSync(assets[library.name], await compileRealmLibrary(text));
+  }
   const config = join(work, "sea.json");
-  writeFileSync(config, JSON.stringify({ main, output, useSnapshot: true, disableExperimentalSEAWarning: true }));
+  writeFileSync(
+    config,
+    JSON.stringify({ main, output, assets, useSnapshot: true, disableExperimentalSEAWarning: true }),
+  );
   execFileSync(process.execPath, ["--build-sea", config], { stdio: "inherit" });
   // macOS runs no executable whose signature does not match its content.
   if (process.platform === "darwin") execFileSync("codesign", ["--force", "--sign", "-", output], { stdio: "inherit" });

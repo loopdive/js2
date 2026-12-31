@@ -5,10 +5,10 @@
 // compiler, so that a start of the executable does not load it again.
 import { writeSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { getRawAsset } from "node:sea";
 import { startupSnapshot } from "node:v8";
 import { HOST_IMAGE } from "../src/compiler/library-image.ts";
 import { decodeLibrary } from "../src/compiler/program-library.ts";
-import { TEMPORAL_LIBRARY } from "../src/compiler/temporal-library.ts";
 import { compileProgram, runProgram } from "../src/run/run-program.ts";
 import { buildOnWarmCompiler, serveBuilds } from "../src/run/warm-compiler.ts";
 import { isBuildPreference } from "../src/shared/contracts/build-preference.ts";
@@ -71,14 +71,19 @@ async function main(args) {
   }
 }
 
-// Compiled here once, instead of from its text for every program that names it.
-const supplies = { libraries: [], images: [] };
+// What is compiled once, instead of from its text for every program that names it. (#9704) The libraries are files in the
+// executable: few programs name one, and as part of the stored compiler every start would read them.
+const supplies = {
+  libraries: REALM_LIBRARIES.map((library) => {
+    let compiled;
+    const load = () => (compiled ??= decodeLibrary(new Uint8Array(getRawAsset(library.name))));
+    return { library, kind: "compiled", load };
+  }),
+  images: [],
+};
 async function prepare() {
   const host = decodeLibrary(await compileRealmLibrary(HOST_IMAGE.text));
   supplies.images.push({ source: HOST_IMAGE, load: () => host });
-  const { library, text } = TEMPORAL_LIBRARY;
-  const compiled = decodeLibrary(await compileRealmLibrary(text));
-  supplies.libraries.push({ library, kind: "compiled", load: () => compiled, text });
   // What the first compile reads and builds is stored with it.
   const first = "console.log('' + [1].map((x) => x + 1));";
   const { success, errors } = await compileProgram(
