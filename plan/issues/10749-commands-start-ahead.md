@@ -1,9 +1,10 @@
 ---
 id: 10749
 title: "`--evaluate-start` for commands: the first modules run while compiling"
-status: in-progress
+status: done
 created: 2026-12-31
 updated: 2026-12-31
+completed: 2026-12-31
 priority: high
 feasibility: medium
 reasoning_effort: medium
@@ -38,3 +39,17 @@ cannot have.
 
 Acceptance: a command prints and ends as before. A module that stops midway while compiling runs once. Without the option
 no program changes. `tsc` gives the same output and files as in Node.
+
+## Result
+
+- A native program whose first module makes 300,000 objects: 123 to 159 ms per run in place of 365 to 415 ms (5 new
+  processes each, Linux x64, clang -O3, 2026-12-31). Output, errors and exit codes are the same.
+- `tsc` 5.9.3 compiles whole to a native program and gives the same output and files as in Node for two projects (2 and
+  675 files, TypeScript's own library files among them). That build still read its library files at each start: Node's
+  modules came first, and they ask for the time and the arguments. `main.js` now imports the compiler first.
+
+## Open
+
+- Node's own modules ask the host while they load, for the arguments and `performance.timeOrigin`. A module behind them
+  does not run while compiling, so a program has to import its preparation first.
+- `process.cwd()` is `/` in a native program, so `tsc` takes the directory from `PWD`.

@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // `tsc` as a program of its own: what TypeScript asks of its system, answered with Node's API.
+// The two that ask the system for nothing come first, so that js2 can run them while compiling.
+import { combinePaths, executeCommandLine, matchFiles, noop, startSystem } from "./compiler.js";
+import { LIBRARY_DIRECTORY } from "./libraries.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { resolve } from "node:path";
-import { combinePaths, executeCommandLine, matchFiles, noop, startSystem } from "./compiler.js";
-import { LIBRARY_DIRECTORY } from "./libraries.js";
 
 const statOf = (path) => fs.statSync(path, { throwIfNoEntry: false });
 const isKind = (path, kind) => {
@@ -48,13 +49,14 @@ function entriesOf(path) {
 
 function realpath(path) {
   try {
-    return fs.realpathSync(path);
+    return fs.realpathSync(resolve(directory, path));
   } catch {
     return path;
   }
 }
 
-const directory = process.cwd();
+// js2 programs are in `/` for `process.cwd()`, and a shell tells where it started them.
+const directory = process.env.PWD || process.cwd();
 const isCaseSensitive = process.platform !== "win32" && process.platform !== "darwin";
 const system = {
   args: process.argv.slice(2),
@@ -65,7 +67,7 @@ const system = {
   writeOutputIsTTY: () => process.stdout.isTTY,
   readFile,
   writeFile: (path, data, withMark) => fs.writeFileSync(path, withMark ? "\uFEFF" + data : data),
-  resolvePath: (path) => resolve(path),
+  resolvePath: (path) => resolve(directory, path),
   fileExists: (path) => isKind(path, "isFile"),
   directoryExists,
   createDirectory(path) {
