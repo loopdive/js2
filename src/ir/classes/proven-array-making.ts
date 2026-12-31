@@ -9,13 +9,15 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType, irVec } from "../core/types.js";
+import type { IrNumberBuffer } from "../core/number-buffers.js";
+import { tableOf } from "../dynamic/number-memory-allocations.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 import { type ArrayElements, arrayElements, setElement } from "./proven-array-elements.js";
 import { when } from "./proven-array-forms.js";
 import { growingArray } from "./proven-array-views.js";
 import { asLength, lengthInVector, numberKey, VECTOR_LIMIT, word } from "./proven-array-keys.js";
 import type { SealedCallSource } from "./sealed-calls.js";
-import type { SealedArray } from "./sealed-facts.js";
+import type { MadeArray, SealedArray } from "./sealed-facts.js";
 import { CARRIER, FAR_NUMBERS, I32, type SealedShapes } from "./sealed-shapes.js";
 import { boxed, emptyContent, numberOf } from "./sealed-values.js";
 
@@ -89,11 +91,24 @@ function isInVector(element: ts.Expression): boolean {
   return value !== null && value !== NO_WORD;
 }
 
+/** (#10758) The numbers of a literal as a buffer that is there before the program runs. */
+function constantBuffer(node: ts.ArrayLiteralExpression, isInteger: boolean): IrNumberBuffer | undefined {
+  const contents = tableOf(node);
+  if (!contents) return undefined;
+  return {
+    id: `${node.getSourceFile().fileName}:${node.pos}:literal:${contents.join()}`,
+    name: "literal",
+    element: isInteger ? "int32" : "float64",
+    length: contents.length,
+    contents,
+  };
+}
+
 /** The array that a literal, `new Array(…)`, `Array(…)` or `Array.from({ length }, …)` makes. */
 export function makeProvenArray(
   builder: IrFunctionBuilder,
   node: ts.Expression,
-  array: SealedArray,
+  array: MadeArray,
   shapes: SealedShapes,
   source: ArraySource,
 ): IrValueId {
@@ -113,11 +128,12 @@ export function makeProvenArray(
   };
   if (ts.isArrayLiteralExpression(node)) {
     if (array.form !== "fixed") return makeOf(node.elements);
-    const { shape } = shapes.arrayOf(array);
-    return builder.emitBox(
-      vectorOf(builder, elements, contentsOf(node.elements), { kind: "class", shape }),
-      irDynamic(),
-    );
+    const type = { kind: "class", shape: shapes.arrayOf(array).shape } as const;
+    const constant = array.canBeShared ? constantBuffer(node, array.elements === "int32") : undefined;
+    const made = constant
+      ? builder.emitBufferValue(constant, type)
+      : vectorOf(builder, elements, contentsOf(node.elements), type);
+    return builder.emitBox(made, irDynamic());
   }
   const counted = countedArray(node);
   if (counted) return makeCounted(builder, counted, array, shapes, source);

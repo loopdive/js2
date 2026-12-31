@@ -244,28 +244,20 @@ export function buildDenseElements(d: DenseArrayTypes): Definition {
   return { locals, body: orNull([...requireDense(d, receiver, at), get(at.elements), { op: "value.from_object" }]) };
 }
 
-/** (#9598) `(value, index: f64) -> element`: that of a dense array; null for a hole and an index past the end. */
+/** (#9598) `(value, index: i32) -> element`: that of a dense array; null for a hole and an index outside of it. */
 export function buildDenseElement(d: DenseArrayTypes): Definition {
   const { at, locals } = denseLocals(d, 2);
-  const index = at.elements + 1;
   return {
-    locals: [...locals, { name: "index", type: { kind: "i32" } }],
+    locals,
     body: orNull([
       ...requireDense(d, receiver, at),
       get(1),
-      { op: "i32.trunc_sat_f64_u" },
-      tee(index),
-      { op: "f64.convert_i32_u" },
-      get(1),
-      { op: "f64.ne" },
-      miss,
-      get(index),
       get(at.array),
       denseArrayField(d, "size"),
       { op: "i32.ge_u" },
       miss,
       get(at.elements),
-      get(index),
+      get(1),
       { op: "sequence.get", type: d.elementsTypeIdx },
     ]),
   };

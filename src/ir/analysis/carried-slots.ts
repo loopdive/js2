@@ -76,7 +76,7 @@ export function carriedSlotsIn(fn: IrFunction) {
     const keys = new Set(leading.filter((slot) => uses.isPlainSlot(slot) && !carries.has(slot)));
     return { kept, inArms: byType(inArms, (slot) => uses.readsOf(slot)), carries, keys };
   };
-  return { endsInWord, slotsOf };
+  return { endsInWord, isKey, slotsOf };
 }
 
 /** Where a function uses its values and its slots. */

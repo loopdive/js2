@@ -1574,9 +1574,9 @@ export class IrFunctionBuilder {
     return this.produce({ kind: "buffer.get", buffer, index }, irVal({ kind: BUFFER_LAYOUTS[buffer.element].value }));
   }
 
-  /** The number buffer as a value. */
-  emitBufferValue(buffer: IrNumberBuffer): IrValueId {
-    return this.produce({ kind: "buffer.value", buffer }, typedArrayType(buffer));
+  /** The number buffer as a value: a vector, or the array of a class that is no more than its elements. */
+  emitBufferValue(buffer: IrNumberBuffer, type = typedArrayType(buffer)): IrValueId {
+    return this.produce({ kind: "buffer.value", buffer }, type);
   }
 
   /** Store into an element the number buffer has. */

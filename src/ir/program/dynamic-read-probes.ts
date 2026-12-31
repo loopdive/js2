@@ -2,6 +2,7 @@
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { isArrayIndexKey } from "./builtin-prototype-keys.js";
+import { denseElement } from "./dynamic-index-operations.js";
 import type { MemberAccessBuilders, MemberSite } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -16,7 +17,9 @@ type Probe = ReadProbe | "js.object.dense-element" | "js.object.try-element-fiel
 export function readProbe(b: MemberAccessBuilders, probe: Probe, recv: IrValueId, key: IrValueId) {
   const [value, miss] = [b.fresh(), b.fresh()];
   const check: IrInstr[] = [
-    realmCall(probe, [recv, key], value),
+    ...(probe === "js.object.dense-element"
+      ? denseElement(b, recv, key, value)
+      : [realmCall(probe, [recv, key], value)]),
     { kind: "unary", op: "ref.is_null", rand: value, result: miss, resultType: BOOLEAN },
   ];
   const answer = (fallback: Arm, result: IrValueId) =>
