@@ -10,7 +10,7 @@
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { keepDynamic } from "../classes/sealed-locals.js";
-import { sameReference } from "../classes/sealed-values.js";
+import { sameKnown } from "../classes/sealed-values.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import {
@@ -168,7 +168,7 @@ function carrierDispatch(disc: IrValueId, stmt: ts.SwitchStatement, host: Functi
       );
     const tested = kept();
     const matched =
-      sameReference(builder, tested, value, false) ?? builder.emitDynEq(tested, value, { loose: false, negate: false });
+      sameKnown(builder, tested, value, false) ?? builder.emitDynEq(tested, value, { loose: false, negate: false });
     const then = builder.collectBodyInstrs(() => {
       builder.emitSlotWrite(matchSlot, builder.emitConst({ kind: "i32", value: k }, I32));
     });

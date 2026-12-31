@@ -35,6 +35,7 @@ import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
 import { placedRead, wideKeyFallback } from "./wide-record-key-reads.js";
 import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
+import { wideMembers, wideJson, writeRecords } from "./wide-record-json.js";
 import { type WideLayout, wideTypes } from "./wide-record-layout.js";
 import { allocateWideRecord, wideAppend, wideLoad, wideMaterializer, wideStore } from "./wide-record-values.js";
 import { type PlacedAccess, usePlaces } from "./wide-record-places.js";
@@ -227,6 +228,14 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     rewrite(index, (fn, { params }) => wideAccess(fn, params.length, d, used, kind));
   for (const [index, kind] of accesses) access(index, kind);
   if (source.parser) access(source.parser.define, { kind: "parsed" }, { ...calls, step: step(PARSED_SHAPES) });
+  const writer = source.jsonWriter;
+  if (writer) {
+    const members = add((type) => wideMembers(d, type, writer), [shape], nullableRef(d.shapes));
+    rewrite(writer.object, (fn, { params, results }) => {
+      const write = add((type) => wideJson(d, type, writer, members), params, ...results);
+      return writeRecords(fn, params.length, d, write);
+    });
+  }
   for (const index of [source.replace, source.copy, source.copyFour, ...slots.initializers])
     rewrite(index, (fn, type) => leaveRecord(fn, type, d));
   const makers = new Map<number, (layout: WideLayout) => Fn>();
