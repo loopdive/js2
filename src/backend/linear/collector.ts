@@ -203,7 +203,7 @@ export class Collector {
     const isAtLeast = (bytes: Instr[]): Instr[] => [get(allocated), ...bytes, op("i32.ge_u")];
     const body = (): Instr[] => [
       ...[top, get(0), op("i32.sub"), set(allocated)],
-      ...isAtLeast([get(0), this.#own.read("base"), op("i32.sub")]),
+      ...isAtLeast(this.#older(0)),
       ...[...isAtLeast(this.#rest(2)), op("i32.or")],
       ...[top, this.loopLimit, op("i32.gt_u"), op("i32.and")],
     ];
@@ -279,7 +279,14 @@ export class Collector {
   /** `[] -> [bytes]`: what lies before the address in the first variable, or zero if there is little room behind the heap. */
   #inFront(allocated: number): Instr[] {
     const hasLittleRoom = [get(allocated), ...this.#rest(2), op("i32.ge_u")];
-    return [i32(0), get(0), this.#own.read("base"), op("i32.sub"), ...hasLittleRoom, op("select")];
+    return [i32(0), ...this.#older(0), ...hasLittleRoom, op("select")];
+  }
+  /**
+   * `[] -> [bytes]`: what a collection behind the address in `start` reads of older objects. The objects that the program
+   * begins with are among them (#10749), and they can be many when its start ran while compiling.
+   */
+  #older(start: number): Instr[] {
+    return [get(start), i32(this.#static.textEnd), op("i32.sub")];
   }
   /**
    * `[start] -> [i32]`: the same for a recursive function (#10017). A function around it may collect more at once, so what
