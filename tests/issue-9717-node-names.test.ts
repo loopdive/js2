@@ -37,7 +37,6 @@ it("#9717 a WASI command can load the modules by name", { timeout: 1_800_000 }, 
 
 it.each([
   ["dns", "promises", "internal/dns/promises"],
-  ["fs/promises", "cp", "fs"],
   ["fs/promises", "mkdtempDisposable", "internal/fs/rimraf"],
   ["fs/promises", "readLines", "internal/fs/streams"],
   ["fs/promises", "readableWebStream", "internal/webstreams/readablestream"],

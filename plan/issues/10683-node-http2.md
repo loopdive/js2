@@ -59,6 +59,9 @@ C library nghttp2 and on a binding of 3,300 lines of C++.
 trailers, resets, settings, pings, GOAWAY, streams of the program as connections, and listeners that throw, destroy and
 queue. The last one also covers `http`: the bytes behind an upgrade, and a request whose listener throws.
 
+`http` calls the program with the stores of the request, not of the connection (`tests/issue-9405-…`): on main, requests
+that share a connection of an `Agent` all saw the store of the first.
+
 ## Left open
 
 - TLS, and with it `createSecureServer` and `https:` addresses.

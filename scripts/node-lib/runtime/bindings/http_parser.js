@@ -5,7 +5,7 @@ const { library } = requireBuiltin;
 const { LENIENT, ParseFailure } = library.internalBinding("http/grammar");
 const { MessageParser } = library.internalBinding("http/messages");
 const { allMethods, methods } = library.internalBinding("http/methods");
-const { currentFrame, enterProgram, fromLoop, inProgram } = library.internalBinding("callback_scope");
+const { currentFrame, enterProgram, fromLoop, inProgram, withFrame } = library.internalBinding("callback_scope");
 const [REQUEST, RESPONSE] = [1, 2];
 const [ON_BEGIN, ON_HEADERS, ON_HEADERS_COMPLETE, ON_BODY, ON_COMPLETE, ON_EXECUTE, ON_TIMEOUT] = [0, 1, 2, 3, 4, 5, 6];
 /** Node gives a program so many headers at a time, less one. */
@@ -76,7 +76,7 @@ class HTTPParser {
         this.#hasHeaders = false;
         this.startedAt = now();
         this.isExpired = false;
-        inProgram(() => this[ON_BEGIN]?.());
+        this.#hear(ON_BEGIN);
       },
       onHeader: (name, value) => {
         // A program can say how many it takes, by twice the count.
@@ -95,9 +95,13 @@ class HTTPParser {
       onMessageComplete: () => {
         this.startedAt = undefined;
         if (this.#headers.length > 0) this.#flush();
-        inProgram(() => this[ON_COMPLETE]?.());
+        this.#hear(ON_COMPLETE);
       },
     };
+  }
+  /** Calls the program, whose queues wait; the connection can carry requests with other stores than this one's. */
+  #hear(name, ...args) {
+    return withFrame(this.#frame, () => inProgram(() => this[name]?.(...args)));
   }
   /** Calls the program so that its queues run at once, where nothing else of it does. */
   #call(name, ...args) {
@@ -124,18 +128,17 @@ class HTTPParser {
     this.#headers = [];
     this.#fieldCount = 0;
     this.#hasHeaders = true;
-    return inProgram(() =>
-      this[ON_HEADERS_COMPLETE]?.(
-        parser.major,
-        parser.minor,
-        headers,
-        isRequest ? allMethods.indexOf(parser.method) : undefined,
-        url,
-        isRequest ? undefined : parser.status,
-        isRequest ? undefined : parser.statusMessage,
-        parser.upgrade,
-        parser.shouldKeepAlive(),
-      ),
+    return this.#hear(
+      ON_HEADERS_COMPLETE,
+      parser.major,
+      parser.minor,
+      headers,
+      isRequest ? allMethods.indexOf(parser.method) : undefined,
+      url,
+      isRequest ? undefined : parser.status,
+      isRequest ? undefined : parser.statusMessage,
+      parser.upgrade,
+      parser.shouldKeepAlive(),
     );
   }
 

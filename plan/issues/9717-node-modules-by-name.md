@@ -35,7 +35,7 @@ functions. js2 refused the whole program for the import.
   `serdes`. js2 has nothing behind them yet, so each member throws `js2 does not provide <name>` when it is called.
 - `runtime/loader.js` sets the order of addresses of `dns`, as Node does before a program starts.
 - `promises` of `dns` gets its file (`FIRST_USE_OF`), so `import { promises } from "node:dns"` works.
-- A program that takes only `node:fs/promises` gets the files behind `cp`, `rm`, `readLines`, `createReadStream`,
+- A program that takes only `node:fs/promises` gets the files behind `rm`, `readLines`, `createReadStream`,
   `createWriteStream` and `readableWebStream` too (`FIRST_USE_OF` in `src/node-library/library-text.ts`); before, those
   threw `js2 does not provide the module 'internal/fs/streams'`.
 

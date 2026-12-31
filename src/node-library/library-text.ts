@@ -155,7 +155,6 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
     "internal/fs/promises",
     [
       { name: "internal/fs/cp/cp", members: ["cp"] },
-      { name: "fs", members: ["cp"] },
       { name: "internal/fs/rimraf", members: ["rm", "rmdir", "mkdtempDisposable"] },
       { name: "internal/fs/streams", members: ["createReadStream", "createWriteStream", "readLines"] },
       { name: "internal/webstreams/readablestream", members: ["readableWebStream"] },
