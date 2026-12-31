@@ -3,6 +3,7 @@
 // A finished WebAssembly module as one LLVM module. `runtime-c.ts` stands beside it: it gives the memories their
 // address space, answers system calls, and runs `js2_initialize` and then the entry.
 
+import { unitText } from "./repeated-calls.js";
 import { LoopReaders } from "./loop-readers.js";
 import type { BodyTranslation } from "./command-bodies.js";
 import { initializeData } from "./initialize-data.js";
@@ -27,7 +28,7 @@ import {
 } from "./llvm-definitions.js";
 import type { Machine } from "./machine.js";
 import { nativeMachine } from "./native-machine.js";
-import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
+import { branchWeights, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { parameters, resultType } from "./signature-text.js";
 import { StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { analyzeFunctions } from "./throwing-functions.js";
@@ -56,7 +57,7 @@ export interface NativeEntries {
 
 /**
  * `system` is the one that the clang which reads the text makes programs for, in its own words. `library` is the module
- * whose imports are functions of C, `js2_<library>_<name>`, that take the memory first and answer nothing.
+ * whose imports are C functions. Explicit scalar libm bindings use the system ABI.
  */
 export const moduleToLlvm = (
   bytes: Uint8Array,
@@ -119,8 +120,8 @@ export function translateModule(
       ...entries.names.map((name) => entryPoint(module, names, name, prefix, entries.thrown === undefined)),
     ],
     frame: (definitions) => {
-      const text = definitions.join("\n");
-      return `${[
+      const text = unitText(definitions);
+      return [
         "%function_ref = type { ptr, i32 }",
         "%memory = type { ptr, i32, i32 }",
         "; The exception on its way to its handler: tag 0 is none, otherwise the tag's number from 1.",
@@ -133,10 +134,13 @@ export function translateModule(
         ...host.declarations,
         ...libraryFor(text, translated?.library),
         text,
-        ...BRANCH_WEIGHTS,
+        // Static hints predict direction. Stronger odds can move frequently used code
+        // out of line when several such branches lead to the same block.
+        ...branchWeights(16),
         "!1 = !{}",
         ...aliasScopes(module),
-      ].join("\n")}\n`;
+        "",
+      ].join("\n");
     },
   };
 }
@@ -275,15 +279,22 @@ interface HostFunction {
   readonly takesMemory: boolean;
 }
 
+function libraryFunction(from: string, name: string, { params, results }: Signature): HostFunction | undefined {
+  // Only an explicitly linked, known scalar signature may call the system library.
+  if (from === "libm" && results.length)
+    return name === "log" ? { symbol: "@log", params: ["f64"], results: ["f64"], takesMemory: false } : undefined;
+  return { symbol: `@js2_${from}_${name}`, params, results: [], takesMemory: true };
+}
+
 function hostFunction(
   imported: NativeModule["imports"][number],
-  { params: own }: Signature,
+  signature: Signature,
   library: string | undefined,
 ): HostFunction | undefined {
   if (isWasiSpawn(imported))
     return { symbol: "@js2_wasi_thread_spawn", params: ["i32"], results: ["i32"], takesMemory: false };
   const { module: from, name } = imported;
-  if (from === library) return { symbol: `@js2_${from}_${name}`, params: own, results: [], takesMemory: true };
+  if (from === library) return libraryFunction(from, name, signature);
   if (from === SHARED_BYTES_IMPORT && Object.hasOwn(SHARED_BYTES, name)) {
     const { params, results } = SHARED_BYTES[name as keyof typeof SHARED_BYTES];
     return { symbol: `@${SHARED_BYTES_PREFIX}${name}`, params, results, takesMemory: false };

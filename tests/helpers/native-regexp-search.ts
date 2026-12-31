@@ -78,9 +78,8 @@ export function nativeRegExpSearches(
     tx.fillFunction(searches[index]!, {
       locals: [],
       body: [
-        int(-1),
         int(slots[index]!),
-        { op: "array.new", typeIdx: words },
+        { op: "array.new_default", typeIdx: words },
         { op: "global.set", index: captureGlobal },
         get(0),
         {

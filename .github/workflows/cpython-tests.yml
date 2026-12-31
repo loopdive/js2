@@ -1,0 +1,68 @@
+name: CPython tests
+
+# CPython's own test suite in WebAssembly, once a day on main, for the pass rate and its graph on the website's page
+# /python/. The results are an artifact, which "Deploy GitHub Pages" and the next run take
+# (scripts/cpython-site-results.mjs), so nothing is pushed to main.
+#
+# It gates nothing: tests that fail are part of the results. Red means that the suite could not be measured.
+on:
+  schedule:
+    - cron: "7 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read # the artifact of the run before
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # tests/dogfood/cpython/README.md
+  PYTHON: Python-3.14.6
+  PYTHON_URL: https://www.python.org/ftp/python/3.14.6/Python-3.14.6.tar.xz
+  PYTHON_SHA256: 143b1dddefaec3bd2e21e3b839b34a2b7fb9842272883c576420d605e9f30c63
+
+concurrency:
+  group: cpython-tests
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    if: github.repository == 'loopdive/js2'
+    runs-on: ubuntu-latest
+    # 25 to 30 minutes on a cloud machine with 4 cores.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          # The results name the newest commit of main that the measured one contains.
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Node and pnpm (cached)
+        uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Fetch CPython's library with its tests
+        run: |
+          mkdir -p .tmp
+          curl -fsSL --retry 5 --retry-all-errors "$PYTHON_URL" -o .tmp/python.tar.xz
+          echo "$PYTHON_SHA256  .tmp/python.tar.xz" | sha256sum -c
+          tar -xJf .tmp/python.tar.xz -C .tmp "$PYTHON/Lib"
+      - name: Take the history of the run before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/cpython-site-results.mjs
+      - name: Run the suite
+        # It ends with 1 while any case fails or is skipped. The next step refuses an incomplete report.
+        run: |
+          pnpm -s run test:cpython ".tmp/$PYTHON/Lib" --all --target wasm --timeout-ms 300000 > .tmp/cpython.jsonl \
+            || echo "Not every case passed."
+      - name: Write the results
+        run: |
+          set -o pipefail
+          node scripts/cpython-results.mjs .tmp/cpython.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: cpython-tests
+          path: website/public/benchmarks/results/cpython-*.json
+          if-no-files-found: error
+          retention-days: 90

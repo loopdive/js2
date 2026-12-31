@@ -85,6 +85,35 @@ for reproduction.
 - A geomean is printed only over benches that pass on every lane that passes
   anything.
 
+## One-line changes through the ordinary CLI
+
+After `pnpm build` and `pnpm run benchmark:octane:fetch`, run
+`node benchmarks/octane/cli-pairs.mjs` to compare each control with a
+single edit. Add `--beside-linear` to build both memory models in one
+invocation. The command writes JSON to stdout and a summary to stderr.
+Use the same Node release for the compiler and for running the programs.
+Node 24.24.0 supports the required Wasm exception instructions by default.
+
+The runner removes only the suite registration from each pinned script.
+It calls DeltaBlue 2,000 times and runs NavierStokes for 100 frames,
+including its checksum at frame 15. One script publishes a function as
+`globalThis.program`. The other changes only the checksum call to
+`checkResult.call({}, solver.getDens())`. Both variants retain the
+original checks. The JavaScript reference runs as a classic script so
+the unbound call keeps its original receiver.
+
+The CLI receives `--target wasi -O` with mutable built-ins. Each build
+records elapsed time including CLI startup, the proof counts in the
+compiler report, and byte lengths and hashes. With `--beside-linear`,
+the build time covers both outputs. The proof counts describe the IR.
+Each pair runs six times per engine, reversing order on alternate rounds
+and starting a new process for each sample. `runMs` measures the whole
+script or WASI command after module compilation and initialization.
+`wallMs` includes the Node process. `slowdown` is the median of the six
+ratios of changed to control execution time. A failed check, missing
+output or failed process stops the run. These figures are separate from
+the website's calibrated Octane scores.
+
 ## Latest committed results
 
 Run `2026-10-10T07:28Z`, `pnpm run benchmark:octane` (all defaults), compiler

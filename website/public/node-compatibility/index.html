@@ -6,7 +6,7 @@
     <title>Node.js compatibility and test results · js2</title>
     <meta
       name="description"
-      content="Node.js support in js2 is a work in progress. See unit tests and original Node.js path test results."
+      content="Node.js support in js2 is a work in progress. Track the pass rate for a sample of official Node.js tests alongside port and path results."
     />
     <link rel="icon" href="../js2logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../shared/demo.css" />
@@ -114,6 +114,7 @@
       <p>Node.js support is a work in progress. Some APIs are still missing.</p>
     </header>
     <main>
+      <node-test-results src="./history.json"></node-test-results>
       <section>
         <h2>
           Test results ·
@@ -692,5 +693,8 @@
     </main>
     <footer><a href="../#node-compatibility">Back to Node.js compatibility</a></footer>
     <script type="module" src="../components/site-nav.js"></script>
+    <script type="module" src="../components/t262-charts.js"></script>
+    <script src="../components/trend-chart.js"></script>
+    <script type="module" src="../components/node-test-results.js"></script>
   </body>
 </html>

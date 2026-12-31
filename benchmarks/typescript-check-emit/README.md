@@ -1,0 +1,97 @@
+# TypeScript 5.9.3 — check and emit
+
+This is the workload from the local native LLVM experiment called **418**.
+Each invocation creates a program with a virtual library and 40 blocks, runs
+`getPreEmitDiagnostics` and emits JavaScript. The upstream result contains
+the count (40), first and last diagnostics and **all** the JavaScript.
+The complete answer has 21,738 UTF-16 code units. The npm compatibility
+`transpileModule` row measures a separate operation.
+
+[Source and MIT license](https://github.com/js-runtimes/js-runtimes.github.io/blob/3e3bab3d575dad4dfdfb649b2f6feac3ee8ead06/fork/bench/programs/typescript.js)
+are preserved in [workload.mjs](workload.mjs), formatted for this repository.
+The upstream Git blob is `1194a651247ac7f07277e69eaecfa73efbf48436`.
+The harness checks the installed compiler's SHA-256 and the archived UTF-8
+answer digest. Each build resolves the graph from the current checkout.
+The historical compiler changes and binaries are separate from this benchmark.
+
+## Run
+
+From a clean checkout after `pnpm install --frozen-lockfile`, use Node
+25.9.0. The native steps need macOS or Linux with clang and its matching
+`llvm-profdata`. The original comparison used LLVM 22.1.8 and Bun 1.5.0.
+Set `CC` to clang's path if the default compiler differs. Use new output
+directories and trusted binaries on the same machine.
+
+```sh
+driver=benchmarks/typescript-check-emit/run.mjs
+mkdir -p .tmp
+node "$driver" reference
+node --import tsx --test benchmarks/typescript-check-emit/run.test.mjs
+node --import tsx "$driver" fixture .tmp/ts-small
+```
+
+The tests resolve the TypeScript graph. Only the fixture command builds native
+code here. It passes a short string with a surrogate pair through the same
+entry, linear Wasm checks, native training and output reader. The comparison
+rejects fixture results.
+
+To check the Bun reference independently of LLVM, put Bun 1.5.0 on
+`PATH` and run
+
+```sh
+JS2_TEST_BUN_AOT=1 node --test --test-name-pattern=Bun benchmarks/typescript-check-emit/run.test.mjs
+```
+
+This compiles the full workload with `bun build --compile --aot` and
+checks its answer against Node. The standalone `--compile` flag by itself
+only requests a bundle. The driver requires one AOT build ID in the
+compiler output and the same 16 bytes in the executable. It rejects a
+missing or changed ID, runtime version mismatch or changed executable.
+`report.json` records the compiler path, SHA-256, version, revision,
+arguments and build ID under `bunAot`. The `bun` record identifies the
+measured executable. Use the same harness files across all builds.
+
+**Expensive, manual run.** Allow several GB of disk, more than 12 GiB of
+available memory and potentially hours per build. The compiler worker has
+a 12 GiB V8 heap limit and a two-hour timeout. Run builds sequentially.
+Let the machine settle before comparing.
+
+```sh
+node --max-old-space-size=12288 --import tsx "$driver" build .tmp/ts-pair
+node "$driver" compare .tmp/ts-report .tmp/ts-pair
+```
+
+To compare several commits, repeat `build` with these same benchmark files
+in each checkout. Supply all output directories to one comparison, for example
+
+```sh
+node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integrated-pair
+```
+
+## Read the results
+
+- `build.json` identifies the commit, host, toolchain, input digests, graph
+  size, module and executable sizes and hashes. The compiler process time
+  includes the Prepared compile. There is no wasm-opt step. As on the package
+  lane, unsupported code throws if reached. A passing run covers these inputs
+  only. A refusal, host import, trap or output mismatch fails the run.
+- Both executables consume one linear module. The control uses the training
+  callback's actual LLVM inputs, including the same prebuilt objects for
+  function bodies exceeding 32 MiB. `controlMs` is the extra untrained compile
+  and link time, excluding shared generation. `trainedMs` covers the native
+  pair's elapsed time less that control, including instrumentation, training,
+  input hashing, profile merge and the final optimized build. Training uses
+  this workload. Treat the result as in-sample performance.
+- `groups.jsonl` holds fresh processes in two balanced blocks. Each process
+  times 12 calls. The first is cold, calls 1–4 are warmup, and calls 5–12
+  give the warm arithmetic mean. JS checks every answer for stability.
+  Native checks all lengths, then returns its final answer as UTF-16 for
+  comparison. The raw module also checks batches of one and two invocations.
+- `report.json` summarizes complete groups. For the first supplied build,
+  `summary["0-trained"].vs.Node` is the median of matched V8 time divided by
+  trained time. Above 1 means faster. `vs.Bun` compares with a fresh
+  `bun build --compile --aot` executable. `0-plain` is the corresponding control.
+  Times are milliseconds. Native `init` measures `js2_prepare`. The process
+  residual includes startup, harness and output, plus imports for JS.
+  `peakKiB` reports peak RSS on native and Node. `endKiB` is an RSS snapshot
+  on Node and Bun after the timed calls. Compare like memory metrics only.

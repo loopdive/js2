@@ -10,16 +10,20 @@ export class SceneView extends HTMLElement {
   camera = new Camera();
   /** Turns by itself until somebody takes hold of it. */
   isTurning = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /** Whether a part of it is in the browser's window. */
+  isInView = false;
   #canvas = element("canvas", { tabIndex: 0 });
   #labels = element("div", { className: "labels" });
   #pointer;
   #isHeld = false;
+  #observer = new IntersectionObserver((entries) => (this.isInView = entries.at(-1).isIntersecting));
   #isClosed = false;
 
   connectedCallback() {
     if (this.#canvas.parentNode === this) return;
     this.append(this.#canvas, this.#labels);
     this.#bindCanvas();
+    this.#observer.observe(this);
     this.addEventListener("pointermove", (event) => this.#move(event));
     this.addEventListener("pointerleave", () => (this.#pointer = undefined));
   }
@@ -59,6 +63,7 @@ export class SceneView extends HTMLElement {
 
   close() {
     this.#isClosed = true;
+    this.#observer.disconnect();
     this.renderer?.device?.destroy();
   }
 

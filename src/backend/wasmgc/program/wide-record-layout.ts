@@ -24,6 +24,12 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 const i32 = { kind: "i32" } as const;
 const anyref = { kind: "anyref" } as const;
 
+export interface ExpectedField {
+  readonly kind: "i32" | "f64";
+  readonly read: number;
+  readonly write: number;
+}
+
 export interface WideLayout extends NativeReceiverSlots {
   readonly shape: number;
   /** An array of shapes: the keys of one shape by their hashes. */
@@ -35,10 +41,12 @@ export interface WideLayout extends NativeReceiverSlots {
   readonly place: number;
   /** What a run of assignments does to a new record (`wide-record-fills.ts`). */
   readonly fill: number;
-  /** The record's own fields follow those of the ordinary object. The fixed ones are the last. */
+  /** The record's own fields follow those of the ordinary object. The optional side table comes after the fixed fields. */
   readonly shapeField: number;
   readonly valuesField: number;
   readonly fixedField: number;
+  readonly countReads: boolean;
+  readonly expected?: ReadonlyMap<number, ExpectedField>;
   /** The functions that load and store a value by its slot. */
   readonly load: number;
   readonly store: number;
@@ -46,7 +54,7 @@ export interface WideLayout extends NativeReceiverSlots {
 
 /**
  * How many keys have a field of their own. Their slots are the first ones. Any other slot is that of a row of the array.
- * Every record has all of them, 4 bytes each. #9685 has the measurements of 12 and of 18 fields.
+ * Every record has all of them. #9685 has the measurements of 12 and of 18 fields.
  */
 export const FIXED = 18;
 
@@ -54,7 +62,7 @@ export const FIXED = 18;
  * The two rows where the key was found last, the shape that an object got with the key last, and what is remembered of
  * the prototypes of arrays that lack the key: a root shape, of which only those fields count (`wide-record-array-keys.ts`).
  */
-export const PLACE = { last: 0, before: 1, next: 2, array: 3, hash: 4 } as const;
+export const PLACE = { last: 0, before: 1, next: 2, array: 3, hash: 4, hits: 5 } as const;
 
 /**
  * The shape a new record has, the one that gives its first row (the last one if none does), the last one it gets, what
@@ -160,7 +168,10 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
         ...object.fields,
         field("shape", shape, true),
         field("values", nullableRef(d.values), true),
-        ...Array.from({ length: FIXED }, (_, i) => field("fixed" + i, anyref, true)),
+        ...Array.from({ length: FIXED }, (_, i) =>
+          field("fixed" + i, { kind: d.expected?.get(i)?.kind ?? "anyref" }, true),
+        ),
+        ...(d.expected ? [field("moved", nullableRef(d.values), true)] : []),
       ],
     },
     {
@@ -174,6 +185,7 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
         field("next", shape, true),
         field("array", shape, true),
         field("hash", i32),
+        ...(d.countReads ? [field("hits", { kind: "f64" }, true)] : []),
       ],
     },
     {

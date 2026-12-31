@@ -37,12 +37,10 @@ import { wrapperNames } from "../cjs-wrapper-names.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
-import { type NodeImportOptions, shippedModule } from "../node-library/shipped-modules.js";
-import { linksVm } from "../node-library/vm-methods.js";
 import type { ModuleResolver } from "../resolve.js";
-import { isWorkerThreadsModule } from "../shared/contracts/thread-host.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
+import { type ProgramKind as CommandKind, supplies } from "./cjs-command.js";
 import { DependencyFilenames } from "./dependency-filenames.js";
 import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
@@ -104,16 +102,9 @@ interface LoadedFile extends LoadedModule, ModuleImports {
   readonly linked: Set<string>;
 }
 
-/** What the program of a graph is, and what it runs in. */
-interface ProgramKind extends Pick<NodeImportOptions, "privateFs"> {
-  /** Whether a CommonJS entry is an ES module instead, so that its `module.exports` are the exports of the program. */
-  readonly exportsEntry?: boolean;
+interface ProgramKind extends CommandKind {
   readonly previous?: PreviousImports;
   readonly current?: PreviousImports;
-  /** Whether the program has a system, and with it Node's `fs` and an environment from outside. */
-  readonly hasSystem?: boolean;
-  /** Whether it has Node's `process`, so that what one file changes of the environment another one reads. */
-  readonly hasProcess?: boolean;
 }
 
 class CjsLoaderGraph {
@@ -301,12 +292,6 @@ class CjsLoaderGraph {
     return browserFiles ? browserFiles.resolve(specifier, filePath, find) : find(specifier);
   }
 
-  private supplies(specifier: string): boolean {
-    const { hasSystem, privateFs, hasProcess } = this.kind;
-    if (hasSystem && isWorkerThreadsModule(specifier)) return true;
-    return shippedModule(specifier, hasSystem === true, privateFs, hasProcess) !== undefined;
-  }
-
   private resolveRequire(specifier: string, filePath: string): string | null {
     return this.resolve(specifier, filePath, (from) => this.resolver.resolveRequire(from, filePath));
   }
@@ -315,7 +300,7 @@ class CjsLoaderGraph {
     for (const specifier of specifiers) {
       // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
       // A web project resolves its packages and browser replacements first.
-      if (!this.resolver.browserFiles && this.supplies(specifier)) continue;
+      if (!this.resolver.browserFiles && supplies(specifier, this.kind)) continue;
       const target = this.resolve(specifier, filePath, (from) =>
         requires.has(specifier)
           ? this.resolver.resolveRequireInModule(from, filePath)
@@ -371,7 +356,7 @@ class CjsLoaderGraph {
     for (const specifier of requiredSpecifiers(uses)) {
       const target = this.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target, specifier)) modules.set(specifier, target);
-      else if (this.supplies(specifier) || linksVm(specifier, source)) modules.set(specifier, null);
+      else if (supplies(specifier, this.kind, source)) modules.set(specifier, null);
     }
     return modules;
   }

@@ -112,6 +112,7 @@ import {
   packagePerfRecord,
   resolveStandalonePerfLanes,
   dynamicTargets,
+  nativeOnlyTargets,
   measureSharedTargets,
   skippedPerfLane,
   STANDALONE_PERF_LANES,
@@ -119,6 +120,7 @@ import {
 } from "./lib/npm-compat-perf.mjs";
 import { measureLaneCold } from "./lib/npm-compat-cold.mjs";
 import { compileInOwnProcess } from "./lib/npm-compat-codegen.mjs";
+import { trainingSeed } from "./lib/npm-compat-training.mjs";
 import { measureNativePackage } from "./lib/npm-compat-native.mjs";
 import {
   laneBudgetOverrun,
@@ -267,6 +269,7 @@ const diagnosticRun = !!(inspectBinaryPath || reuseStandaloneBinaryPath || profi
 const NPM_COMPAT_LANES = ["both", "standalone", "standalone-static", "standalone-dynamic", NATIVE_LANE];
 if (selectedLane === NATIVE_LANE && (!perfOnly || diagnosticRun))
   throw new Error("--lane native-dynamic requires --perf-only and a fresh build without Wasm diagnostics");
+const trainSeed = trainingSeed(cliArgs, { native: selectedLane === NATIVE_LANE, partial: !!partialOutputPath });
 if (!NPM_COMPAT_LANES.includes(selectedLane)) {
   throw new Error(`--lane expects one of ${NPM_COMPAT_LANES.join(", ")}`);
 }
@@ -459,7 +462,7 @@ function compileLane(program, options) {
 }
 
 /** Prepared compile followed by wasm-opt under the lane's size/time budget (#6742). */
-async function buildPreparedLaneBinary(lane, fail) {
+async function buildPreparedLaneBinary(lane, fail, target = "standalone") {
   if (reuseStandaloneBinaryPath) {
     return {
       binary: readFileSync(reuseStandaloneBinaryPath),
@@ -471,7 +474,7 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
-  const build = await compileLane(lane.program, { target: "standalone", unsupportedCode: "throw" });
+  const build = await compileLane(lane.program, { target, unsupportedCode: "throw" });
   return finishLaneBinary(build, fail, elapsed);
 }
 
@@ -507,6 +510,7 @@ async function finishLaneBinary(build, fail, elapsed) {
  *
  * @param {{ inputMode: string, sampleOp: string, program: object,
  *   sampleCount?: number, prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
+ *   inputForSeed?: (seed: number,index:number) => string,
  *   runtimeArgument?: number, nodeOperation: (runtimeArgument: number | undefined, index: number) => number,
  *   target?: "standalone" | "linear", oracleFailure?: string, inputText?: string }} lane `inputText` is what
  *   `prepareRuntimeInput` leaves in the program
@@ -516,6 +520,22 @@ async function measurePreparedLane(lane) {
   const fail = (status, diagnostic, extra) => failedLane(inputMode, status, diagnostic, extra);
   if (inputMode !== "runtime-dynamic" || diagnosticRun)
     return measureBuilt(lane, "standalone", await buildPreparedLaneBinary(lane, fail));
+
+  // A native-only probe needs the Linear module. Avoid retaining both
+  // emissions or running either Wasm harness in this process.
+  if (selectedLane === NATIVE_LANE) {
+    let built;
+    try {
+      built = await buildPreparedLaneBinary(lane, fail, "linear");
+    } catch (error) {
+      return fail("compile-error", errorText(error));
+    }
+    try {
+      return await measureBuilt(lane, "native", built);
+    } catch (error) {
+      return fail("runtime-error", errorText(error));
+    }
+  }
 
   markLanePhase("shared codegen");
   let group;
@@ -547,7 +567,7 @@ async function measureBuilt(lane, placement, built) {
   };
   if (placement === "native") {
     markLanePhase("build and run native executable");
-    const result = await measureNativePackage(lane, binary);
+    const result = await measureNativePackage(lane, binary, trainSeed);
     return { ...receipt, compilerPath: PREPARED_COMPILER_PATH, ...result };
   }
   if (inspectBinaryPath) {
@@ -671,7 +691,8 @@ async function measureBuilt(lane, placement, built) {
   }
 }
 
-function withFailedTargets(lanes) {
+function selectedTargets(lanes) {
+  if (selectedLane === NATIVE_LANE) return nativeOnlyTargets(lanes);
   if (runStandaloneDynamicLane && !diagnosticRun) Object.assign(lanes, dynamicTargets(lanes));
   return lanes;
 }
@@ -683,7 +704,7 @@ async function selectedPerfRecord(sampleOp, measureLane) {
     selected: SELECTED_PERF_LANES,
     inProcess: measureLane,
   });
-  return packagePerfRecord(sampleOp, withFailedTargets(lanes));
+  return packagePerfRecord(sampleOp, selectedTargets(lanes));
 }
 
 // ---------------------------------------------------------------------------
@@ -782,6 +803,7 @@ export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
           [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 2 }],
         ),
         runtimeArgument: 3748,
+        inputForSeed: (runtimeSeed, index) => `foo-${runtimeSeed}-${index}`,
         nodeOperation: (runtimeSeed, index) => nativeClsx(`foo-${runtimeSeed}-${index}`, "bar").length,
       }),
   };
@@ -841,6 +863,7 @@ export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
           [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 2 }],
         ),
         runtimeArgument: 3751,
+        inputForSeed: (runtimeSeed, index) => String(runtimeSeed + index),
         nodeOperation: (runtimeSeed, index) => {
           const first = String(runtimeSeed + index);
           const parsed = nativeModule.parseCookie(`a=${first}; b=2; c=3; d=4; e=5; f=6; g=7; h=8`);
@@ -864,7 +887,7 @@ function packagePerfFailure(spec, diagnostic) {
       ? failedLane(inputMode, "compile-error", diagnostic, { phase: "setup" })
       : skippedPerfLane("standalone", inputMode);
   }
-  return packagePerfRecord(spec.sampleOp, withFailedTargets(lanes), spec.workloadId);
+  return packagePerfRecord(spec.sampleOp, selectedTargets(lanes), spec.workloadId);
 }
 
 const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-report.mjs");
@@ -972,6 +995,9 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
       sampleOp: spec.sampleOp,
       program,
       ...(dynamic ? { runtimeArgument: GENERIC_PERF_RUNTIME_SEED, sampleCount: spec.samples?.length } : {}),
+      ...(trainSeed !== undefined && dynamic
+        ? { inputForSeed: (seed, index) => spec.dynamicInput(spec.staticInput, seed, index) }
+        : {}),
       ...(oracleFailure ? { oracleFailure } : {}),
       nodeOperation: dynamic
         ? (seed, index) => spec.nativeOperation(nativeModule, spec.dynamicInput(spec.staticInput, seed, index))
@@ -1005,7 +1031,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     inProcess: (lane) => withProbeEnvironment(spec, () => measureLane(lane)),
     inChild: (lane) => perfLaneInChild(name, lane),
   });
-  return packagePerfRecord(spec.sampleOp, withFailedTargets(lanes), spec.workloadId);
+  return packagePerfRecord(spec.sampleOp, selectedTargets(lanes), spec.workloadId);
 }
 
 // ---------------------------------------------------------------------------
@@ -1740,7 +1766,10 @@ const summary = {
       native: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
     },
     optimizationPassPolicy:
-      "The report requests Binaryen O4 and the compiler's static branch hints for WasmGC. No branch profile is used. " +
+      "The report requests Binaryen O4 and the compiler's static branch hints for WasmGC. " +
+      (trainSeed === undefined
+        ? "No branch profile is used. "
+        : "Native clang uses a separate seed for LLVM profile training. ") +
       "Dynamic targets share one Prepared IR. Native runs use the measured linear memory module followed by clang -O3. " +
       "Each lane records any omission of the unsupported Flatten pass. Size, time or optimizer failures can lower the level. " +
       "See optimizationLevel for the measured build and optimizationLevelRequested, optimizationLevelReason and optimizationAttempts for the budget decisions (#6742).",

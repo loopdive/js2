@@ -133,18 +133,13 @@ export function descriptorStoreKey(mod: KeyModule, op: NeutralInstr, slots: KeyL
   if (literalName(mod.globals[proof.key], slots) === proof.name) return proof.name;
 }
 
-/**
- * The literal property key loaded by a row, directly or through a dominating local assignment. The same for instruction objects is `literalLocals` in `receiver-helper-sites.ts`.
- */
-export function literalKeyRows(mod: PackedStorage, hashedString: number) {
+/** Look through a dominating local assignment once. Share the walk for key and value operands. */
+export function literalOperands(mod: PackedStorage, hashedString: number) {
   const { code } = mod;
   const signatures = indexPhysicalTypes(mod.types).entries;
-  // Even a single write can be skipped. Require a dominating assignment.
-  const keyDefinitions = (root: number) => {
+  const definitions = (root: number) => {
     const parents = new Map<number, number | undefined>();
     const owner = new Map<number, number>();
-    const literalBefore = (row: number, start: number) =>
-      row > start && code.is(row - 1, "global.get") ? code.word(row - 1, 0) : undefined;
     for (const list of code.innerFirst(root)) {
       const start = code.start(list);
       for (let row = start; row < code.end(list); row++) {
@@ -171,7 +166,7 @@ export function literalKeyRows(mod: PackedStorage, hashedString: number) {
         while (row > start) {
           row--;
           if (!remaining--) return;
-          if (writtenLocal(code, row) === local) return remaining ? literalBefore(row, start) : undefined;
+          if (writtenLocal(code, row) === local) return remaining && row > start ? row - 1 : undefined;
           const nested = code.nestedIn(row);
           if (nested.length && (!code.is(row, "if") || nested.some((arm) => code.some(arm, invalidates)))) return;
         }
@@ -182,17 +177,27 @@ export function literalKeyRows(mod: PackedStorage, hashedString: number) {
   };
   return ({ typeIdx, list }: PackedFunction) => {
     const { params } = signatures[typeIdx]!.definition as FuncTypeDef;
-    let locals: ReturnType<typeof keyDefinitions> | undefined;
-    return (row: number): number | undefined => {
-      let global: number | undefined;
-      if (code.is(row, "global.get")) global = code.word(row, 0);
-      // A parameter can hold another key than the function's writes to it say.
-      else if (code.is(row, "local.get") && code.word(row, 0) >= params.length)
-        global = (locals ??= keyDefinitions(list))(row);
-      if (global === undefined) return;
-      return literalPropertyKey((mod.globals as GlobalDef<NeutralInstr>[])[global], hashedString) ? global : undefined;
+    let locals: ReturnType<typeof definitions> | undefined;
+    const producer = (row: number): number | undefined => {
+      if (!code.is(row, "local.get")) return row;
+      if (code.word(row, 0) >= params.length) return (locals ??= definitions(list))(row);
     };
+    const key = (row: number): number | undefined => {
+      const source = producer(row);
+      if (source === undefined || !code.is(source, "global.get")) return;
+      const global = code.word(source, 0);
+      if (literalPropertyKey(mod.globals[global] as GlobalDef<NeutralInstr>, hashedString)) return global;
+    };
+    return { key, producer };
   };
+}
+
+/**
+ * The literal property key loaded by a row, directly or through a dominating local assignment. The same for instruction objects is `literalLocals` in `receiver-helper-sites.ts`.
+ */
+export function literalKeyRows(mod: PackedStorage, hashedString: number) {
+  const operands = literalOperands(mod, hashedString);
+  return (fn: PackedFunction) => operands(fn).key;
 }
 
 /** Only peel a self-contained, single-value suffix. A shared record.set

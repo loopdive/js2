@@ -71,3 +71,12 @@ worker's script under a second address, Chromium showed the same error before th
 The scene stayed empty in Safari on the project lead's iPhone (2026-12-30): a device, but `getContext("webgpu")` was null; why
 is not known. `SceneView.open` now falls back to `CanvasRenderer` by itself, which only the playground did before, and a line
 under the picture says so. With that failure forced in Chromium the three scenes run at 25 to 60 frames per second.
+
+Pass rate over time (project lead, 2026-12-30: the homepage's graph is missing). No history was kept, so the suite ran again
+on earlier commits of main, with the settings above and no module out of time. It starts at `4b8c3a414` (2026-12-28), where
+js2 could first run it, with 26,573 of 50,858 cases (52.2 %). `7c947d443` passes 29,128 of 51,007 (57.1 %), and the page now
+shows that run. The new failures there are in modules that were skipped before (subinterpreters) or got new cases (time
+zones). `cpython-history.json` has all points; the graph is the homepage's `<trend-chart>` with its `t262BuildHistoryPoints`.
+
+A scene rests while it is out of view (project lead, 2026-12-30): `ScenePlayer.play` asks the program for no frame then, but
+for the first one of a new version. In the built site the count of frames stays the same while the page is at its top.

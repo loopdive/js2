@@ -65,6 +65,7 @@ import {
   foldedCharArm,
   frameField,
   lookaroundArm,
+  preferredAssertion,
   readProg,
   loadUnitOpcode,
   progressArm,
@@ -323,17 +324,11 @@ function repeatCost(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   ]);
 }
 
-// A branch does not consume input. Only read the subject when the
-// preferred path starts with an instruction we can execute here.
-function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  if (operands.deferBacktrackFrames === false) return [];
-  const jump = () => set(PC, get(A));
-  // Leave the last available step to SPLIT itself and let the loop handle exhaustion.
-  const fuse = andThen(lt(get(STEPS), get(BUDGET)), loadUnitOpcode(operands));
+function scanChoice(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   // The preferred path can repeat directly (x+), through a jump (x*)
   // or through a failed lazy exit. Charge the unit alone on entry,
   // then the whole cycle. All three paths advance by DIR.
-  const scan = resolveLabels([
+  return resolveLabels([
     ...set(REPEAT_COST, c(1)),
     ...set(EXIT_UNIT, c(-2)), // neither a UTF-16 unit nor the boundary sentinel
     ...block(
@@ -356,6 +351,17 @@ function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
       ]),
     ),
   ]);
+}
+
+// Only inspect the preferred instruction when the budget covers both steps.
+// A proven miss takes B without spilling the previous pending choice.
+function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  if (operands.deferBacktrackFrames === false) return [];
+  const canFuse = lt(get(STEPS), get(BUDGET));
+  const units = andThen(canFuse, loadUnitOpcode(operands));
+  // If only one step remains, OP still holds SPLIT, so the assertion
+  // check skips both the operand read and the additional step.
+  const choose = [...set(PC, get(A)), ...preferredAssertion(operands)];
   // A miss goes straight to B. Remember only the successful units,
   // newest first. An unfused split keeps just the original position.
   // If a full cycle would cross the budget, PC already points at the
@@ -367,10 +373,10 @@ function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
     ...set(PENDING_SP, sel(I32, eq(get(SP), get(TMPI)), get(SP), sub(get(SP), get(DIR)))),
   ];
   return [
-    ...if_(eq(get(OP), c(ReOp.JMP)), [...jump(), { op: "br", depth: 1 }]),
+    ...if_(eq(get(OP), c(ReOp.JMP)), [...set(PC, get(A)), { op: "br", depth: 1 }]),
     ...if_(eq(get(OP), c(ReOp.SPLIT)), [
       ...set(TMPI, get(SP)),
-      ...if_(fuse, scan, jump()),
+      ...if_(units, scanChoice(operands), choose),
       ...if_(eqz(get(FAILED)), remember),
       { op: "br", depth: 1 },
     ]),
@@ -485,12 +491,9 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
   const alternatives = backtracking(operands);
   const body: NeutralInstr[] = [
     // pc = entryPc (#1911 — 0 for the main program); sp = start; steps = 0
-    { op: "local.get", index: ENTRYPC },
-    { op: "local.set", index: PC },
-    { op: "local.get", index: START },
-    { op: "local.set", index: SP },
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: STEPS },
+    ...set(PC, get(ENTRYPC)),
+    ...set(SP, get(START)),
+    ...set(STEPS, c(0)),
     // (#3549) budget = CAP + PER_UNIT * min(slen, SATURATION) — length-scaled
     // so legitimate LINEAR matches over long subjects (measured ~5 steps/unit
     // for `^\p{L}+$`(u); the property-escapes complement subjects are ~1.1M
@@ -525,16 +528,10 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
         { op: "local.get", index: BUDGET },
         { op: "i32.gt_s" },
         { op: "if", blockType: { kind: "empty" }, then: [...linearHandoff(operands), ...stepCapThrow] },
-        // failed = 0
-        { op: "i32.const", value: 0 },
-        { op: "local.set", index: FAILED },
-        // op = prog[pc*3]; a = prog[pc*3+1]; b = prog[pc*3+2]
-        ...readProg(i32Arr, 0),
-        { op: "local.set", index: OP },
-        ...readProg(i32Arr, 1),
-        { op: "local.set", index: A },
-        ...readProg(i32Arr, 2),
-        { op: "local.set", index: B },
+        ...set(FAILED, c(0)),
+        ...set(OP, readProg(i32Arr, 0)),
+        ...set(A, readProg(i32Arr, 1)),
+        ...set(B, readProg(i32Arr, 2)),
         // dispatch (sets PC/SP/CAPS/FAILED or returns 1 on MATCH)
         ...branchStep(operands),
         ...executeStep(operands, alternatives.spill),

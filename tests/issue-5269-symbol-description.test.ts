@@ -28,7 +28,7 @@ async function runStandalone(source: string): Promise<number> {
 
 type Control = { expected: number; name: string; source: string };
 
-const es2015Controls: readonly Control[] = [
+const controls: readonly Control[] = [
   {
     name: "distinguishes omitted from dynamic undefined with ES2015 toString",
     expected: 3,
@@ -315,10 +315,7 @@ const es2015Controls: readonly Control[] = [
       }
     `,
   },
-];
-
-// The accessor arrived after the ES2015 controls above.
-const supplementaryDescriptionObservations: readonly Control[] = [
+  // The accessor arrived after the ES2015 controls above.
   {
     name: "supplementary description observation for omitted and dynamic undefined",
     expected: 7,
@@ -407,7 +404,10 @@ const supplementaryDescriptionObservations: readonly Control[] = [
 ];
 
 describe("#5269 — standalone Symbol(description) coercion", () => {
-  it.each([...es2015Controls, ...supplementaryDescriptionObservations])("$name", async ({ source, expected }) => {
-    expect(await runStandalone(source)).toBe(expected);
-  });
+  // Vitest truncates interpolated names, giving four accessor cases the same title in CI.
+  for (const { name, source, expected } of controls) {
+    it(name, async () => {
+      expect(await runStandalone(source)).toBe(expected);
+    });
+  }
 });

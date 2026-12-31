@@ -51,9 +51,9 @@ export const fillGlobal = (d: WideLayout, keys: readonly number[]): GlobalDef<Ne
   ],
 });
 
-export const fillerType = (d: WideLayout, width: number): FuncTypeDef => ({
+export const fillerType = (d: WideLayout, integers: readonly boolean[]): FuncTypeDef => ({
   kind: "func",
-  params: [anyref, ...Array.from({ length: width }, () => anyref), nullableRef(d.fill)],
+  params: [anyref, ...integers.map((integer) => (integer ? i32 : anyref)), nullableRef(d.fill)],
   results: [i32],
 });
 
@@ -71,6 +71,7 @@ export function wideFiller(
   d: WideLayout,
   typeIdx: number,
   fixed: readonly (number | undefined)[],
+  integers: readonly boolean[],
 ): WasmFunction<NeutralInstr> {
   const fill = 1 + fixed.length;
   const others = fixed.flatMap((slot, i) => (slot === undefined ? [1 + i] : []));
@@ -80,6 +81,16 @@ export function wideFiller(
     values: { name: "values", type: nullableRef(d.values) },
   });
   const learned = (field: keyof typeof FILL): NeutralInstr[] => [get(fill), recordGet(d.fill, FILL[field])];
+  // The root-shape check proves that no cell was present or moved. The caller passes
+  // a raw i32 only for a known i31 initializer, which fits either numeric representation.
+  const initialize = (slot: number | undefined, i: number): NeutralInstr[] => {
+    if (slot === undefined) return [];
+    const value = get(1 + i);
+    if (!integers[i]) return setFixed(d, at.owner, slot, value);
+    const store: NeutralInstr[] = [get(at.owner), value];
+    if (d.expected!.get(slot)!.kind === "f64") store.push({ op: "f64.convert_i32_s" });
+    return [...store, recordSet(d.record, d.fixedField + slot)];
+  };
   const fillValues: NeutralInstr[] = [
     ...[...learned("first"), recordGet(d.shape, SHAPE.room), { op: "sequence.new_default", type: d.values } as const],
     set(at.values),
@@ -104,7 +115,7 @@ export function wideFiller(
           field === "proto" ? [...learned("from"), recordGet(d.shape, SHAPE.proto)] : learned(field),
         ),
         ...[...learned("to"), set(at.to)],
-        ...fixed.flatMap((slot, i) => (slot === undefined ? [] : setFixed(d, at.owner, slot, get(1 + i)))),
+        ...fixed.flatMap(initialize),
         ...(others.length ? fillValues : []),
         ...publishShape(d, at.owner, [get(at.to)]),
         n(1),

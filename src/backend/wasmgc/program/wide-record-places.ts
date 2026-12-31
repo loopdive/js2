@@ -35,7 +35,7 @@ import {
   withChangedLists,
 } from "../../../wasm/physical/packed-code.js";
 import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { literalKeyRows, literalName, nativeWtf16LiteralData } from "./literal-property-key.js";
+import { literalOperands, literalName, nativeWtf16LiteralData } from "./literal-property-key.js";
 import { type KeyRow, setKeyRows } from "./operand-start.js";
 import { accessLocals } from "./wide-record-access.js";
 import { comparable, hasRow, matchesReference, PLACE, rowOf, SHAPE, type WideLayout } from "./wide-record-layout.js";
@@ -55,12 +55,10 @@ export const loadWideRecord = (d: WideLayout, owner: number, shape: number): Neu
   miss,
 ];
 
-/** The code that asks the place in parameter `place` for the row of the key in parameter 1 of the object in parameter 0. */
-export function placeAccess(d: WideLayout, place: number) {
-  const first = place + 1;
-  const { at, locals } = accessLocals(d, first);
-  const { at: own, locals: ownLocals } = localSlotTable(first + locals.length, {
-    shape: { name: "shape", type: nullableRef(d.shape) },
+/** Try the last two rows against the current shape. A different receiver
+ * may share the row, but the payload always comes from that receiver. */
+export function cachedRows(d: WideLayout, place: number, first: number, shape: number) {
+  const { at: own, locals } = localSlotTable(first, {
     keys: { name: "keys", type: nullableRef(d.values) },
     row: i32Local("row"),
   });
@@ -83,25 +81,38 @@ export function placeAccess(d: WideLayout, place: number) {
       ...hit,
     ]);
   return {
-    at: { ...at, shape: own.shape, row: own.row },
+    locals,
+    row: own.row,
+    /** Runs `hit`, which returns, with the row in `row` if one of the two is the key's. */
+    tryRows: (hit: readonly NeutralInstr[]): NeutralInstr[] => [
+      get(shape),
+      recordGet(d.shape, SHAPE.keys),
+      set(own.keys),
+      tryPlace(PLACE.last, hit),
+      tryPlace(PLACE.before, hit),
+    ],
+  };
+}
+
+/** The code that asks the place in parameter `place` for the row of the key in parameter 1 of the object in parameter 0. */
+export function placeAccess(d: WideLayout, place: number) {
+  const first = place + 1;
+  const { at, locals } = accessLocals(d, first);
+  const { at: own, locals: ownLocals } = localSlotTable(first + locals.length, {
+    shape: { name: "shape", type: nullableRef(d.shape) },
+  });
+  return {
+    at: { ...at, shape: own.shape },
     locals: [...locals, ...ownLocals],
     /** `access` returns or leaves to `general`. An object that is no record goes to `ordinary` without a second test. */
     body: (access: NeutralInstr[], general: NeutralInstr[], ordinary: NeutralInstr[]): NeutralInstr[] => [
       block([...loadWideRecord(d, at.owner, own.shape), ...access, ...general, { op: "return" }]),
       ...ordinary,
     ],
-    /** Runs `hit`, which returns, with the row in `at.row` if one of the two is the key's. */
-    tryRows: (hit: readonly NeutralInstr[]): NeutralInstr[] => [
-      get(own.shape),
-      recordGet(d.shape, SHAPE.keys),
-      set(own.keys),
-      tryPlace(PLACE.last, hit),
-      tryPlace(PLACE.before, hit),
-    ],
     remember: [
       ...hasRow(at.slot),
       ifEmpty<NeutralInstr>([
-        ...[get(place), ...rowIn(PLACE.last), recordSet(d.place, PLACE.before)],
+        ...[get(place), get(place), recordGet(d.place, PLACE.last), recordSet(d.place, PLACE.before)],
         ...[get(place), ...rowOf(at.slot), recordSet(d.place, PLACE.last)],
       ]),
     ] satisfies NeutralInstr[],
@@ -135,6 +146,9 @@ export interface PlacedKey {
   readonly place: number;
   read: number;
   write: number;
+  readonly name?: string;
+  /** Storage hint only. Even these sites may hand the record to an unknown writer. */
+  numeric?: "i32" | "f64";
 }
 
 /** Resolve each alternate once per module. Fixed fields must see both ordinary and alternate calls. */
@@ -169,14 +183,15 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: Packed<M>,
   d: WideLayout,
   accesses: readonly PlacedAccess[],
+  boxNumber?: number,
 ): { readonly module: Packed<M>; readonly keys: ReadonlyMap<number, PlacedKey>; readonly allAccesses: PlacedAccess[] } {
   const { code } = mod;
   const calls = rowCallMatcher(mod);
   const { finders, allAccesses, added } = accessTargets(mod, accesses);
-  const literalKeys = literalKeyRows(mod, d.hashedString);
+  const operands = literalOperands(mod, d.hashedString);
   const globals = [...mod.globals];
   const keys = new Map<number, PlacedKey>();
-  const placeOf = (key: number): PlacedKey => {
+  const placeOf = (key: number, name: string | undefined): PlacedKey => {
     const known = keys.get(key);
     if (known !== undefined) return known;
     const init: NeutralInstr[] = [
@@ -186,10 +201,11 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
       objectNull(d.shape),
       // A hint only. The reader always checks the live key and flags, even for an unknown initial hash.
       nativeWtf16LiteralData(mod.globals[key], d.hashedString)?.hash ?? n(0),
+      ...(d.countReads ? [{ op: "f64.const", value: 0 } as const] : []),
       { op: "record.new", type: d.place },
     ];
     const place = globals.push({ name: "widePlace", type: nullableRef(d.place), mutable: false, init }) - 1;
-    const placed = { place, read: 0, write: 0 };
+    const placed = { place, name, read: 0, write: 0 };
     keys.set(key, placed);
     return placed;
   };
@@ -197,7 +213,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   const isSought = code.holding((row) => accesses.some(({ index }) => calls(row, index)));
   const functions = mod.functions.map((fn, index) => {
     if (own.has(index) || !isSought(fn.list)) return fn;
-    const literalKey = literalKeys(fn);
+    const { key: literalKey, producer } = operands(fn);
     const list = withChangedLists(code, fn.list, isSought, (list, keep) => {
       const [start, end] = [code.start(list), code.end(list)];
       const out: CodeEntry[] = [];
@@ -205,14 +221,22 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
         const access = finders.find(({ index }) => calls(row, index));
         const keyRow = access?.keyOf(row, start);
         const key = keyRow === undefined ? undefined : literalKey(keyRow);
-        const funcIdx =
-          key === undefined || forcesMiss() ? undefined : access?.target(literalName(mod.globals[key], d));
+        const name = key === undefined ? undefined : literalName(mod.globals[key], d);
+        const funcIdx = key === undefined || forcesMiss() ? undefined : access?.target(name);
         if (!access || key === undefined || funcIdx === undefined) {
           out.push(keep(row));
           continue;
         }
-        const placed = placeOf(key);
+        const placed = placeOf(key, name);
         placed[access.kind]++;
+        if (access.kind === "write" && placed.numeric !== "f64") {
+          // setKeyRows requires a one-row receiver after the value.
+          const value = producer(row - 2);
+          if (value !== undefined) {
+            if (code.is(value, "integer.box")) placed.numeric = "i32";
+            else if (boxNumber !== undefined && calls(value, boxNumber)) placed.numeric = "f64";
+          }
+        }
         out.pop();
         const call: NeutralInstr = { op: "call", funcIdx };
         out.push(globalGet(placed.place), atPosition(call, code.position(row)));

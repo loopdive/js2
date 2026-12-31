@@ -22,7 +22,7 @@ import { copyRealms } from "./realm-copies.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
-import { fusePropertyReads, registeredPropertyReadSlots } from "./fused-property-read.js";
+import { fusePropertyReads, registeredPropertyReadSlots, type RecordOptions } from "./fused-property-read.js";
 import { outlineFailureArms, outlineRelationalMissArms } from "./cold-branches.js";
 import { literalEqualities } from "./literal-string-equality.js";
 import { retypeCode, retypeDefinition, TYPED_BLOCKS } from "./retype-module.js";
@@ -76,8 +76,7 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
 export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M, code: PackedCode): Packed<M> =>
   forgettingCode(() => replaceTailFrames(packInto(code, copyRealms(program))));
 
-interface PassOptions {
-  readonly compactRecordParentCache?: boolean;
+interface PassOptions extends RecordOptions {
   readonly backend?: "linear" | "wasmgc";
 }
 
@@ -85,7 +84,7 @@ function runPasses<M extends ClosedProjection>(
   program: M,
   keepsPositions: boolean,
   request: PropertyReadTrainingRequest<Packed<M>> | undefined,
-  { compactRecordParentCache = false, backend }: PassOptions,
+  options: PassOptions,
 ): Packed<M> {
   const pack = (module: M) => packModule(module, keepsPositions, "neutral");
   const mod = copyRealms(program);
@@ -124,11 +123,11 @@ function runPasses<M extends ClosedProjection>(
         const numbers = specializeNumberRegions(mod, keepSmallIntegers(mod, cold), onProject);
         return outlineRelationalMissArms(numbers, registeredI31Difference(mod.types));
       }),
-    compactRecordParentCache,
+    options,
     targetProfile?.size || targetProfile?.callbackTraining ? targetProfile : undefined,
     // Profiled method inlining may introduce type-indexed blocks with multiple results.
     // Linear cannot lower them. Keep the separately authenticated callback targets above.
-    backend === "linear" ? undefined : preparedGuardedCallHeat(mod.types),
+    options.backend === "linear" ? undefined : preparedGuardedCallHeat(mod.types),
   );
   // Last, because the passes above find the reads of methods by their calls.
   return finish(readStringMethodsFromCells(projected, realm?.stringMethods));

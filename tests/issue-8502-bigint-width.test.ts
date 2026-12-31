@@ -145,11 +145,12 @@ out += BigInt(f) + BigInt.asUintN(2, f);`,
     );
   });
 
-  it("the text of the program's own functions is no BigInt, a bound function's is not known", async () => {
+  it("rejects ordinary and bound function text with Node's SyntaxError", async () => {
     await agrees(`${ANSWER}var f = function () {};
 answer(function () { return BigInt(f); });
+answer(function () { return BigInt.asUintN(16, f); });
+f = f.bind();
+answer(function () { return BigInt(f); });
 answer(function () { return BigInt.asUintN(16, f); });`);
-    const text = "ordering or ToBigInt of a function: its source text, which the closure does not carry";
-    await stops(`var f = function () {}.bind(); ${caught("BigInt(f)")}`, text);
   });
 });

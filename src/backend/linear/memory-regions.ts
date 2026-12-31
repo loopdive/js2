@@ -118,10 +118,11 @@ export class MemoryRegions {
   }
 
   /** `[] -> []`: the value of `type` in the local `value` goes into the object whose address is in the local `target`. */
-  written(target: number, value: number, type: ValType): Instr[] {
+  written(target: number, value: number, type: ValType, record?: number): Instr[] {
     if (!this.#types.isReference(type)) return [];
+    const text = record === undefined ? [] : this.#collector.textWritten(record, target);
     const note = when([...this.#address({ type, read: get(value) }), get(target), this.#noteWrite()]);
-    return [...this.isOlder(target), note];
+    return [...text, ...this.isOlder(target), note];
   }
   /** `[] -> [i32]`: whether the object whose address is in the local lies before the innermost region. */
   isOlder(address: number): Instr[] {

@@ -58,7 +58,7 @@
   {
     "name": "AOT compiled",
     "path": "array-sum",
-    "value": 404,
+    "value": 403,
     "label": "0.4 kB",
     "jsUs": 143
   },
@@ -86,14 +86,14 @@
   {
     "name": "AOT compiled",
     "path": "string-hash",
-    "value": 2628,
+    "value": 2626,
     "label": "2.6 kB",
     "jsUs": 238
   },
   {
     "name": "Linear memory",
     "path": "string-hash",
-    "value": 11225,
+    "value": 11166,
     "label": "11.2 kB",
     "jsUs": 238
   },

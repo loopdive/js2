@@ -21,7 +21,7 @@ import { guardExtensible, guardLiveRecord } from "./record-table-reads.js";
 import { hashedKey, type WideCalls, writeBody } from "./wide-record-access.js";
 import { matchesReference, PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
 import { storeRow } from "./wide-record-values.js";
-import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
+import { cachedRows, type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
 import { provenAbsent } from "./wide-record-shapes.js";
 
 const done: NeutralInstr[] = [n(1), { op: "return" }];
@@ -39,7 +39,8 @@ export function wideKeyWriter(
   general: GeneralAccess,
   array: number | undefined,
 ): WasmFunction<NeutralInstr> {
-  const { at, locals, body, tryRows, remember } = placeAccess(d, KEY_PLACE);
+  const { at, locals, body, remember } = placeAccess(d, KEY_PLACE);
+  const rows = cachedRows(d, KEY_PLACE, KEY_PLACE + 1 + locals.length, at.shape);
   const next = (field: keyof typeof SHAPE): NeutralInstr[] => [get(at.next), recordGet(d.shape, SHAPE[field])];
   /** Leaves where the shape that `candidate` gives is not certain to be the object's shape with the key. */
   const appendBy = (candidate: NeutralInstr[], follows: NeutralInstr[]): NeutralInstr =>
@@ -66,12 +67,12 @@ export function wideKeyWriter(
     name: "__write_wide_key",
     typeIdx,
     exported: false,
-    locals,
+    locals: [...locals, ...rows.locals],
     body: body(
       [
         appendBy([get(at.shape), recordGet(d.shape, SHAPE.last)], []),
         appendBy([get(KEY_PLACE), recordGet(d.place, PLACE.next)], [...next("parent"), get(at.shape), ...unlessSame]),
-        ...tryRows([...storeRow(d, at.owner, [get(at.row)], VALUE), ...done]),
+        ...rows.tryRows([...storeRow(d, at.owner, [get(rows.row)], VALUE), ...done]),
         block([
           ...guardLiveRecord(d, OBJECT, at.owner),
           ...hashedKey(d, at),

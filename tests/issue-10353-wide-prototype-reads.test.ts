@@ -3,8 +3,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { PLACE } from "../src/backend/wasmgc/program/wide-record-layout.js";
+import { collectWideFieldProfile, wideFieldCounts } from "../src/backend/wasmgc/program/wide-field-profile.js";
+import { chooseFixedKeys } from "../src/backend/wasmgc/program/wide-record-fixed-fields.js";
+import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import * as emitter from "../src/emit/binary.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { laneOptions } from "./helpers/backend-parity.js";
 import { lastEmitted } from "./helpers/emitted-module.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -66,10 +71,19 @@ parent.extra = 71;
 Object.setPrototypeOf(c, parent);
 out += c.extra;`;
 
-async function measuredReads(source: string, counters: Record<string, RegExp>) {
+async function measuredReads(
+  source: string,
+  counters: Record<string, RegExp>,
+  backend: "linear" | "wasmgc" = "wasmgc",
+  wideFields?: readonly string[] | "instrument",
+) {
   const expected = freshRealmOut(source);
   const emission = vi.spyOn(emitter, "emitBinary");
-  const result = await compileAfterRpc(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, runnerOptions());
+  const result = await compileAfterRpc(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, {
+    ...runnerOptions(),
+    ...laneOptions(backend),
+    ...(wideFields && { fieldOrderProfile: { schema: "wasmgc-field-order-v1" as const, layouts: [], wideFields } }),
+  });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const { instance } = instantiatePreparedArtifact(result);
   (instance.exports.__module_init as () => void)();
@@ -83,7 +97,7 @@ async function measuredReads(source: string, counters: Record<string, RegExp>) {
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
   (exports.__module_init as () => void)();
   const count = (name: string) => (exports[name] as WebAssembly.Global).value as number;
-  return { mod, count, names: mod.functions.map((fn) => fn.name) };
+  return { mod, instance, count, names: mod.functions.map((fn) => fn.name) };
 }
 
 it("reads live inherited data and keeps the receiver on misses", async () => {
@@ -92,6 +106,32 @@ it("reads live inherited data and keeps the receiver on misses", async () => {
   expect(count("general")).toBeGreaterThan(0);
   expect(count("general")).toBeLessThan(reads);
 }, 180_000);
+
+it.each(["linear", "wasmgc"] as const)(
+  "#10659 shares only empty element storage when property reads already carry the receiver (%s)",
+  async (backend) => {
+    const source = `"use strict";
+var out = "";
+
+function empty(again) { return again ? empty(false) : []; }
+var left = empty(true), right = empty(false), zero = new Array(-0), holes = new Array(4);
+left.push(17);
+right[2] = 23;
+zero[1] = 5;
+holes[3] = 9;
+out += [left !== right, left.length, left[0], right.length, 0 in right, right[2], zero.length, holes.length, holes[3]].join(":");
+Object.defineProperty(right, "length", {writable: false});
+try { right.push(11); } catch (e) { out += ":caught"; }
+out += ":" + left.push(8) + ":" + zero.push(7) + ":" + right.length;
+var proxy = new Proxy(left, { get(t, k) { out += ":" + k; return t[k]; } });
+out += proxy.length;
+`;
+    const { names, count } = await measuredReads(source, { empty: /^__create_empty_array$/ }, backend);
+    expect(names).not.toContain("__get_with_property_read_base");
+    expect(count("empty")).toBeGreaterThanOrEqual(2);
+  },
+  180_000,
+);
 
 it("#10443 keeps direct fields across ordinary reads and checks each changed receiver", async () => {
   const body =
@@ -121,7 +161,7 @@ Object.setPrototypeOf(child, parent); child[0] = 9;
 out += parent[0] + ":" + child[0] + ":" + Object.hasOwn(child, "0");`;
   const { count, names } = await measuredReads(body, {
     proxy: /:js\.object\.is-proxy$/,
-    walk: /^__module_cold_chunk_proxy_link$/,
+    walk: /helper:proxy-walk$/,
     append: /^__wide_append$/,
     fixed: /^__read_fixed_field_/,
     wide: /^__read_wide_key$/,
@@ -151,6 +191,65 @@ call(a); out += calls;`;
   await agreesWithNode(body, false, runnerOptions(), freshRealmOut);
 }, 180_000);
 
+it.each(["linear", "wasmgc"] as const)(
+  "returns cached rows before entering the general reader (%s)",
+  async (backend) => {
+    const body =
+      setup +
+      `
+// More distinct names than fixed slots force row lookups. The same
+// field has different offsets, and changes must be visible immediately.
+function total(o) { return ${Array.from({ length: 24 }, (_, i) => `o.r${i}`).join(" + ")}; }
+b.extra = 6;
+${Array.from({ length: 24 }, (_, i) => `a.r${i} = ${i}; b.r${i} = ${i + 1};`).join(" ")}
+for (var step=0;step<${reads};step++) {
+  if (total(a) !== 276 || total(b) !== 300) throw step;
+}
+b.r23 = 44; out += total(b);
+delete b.r23; out += total(b);
+Object.defineProperty(b, "r23", {get() { calls++; return 23; }});
+out += ":" + total(b) + ":" + calls;`;
+    const { count } = await measuredReads(
+      body,
+      { entered: /^__read_wide_key$/, slow: /^__module_cold_chunk_wide_key$/ },
+      backend,
+    );
+    // Two objects and at least six non-fixed fields each, after warmup.
+    expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(12 * (reads - 1));
+  },
+  180_000,
+);
+
+it.each(["linear", "wasmgc"] as const)(
+  "a profiled field keeps its checks when the receiver changes (%s)",
+  async (backend) => {
+    const body =
+      setup +
+      `
+function selected(o) { return o.spare; }
+a.other = 6; a.spare = 17;
+for (var j=0;j<${reads};j++) {
+  if (selected(a) !== 17) throw j;
+}
+delete a.spare;
+Object.defineProperty(Row.prototype, "spare", { configurable:true, get(){calls++;return this.f0;} });
+out += selected(a) + ":" + selected(b) + ":" + calls;
+Object.defineProperty(a, "spare", {get(){calls++;return 13;}});
+out += selected(a) + ":" + calls;`;
+    const counters = { first: /^__read_fixed_field_0$/, second: /^__read_fixed_field_1$/ };
+    for (const [names, hot, cold] of [
+      [["spare", "other"], "first", "second"],
+      [["other", "spare"], "second", "first"],
+    ] as const) {
+      vi.restoreAllMocks();
+      const { count } = await measuredReads(body, counters, backend, [...names]);
+      expect(count(hot)).toBeGreaterThanOrEqual(reads);
+      expect(count(cold)).toBeLessThan(reads);
+    }
+  },
+  180_000,
+);
+
 const tableReads =
   setup +
   `
@@ -159,9 +258,30 @@ function show(o) { out += String(score(o)) + ";"; }
 // key6575 and score have the same low 12 FNV-1a bits (0x095).
 var collision = {key6575: 99};
 collision.score = 13;
-show(collision);
+for (var k = 0; k < ${reads}; k++) {
+  collision.score = k;
+  if (score(collision) !== k) throw k;
+}
+Object.defineProperty(collision, "score", {
+  configurable: true, get() {
+    calls++; out += this === collision;
+    delete this.score;
+    return 17;
+  }
+});
+show(collision); show(collision);
+Object.setPrototypeOf(collision, {score: 23}); show(collision);
+collision.score = null; show(collision);
+collision.score = 13;
 delete collision.key6575;
 show(collision);
+var names = {"π🚀": 9, "0": 13, length: 4};
+function unusual(o) { out += o["π🚀"] + ":" + o["0"] + ":" + o.length + ";"; }
+unusual(names);
+unusual([7, 8]);
+delete names["π🚀"];
+Object.setPrototypeOf(names, {get ["π🚀"](){ calls++; return 23; }});
+unusual(names);
 var x = {score: 41};
 for (var i = 0; i < ${reads}; i++) {
   if (score(x) !== 41) throw i;
@@ -189,16 +309,33 @@ Object.defineProperty(a, "score", {value: 23}); show(a);
 show(new Proxy(x, { get(t, k, r) { calls++; return t[k] + 1; } }));
 out += calls;`;
 
-it("#10590 loads a live own entry and preserves wide and effectful misses", async () => {
-  const { mod, count } = await measuredReads(tableReads, {
-    entered: /^__read_wide_key$/,
-    slow: /^__module_cold_chunk_wide_key$/,
-  });
-  expect(count("slow")).toBeGreaterThanOrEqual(reads);
-  expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(reads);
-
-  checkHintMiss(mod, "score", count("slow") + reads);
-}, 180_000);
+it.each(["linear", "wasmgc"] as const)(
+  "#10590 reads both live slots and preserves wide and effectful misses (%s)",
+  async (backend) => {
+    const { count, mod } = await measuredReads(
+      tableReads,
+      { entered: /^__read_wide_key$/, slow: /^__module_cold_chunk_wide_key$/ },
+      backend,
+    );
+    expect(count("slow")).toBeGreaterThanOrEqual(reads);
+    expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(2 * reads);
+    if (backend === "wasmgc") {
+      const types = indexPhysicalTypes(mod.types).entries;
+      const fields: string[] = [];
+      const reader = mod.functions.find((fn) => fn.name === "__read_wide_key")!;
+      walkInstructions(reader.body, (op) => {
+        if (op.op === "struct.get") {
+          const type = types[op.typeIdx]?.definition;
+          if (type?.kind === "struct") fields.push(type.name + "." + type.fields[op.fieldIdx]?.name);
+        }
+      });
+      expect(fields).not.toContain("HashedString.hash");
+      expect(fields).toContain("$WidePlace.hash");
+      checkHintMiss(mod, "score", count("slow") + reads);
+    }
+  },
+  180_000,
+);
 
 function checkHintMiss(mod: Awaited<ReturnType<typeof measuredReads>>["mod"], key: string, minimum: number) {
   // #10638 A wrong slot can never turn another property's value into the answer.
@@ -297,3 +434,165 @@ it("#10644 preserves collection receivers and own indices in linear memory", asy
     freshRealmOut,
   );
 }, 180_000);
+
+it("uses the profile only to rank eligible keys and ignores invalid rankings", () => {
+  const keys = new Map([
+    [0, { place: 0, name: "ordinary", read: 10, write: 1 }],
+    [1, { place: 1, name: "rare", read: 1, write: 1 }],
+    [2, { place: 2, name: "readOnly", read: 20, write: 0 }],
+    [3, { place: 3, name: "late", read: 20, write: 1 }],
+  ]);
+  const rank = (names?: readonly string[]) => [...chooseFixedKeys(keys, new Set(), 3, names).keys()];
+  expect(rank()).toEqual([0, 1]);
+  expect(rank(["missing", "readOnly", "late", "rare"])).toEqual([1, 0]);
+  expect(rank(["rare", "rare"])).toEqual(rank());
+  expect(rank(["rare", ...Array.from({ length: 18 }, (_, i) => String(i))])).toEqual(rank());
+});
+
+it.each(["linear", "wasmgc"] as const)(
+  "trains on fixed fields and cached rows without counting inherited getters (%s)",
+  async (backend) => {
+    const keys = Array.from({ length: 24 }, (_, k) => "x" + k);
+    const source =
+      setup +
+      `
+  ${keys.map((key, i) => "a." + key + "=" + i + ";").join(" ")}
+  function take(o){return o.x23;}
+  function other(o){return o.f0;}
+  function inherited(o){return o.alt;}
+  b.alt=21;
+  Object.defineProperty(Row.prototype, "alt",{get(){calls++;return 67;}});
+  for(var i=0;i<80;i++) {
+    if(take(a)!==23||inherited(a)!==67)throw i;
+    if(i<30 && other(a)!==10)throw i;
+  }
+  delete a.x23;
+  Object.defineProperty(a,"x23",{get(){calls++;return 9;}});
+  out+=take(a)+":"+calls;`;
+    const { instance, count } = await measuredReads(
+      source,
+      { fixed: /^__read_fixed_field_/, row: /^__read_wide_key$/ },
+      backend,
+      "instrument",
+    );
+    expect(count("fixed")).toBeGreaterThanOrEqual(30);
+    expect(count("row")).toBeGreaterThanOrEqual(80);
+    // Inspect the actual hit counts. Neither the inherited getter nor the
+    // own getter installed after deletion should be credited to a field.
+    const hits = wideFieldCounts(instance);
+    expect(hits.get("alt")).toBe(0);
+    expect(hits.get("f0")).toBe(30);
+    expect(hits.get("x23")).toBe(80);
+    const profile = collectWideFieldProfile(instance);
+    expect(profile.wideFields).toEqual(["x23", "f0"]);
+    vi.restoreAllMocks();
+    const trained = await measuredReads(source, { first: /^__read_fixed_field_0$/ }, backend, profile.wideFields);
+    expect(trained.count("first")).toBe(81);
+    expect(() => collectWideFieldProfile(trained.instance)).toThrow(/No wide-field/);
+  },
+  180_000,
+);
+
+it.each(["linear", "wasmgc"] as const)(
+  "trains on three recurring rows but skips nulls and getters (%s)",
+  async (backend) => {
+    const source =
+      setup +
+      `
+    var c=make(Row,30);
+    function fill(o, count) {
+      ${Array.from({ length: 22 }, (_, k) => "o.pad" + k + "=" + k + ";").join(" ")}
+      if(count>0)o.spare=11;
+      if(count>1)o.extra=12;
+      o.choice=count;
+      o.empty=null;
+    }
+    fill(a,0); fill(b,1); fill(c,2);
+    function take(o) { return o.choice; }
+    var rows=[a,b,c];
+    for(var i=0;i<60;i++) {
+      var index=i%3, row=rows[index];
+      if(take(row)!==index || row.empty!==null)throw i;
+    }
+    Object.defineProperty(a,"choice",{get(){calls++;return 87;}});
+    if(take(a)!==87 || calls!==1)throw 99;
+    out+="ok";`;
+    const { instance, count } = await measuredReads(
+      source,
+      { row: /^__read_wide_key$/, slot: /^__wide_slot$/ },
+      backend,
+      "instrument",
+    );
+    expect(count("row")).toBeGreaterThanOrEqual(120);
+    expect(count("slot")).toBeGreaterThanOrEqual(60);
+    const hits = wideFieldCounts(instance);
+    expect({ choice: hits.get("choice"), empty: hits.get("empty") }).toEqual({ choice: 60, empty: 0 });
+    expect(collectWideFieldProfile(instance).wideFields).toEqual(["choice"]);
+  },
+  180_000,
+);
+
+it.each(["linear", "wasmgc"] as const)(
+  "a trained field moves for a computed key while the other receiver stays fast (%s)",
+  async (backend) => {
+    const source = `
+"use strict";
+var out = "";
+function C(v) { this.x=1; this.y=2; this.id=v; }
+function D(v) { this.x=3; this.y=4; this.id=v; }
+var makers=[C,D];
+function make(i) { return new (makers[i])(i); }
+function write(o,key,v) { o[key]=v; }
+function scan(o,n) { var s=0; for(var i=0;i<n;i++)s+=o.x+o.y; return s; }
+function show(v) { out += String(v) + ";"; }
+var a=make(0), b=make(1);
+show(scan(a,30)); show(scan(b,30));
+write(a,"y","fallback"); show(scan(a,3)); show(scan(b,30));
+write(a,"y",5); show(scan(a,3)); show(scan(b,2));`;
+    const counters = { moved: /__write_moved_field$/, materialized: /__materialize_wide_record$/ };
+    const first = await measuredReads(source, {}, backend, "instrument");
+    const order = collectWideFieldProfile(first.instance).wideFields;
+    expect(order).toEqual(expect.arrayContaining(["x", "y"]));
+    vi.restoreAllMocks();
+    const trained = await measuredReads(source, counters, backend, order);
+    expect(trained.count("materialized")).toBe(0);
+    expect(trained.count("moved")).toBe(2);
+    expect(() => collectWideFieldProfile(trained.instance)).toThrow(/No wide-field/);
+    vi.restoreAllMocks();
+    const withGetter =
+      source +
+      `
+Object.defineProperty(a,"x",{get(){out+="g";return 7;}});
+show(scan(a,2)); show(scan(b,2));`;
+    const changed = await measuredReads(withGetter, counters, backend, order);
+    expect(changed.count("materialized")).toBe(1);
+    expect(changed.count("moved")).toBe(2);
+  },
+  240_000,
+);
+
+it.each(["linear", "wasmgc"] as const)(
+  "a computed miss runs key coercion and the inherited setter exactly once (%s)",
+  async (backend) => {
+    const source = `
+"use strict";
+var out = "";
+function C(v) { this.x=1; this.y=2; this.id=v; }
+function D(v) { this.x=3; this.y=4; this.id=v; }
+var makers=[C,D];
+function make(i) { return new (makers[i])(i); }
+function write(o,key,v) { o[key]=v; }
+function scan(o,n) { var s=0; for(var i=0;i<n;i++)s+=o.x+o.y; return s; }
+Object.defineProperty(C.prototype,"next",{set(v){out += this===a?"set":"wrong"; this.x=v;}});
+Object.defineProperty(C.prototype,"blocked",{value:0,writable:false});
+var a=make(0), b=make(1);
+out += scan(a,4);
+write(a,{toString(){out+="key";return "next";}},7);
+try { write(a,"blocked",11); } catch (e) {out+=e instanceof TypeError;}
+out += scan(a,4) + ":" + scan(b,4);
+out += Object.prototype.hasOwnProperty.call(a,"next");`;
+    const { names } = await measuredReads(source, {}, backend, ["x", "y"]);
+    expect(names).toContain("__write_moved_field");
+  },
+  180_000,
+);

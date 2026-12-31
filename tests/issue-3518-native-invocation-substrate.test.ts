@@ -309,34 +309,30 @@ describe("canonical substrate completion", () => {
       expect(WebAssembly.validate(emitBinary(f.module) as BufferSource)).toBe(true);
     },
   );
-  // (#7378 Perf4) The ledger audits a completed layout when a phase closes, not on every query: each mutation is
-  // rejected at seal. The substrate re-checks its own vector definitions and the carrier early; the error body's
-  // owner only asserts completion there, so the seal is where its mutation is caught.
+  // A failed ledger cannot be sealed. Exercise the completion query and seal independently.
   it.each([
-    [
-      "new body",
-      "native invocation substrate: noncanonical argument-vector new definition",
-      "altered completed function",
-      "new",
-    ],
-    [
-      "push locals",
-      "native invocation substrate: noncanonical argument-vector push definition",
-      "altered completed function",
-      "push",
-    ],
-    ["error body", undefined, "altered completed function", "errors:new-TypeError"],
-    ["carrier", "native argument vectors: noncanonical argument carrier", "altered type descriptor", "carrier"],
-  ] as const)("detects post-completion %s mutation", (mutation, early, altered, key) => {
-    const f = substrateFixture(scalar);
-    complete(f);
-    if (mutation === "new body") f.pack.arguments.newVector.object.body = [{ op: "ref.null.extern" }];
-    if (mutation === "push locals") f.pack.arguments.push.object.locals.push({ name: "extra", type: { kind: "i32" } });
-    if (mutation === "error body") f.pack.errors.newTypeError.object.body = [{ op: "ref.null.extern" }];
-    if (mutation === "carrier") Object.assign(f.pack.arguments.carrier.object, { name: "altered" });
-    if (early) expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).toThrow(early);
-    else expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).not.toThrow();
-    expect(() => f.tx.seal()).toThrow(new RegExp(`^physical module reservations: ${altered} .*:${key}$`));
+    ["new body", "arguments:new"],
+    ["push locals", "arguments:push"],
+    ["error body", "errors:new-TypeError"],
+    ["carrier", "carrier"],
+  ] as const)("detects post-completion %s mutation", (mutation, key) => {
+    const carrier = mutation === "carrier";
+    const altered = carrier ? "altered type descriptor" : "altered completed function";
+    const failure = new RegExp(`^physical module reservations: ${altered} .*:${key}$`);
+    for (const stage of ["query", "seal"]) {
+      const f = substrateFixture(scalar);
+      complete(f);
+      if (mutation === "new body") f.pack.arguments.newVector.object.body = [{ op: "ref.null.extern" }];
+      if (mutation === "push locals")
+        f.pack.arguments.push.object.locals.push({ name: "extra", type: { kind: "i32" } });
+      if (mutation === "error body") f.pack.errors.newTypeError.object.body = [{ op: "ref.null.extern" }];
+      if (carrier) Object.assign(f.pack.arguments.carrier.object, { name: "altered" });
+      if (stage === "seal") expect(() => f.tx.seal()).toThrow(failure);
+      else
+        expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).toThrow(
+          carrier ? "native argument vectors: noncanonical argument carrier" : failure,
+        );
+    }
   });
 });
 
