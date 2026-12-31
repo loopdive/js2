@@ -50,6 +50,7 @@ line and the reason. Known differences:
   nothing, also in a tuple.
 - `bisect` and `heapq` do what their Python code does. CPython runs a version in C,
   which for an empty heap says "index out of range" instead of "pop from empty list".
+- A division by zero always says "division by zero", as CPython 3.14 does; 3.13 has three texts.
 - The code has to be valid Python; not every syntax error is reported.
 
 Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
