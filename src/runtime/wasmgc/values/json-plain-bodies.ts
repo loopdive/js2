@@ -25,13 +25,14 @@ import {
   nullableRef,
   objectAs,
   objectIs,
+  objectNull,
   recordGet,
   recordSet,
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
-import { NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
+import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
 import {
   type JsonOutputOperands,
   type JsonWriterDefinition as Definition,
@@ -54,8 +55,12 @@ const LARGEST_DEPTH = 200;
 const LARGEST_TEXT = 2 ** 25;
 /** The order of an object's entries needs a place per name it ever had; one that had many more is the general algorithm's. */
 const LARGEST_ORDER_PER_PLACE = 4;
+/** Longer names of members are quoted each time. */
+const LARGEST_QUOTED_KEY = 64;
 const FIRST_ROOM = 64;
 const FIRST_ORDER = 32;
+
+const [OPEN, COMMA, COLON] = Array.from("{,:", (unit) => unit.charCodeAt(0)) as [number, number, number];
 
 const I32: ValType = { kind: "i32" };
 const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
@@ -94,6 +99,8 @@ export interface JsonPlainOperands extends JsonOutputOperands {
   readonly arrayIndex: FuncHandle;
   /** `(f64) -> string`. */
   readonly numberToString: FuncHandle;
+  /** `(key) -> i32`: the hash of a property key, never 0. */
+  readonly hashKey: FuncHandle;
   readonly value: FuncHandle;
   readonly object: FuncHandle;
 }
@@ -104,6 +111,15 @@ const hasToJson = (d: JsonPlainOperands): NeutralInstr[] => [
   call(d.findOwn),
   { op: "object.is_null" },
   { op: "i32.eqz" },
+];
+
+/** `[] -> [i32]`: whether the string `key` pushes is an array index. */
+const isIndex = (d: JsonPlainOperands, key: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...key,
+  { op: "value.from_object" },
+  call(d.arrayIndex),
+  i64Const(0n),
+  { op: "i64.ge_s" },
 ];
 
 /** Ends the writing where the text would get too long with the code units `more` pushes. */
@@ -214,7 +230,6 @@ const nested = (
   { out, depth, result }: { readonly out: number; readonly depth: number; readonly result: number },
   value: readonly NeutralInstr[],
 ): NeutralInstr[] => [
-  ...limitText(d, out, [n(0)]),
   get(out),
   ...value,
   get(depth),
@@ -225,6 +240,29 @@ const nested = (
   { op: "i32.eqz" },
   ifEmpty(answer(NOT_PLAIN)),
 ];
+
+/**
+ * The value of a member whose name is written from `start` on. Afterwards local `separator` has the unit that comes before
+ * the next one. A value without a text takes the name back.
+ */
+const memberValue = (
+  d: JsonPlainOperands,
+  at: Readonly<Record<"out" | "depth" | "start" | "separator" | "result", number>>,
+  value: readonly NeutralInstr[],
+): NeutralInstr[] => [
+  ...nested(d, at, value),
+  ...equals(at.result, WITHOUT_TEXT),
+  ifEmpty<NeutralInstr>(writeOutputField(d, at.out, "length", [get(at.start)]), [n(COMMA), set(at.separator)]),
+];
+
+/** `[] -> [i32]`: the end of an object whose next member would come after the unit in `separator`. */
+const closeObject = (d: JsonPlainOperands, out: number, separator: number): NeutralInstr[] => [
+  ...equals(separator, OPEN),
+  ifEmpty(units(d, out, "{}"), units(d, out, "}")),
+  n(WRITTEN),
+];
+/** `(output, separator) -> i32`: {@link closeObject} as a function, for a record. */
+export const buildJsonClose = (d: JsonPlainOperands): Definition => ({ locals: [], body: closeObject(d, 0, 1) });
 
 /** `(output, array, depth) -> i32`: a dense array without holes. */
 export function buildJsonArray(d: JsonPlainOperands, { types, prototype }: JsonArrayOperands): Definition {
@@ -261,6 +299,7 @@ export function buildJsonArray(d: JsonPlainOperands, { types, prototype }: JsonA
             body: [
               get(index),
               ifEmpty(units(d, out, ",")),
+              ...limitText(d, out, [n(0)]),
               ...nested(d, { out, depth, result }, [
                 get(elements),
                 get(index),
@@ -361,7 +400,10 @@ function entryOrder(
 
 const INTEGRITY = flags.nonExtensible | flags.sealed | flags.frozen;
 
-/** `(output, object, depth) -> i32`: an ordinary object whose enumerable properties are data properties with names. */
+/**
+ * `(output, object, depth) -> i32`: an ordinary object whose enumerable properties are data properties with names. The
+ * objects with fixed fields have a way of their own in front of this one (`wide-record-json.ts`).
+ */
 export function buildJsonObject(d: JsonPlainOperands): Definition {
   const [out, value, depth] = [0, 1, 2];
   const { at, locals } = localSlotTable(3, {
@@ -378,15 +420,8 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
     separator: i32Local("separator"),
     result: i32Local("result"),
   });
-  const field = (name: keyof typeof PROP_ENTRY_FIELD) => entryField(d, at.entry, name);
   const order = entryOrder(d, out, at);
-  const key: NeutralInstr[] = [...field("key"), objectAs(d.strings.anyStrTypeIdx)];
-  const plain: NeutralInstr[] = [
-    ...endWhere([get(at.object), recordGet(d.objectTypeIdx, OBJECT_FIELD.flags), n(~INTEGRITY), { op: "i32.and" }]),
-    ...endWhere([...inheritsFrom(d, at.object, d.objectPrototype), { op: "i32.eqz" }]),
-    ...d.wrapperTypes.flatMap((type) => endWhere([get(value), objectIs(type)])),
-    ...endWhere([get(at.object), { op: "object.non_null" }, ...hasToJson(d)]),
-  ];
+  const key: NeutralInstr[] = [...entryField(d, at.entry, "key"), objectAs(d.strings.anyStrTypeIdx)];
   const writeEntry: NeutralInstr[] = [
     get(at.map),
     get(at.cursor),
@@ -394,17 +429,21 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
     { op: "i32.sub" },
     { op: "sequence.get", type: d.mapTypeIdx },
     set(at.entry),
-    // Index keys come first, in the order of their numbers.
-    ...endWhere([...key, { op: "value.from_object" }, call(d.arrayIndex), i64Const(0n), { op: "i64.ge_s" }]),
     ...outputField(d, out, "length"),
     set(at.start),
-    ...quoted(d, out, key, [get(at.separator), n(":".charCodeAt(0))]),
-    ...nested(d, { out, depth, result: at.result }, field("value")),
-    ...equals(at.result, WITHOUT_TEXT),
-    ifEmpty<NeutralInstr>(writeOutputField(d, out, "length", [get(at.start)]), [
-      n(",".charCodeAt(0)),
-      set(at.separator),
-    ]),
+    ...quoted(d, out, key, [get(at.separator), n(COLON)]),
+    // Index keys come first, in the order of their numbers. They start with a digit, which stands behind the quote now.
+    ...outputField(d, out, "data"),
+    get(at.start),
+    n(2),
+    { op: "i32.add" },
+    { op: "sequence.get_unsigned", type: d.strings.nativeStrDataTypeIdx },
+    n("0".charCodeAt(0)),
+    { op: "i32.sub" },
+    n(10),
+    { op: "i32.lt_u" },
+    ifEmpty(endWhere(isIndex(d, key))),
+    ...memberValue(d, { out, depth, ...at }, entryField(d, at.entry, "value")),
   ];
   return {
     locals,
@@ -412,7 +451,10 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
       get(value),
       objectAs(d.objectTypeIdx),
       set(at.object),
-      ...plain,
+      ...endWhere([get(at.object), recordGet(d.objectTypeIdx, OBJECT_FIELD.flags), n(~INTEGRITY), { op: "i32.and" }]),
+      ...endWhere([...inheritsFrom(d, at.object, d.objectPrototype), { op: "i32.eqz" }]),
+      ...d.wrapperTypes.flatMap((type) => endWhere([get(value), objectIs(type)])),
+      ...endWhere([get(at.object), { op: "object.non_null" }, ...hasToJson(d)]),
       get(at.object),
       recordGet(d.objectTypeIdx, OBJECT_FIELD.props),
       tee(at.map),
@@ -424,7 +466,7 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
         at,
         order.list,
       ),
-      n("{".charCodeAt(0)),
+      n(OPEN),
       set(at.separator),
       get(at.base),
       set(at.place),
@@ -440,10 +482,160 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
           ifEmpty(writeEntry),
         ],
       }),
-      ...equals(at.separator, "{".charCodeAt(0)),
-      ifEmpty(units(d, out, "{}"), units(d, out, "}")),
       ...writeOutputField(d, out, "top", [get(at.base)]),
-      n(WRITTEN),
+      ...closeObject(d, out, at.separator),
+    ],
+  };
+}
+
+const newOutput = (d: JsonPlainOperands): NeutralInstr[] => [
+  n(FIRST_ROOM),
+  { op: "sequence.new_default", type: d.strings.nativeStrDataTypeIdx },
+  n(0),
+  n(FIRST_ORDER),
+  { op: "sequence.new_default", type: d.order },
+  n(0),
+  { op: "record.new", type: d.output },
+];
+
+/** The text that was written, as a string. `data` is a local to work with. */
+function outputText(d: JsonPlainOperands, out: number, data: number): NeutralInstr[] {
+  const { nativeStrTypeIdx, nativeStrDataTypeIdx: type } = d.strings;
+  const length = outputField(d, out, "length");
+  return [
+    ...outputField(d, out, "data"),
+    set(data),
+    // A short text does not keep a buffer that is mostly empty.
+    ...length,
+    n(1),
+    { op: "i32.shl" },
+    get(data),
+    { op: "sequence.length" },
+    { op: "i32.lt_u" },
+    ifEmpty<NeutralInstr>([
+      ...length,
+      { op: "sequence.new_default", type },
+      tee(data),
+      n(0),
+      ...outputField(d, out, "data"),
+      n(0),
+      ...length,
+      { op: "sequence.copy", to: type, from: type },
+    ]),
+    ...length,
+    n(0),
+    get(data),
+    { op: "object.non_null" },
+    { op: "record.new", type: nativeStrTypeIdx },
+  ];
+}
+
+/** `(output, text, separator) -> i32`: writes the quoted name `text` of a member and answers where that starts. */
+export function buildJsonMemberName(d: JsonPlainOperands): Definition {
+  const [out, name, separator] = [0, 1, 2];
+  const { nativeStrTypeIdx, nativeStrDataTypeIdx: type } = d.strings;
+  const { at, locals } = localSlotTable(3, {
+    from: { name: "from", type: nullableRef(type) },
+    to: { name: "to", type: nullableRef(type) },
+    count: i32Local("count"),
+    start: i32Local("start"),
+    w: i32Local("w"),
+    i: i32Local("i"),
+  });
+  return {
+    locals,
+    body: [
+      get(name),
+      recordGet(nativeStrTypeIdx, NATIVE_STR_FIELD_DATA),
+      set(at.from),
+      get(name),
+      recordGet(nativeStrTypeIdx, NATIVE_STR_FIELD_LEN),
+      set(at.count),
+      get(out),
+      get(at.count),
+      n(1),
+      { op: "i32.add" },
+      call(d.room),
+      tee(at.to),
+      ...outputField(d, out, "length"),
+      tee(at.start),
+      get(separator),
+      { op: "sequence.set", type },
+      get(at.start),
+      n(1),
+      { op: "i32.add" },
+      set(at.w),
+      ...counterLoopInstrs<NeutralInstr>({
+        i: at.i,
+        bound: [get(at.count)],
+        body: [
+          get(at.to),
+          get(at.w),
+          get(at.from),
+          get(at.i),
+          { op: "sequence.get_unsigned", type },
+          { op: "sequence.set", type },
+          ...increment(at.w),
+        ],
+      }),
+      ...writeOutputField(d, out, "length", [get(at.w)]),
+      get(at.start),
+    ],
+  };
+}
+
+/** `(output, value, depth, start, separator) -> i32`: {@link memberValue} as a function, for a member of a record. */
+export function buildJsonMemberValue(d: JsonPlainOperands): Definition {
+  const [out, value, depth, start, separator] = [0, 1, 2, 3, 4];
+  const result = 5;
+  return {
+    locals: [i32Local("result")],
+    body: [
+      ...limitText(d, out, [n(0)]),
+      ...memberValue(d, { out, depth, start, separator, result }, [get(value)]),
+      get(separator),
+    ],
+  };
+}
+
+/**
+ * `(key) -> string or null`: the quoted name and the colon of the members with this key. Null where such a member does
+ * not stand where it came or can give its object a `toJSON`, and for long names.
+ */
+export function buildJsonQuotedKey(d: JsonPlainOperands): Definition {
+  const [key, out, data] = [0, 1, 2];
+  const none: NeutralInstr[] = [objectNull(d.strings.nativeStrTypeIdx), { op: "return" }];
+  const text: NeutralInstr[] = [get(key), objectAs(d.strings.anyStrTypeIdx)];
+  const hashOf = (pushed: readonly NeutralInstr[]): NeutralInstr[] => [...pushed, call(d.hashKey)];
+  return {
+    locals: [
+      { name: "out", type: nullableRef(d.output) },
+      { name: "data", type: nullableRef(d.strings.nativeStrDataTypeIdx) },
+    ],
+    body: [
+      get(key),
+      objectIs(d.strings.anyStrTypeIdx),
+      { op: "i32.eqz" },
+      ifEmpty(none),
+      ...text,
+      recordGet(d.strings.anyStrTypeIdx, NATIVE_STR_FIELD_LEN),
+      n(LARGEST_QUOTED_KEY),
+      { op: "i32.gt_u" },
+      ifEmpty(none),
+      ...isIndex(d, text),
+      ifEmpty(none),
+      // Another key with the same hash goes the longer way for nothing.
+      ...hashOf([get(key), { op: "value.from_object" }]),
+      ...hashOf(d.toJsonKey),
+      { op: "i32.eq" },
+      ifEmpty(none),
+      ...newOutput(d),
+      tee(out),
+      ...text,
+      n(0),
+      n(COLON),
+      call(d.string),
+      ...outputText(d, out, data),
     ],
   };
 }
@@ -451,13 +643,11 @@ export function buildJsonObject(d: JsonPlainOperands): Definition {
 /** `(value) -> string or null`: the JSON text of plain data. */
 export function buildJsonPlainText(d: JsonPlainOperands): Definition {
   const value = 0;
-  const { nativeStrTypeIdx, nativeStrDataTypeIdx: type } = d.strings;
   const { at, locals } = localSlotTable(1, {
     out: { name: "out", type: nullableRef(d.output) },
-    data: { name: "data", type: nullableRef(type) },
+    data: { name: "data", type: nullableRef(d.strings.nativeStrDataTypeIdx) },
   });
   const notPlain: NeutralInstr[] = [{ op: "value.null" }, { op: "return" }];
-  const length = outputField(d, at.out, "length");
   const mayInheritToJson = (prototype: readonly NeutralInstr[]): NeutralInstr[] => [
     ...prototype,
     ...asOrdinaryObject(d.objectTypeIdx),
@@ -487,13 +677,7 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
       ...d.ensureRealm,
       ...mayInheritToJson(d.objectPrototype),
       ...(d.arrays ? arrayPrototype(d.arrays) : []),
-      n(FIRST_ROOM),
-      { op: "sequence.new_default", type },
-      n(0),
-      n(FIRST_ORDER),
-      { op: "sequence.new_default", type: d.order },
-      n(0),
-      { op: "record.new", type: d.output },
+      ...newOutput(d),
       tee(at.out),
       { op: "object.non_null" },
       get(value),
@@ -503,30 +687,7 @@ export function buildJsonPlainText(d: JsonPlainOperands): Definition {
       n(WRITTEN),
       { op: "i32.ne" },
       ifEmpty(notPlain),
-      ...outputField(d, at.out, "data"),
-      set(at.data),
-      // A short text does not keep a buffer that is mostly empty.
-      ...length,
-      n(1),
-      { op: "i32.shl" },
-      get(at.data),
-      { op: "sequence.length" },
-      { op: "i32.lt_u" },
-      ifEmpty<NeutralInstr>([
-        ...length,
-        { op: "sequence.new_default", type },
-        tee(at.data),
-        n(0),
-        ...outputField(d, at.out, "data"),
-        n(0),
-        ...length,
-        { op: "sequence.copy", to: type, from: type },
-      ]),
-      ...length,
-      n(0),
-      get(at.data),
-      { op: "object.non_null" },
-      { op: "record.new", type: nativeStrTypeIdx },
+      ...outputText(d, at.out, at.data),
       { op: "value.from_object" },
     ],
   };

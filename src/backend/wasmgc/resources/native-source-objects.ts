@@ -1359,6 +1359,10 @@ export const nativeJsonParserObjects = (
   return json?.findsLiterals ? { create: json.f.object, define: json.f.define } : undefined;
 };
 
+/** (#10772) How the writer of plain data asks for the members of an object, and what a record's own way needs for them. */
+export const nativeJsonWriterObjects = (tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) =>
+  requireOwner(tx, pack).jsonPlain?.functions;
+
 /** The function of an own helper, where a served adapter lists it. */
 export function nativeSourceObjectHelper(
   tx: PhysicalModuleReservations,
