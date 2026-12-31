@@ -95,3 +95,87 @@ node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integr
   residual includes startup, harness and output, plus imports for JS.
   `peakKiB` reports peak RSS on native and Node. `endKiB` is an RSS snapshot
   on Node and Bun after the timed calls. Compare like memory metrics only.
+
+## Measure the field order separately from LLVM training
+
+Field training ranks eligible own properties by observed successful reads.
+LLVM training uses execution counts to optimize the native code. These are
+independent choices. Build all four variants from one clean commit on the
+same machine. Keep each directory so an expensive ranking pass can be reused.
+
+```sh
+driver=benchmarks/typescript-check-emit/run.mjs
+node --max-old-space-size=12288 --import tsx "$driver" rank .tmp/ts-fields
+node --max-old-space-size=12288 --import tsx "$driver" build .tmp/ts-static
+node --max-old-space-size=12288 --import tsx "$driver" build .tmp/ts-ranked .tmp/ts-fields
+node "$driver" compare .tmp/ts-field-report .tmp/ts-static .tmp/ts-ranked
+```
+
+The first command compiles an instrumented Linear module and takes a snapshot
+after one complete checker run, before the driver reads back the result. It
+then verifies every UTF-16 code unit. The third command verifies the training
+module hash, compiler commit, driver files and host, repeats the run and
+requires exactly the saved ranking. Only the resulting names are supplied to
+the new compile. The compiler checks field eligibility again. A missing or
+empty profile fails the ranking step. Measured modules must have no field
+counter exports.
+
+Each build produces a plain executable and one trained with LLVM. The ranking
+run is a separate build cost. Its time and module size appear in
+`fields.json` and in the ranked build's `training` record. Charge this cost
+once for a fresh ranked build. Keep the two LLVM variants separate when
+comparing the effect of field order. Both training passes exercise the
+benchmark input, so this measures repeated use of that workload.
+
+For a small integration check use `fixture-rank .tmp/fields-small` and
+`fixture .tmp/check-small .tmp/fields-small` with the same Node options.
+The fixture changes a property into a getter and still returns the original
+four-code-unit answer. It is rejected by `compare`.
+
+## Compile independent LLVM units together
+
+Set `JS2_LLVM_JOBS` to a positive integer on the `build` or `fixture`
+command. The default remains the synchronous driver. Older compiler
+revisions support only that default. The opt-in mode uses the bounded
+native scheduler and records the requested limit in `native.requestedJobs`.
+The scheduler limits concurrency to the available processors. For example,
+after collecting the ranking above, run
+
+```sh
+JS2_LLVM_JOBS=2 node --max-old-space-size=12288 --import tsx "$driver" build .tmp/ts-two .tmp/ts-fields
+```
+
+Compare with the serial build using the same profile. Check the Wasm hash,
+LLVM inputs, tool version and complete answer before interpreting the
+timings. The job limit applies within each LLVM stage. The two executables
+share the same program order and the same prebuilt objects for large bodies.
+Their compilation and timing are separate. More jobs can increase peak
+memory. Keep the measurement machine idle for the comparison.
+
+## Retry after an interrupted native build
+
+A fresh `build` always compiles the program. It writes `checkpoint.json`
+beside `raw.wasm` after validating the Linear module and before invoking
+LLVM. If the native build fails, wait for the process to exit and use a
+**new** output directory. For a ranked build, supply the original ranking
+directory again. For example, choose the matching retry below.
+
+```sh
+node --max-old-space-size=12288 --import tsx "$driver" resume .tmp/static-retry .tmp/ts-static
+node --max-old-space-size=12288 --import tsx "$driver" resume .tmp/ranked-retry .tmp/ts-ranked .tmp/ts-fields
+```
+
+Use `fixture-resume` with the same arguments for the small fixture. Keep
+the checkout, dependencies, host, Node and clang unchanged. The retry
+replays any field training and checks the compiler commit, benchmark files,
+resolved worker input including options, reference answer, module bytes
+and recorded timings. It repeats the full Wasm checks, then builds and
+checks both executables from scratch. No partial native output is reused.
+Only trusted local files may be used. The checks detect accidental changes.
+
+`build.json` retains the original graph and compile times. On a retry,
+`resume.from` identifies the source directory and `resume.validationMs`
+covers resolving the graph through saving the rechecked module. It excludes
+the reference run and field replay. Use the finished directory with
+`compare` as usual. A lone module, ranking, incomplete checkpoint or
+successful build cannot be resumed.

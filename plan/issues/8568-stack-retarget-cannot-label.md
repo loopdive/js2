@@ -1,10 +1,11 @@
 ---
 id: 8568
 title: "The workflow that retargets stacked PRs fails with 403 when it sets its label"
-status: ready
+status: done
 sprint: Backlog
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-31
+completed: 2026-12-31
 priority: high
 horizon: s
 feasibility: medium
@@ -43,3 +44,21 @@ shortly before; whether it worked until then has not been checked.
 - List open PRs whose base is a merged branch, and move those that are left.
 
 Done when a merged parent moves a child without help.
+
+## Result
+
+Two faults. Of the seven failed runs from 2026-12-29 to 2026-12-31, four ended in the 403 and three in the second one.
+
+1. **Permission.** The workflow now also grants `pull-requests: write`. `auto-park-merge-group-failures.yml` labels PRs with
+   `GITHUB_TOKEN` through the same endpoint and has both permissions. The App token was not used instead, because the job
+   `release-pending`, which takes the label off, has none, and minting one there would hand the App's key to a second job.
+2. **A parent that moved on.** The script demanded that the child's base SHA equal the parent's merged head. GitHub does not
+   move that SHA when the parent advances, and the queue's refresh merges main into every parent that falls behind, so a
+   refreshed parent always lost its children (10277, 10389, 10400). The script now demands that this base SHA is an
+   ancestor of both the parent's merged head and the child's head. All three cases satisfy that; a reused branch name and a
+   parent landed by squash are still refused, as the self-check shows.
+
+- `tests/issue-7917-no-pull-request-target.test.ts` fails if a permission goes, `--self-check` covers the second fault.
+- Moved by hand on 2026-12-31: 10402, 10400, 10389, 10371 and 10368, whose parents had landed hours before.
+- A PR cannot test the permission, because only the `closed` event of a merged parent uses it. The next stack that lands is
+  the proof.

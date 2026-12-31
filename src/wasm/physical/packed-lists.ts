@@ -3,6 +3,7 @@
 // (#10173) For steps on code in columns that give a changed list a new number. What else holds the old list, such as
 // another function, keeps it.
 
+import type { SourcePos } from "../model/instructions.js";
 import type { CodeEntry, PackedCode } from "./packed-code.js";
 
 export function writtenLocal(code: PackedCode, row: number): number | undefined {
@@ -27,6 +28,30 @@ export function localsWrittenIn(code: PackedCode): (list: number) => readonly nu
     }
     return locals;
   };
+}
+
+/**
+ * Whether `list` can read the value that `local` has before it. A nested write cannot initialize a sibling or enclosing
+ * continuation. A straight-line write kills the incoming value on every following path.
+ */
+export function readsIncoming(code: PackedCode, list: number, local: number): boolean {
+  const pending = new Set([list]);
+  for (const inner of pending)
+    for (let row = code.start(inner); row < code.end(inner); row++) {
+      if (code.isLocalAccess(row) && code.word(row, 0) === local) {
+        if (code.is(row, "local.get")) return true;
+        break;
+      }
+      for (const nested of code.nestedIn(row)) pending.add(nested);
+    }
+  return false;
+}
+
+/** The place that a call standing for the code of `list` comes from. */
+export function firstPosition(code: PackedCode, list: number): SourcePos | undefined {
+  let position: SourcePos | undefined;
+  code.walk(list, (row) => void (position ??= code.position(row)));
+  return position;
 }
 
 /** The rows from `from` to in front of `end`. */

@@ -15,15 +15,19 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { conversionsFrom, savedConversions, type Conversion } from "../analysis/counter-conversions.js";
 import { instructionsOf } from "../analysis/loop-constants.js";
-import { CopyBudget, sizeOf } from "../analysis/loop-copies.js";
+import { CopyBudget, valuesReadOutside, labelsSetIn, sizeOf } from "../analysis/loop-copies.js";
 import { outlives, slotsWrittenIn } from "../analysis/loop-slots.js";
-import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa } from "../analysis/slot-ssa.js";
+import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa, unguarded } from "../analysis/slot-ssa.js";
 import { stringFillOf } from "../analysis/string-fill.js";
-import { unprovenBoundsOf, type LoopContents, type UnprovenBounds } from "../analysis/unproven-bounds.js";
+import {
+  LIMITED_BY_OPERANDS,
+  unprovenBoundsOf,
+  type LoopContents,
+  type UnprovenBounds,
+} from "../analysis/unproven-bounds.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
-import { labelOf } from "../core/labels.js";
 import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrLabelId, type IrValueId } from "../core/nodes.js";
-import { readingOf, usersIn } from "../packed/reading.js";
+import { usersIn } from "../packed/reading.js";
 import { areFinite, areWhole, areWords, fitsString, type EmitCheck } from "./bound-checks.js";
 import { withChecks, type CheckedLoop, type UnprovenLoop } from "./checked-loop-copies.js";
 import { countInstrs } from "./inline-small.js";
@@ -33,6 +37,9 @@ const MAX_ROUNDS = 4;
 
 /** The instructions of the loops that are looked at in one function: each asks who reads what it writes. */
 const MAX_EXAMINED = 4000;
+
+/** How many parameters a check asks for beside the bounds. Each takes time in front of the loop. */
+const MAX_PARAMETERS = 2;
 
 type RangesOf = (fn: IrFunction) => IntegerRanges;
 
@@ -61,6 +68,15 @@ interface Trial extends Candidate, CheckedLoop {
 }
 
 const isServed = ({ conversions, saved }: Trial): boolean => saved === conversions.length;
+
+/** `trials`, each replaced by the one of `others` for the same loop where that saves more. */
+function moreSaving(trials: readonly Trial[], others: readonly Trial[]): readonly Trial[] {
+  const byLoop = new Map(others.map((other) => [other.loop, other]));
+  return trials.map((trial) => {
+    const other = byLoop.get(trial.loop);
+    return other && other.saved > trial.saved ? other : trial;
+  });
+}
 
 class LoopChoice {
   private readonly ranges: IntegerRanges;
@@ -103,36 +119,63 @@ class LoopChoice {
   }
 
   /**
-   * Each of `loops` with the check that saves more. Prefer the less restrictive test on a tie. Try
-   * integer offsets only for conversions left over after both checks of the bounds alone.
+   * Each of `loops` with the check that saves more, and on a tie with the one that holds more often. What the bounds
+   * alone leave is tried with parameters too. A loop whose check fails has no integers at all, so one that has some
+   * already is not asked for small sizes as well.
    */
   private best(loops: readonly Candidate[]): readonly Trial[] {
     const finite = this.tried(loops, areFinite);
     if (finite.every(isServed)) return finite;
-    const whole = this.tried(loops, areWhole);
-    const best = finite.map((trial, index) => (whole[index]!.saved > trial.saved ? whole[index]! : trial));
-    const extra = best.flatMap((trial) => (isServed(trial) ? [] : this.withOffsets(trial)));
-    if (extra.length === 0) return best;
-    const words = new Map(this.tried(extra, areWords).map((trial) => [trial.loop, trial]));
-    return best.map((trial) => {
-      const checked = words.get(trial.loop);
-      return checked && checked.saved > trial.saved ? checked : trial;
-    });
+    const byBounds = moreSaving(finite, this.tried(loops, areWhole));
+    const unserved = byBounds.filter((trial) => !isServed(trial));
+    const byOffsets = moreSaving(byBounds, this.triedWith(unserved, this.offsetsIn, areWords));
+    const unsaved = byOffsets.filter(({ saved }) => saved === 0);
+    return moreSaving(byOffsets, this.triedWith(unsaved, this.factorsIn, areWhole));
   }
 
-  /** For (offset + i) & mask, checking i alone leaves a ToInt32 in every pass.
-   * Only consider parameters, which need no code moved out of the loop. */
-  private withOffsets(trial: Trial): Candidate[] {
-    const { bounds } = trial.unproven;
-    const checked = new Set(bounds);
-    for (const { value } of trial.conversions) {
-      const sum = this.ranges.defs.get(value);
-      if (sum?.kind !== "binary" || (sum.op !== "f64.add" && sum.op !== "f64.sub")) continue;
-      for (const operand of [sum.lhs, sum.rhs])
-        if (!this.ranges.rangeOf(operand) && this.fn.params.some((p) => p.value === operand)) checked.add(operand);
+  /** For (offset + i) & mask, checking i alone leaves a ToInt32 in every pass. */
+  private readonly offsetsIn = (index: IrValueId): readonly IrValueId[] => {
+    const sum = this.ranges.defs.get(index);
+    return sum?.kind === "binary" && (sum.op === "f64.add" || sum.op === "f64.sub") ? [sum.lhs, sum.rhs] : [];
+  };
+
+  /** For y * n + x with y below n - 1, checking that bound says nothing of n. */
+  private readonly factorsIn = (index: IrValueId): readonly IrValueId[] => {
+    const operands = new Set([this.throughSlot(index)]);
+    for (const value of operands) {
+      const def = this.ranges.rangeOf(value) ? undefined : this.ranges.defs.get(value);
+      if (def?.kind === "binary" && LIMITED_BY_OPERANDS.has(def.op))
+        operands.add(this.throughSlot(def.lhs)).add(this.throughSlot(def.rhs));
     }
-    if (checked.size === bounds.length || checked.size > bounds.length + 2) return [];
-    return [{ ...trial, unproven: { ...trial.unproven, bounds: [...checked] } }];
+    return [...operands];
+  };
+
+  /** Those of `loops` where `check` can also ask for parameters among the `operandsIn` an index: no code has to move for them. */
+  private triedWith(
+    loops: readonly Candidate[],
+    operandsIn: (index: IrValueId) => readonly IrValueId[],
+    check: EmitCheck,
+  ): readonly Trial[] {
+    const extended = loops.flatMap((loop) => {
+      const { bounds } = loop.unproven;
+      const operands = loop.conversions.flatMap(({ value }) => operandsIn(value));
+      const added = operands.filter((value) => this.isUnlimitedParameter(value));
+      const checked = [...new Set([...bounds, ...added])];
+      const isWorthIt = checked.length > bounds.length && checked.length <= bounds.length + MAX_PARAMETERS;
+      return isWorthIt ? [{ ...loop, unproven: { ...loop.unproven, bounds: checked } }] : [];
+    });
+    return extended.length > 0 ? this.tried(extended, check) : [];
+  }
+
+  private isUnlimitedParameter(value: IrValueId): boolean {
+    return !this.ranges.rangeOf(value) && this.fn.params.some((param) => param.value === value);
+  }
+
+  /** What `value` is a copy of, by way of a variable that has one definition here. */
+  private throughSlot(value: IrValueId): IrValueId {
+    const seen = this.ssa.reaching.get(value);
+    const source = seen && unguarded(seen);
+    return source?.kind === "write" ? this.throughSlot(source.write.value) : value;
   }
 
   private tried(loops: readonly Candidate[], check: EmitCheck): readonly Trial[] {
@@ -168,10 +211,11 @@ class LoopChoice {
     if (!new CopyBudget().allows(size) || !this.examined.take(size)) return undefined;
     const contents: LoopContents = { loop, inside: instructionsOf(loop), written: slotsWrittenIn(loop) };
     const unproven = unprovenBoundsOf(contents, this.ranges);
-    if (!unproven || this.isUsedOutside(contents, unproven)) return undefined;
+    if (!unproven || valuesReadOutside(this.fn, contents.inside, new Set(unproven.computations)).length > 0)
+      return undefined;
     const conversions = conversionsFrom(unproven.counters.keys(), [...contents.inside]);
     if (conversions.length === 0) return undefined;
-    const labels = labelsIn(contents);
+    const labels = labelsSetIn(contents.inside);
     // A handler or a `finally` runs before the copy could hand a variable of its own on.
     const keepsShared = isInTry || leavesThroughFinally(contents, labels);
     return { loop, unproven, conversions, labels, isInTry, variables: this.variablesOf(contents, keepsShared) };
@@ -184,19 +228,6 @@ class LoopChoice {
     const variables = plain.map((slot) => [slot, outlives(slot, loop, inside, this.fn, this.ssa)] as const);
     return new Map(variables.filter(([, isHandedBack]) => !(isHandedBack && keepsShared)));
   }
-
-  /**
-   * Whether code behind a loop uses a value from inside it, which only one of the copies would define: the condition
-   * runs in any case, so that code may read what it computed. The computations of the bounds leave the loop.
-   */
-  private isUsedOutside({ inside }: LoopContents, { computations }: UnprovenBounds): boolean {
-    const { users, isPassedOn } = usersIn(this.fn);
-    const { sources } = readingOf(this.fn);
-    const isRead = (value: IrValueId): boolean =>
-      isPassedOn[value] === 1 || [...users.of(value)].some((user) => !inside.has(sources[user]!));
-    const moved = new Set(computations);
-    return [...inside].some((instr) => instr.result !== null && !moved.has(instr) && isRead(instr.result));
-  }
 }
 
 /** Whether a jump out of a loop may pass a `finally` in it, which can still write a variable. */
@@ -205,10 +236,4 @@ function leavesThroughFinally({ inside }: LoopContents, labels: ReadonlySet<IrLa
   return [...inside].some(
     (instr) => instr.kind === "try" && instr.finallyBody !== undefined && [...instructionsOf(instr)].some(isWayOut),
   );
-}
-
-/** The labels that a loop sets. */
-function labelsIn({ inside }: LoopContents): ReadonlySet<IrLabelId> {
-  const setting = [...inside].filter(({ kind }) => kind !== "br.label");
-  return new Set(setting.flatMap((instr) => labelOf(instr) ?? []));
 }

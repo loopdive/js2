@@ -2,7 +2,7 @@
 /**
  * (#9027) What a build prefers where speed costs size, or (#9354) the build's own time: `CompileOptions.prefer`.
  *
- * This is the one place that says how much a build spends on second versions of its code. A pass that adds one takes its
+ * This is the one place that says how much a build spends on second versions of its code and on its analysis. Each takes its
  * limit from {@link BuildLimits}; the issue has the size and the time measured for each value.
  */
 export type BuildPreference = "fast" | "compact" | "quick-build";
@@ -38,6 +38,10 @@ export interface BuildLimits {
    * ones that its results depend on always run: dead-code elimination, realm copies and proper tail calls.
    */
   readonly optimizes: boolean;
+  /**
+   * (#9445, #10686) How many calls an analysis of the types follows before the build does without what it finds. The
+   * types of the exports are the interface of the module, so their analysis has the same limit in every build. */
+  readonly analyzedCalls: number;
   /** Whether a loop over numbers may run several iterations at once, beside the loop for the rest. */
   readonly groupsIterations: boolean;
   /** Whether a loop whose bounds may be any number runs in one of two copies, by a check of them in front (#9659). */
@@ -61,6 +65,9 @@ export interface BuildLimits {
 /** 20 is Binaryen's own default. */
 const BALANCED: BuildLimits = Object.freeze({
   optimizes: true,
+  // (#9554) Of 800 files in npm packages, analysed on their own on 2026-12-26, none took over 730,000 calls, and Acorn's
+  // module 620,000 in two seconds. A program takes fewer: Octane's up to 6,000, and Acorn 31,000 (#9445).
+  analyzedCalls: 2_000_000,
   groupsIterations: true,
   checksLoopBounds: true,
   recursionLevels: 3,
@@ -85,7 +92,7 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
     hintsBranches: false,
     fillsInliningBudget: false,
   }),
-  "quick-build": Object.freeze({ ...BALANCED, optimizes: false }),
+  "quick-build": Object.freeze({ ...BALANCED, optimizes: false, analyzedCalls: 20_000 }),
 });
 
 export const BUILD_PREFERENCES = Object.keys(LIMITS) as readonly BuildPreference[];

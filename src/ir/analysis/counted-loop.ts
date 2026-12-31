@@ -13,8 +13,8 @@ export interface CountedLoop {
   /** (#9566) A loop that starts where its function is told to has the least such number here. */
   readonly first: number;
   /**
-   * The greatest value the condition accepts, when it is a constant; otherwise the bound is a vector's length, or what
-   * the function is told.
+   * The greatest value the condition accepts, when it is a constant; otherwise the bound is a vector's length, what the
+   * function is told, or (#10685) what a check in front of the loop has found to be far enough below 2^31.
    */
   readonly last: number | undefined;
   /** (#9566) No iteration reads or stores an element that another one stores. */
@@ -37,7 +37,7 @@ export function countedLoopOf(loop: IrInstrForLoop, facts: SlotFacts): CountedLo
   const converted = facts.defs.get(range.bound);
   const length =
     converted?.kind === "unary" && converted.op === "i32.trunc_sat_f64_s" ? facts.defs.get(converted.rand) : converted;
-  if (bound === undefined && (inclusive || length?.kind !== "vec.len")) return undefined;
+  if (bound === undefined && !loop.isChecked && (inclusive || length?.kind !== "vec.len")) return undefined;
   const first = range.first.kind === "write" ? constant(range.first.write.value) : undefined;
   if (first === undefined) return undefined;
   return { slot, header, step, first, last: bound === undefined || inclusive ? bound : bound - 1 };
@@ -46,7 +46,7 @@ export function countedLoopOf(loop: IrInstrForLoop, facts: SlotFacts): CountedLo
 /** The counter reaches a full group, and counting one group past the start or the bound does not wrap. */
 export function hasFullGroup({ first, last, step }: CountedLoop, copies: number): boolean {
   const group = copies * step;
-  // The bound is a length: an array of nearly 2^31 numbers would take 16 GB.
+  // The bound is a length, and an array of nearly 2^31 numbers would take 16 GB, or a check has asked for as much.
   if (last === undefined) return group < 2 ** 16 && first + group < 2 ** 31;
   return last + group < 2 ** 31 && first + group - step <= last;
 }

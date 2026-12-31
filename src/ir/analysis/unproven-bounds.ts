@@ -29,7 +29,7 @@ export interface UnprovenBounds {
 const MAX_COMPUTATIONS = 8;
 
 /** What has a limit as soon as both operands have one, by `CheckedMagnitudes`. */
-const LIMITED_BY_OPERANDS: ReadonlySet<string> = new Set(["f64.add", "f64.sub", "f64.mul"]);
+export const LIMITED_BY_OPERANDS: ReadonlySet<string> = new Set(["f64.add", "f64.sub", "f64.mul"]);
 
 /** `undefined` for a loop without a number that a check could ask for. */
 export function unprovenBoundsOf(contents: LoopContents, ranges: IntegerRanges): UnprovenBounds | undefined {

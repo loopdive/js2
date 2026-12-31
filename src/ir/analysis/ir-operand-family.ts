@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// The operand family of a value from-ast lowered.
+// The operand family, and the JavaScript type, of a value from-ast lowered.
+import type { JsTag } from "../../checker/oracle.js";
 import { isCommaExpression, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { asVal, irTypeIsBoolean, type IrType } from "../core/types.js";
 import { expressionIsDefinitelyBoolean } from "../numeric/definitely-boolean-expression.js";
+import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { OperandFamily } from "./operand-admissibility.js";
 
 /**
@@ -49,6 +51,14 @@ export function irOperandFamily(t: IrType, operand: ts.Expression): OperandFamil
     default:
       return "other";
   }
+}
+
+/** The JavaScript type that a lowered value has for certain: a scalar's, or that of a dynamic value known as an object. */
+export function loweredJsType(type: IrType): JsTag | undefined {
+  if (type.kind === "dynamic") return type.tag === JS_TAG_IDS.Object ? "object" : undefined;
+  const scalar = asVal(type);
+  if (scalar?.kind === "i32" && scalar.boolean) return "boolean";
+  return scalar?.kind === "f64" || scalar?.kind === "i32" ? "number" : undefined;
 }
 
 /** A value `void x` (through parens, #7515 TS wrappers, a comma's right side): the f64 NaN sentinel for `undefined`. */

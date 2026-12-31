@@ -7,12 +7,12 @@ import { isDict, newDict, setItem } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { newList } from "./lists.js";
 import { emptyDictType, emptyListType } from "./empty-literals.js";
-import { lengthened, widest } from "./open-types.js";
-import { isOptional, withoutNothing } from "./optionals.js";
+import { lengthened } from "./open-types.js";
+import { isOptional, NONE, nothingOf, withoutNothing } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
-import { INTEGER, isList, listOf, OBJECT, type ValueType } from "./types.js";
+import { isList, listOf, type ValueType } from "./types.js";
 import { adapted, isAny, isUnion } from "./unions.js";
 
 /** What engines let one instruction take off the stack. */
@@ -57,11 +57,12 @@ export function typeOfOther(
   second: Expression,
   lower: (value: Expression) => PythonValue,
 ): ValueType | undefined {
-  const isOpen = (value: Expression): boolean => value.kind === "none" || isEmpty(value);
+  const isNone = (value: Expression): boolean => nothingOf(body, value) === NONE;
+  const isOpen = (value: Expression): boolean => isNone(value) || isEmpty(value);
   const [open, other] = isOpen(first) ? [first, second] : [second, first];
-  if (!isOpen(open) || other.kind === "none") return undefined;
+  if (!isOpen(open) || isNone(other)) return undefined;
   const type = typeBy(body, () => lower(other));
-  return open.kind !== "none" || isInstance(type) || isOptional(type) ? type : body.module.optionalOf(type);
+  return !isNone(open) || isInstance(type) || isOptional(type) ? type : body.module.optionalOf(type);
 }
 
 /** The one type for all lists and dictionaries that the program writes next to each other, whose elements can differ. */

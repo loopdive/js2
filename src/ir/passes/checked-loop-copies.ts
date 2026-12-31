@@ -35,6 +35,8 @@ export interface UnprovenLoop {
 export interface CheckedLoop extends UnprovenLoop {
   readonly check: EmitCheck;
   readonly fill?: StringFill;
+  /** The loops for which the check asks what {@link IrInstrForLoop.isChecked} says. */
+  readonly checked?: ReadonlySet<IrInstr>;
 }
 
 /** `fn` with each of `loops` in two copies. Without `allocations` it is only good for a look at its ranges. */
@@ -58,7 +60,7 @@ export function withChecks(fn: IrFunction, loops: readonly CheckedLoop[], alloca
 
 /** The check, and the copies behind it. The first one keeps the values of the loop. */
 function inTwoCopies(
-  { loop, unproven: { bounds, computations }, variables, labels, check, fill }: CheckedLoop,
+  { loop, unproven: { bounds, computations }, variables, labels, check, fill, checked }: CheckedLoop,
   second: SecondCopy,
   slots: IrSlotDef[],
   values: NewValues,
@@ -69,9 +71,15 @@ function inTwoCopies(
   const own = new OwnSlots(slots, "checked", () => values.next(), loop);
   for (const [slot, isHandedBack] of variables) own.add(slot, F64, isHandedBack);
   const run = (body: IrInstr) => onOwnSlots(renameInstrOperands(body, replaced), own, labels);
-  const first = fill ? fillString(fill, loop, bounds[0]!, values, run) : run(kept);
+  const first = fill ? fillString(fill, loop, bounds[0]!, values, run) : run(checked ? marked(kept, checked) : kept);
   out.push({ ...statementIf(cond, first, second.of(kept)), site: loop.site });
   return out;
+}
+
+/** `instr` with a mark at each `for` loop of `checked`: only those are counted by the passes behind. */
+function marked(instr: IrInstr, checked: ReadonlySet<IrInstr>): IrInstr {
+  const next = mapNestedBuffers(instr, (buffer) => mapArray(buffer, (nested) => marked(nested, checked)));
+  return next.kind === "for.loop" && checked.has(instr) ? { ...next, isChecked: true } : next;
 }
 
 /** `loop` on `own`, which hands its values back at each end of the loop. `labels` are the ones that the loop sets. */
