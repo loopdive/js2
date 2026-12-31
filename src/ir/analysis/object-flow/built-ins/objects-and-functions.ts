@@ -21,6 +21,7 @@ import {
   present,
   STRING,
   Reason,
+  type Type,
 } from "../known.js";
 import { textOfNames } from "../listed-names.js";
 import type { Machine } from "../machine.js";
@@ -38,6 +39,7 @@ import {
 import { sharedIn } from "../provenance.js";
 import { hasLayout } from "../conversions.js";
 import { ownDefinitions } from "../own-definitions.js";
+import { canNameSlot } from "../property-values.js";
 import { type Call, first, itself, type Row } from "./calls.js";
 
 const ACCESSORS: readonly Accessor[] = ["get", "set"];
@@ -46,7 +48,7 @@ const ACCESSORS: readonly Accessor[] = ["get", "set"];
 const forKeys = (path: string, call: Call, run: (key: Key) => void): void => keysOf(path, call, 1).forEach(run);
 
 /** The keys that an argument can spell. */
-export const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
+const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
   call.in.keysAt(call.in.isCalledDirectly(path, call) ? call.at : undefined, index, argument(call.args, index));
 
 /** A property of the first argument; the guard of an audit does not stand between a built-in function and another. */
@@ -80,9 +82,17 @@ function momentOf({ at, in: { machine } }: Call, target: Known): number {
 const offersAbove = (object: AbstractObject, name: string): boolean =>
   [...object.chain()].some((each) => each.offers(name));
 
+/**
+ * Whether a define gives `type` a property as a store does: a function, whose text nothing reads, and the prototype that
+ * it starts with, any, and (#9702) an object that has none by itself one that the file names.
+ */
+const getsAsProperty = (type: Type, key: Key): boolean =>
+  !hasLayout(type) ||
+  (typeof type !== "string" && !type.isIterable && !type.isBuiltIn && typeof key === "string" && canNameSlot(key));
+
 function defineProperty({ at, in: { machine } }: Call, { target, key, moment }: Defined, descriptor: Known): void {
-  // A function and the prototype that it starts with get the property as any other object does.
-  machine.list(join(keep(target, hasLayout), descriptor), "use by a define", at);
+  const others = keep(target, (type) => !getsAsProperty(type, key));
+  machine.list(join(others, descriptor), "use by a define", at);
   // A getter of the descriptor runs.
   for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
   machine.define(target, key, machine.stored(descriptor, "value", at));
@@ -95,6 +105,7 @@ function defineProperty({ at, in: { machine } }: Call, { target, key, moment }: 
     else {
       object.fix(key);
       object.definesItself(key, isCertain ? moment : AFTER_THE_FILE);
+      object.defineOnce(key, "several");
     }
   ACCESSORS.forEach((accessor, index) => machine.defineAccessor(target, key, accessor, present(given[index]!), at));
 }

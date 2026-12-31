@@ -39,7 +39,6 @@ import {
   type Arguments,
   argumentsFrom,
   canMeet,
-  canNameSlot,
   type Cell,
   type Code,
   INDEX,
@@ -58,7 +57,7 @@ import { holdsNumbers, isBuffer } from "./built-ins/buffers-and-views.js";
 import { COLLECTIONS } from "./built-ins/collections.js";
 import { type Constructor, constructorAt } from "./built-ins/constructors.js";
 import { ERROR_KINDS, ERRORS, fillThrown } from "./built-ins/errors.js";
-import { keysOf, OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
+import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
 import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
@@ -640,23 +639,8 @@ export class BuiltIns {
   }
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
-    const reason = `use by the built-in ${path}`;
-    if (this.#isPlainDefinition(path, self, args, at)) this.machine.list(argumentsFrom(args, 1), reason, at);
-    else this.machine.convert(convertedBy(path, self, args), reason, at, path);
+    this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at, path);
     this.machine.conversions.addOperands(joinedBy(path, self));
-  }
-
-  /**
-   * (#9702) Whether it only defines properties that the file names, of objects that have no others by themselves. What
-   * it takes out of the descriptor becomes a property, and no text or number.
-   */
-  #isPlainDefinition(path: string, self: Known, args: Arguments, at: ts.Node): boolean {
-    if (path !== "Object.defineProperty") return false;
-    const isPlain = ({ code, isIterable, isBuiltIn }: AbstractObject): boolean => !code && !isIterable && !isBuiltIn;
-    return (
-      keysOf(path, { self, args, at, in: this }, 1).every((key) => typeof key === "string" && canNameSlot(key)) &&
-      objectsOf(argument(args, 0)).every(isPlain)
-    );
   }
 
   /** A typed array does what an array does, where no table has another row for it. */
