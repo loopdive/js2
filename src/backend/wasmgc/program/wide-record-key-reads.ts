@@ -16,7 +16,6 @@ import { SIZED_COLLECTIONS, nativeCollectionMembers } from "../../../shared/cont
 import { guardLiveRecord } from "./record-table-reads.js";
 import { hashedKey, readBody } from "./wide-record-access.js";
 import { type WideLayout } from "./wide-record-layout.js";
-import { loadRow } from "./wide-record-values.js";
 import {
   cachedRows,
   type GeneralAccess,
@@ -46,7 +45,7 @@ function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, method = fa
     owner: { name: "wide", type: nullableRef(d.record) },
     shape: { name: "shape", type: nullableRef(d.shape) },
   });
-  const rows = cachedRows(d, KEY_PLACE, first + locals.length, at.shape);
+  const rows = cachedRows(d, KEY_PLACE, first + locals.length, at);
   return {
     name: method ? "__read_collection_method" : "__read_wide_key",
     typeIdx,
@@ -56,11 +55,7 @@ function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, method = fa
       table.body,
       block([
         ...loadWideRecord(d, at.owner, at.shape),
-        ...rows.tryRows([
-          ...loadRow(d, at.owner, [get(rows.row)]),
-          ...trainOwnRead(d, KEY_PLACE, OBJECT),
-          { op: "return" },
-        ]),
+        ...rows.access([...trainOwnRead(d, KEY_PLACE, OBJECT), { op: "return" }]),
       ]),
       get(OBJECT),
       get(KEY),
