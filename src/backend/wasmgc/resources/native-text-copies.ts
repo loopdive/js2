@@ -28,7 +28,7 @@ const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
 
 /** `(units, …more) -> result`: only a place for the body that the finished module gets. */
-const unitsHelper = (
+export const unitsHelper = (
   name: string,
   more: readonly ValType[],
   result?: { readonly type: ValType; readonly unused: NeutralInstr },
@@ -41,17 +41,21 @@ const unitsHelper = (
   body: () => ({ locals: [], body: result ? [result.unused] : [] }),
 });
 
-/** The string that is param 0 as a flat one in local 1, and the reads of its parts. */
-function flatString({ kernel, flatten }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
+/** The string that is param 0 as a flat one in the local at `index`, and the reads of its parts. */
+export function flatString(
+  { kernel, flatten }: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  index = 1,
+) {
   const { anyStrTypeIdx, nativeStrTypeIdx: type } = stringLayout(tx, kernel);
-  const field = (index: number): NeutralInstr[] => [
-    { op: "local.get", index: 1 },
-    { op: "record.get", type, field: index },
+  const field = (field: number): NeutralInstr[] => [
+    { op: "local.get", index },
+    { op: "record.get", type, field },
   ];
   const start = field(1);
   const open: NeutralInstr[] = [
     ...flattenStringParam(anyStrTypeIdx, flatten.flatten.handle),
-    { op: "local.set", index: 1 },
+    { op: "local.set", index },
   ];
   return {
     local: { name: "flat", type: { kind: "ref_null", typeIdx: type } } as const,
