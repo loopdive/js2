@@ -35,7 +35,7 @@ Acceptance: the same output as CPython 3.13 on both backends, with the order in 
 
 ## Result
 
-- `tests/fixtures/python/library.py` and 40 random programs with twelve calls each: the same as CPython 3.13 on both backends.
+- `tests/fixtures/python/library.py`, which `tests/issue-9491-python-frontend.test.ts` runs, `tests/issue-9621-python-library.test.ts` for the refusals, and 40 random programs with twelve calls each: the same as CPython 3.13 on both backends.
 - The review found that an exception in a key or a comparison did not end the iterator, that `iter()` of the sources ran at the call and not with the first value, and that each value cost time for every list in `merge(*runs)`. All three are fixed. 200,000 numbers from 3,000 lists take 59 ms on WasmGC and 51 ms on linear memory, in place of 3.5 and 2.8 s; CPython took 80 ms (local runs of 2026-12-31).
 - One difference is left and in the README: a key that raises `StopIteration`.
 - `merge(*runs)`, `product(*lists)` and `zip_longest(*lists)` take a list. `chain(*lists)` does not, as its type depends on how many there are; `chain.from_iterable(lists)` does.
