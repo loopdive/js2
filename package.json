@@ -101,6 +101,7 @@
     "test": "node node_modules/vitest/dist/cli.js run",
     "test:guard": "node scripts/run-guard-suite.mjs",
     "test:cpython": "node --max-old-space-size=6144 --import tsx scripts/check-cpython.mjs",
+    "test:cpython:aot": "node --max-old-space-size=6144 --import tsx scripts/check-cpython-aot.mjs",
     "test:changed-root": "sh scripts/hooks/changed-root-tests.sh",
     "test:watch": "node node_modules/vitest/dist/cli.js",
     "test:ir:alloc": "IR_VERIFY_ALLOC=1 node node_modules/vitest/dist/cli.js run tests/ir/alloc-registry.test.ts tests/ir/alloc-provenance.test.ts",

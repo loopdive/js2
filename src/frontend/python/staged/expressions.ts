@@ -1,8 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's expressions at compile time. */
+import { localNamespace } from "./closures.js";
+import { executeSource } from "./dynamic-source.js";
+import { parameterScope } from "./type-parameters.js";
+import { integer } from "./wide-integers.js";
 import { refuse } from "../diagnostics.js";
 import type { Expression, ExpressionOf, Node, Parameter } from "../syntax.js";
-import { attributeOf } from "./attributes.js";
+import { attributeIfAny, attributeOf } from "./attributes.js";
 import { exact } from "./arithmetic.js";
 import { chosen } from "./branches.js";
 import { comprehended } from "./comprehensions.js";
@@ -17,15 +21,17 @@ import { comparison, isKnownTrue, negation, operated, truth } from "./operators.
 import { calculated, negated } from "./scalars.js";
 import { Scope } from "./scope.js";
 import { assign } from "./targets.js";
-import { formatted, joined, reprOf, textOf } from "./text.js";
+import { asciiOf, formatted, joined, reprOf, textOf } from "./text.js";
 import {
   bool,
+  complex,
   bytes,
   Cells,
   DictObject,
   float,
   FunctionObject,
   int,
+  isComplex,
   isNumber,
   IteratorObject,
   type LaterList,
@@ -40,22 +46,51 @@ import {
   type Value,
 } from "./values.js";
 
-type Evaluate<K extends Expression["kind"]> = (run: Evaluator, scope: Scope, expression: ExpressionOf<K>) => Value;
+/** A suspended expression keeps prior operands outside Python's namespace. */
+export class Captured {
+  readonly kind = "name";
+  readonly name = "";
+  constructor(
+    readonly position: Node["position"],
+    readonly value: Value,
+  ) {}
+}
+type Evaluate<K extends Expression["kind"]> = (
+  run: Evaluator,
+  scope: Scope,
+  expression: ExpressionOf<K>,
+  discard?: boolean,
+) => Value;
 
 const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
-  int: (_, __, literal) => exact(literal.value, literal),
+  int: (_, __, literal) =>
+    literal.text && !Number.isSafeInteger(literal.value)
+      ? integer(BigInt(literal.text))
+      : exact(literal.value, literal),
+  imaginary: (_, __, { value }) => complex(0, value),
   float: (_, __, { value }) => float(value),
   bool: (_, __, { value }) => bool(value),
   none: () => NONE,
-  ellipsis: () => ({ kind: "ellipsis" }),
+  ellipsis: (run) => run.builtins.get("Ellipsis")!,
   bytes: (_, __, { value }) => bytes(value),
   str: (_, __, { value }) => str(value),
   name: (run, scope, at) => {
-    if (at.name === "super" && scope.method) return { kind: "builtin", name: "super", call: () => superOf(scope) };
+    if (at instanceof Captured) return at.value;
+    if (at.name === "super" && scope.method && !scope.find("super", at))
+      return {
+        kind: "builtin",
+        name: "super",
+        call: (args, site) =>
+          args.values.length || args.keywords.size
+            ? run.call(run.builtins.get("super")!, args, site)
+            : superOf(scope, site),
+      };
     return (
       scope.find(at.name, at) ??
-      run.builtins.get(at.name) ??
-      (isPythonBuiltin(at.name) ? refuse(`'${at.name}' is not supported here`, at) : undefined) ??
+      (scope.module.builtinDict?.cells ?? run.builtins).get(at.name) ??
+      (!scope.module.builtinDict && isPythonBuiltin(at.name)
+        ? refuse(`'${at.name}' is not supported here`, at)
+        : undefined) ??
       raise("NameError", `name '${at.name}' is not defined`, at)
     );
   },
@@ -72,8 +107,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       const name = key && evaluate(run, scope, key);
       const given = evaluate(run, scope, value);
       if (name) enter(dict, name, given, key!);
-      else if (given.kind === "dict") for (const [name, one] of given.entries()) enter(dict, name, one, at);
-      else refuse(`'**' of a ${typeName(given)} is not supported`, value);
+      else for (const [name, one] of mappingEntries(run, given, value)) enter(dict, name, one, at);
     }
     return dict;
   },
@@ -82,6 +116,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     assign(run, scope.function, target, given);
     return given;
   },
+  await: (_, __, at) => refuse("'await' outside resumable code", at),
   yield: (_, __, at) => refuse("'yield' is not supported here", at),
   starred: (_, __, at) => refuse("'*' is not supported here", at),
   slice: (run, scope, { start, stop, step }) => {
@@ -91,15 +126,42 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   comprehension: (run, scope, at) => comprehended(run, scope, at),
   lambda: (run, scope, { parameters, body, position }) =>
     functionOf(run, scope, "<lambda>", parameters, [{ kind: "return", value: body, position }], body),
-  format: (run, scope, { parts }) =>
-    joined(
+  format: (run, scope, at) => {
+    const { parts } = at;
+    if (at.template) {
+      const cls = run.importModule("_template", at).cells.get("Template")!;
+      return run.call(cls, { values: parts.map((part) => evaluate(run, scope, part)), keywords: new Map() }, at);
+    }
+    return joined(
       run,
-      parts.map((part) => textOf(run, evaluate(run, scope, part), part)),
-    ),
+      parts.map((part) => {
+        const value = evaluate(run, scope, part);
+        return value.kind === "instance" ? formatted(run, value, "", part) : textOf(run, value, part);
+      }),
+    );
+  },
   formatted: (run, scope, at) => {
     const given = evaluate(run, scope, at.value);
+    if (at.expressionText !== undefined) {
+      const cls = run.importModule("_template", at).cells.get("Interpolation")!;
+      const spec = evaluate(run, scope, at.spec);
+      return run.call(
+        cls,
+        {
+          values: [given, str(at.expressionText), at.conversion ? str(at.conversion) : NONE, spec],
+          keywords: new Map(),
+        },
+        at,
+      );
+    }
     const value =
-      at.conversion === "r" ? reprOf(run, given, at) : at.conversion === "s" ? textOf(run, given, at) : given;
+      at.conversion === "a"
+        ? asciiOf(run, given, at)
+        : at.conversion === "r"
+          ? reprOf(run, given, at)
+          : at.conversion === "s"
+            ? textOf(run, given, at)
+            : given;
     const spec = evaluate(run, scope, at.spec);
     return formatted(run, value, spec.kind === "str" ? spec.value : refuse("this format is not supported", at), at);
   },
@@ -164,24 +226,23 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     ),
   attribute: (run, scope, at) => attributeOf(run, evaluate(run, scope, at.object), at.name, at),
   index: (run, scope, at) => itemOf(run, evaluate(run, scope, at.object), evaluate(run, scope, at.index), at),
-  call: (run, scope, at) => {
+  call: (run, scope, at, discard) => {
     const callee = evaluate(run, scope, at.callee);
-    const values = valuesOf(run, scope, at.args);
-    const keywords = new Map<string, Value>();
-    for (const { name, value } of at.keywords) {
-      const given = evaluate(run, scope, value);
-      const named = (key: string, one: Value): void => {
-        if (keywords.has(key)) refuse(`the keyword argument '${key}' is given twice`, value);
-        keywords.set(key, one);
-      };
-      if (name !== undefined) named(name, given);
-      else if (given.kind === "dict")
-        for (const [key, one] of given.entries())
-          named(key.kind === "str" ? key.value : refuse("keywords must be strings", value), one);
-      else refuse(`'**' of a ${typeName(given)} is not supported`, value);
-    }
+    const { values, keywords } = argumentsOf(run, scope, at.args, at.keywords, callee);
     run.residual.position = run.lineOf(scope, at);
-    return run.call(callee, { values, keywords }, at);
+    if (!values.length && !keywords.size) {
+      if (callee === run.builtins.get("locals")) return localNamespace(scope);
+      if (callee === run.builtins.get("globals")) return scope.module.namespace;
+    }
+    if (values.length >= 1 && values.length <= 3) {
+      if (callee === run.builtins.get("eval") && !keywords.size)
+        return executeSource(run, scope, true, values, undefined, at);
+      if (callee === run.builtins.get("exec") && (!keywords.size || (keywords.size === 1 && keywords.has("closure"))))
+        return executeSource(run, scope, false, values, keywords.get("closure"), at);
+    }
+    if (callee === run.builtins.get("dir") && !values.length && !keywords.size)
+      return new ListObject([...scope.cells.keys()].sort().map(str));
+    return run.call(callee, { values, keywords }, at, discard);
   },
 };
 
@@ -194,6 +255,26 @@ function signed(
   at: Node,
   ofNumber: (value: Scalar) => Value | undefined,
 ): Value {
+  if (value.kind === "instance" && value.complexValue && !value.type.find(special)) value = value.complexValue;
+  if (
+    ["none", "str", "bytes", "list", "tuple", "dict", "bytearray", "range"].includes(value.kind) ||
+    (sign === "~" && value.kind === "float")
+  )
+    return raise("TypeError", `bad operand type for unary ${sign}: '${typeName(value)}'`, at);
+  if (isComplex(value)) {
+    if (sign === "+") return value;
+    if (sign !== "-") return raise("TypeError", "bad operand type for unary ~: 'complex'", at);
+    return value.kind === "complex"
+      ? complex(-value.real, -value.imag)
+      : {
+          kind: value.kind,
+          real: negated(run.residual, value.real, at),
+          imag: negated(run.residual, value.imag, at),
+        };
+  }
+  if (value.kind === "split integer")
+    return sign === "+" ? value : operated(run, "-", int(sign === "-" ? 0 : -1), value, at);
+  if (value.kind === "wide") return sign === "+" ? value : integer(sign === "-" ? -value.value : ~value.value);
   return (
     (isNumber(value) ? ofNumber(value) : run.special(value, special, [], at)) ??
     refuse(`'${sign}' of a ${typeName(value)} is not supported`, at)
@@ -212,11 +293,86 @@ function requireKnownIdentity(left: Value, right: Value, at: Node): void {
     refuse("whether these are the same object is not supported", at);
 }
 
-export const evaluate = (run: Evaluator, scope: Scope, expression: Expression): Value =>
-  (EVALUATE[expression.kind] as Evaluate<Expression["kind"]>)(run, scope, expression);
+export function evaluate(run: Evaluator, scope: Scope, expression: Expression, discard = false): Value {
+  // A completed expression replaces its operands on the Python value stack.
+  const base = run.operands?.length ?? 0;
+  const value = (EVALUATE[expression.kind] as Evaluate<Expression["kind"]>)(run, scope, expression, discard);
+  if (run.operands) {
+    run.operands.length = base;
+    if (
+      value.kind !== "int" &&
+      value.kind !== "float" &&
+      value.kind !== "bool" &&
+      value.kind !== "str" &&
+      value.kind !== "bytes" &&
+      value.kind !== "none"
+    )
+      run.operands.push(value);
+  }
+  return value;
+}
 
 export const truthOf = (run: Evaluator, scope: Scope, expression: Expression): Scalar =>
   truth(run, evaluate(run, scope, expression), expression);
+
+/** Evaluate the positional group first, then merge keyword sources in order. */
+export function argumentsOf(
+  run: Evaluator,
+  scope: Scope,
+  args: readonly Expression[],
+  named: ExpressionOf<"call">["keywords"],
+  callee?: Value,
+) {
+  const values = valuesOf(run, scope, args);
+  const keywords = new Map<string, Value>();
+  // The merge precedes the call's string-key check, even for repeated non-string keys.
+  let other: Set<string> | undefined;
+  for (const { name, value } of named) {
+    const given = evaluate(run, scope, value);
+    const add = (key: string, one: Value) => {
+      if (keywords.has(key)) duplicate(run, callee, key, value);
+      keywords.set(key, one);
+    };
+    if (name !== undefined) add(name, given);
+    else
+      for (const [key, one] of mappingEntries(run, given, value)) {
+        if (key.kind === "str") add(key.value, one);
+        else {
+          const id = keyName(key, value);
+          other ??= new Set();
+          if (other.has(id)) {
+            const text = textOf(run, key, value);
+            if (text.kind !== "str") refuse("a repeated keyword must be known", value);
+            duplicate(run, callee, text.value, value);
+          }
+          other.add(id);
+        }
+      }
+  }
+  if (other) return raise("TypeError", "keywords must be strings", named.at(-1)!.value);
+  return { values, keywords };
+}
+
+function duplicate(run: Evaluator, callee: Value | undefined, key: string, at: Node): never {
+  const owner = callee?.kind === "method" ? callee.callee : callee;
+  let prefix = "";
+  if (owner?.kind === "function") {
+    const module = attributeOf(run, owner, "__module__", at);
+    prefix = (module.kind === "str" ? module.value + "." : "") + owner.qualifiedName + "() ";
+  } else if (owner?.kind === "builtin" || owner?.kind === "class") prefix = owner.name + "() ";
+  return raise("TypeError", prefix + `got multiple values for keyword argument '${key}'`, at);
+}
+
+function* mappingEntries(run: Evaluator, given: Value, at: Node): Generator<readonly [Value, Value]> {
+  if (given.kind === "dict") {
+    yield* given.entries();
+    return;
+  }
+  const keys = given.kind === "instance" && attributeIfAny(run, given, "keys", at);
+  if (!keys) return raise("TypeError", `'${typeName(given)}' object is not a mapping`, at);
+  const names = run.call(keys, { values: [], keywords: new Map() }, at);
+  for (const name of run.iterate(names, at)) yield [name, itemOf(run, given, name, at)];
+}
 
 function valuesOf(run: Evaluator, scope: Scope, elements: readonly Expression[]): readonly Value[] {
   return elements.flatMap((element) =>
@@ -226,9 +382,11 @@ function valuesOf(run: Evaluator, scope: Scope, elements: readonly Expression[])
   );
 }
 
-function superOf(scope: Scope): Value {
-  const { callee, self } = scope.method!;
-  return { kind: "super", self: self!, owner: callee.owner! };
+function superOf(scope: Scope, at: Node): Value {
+  const { self } = scope.method!;
+  const owner = scope.find("__class__", at);
+  if (owner?.kind !== "class") return raise("RuntimeError", "super(): __class__ is not a type", at);
+  return { kind: "super", self: self!, owner };
 }
 
 /** A function with the defaults that it has where its definition runs. */
@@ -245,5 +403,9 @@ export function functionOf(
       standard ? [[parameter, evaluate(run, scope, standard)] as const] : [],
     ),
   );
-  return new FunctionObject(name, parameters, defaults, body, scope.inside, at, scope.qualified(name));
+  const params = "typeParameters" in at ? at.typeParameters : undefined;
+  const outer = params ? parameterScope(run, scope, params).inside : scope.inside;
+  const fn = new FunctionObject(name, parameters, defaults, body, outer, at, scope.qualified(name));
+  if (params) fn.properties.set("__type_params__", tuple([...outer.cells.values()]));
+  return fn;
 }

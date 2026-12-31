@@ -33,7 +33,7 @@ import {
   reserveNativeRealmBuffers,
 } from "../resources/native-realm-buffers.js";
 import { firstSlot, reserveOrdinarySlotSubtype, SOURCE_TEXT_SLOT } from "../resources/native-slot-carriers.js";
-import { reserveNativeRealmCollections } from "../resources/native-realm-collections.js";
+import { collectionSizeSlots, reserveNativeRealmCollections } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
 import { reserveNativeRealmDisposables } from "../resources/native-realm-disposables.js";
 import { reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
@@ -1352,7 +1352,7 @@ export function requireCompletedNativeRuntimeSlots(
       usesLayout && {
         receiverLayout: {
           records: receiver ? records : undefined,
-          holdsCollections: !!k.collections,
+          collectionSizes: k.collections && collectionSizeSlots(tx, k.kernel, k.collections),
           recordsOnly,
           ...(hintedLookups.length > 0 && { hintedLookups }),
           ...(receiver &&

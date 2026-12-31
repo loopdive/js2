@@ -5,11 +5,9 @@ import { dictOf } from "./dicts.js";
 import { raise } from "./errors.js";
 import { type Arguments, Cells, type FunctionObject, tuple } from "./values.js";
 
-export function bindArguments(
-  { qualifiedName: name, parameters, defaults }: FunctionObject,
-  args: Arguments,
-  at: Node,
-): Cells {
+export function bindArguments(fn: FunctionObject, args: Arguments, at: Node): Cells {
+  const { qualifiedName: name, parameters } = fn;
+  const defaults = fn.defaultsFor();
   const cells: Cells = new Cells();
   const keywords = new Map(args.keywords);
   let next = 0;
@@ -43,7 +41,7 @@ export function bindArguments(
   const [unknown] = keywords.keys();
   if (unknown !== undefined) raise("TypeError", `${name}() got an unexpected keyword argument '${unknown}'`, at);
   if (next < args.values.length) {
-    const optional = parameters.filter(({ standard, only }) => standard && only !== "keyword").length;
+    const optional = parameters.filter(({ name, only }) => defaults.has(name) && only !== "keyword").length;
     raise(
       "TypeError",
       `${name}() takes ${accepted(next, optional)} but ${args.values.length} ${args.values.length === 1 ? "was" : "were"} given`,

@@ -138,6 +138,17 @@ return a[2]===f[1] && a[3]===c[3] && b[3]===g[2] && b[2]!==a[2] ? a[0]+b[1]*10+c
  }`,
     `const v=factory(3),w=factory(4),f=v[1](1);f.extra=12;return (v[0]===f && w[0]!==f && v[0].extra===12 && f.length===2)?f(3,5):-1;`,
   ],
+  "two back edges share one published binding": [
+    `function factory(n) {
+       function hub(x){n++;return x>0?left(x-1,2):right(-x,3,4);}
+       function left(x,b){return x?hub(x-1):n+b;}
+       function right(x,b,c){return x?hub(x):n+b+c;}
+       return [hub,left,right];
+     }`,
+    `const a=factory(3),b=factory(7);
+     if(a[0]===b[0]||a[1].length!==2||a[2].name!=="right")return -1;
+     return a[0](3)+b[1](2,7)*100+a[2](2,4,5)*10000;`,
+  ],
   "mutual recursion": [
     `function factory(n){
   function even(x){return x?odd(x-1,2):n;}
@@ -189,6 +200,11 @@ describe.each(["wasmgc", "linear"] as const)("%s", (backend) => {
       expect(body).toContain("i32.load offset=16");
       expect(body).toContain("i32.load offset=20");
       expect(body).not.toContain("i64.load");
+    }
+    if (backend === "wasmgc" && name === "two back edges share one published binding") {
+      // Both leaves can capture the same cell for hub. The hub itself
+      // captures its two already initialized siblings by value.
+      expect(watFunction(b.wat!, "factory").match(/\bstruct\.new\b/g)).toHaveLength(5);
     }
     if (backend === "wasmgc" && name === "mutual recursion") {
       // Only the back edge needs a cell. Both later and the returned
