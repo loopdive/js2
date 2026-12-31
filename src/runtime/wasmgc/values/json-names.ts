@@ -57,7 +57,7 @@ export const createJsonNamesTypes = (nativeStrTypeIdx: TypeHandle): Record<"kept
   };
 };
 
-/** The names that were found last, or their hashes, before there is one. */
+/** The empty array of kept names, or that of their hashes. */
 export const noKeptNames = (type: TypeHandle): NeutralInstr[] => [n(KEPT_NAMES), { op: "sequence.new_default", type }];
 
 /** The program's texts by their hashes, and these; `literals` has each text with its global. */

@@ -46,7 +46,7 @@ export interface RecordOperations {
   readonly create?: number;
   readonly set?: number;
   /** What JSON.parse makes its objects with, and how each gets a property. */
-  readonly parser?: { readonly create: number; readonly define: number; readonly objectPrototype: number };
+  readonly parser?: { readonly create: number; readonly define: number; readonly readObjectPrototype: number };
   readonly construction?: {
     readonly constructible: number;
     readonly closureLayout?: number;

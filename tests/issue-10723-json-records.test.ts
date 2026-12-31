@@ -33,6 +33,14 @@ const cases: Record<string, NumberProgram> = {
       out.push(o["n" + i], o.v, o.w3, Object.keys(o).length); });
      const lit = { v: 1, fresh: 2 }; lit.more = 3; out.push(Object.keys(lit).join(), JSON.stringify(lit));`,
   ),
+  // More refusals than it takes until the shapes are forgotten, with records of the old shapes still in use.
+  "shapes that are forgotten": seen(
+    `const old = JSON.parse('{"x":1,"y":2}'), lit = (x) => ({ x, y: 3 }), first = lit(1);`,
+    `for (let i = 0; i < 1000; i++) { JSON.parse('{"id' + i + '":1,"x":2}'); if (i % 100 === 0) {
+        const o = JSON.parse('{"x":' + i + ',"y":2,"z":3}'); o.q = i; old["p" + i] = i; first["p" + i] = i;
+        out.push(o.x + o.y + o.z + o.q, JSON.stringify(o), old.x + old.y, lit(i).x, JSON.stringify(lit(i))); } }
+     out.push(JSON.stringify(old), JSON.stringify(first));`,
+  ),
   "what a program does to an object afterwards": seen(
     `const json = '{"x":1,"y":{"x":2},"z":[1,2],"s":"t","n":null}';`,
     `${show} const parse = () => JSON.parse(json);

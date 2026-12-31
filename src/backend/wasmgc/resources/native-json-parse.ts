@@ -81,7 +81,10 @@ export function reserveJsonParser(
     define: fn("define", [extern, extern, extern], []),
     append: fn("append", [extern, extern, i32], []),
   };
-  return { types: [hashes, kept.type, spelled.type, cursor, record], hashes, kept, spelled, credit, cursor, f, record };
+  const types = [hashes, kept.type, spelled.type, cursor, record];
+  // With UTF-8 storage a literal can be a string of another type.
+  const findsLiterals = strings.utf8StrTypeIdx < 0;
+  return { types, hashes, kept, spelled, findsLiterals, credit, cursor, f, record };
 }
 
 export function fillJsonParser(
@@ -123,16 +126,15 @@ export function fillJsonParser(
   const spelled = programNames(
     strings,
     { names: p.spelled.type.typeIndex, hashes: p.hashes.typeIndex },
-    // With UTF-8 storage a literal can be a string of another type.
     literals.flatMap((row) =>
-      row.kind === "global" && strings.utf8StrTypeIdx < 0 ? [[row.text, tx.physicalIndex(row.global)] as const] : [],
+      row.kind === "global" && p.findsLiterals ? [[row.text, tx.physicalIndex(row.global)] as const] : [],
     ),
   );
   tx.fillProgramGlobal(p.spelled.global, spelled.names);
   tx.fillGlobal(p.spelled.hashes, spelled.hashes);
   tx.fillGlobal(p.kept.global, noKeptNames(p.kept.type.typeIndex));
   tx.fillGlobal(p.kept.hashes, noKeptNames(p.hashes.typeIndex));
-  tx.fillGlobal(p.credit, [{ op: "i32.const", value: NAME_CREDIT.start }]);
+  tx.fillGlobal(p.credit, [{ op: "i32.const", value: NAME_CREDIT.full }]);
   tx.fillFunction(f.isName, buildJsonNameTest(strings));
   const names = ({ type, global, hashes }: typeof p.kept) => ({
     type: type.typeIndex,

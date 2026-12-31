@@ -1345,13 +1345,13 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
-/** (#10723) What the JSON parser makes its objects with, where the program has one. */
+/** (#10723) What the JSON parser makes its objects with, where it finds the names by which the program reads them. */
 export const nativeJsonParserObjects = (
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): { readonly create: FunctionReservation; readonly define: FunctionReservation } | undefined => {
   const json = requireOwner(tx, pack).json;
-  return json && { create: json.f.object, define: json.f.define };
+  return json?.findsLiterals ? { create: json.f.object, define: json.f.define } : undefined;
 };
 
 /** The function of an own helper, where a served adapter lists it. */

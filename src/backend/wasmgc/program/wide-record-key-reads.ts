@@ -76,20 +76,21 @@ export function wideKeyFallback(
   general: GeneralRead,
 ): WasmFunction<NeutralInstr> {
   const { at, locals, body, remember } = placeAccess(d, KEY_PLACE);
-  const ask = (funcIdx: number): NeutralInstr[] => [
-    get(OBJECT),
-    get(KEY),
-    ...(general.kind === "probe" ? [] : [general.kind === "fused" ? n(0) : get(OBJECT)]),
-    { op: "call", funcIdx },
-  ];
-  const table = tableKeyRead(d, 3 + locals.length);
-  const isProbe = general.kind === "probe";
-  const access = isProbe ? ({ kind: "probe" } as const) : ({ kind: "get", get: calls.get, receiver: OBJECT } as const);
+  // A probe leaves the tables and the prototypes to the Get behind it.
+  const { access, mark, table } =
+    general.kind === "probe"
+      ? { access: { kind: "probe" } as const, mark: [], table: undefined }
+      : {
+          access: { kind: "get", get: calls.get, receiver: OBJECT } as const,
+          mark: [general.kind === "fused" ? n(0) : get(OBJECT)],
+          table: tableKeyRead(d, 3 + locals.length),
+        };
+  const ask = (funcIdx: number): NeutralInstr[] => [get(OBJECT), get(KEY), ...mark, { op: "call", funcIdx }];
   return {
     name: "__module_cold_chunk_wide_key",
     typeIdx,
     exported: false,
-    locals: [...locals, ...table.locals],
+    locals: [...locals, ...(table?.locals ?? [])],
     body: body(
       [
         block([
@@ -98,12 +99,12 @@ export function wideKeyFallback(
           ...readBody(d, at, calls, access, {
             found: remember,
             loaded: trainOwnRead(d, KEY_PLACE, OBJECT),
-            ...table.inherited,
+            inherited: table?.inherited,
           }),
         ]),
       ],
       ask(general.index),
-      isProbe ? ask(general.ordinary) : [table.body, ...ask(general.ordinary)],
+      [...(table ? [table.body] : []), ...ask(general.ordinary)],
     ),
   };
 }
@@ -118,6 +119,7 @@ export const placedRead = (
   kind: "read",
   index,
   withPlace: append(wideKeyReader(d, type, slow)),
+  replacesLast: kind !== "probe",
   takes: () => true,
   variant: {
     takes: (name) =>

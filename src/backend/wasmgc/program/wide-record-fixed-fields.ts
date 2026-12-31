@@ -67,7 +67,8 @@ function fixedAccess(
 
 /**
  * The slots of the fixed keys: those that a constructor assigns, then the other ones that the program writes, and with
- * `parsed` objects, whose keys come from a text, those that it only reads. Each group has the most accesses first. Their literals must come before the global that lists them.
+ * `parsed` objects, whose keys come from a text, those that it only reads. Each group has the most accesses first. Their
+ * literals must come before the global that lists them.
  */
 export function chooseFixedKeys(
   keys: ReadonlyMap<number, PlacedKey>,

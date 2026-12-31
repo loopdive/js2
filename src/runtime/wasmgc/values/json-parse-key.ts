@@ -19,20 +19,21 @@ import {
   recordGet,
   recordSet,
 } from "./emit-idioms.js";
-import { JSON_CURSOR_FIELD } from "./json-parse-bodies.js";
-
 import { type JsonNames, KEPT_NAMES, type NameStrings } from "./json-names.js";
+import { JSON_CURSOR_FIELD } from "./json-parse-bodies.js";
 
 const QUOTE = 34;
 const BACKSLASH = 92;
-/** Longer names are not kept: a program would hold on to texts that it no longer needs. */
+/** Longer names are rarely repeated, and would take much memory. */
 const LONGEST_KEPT = 64;
 /**
- * Keeping a name costs more than making it, so a text whose names never come again must not replace the kept ones. A name
- * found again earns one, and a name that is kept costs `price`. After `retry` names that were not kept there is `start`
- * again.
+ * Keeping a name costs more than making it, so a text whose names never come again must not replace the kept ones. The
+ * credit begins with `full`. A kept name found again earns one up to `full`, and keeping one costs `price`. Below zero
+ * each name that is not kept costs one, until the credit falls under `lowest` and is `full` again. The program's literals
+ * are kept without a price: they do come again.
  */
-export const NAME_CREDIT = { start: 512, most: 512, price: 8, retry: -256 } as const;
+export const NAME_CREDIT = { full: 512, price: 8, lowest: -256 } as const;
+
 /** `(cursor) -> string`: the name at the cursor, which goes behind it. `string` reads a name with an escape or an error. */
 export function buildJsonParseKey(d: {
   readonly cursor: TypeHandle;
@@ -163,7 +164,7 @@ export function buildJsonParseKey(d: {
   const credit: NeutralInstr = { op: "global.get", index: d.credit };
   const setCredit: NeutralInstr = { op: "global.set", index: d.credit };
   const earn: NeutralInstr[] = [
-    ...[credit, credit, n(NAME_CREDIT.most), { op: "i32.lt_s" } as const, { op: "i32.add" } as const],
+    ...[credit, credit, n(NAME_CREDIT.full), { op: "i32.lt_s" } as const, { op: "i32.add" } as const],
     setCredit,
   ];
   const spend = (amount: number): NeutralInstr[] => [credit, n(amount), { op: "i32.sub" }, setCredit];
@@ -174,8 +175,8 @@ export function buildJsonParseKey(d: {
       [...spend(NAME_CREDIT.price), ...remember],
       [
         ...spend(1),
-        ...[credit, n(NAME_CREDIT.retry), { op: "i32.lt_s" } as const],
-        ifEmpty<NeutralInstr>([n(NAME_CREDIT.start), setCredit]),
+        ...[credit, n(NAME_CREDIT.lowest), { op: "i32.lt_s" } as const],
+        ifEmpty<NeutralInstr>([n(NAME_CREDIT.full), setCredit]),
       ],
     ),
   ];

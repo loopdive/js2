@@ -35,7 +35,7 @@ export function recordOperations(
     parser: parser && {
       create: tx.physicalIndex(parser.create),
       define: tx.physicalIndex(parser.define),
-      objectPrototype: tx.physicalIndex(k.kernel.functions.objectPrototype),
+      readObjectPrototype: tx.physicalIndex(k.kernel.functions.objectPrototype),
     },
     copy: index("js.object.try-copy-own-data"),
     copyFour: index("js.object.try-copy-four-own-data"),

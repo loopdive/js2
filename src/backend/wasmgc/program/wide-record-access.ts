@@ -97,13 +97,14 @@ export function readBody(
   literal?: {
     readonly found: readonly NeutralInstr[];
     readonly loaded: readonly NeutralInstr[];
-    readonly parent: number;
-    readonly probe: NeutralInstr;
+    /** Looks into the table of the prototype before the general Get does. */
+    readonly inherited?: { readonly parent: number; readonly probe: NeutralInstr };
   },
 ): NeutralInstr[] {
   const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
-  const inherited = literal
-    ? [tee(literal.parent), isNull, miss, literal.probe, get(literal.parent)]
+  const table = literal?.inherited;
+  const inherited = table
+    ? [tee(table.parent), isNull, miss, table.probe, get(table.parent)]
     : [isNull, miss, ...proto];
   return [
     ...findSlot(

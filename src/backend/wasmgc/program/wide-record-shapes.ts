@@ -48,10 +48,12 @@ const MAX_SHAPES = 1 << 14;
 export interface ShapeLimits {
   readonly children: number;
   readonly left: number;
+  /** After so many refusals all shapes are forgotten: keys that never come again must not keep later ones out for good. */
+  readonly refusals?: number;
 }
 export const PROGRAM_SHAPES: ShapeLimits = { children: MAX_CHILDREN, left: 0 };
 /** The keys of a text can be any, and must not use up the shapes for the objects that the program writes down. */
-export const PARSED_SHAPES: ShapeLimits = { children: MAX_CHILDREN / 2, left: MAX_SHAPES / 2 };
+export const PARSED_SHAPES: ShapeLimits = { children: MAX_CHILDREN / 2, left: MAX_SHAPES / 2, refusals: 256 };
 /** A child found behind so many others goes to the front. */
 const NEAR = 4;
 /** Prototypes with a root. The objects of any further one, and those with a long chain, start as ordinary objects. */
@@ -76,13 +78,14 @@ export const fixedKeysGlobal = (d: WideLayout, keys: readonly number[]): GlobalD
   init: [...keys.map((key) => globalGet(key)), { op: "sequence.new_fixed", type: d.values, length: keys.length }],
 });
 
-/** The globals of the shapes: how many may still be made, the roots, the last answers of {@link wideRoot}, the fixed keys. */
+/** The globals of the shapes: how many may still be made, how many were refused, the roots, the last answers of {@link wideRoot}, the fixed keys. */
 export function installShapeGlobals(d: WideLayout, globals: GlobalDef<NeutralInstr>[]) {
   const add = (name: string, type: ValType, init: NeutralInstr): number =>
     globals.push({ name, type, mutable: true, init: [init] }) - 1;
   const shape = nullableRef(d.shape);
   return {
     left: add("wideShapesLeft", { kind: "i32" }, n(MAX_SHAPES)),
+    refused: add("wideShapesRefused", { kind: "i32" }, n(0)),
     roots: add("wideRoots", shape, objectNull(d.shape)),
     lastRoot: add("lastWideRoot", shape, objectNull(d.shape)),
     lastRootless: add("lastRootlessPrototype", nullableRef(d.object), objectNull(d.object)),
@@ -193,6 +196,21 @@ export function wideStep(
     ...[get(at.child), ...shapeField(d, 0, "first"), recordSet(d.shape, SHAPE.sibling)],
     ...remember("first"),
   ];
+  // The records keep their shapes, which later objects no longer find.
+  const forget: NeutralInstr[] = [
+    ...[n(0), globalSet(globals.refused)],
+    ...[n(MAX_SHAPES), globalSet(globals.left)],
+    ...[objectNull(d.shape), globalSet(globals.roots)],
+    ...[objectNull(d.shape), globalSet(globals.lastRoot)],
+  ];
+  const countRefusal: NeutralInstr[] =
+    limits.refusals === undefined
+      ? []
+      : [
+          ...[globalGet(globals.refused), n(1), { op: "i32.add" } as const, globalSet(globals.refused)],
+          ...[globalGet(globals.refused), n(limits.refusals), { op: "i32.ge_u" } as const],
+          ifEmpty<NeutralInstr>(forget),
+        ];
   return {
     name: "__wide_step",
     typeIdx,
@@ -229,7 +247,7 @@ export function wideStep(
       n(limits.left),
       { op: "i32.le_u" },
       { op: "i32.or" },
-      ifEmpty<NeutralInstr>([objectNull(d.shape), ret]),
+      ifEmpty<NeutralInstr>([...countRefusal, objectNull(d.shape), ret]),
       globalGet(globals.left),
       n(1),
       { op: "i32.sub" },

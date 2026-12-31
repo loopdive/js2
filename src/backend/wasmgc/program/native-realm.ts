@@ -1252,16 +1252,15 @@ export function requireCompletedNativeRuntimeSlots(
           create,
           fresh,
           initFunctions,
-          closure: k &&
-            sourceTypes?.closures && {
-              root: sourceTypes.closures.root.typeIndex,
-              match: tx.physicalIndex(k.kernel.functions.match),
-              source: sourceClosureOrdinal(k.kernel),
-            },
+          closure: sourceTypes?.closures && {
+            root: sourceTypes.closures.root.typeIndex,
+            match: tx.physicalIndex(k.kernel.functions.match),
+            source: sourceClosureOrdinal(k.kernel),
+          },
           prototypeKey: tx.physicalIndex(prototypeKey.global),
           ownElements: { keys: ownElements("keys"), values: ownElements("values") },
           set,
-          objectPrototype: k && tx.physicalIndex(k.kernel.globals.objectPrototype),
+          objectPrototype: tx.physicalIndex(k.kernel.globals.objectPrototype),
         }
       : undefined;
   const layouts = pack && layoutOpportunities(tx, pack, intrinsicIndex);
@@ -1292,11 +1291,10 @@ export function requireCompletedNativeRuntimeSlots(
       ? nativeStringLiteralInstrs(tx, pack.strings.strings, "call")[0]
       : undefined;
   const accessor = methods && invocation && nativeInvocationAccessorCalls(tx, invocation);
-  const predicates = [
-    number?.dynamicValues?.isUndefined,
-    number?.dynamicValues?.isString,
-    k?.booleans.isBoolean,
-  ].filter((p): p is FunctionReservation => p !== undefined);
+  const dynamic = number?.dynamicValues;
+  const predicates = [dynamic?.isUndefined, dynamic?.isString, k?.booleans.isBoolean].filter(
+    (p): p is FunctionReservation => p !== undefined,
+  );
   return Object.freeze({
     ...(k && {
       builtinSingletons: {
@@ -1311,8 +1309,7 @@ export function requireCompletedNativeRuntimeSlots(
               fields: firstSlot(k.layouts.object),
               element: batchElement,
               boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
-              undefinedValue:
-                number?.dynamicValues?.undefinedValue && tx.physicalIndex(number?.dynamicValues.undefinedValue),
+              undefinedValue: dynamic?.undefinedValue && tx.physicalIndex(dynamic.undefinedValue),
               stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
               keyLists: layouts?.keyLists,
             },

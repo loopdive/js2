@@ -124,7 +124,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const object = indexPhysicalTypes(mod.types).entries[slots.object]?.definition;
   if (!source || mod.imports.length || object?.kind !== "struct" || object.final) return old;
   const constructors =
-    !slots.recordsOnly || numericLoop || (slots.records && hasWideReceiver(mod, slots, slots.records));
+    slots.records && (!slots.recordsOnly || numericLoop || hasWideReceiver(mod, slots, slots.records));
   if (!constructors && !source.parser) return old;
   const guarded = profileProbe(fast, slots.object);
   const creator = source.create === undefined ? undefined : mod.functions[source.create]!;
@@ -232,9 +232,9 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const makers = new Map<number, (layout: WideLayout) => Fn>();
   if (creator && ordinary) makers.set(source.create!, (layout) => createWideRecord(creator, ordinary, layout, root));
   if (source.parser) {
-    const { create, objectPrototype } = source.parser;
+    const { create, readObjectPrototype } = source.parser;
     const parsed = functions[create]!;
-    makers.set(create, (layout) => createParsedRecord(parsed, objectPrototype, layout, root));
+    makers.set(create, (layout) => createParsedRecord(parsed, readObjectPrototype, layout, root));
   }
   for (const [index, make] of makers) functions[index] = make(d);
   return {

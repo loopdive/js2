@@ -43,12 +43,13 @@ makes ordinary objects with a table: each read is five loads that wait for each 
 4. The quick read of a field in a loop (`js.object.try-element-field-read`) takes the fixed field first, as the other
    reads do: one more kind of placed read.
 5. Shapes compare keys as references. So every parse must find the same string for the same name:
-   - names are kept from one parse to the next, and the program's literals have a table of their own that is complete;
+   - names are kept from one parse to the next, and the program's literals have a table of their own of the first 4,096;
    - the two tables have different types, because a program that begins with its start already done has its caches empty,
      and a type equal to a cache's counts as one. On main this emptied the program's names of #9623;
    - names that never come again do not replace the kept ones (`NAME_CREDIT`).
 6. Texts must not use up the shapes for the program's own objects (`PARSED_SHAPES`), and a shape with many children finds
-   the ones that are asked for near the front.
+   the ones that are asked for near the front. After 256 refusals all shapes are forgotten, so that names that never come
+   again do not keep later objects out for good.
 
 ## Acceptance criteria
 
@@ -77,5 +78,8 @@ Measured 2026-12-31, main ddf251c5bc before, best of many runs, WasmGC / linear:
 - What is left of a loop over a list is mostly the read of the element and of the length of a list of unknown kind.
 - The bench of TypeScript's compiler (scanner, parser, binder, which has a `JSON.parse`) shows no difference beyond the
   noise of 10 %; its module grows by 1.6 %.
+- Not covered: with UTF-8 storage the parser makes ordinary objects as before, because the program's literals can be
+  strings of another type there. A program whose constructors got compact records keeps ordinary parsed objects too (one
+  kind of record per program).
 - Moved on the way: `record-operations.ts` out of `requireCompletedNativeRuntimeSlots`, the tables of names out of
   `json-parse-key.ts` into `json-names.ts`; the unused `cursorFields` of the parser is gone.
