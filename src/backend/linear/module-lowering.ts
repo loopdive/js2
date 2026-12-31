@@ -246,7 +246,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const tidy = nested ? new Set<number>() : tidyFunctions(program, this.types, calls, free);
     this.allocating = new AllocatingCode(program, this.types, calls, tidy);
     this.#atEnd = memoryAtEnds(program, this.types, calls, tidy, this.allocating);
-    this.loopFields = new LoopFields(program, this.types, calls);
+    this.loopFields = new LoopFields(this.types, calls);
     this.#host = new HostRegions(
       this,
       this.types,

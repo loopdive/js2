@@ -6,10 +6,9 @@
 
 import type { Instr } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
-import { rememberedByCode } from "../../wasm/model/code-answers.js";
-import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
+import { factsOf } from "./code-facts.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { i32 } from "./emit.js";
 import type { FunctionPlaces } from "./function-places.js";
@@ -23,17 +22,6 @@ interface FunctionUses {
   readonly values: ReadonlySet<number>;
   readonly numbers: ReadonlySet<number>;
 }
-
-/** The functions that `code` makes values of, and the types it asks a value for. */
-const namedIn = rememberedByCode((code: readonly NeutralInstr[]) => {
-  const functions = new Set<number>();
-  const types = new Set<number>();
-  walkInstructionDag(code, (instr) => {
-    if (instr.op === "function.value") functions.add(instr.function);
-    else if (instr.op === "object.is" || instr.op === "object.as") types.add(instr.type);
-  });
-  return { functions, types };
-});
 
 type Code = Pick<PhysicalModuleStorage<NeutralInstr>, "functions" | "globals">;
 
@@ -87,13 +75,13 @@ export class FunctionTable {
     const values = new Set<number>();
     const numbers = new Set<number>();
     for (const body of [...functions.map((fn) => fn.body), ...globals.map((global) => global.init)]) {
-      const named = namedIn(body);
-      for (const handle of named.functions) {
+      const { functionValues, askedTypes } = factsOf(body);
+      for (const handle of functionValues) {
         const index = physicalFunctionIndex(this.#program, handle);
         values.add(index);
         numbers.add(this.#number(index));
       }
-      for (const type of named.types) if (this.#types.isFunction(type)) numbers.add(this.#types.range(type).first);
+      for (const type of askedTypes) if (this.#types.isFunction(type)) numbers.add(this.#types.range(type).first);
     }
     return { values, numbers };
   }
