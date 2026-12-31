@@ -65,11 +65,11 @@ export class Keys13 {
   write(): void {
     this.#state.channel.writeUnder(this.#protection(this.#own));
   }
-  read(): void {
-    this.#state.channel.readUnder(this.#protection(this.#peer));
+  read(takesOpenAlert = false): void {
+    this.#state.channel.readUnder(this.#protection(this.#peer, takesOpenAlert));
   }
-  #protection(secret: Uint8Array): Protection13 {
-    return new Protection13(this.#state.suite, keysOf(this.#state.suite, secret));
+  #protection(secret: Uint8Array, takesOpenAlert = false): Protection13 {
+    return new Protection13(this.#state.suite, keysOf(this.#state.suite, secret), takesOpenAlert);
   }
 
   /** What proves at this point that a side is done. */
@@ -90,11 +90,13 @@ export class Keys13 {
     return (nonce) => labelled(hash, secret, "resumption", nonce);
   }
 
-  /** The other side changed its key, and may want the same of this one. */
+  /** The other side changed its key, and may want the same of this one: one answer is enough for many such wishes. */
   updatePeer(wantsAnswer: boolean): void {
     this.#peer = this.#nextOf(this.#peer);
     this.read();
-    if (!wantsAnswer) return;
+    if (wantsAnswer) this.#state.channel.beforeData = () => this.#updateOwn();
+  }
+  #updateOwn(): void {
     this.#state.channel.sayAside(message(MESSAGE.keyUpdate, Uint8Array.of(0)));
     this.#own = this.#nextOf(this.#own);
     this.write();

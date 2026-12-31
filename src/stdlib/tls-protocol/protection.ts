@@ -7,8 +7,8 @@ import { ALERT, CONTENT, TLS12 } from "./numbers.js";
 import type { Suite } from "./suites.js";
 import { number } from "./wire.js";
 
-const TAG = 16;
-const NONCE = 12;
+/** Every cipher here has them of this size. */
+export const [NONCE, TAG] = [12, 16];
 
 /** The secret parts of one direction. */
 export interface Keys {
@@ -68,6 +68,12 @@ abstract class Sealed {
 
 /** TLS 1.3 hides what kind of record it is behind the contents. */
 export class Protection13 extends Sealed implements Protection {
+  /** Whether an alert may still come without a key: a client that dislikes the certificate has none yet. */
+  #takesOpenAlert: boolean;
+  constructor(suite: Suite, keys: Keys, takesOpenAlert: boolean) {
+    super(suite, keys);
+    this.#takesOpenAlert = takesOpenAlert;
+  }
   seal(kind: number, bytes: Uint8Array): [number, Uint8Array] {
     const inner = together([bytes, Uint8Array.of(kind)]);
     const data = recordHeader(CONTENT.data, inner.length + TAG);
@@ -75,7 +81,8 @@ export class Protection13 extends Sealed implements Protection {
   }
   open(kind: number, bytes: Uint8Array): [number, Uint8Array] {
     // One that says nothing, for old machines between both sides.
-    if (kind === CONTENT.cipherChange) return [kind, bytes];
+    if (kind === CONTENT.cipherChange || (kind === CONTENT.alert && this.#takesOpenAlert)) return [kind, bytes];
+    this.#takesOpenAlert = false;
     if (kind !== CONTENT.data) throw new TlsFailure(ALERT.unexpectedMessage, "unexpected message");
     const inner = this.opened(this.nonceAt(this.place()), recordHeader(kind, bytes.length), bytes);
     let end = inner.length - 1;

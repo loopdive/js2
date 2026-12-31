@@ -6,10 +6,9 @@ import { expanded, extracted } from "../cryptography/hkdf.js";
 import { Hmac, hashOf } from "../cryptography/hmac.js";
 import { bytesOfText } from "../cryptography/number-bytes.js";
 import type { Keys } from "./protection.js";
+import { NONCE } from "./protection.js";
 import type { Suite } from "./suites.js";
 import { number, vector } from "./wire.js";
-
-const NONCE = 12;
 
 /** `HKDF-Expand-Label` of RFC 8446. */
 export function labelled(

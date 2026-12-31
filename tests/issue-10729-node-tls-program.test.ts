@@ -10,13 +10,19 @@ import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 describe("#10729 what a program holds", () => {
   const held = (module: string, ...words: string[]) =>
     shippedFiles(WASI_LIBRARY, wholeModules([module]), (name) => words.includes(name)).bindings.map(({ name }) => name);
-  const TLS = ["tls/wrap", "tls/secure-context", "tls-protocol/connection", "crypto/signatures"];
+  const TLS = ["tls/wrap", "tls/secure-context", "tls/roots", "tls-protocol/connection"];
 
   it("has TLS only where its text names it, though http2 loads Node's files for that", () => {
     expect(held("http2", "createServer")).not.toEqual(expect.arrayContaining(TLS));
     for (const name of TLS) expect(held("http2", "createServer")).not.toContain(name);
     expect(held("http2", "createSecureServer")).toEqual(expect.arrayContaining(TLS));
     expect(held("tls", "tls")).toEqual(expect.arrayContaining(TLS));
+  });
+  it("does not take an address in a text for the module", () => {
+    for (const module of ["http2", "crypto"])
+      expect(held(module, "https", "tls").filter((name) => /^tls(-protocol)?\/(?!class|default)/.test(name))).toEqual(
+        [],
+      );
   });
 });
 

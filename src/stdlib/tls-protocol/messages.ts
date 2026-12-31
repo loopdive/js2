@@ -56,6 +56,9 @@ export function readClientHello(body: Uint8Array): ClientHello {
 /** In the place of the server's random bytes: it wants another hello. */
 export const RETRY = hashOf(sha256, bytesOfText("HelloRetryRequest"));
 
+/** In the place of its last random bytes where a server that can TLS 1.3 takes less; so nobody between can bring that about. */
+export const FALLBACK = Uint8Array.of(0x44, 0x4f, 0x57, 0x4e, 0x47, 0x52, 0x44, 1);
+
 export interface ServerHello {
   readonly version: number;
   readonly random: Uint8Array;
@@ -79,7 +82,7 @@ export const writeServerHello = (
 export function readServerHello(body: Uint8Array): ServerHello {
   const reader = new WireReader(body);
   const [version, random, sessionId, suite] = [reader.number(2), reader.bytes(32), reader.vector(1), reader.number(2)];
-  reader.number(1);
+  if (reader.number(1) !== 0) throw new TlsFailure(ALERT.illegalParameter, "unsupported compression algorithm");
   const extensions = reader.isAtEnd ? new Map() : readExtensions(reader);
   reader.end();
   return { version, random, sessionId, suite, extensions };

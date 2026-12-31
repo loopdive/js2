@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Lists of certificates that their issuer took back (RFC 5280, section 5). */
-import { DerReader } from "../cryptography/der.js";
+import { DerReader, SEQUENCE } from "../cryptography/der.js";
 import type { Signed } from "./certificate.js";
 import { isTime, readExtensions, readSigned, readTime, serialOf } from "./certificate.js";
 import { keyOf, readName } from "./names.js";
@@ -48,4 +48,4 @@ export function readRevocationList(bytes: Uint8Array): RevocationList {
     return { issuerKey, from, to, serials, hasUnknown };
   });
 }
-const isSequence = ({ kind }: DerReader): boolean => kind === 0x30;
+const isSequence = ({ kind }: DerReader): boolean => kind === SEQUENCE;

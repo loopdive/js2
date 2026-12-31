@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The server's side of TLS 1.3 after the client's hello. */
 import { equalBytes } from "../cryptography/equal-bytes.js";
-import { checkProof, chooseCredential, demandCertificate, offeredSchemes, showCertificate } from "./authentication.js";
+import type { Choice } from "./authentication.js";
+import { checkProof, chooseCredential, hearClientChain, offeredSchemes, showCertificate } from "./authentication.js";
 import type { Steps } from "./channel.js";
 import { answers, chooseProtocol, hearHello, noSharedCipher, shared, sharedSuites, shownSession } from "./choices.js";
 import type { Extension, KeyShare } from "./extensions.js";
@@ -32,48 +33,29 @@ const CHOSEN: Extension = [EXTENSION.versions, number(TLS13, 2)];
 
 export function* answer13(state: State, first: ClientHello, firstMessage: Message): Steps {
   const { channel, settings } = state;
-  const suites = sharedSuites(state, first, TLS13);
-  if (suites.length === 0) throw noSharedCipher();
-  const { hello, bytes, peerShare } = yield* helloWithShare(state, first, firstMessage, suites[0]!);
-  const [session, place] = keptSession(state, hello, bytes, suites);
-  state.suite = suites.find((suite) => suite.number === session?.suite) ?? suites[0]!;
-  state.isResumed = session !== undefined;
+  const { hello, bytes, peerShare, suites } = yield* helloWithShare(state, first, firstMessage);
+  const kept = keptSession(state, hello, bytes, suites);
+  state.suite = suites.find((suite) => suite.number === kept?.session.suite) ?? suites[0]!;
+  if (kept) state.resume(kept.session);
   channel.transcript.add(bytes);
   channel.transcript.start(state.suite.hash);
   channel.transcript.forget();
 
   // Before the certificate, which the program may still change when it hears of the protocols.
   chooseProtocol(state, hello);
-  const offered = offeredSchemes(hello.extensions);
-  if (session === undefined) {
-    if (offered === undefined) throw new TlsFailure(ALERT.missingExtension, "missing sigalgs extension");
-    yield* waitFor(state.host.certificateNeeded());
-  }
-  state.sharedSchemes = shared(settings.schemes, offered ?? [], settings.prefersOwn);
-  const choice = session ? undefined : chooseCredential(settings.credentials, TLS13, state.sharedSchemes);
-  if (!session && !choice) throw new TlsFailure(ALERT.handshakeFailure, "no suitable signature algorithm");
-
-  const share = shareIn(peerShare.group);
-  state.group = share.group;
-  const secret = share.secretWith(peerShare.key);
-  const extensions: Extension[] = [CHOSEN, [EXTENSION.keyShare, writeShare(share)]];
-  if (session) extensions.push([EXTENSION.sharedKey, number(place, 2)]);
-  const { sessionId } = hello;
-  const { serverRandom: random, suite } = state;
-  channel.say(writeServerHello({ random, sessionId, suite: suite.number }, extensions));
-  if (sessionId.length > 0) channel.sayCipherChange();
-  const keys = new Keys13(state, session?.secret);
+  const choice = yield* choose(state, hello);
+  const secret = sayHello(state, hello, peerShare, kept?.place);
+  const keys = new Keys13(state, kept?.session.secret);
   keys.startHandshake(secret);
   keys.write();
   channel.say(message(MESSAGE.encryptedExtensions, writeExtensions(answers(state))));
-  const asks = settings.asksForCertificate && !session;
+  const asks = settings.asksForCertificate && !kept;
   if (asks) channel.say(request(state));
   if (choice) showCertificate(state, choice);
-  if (session) state.chain = session.chain;
   state.sayFinished(keys.ownFinished());
   keys.prepareData();
   keys.writeData();
-  keys.read();
+  keys.read(true);
   if (asks) yield* hearCertificate(state);
   yield* state.hearFinished(keys.peerFinished());
   const secretOf = keys.secretsForLater();
@@ -81,21 +63,59 @@ export function* answer13(state: State, first: ClientHello, firstMessage: Messag
   state.open();
   // A ticket that was shown stays good, a session that the server keeps is used up. As in Node.
   const again = settings.usesTickets ? 0 : 1;
-  giveTickets(state, secretOf, session ? again : 2);
+  giveTickets(state, secretOf, kept ? again : 2);
   yield* hearMore13(state, keys, secretOf);
+}
+
+/** The certificate, and how its key signs; none where both sides go on from an earlier connection. */
+function* choose(state: State, { extensions }: ClientHello): Steps<Choice | undefined> {
+  const { settings, isResumed, host } = state;
+  const offered = offeredSchemes(extensions);
+  if (!isResumed) {
+    if (offered === undefined) throw new TlsFailure(ALERT.missingExtension, "missing sigalgs extension");
+    yield* waitFor(host.certificateNeeded());
+  }
+  state.sharedSchemes = shared(settings.schemes, offered ?? [], settings.prefersOwn);
+  if (isResumed) return undefined;
+  const choice = chooseCredential(settings.credentials, TLS13, state.sharedSchemes);
+  if (!choice) throw new TlsFailure(ALERT.handshakeFailure, "no suitable signature algorithm");
+  return choice;
+}
+
+/** Answers the secret that both sides find. `place` is that of the session among those that the client named. */
+function sayHello(
+  state: State,
+  { sessionId }: ClientHello,
+  peerShare: KeyShare,
+  place: number | undefined,
+): Uint8Array {
+  const { channel, serverRandom: random, suite } = state;
+  const share = shareIn(peerShare.group);
+  state.group = share.group;
+  const secret = share.secretWith(peerShare.key);
+  const extensions: Extension[] = [CHOSEN, [EXTENSION.keyShare, writeShare(share)]];
+  if (place !== undefined) extensions.push([EXTENSION.sharedKey, number(place, 2)]);
+  channel.say(writeServerHello({ random, sessionId, suite: suite.number }, extensions));
+  if (sessionId.length > 0) channel.sayCipherChange();
+  return secret;
 }
 
 interface HelloWithShare {
   readonly hello: ClientHello;
   readonly bytes: Uint8Array;
   readonly peerShare: KeyShare;
+  /** Those that the server may still choose of. */
+  readonly suites: readonly Suite[];
 }
 const sharesOf = ({ extensions }: ClientHello): KeyShare[] =>
   readExtension(extensions, EXTENSION.keyShare, (reader) => reader.inside(2).all(readShare)) ?? [];
 
 /** Asks for another hello where the client sent no share in a group that the server can. */
-function* helloWithShare(state: State, first: ClientHello, { bytes }: Message, suite: Suite): Steps<HelloWithShare> {
+function* helloWithShare(state: State, first: ClientHello, { bytes }: Message): Steps<HelloWithShare> {
   const { channel, settings } = state;
+  const suites = sharedSuites(state, first, TLS13);
+  const [suite] = suites;
+  if (suite === undefined) throw noSharedCipher();
   const offered = readExtension(first.extensions, EXTENSION.groups, readNumbers);
   if (offered === undefined || !first.extensions.has(EXTENSION.keyShare))
     throw new TlsFailure(ALERT.missingExtension, "missing supported groups extension");
@@ -103,7 +123,7 @@ function* helloWithShare(state: State, first: ClientHello, { bytes }: Message, s
   const shares = sharesOf(first);
   const shareOf = (among: readonly KeyShare[], group: number) => among.find((share) => share.group === group);
   const ready = groups.find((group) => shareOf(shares, group));
-  if (ready !== undefined) return { hello: first, bytes, peerShare: shareOf(shares, ready)! };
+  if (ready !== undefined) return { hello: first, bytes, peerShare: shareOf(shares, ready)!, suites };
   const [group] = groups;
   if (group === undefined) throw new TlsFailure(ALERT.handshakeFailure, "no suitable key share");
   channel.transcript.add(bytes);
@@ -123,21 +143,25 @@ function* helloWithShare(state: State, first: ClientHello, { bytes }: Message, s
     throw new TlsFailure(ALERT.illegalParameter, "callback failed");
   if (!isSame || peerShare?.group !== group || others.length > 0)
     throw new TlsFailure(ALERT.illegalParameter, "bad key share");
-  return { hello, bytes: message.bytes, peerShare };
+  return { hello, bytes: message.bytes, peerShare, suites: [suite] };
 }
 
+interface Kept {
+  readonly session: Session;
+  readonly place: number;
+}
 /** The session that the hello proves to know, and its place among those that it names. */
 function keptSession(
   state: State,
   { extensions }: ClientHello,
   bytes: Uint8Array,
   suites: readonly Suite[],
-): [Session | undefined, number] {
+): Kept | undefined {
   const modes = readExtension(extensions, EXTENSION.sharedKeyModes, (reader) =>
     reader.inside(1).all((one) => one.number(1)),
   );
   const contents = extensions.get(EXTENSION.sharedKey);
-  if (contents === undefined) return [undefined, 0];
+  if (contents === undefined) return undefined;
   if (modes === undefined) throw new TlsFailure(ALERT.missingExtension, "bad extension");
   if ([...extensions.keys()].at(-1) !== EXTENSION.sharedKey)
     throw new TlsFailure(ALERT.illegalParameter, "bad extension");
@@ -151,7 +175,7 @@ function keptSession(
   reader.end();
   const proofs = new WireReader(listed).all((one) => one.vector(1));
   if (proofs.length !== names.length) throw new TlsFailure(ALERT.illegalParameter, "bad extension");
-  if (!modes.includes(WITH_NEW_SECRET)) return [undefined, 0];
+  if (!modes.includes(WITH_NEW_SECRET)) return undefined;
   for (const [place, name] of names.entries()) {
     const session = shownSession(state, name, state.settings.usesTickets, TLS13);
     const suite = suites.find((one) => one.number === session?.suite);
@@ -160,9 +184,9 @@ function keptSession(
     const hash = state.channel.transcript.hashWith(suite.hash, proven);
     if (!equalBytes(binderOf(suite.hash, session.secret, hash), proofs[place]!))
       throw new TlsFailure(ALERT.decryptError, "binder does not verify");
-    return [session, place];
+    return { session, place };
   }
-  return [undefined, 0];
+  return undefined;
 }
 
 function request({ settings }: State): Message {
@@ -174,7 +198,6 @@ function request({ settings }: State): Message {
 }
 function* hearCertificate(state: State): Steps {
   const { body } = yield* state.channel.expect(MESSAGE.certificate);
-  state.chain = readCertificates(body, true).chain;
-  demandCertificate(state, ALERT.certificateRequired);
+  hearClientChain(state, readCertificates(body, true).chain, ALERT.certificateRequired);
   if (state.chain.length > 0) yield* checkProof(state);
 }

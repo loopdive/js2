@@ -2,7 +2,7 @@
 "use strict";
 /** What the protocol tells the program and asks it (`tls-protocol/settings`), as Node's files know it. */
 const { library } = requireBuiltin;
-const { publicKeyOf } = library.internalBinding("crypto/certificates");
+const { publicKeyOf, readable } = library.internalBinding("crypto/certificates");
 const { readCertificate } = library.internalBinding("certificates/certificate");
 const { digestNamed } = library.internalBinding("crypto/digests");
 const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
@@ -81,12 +81,12 @@ class HandshakeHost {
       this.#handle.callProgram("onnewsession", bufferOf(session.id), bufferOf(bytes));
     });
   }
+  chainCame(chain) {
+    return this.#handle.judge(chain);
+  }
   verify(bytes, version, scheme, text, signature) {
-    try {
-      return isSignedSo(publicKeyOf(readCertificate(bytes)), version, scheme, text, signature);
-    } catch {
-      return false;
-    }
+    const isSigned = () => isSignedSo(publicKeyOf(readCertificate(bytes)), version, scheme, text, signature);
+    return readable(isSigned) === true;
   }
 
   // For a server, which waits for the answers.

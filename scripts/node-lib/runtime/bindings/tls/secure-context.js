@@ -3,11 +3,9 @@
 /** What connections of TLS have in common (`src/crypto/crypto_context.cc`): versions, suites, certificates, whom to trust. */
 const { library } = requireBuiltin;
 const { readRevocationList } = library.internalBinding("certificates/revocation");
-const { bytesOf, failure, lacking, opensslFailure, tlsFailure } = library.internalBinding("crypto/bytes");
-const { TrustStore, keyChecks, verify } = library.internalBinding("crypto/certificate-trust");
-const { certificatesIn, publicKeyOf } = library.internalBinding("crypto/certificates");
-const { readKey } = library.internalBinding("crypto/key-documents");
-const { kKeyFormatPEM } = library.internalBinding("crypto/key-encodings");
+const { bytesOf, failure, lacking } = library.internalBinding("crypto/bytes");
+const { TrustStore } = library.internalBinding("crypto/certificate-trust");
+const { certificatesIn } = library.internalBinding("crypto/certificates");
 const { base64Of, fromBase64 } = library.internalBinding("crypto/key-texts");
 const { DerReader } = library.internalBinding("cryptography/der");
 const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
@@ -17,8 +15,9 @@ const { fillRandomly } = library.internalBinding("cryptography/random");
 const { keyOf } = library.internalBinding("certificates/names");
 const { TLS12, TLS13 } = library.internalBinding("tls-protocol/numbers");
 const { NEWER, OLDER, ...chosen } = library.internalBinding("tls/chosen-by-text");
+const { OwnCertificates } = library.internalBinding("tls/own-certificates");
 const { rootStore } = library.internalBinding("tls/roots");
-const { SCHEMES, credentialOf } = library.internalBinding("tls/schemes");
+const { SCHEMES } = library.internalBinding("tls/schemes");
 
 const OPTION = { noTickets: 0x4000, prefersOwn: 0x400000, noTls12: 0x8000000, noTls13: 0x20000000 };
 /** The versions that the name of a method allows; those without a second number stop at TLS 1.2. */
@@ -55,9 +54,7 @@ class SecureContext {
   #older = OLDER;
   #groups = chosen.groupsNamed("auto");
   #schemes = SCHEMES;
-  /** By the type of the key: the own certificate, those that the program gave with it, and the key. */
-  #slots = new Map();
-  #current;
+  #own = new OwnCertificates();
   #store = new TrustStore();
   /** Whether nothing was added to the store that all contexts share. */
   #isStoreShared = false;
@@ -114,62 +111,30 @@ class SecureContext {
 
   // What this side shows.
 
-  /** The first certificate in the text is the own one, the others are those above it. */
   setCert(text) {
-    const [own, ...above] = certificatesIn(text);
-    if (own === undefined) throw opensslFailure("0480006C", "PEM routines", "no start line", "PEM_");
-    const least = LEAST_STRENGTH[this.#level];
-    const isRoot = keyOf(own.subject) === keyOf(own.issuer);
-    if (keyChecks.strengthOfKey(own) < least) throw tlsFailure(399, "ee key too small");
-    if (!isRoot && keyChecks.strengthOfSignature(own) < least) throw tlsFailure(398, "ca md too weak");
-    const key = publicKeyOf(own);
-    const slot = this.#slotOf(key.type);
-    if (slot.pair !== undefined && !key.equals(slot.pair)) slot.pair = undefined;
-    Object.assign(slot, { own, above, key });
-    this.#current = slot;
+    this.#own.setCert(text, LEAST_STRENGTH[this.#level]);
   }
   setKey(text, passphrase) {
-    const pair = readKey([text, kKeyFormatPEM, undefined, passphrase ?? ""], true);
-    const slot = this.#slotOf(pair.type);
-    if (slot.key !== undefined && !slot.key.equals(pair))
-      throw opensslFailure("05800074", "x509 certificate routines", "key values mismatch", "X509_");
-    slot.pair = pair;
-    this.#current = slot;
+    this.#own.setKey(text, passphrase);
   }
-  #slotOf(type) {
-    if (!this.#slots.has(type)) this.#slots.set(type, {});
-    return this.#slots.get(type);
-  }
-  /** The certificate, and those above it: that the program gave, or that it trusts. */
-  #shownOf(slot) {
-    if (slot.above.length === 0) slot.trusted ??= verify([slot.own], { ...this.trust, isForServer: true }).chain;
-    return (slot.trusted ?? [slot.own, ...slot.above]).map(({ bytes }) => bytes);
-  }
-  /** The certificate that the program gave last; undefined without any. */
   get certificate() {
-    return this.#current?.own;
+    return this.#own.certificate;
   }
   /** Whether it says nothing about certificates. */
   get isEmpty() {
     return this.certificate === undefined && !this.#hasOwnTrust && this.#revocations.length === 0;
   }
-  get issuer() {
-    const own = this.certificate;
-    if (own === undefined) return undefined;
-    const isIssuer = (one) => keyChecks.fits(own, one);
-    return [...this.#current.above.filter(({ subject }) => keyOf(subject) === keyOf(own.issuer)), ...this.#store.issuersNamed(keyOf(own.issuer))].find(isIssuer); // prettier-ignore
-  }
   getCertificate() {
     return bufferOf(this.certificate);
   }
   getIssuer() {
-    return bufferOf(this.issuer);
+    return bufferOf(this.#own.issuerIn(this.#store));
   }
 
   // Whom it trusts.
 
   #ownStore() {
-    this.#slots.forEach((slot) => (slot.trusted = undefined));
+    this.#own.trustChanged();
     if (this.#isStoreShared) this.#store = new TrustStore(this.#store);
     this.#isStoreShared = false;
     return this.#store;
@@ -246,11 +211,7 @@ class SecureContext {
   }
   /** What stands for this side in a connection. */
   get identity() {
-    const slots = [...this.#slots.values()].filter(({ own, pair }) => own !== undefined && pair !== undefined);
-    return {
-      credentials: slots.map((slot) => credentialOf(slot.pair, () => this.#shownOf(slot))),
-      authorities: this.#authorities,
-    };
+    return { credentials: this.#own.credentials(() => this.trust), authorities: this.#authorities };
   }
   /** The settings of a new connection, as far as the context has them. */
   settings() {

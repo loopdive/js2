@@ -260,5 +260,6 @@ module.exports = {
   legacyOf,
   nativeOf,
   parsed,
+  readable,
   publicKeyOf,
 };

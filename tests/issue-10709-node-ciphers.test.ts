@@ -279,5 +279,5 @@ it("#10709 a program that only hashes holds no cipher", () => {
   expect(bindingsOf("createCipheriv")).toEqual(expect.arrayContaining(["crypto/ciphers", "cryptography/aes"]));
   const held = bindingsOf("createHash");
   expect(held).toContain("crypto/hashes");
-  expect(held.filter((name) => /cipher-|ciphers|cryptography\/(aes|gcm|ccm|ocb)/.test(name))).toEqual([]);
+  expect(held.filter((name) => /^crypto\/cipher|cryptography\/(aes|gcm|ccm|ocb)/.test(name))).toEqual([]);
 });

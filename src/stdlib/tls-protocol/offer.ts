@@ -3,19 +3,26 @@
 import { equalBytes } from "../cryptography/equal-bytes.js";
 import { fillRandomly } from "../cryptography/random.js";
 import type { Extension, Extensions } from "./extensions.js";
-import { numberList, protocolList, readExtension, readProtocols, serverName, writeShare } from "./extensions.js";
+import {
+  FIRST_HANDSHAKE,
+  numberList,
+  protocolList,
+  readExtension,
+  readProtocols,
+  serverName,
+  writeShare,
+} from "./extensions.js";
 import { TlsFailure } from "./failures.js";
 import type { OwnShare } from "./groups.js";
 import { shareIn } from "./groups.js";
 import { binderOf } from "./keys13.js";
-import type { Message } from "./messages.js";
+import type { Message, ServerHello } from "./messages.js";
 import { STATUS_WISH, writeClientHello } from "./messages.js";
 import { ALERT, EXTENSION, TLS12, TLS13 } from "./numbers.js";
 import type { Session } from "./sessions.js";
 import { isFresh } from "./sessions.js";
 import type { State } from "./state.js";
 import type { Suite } from "./suites.js";
-import { SUITES } from "./suites.js";
 import { number, vector } from "./wire.js";
 
 /** Both sides find a new secret even where they have one from before. */
@@ -23,14 +30,25 @@ export const WITH_NEW_SECRET = 1;
 
 const NOTHING = new Uint8Array(0);
 
+/** The extensions that each message of a server may hold. */
+export const HOLDS = {
+  retry: [EXTENSION.versions, EXTENSION.keyShare, EXTENSION.cookie],
+  hello13: [EXTENSION.versions, EXTENSION.keyShare, EXTENSION.sharedKey],
+  encrypted: [EXTENSION.serverName, EXTENSION.groups, EXTENSION.protocols],
+  hello12: [
+    ...[EXTENSION.serverName, EXTENSION.status, EXTENSION.groups, EXTENSION.pointFormats, EXTENSION.protocols],
+    ...[EXTENSION.extendedSecret, EXTENSION.ticket, EXTENSION.renegotiation],
+  ],
+} as const;
+
 export class Offer {
   readonly suites: readonly Suite[];
   readonly sessionId: Uint8Array;
   /** What the client kept, where that may still do. */
   session: Session | undefined;
   share: OwnShare | undefined;
-  /** The kinds of extensions that the server may answer. */
-  readonly kinds = new Set<number>();
+  /** The kinds of extensions that the server may answer; a cookie comes unasked. */
+  readonly kinds = new Set<number>([EXTENSION.cookie]);
   readonly #state: State;
   readonly #startedAt: number;
 
@@ -56,17 +74,24 @@ export class Offer {
   /** `added` are the extensions that a server asked for. */
   hello(added: readonly Extension[] = []): Message {
     const extensions = [...this.#extensions(), ...added];
-    const kept = this.session?.version === TLS13 ? this.session : undefined;
-    const suite = SUITES.find((one) => one.number === kept?.suite);
-    // Must be the last, as it proves all in front of it.
-    if (kept && suite) extensions.push(this.#keptSecret(kept, new Uint8Array(suite.hash().size)));
     for (const [kind] of extensions) this.kinds.add(kind);
-    const hello = this.#write(extensions);
-    if (!kept || !suite) return hello;
-    const proven = hello.bytes.subarray(0, -(2 + 1 + suite.hash().size));
-    const hash = this.#state.channel.transcript.hashWith(suite.hash, proven);
-    extensions[extensions.length - 1] = this.#keptSecret(kept, binderOf(suite.hash, kept.secret, hash));
-    return this.#write(extensions);
+    const { session } = this;
+    if (session?.version !== TLS13) return this.#write(extensions);
+    this.kinds.add(EXTENSION.sharedKey);
+    const { hash } = this.keptSuite!;
+    // Must be the last, as it proves all in front of it.
+    const helloWith = (binder: Uint8Array) => this.#write([...extensions, this.#keptSecret(session, binder)]);
+    const { bytes } = helloWith(new Uint8Array(hash().size));
+    const proven = bytes.subarray(0, -(2 + 1 + hash().size));
+    return helloWith(binderOf(hash, session.secret, this.#state.channel.transcript.hashWith(hash, proven)));
+  }
+  /** That of the session. */
+  get keptSuite(): Suite | undefined {
+    return this.suites.find(({ number }) => number === this.session?.suite);
+  }
+  /** TLS 1.3 sends the client's back. */
+  checkSessionId({ sessionId }: ServerHello): void {
+    if (!equalBytes(sessionId, this.sessionId)) throw new TlsFailure(ALERT.illegalParameter, "invalid session id");
   }
   #write(extensions: readonly Extension[]): Message {
     const suites = this.suites.map((suite) => suite.number);
@@ -84,11 +109,10 @@ export class Offer {
     const extensions: Extension[] = [];
     if (settings.serverName !== undefined) extensions.push(serverName(settings.serverName));
     if (settings.oldest <= TLS12)
-      extensions.push(
-        [EXTENSION.extendedSecret, NOTHING],
-        [EXTENSION.renegotiation, vector(1)],
-        [EXTENSION.pointFormats, vector(1, number(0, 1))],
-      );
+      extensions.push([EXTENSION.extendedSecret, NOTHING], FIRST_HANDSHAKE, [
+        EXTENSION.pointFormats,
+        vector(1, number(0, 1)),
+      ]);
     extensions.push(numberList(EXTENSION.groups, settings.groups), numberList(EXTENSION.schemes, settings.schemes));
     if (settings.usesTickets && settings.oldest <= TLS12)
       extensions.push([EXTENSION.ticket, this.session?.version === TLS12 ? this.session.ticket : NOTHING]);
@@ -105,13 +129,19 @@ export class Offer {
   }
 }
 
-/** Fails where the server answers what the client did not ask; else takes the protocol that it chose. */
-export function heardProtocol(state: State, offer: Offer, extensions: Extensions): void {
-  for (const kind of extensions.keys())
+/** Fails where the server answers what the client did not ask, or what has no place in this message. */
+export function checkAnswer(offer: Offer, extensions: Extensions, held: readonly number[]): void {
+  for (const kind of extensions.keys()) {
     if (!offer.kinds.has(kind)) throw new TlsFailure(ALERT.unsupportedExtension, "unsolicited extension");
-  const [protocol] = readExtension(extensions, EXTENSION.protocols, readProtocols) ?? [];
+    if (!held.includes(kind)) throw new TlsFailure(ALERT.illegalParameter, "bad extension");
+  }
+}
+
+/** Takes the protocol that the server chose. */
+export function heardProtocol(state: State, extensions: Extensions): void {
+  const [protocol, ...others] = readExtension(extensions, EXTENSION.protocols, readProtocols) ?? [];
   if (protocol === undefined) return;
-  if (!state.settings.protocols.some((one) => equalBytes(one, protocol)))
+  if (others.length > 0 || !state.settings.protocols.some((one) => equalBytes(one, protocol)))
     throw new TlsFailure(ALERT.illegalParameter, "bad extension");
   state.protocol = protocol;
 }

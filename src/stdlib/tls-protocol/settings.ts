@@ -56,6 +56,8 @@ export interface Host {
   /** Data for the program, and that nothing follows. */
   data(bytes: Uint8Array): void;
   end(): void;
+  /** What speaks against the other side's certificates: empty for nothing, undefined where one cannot be read. */
+  chainCame(chain: readonly Uint8Array[]): string | undefined;
   /** Whether the signature is one of the key in `certificate`, which must also fit the scheme. */
   verify(certificate: Uint8Array, version: number, scheme: number, bytes: Uint8Array, signature: Uint8Array): boolean;
   /** A line for a file by which other programs can read the connection. */

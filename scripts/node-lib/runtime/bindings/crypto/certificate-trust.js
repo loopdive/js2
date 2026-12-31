@@ -7,7 +7,7 @@ const { verifyChain } = library.internalBinding("certificates/chain");
 const { keyOf } = library.internalBinding("certificates/names");
 const { digestNamed } = library.internalBinding("crypto/digests");
 const { fitsAlgorithm, isSignedBy, schemeOf } = library.internalBinding("crypto/certificate-signatures");
-const { publicKeyOf } = library.internalBinding("crypto/certificates");
+const { publicKeyOf, readable } = library.internalBinding("crypto/certificates");
 const { hexOf } = library.internalBinding("cryptography/der");
 const { hashOf } = library.internalBinding("cryptography/hmac");
 const { bitsOf } = library.internalBinding("cryptography/number-bytes");
@@ -47,13 +47,7 @@ function strengthOf(pair) {
 }
 
 /** What `read` answers with the key of the certificate, or `other` where js2 cannot read that. */
-function withKey(certificate, other, read) {
-  try {
-    return read(publicKeyOf(certificate));
-  } catch {
-    return other;
-  }
-}
+const withKey = (certificate, other, read) => readable(() => read(publicKeyOf(certificate))) ?? other;
 const keys = {
   fits: (document, issuer) => withKey(issuer, false, (pair) => fitsAlgorithm(document, pair)),
   isSigned: (document, issuer) => withKey(issuer, false, (pair) => isSignedBy(document, pair)),
@@ -74,4 +68,4 @@ function verify([leaf, ...given], { store, ...trust }) {
   return seen.some(isBlocked) ? { chain: verdict.chain, failure: "CERT_REVOKED" } : verdict;
 }
 
-module.exports = { TrustStore, keyChecks: keys, verify };
+module.exports = { STRENGTH_OF_CURVE, STRENGTH_OF_HASH, TrustStore, keyChecks: keys, verify };

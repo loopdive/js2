@@ -3,56 +3,67 @@
 import { equalBytes } from "../cryptography/equal-bytes.js";
 import { hashOf } from "../cryptography/hmac.js";
 import { sha256 } from "../cryptography/sha256.js";
-import { checkSigned, chooseOwn } from "./authentication.js";
+import { checkSigned, chooseOwn, signerOf } from "./authentication.js";
 import type { Choice } from "./authentication.js";
 import type { Steps } from "./channel.js";
-import type { KeyShare } from "./extensions.js";
-import { readNumbers } from "./extensions.js";
+import type { Extensions, KeyShare } from "./extensions.js";
+import { checkRenegotiation, readNumbers } from "./extensions.js";
 import { TlsFailure } from "./failures.js";
 import { shareIn } from "./groups.js";
-import { CURVE_BY_NAME, Keys12, badRenegotiation, masterOf, signedShare } from "./keys12.js";
+import { CURVE_BY_NAME, Keys12, masterOf, signedShare } from "./keys12.js";
 import { refuseAnother } from "./later12.js";
 import type { ServerHello } from "./messages.js";
 import { message, readCertificates, readStatus, writeCertificates, writeSigned } from "./messages.js";
 import { ALERT, EXTENSION, MESSAGE, TLS12 } from "./numbers.js";
 import type { Offer } from "./offer.js";
-import { heardProtocol } from "./offer.js";
-import type { State } from "./state.js";
+import { HOLDS, checkAnswer, heardProtocol } from "./offer.js";
+import type { Session } from "./sessions.js";
+import type { OwnPart, State } from "./state.js";
 import { WireReader, vector } from "./wire.js";
 
 export function* finishClient12(state: State, offer: Offer, hello: ServerHello): Steps {
   const { extensions, sessionId } = hello;
   const { session } = offer;
-  heardProtocol(state, offer, extensions);
-  const renegotiation = extensions.get(EXTENSION.renegotiation);
-  if (renegotiation !== undefined && (renegotiation.length !== 1 || renegotiation[0] !== 0)) throw badRenegotiation();
+  checkAnswer(offer, extensions, HOLDS.hello12);
+  checkRenegotiation(extensions);
+  if (!extensions.has(EXTENSION.renegotiation))
+    throw new TlsFailure(ALERT.handshakeFailure, "unsafe legacy renegotiation disabled");
+  heardProtocol(state, extensions);
   state.isStatusWanted = extensions.has(EXTENSION.status);
-  const isExtended = extensions.has(EXTENSION.extendedSecret);
-  const takesTicket = extensions.has(EXTENSION.ticket);
-  const isKept = session?.version === TLS12 && session.id.length > 0 && equalBytes(session.id, sessionId);
-  let keys: Keys12;
-  if (isKept) {
-    if (session.suite !== state.suite.number || session.isExtended !== isExtended)
-      throw new TlsFailure(ALERT.illegalParameter, "wrong cipher returned");
-    state.isResumed = true;
-    state.chain = session.chain;
-    state.session = session;
-    keys = new Keys12(state, session.secret);
-  } else keys = yield* exchange(state, isExtended);
-  if (!isKept) keys.sayDone();
-  if (takesTicket) yield* hearTicket(state, isExtended);
-  else if (!isKept && sessionId.length > 0) keepSession(state, isExtended, sessionId, new Uint8Array(0), 0);
-  yield* keys.hearDone();
-  if (isKept) keys.sayDone();
-  if (!isKept && state.session !== undefined) state.host.sessionMade(state.session);
+  if (session?.version === TLS12 && session.id.length > 0 && equalBytes(session.id, sessionId))
+    yield* goOnWith(state, session, extensions);
+  else yield* startAnew(state, hello);
   state.open();
   yield* refuseAnother(state);
 }
 
+function* goOnWith(state: State, session: Session, extensions: Extensions): Steps {
+  const isExtended = extensions.has(EXTENSION.extendedSecret);
+  if (session.suite !== state.suite.number) throw new TlsFailure(ALERT.illegalParameter, "wrong cipher returned");
+  if (session.isExtended !== isExtended) throw new TlsFailure(ALERT.handshakeFailure, "inconsistent extms");
+  state.resume(session);
+  state.session = session;
+  const keys = new Keys12(state, session.secret);
+  if (extensions.has(EXTENSION.ticket)) yield* hearTicket(state, isExtended);
+  yield* keys.hearDone();
+  keys.sayDone();
+}
+
+function* startAnew(state: State, { extensions, sessionId }: ServerHello): Steps {
+  const isExtended = extensions.has(EXTENSION.extendedSecret);
+  const keys = yield* exchange(state, isExtended);
+  keys.sayDone();
+  if (extensions.has(EXTENSION.ticket)) yield* hearTicket(state, isExtended);
+  else if (sessionId.length > 0) keepSession(state, { isExtended, id: sessionId, lifetime: LIFETIME });
+  yield* keys.hearDone();
+  if (state.session !== undefined) state.host.sessionMade(state.session);
+}
+
 function* exchange(state: State, isExtended: boolean): Steps<Keys12> {
   const { channel } = state;
-  state.chain = readCertificates((yield* channel.expect(MESSAGE.certificate)).body, false).chain;
-  if (state.chain.length === 0) throw new TlsFailure(ALERT.decodeError, "peer did not return a certificate");
+  const { chain } = readCertificates((yield* channel.expect(MESSAGE.certificate)).body, false);
+  if (chain.length === 0) throw new TlsFailure(ALERT.decodeError, "peer did not return a certificate");
+  state.showed(chain);
   let told = yield* channel.expect(
     MESSAGE.serverKeyExchange,
     ...(state.isStatusWanted ? [MESSAGE.certificateStatus] : []),
@@ -93,7 +104,8 @@ function readServerShare(state: State, body: Uint8Array): KeyShare {
   const [group, key] = [reader.number(2), reader.vector(1)];
   if (kind !== CURVE_BY_NAME || !state.settings.groups.includes(group))
     throw new TlsFailure(ALERT.illegalParameter, "bad key share");
-  checkSigned(state, TLS12, reader, signedShare(state, body.subarray(0, 4 + key.length)));
+  const scheme = checkSigned(state, TLS12, reader, signedShare(state, body.subarray(0, 4 + key.length)));
+  if (signerOf(scheme) !== state.suite.signer) throw new TlsFailure(ALERT.illegalParameter, "wrong certificate type");
   return { group, key };
 }
 
@@ -112,18 +124,12 @@ function* hearTicket(state: State, isExtended: boolean): Steps {
   const [lifetime, ticket] = [reader.number(4), reader.vector(2).slice()];
   reader.end();
   // The server knows the session by its ticket; this tells the client whether it took that.
-  if (ticket.length > 0) keepSession(state, isExtended, hashOf(sha256, ticket), ticket, lifetime);
+  if (ticket.length > 0)
+    keepSession(state, { isExtended, id: hashOf(sha256, ticket), ticket, lifetime: lifetime || LIFETIME });
 }
 
 /** Where a server does not say how long a session may be used. */
 const LIFETIME = 7200;
-function keepSession(state: State, isExtended: boolean, id: Uint8Array, ticket: Uint8Array, lifetime: number): void {
-  state.session = state.sessionWith({
-    secret: state.exportSecret,
-    isExtended,
-    id,
-    ticket,
-    ageOffset: 0,
-    lifetime: lifetime || LIFETIME,
-  });
+function keepSession(state: State, own: Omit<OwnPart, "secret">): void {
+  state.session = state.sessionWith({ secret: state.exportSecret, ...own });
 }

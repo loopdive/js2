@@ -8,11 +8,10 @@ import type { Extension } from "./extensions.js";
 import { readExtension } from "./extensions.js";
 import { TlsFailure } from "./failures.js";
 import { shareIn } from "./groups.js";
-import { FALLBACK } from "./keys12.js";
 import type { Message, ServerHello } from "./messages.js";
-import { RETRY, readServerHello } from "./messages.js";
+import { FALLBACK, RETRY, readServerHello } from "./messages.js";
 import { ALERT, EXTENSION, MESSAGE, TLS12, TLS13 } from "./numbers.js";
-import { Offer } from "./offer.js";
+import { HOLDS, Offer, checkAnswer } from "./offer.js";
 import type { State } from "./state.js";
 import type { Suite } from "./suites.js";
 
@@ -23,8 +22,9 @@ export function* connect(state: State): Steps {
   const offer = new Offer(state);
   channel.say(offer.hello());
   let [message, hello] = yield* serverHello(state);
+  let promised: Suite | undefined;
   if (equalBytes(hello.random, RETRY)) {
-    offerAgain(state, offer, hello, message);
+    promised = offerAgain(state, offer, hello, message);
     [message, hello] = yield* serverHello(state);
     if (equalBytes(hello.random, RETRY)) throw new TlsFailure(ALERT.unexpectedMessage, "unexpected message");
   }
@@ -36,6 +36,8 @@ export function* connect(state: State): Steps {
   channel.version = version;
   state.serverRandom.set(hello.random);
   state.suite = suiteOf(offer, hello, version);
+  if (promised !== undefined && state.suite !== promised)
+    throw new TlsFailure(ALERT.illegalParameter, "wrong cipher returned");
   channel.transcript.add(message.bytes);
   channel.transcript.start(state.suite.hash);
   yield* version === TLS13 ? finishClient13(state, offer, hello) : finishClient12(state, offer, hello);
@@ -57,19 +59,24 @@ function suiteOf({ suites }: Offer, hello: ServerHello, version: number): Suite 
   return suite;
 }
 
-/** The server wants a share in another group, or its cookie back. */
-function offerAgain({ channel, settings }: State, offer: Offer, hello: ServerHello, message: Message): void {
-  if (offer.share === undefined) throw new TlsFailure(ALERT.unexpectedMessage, "unexpected message");
-  const { hash } = suiteOf(offer, hello, versionOf(hello));
+/** The server wants a share in another group, or its cookie back. Answers the suite that it must stay with. */
+function offerAgain({ channel, settings }: State, offer: Offer, hello: ServerHello, message: Message): Suite {
+  if (offer.share === undefined || versionOf(hello) !== TLS13)
+    throw new TlsFailure(ALERT.unexpectedMessage, "unexpected message");
+  const suite = suiteOf(offer, hello, TLS13);
+  checkAnswer(offer, hello.extensions, HOLDS.retry);
+  offer.checkSessionId(hello);
   const group = readExtension(hello.extensions, EXTENSION.keyShare, (reader) => reader.number(2));
   const cookie = hello.extensions.get(EXTENSION.cookie);
   if (group === undefined ? cookie === undefined : group === offer.share.group || !settings.groups.includes(group))
     throw new TlsFailure(ALERT.illegalParameter, "bad key share");
   channel.version = TLS13;
-  channel.transcript.replaceHello(hash);
+  channel.transcript.replaceHello(suite.hash);
   channel.transcript.add(message.bytes);
   if (group !== undefined) offer.share = shareIn(group);
+  if (offer.keptSuite?.hash !== suite.hash) offer.session = undefined;
   const added: Extension[] = cookie === undefined ? [] : [[EXTENSION.cookie, cookie]];
   channel.sayCipherChange();
   channel.say(offer.hello(added));
+  return suite;
 }

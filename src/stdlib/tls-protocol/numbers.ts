@@ -55,6 +55,7 @@ export const ALERT = {
   decryptError: 51,
   protocolVersion: 70,
   internalError: 80,
+  inappropriateFallback: 86,
   userCanceled: 90,
   noRenegotiation: 100,
   missingExtension: 109,

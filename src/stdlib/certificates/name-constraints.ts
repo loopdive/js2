@@ -3,15 +3,15 @@
 import { textOfLatin1 } from "../cryptography/number-bytes.js";
 import type { ChainFailure } from "./chain-failures.js";
 import type { Certificate } from "./certificate.js";
-import { ALTERNATIVE_NAMES } from "./extensions.js";
-import type { NameConstraints, Subtree } from "./extensions.js";
+import { ALTERNATIVE_NAMES, nameConstraintsOf } from "./extensions.js";
+import type { Subtree } from "./extensions.js";
 import { ADDRESS, DIRECTORY, EMAIL, HOST, MAILBOX, OTHER, URI } from "./general-names.js";
 import { readDirectory, readGeneralNames, readOther } from "./general-names.js";
 import type { GeneralName } from "./general-names.js";
 import { COMMON_NAME, EMAIL_ADDRESS, groupKeys, lower, textOf } from "./names.js";
 import type { Name } from "./names.js";
 
-/** Names times constraints: more exist only to keep a reader busy. */
+/** Names times constraints, in a whole chain: more exist only to keep a reader busy. */
 const MOST_CHECKS = 1 << 20;
 const ASCII_TEXT = 0x16;
 
@@ -77,11 +77,16 @@ const directoryOf = (name: Name): Given => ({
   bytes: new Uint8Array(0),
 });
 
-function failureOf(name: Given, { permitted, excluded }: NameConstraints): ChainFailure | undefined {
-  const ofKind = (trees: readonly Subtree[]) =>
-    trees
-      .map(({ base, hasBounds }) => ({ base: given(base), hasBounds }))
-      .filter(({ base }) => base.kind === name.kind && base.otherKind === name.otherKind);
+type Tree = Omit<Subtree, "base"> & { readonly base: Given };
+interface Trees {
+  readonly permitted: readonly Tree[];
+  readonly excluded: readonly Tree[];
+}
+const treesOf = (trees: readonly Subtree[]): Tree[] => trees.map((tree) => ({ ...tree, base: given(tree.base) }));
+
+function failureOf(name: Given, { permitted, excluded }: Trees): ChainFailure | undefined {
+  const ofKind = (trees: readonly Tree[]) =>
+    trees.filter(({ base }) => base.kind === name.kind && base.otherKind === name.otherKind);
   const [allowed, forbidden] = [ofKind(permitted), ofKind(excluded)];
   if ([...allowed, ...forbidden].some(({ hasBounds }) => hasBounds)) return "SUBTREE_MINMAX";
   if (allowed.length + forbidden.length === 0) return undefined;
@@ -117,21 +122,34 @@ function namesOf(certificate: Certificate, isLast: boolean): Given[] {
   return [...(subject.length > 0 ? [directoryOf(subject)] : []), ...mailboxes, ...others, ...hosts];
 }
 
-/** Why `certificate` may not stand below an issuer with these constraints, or undefined. */
-export function nameFailure(
-  certificate: Certificate,
-  isLast: boolean,
-  constraints: NameConstraints,
-): ChainFailure | undefined {
-  try {
-    const names = namesOf(certificate, isLast);
-    if (names.length * (constraints.permitted.length + constraints.excluded.length) > MOST_CHECKS) return "UNSPECIFIED";
-    for (const name of names) {
-      const failure = failureOf(name, constraints);
-      if (failure !== undefined) return failure;
+/** For all certificates of one chain. */
+export class NameChecks {
+  #left = MOST_CHECKS;
+  readonly #trees = new Map<Certificate, Trees>();
+
+  /** Why `certificate` may not stand below `issuer`, which has constraints, or undefined. */
+  failureOf(certificate: Certificate, isLast: boolean, issuer: Certificate): ChainFailure | undefined {
+    try {
+      const names = namesOf(certificate, isLast);
+      if (names.length === 0) return undefined;
+      const trees = this.#treesOf(issuer);
+      this.#left -= names.length * (trees.permitted.length + trees.excluded.length);
+      if (this.#left < 0) return "UNSPECIFIED";
+      for (const name of names) {
+        const failure = failureOf(name, trees);
+        if (failure !== undefined) return failure;
+      }
+      return undefined;
+    } catch (error) {
+      return error instanceof Unreadable ? "UNSUPPORTED_NAME_SYNTAX" : "UNSPECIFIED";
     }
-    return undefined;
-  } catch (error) {
-    return error instanceof Unreadable ? "UNSUPPORTED_NAME_SYNTAX" : "UNSPECIFIED";
+  }
+  #treesOf(issuer: Certificate): Trees {
+    const known = this.#trees.get(issuer);
+    if (known !== undefined) return known;
+    const { permitted, excluded } = nameConstraintsOf(issuer)!;
+    const trees = { permitted: treesOf(permitted), excluded: treesOf(excluded) };
+    this.#trees.set(issuer, trees);
+    return trees;
   }
 }

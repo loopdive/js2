@@ -7,7 +7,7 @@ const { CHAIN_FAILURES } = library.internalBinding("certificates/chain-failures"
 const { keyOf } = library.internalBinding("certificates/names");
 const { canHaveIssued } = library.internalBinding("certificates/usage");
 const { verify } = library.internalBinding("crypto/certificate-trust");
-const { legacyOf, nativeOf } = library.internalBinding("crypto/certificates");
+const { legacyOf, nativeOf, readable } = library.internalBinding("crypto/certificates");
 
 /** Those that Node has no name for. */
 const UNNAMED = new Set(
@@ -18,13 +18,7 @@ const UNNAMED = new Set(
 const ADVISED = ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "DEPTH_ZERO_SELF_SIGNED_CERT", "UNABLE_TO_GET_ISSUER_CERT"];
 const ADVICE = "; if the root CA is installed locally, try running Node.js with --use-system-ca";
 
-const isIssuer = (issuer, certificate) => {
-  try {
-    return canHaveIssued(issuer, certificate);
-  } catch {
-    return false;
-  }
-};
+const hasIssued = (issuer, certificate) => readable(() => canHaveIssued(issuer, certificate)) === true;
 
 /** From the certificate up: with those that came with it, then with those that the program trusts. */
 function issuersOf([certificate, ...given], store) {
@@ -33,7 +27,7 @@ function issuersOf([certificate, ...given], store) {
   for (;;) {
     const last = line.at(-1);
     const known = [...given, ...store.issuersNamed(keyOf(last.issuer))];
-    const issuer = isIssuer(last, last) ? undefined : known.find((one) => isNew(one) && isIssuer(one, last));
+    const issuer = hasIssued(last, last) ? undefined : known.find((one) => isNew(one) && hasIssued(one, last));
     if (issuer === undefined) return line;
     line.push(issuer);
   }
@@ -46,7 +40,7 @@ function legacyPeer(chain, store, isDetailed) {
   const line = issuersOf(chain, store);
   const objects = line.map(legacyOf);
   objects.forEach((object, place) => (object.issuerCertificate = objects[place + 1]));
-  if (isIssuer(line.at(-1), line.at(-1))) objects.at(-1).issuerCertificate = objects.at(-1);
+  if (hasIssued(line.at(-1), line.at(-1))) objects.at(-1).issuerCertificate = objects.at(-1);
   return objects[0];
 }
 const nativePeer = (chain, store) =>
@@ -54,14 +48,15 @@ const nativePeer = (chain, store) =>
     ? undefined
     : issuersOf(chain, store).reduceRight((issuer, certificate) => nativeOf(certificate, issuer), undefined);
 
-/** Why not to trust the other side; null without a reason. */
-function trustError(chain, trust) {
-  const failure = chain.length === 0 ? "UNABLE_TO_GET_ISSUER_CERT" : verify(chain, trust).failure;
-  if (failure === undefined) return null;
+/** What speaks against the other side: empty for nothing. */
+const verdictOn = (chain, trust) => verify(chain, trust).failure ?? "";
+/** The same as an error, null for nothing. */
+function errorOf(failure) {
+  if (failure === "") return null;
   const error = new Error(CHAIN_FAILURES[failure] + (ADVISED.includes(failure) ? ADVICE : ""));
   return Object.assign(error, { code: UNNAMED.has(failure) ? "UNSPECIFIED" : failure });
 }
 
 const readChain = (chain) => chain.map(readCertificate);
 
-module.exports = { legacyPeer, nativePeer, readChain, trustError };
+module.exports = { errorOf, legacyPeer, nativePeer, readChain, verdictOn };

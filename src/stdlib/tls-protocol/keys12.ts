@@ -3,8 +3,6 @@
 import { together } from "../cryptography/blocks.js";
 import { CIPHER_CHANGE } from "./channel.js";
 import type { Steps } from "./channel.js";
-import { TlsFailure } from "./failures.js";
-import { ALERT } from "./numbers.js";
 import { Protection12 } from "./protection.js";
 import type { Keys } from "./protection.js";
 import { keyBlock, pseudorandom } from "./secrets.js";
@@ -58,8 +56,3 @@ export function masterOf(state: State, shared: Uint8Array, isExtended: boolean):
 export const CURVE_BY_NAME = 3;
 export const signedShare = ({ clientRandom, serverRandom }: State, share: Uint8Array): Uint8Array =>
   together([clientRandom, serverRandom, share]);
-
-/** In the place of random bytes where a server that can TLS 1.3 takes less; so nobody between can bring that about. */
-export const FALLBACK = Uint8Array.of(0x44, 0x4f, 0x57, 0x4e, 0x47, 0x52, 0x44, 1);
-
-export const badRenegotiation = (): TlsFailure => new TlsFailure(ALERT.handshakeFailure, "renegotiation mismatch");

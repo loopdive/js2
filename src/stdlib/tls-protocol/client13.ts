@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The client's side of TLS 1.3 after the server's hello. */
-import { equalBytes } from "../cryptography/equal-bytes.js";
 import { checkProof, chooseOwn, offeredSchemes, showCertificate } from "./authentication.js";
 import type { Steps } from "./channel.js";
 import { readExtension, readExtensions, readShare } from "./extensions.js";
@@ -11,14 +10,15 @@ import type { ServerHello } from "./messages.js";
 import { readCertificates } from "./messages.js";
 import { ALERT, EXTENSION, MESSAGE, TLS13 } from "./numbers.js";
 import type { Offer } from "./offer.js";
-import { heardProtocol } from "./offer.js";
+import { HOLDS, checkAnswer, heardProtocol } from "./offer.js";
 import type { Session } from "./sessions.js";
 import type { State } from "./state.js";
 import { WireReader } from "./wire.js";
 
 export function* finishClient13(state: State, offer: Offer, hello: ServerHello): Steps {
   const { channel } = state;
-  if (!equalBytes(hello.sessionId, offer.sessionId)) throw new TlsFailure(ALERT.illegalParameter, "invalid session id");
+  offer.checkSessionId(hello);
+  checkAnswer(offer, hello.extensions, HOLDS.hello13);
   const session = resumed(state, offer, hello);
   const share = readExtension(hello.extensions, EXTENSION.keyShare, readShare);
   if (share?.group !== offer.share!.group) throw new TlsFailure(ALERT.illegalParameter, "bad key share");
@@ -29,8 +29,10 @@ export function* finishClient13(state: State, offer: Offer, hello: ServerHello):
   keys.read();
   const { body } = yield* channel.expect(MESSAGE.encryptedExtensions);
   const reader = new WireReader(body);
-  heardProtocol(state, offer, readExtensions(reader));
+  const extensions = readExtensions(reader);
   reader.end();
+  checkAnswer(offer, extensions, HOLDS.encrypted);
+  heardProtocol(state, extensions);
   let asked: number[] | undefined;
   if (session === undefined) asked = yield* hearCertificate(state);
   yield* state.hearFinished(keys.peerFinished());
@@ -47,12 +49,14 @@ export function* finishClient13(state: State, offer: Offer, hello: ServerHello):
 }
 
 /** The kept session, where the server took it. */
-function resumed(state: State, { session }: Offer, { extensions }: ServerHello): Session | undefined {
+function resumed(state: State, { session, keptSuite }: Offer, { extensions }: ServerHello): Session | undefined {
   const place = readExtension(extensions, EXTENSION.sharedKey, (reader) => reader.number(2));
   if (place === undefined) return undefined;
   if (place !== 0 || session?.version !== TLS13) throw new TlsFailure(ALERT.illegalParameter, "bad extension");
-  state.isResumed = true;
-  state.chain = session.chain;
+  // The secret is one for that hash.
+  if (keptSuite!.hash !== state.suite.hash)
+    throw new TlsFailure(ALERT.illegalParameter, "ciphersuite digest has changed");
+  state.resume(session);
   return session;
 }
 
@@ -70,8 +74,8 @@ function* hearCertificate(state: State): Steps<number[] | undefined> {
     message = yield* channel.expect(MESSAGE.certificate);
   }
   const { chain, status } = readCertificates(message.body, true);
-  state.chain = chain;
-  if (state.chain.length === 0) throw new TlsFailure(ALERT.decodeError, "peer did not return a certificate");
+  if (chain.length === 0) throw new TlsFailure(ALERT.decodeError, "peer did not return a certificate");
+  state.showed(chain);
   yield* checkProof(state);
   if (state.settings.asksForStatus) state.host.statusCame(status);
   return asked;

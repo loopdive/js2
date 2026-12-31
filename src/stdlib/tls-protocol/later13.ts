@@ -13,7 +13,8 @@ import { WireReader, number, vector } from "./wire.js";
 
 /** Gives the secret of the connection that the ticket with this nonce starts. */
 type SecretOf = (nonce: Uint8Array) => Uint8Array;
-const NOTHING = new Uint8Array(0);
+/** A week, in seconds: no ticket may live longer. */
+const LONGEST_LIFETIME = 604_800;
 
 export function* hearMore13(state: State, keys: Keys13, secretOf: SecretOf): Steps {
   const { channel, isServer } = state;
@@ -29,25 +30,19 @@ function updateKeys(body: Uint8Array, keys: Keys13): void {
   const reader = new WireReader(body);
   const wish = reader.number(1);
   reader.end();
-  if (wish > 1) throw new TlsFailure(ALERT.illegalParameter, "length mismatch");
+  if (wish > 1) throw new TlsFailure(ALERT.illegalParameter, "bad key update");
   keys.updatePeer(wish === 1);
 }
 
 function keepTicket(state: State, body: Uint8Array, secretOf: SecretOf): void {
   const reader = new WireReader(body);
-  const [lifetime, ageOffset] = [reader.number(4), reader.number(4)];
+  const [told, ageOffset] = [reader.number(4), reader.number(4)];
   const [nonce, ticket] = [reader.vector(1), reader.vector(2).slice()];
   readExtensions(reader);
   reader.end();
   if (ticket.length === 0) throw new TlsFailure(ALERT.decodeError, "length mismatch");
-  state.session = state.sessionWith({
-    secret: secretOf(nonce),
-    isExtended: true,
-    id: NOTHING,
-    ticket,
-    ageOffset,
-    lifetime,
-  });
+  const lifetime = Math.min(told, LONGEST_LIFETIME);
+  state.session = state.sessionWith({ secret: secretOf(nonce), ticket, ageOffset, lifetime });
   if (lifetime > 0) state.host.sessionMade(state.session);
 }
 
@@ -56,19 +51,13 @@ export function giveTickets(state: State, secretOf: SecretOf, count: number): vo
   const { settings, channel, host } = state;
   for (let index = 0; index < count; index++) {
     const nonce = number(index, 8);
-    const [ageBytes, lifetime] = [fillRandomly(new Uint8Array(4)), settings.sessionLifetime];
+    const [ageBytes, lifetime] = [fillRandomly(new Uint8Array(4)), Math.min(settings.sessionLifetime, LONGEST_LIFETIME)]; // prettier-ignore
     const id = fillRandomly(new Uint8Array(32));
     const ageOffset = new WireReader(ageBytes).number(4);
-    const session = state.sessionWith({
-      secret: secretOf(nonce),
-      isExtended: true,
-      id,
-      ticket: NOTHING,
-      ageOffset,
-      lifetime,
-    });
+    const session = state.sessionWith({ secret: secretOf(nonce), id, ageOffset, lifetime });
     host.sessionMade(session);
     const ticket = settings.usesTickets ? writeTicket(settings.ticketKeys, session) : id;
+    if (ticket.length === 0) return;
     channel.sayAside(
       message(MESSAGE.ticket, number(lifetime, 4), ageBytes, vector(1, nonce), vector(2, ticket), writeExtensions([])),
     );

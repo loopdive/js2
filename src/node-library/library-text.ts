@@ -296,6 +296,7 @@ const ownPart = (
   library: LibraryFiles,
   parts: readonly string[],
   files: readonly LibraryFile[],
+  modules: ModuleUses,
   mentions: Mentions,
 ): OwnPart => ({
   texts: parts.map((name) => ({ name, text: library.runtime(name)! })),
@@ -305,8 +306,10 @@ const ownPart = (
     // Keep optional binding code only with its Node caller, a name that calls it or direct binding access.
     const callers = OPTIONAL_BINDINGS.get(name);
     const isCalled = ({ id }: LibraryFile): boolean =>
-      id === BINDINGS_MODULE || (callers!.includes(id) && !LOADED_BY_NAME.has(id));
-    if (callers && !callers.some(mentions) && !files.some(isCalled)) return undefined;
+      id === BINDINGS_MODULE || (callers!.includes(id) && (!LOADED_BY_NAME.has(id) || modules.has(id)));
+    // The names of those two stand in many texts that say nothing, such as addresses.
+    const isMentioned = (name: string): boolean => !LOADED_BY_NAME.has(name) && mentions(name);
+    if (callers && !callers.some(isMentioned) && !files.some(isCalled)) return undefined;
     return bindingSource(library, name);
   },
 });
@@ -314,7 +317,7 @@ const ownPart = (
 const SECRET_KEY_JOBS = ["internal/crypto/aes", "internal/crypto/chacha20_poly1305"];
 const KEY_PAIR_JOBS = ["keygen", "rsa", "ec", "cfrg"].map((name) => `internal/crypto/${name}`);
 const RSA_CIPHERS = ["publicEncrypt", "privateDecrypt", "privateEncrypt", "publicDecrypt"];
-/** `http2` loads them for its secure half: only the program's own text says that it takes one. */
+/** `http2` loads them for its secure half: only a program that takes one of them itself has a use for it. */
 const LOADED_BY_NAME: ReadonlySet<string> = new Set(["https", "tls"]);
 const TLS = [...LOADED_BY_NAME, "createSecureServer", "createSecureContext", "TLSSocket", "createSecurePair"];
 const CERTIFICATES = ["internal/crypto/x509", "internal/crypto/certificate", ...TLS];
@@ -376,7 +379,7 @@ export const shippedFiles = (
     files,
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
-    ownPart(library, parts, files, mentions),
+    ownPart(library, parts, files, modules, mentions),
   );
 };
 

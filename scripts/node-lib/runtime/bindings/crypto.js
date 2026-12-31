@@ -124,30 +124,21 @@ addLate(
   () => library.internalBinding("crypto/signed-requests"),
   ...["certExportChallenge", "certExportPublicKey", "certVerifySpkac"],
 );
-const secureContext = () => library.internalBinding("tls/secure-context");
-// Node's files over it ask at once for the class.
+const secureContext = () => library.internalBinding("tls/secure-context").SecureContext;
 addLate(
-  () =>
-    library.hasBinding("tls/secure-context")
-      ? secureContext()
-      : {
-          SecureContext: class {
-            constructor() {
-              secureContext();
-            }
-          },
-        },
+  () => ({ SecureContext: library.internalBinding("tls/class-or-refusal")("tls/secure-context", secureContext) }),
   "SecureContext",
 );
-// `tls` takes them when it loads, also in a program that calls none.
-const fromRoots = (name) => [name, (given) => library.internalBinding("tls/roots")[name](given)];
+// `tls` reads these members when it loads, so that a getter would bring the roots into programs that call none.
+for (const name of [
+  "getBundledRootCertificates",
+  "getExtraCACertificates",
+  "getSystemCACertificates",
+  "getUserRootCertificates",
+  "resetRootCertStore",
+])
+  module.exports[name] = (given) => library.internalBinding("tls/roots")[name](given);
 Object.assign(module.exports, {
-  ...Object.fromEntries(
-    [
-      ...["getBundledRootCertificates", "getExtraCACertificates", "getSystemCACertificates"],
-      ...["getUserRootCertificates", "resetRootCertStore"],
-    ].map(fromRoots),
-  ),
   getSSLCiphers: () => library.internalBinding("tls-protocol/suites").SUITES.map(({ name }) => name),
   getCertificateCompressionAlgorithms: () => [],
   /** They are read when a connection needs one. */

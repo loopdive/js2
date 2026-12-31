@@ -3,14 +3,13 @@
 import { together } from "../cryptography/blocks.js";
 import { fillRandomly } from "../cryptography/random.js";
 import type { Choice } from "./authentication.js";
-import { checkSigned, chooseCredential, demandCertificate, offeredSchemes } from "./authentication.js";
+import { checkSigned, chooseCredential, hearClientChain, offeredSchemes } from "./authentication.js";
 import type { Steps } from "./channel.js";
 import { answers, chooseProtocol, noSharedCipher, shared, sharedSuites, shownSession } from "./choices.js";
-import type { Extension } from "./extensions.js";
-import { readExtension, readNumbers } from "./extensions.js";
+import { FIRST_HANDSHAKE, checkRenegotiation, readExtension, readNumbers } from "./extensions.js";
 import { TlsFailure } from "./failures.js";
 import { shareIn } from "./groups.js";
-import { CURVE_BY_NAME, Keys12, badRenegotiation, masterOf, signedShare } from "./keys12.js";
+import { CURVE_BY_NAME, Keys12, masterOf, signedShare } from "./keys12.js";
 import { refuseAnother } from "./later12.js";
 import type { ClientHello, Message } from "./messages.js";
 import {
@@ -41,8 +40,7 @@ export function* answer12(state: State, hello: ClientHello, { bytes }: Message):
   const session = keptSession(state, hello, suites, isExtended);
   if (session !== undefined) {
     state.suite = suites.find(({ number }) => number === session.suite)!;
-    state.isResumed = true;
-    state.chain = session.chain;
+    state.resume(session);
     start(state, bytes);
     sayHello(state, hello, hello.sessionId, isExtended, false);
     const keys = new Keys12(state, session.secret);
@@ -58,14 +56,7 @@ export function* answer12(state: State, hello: ClientHello, { bytes }: Message):
     sayHello(state, hello, id, isExtended, givesTicket);
     const keys = yield* exchange(state, choice, group, isExtended);
     yield* keys.hearDone();
-    const made = state.sessionWith({
-      secret: state.exportSecret,
-      isExtended,
-      id,
-      ticket: NOTHING,
-      ageOffset: 0,
-      lifetime: settings.sessionLifetime,
-    });
+    const made = state.sessionWith({ secret: state.exportSecret, isExtended, id, lifetime: settings.sessionLifetime });
     state.session = made;
     if (givesTicket) channel.say(ticket(state, made));
     else state.host.sessionMade(made);
@@ -91,7 +82,7 @@ function keptSession(
   if (!isTicket && sessionId.length === 0) return undefined;
   const session = shownSession(state, isTicket ? ticket : sessionId, isTicket, TLS12);
   if (session === undefined || !suites.some(({ number }) => number === session.suite)) return undefined;
-  if (session.isExtended && !isExtended) throw new TlsFailure(ALERT.handshakeFailure, "inappropriate fallback");
+  if (session.isExtended && !isExtended) throw new TlsFailure(ALERT.handshakeFailure, "inconsistent extms");
   return session.isExtended === isExtended ? session : undefined;
 }
 
@@ -124,11 +115,8 @@ function sayHello(
   const { extensions, suites } = hello;
   chooseProtocol(state, hello);
   const own = answers(state);
-  const renegotiation = extensions.get(EXTENSION.renegotiation);
-  // This is the first handshake, so there is nothing to tell of one before.
-  if (renegotiation !== undefined && (renegotiation.length !== 1 || renegotiation[0] !== 0)) throw badRenegotiation();
-  if (renegotiation !== undefined || suites.includes(KNOWS_RENEGOTIATION))
-    own.push([EXTENSION.renegotiation, vector(1)]);
+  checkRenegotiation(extensions);
+  if (extensions.has(EXTENSION.renegotiation) || suites.includes(KNOWS_RENEGOTIATION)) own.push(FIRST_HANDSHAKE);
   if (isExtended) own.push([EXTENSION.extendedSecret, NOTHING]);
   if (state.isStatusWanted && !state.isResumed && state.settings.status) own.push([EXTENSION.status, NOTHING]);
   if (givesTicket) own.push([EXTENSION.ticket, NOTHING]);
@@ -154,8 +142,8 @@ function* exchange(state: State, choice: Choice, group: number, isExtended: bool
     message(MESSAGE.serverHelloDone),
   );
   if (settings.asksForCertificate) {
-    state.chain = readCertificates((yield* channel.expect(MESSAGE.certificate)).body, false).chain;
-    demandCertificate(state, ALERT.handshakeFailure);
+    const { chain } = readCertificates((yield* channel.expect(MESSAGE.certificate)).body, false);
+    hearClientChain(state, chain, ALERT.handshakeFailure);
   }
   const reader = new WireReader((yield* channel.expect(MESSAGE.clientKeyExchange)).body);
   const key = reader.vector(1);

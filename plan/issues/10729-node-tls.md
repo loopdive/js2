@@ -44,10 +44,15 @@ A program hears of each at the call, by an error that names what js2 does not pr
 - `pfx` (PKCS#12), `pskCallback`, `renegotiate()`, compression of certificates, engines.
 - `enableTrace()` says nothing. No early data.
 - OpenSSL offers X25519MLKEM768 first, js2 X25519.
+- Bounds that OpenSSL has wider or not at all, as each step costs js2 more: 20 certificates between the own one and the
+  root (100), 2^20 comparisons of names in a whole chain (for each pair of certificates), 32 messages after the
+  handshake with no data between them. A key of RSA may have 16,384 bits, and over 3,072 bits an exponent of 64.
 - One connection of `node:tls` in a command: its host opens the sockets (#9576).
 
 ## Acceptance
 
-- `tests/issue-10729-node-tls.test.ts`: both sides against OpenSSL, wrong and forged messages too.
+- `tests/issue-10729-node-tls.test.ts`: both sides against OpenSSL, and each byte changed that both send.
+- `tests/issue-10729-tls-refusals.test.ts`: forged signatures, proofs, sessions and hellos; work without end.
+- `tests/issue-10729-tls-wrap.test.ts`: what Node's files hear of the other side's certificates, on resumption too.
 - `tests/issue-10729-certificate-chains.test.ts`: the same verdict as OpenSSL on each chain.
 - `tests/issue-10729-node-tls-program.test.ts`: one program with both ends says the same in js2 and in Node.

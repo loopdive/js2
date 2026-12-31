@@ -7,7 +7,7 @@ import type { Extensions } from "./extensions.js";
 import { readExtension, readNumbers } from "./extensions.js";
 import { TlsFailure } from "./failures.js";
 import { message, readSigned, writeCertificates, writeSigned } from "./messages.js";
-import { ALERT, EXTENSION, MESSAGE, TLS13 } from "./numbers.js";
+import { ALERT, EXTENSION, MESSAGE, SCHEME, TLS13 } from "./numbers.js";
 import type { Credential } from "./settings.js";
 import type { State } from "./state.js";
 import { WireReader } from "./wire.js";
@@ -40,17 +40,24 @@ export function chooseOwn(state: State, version: number, offered: readonly numbe
   return chooseCredential(state.settings.credentials, version, state.sharedSchemes);
 }
 
+const { ecdsaSha1, ecdsaP256Sha256, ecdsaP384Sha384, ecdsaP521Sha512, ed25519, ed448 } = SCHEME;
+const OF_CURVES: readonly number[] = [ecdsaSha1, ecdsaP256Sha256, ecdsaP384Sha384, ecdsaP521Sha512, ed25519, ed448];
+/** The type of the key that signs by `scheme`, as the suites of TLS 1.2 name it. */
+export const signerOf = (scheme: number): Credential["signer"] => (OF_CURVES.includes(scheme) ? "ecdsa" : "rsa");
+
+/** Answers the scheme by which the other side signed `bytes`. */
 export function checkSigned(
   { host, chain, settings }: State,
   version: number,
   reader: WireReader,
   bytes: Uint8Array,
-): void {
+): number {
   const { scheme, signature } = readSigned(reader);
   reader.end();
   if (!settings.schemes.includes(scheme)) throw new TlsFailure(ALERT.illegalParameter, "wrong signature type");
   if (!host.verify(chain[0]!, version, scheme, bytes, signature))
     throw new TlsFailure(ALERT.decryptError, "bad signature");
+  return scheme;
 }
 
 /** What a certificate's key signs in TLS 1.3: all that was said, and which side it is. */
@@ -80,7 +87,8 @@ export function* checkProof(state: State): Steps {
   checkSigned(state, TLS13, new WireReader(body), bytes);
 }
 
-/** For a server: whether it goes on where a client shows no certificate. */
-export function demandCertificate({ chain, settings }: State, alert: number): void {
-  if (chain.length === 0 && settings.needsCertificate) throw new TlsFailure(alert, "peer did not return a certificate");
+/** For a server: what a client shows, which may be nothing where the server goes on without. */
+export function hearClientChain(state: State, chain: readonly Uint8Array[], alert: number): void {
+  if (chain.length > 0) state.showed(chain);
+  else if (state.settings.needsCertificate) throw new TlsFailure(alert, "peer did not return a certificate");
 }

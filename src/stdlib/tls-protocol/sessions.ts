@@ -8,6 +8,7 @@ import { expanded } from "../cryptography/hkdf.js";
 import { bytesOfText } from "../cryptography/number-bytes.js";
 import { fillRandomly } from "../cryptography/random.js";
 import { sha256 } from "../cryptography/sha256.js";
+import { NONCE, TAG } from "./protection.js";
 import { WireReader, number, vector } from "./wire.js";
 
 export interface Session {
@@ -34,6 +35,8 @@ export interface Session {
   readonly context: Uint8Array;
   /** The other side's certificates. */
   readonly chain: readonly Uint8Array[];
+  /** What the program said of them; the next connection asks no more. */
+  readonly verdict: string;
 }
 
 /** OpenSSL's form begins with it too, by which programs tell a session. */
@@ -55,6 +58,7 @@ export const writeSession = (session: Session): Uint8Array<ArrayBuffer> =>
     vector(1, session.protocol),
     vector(1, session.context),
     vector(3, ...session.chain.map((one) => vector(3, one))),
+    vector(1, bytesOfText(session.verdict)),
   ]);
 
 /** Throws where `bytes` are none that `writeSession` wrote. */
@@ -75,6 +79,7 @@ export function readSession(bytes: Uint8Array): Session {
     protocol: reader.vector(1),
     context: reader.vector(1),
     chain: reader.inside(3).all((one) => one.vector(3)),
+    verdict: String.fromCharCode(...reader.vector(1)),
   };
   reader.end();
   return session;
@@ -83,18 +88,21 @@ export function readSession(bytes: Uint8Array): Session {
 export const isFresh = ({ madeAt, lifetime }: Session, now: number): boolean =>
   now >= madeAt && now < madeAt + 1000 * lifetime;
 
-const [NAME, NONCE, TAG] = [16, 12, 16];
+const NAME = 16;
+/** A ticket stands behind a length of two bytes. */
+const LONGEST_TICKET = 0xffff;
 /** The key under which a server hides its sessions in tickets, from the 48 bytes that servers may share. */
 const cipherOf = (keys: Uint8Array): Aes =>
   new Aes(expanded(sha256, keys.subarray(NAME), bytesOfText("js2 tls ticket"), 32));
 
-/** The session as a ticket that only a server with the same `keys` can read. */
+/** The session as a ticket that only a server with the same `keys` can read; empty where it is too long for one. */
 export function writeTicket(keys: Uint8Array, session: Session): Uint8Array {
   const [name, nonce, bytes] = [keys.subarray(0, NAME), fillRandomly(new Uint8Array(NONCE)), writeSession(session)];
   const stream = gcm(cipherOf(keys), true, nonce);
   stream.addData(name);
   stream.turn(bytes);
-  return together([name, nonce, bytes, stream.tag()]);
+  const ticket = together([name, nonce, bytes, stream.tag()]);
+  return ticket.length > LONGEST_TICKET ? new Uint8Array(0) : ticket;
 }
 /** The session in `ticket`, or undefined where it is no ticket under `keys`. */
 export function readTicket(keys: Uint8Array, ticket: Uint8Array): Session | undefined {

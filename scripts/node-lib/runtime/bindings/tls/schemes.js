@@ -2,6 +2,7 @@
 "use strict";
 /** The ways in which the key of a certificate signs a handshake (RFC 8446, 4.2.3), and what js2's keys sign so. */
 const { library } = requireBuiltin;
+const { STRENGTH_OF_CURVE, STRENGTH_OF_HASH } = library.internalBinding("crypto/certificate-trust");
 const { digestNamed } = library.internalBinding("crypto/digests");
 const { PADDING } = library.internalBinding("crypto/rsa-keys");
 const { SALT, isSignature, signatureOf } = library.internalBinding("crypto/signatures");
@@ -9,15 +10,13 @@ const { rsaSize } = library.internalBinding("cryptography/rsa");
 const { GROUPS } = library.internalBinding("tls-protocol/groups");
 const { SCHEME, TLS13 } = library.internalBinding("tls-protocol/numbers");
 
-const STRENGTH = { sha1: 63, sha256: 128, sha384: 192, sha512: 256 };
-
 /** `types` are those of the keys, `words` how else a program may name it, the first of them how it is shown. */
 const scheme = (number, name, types, words, options) => ({
   number,
   name,
   types,
   words,
-  strength: STRENGTH[options.digest],
+  strength: STRENGTH_OF_HASH[options.digest] ?? STRENGTH_OF_CURVE[name],
   ...options,
 });
 const curve = (number, name, digest, curveName) =>
@@ -31,8 +30,8 @@ const SCHEMES = [
   curve(SCHEME.ecdsaP256Sha256, "ecdsa_secp256r1_sha256", "sha256", "prime256v1"),
   curve(SCHEME.ecdsaP384Sha384, "ecdsa_secp384r1_sha384", "sha384", "secp384r1"),
   curve(SCHEME.ecdsaP521Sha512, "ecdsa_secp521r1_sha512", "sha512", "secp521r1"),
-  scheme(SCHEME.ed25519, "ed25519", ["ed25519"], ["Ed25519+UNDEF"], { strength: 128 }),
-  scheme(SCHEME.ed448, "ed448", ["ed448"], ["Ed448+UNDEF"], { strength: 224 }),
+  scheme(SCHEME.ed25519, "ed25519", ["ed25519"], ["Ed25519+UNDEF"], {}),
+  scheme(SCHEME.ed448, "ed448", ["ed448"], ["Ed448+UNDEF"], {}),
   rsa(SCHEME.rsaPssPssSha256, "rsa_pss_pss_sha256", "sha256", ["rsa-pss"], ["RSA-PSS"], PADDING.pss),
   rsa(SCHEME.rsaPssPssSha384, "rsa_pss_pss_sha384", "sha384", ["rsa-pss"], ["RSA-PSS"], PADDING.pss),
   rsa(SCHEME.rsaPssPssSha512, "rsa_pss_pss_sha512", "sha512", ["rsa-pss"], ["RSA-PSS"], PADDING.pss),

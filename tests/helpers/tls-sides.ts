@@ -95,6 +95,7 @@ export class OurSide extends Duplex {
       finished: () => this.#isReady(),
       data: (bytes) => this.received.push(bytes.slice()),
       end: () => (this.hasEnded = true),
+      chainCame: () => "",
       verify: (certificate, _, scheme, bytes, signature) => {
         try {
           const [hash, key] = signing(scheme, new X509Certificate(certificate).publicKey);
@@ -134,4 +135,41 @@ export class OurSide extends Duplex {
     });
     done();
   }
+}
+
+type Piece = (bytes: Uint8Array, isClient: boolean) => Uint8Array | undefined;
+/**
+ * Lets a client and a server of ours meet, with nothing between them but `change`: it gets what each sends, and drops
+ * what it answers nothing for. Once a side may, it says "data".
+ */
+export function converse(client: OurSide, server: OurSide, change: Piece = (bytes) => bytes): [OurSide, OurSide] {
+  const sides: [OurSide, OurSide] = [client, server];
+  const act = (side: OurSide, action: () => void) => {
+    try {
+      action();
+    } catch (failure) {
+      side.failure ??= failure as Error;
+    }
+  };
+  for (const side of sides) if (!side.connection.hasStarted) act(side, () => side.connection.start());
+  for (let isBusy = true; isBusy; ) {
+    isBusy = false;
+    for (const [index, side] of sides.entries())
+      for (const bytes of side.connection.takeOutput()) {
+        isBusy = true;
+        const [other, changed] = [sides[1 - index]!, change(bytes, index === 0)];
+        if (changed === undefined) continue;
+        act(other, () => {
+          other.connection.receive(changed);
+          other.connection.advance();
+        });
+      }
+    for (const side of sides)
+      if (side.connection.state.isDone && !side.failure && !side.said) {
+        side.said = true;
+        side.connection.send(Buffer.from("data"));
+        isBusy = true;
+      }
+  }
+  return sides;
 }

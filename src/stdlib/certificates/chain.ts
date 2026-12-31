@@ -4,8 +4,8 @@ import { equalBytes } from "../cryptography/equal-bytes.js";
 import type { Certificate, Signed } from "./certificate.js";
 import type { ChainFailure } from "./chain-failures.js";
 import { ALTERNATIVE_NAMES, CONSTRAINTS, KEY_USAGE, NAME_CONSTRAINTS } from "./extensions.js";
-import { checkExtensions, constraintsOf, furtherUses, nameConstraintsOf, netscapeUses } from "./extensions.js";
-import { nameFailure } from "./name-constraints.js";
+import { checkExtensions, constraintsOf, furtherUses, netscapeUses } from "./extensions.js";
+import { NameChecks } from "./name-constraints.js";
 import { keyOf } from "./names.js";
 import type { RevocationList } from "./revocation.js";
 import { AGREES_ON_KEYS, HIDES_KEYS, SIGNS, SIGNS_CERTIFICATES, SIGNS_REVOCATIONS, mayBeUsed, names } from "./usage.js";
@@ -35,7 +35,8 @@ export interface Trust {
   readonly keys: KeyChecks;
 }
 
-const MOST = 100;
+/** Certificates below the root. OpenSSL takes 100, but each costs a signature, whoever sent it. */
+const MOST = 20;
 
 /** Extensions that are read here, or only say something that a chain without policies does not ask. */
 const KNOWN = new Set([
@@ -138,8 +139,8 @@ function findPath(leaf: Certificate, given: readonly Certificate[], trust: Trust
   return trusted(isAmongTrusted ? "UNABLE_TO_GET_ISSUER_CERT" : "UNABLE_TO_GET_ISSUER_CERT_LOCALLY");
 }
 
-/** Whether the certificate is one of an issuer. */
-function isIssuer(certificate: Certificate, keys: KeyChecks): boolean {
+/** Whether the certificate may stand above another one. */
+function mayStandAbove(certificate: Certificate, keys: KeyChecks): boolean {
   if (!mayBeUsed(certificate, SIGNS_CERTIFICATES)) return false;
   const constraints = constraintsOf(certificate);
   return constraints === undefined ? isOldIssuer(certificate, keys) : constraints.isIssuer;
@@ -154,7 +155,7 @@ function hasPurpose(certificate: Certificate, isLeaf: boolean, purpose: Purpose,
   checkExtensions(certificate);
   const named = furtherUses(certificate);
   if (named !== undefined && !named.some((one) => further.includes(one))) return false;
-  if (!isLeaf) return isIssuer(certificate, keys);
+  if (!isLeaf) return mayStandAbove(certificate, keys);
   const kinds = netscapeUses(certificate);
   return (kinds === undefined || ((kinds[0] ?? 0) & netscape) !== 0) && mayBeUsed(certificate, ...uses);
 }
@@ -227,12 +228,13 @@ function checkSignatures(chain: readonly Certificate[], trust: Trust, fail: OnFa
 }
 
 function checkNames(chain: readonly Certificate[], fail: OnFailure): void {
+  const checks = new NameChecks();
   for (let depth = chain.length - 1; depth >= 0; depth--) {
     const certificate = chain[depth]!;
     if (depth > 0 && isSelfIssued(certificate)) continue;
     for (const issuer of chain.slice(depth + 1).reverse()) {
       if (!issuer.extensions.has(NAME_CONSTRAINTS)) continue;
-      const failure = nameFailure(certificate, depth === 0, nameConstraintsOf(issuer)!);
+      const failure = checks.failureOf(certificate, depth === 0, issuer);
       if (failure !== undefined) fail(failure);
     }
   }

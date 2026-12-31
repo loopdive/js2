@@ -13,7 +13,7 @@ import { readSession, writeSession } from "../src/stdlib/tls-protocol/sessions.j
 import type { Host, Settings } from "../src/stdlib/tls-protocol/settings.js";
 import { SUITES } from "../src/stdlib/tls-protocol/suites.js";
 import { certificate } from "./helpers/certificates.js";
-import { OurSide, credentialOf, settingsWith } from "./helpers/tls-sides.js";
+import { OurSide, converse, credentialOf, settingsWith } from "./helpers/tls-sides.js";
 
 const pair = (keys: KeyPairKeyObjectResult) => {
   const own = certificate({ keys });
@@ -223,43 +223,20 @@ describe.each(SIDES)("our %s", (_, nativeIsServer) => {
   });
 });
 
-/** Our client and our server without anything between them but `change`, which gets each piece of bytes. */
-function converse(version: number, change: (bytes: Uint8Array, isClient: boolean) => Uint8Array): OurSide[] {
+/** Both ask the other one for a certificate. */
+const strict = (isServer: boolean, version: number): OurSide => {
   const { credential } = PAIRS.p256;
-  const settings = { ...only(version), credentials: [credential], asksForCertificate: true, needsCertificate: true };
-  const sides = [new OurSide(false, settingsWith(settings)), new OurSide(true, settingsWith(settings))];
-  const act = (side: OurSide, action: () => void) => {
-    try {
-      action();
-    } catch (failure) {
-      side.failure ??= failure as Error;
-    }
-  };
-  for (const side of sides) act(side, () => side.connection.start());
-  for (let isBusy = true; isBusy; ) {
-    isBusy = false;
-    for (const [index, side] of sides.entries())
-      for (const bytes of side.connection.takeOutput()) {
-        isBusy = true;
-        const other = sides[1 - index]!;
-        act(other, () => {
-          other.connection.receive(change(bytes, index === 0));
-          other.connection.advance();
-        });
-      }
-    for (const side of sides)
-      if (side.connection.state.isDone && !side.failure && side.said !== true) {
-        side.said = true;
-        side.connection.send(Buffer.from("data"));
-        isBusy = true;
-      }
-  }
-  return sides;
-}
+  return new OurSide(
+    isServer,
+    settingsWith({ ...only(version), credentials: [credential], asksForCertificate: true, needsCertificate: true }),
+  );
+};
+const converseIn = (version: number, change: (bytes: Uint8Array) => Uint8Array): OurSide[] =>
+  converse(strict(false, version), strict(true, version), change);
 describe("bytes that someone changed", () => {
   it.each([TLS12, TLS13])("end the connection: %i", (version) => {
     const pieces: number[] = [];
-    const right = converse(version, (bytes) => {
+    const right = converseIn(version, (bytes) => {
       pieces.push(bytes.length);
       return bytes;
     });
@@ -272,7 +249,7 @@ describe("bytes that someone changed", () => {
       for (const at of new Set([0, 1, 3, 4, 5, 6, 9, 12, 40, 60, length >> 1, length - 20, length - 1])) {
         if (at < 0 || at >= length) continue;
         let place = 0;
-        const sides = converse(version, (bytes) => {
+        const sides = converseIn(version, (bytes) => {
           if (place++ !== piece) return bytes;
           const changed = bytes.slice();
           // Signatures are not all of the same length.
@@ -282,7 +259,9 @@ describe("bytes that someone changed", () => {
         const failures = sides.flatMap(({ failure }) => failure ?? []);
         if (failures.some((failure) => !(failure instanceof TlsFailure))) wrong.push(`${piece}, ${at}: ${failures}`);
         // Longer lengths make a side wait; no change may go through.
-        if (failures.length === 0 && sides.every(({ text }) => text === "data"))
+        const texts = sides.map(({ text }) => text);
+        const isOther = texts.some((text) => text !== "" && text !== "data");
+        if (isOther || (failures.length === 0 && texts.every((text) => text === "data")))
           wrong.push(`${piece} of ${length}, ${at}: unnoticed`);
       }
     expect(wrong).toEqual([]);

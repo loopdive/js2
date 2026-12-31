@@ -15,8 +15,11 @@ import type { Host, IsReady, Settings } from "./settings.js";
 import type { Suite } from "./suites.js";
 import { vector } from "./wire.js";
 
+const NOTHING = new Uint8Array(0);
+
 /** What each session has of its own, whatever connection it comes from. */
-type OwnPart = Pick<Session, "secret" | "isExtended" | "id" | "ticket" | "ageOffset" | "lifetime">;
+export type OwnPart = Pick<Session, "secret" | "lifetime"> &
+  Partial<Pick<Session, "isExtended" | "id" | "ticket" | "ageOffset">>;
 
 export class State {
   readonly channel: Channel;
@@ -29,6 +32,8 @@ export class State {
   serverName: string | undefined;
   /** The other side's certificates, the own one first. */
   chain: readonly Uint8Array[] = [];
+  /** What the program says of them; empty where nothing speaks against them. */
+  verdict = "";
   /** That certificate of this side that it showed. */
   shown: readonly Uint8Array[] = [];
   /** The schemes that both sides can. */
@@ -75,15 +80,26 @@ export class State {
     this.channel.takesData = true;
     this.host.finished();
   }
+  /** The other side showed certificates: the program must be able to read them all. */
+  showed(chain: readonly Uint8Array[]): void {
+    const verdict = this.host.chainCame(chain);
+    if (verdict === undefined) throw new TlsFailure(ALERT.badCertificate, "ASN1 lib");
+    this.chain = chain;
+    this.verdict = verdict;
+  }
+  /** Goes on with what both sides know from an earlier connection, in which they looked at the certificates. */
+  resume({ chain, verdict }: Session): void {
+    this.isResumed = true;
+    this.chain = chain;
+    this.verdict = verdict;
+  }
   /** What a program may keep of this connection; before it can start another one, that starts none. */
   kept(): Session {
-    const nothing = new Uint8Array(0);
-    const own = { secret: nothing, isExtended: true, id: nothing, ticket: nothing, ageOffset: 0, lifetime: 0 };
-    return this.session ?? this.sessionWith(own);
+    return this.session ?? this.sessionWith({ secret: NOTHING, lifetime: 0 });
   }
   /** What to keep of this connection. */
   sessionWith(own: OwnPart): Session {
-    const { suite, protocol, chain, host, serverName, settings } = this;
+    const { suite, protocol, chain, verdict, host, serverName, settings } = this;
     return {
       version: suite.version,
       suite: suite.number,
@@ -92,6 +108,11 @@ export class State {
       protocol,
       context: settings.sessionContext,
       chain,
+      verdict,
+      isExtended: true,
+      id: NOTHING,
+      ticket: NOTHING,
+      ageOffset: 0,
       ...own,
     };
   }

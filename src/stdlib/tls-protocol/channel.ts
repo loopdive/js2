@@ -4,7 +4,7 @@ import { ByteQueue } from "../bytes/byte-queue.js";
 import { together } from "../cryptography/blocks.js";
 import type { Message } from "./messages.js";
 import { TlsFailure, heardAlert } from "./failures.js";
-import { ALERT, CONTENT, TLS13 } from "./numbers.js";
+import { ALERT, CONTENT, MESSAGE, TLS13 } from "./numbers.js";
 import type { Protection } from "./protection.js";
 import { OPEN, recordHeader } from "./protection.js";
 import { Transcript } from "./transcript.js";
@@ -17,8 +17,11 @@ export type Steps<Result = void> = Generator<Wait, Result, void>;
 const HEADER = 5;
 const LONGEST = 2 ** 14;
 /** So much longer may a record be that is under a key. */
-const MORE = 2048;
+const [MORE, MORE_IN_13] = [2048, 256];
 const LONGEST_MESSAGE = 2 ** 18;
+const LONGEST_CERTIFICATES = 100 * 1024;
+/** So many messages may come after the handshake with no data between them. */
+const MOST_ASIDE = 32;
 /** Stands among the messages where the other side says that from now on it uses its key (TLS 1.2). */
 export const CIPHER_CHANGE = -1;
 const WARNING = 1;
@@ -38,20 +41,33 @@ export interface Arrivals {
 
 const unexpected = (): TlsFailure => new TlsFailure(ALERT.unexpectedMessage, "unexpected message");
 
-/** Which of the messages in `bytes` are whole, and what is left. */
-function cut(bytes: Uint8Array): [messages: Message[], rest: Uint8Array] {
-  const messages: Message[] = [];
-  let at = 0;
-  while (bytes.length - at >= 4) {
-    const reader = new WireReader(bytes.subarray(at));
-    const [kind, length] = [reader.number(1), reader.number(3)];
-    if (length > LONGEST_MESSAGE) throw new TlsFailure(ALERT.illegalParameter, "excessive message size");
-    const end = at + 4 + length;
-    if (end > bytes.length) break;
-    messages.push({ kind, body: bytes.subarray(at + 4, end), bytes: bytes.subarray(at, end) });
-    at = end;
+/** Puts together the messages of the handshake, which may stand in many records, or many in one. */
+class Messages {
+  readonly #bytes = new ByteQueue();
+  #start: Uint8Array | undefined;
+
+  /** Whether a message has begun and not ended. */
+  get isInside(): boolean {
+    return this.#start !== undefined || this.#bytes.size > 0;
   }
-  return [messages, bytes.subarray(at)];
+  add(bytes: Uint8Array): void {
+    this.#bytes.add(bytes);
+  }
+  /** The next one that is whole. */
+  take(): Message | undefined {
+    if (this.#start === undefined) {
+      if (this.#bytes.size < 4) return undefined;
+      this.#start = this.#bytes.take(4);
+    }
+    const reader = new WireReader(this.#start);
+    const [kind, length] = [reader.number(1), reader.number(3)];
+    if (length > (kind === MESSAGE.certificate ? LONGEST_CERTIFICATES : LONGEST_MESSAGE))
+      throw new TlsFailure(ALERT.illegalParameter, "excessive message size");
+    if (this.#bytes.size < length) return undefined;
+    const bytes = together([this.#start, this.#bytes.take(length)]);
+    this.#start = undefined;
+    return { kind, body: bytes.subarray(4), bytes };
+  }
 }
 
 export class Channel {
@@ -65,7 +81,11 @@ export class Channel {
   readonly #input = new ByteQueue();
   #header: Header | undefined;
   #messages: Message[] = [];
-  #partOfMessage = new Uint8Array(0);
+  readonly #parts = new Messages();
+  /** How many messages came since the last data. */
+  #aside = 0;
+  /** What this side must say before its next data. */
+  beforeData: (() => void) | undefined;
   #output: Uint8Array[] = [];
   #incoming: Protection = OPEN;
   #outgoing: Protection = OPEN;
@@ -110,6 +130,9 @@ export class Channel {
     this.#record(CONTENT.cipherChange, Uint8Array.of(1));
   }
   sayData(bytes: Uint8Array): void {
+    const { beforeData } = this;
+    this.beforeData = undefined;
+    beforeData?.();
     this.#records(CONTENT.data, bytes);
   }
   sayAlert(alert: number): void {
@@ -127,7 +150,7 @@ export class Channel {
   }
   /** From the next record on; what came before must have ended with one. */
   readUnder(protection: Protection): void {
-    if (this.#partOfMessage.length > 0 || this.#messages.length > 0) throw unexpected();
+    if (this.#parts.isInside || this.#messages.length > 0) throw unexpected();
     this.#incoming = protection;
   }
   /** Takes in the next record, or answers false where none is whole. */
@@ -152,24 +175,31 @@ export class Channel {
     const isRight = major === 3 && (this.#incoming === OPEN || minor === 3);
     if (kind < CONTENT.cipherChange || kind > CONTENT.data || !isRight)
       throw new TlsFailure(ALERT.protocolVersion, "wrong version number");
-    if (length > LONGEST + (this.#incoming === OPEN ? 0 : MORE))
-      throw new TlsFailure(ALERT.recordOverflow, "packet length too long");
+    const more = this.#incoming === OPEN ? 0 : this.version === TLS13 ? MORE_IN_13 : MORE;
+    if (length > LONGEST + more) throw new TlsFailure(ALERT.recordOverflow, "packet length too long");
     return { kind, length };
   }
   #take(kind: number, contents: Uint8Array): void {
     if (kind === CONTENT.handshake) {
       if (contents.length === 0) throw unexpected();
-      const [messages, rest] = cut(together([this.#partOfMessage, contents]));
-      this.#messages.push(...messages);
-      this.#partOfMessage = rest.slice();
+      this.#parts.add(contents);
+      for (let message = this.#parts.take(); message; message = this.#parts.take()) this.#came(message);
       return;
     }
     // Nothing may stand between the parts of a message.
-    if (this.#partOfMessage.length > 0) throw unexpected();
+    if (this.#parts.isInside) throw unexpected();
     if (kind === CONTENT.alert) this.#hear(contents);
     else if (kind === CONTENT.cipherChange) this.#changeCipher(contents);
-    else if (kind === CONTENT.data && this.takesData) this.#arrivals.data(contents);
-    else throw unexpected();
+    else if (kind === CONTENT.data && this.takesData) {
+      if (contents.length > 0) this.#aside = 0;
+      this.#arrivals.data(contents);
+    } else throw unexpected();
+  }
+  #came(message: Message): void {
+    // Each costs more work than it cost the other side.
+    if (this.takesData && ++this.#aside > MOST_ASIDE)
+      throw new TlsFailure(ALERT.unexpectedMessage, "too many key updates");
+    this.#messages.push(message);
   }
   #changeCipher(contents: Uint8Array): void {
     if (contents.length !== 1 || contents[0] !== 1) throw unexpected();

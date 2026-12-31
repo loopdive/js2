@@ -3,7 +3,7 @@
 /** TLS over any stream (`src/crypto/crypto_tls.cc`): what Node's files ask of a connection and tell it. */
 const { library } = requireBuiltin;
 const { bytesOf, lacking, tlsFailure } = library.internalBinding("crypto/bytes");
-const { legacyOf, nativeOf } = library.internalBinding("crypto/certificates");
+const { legacyOf, nativeOf, readable } = library.internalBinding("crypto/certificates");
 const { Connection } = library.internalBinding("tls-protocol/connection");
 const { readProtocols } = library.internalBinding("tls-protocol/extensions");
 const { groupOf } = library.internalBinding("tls-protocol/groups");
@@ -11,7 +11,7 @@ const { TLS13 } = library.internalBinding("tls-protocol/numbers");
 const { writeSession } = library.internalBinding("tls-protocol/sessions");
 const { WireReader, vector } = library.internalBinding("tls-protocol/wire");
 const { HandshakeHost, sessionIn } = library.internalBinding("tls/handshake-host");
-const { legacyPeer, nativePeer, readChain, trustError } = library.internalBinding("tls/peer-certificates");
+const { errorOf, legacyPeer, nativePeer, readChain, verdictOn } = library.internalBinding("tls/peer-certificates");
 const { schemeOf } = library.internalBinding("tls/schemes");
 const { SecureContext } = library.internalBinding("tls/secure-context");
 const { TlsStream } = library.internalBinding("tls/stream");
@@ -42,6 +42,7 @@ class TLSWrap extends TlsStream {
   #settings;
   #host;
   #trust;
+  /** The other side's certificates, once someone asked for them. */
   #peer;
 
   constructor(below, context, isServer, isBelowBusy) {
@@ -121,6 +122,13 @@ class TLSWrap extends TlsStream {
       return void this.callProgram("onerror", new TypeError("Invalid SNI context"));
     this.#host.certificateChosen();
     this.goOn();
+  }
+  /** What speaks against these certificates of the other side; undefined where one cannot be read. */
+  judge(chain) {
+    const certificates = readable(() => readChain(chain));
+    if (certificates === undefined) return undefined;
+    this.#peer = { chain, certificates };
+    return verdictOn(certificates, { ...this.#trust, isForServer: !this.isServer });
   }
   setKeyCert(context) {
     if (!this.isServer) return;
@@ -219,10 +227,10 @@ class TLSWrap extends TlsStream {
     return this.#own && nativeOf(this.#own);
   }
   verifyError() {
-    // What was trusted in the first connection is so in the next, where that asks for no certificate.
-    const isKnown = this.#state.isResumed && this.#state.suite.version === TLS13;
-    if (isKnown && !this.hasPeerCertificate()) return null;
-    return trustError(this.#chain, { ...this.#trust, isForServer: !this.isServer });
+    const { chain, verdict, isResumed, suite } = this.#state;
+    // In TLS 1.3 a session proves enough, also one without a certificate.
+    const isProven = chain.length > 0 || (isResumed && suite.version === TLS13);
+    return errorOf(isProven ? verdict : "UNABLE_TO_GET_ISSUER_CERT");
   }
 }
 

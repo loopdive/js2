@@ -208,6 +208,28 @@ describe("#10729 a chain of certificates", () => {
     ["a list by another", [rootList, list(OTHER, middleName)], "CRL_SIGNATURE_FAILURE"],
   ])("lists of what was taken back: %s", (_, revocations, code) => expectSame({ ...chainWith({}), revocations }, code));
 
+  it("does not follow a chain without end, or compare names for minutes", () => {
+    const nameAt = (index: number) => name(["CN", `issuer ${index}`]);
+    const hosts = Array.from({ length: 900 }, (_, index) => host(`h${index}.example`));
+    const extensions = [constraints(true), nameConstraints(hosts), make.alternativeNames(...hosts)];
+    const chainOf = (length: number, more: Uint8Array[]): Case => ({
+      shown: Array.from({ length }, (_, index) =>
+        certificate({
+          keys: OTHER,
+          signer: OTHER.privateKey,
+          subject: nameAt(index),
+          issuer: nameAt(index + 1),
+          extensions: more,
+        }),
+      ),
+      trusted: [],
+    });
+    expect(ours(chainOf(25, [constraints(true)]))).toBe("CERT_CHAIN_TOO_LONG");
+    const start = performance.now();
+    expect(ours(chainOf(8, extensions))).toBe("UNSPECIFIED");
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+
   it("reads what Node reads", () => {
     const theirs = new X509Certificate(leaf({ extensions: [make.nameConstraints([host("a")])] }));
     expect(readCertificate(new Uint8Array(theirs.raw)).critical).toEqual(["2.5.29.30"]);

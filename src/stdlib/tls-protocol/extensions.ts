@@ -40,6 +40,13 @@ export const numberList = (kind: number, values: readonly number[]): Extension =
 ];
 export const readNumbers = (reader: WireReader): number[] => reader.inside(2).all((one) => one.number(2));
 
+/** What either side says of a handshake before this one: that there was none. */
+export const FIRST_HANDSHAKE: Extension = [EXTENSION.renegotiation, vector(1)];
+export function checkRenegotiation(extensions: Extensions): void {
+  const before = readExtension(extensions, EXTENSION.renegotiation, (reader) => reader.vector(1));
+  if (before !== undefined && before.length > 0) throw new TlsFailure(ALERT.handshakeFailure, "renegotiation mismatch");
+}
+
 const HOST_NAME = 0;
 export const serverName = (name: string): Extension => [
   EXTENSION.serverName,
