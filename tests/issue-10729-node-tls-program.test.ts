@@ -31,7 +31,7 @@ describe("#10729 what a program holds", () => {
     const taking = Object.entries(RUNTIME).flatMap(([name, text]) => {
       const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
       const taken = freeNames(file).filter(({ text }) => text === "Buffer" || text === "process");
-      const declared = /^(const|import) .*\b(Buffer|process)\b.*(=|from)/m.test(text);
+      const declared = /^(const|import|class|function) [^=(]*\b(Buffer|process)\b/m.test(text);
       return taken.length > 0 && !declared ? [name] : [];
     });
     expect(taking).toEqual([]);
