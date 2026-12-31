@@ -9,13 +9,14 @@ import { PackedFunction } from "../src/ir/packed/packed-function.js";
 import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 
+/** As many answers as `forgetManyAnswers` lets stand. */
 const MANY = 2_000;
 const empty = (): IrFunction => ({ name: "probe", blocks: [] }) as unknown as IrFunction;
 
 let unsubscribe = () => {};
 afterEach(() => unsubscribe());
 
-it("keeps the answers of few functions and computes those of many again", () => {
+it("keeps few answers and computes many again", () => {
   let asked = 0;
   const nameOf = rememberedByFunction(({ name }) => {
     asked++;
@@ -45,7 +46,7 @@ it("keeps the answers of two tables apart", () => {
 });
 
 it("does not hold the packed form of every function of a large program", async () => {
-  const count = MANY + 100;
+  const count = 2_100;
   const source = Array.from({ length: count }, (_, i) => `export function f${i}() {}`).join("\n");
   let alive = Infinity;
   unsubscribe = subscribePreparedIrProgram(({ phase }) => {
@@ -57,5 +58,5 @@ it("does not hold the packed form of every function of a large program", async (
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
   expect(result.success).toBe(true);
-  expect(alive).toBeLessThan(count);
+  expect(alive).toBeLessThan(count / 2);
 });

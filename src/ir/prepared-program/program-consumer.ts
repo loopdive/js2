@@ -292,7 +292,7 @@ function prepareNativeNumberFormat(
 }
 
 /**
- * The first of `functions`, those of the selected projection, that names a missing body or that no backend can lower.
+ * One of `functions`, those of the selected projection, that names a missing body or else one that cannot be lowered.
  */
 function refusedBody(program: PreparedIrProgram, options: PreparedIrBackendOptions, functions: readonly IrFunction[]) {
   const bodies = new Set(functions.map((fn) => fn.unitId));

@@ -3,41 +3,52 @@ import { preparedValidationEnabled } from "../../shared/contracts/prepared-valid
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import type { IrFunction } from "../core/nodes.js";
 
-/** How many functions may have answers before `forgetManyAnswers` drops them. */
+/** How many answers may be given before `forgetManyAnswers` drops them, those about functions long gone included. */
 const MANY = 2_000;
 
-/** What is known of each function, by who keeps it: one table, so that all of it can go at once. */
-let known = new WeakMap<IrFunction, Map<object, unknown>>();
-let functions = 0;
+/** Every `ByFunction` that somebody still holds. */
+const tables = new Set<WeakRef<ByFunction<unknown>>>();
+let given = 0;
 
 /**
  * (#10711) A function that stays has its answers for as long, and those of a large program are larger than the program.
  * Whoever goes over all functions calls this between two of them, where nobody holds an answer that `onPacked` could
- * change. An answer that is asked for again is computed again.
+ * change. An answer that is asked for again is computed again, so nobody notices if its function was changed in place
+ * before.
  */
 export function forgetManyAnswers(): void {
-  if (functions < MANY) return;
-  known = new WeakMap();
-  functions = 0;
+  if (given < MANY) return;
+  given = 0;
+  for (const table of tables) {
+    const answers = table.deref();
+    if (answers) answers.clear();
+    else tables.delete(table);
+  }
 }
 
 /** One answer for each function, which `forgetManyAnswers` may drop. */
 export class ByFunction<Answer> {
+  #answers = new WeakMap<IrFunction, Answer>();
+
+  constructor() {
+    tables.add(new WeakRef(this));
+  }
+
   get(fn: IrFunction): Answer | undefined {
-    return known.get(fn)?.get(this) as Answer | undefined;
+    return this.#answers.get(fn);
   }
 
   set(fn: IrFunction, answer: Answer): void {
-    let answers = known.get(fn);
-    if (!answers) {
-      known.set(fn, (answers = new Map()));
-      functions++;
-    }
-    answers.set(this, answer);
+    this.#answers.set(fn, answer);
+    given++;
   }
 
   forget(fn: IrFunction): void {
-    known.get(fn)?.delete(this);
+    this.#answers.delete(fn);
+  }
+
+  clear(): void {
+    this.#answers = new WeakMap();
   }
 }
 

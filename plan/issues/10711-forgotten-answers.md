@@ -25,20 +25,25 @@ analysis keeps its answers in a `WeakMap` by function, and a large program keeps
 
 ## Implementation Plan
 
-- One table in `src/ir/analysis/function-answers.ts` holds the answers of all who use `KnownByFunction` or
-  `rememberedByFunction`. `ByFunction` gives `functionContents` and `dominanceOf`, which had a `WeakMap` of their own, a
-  place in it.
-- `forgetManyAnswers` drops the table once 2,000 functions have answers. `acceptPreparedIrProgram` and the emission call it
-  between two functions, where nobody holds a packed form that `onPacked` could change. Smaller programs keep everything.
+- `ByFunction` in `src/ir/analysis/function-answers.ts` holds one answer for each function. `KnownByFunction`,
+  `functionContents` and `dominanceOf` use it instead of a `WeakMap` of their own.
+- `forgetManyAnswers` empties every `ByFunction` once 2,000 answers were given since the last time. The count includes
+  functions that a pass has replaced, so a smaller program may lose its answers once too, which costs their computation
+  again. `acceptPreparedIrProgram` and the emission call it between two functions, where nobody holds a packed form that
+  `onPacked` could change.
+- With the self-checks on, a change in place before the answers go is not noticed after.
 
 ## Acceptance criteria
 
 - A program of more than 2,000 functions does not hold the packed form of each when it is accepted.
-- The 805 programs of the byte comparison keep their bytes, also with a limit of one function.
-- Quality: one table and one place that forgets, no list of caches to keep up to date.
+- The 805 programs of the byte comparison keep their bytes, also with a limit of one answer.
+- Quality: one class for all answers by function and one place that forgets, no list of caches to keep by hand.
 
 ## Result
 
 `tests/issue-10711-forgotten-answers.test.ts` compiles 2,100 functions: 100 packed forms are alive at the acceptance, 2,100
 without the call. The 805 programs keep their bytes with the limit of 2,000 and with a limit of one, which forgets before
-nearly every function.
+nearly every function and took 70 instead of 66 s of processor time.
+
+The first version kept all answers in one table. The review found that it held the tables of an observed bound as long as
+the functions; each has its own again.
