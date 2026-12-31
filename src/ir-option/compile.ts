@@ -524,7 +524,7 @@ async function prepareForIr(
   const inLinearMemory = options.target === "linear";
   // The stored command library imports every system call, even ones the 0.3 adapter cannot provide.
   const preview3 = options.wasiVersion && wasiFormat(options.wasiVersion).startsWith("0.3.");
-  const mayTakeLibrary = isCommand && !preview3 && !inLinearMemory && fitsImage && isLinkedInside && mayBeOnLibrary;
+  const mayCommandTakeLibrary = isCommand && !preview3 && fitsImage && isLinkedInside && mayBeOnLibrary;
   const nodeLacks: Lack[] = [];
   const input = python.program;
   const file = input.entry;
@@ -537,7 +537,7 @@ async function prepareForIr(
     isForNode: options.platform === "node",
     privateFs: options.privateFs,
     provided: isCommand ? providedModule : undefined,
-    compiledLibrary: mayTakeLibrary ? () => storedLibrary(NODE_COMMAND_LIBRARY) : undefined,
+    compiledLibrary: mayCommandTakeLibrary && !inLinearMemory ? () => storedLibrary(NODE_COMMAND_LIBRARY) : undefined,
   });
   if (nodeLacks.length) return failResult(lackRows(nodeLacks));
   const duplicate = duplicateSource(program.files);
@@ -690,10 +690,12 @@ async function prepareForIr(
       )
     : { entry: javaScript.entry, scalarSignatures: undefined };
   const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
-  const fitsNone = !!hostProgram || !!intl || !fitsImage || isCommand || page !== undefined;
-  const image = fitsNone || inLinearMemory ? undefined : imageFor(ast, options.libraryLink);
+  const fitsNone = !!hostProgram || !!intl || !fitsImage || page !== undefined;
+  const linksLibrary = options.linksLibrary && mayCommandTakeLibrary && inLinearMemory;
+  const takesImage = !fitsNone && (linksLibrary || (!isCommand && !inLinearMemory));
+  const image = takesImage ? imageFor(ast, options.libraryLink, linksLibrary) : undefined;
   // QuickJS and its library stand beside a whole program, not beside its parts.
-  const isLinked = options.packageLink === "static" && !fitsNone && !evals;
+  const isLinked = options.packageLink === "static" && !fitsNone && !isCommand && !evals;
   const diagnostics = [
     ...checkerErrors(ast, isTypeScriptSource, options, libraries).map(undefine),
     ...lost.map((symbol) => ({
@@ -890,6 +892,7 @@ async function compileOne(
     result,
     warnings: libraryWarnings,
     linked,
+    nativeLibrary,
   } = options.packageLink === "static"
     ? await compileLinked(plan.checkedFile, plan.partsBase, {
         program: wholeProgram(),
@@ -922,6 +925,7 @@ async function compileOne(
   const present = (result: CompileResult): CompileResult => ({
     ...result,
     ...bridgeMetadata(result, plan.scalarSignatures),
+    ...(nativeLibrary && { nativeLibrary }),
     ...(linked && { binary: linked.binary, programPart: undefined }),
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [

@@ -24,7 +24,7 @@ import {
 import { isTailCall, replaceChildren, someInstruction, walkInstructionDag } from "../model/instruction-walk.js";
 import type { FuncTypeDef, WasmFunction } from "../model/module-records.js";
 import type { NeutralInstr, TryTable } from "../model/neutral-instructions.js";
-import { callsIn, callsOf, targetOf } from "./call-targets.js";
+import { type CallingProgram, callsIn, callsLibrary, callsOf, targetOf } from "./call-targets.js";
 import { countingPlaces } from "./counting-places.js";
 import { frameSizes } from "./frame-size.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
@@ -34,22 +34,35 @@ import { importCount, physicalFunctionType } from "./validate-module.js";
 /** V8 has 984 KB unless it is told otherwise. The rest is for who calls the program, and where an estimate is too low. */
 const LIMIT = 640_000;
 
+/** What the functions of a library take until they run one of the program, such as the callback of a sort. */
+const LIBRARY_FRAMES = 1024;
+
 const I32: ValType = { kind: "i32" };
 
-/** `program` with its depth counted, where a recursion can end in a handler. `overflow` throws the RangeError. */
-export function countStackDepth<M extends PhysicalModuleStorage<NeutralInstr>>(program: M, overflow: FuncHandle): M {
-  const calls = callsOf(program);
-  const { recursive, guards } = guardedCycles(calls.all, triesOf(program));
+/**
+ * `program` with its depth counted, where a recursion can end in a handler. `overflow` throws the RangeError. The first
+ * `library` functions are finished and count nothing: a recursion through them is counted where the program calls them.
+ */
+export function countStackDepth<M extends PhysicalModuleStorage<NeutralInstr>>(
+  program: M,
+  overflow: FuncHandle,
+  library = 0,
+): M {
+  const calling: CallingProgram = { ...program, library };
+  const calls = callsOf(calling);
+  const { recursive, guards } = guardedCycles(calls.all, triesOf(calling));
   if (guards.size === 0) return program;
   const imports = importCount(program, "func");
   const level = importCount(program, "global") + program.globals.length;
   const sizes = frameSizes(program);
   const { entries, atCall } = countingPlaces(recursive, calls, (index) => sizes[index - imports]!);
   const functions = program.functions.map((fn, position) => {
+    if (position < library) return fn;
     const index = imports + position;
     const bytesAt = (instr: NeutralInstr): number | undefined => {
-      const target = targetOf(program, instr);
-      return target === undefined ? undefined : atCall(index, target);
+      const target = targetOf(calling, instr);
+      const bytes = target === undefined ? undefined : atCall(index, target);
+      return recursive.has(index) && callsLibrary(calling, instr) ? (bytes ?? 0) + LIBRARY_FRAMES : bytes;
     };
     const depth: Depth = { level, deeper: imports + program.functions.length, guards, bytesAt };
     const parameters = physicalFunctionType(program, fn.typeIdx);
@@ -90,11 +103,9 @@ const deeperBody = (level: number, overflow: FuncHandle): NeutralInstr[] => [
 ];
 
 /** What each `try` runs. */
-function triesOf(
-  program: PhysicalModuleStorage<NeutralInstr>,
-): ReadonlyMap<TryTable<NeutralInstr>, ReadonlySet<number>> {
+function triesOf(program: CallingProgram): ReadonlyMap<TryTable<NeutralInstr>, ReadonlySet<number>> {
   const tries = new Map<TryTable<NeutralInstr>, ReadonlySet<number>>();
-  for (const { body } of program.functions)
+  for (const { body } of program.functions.slice(program.library))
     walkInstructionDag(body, (instr) => {
       if (instr.op === "try_table") tries.set(instr, callsIn(program, instr.body));
     });
