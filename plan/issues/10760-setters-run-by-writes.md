@@ -15,6 +15,9 @@ area: ir
 goal: ir-full-coverage
 depends_on: [9674]
 related: [9702, 9878, 10719, 10757]
+layer-budget-allow-middle:
+  count: 2
+  reason: "2026-12-31: getters and setters of an object run apart; 17 of 19 lines are taken out of conversions.ts and outside.ts"
 ---
 
 # #10760: A built-in that only reads an object counts as running its setters
@@ -37,7 +40,7 @@ gives.
 
 ## Implementation Plan
 
-- `outside.ts`: `read` runs the getters of an object, `touch` its setters too, with any value. What becomes text, what an iterator gives and what
+- `outside.ts`: `touch` takes what can be read, whose getters run, and what can be assigned to, whose setters run with any value. What becomes text, what an iterator gives and what
   has a conversion method of its own is only read. What code outside the file gets is touched, as before.
 - `conversions.ts`: `accessedBy` becomes `readBy`, and `writtenBy` next to it names what a built-in function can assign to. It is the same, less
   what is known: `ASSIGNS_NOTHING` lists functions that assign to nothing, a method of arrays assigns to its array alone, and `Object.assign` to its
@@ -54,7 +57,7 @@ three are tests now.
 - What a setter gets stays known beside each of the built-ins that only read.
 - Same answers as Node on both targets for each built-in that stores, and no wrong claim of the analysis (`checkClaims`).
 - No other answers of the npm corpus, and Octane and Acorn as fast as before.
-- Quality: the way to run accessors later exists once (`#runLater`), and the list says what is safe, so that a gap in it costs speed only.
+- Quality: the way to run accessors later exists once (`touch`), and the list says what is safe, so that a gap in it costs speed only.
 
 ## Result
 

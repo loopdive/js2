@@ -159,22 +159,12 @@ const KEEPS_MESSAGE = /^(?!Suppressed)\w*Error$/;
  * (#9878) They ask for the kind, keys, descriptors and prototypes, which runs no getter or setter of what they get. The
  * rows of those that take a descriptor read it themselves, and what `call` calls is a call of its own.
  */
-const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
-  "Array.isArray",
-  "Function.prototype.call",
-  ...["defineProperty", "getOwnPropertyDescriptor", "getPrototypeOf", "isExtensible"].flatMap((name) => [
-    `Object.${name}`,
-    `Reflect.${name}`,
-  ]),
-  ...["defineProperties", "getOwnPropertyNames", "getOwnPropertySymbols", "hasOwn", "keys"].map(
-    (name) => `Object.${name}`,
-  ),
-  ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
-]);
+const RUNS_NO_ACCESSOR =
+  /^(Array\.isArray|Function\.prototype\.call|(Object|Reflect)\.(defineProperty|getOwnPropertyDescriptor|getPrototypeOf|isExtensible)|Object\.(defineProperties|getOwnPropertyNames|getOwnPropertySymbols|hasOwn|keys)|Object\.prototype\.(hasOwnProperty|propertyIsEnumerable))$/;
 
 /** (#9674) What the built-in function at `path` can read the properties of, whose getters run then. */
 export function readBy(path: string, self: Known, args: Arguments): Known {
-  if (RUNS_NO_ACCESSOR.has(path)) return NONE;
+  if (RUNS_NO_ACCESSOR.test(path)) return NONE;
   // It reads the list; the function and its `this` stay as they are.
   if (path === "Function.prototype.apply") return argumentsFrom(args, 1);
   return path === "Array.prototype.push" ? self : join(self, argumentsFrom(args, 0));
@@ -184,16 +174,12 @@ export function readBy(path: string, self: Known, args: Arguments): Known {
  * (#10760) These assign to no property of what they get: they convert it, look at it, keep it or define properties. Not
  * among them are the functions for texts, which set `lastIndex` of what they get for a regular expression.
  */
-const ASSIGNS_NOTHING: readonly RegExp[] = [
-  /^(BigInt|Boolean|String|Symbol|isFinite|isNaN|parseFloat|parseInt|JSON\.stringify)$/,
-  /^(Map|Math|Number|Promise|Set|WeakMap|WeakSet|console)(\.|$)/,
-  /^Function\.prototype\.(apply|bind)$/,
-  /^Object(\.(?!assign$)|$)/,
-];
+const ASSIGNS_NOTHING =
+  /^(BigInt|Boolean|String|Symbol|isFinite|isNaN|parseFloat|parseInt|JSON\.stringify|Function\.prototype\.(apply|bind))$|^(Map|Math|Number|Object(?!\.assign$)|Promise|Set|WeakMap|WeakSet|console)(\.|$)/;
 
 /** (#10760) What it can assign to the properties of, whose setters run then. */
 export function writtenBy(path: string, self: Known, args: Arguments): Known {
-  if (ASSIGNS_NOTHING.some((paths) => paths.test(path))) return NONE;
+  if (ASSIGNS_NOTHING.test(path)) return NONE;
   if (path === "Object.assign") return argument(args, 0);
   // These assign to the elements and the length of their array alone.
   return path.startsWith("Array.prototype.") ? self : readBy(path, self, args);

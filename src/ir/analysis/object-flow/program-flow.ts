@@ -400,7 +400,7 @@ export class ProgramFlow implements Machine {
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn?.(self), access);
       else if (runOn && this.#canBeOwn()) object.runSetters(ANY, runOn(self));
-      if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.read(self);
+      if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self, NONE);
       this.keptIn(object, value);
       if (isGlobalObject(object)) this.outside.handOut(value);
       else if (object.isBuiltIn && this.outside.mayRead(object, key)) this.outside.handOutLoose(value);
@@ -493,7 +493,7 @@ export class ProgramFlow implements Machine {
         const ends = (delegate ? ["return", "throw"] : ["return"]).map((method) =>
           awaited(this.callMethod(iterator, method, sent, at)),
         );
-        for (const result of [...ends, step]) this.outside.read(result);
+        for (const result of [...ends, step]) this.outside.touch(result, NONE);
         this.iterators.add(join(iterator, step, ...ends));
         // What a `yield*` ends its iterator with is the result of its own generator.
         values.push(this.read(delegate ? join(step, ...ends) : step, "value", at));

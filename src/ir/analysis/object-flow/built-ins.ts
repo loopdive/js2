@@ -606,8 +606,7 @@ export class BuiltIns {
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
     const { outside } = this.machine;
-    outside.read(readBy(path, self, args));
-    outside.touch(writtenBy(path, self, args));
+    outside.touch(readBy(path, self, args), writtenBy(path, self, args));
     if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine)) this.machine.print(argumentsFrom(args, 0));
     else {
       // The console can be the library's, which runs methods and accessors of all that it prints.
@@ -694,7 +693,7 @@ export class BuiltIns {
     const added = objectsOf(maker).map((each) => each.added(SYMBOL));
     const species = join(this.machine.stored(only(...ownObjects(maker)), SYMBOL, at), ...added);
     const own = only(...ownObjects(maker), ...ownObjects(species));
-    this.machine.outside.read(own);
+    this.machine.outside.touch(own, NONE);
     return own;
   }
 

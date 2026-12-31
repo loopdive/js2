@@ -29,6 +29,7 @@ import {
 } from "./known.js";
 import {
   AbstractObject,
+  type Accessor,
   ANY,
   type Arguments,
   argumentsFrom,
@@ -161,20 +162,11 @@ export class Outside {
     return this.#handedOut.has(object) || this.#builtInsHandedOut.has(object);
   }
 
-  /** Code that gets an object may read its properties, which runs the getters. */
-  read(values: Known): void {
-    this.#runLater(values, this.#read);
-  }
-
-  /** The same for code that may write them too, with any value. */
-  touch(values: Known): void {
-    this.read(values);
-    this.#runLater(values, this.#written);
-  }
-
-  #runLater(values: Known, noted: Set<AbstractObject>): void {
-    for (const object of objectsOf(values))
-      if (!object.isBuiltIn) this.#give(object, noted.has(object), () => noted.add(object));
+  /** Code may read the properties of `read`, which runs the getters, and set those of `written` to any value. */
+  touch(read: Known, written = read): void {
+    for (const [values, noted] of [[read, this.#read] as const, [written, this.#written] as const])
+      for (const object of objectsOf(values))
+        if (!object.isBuiltIn) this.#give(object, noted.has(object), () => noted.add(object));
   }
 
   /** Whether anything but the file reads what the file stores as `key` of the object, which is a built-in one. */
@@ -361,9 +353,14 @@ export class Outside {
     const runEach = (objects: Iterable<AbstractObject>, run: (object: AbstractObject) => void): void => {
       for (const object of objects) clock.at(this.#since.get(object)!, () => run(object));
     };
-    for (const object of this.flow.conversions.runGetters()) clock.at(object.born, () => this.read(only(object)));
-    runEach(this.#read, (object) => this.#runGetters(object));
-    runEach(this.#written, (object) => this.#runSetters(object));
+    for (const object of this.flow.conversions.runGetters())
+      clock.at(object.born, () => this.touch(only(object), NONE));
+    runEach(this.#read, (object) => {
+      const read = this.#runAccessors(object, "get", []);
+      this.handOut(read);
+      if (this.flow.audit) this.#share(ANY, read);
+    });
+    runEach(this.#written, (object) => this.#runAccessors(object, "set", [this.given(this.anything)]));
     const holdersOf = this.#holders();
     this.flow.conversions.giveHeldTexts();
     const converted = this.flow.conversions.reached();
@@ -380,7 +377,7 @@ export class Outside {
       this.flow.conversions.noteResult(names, self, result);
       // What `exec` gives is taken apart by the built-in methods of a regular expression.
       if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
-      else this.read(result);
+      else this.touch(result, NONE);
     });
     runEach(this.#exported, (object) =>
       this.handOut(object.code!.call(UNDEFINED, this.#argumentsFor(object, this.#fromHost), this.source)),
@@ -405,17 +402,9 @@ export class Outside {
     return { listed: typeof at === "object" && isFunction(at) ? at.parameters.map(passed) : [], more: any };
   }
 
-  #runGetters(object: AbstractObject): void {
-    for (const each of object.chain()) {
-      const read = this.flow.call(each.accessors("get"), only(object), { listed: [] }, this.source);
-      this.handOut(read);
-      if (this.flow.audit) this.#share(ANY, read);
-    }
-  }
-
-  #runSetters(object: AbstractObject): void {
-    const args = { listed: [this.given(this.anything)] };
-    for (const each of object.chain()) this.flow.call(each.accessors("set"), only(object), args, this.source);
+  #runAccessors(object: AbstractObject, accessor: Accessor, listed: readonly Known[]): Known {
+    const accessors = join(...[...object.chain()].map((each) => each.accessors(accessor)));
+    return this.flow.call(accessors, only(object), { listed }, this.source);
   }
 
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */
