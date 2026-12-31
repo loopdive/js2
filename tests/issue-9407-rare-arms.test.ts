@@ -179,7 +179,7 @@ const SEEDS = Number(process.env.RARE_ARM_SEEDS ?? 5);
 
 describe("#9407 arrays of numbers whose rare paths stand apart", { timeout: 1_200_000 }, () => {
   it("branches on a null in front of them", async () => {
-    const binary = await binaryOf(`${V} function test() { return new V(4).sum(0, 4, 2); }`, "real");
+    const binary = await binaryOf(`${V} var v = new V(4); function test() { return v.sum(0, 4, 2); }`, "real");
     const methods = inspectWasmCode(binary, true).functions.filter(({ name }) => /closure_\d+$/.test(name));
     expect(methods.filter(({ opcodes }) => opcodes.includes(OP.br_on_non_null)).length).toBeGreaterThan(0);
   });

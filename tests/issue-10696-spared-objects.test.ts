@@ -7,9 +7,18 @@ import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/p
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
-import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/core/nodes.js";
+import {
+  forEachInstrDeep,
+  type IrBlockId,
+  type IrFunction,
+  type IrInstr,
+  type IrValueId,
+} from "../src/ir/core/nodes.js";
 import { type IrClassShape, irVal, PROTOTYPE_SLOT } from "../src/ir/core/types.js";
+import { deadCode } from "../src/ir/passes/dead-code.js";
 import { failingInACall } from "../src/ir/passes/failing-code.js";
+import { foldInstanceTests } from "../src/ir/passes/fold-instance-tests.js";
+import { inlineBody } from "../src/ir/passes/inline-small.js";
 import { scalarizeInstances } from "../src/ir/passes/scalar-instances.js";
 import { spareObjects } from "../src/ir/passes/spare-objects.js";
 import { verifyIrFunction } from "../src/ir/runtime/verify.js";
@@ -48,6 +57,32 @@ function instructions(fn: IrFunction): IrInstr[] {
   const all: IrInstr[] = [];
   for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, (instr) => all.push(instr));
   return all;
+}
+/** A callee of several blocks: `if (value) throw prototype; if (value) return new Point(1); return new Point(value);` */
+function guarded(): IrFunction {
+  const b = new IrFunctionBuilder(identities.next("guarded"), [EXTERNREF], false, new AllocSiteRegistry());
+  const [prototype, value] = [b.addParam("prototype", EXTERNREF), b.addParam("value", I32)];
+  const code = { b, prototype, value };
+  const jump = (target: IrBlockId) => ({ target, args: [] });
+  b.openBlock();
+  const [failing, going, one, other] = [b.reserveBlockId(), b.reserveBlockId(), b.reserveBlockId(), b.reserveBlockId()];
+  b.terminate({ kind: "br_if", condition: value, ifTrue: jump(failing), ifFalse: jump(going) });
+  b.openReservedBlock(failing);
+  const thrown = [prototype, prototype, prototype];
+  b.emitCall(irIntrinsicFuncRef("js.object.get"), thrown, EXTERNREF);
+  b.emitThrow(b.emitCall(irIntrinsicFuncRef("js.object.get"), thrown, EXTERNREF));
+  b.terminate({ kind: "unreachable" });
+  b.openReservedBlock(going);
+  b.terminate({ kind: "br_if", condition: value, ifTrue: jump(one), ifFalse: jump(other) });
+  for (const [block, start] of [
+    [one, 1],
+    [other, 2],
+  ] as const) {
+    b.openReservedBlock(block);
+    const seed = b.emitConst({ kind: "i32", value: start }, I32);
+    b.terminate({ kind: "return", values: [point(code, b.emitBinary("i32.add", value, seed, I32))] });
+  }
+  return b.finish();
 }
 const count = (fn: IrFunction, kind: IrInstr["kind"]) => instructions(fn).filter((instr) => instr.kind === kind).length;
 const point = ({ b, prototype }: Code, value: IrValueId) =>
@@ -160,6 +195,22 @@ describe("#10696 a variable that holds new objects", () => {
     expect(count(scalarizeInstances(fn), "slot.write")).toBe(count(fn, "slot.write"));
   });
 
+  it("stays where the condition of a `do … while` changes the object after the write", () => {
+    const fn = withVariable((code, write, current) => {
+      const { b, value } = code;
+      let next!: IrValueId;
+      const body = b.collectBodyInstrs(() => write((next = point(code, value))));
+      let condValue!: IrValueId;
+      const cond = b.collectBodyInstrs(() => {
+        b.emitClassSet(as(b, next), "a", value);
+        condValue = read(b, current());
+      });
+      b.emitWhileLoop({ cond, condValue, body, postCond: true });
+      return read(b, current());
+    });
+    expect(count(scalarizeInstances(fn), "slot.write")).toBe(count(fn, "slot.write"));
+  });
+
   it("stays where a read can come before the first object", () => {
     const fn = functionOf((code) => {
       const slot = code.b.declareSlot("p", { kind: "externref" });
@@ -191,12 +242,43 @@ describe("#10696 code that ends with a throw", () => {
     expect(verifyIrFunction(fn)).toEqual([]);
   });
 
+  it("hands on the object that it makes itself", () => {
+    const fn = functionOf((code) => {
+      const { b, value } = code;
+      branch(b, value, () => {
+        const object = point(code, value);
+        say(b, object);
+        b.emitThrow(object);
+      });
+      return value;
+    });
+    expect(scalarizeInstances(fn)).toBe(fn);
+  });
+
   it("needs the object of all where it can end without the throw", () => {
     const leaving = ({ b, value }: Code, object: IrValueId) => {
       say(b, object);
       branch(b, value, () => b.emitEarlyReturn(value));
     };
     expect(isAlwaysMade(scalarizeInstances(throwing(leaving)))).toBe(true);
+  });
+
+  it("needs the object of all where it can leave a loop without the throw", () => {
+    const fn = functionOf((code) => {
+      const { b, value } = code;
+      const object = point(code, value);
+      const loopLabel = b.freshLoopLabel();
+      const body = b.collectBodyInstrs(() =>
+        branch(b, value, () => {
+          say(b, object);
+          branch(b, value, () => b.emitBrLabel(loopLabel, "break"));
+          b.emitThrow(object);
+        }),
+      );
+      b.emitWhileLoop({ cond: [], condValue: value, body, loopLabel });
+      return read(b, object);
+    });
+    expect(isAlwaysMade(scalarizeInstances(fn))).toBe(true);
   });
 
   it("needs the object of all where a `try` goes on after it", () => {
@@ -249,6 +331,36 @@ describe("#10696 code that ends with a throw", () => {
   });
 });
 
+describe("#10696 what goes with an object", () => {
+  it.each([
+    ["a cache that nobody reads", true, []],
+    ["but not another branch", undefined, ["if"]],
+  ] as const)("is the lookup that fills %s", (_, fillsCache, left) => {
+    const fn = functionOf(({ b, prototype, value }) => {
+      const make = () => {
+        b.emitClassSet(as(b, prototype), "a", value);
+        return prototype;
+      };
+      b.emitIfElseValue(value, () => prototype, make, EXTERNREF, undefined, fillsCache);
+      return value;
+    });
+    expect(deadCode(fn).blocks[0]!.instrs.map(({ kind }) => kind)).toEqual(left);
+  });
+
+  it.each([
+    ["is no question for a new object", false, []],
+    ["stays one for an object that stands for undefined", true, ["unary"]],
+  ] as const)("the test of its prototype %s", (_, isAbsent, left) => {
+    const fn = functionOf(({ b, prototype, value }) => {
+      const none = isAbsent ? b.emitConst({ kind: "null", ty: EXTERNREF }, EXTERNREF) : prototype;
+      const object = b.emitClassNew(POINT, [none, value]);
+      return b.emitRefIsNull(b.emitClassGet(object, PROTOTYPE_SLOT, EXTERNREF));
+    });
+    const tests = instructions(foldInstanceTests(fn)).filter(({ kind }) => kind === "unary");
+    expect(tests.map(({ kind }) => kind)).toEqual(left);
+  });
+});
+
 describe("#10696 calls", () => {
   const call = (b: IrFunctionBuilder, callee: IrFunction, args: readonly IrValueId[]) =>
     b.emitCall(irUnitFuncRef(callee), args, callee.resultTypes[0]!);
@@ -268,6 +380,47 @@ describe("#10696 calls", () => {
     });
     const made = spared(caller, making, reading);
     expect([count(made, "call"), count(made, "class.new")]).toEqual([0, 0]);
+  });
+
+  it("can have a copy of a function with blocks, one of which throws", () => {
+    const callee = guarded();
+    const copied = inlineBody(callee, 1, 110, true, failingInACall)!;
+    expect(verifyIrFunction(copied.fn)).toEqual([]);
+    const { then } = copied.instrs.find((instr) => instr.kind === "if.stmt")!;
+    expect(then.map(({ kind }) => kind)).toEqual(["call", "const", "throw"]);
+  });
+
+  it("stay in code that throws, and where the callee changes the object of a variable", () => {
+    const throwing = functionOf(({ b, prototype, value }) => {
+      branch(b, value, () =>
+        b.emitThrow(
+          b.emitCoerceToExternref(b.emitClassNew(POINT, [prototype, read(b, call(b, making, [prototype, value]))])),
+        ),
+      );
+      return value;
+    });
+    expect(spared(throwing, making)).toBe(throwing);
+    const late = functionOf((code) => {
+      const slot = code.b.declareSlot("p", { kind: "externref" });
+      code.b.emitSlotWrite(slot, call(code.b, making, [code.prototype, code.value]));
+      branch(code.b, code.value, () => {
+        const object = code.b.emitSlotReadAs(slot, EXTERNREF);
+        call(code.b, reading, [object, code.value]);
+        code.b.emitThrow(object);
+      });
+      return code.value;
+    });
+    expect(spared(late, making, reading)).toBe(late);
+    const changing = functionOf(({ b, prototype, value }) => {
+      b.emitClassSet(as(b, prototype), "a", value);
+      return work(b, value);
+    });
+    const caller = functionOf((code) => {
+      const slot = code.b.declareSlot("p", { kind: "externref" });
+      code.b.emitSlotWrite(slot, point(code, code.value));
+      return call(code.b, changing, [code.b.emitSlotReadAs(slot, EXTERNREF), code.value]);
+    });
+    expect(spared(caller, changing)).toBe(caller);
   });
 
   it("stay where they spare no object", () => {
@@ -318,8 +471,11 @@ const VECTORS = `
   V.add = function (a, b) { if (!b) throw new Fail(a); return new V(a.x + b.x, a.y + b.y); };
   V.scale = function (a, k) { return new V(a.x * k, a.y * k); };
   V.unit = function (a) { const l = Math.sqrt(a.dot(a)); return l === 0 ? a : V.scale(a, 1 / l); };
+  V.part = function (a) { if (a.x > 9) { throw 1; } if (a.x > 2) return null; return new V(a.x, 1); };
   V.bump = function (a) { a.x += 1; return a; };`;
 const PROGRAMS: Record<string, string> = {
+  guarded:
+    "let h = 0; for (let i = 0; i < 3; i++) { const v = V.part(new V(i + n / 4, 1)); h += v ? v.x : 3; } return h;",
   chain: "const a = new V(n, 1), b = new V(2, n); return V.add(V.scale(a, 3), b).dot(V.add(a, V.scale(b, 2)));",
   gathered:
     "let c = new V(0, 0); for (let i = 0; i < 5; i++) c = V.add(c, V.scale(new V(i, n), 0.5)); return c.dot(c);",

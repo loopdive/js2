@@ -7,32 +7,20 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { directCallGraph, ofCallee } from "../analysis/known-callers.js";
 import { suspendsFunction } from "../core/node-questions.js";
-import type { IrFunction, IrInstr, IrInstrCall } from "../core/nodes.js";
+import type { IrFunction, IrInstrCall } from "../core/nodes.js";
 import type { IrUnitId } from "../identity.js";
-import { Kind } from "../packed/codes.js";
-import { readingOf } from "../packed/reading.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { cleanUp } from "./clean-up.js";
 import { failingInACall } from "./failing-code.js";
 import { foldInstanceTests, type KnownParameters } from "./fold-instance-tests.js";
-import {
-  applyCopies,
-  canCopy,
-  type InlineBody,
-  inlineBody,
-  Place,
-  placesIn,
-  type PlannedCopy,
-} from "./inline-small.js";
+import { applyCopies, type InlineBody, inlineBody } from "./inline-small.js";
 import { InstanceVersions } from "./instance-versions.js";
 import { type BodyOf, copiesThatSpareObjects, objectsOf } from "./object-copies.js";
 import { scalarizeInstances } from "./scalar-instances.js";
 
 /** The operations of a function that is copied. */
 const MAX_OPERATIONS = 110;
-/** The operations that all copies add to a function. */
-const MAX_GROWTH = 2000;
 
 /** `functions` with such copies; the same reference if there are none. */
 export function spareObjects(functions: readonly IrFunction[], registry?: AllocSiteRegistry): readonly IrFunction[] {
@@ -77,7 +65,7 @@ class ObjectSparingCopier {
     const objects = objectsOf(fn, this.#bodyOf, parameters);
     const folded = foldInstanceTests(fn, objects);
     const caller = folded === fn ? fn : cleanUp(folded, { registry, decidedBranches: "take-arm" });
-    const copies = placedCopies(caller, copiesThatSpareObjects(caller, objects, this.#bodyOf));
+    const copies = copiesThatSpareObjects(caller, objects, this.#bodyOf);
     return copies.size === 0 ? caller : withoutSparedObjects(applyCopies(caller, copies, replaced, registry), registry);
   }
 
@@ -95,25 +83,6 @@ class ObjectSparingCopier {
     }
     return this.#bodies.get(callee);
   }
-}
-
-/** The `chosen` copies by the rows of their calls, where each can stand and as long as the function does not grow too much. */
-function placedCopies(caller: IrFunction, chosen: ReadonlyMap<IrInstr, InlineBody>): ReadonlyMap<number, PlannedCopy> {
-  const copies = new Map<number, PlannedCopy>();
-  if (chosen.size === 0) return copies;
-  const packed = readingOf(caller);
-  const places = placesIn(packed);
-  let growth = 0;
-  for (const row of packed.inOrder()) {
-    if (packed.operationOf(row) !== Kind.call) continue;
-    const original = packed.sources[row] as IrInstrCall;
-    const body = chosen.get(original);
-    if (!body || places[row]! & Place.throws || !canCopy(body.fn, (places[row]! & Place.repeated) !== 0)) continue;
-    growth += body.operations;
-    if (growth > MAX_GROWTH) break;
-    copies.set(row, { original, body, args: original.args, site: original.site, fold: undefined });
-  }
-  return copies;
 }
 
 /** An object that goes can be the last that kept another one. */

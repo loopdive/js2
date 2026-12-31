@@ -548,7 +548,8 @@ function structuredBody(callee: IrFunction, limit: number): IrFunction | undefin
   const body = planInlineCfg(callee, limit, renameInstrOperands);
   if (!body) return;
   const terminator: IrTerminatorReturn = { kind: "return", values: [body.returnValue] };
-  return { ...callee, blocks: [{ ...callee.blocks[0]!, instrs: body.instrs, terminator }] };
+  const { instrs, valueCount } = body;
+  return { ...callee, blocks: [{ ...callee.blocks[0]!, instrs, terminator }], valueCount };
 }
 
 function inlineInstructionSupported(instr: IrInstr): boolean {

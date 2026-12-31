@@ -21,7 +21,7 @@ import {
 } from "../core/nodes.js";
 import { NOTHING } from "../core/statements.js";
 import { irVal } from "../core/types.js";
-import { equalObject, viewsAgain } from "./equal-objects.js";
+import { equalObject, type View, viewsAgain } from "./equal-objects.js";
 import { renameInstrOperands } from "./inline-small.js";
 
 type Buffer = readonly IrInstr[];
@@ -63,7 +63,7 @@ export function remadeWhereItFails(
 ): IrFunction {
   let next = fn.valueCount;
   const fresh = () => asValueId(next++);
-  const views: IrInstr[] = [];
+  const views: View[] = [];
   for (const { instrs } of fn.blocks)
     for (const root of instrs)
       forEachInstrDeep(root, (instr) => void (isView(instr) && holders.has(instr.result!) && views.push(instr)));
@@ -71,18 +71,16 @@ export function remadeWhereItFails(
     const inside = new Set<IrInstr>();
     for (const instr of buffer) forEachInstrDeep(instr, (inner) => void inside.add(inner));
     if (!uses.some((use) => inside.has(use))) return buffer;
-    const { instrs, object } = equalObject(
-      creation,
-      ({ name, type }) => ({
+    const reads = creation.shape.fields.map(
+      ({ name, type }): IrInstr => ({
         kind: "class.get",
         value: creation.result!,
         fieldName: name,
         result: fresh(),
         resultType: type,
       }),
-      fresh(),
-      registry,
     );
+    const { instrs, object } = equalObject(creation, reads, fresh(), registry);
     const renamed = new Map([[creation.result!, object]]);
     const outside = views.filter((view) => !inside.has(view));
     instrs.push(...viewsAgain(outside, renamed, fresh));

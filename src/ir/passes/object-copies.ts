@@ -9,11 +9,16 @@ import { irValueTypes } from "../analysis/value-types.js";
 import { isView } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrTerminatorReturn, IrValueId } from "../core/nodes.js";
 import type { IrClassShape } from "../core/types.js";
+import { Kind } from "../packed/codes.js";
+import { readingOf } from "../packed/reading.js";
 import { failingCode } from "./failing-code.js";
 import { type KnownClass, knownClassOf, type KnownParameters } from "./fold-instance-tests.js";
-import type { InlineBody } from "./inline-small.js";
+import { canCopy, type InlineBody, Place, placesIn, type PlannedCopy } from "./inline-small.js";
 import { objectVariables } from "./object-variables.js";
 import { isAnswered, isPlainCreation, usesOfInstance } from "./instance-uses.js";
+
+/** The operations that all copies add to a function. */
+const MAX_GROWTH = 2000;
 
 /** What could take the place of a call, for arguments of the classes that `classOf` knows. */
 export type BodyOf = (
@@ -42,56 +47,24 @@ function answeredShape({ fn }: InlineBody): IrClassShape | undefined {
   return usesOfInstance(made.result!, made.shape, fn).others.length > 0 ? undefined : made.shape;
 }
 
-/** The calls to copy, for the `objects` of `caller` and those that it makes itself. */
+/** The copies for the `objects` of `caller` and those that it makes itself, by the rows of the calls. */
 export function copiesThatSpareObjects(
   caller: IrFunction,
   objects: KnownParameters,
   bodyOf: BodyOf,
-): ReadonlyMap<IrInstr, InlineBody> {
+): ReadonlyMap<number, PlannedCopy> {
   const definitions = definitionsOf(caller);
-  const failing = failingCode(caller);
   const shapes = new Map<IrValueId, IrClassShape>();
   for (const [value, { shape, exact }] of objects) if (exact) shapes.set(value, shape);
   for (const made of functionContents(caller).ofKind("class.new"))
     if (isPlainCreation(made, caller)) shapes.set(made.result!, made.shape);
-  if (shapes.size === 0) return new Map();
-
-  const types = irValueTypes(caller);
-  const bodies = new Map<IrInstr, InlineBody | undefined>();
-  const bodyFor = (call: IrInstrCall): InlineBody | undefined => {
-    if (!bodies.has(call))
-      bodies.set(
-        call,
-        bodyOf(call, (value) => knownClassOf(value, definitions, types, objects)),
-      );
-    return bodies.get(call);
-  };
-  const copies = new Map<IrInstr, InlineBody>();
-  const copy = (instr: IrInstr | undefined): void => {
-    const body = instr?.kind === "call" && !failing.has(instr) ? bodyFor(instr) : undefined;
-    if (body) copies.set(instr!, body);
-  };
-  /** Whether a copy leaves nothing of the use but reads of fields, and writes where the object `mayChange`. */
-  const isSpared = (use: IrInstr, shape: IrClassShape, holders: ReadonlySet<IrValueId>, mayChange: boolean) => {
-    if (failing.has(use)) return true;
-    const body = use.kind === "call" ? bodyFor(use) : undefined;
-    return (
-      body !== undefined &&
-      (use as IrInstrCall).args.every(
-        (arg, index) => !holders.has(arg) || usesOnlyFields(body.fn, index, shape, mayChange),
-      )
-    );
-  };
+  const plan = new CopyPlan(caller, objects, bodyOf);
+  if (shapes.size === 0) return plan.copies;
 
   const inVariables = new Set<IrValueId>();
-  for (const variable of objectVariables(caller, (value) => shapes.get(value))) {
-    const { shape, holders, others } = variable;
-    if (!others.every((use) => !failing.has(use) && isSpared(use, shape, holders, false))) continue;
-    others.forEach(copy);
-    for (const object of variable.objects) {
-      inVariables.add(object);
-      copy(definitions.get(object));
-    }
+  for (const { shape, holders, others, objects } of objectVariables(caller, (value) => shapes.get(value))) {
+    if (!plan.add({ shape, holders, others, makers: objects.map((object) => definitions.get(object)) }, true)) continue;
+    for (const object of objects) inVariables.add(object);
   }
   for (const [value, shape] of shapes) {
     if (inVariables.has(value)) continue;
@@ -99,17 +72,93 @@ export function copiesThatSpareObjects(
     const made = definitions.get(value);
     // The caller of this function can go without an object that is answered, once its constructor's body is here.
     if (isAnswered(holders, caller) && (others.length === 0 || made?.kind !== "class.new")) continue;
-    if (!others.every((use) => isSpared(use, shape, holders, true))) continue;
-    copy(made);
-    others.forEach(copy);
+    plan.add({ shape, holders, others, makers: [made] }, false);
   }
-  return copies;
+  return plan.copies;
+}
+
+/** What has to become copies for objects of `shape` to go. */
+interface SparedObjects {
+  readonly shape: IrClassShape;
+  readonly holders: ReadonlySet<IrValueId>;
+  readonly others: readonly IrInstr[];
+  readonly makers: readonly (IrInstr | undefined)[];
+}
+
+class CopyPlan {
+  readonly copies = new Map<number, PlannedCopy>();
+  readonly #failing: ReadonlySet<IrInstr>;
+  readonly #calls: ReadonlyMap<IrInstr, { readonly row: number; readonly place: number }>;
+  readonly #bodies = new Map<IrInstr, InlineBody | undefined>();
+  #growth = 0;
+
+  constructor(
+    private readonly caller: IrFunction,
+    private readonly objects: KnownParameters,
+    private readonly bodyOf: BodyOf,
+  ) {
+    this.#failing = failingCode(caller);
+    this.#calls = callsIn(caller);
+  }
+
+  /** Copies all calls that keep the objects from going, or none. Those `inVariable` go only if they are no more than read. */
+  add({ shape, holders, others, makers }: SparedObjects, inVariable: boolean): boolean {
+    const calls = [
+      ...makers.filter((made) => made?.kind === "call"),
+      ...others.filter((use) => inVariable || !this.#failing.has(use)),
+    ];
+    const copies = new Map<number, PlannedCopy>();
+    let growth = this.#growth;
+    for (const original of calls) {
+      if (original?.kind !== "call") return false;
+      const body = this.#bodyFor(original);
+      if (
+        !body ||
+        !original.args.every((arg, at) => !holders.has(arg) || usesOnlyFields(body.fn, at, shape, inVariable))
+      )
+        return false;
+      const { row } = this.#calls.get(original)!;
+      if (this.copies.has(row) || copies.has(row)) continue;
+      growth += body.operations;
+      copies.set(row, { original, body, args: original.args, site: original.site, fold: undefined });
+    }
+    if (growth > MAX_GROWTH) return false;
+    this.#growth = growth;
+    for (const [row, copy] of copies) this.copies.set(row, copy);
+    return true;
+  }
+
+  /** What can take the place of the call where it stands. */
+  #bodyFor(call: IrInstrCall): InlineBody | undefined {
+    if (!this.#bodies.has(call)) this.#bodies.set(call, this.#placeableBody(call));
+    return this.#bodies.get(call);
+  }
+
+  #placeableBody(call: IrInstrCall): InlineBody | undefined {
+    const { place } = this.#calls.get(call)!;
+    if (place & Place.throws) return undefined;
+    const { caller, objects } = this;
+    const body = this.bodyOf(call, (value) =>
+      knownClassOf(value, definitionsOf(caller), irValueTypes(caller), objects),
+    );
+    return body && canCopy(body.fn, (place & Place.repeated) !== 0) ? body : undefined;
+  }
+}
+
+function callsIn(caller: IrFunction) {
+  const packed = readingOf(caller);
+  const places = placesIn(packed);
+  const calls = new Map<IrInstr, { readonly row: number; readonly place: number }>();
+  for (const row of packed.inOrder())
+    if (packed.operationOf(row) === Kind.call) calls.set(packed.sources[row]!, { row, place: places[row]! });
+  return calls;
 }
 
 /** Whether `fn` does nothing else with an object of `shape` as its argument `index`. */
-function usesOnlyFields(fn: IrFunction, index: number, shape: IrClassShape, mayChange: boolean): boolean {
+function usesOnlyFields(fn: IrFunction, index: number, shape: IrClassShape, inVariable: boolean): boolean {
   const { holders, changes, others } = usesOfInstance(fn.params[index]!.value, shape, fn);
-  if (isAnswered(holders, fn) || (changes.length > 0 && !mayChange)) return false;
+  if (isAnswered(holders, fn)) return false;
+  if (inVariable) return changes.length === 0 && others.length === 0;
   const failing = failingCode(fn);
   return others.every((use) => failing.has(use));
 }

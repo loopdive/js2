@@ -145,5 +145,5 @@ export function planInlineCfg(callee: IrFunction, limit: number, rename: Rename)
 
   const body = visit(entry, new Map());
   if (!body || body.values.length !== 1 || visited.size !== blocks.length) return;
-  return { instrs: body.instrs, returnValue: body.values[0]! };
+  return { instrs: body.instrs, returnValue: body.values[0]!, valueCount: next };
 }
