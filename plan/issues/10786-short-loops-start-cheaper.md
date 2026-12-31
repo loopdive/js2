@@ -18,8 +18,8 @@ sprint: current
 related: [9313, 9479, 9412, 10748]
 assignee: "ttraenkler/claude-octane"
 layer-budget-allow-middle:
-  count: 62
-  reason: "2026-12-31: a second way out of the copy of a loop and the place where an index starts are new behaviour of two passes; the shared walk over loops is folded, nothing else in them is spare"
+  count: 68
+  reason: "2026-12-31: a second way out of the copy of a loop and the place where an index starts are new behaviour of two passes; the shared walk over loops is folded, nothing else in them is spare; the last 6 lines let the analyses of one compile share what they found to run"
 ---
 
 # Octane's Crypto: the copy of a loop for its usual turns goes past the loop where it ends, and converts less in front
@@ -59,3 +59,15 @@ the exact index by `i32.trunc_sat_f64_s`, which was 0.7 ms slower.
 
 V8 remains at 2.3 ms. What is left is spread: a sixth of the time is `montReduce`, whose constants `BI_DM` and `BI_DV` are
 variables of unknown kind, and a call passes its integers as f64.
+
+## Also here: an answer about dynamic code is found once
+
+Since PR 10503 the compiler's own `eval` at the start of a program no longer counts as code that runs a text. So each of the
+three analyses of a test262 file first left the harness's `eval` functions out, and found each time that they run.
+`GivenUp`, which the analyses of a compile share, now remembers such functions by file and text (`dynamicCodeThatRuns`).
+The answer holds for analyses of one kind only: in a file taken alone, anybody may call `sc_jsNew` of EarleyBoyer, in the
+whole program nobody does. With one answer for both, EarleyBoyer lost its structs. So the second analysis of the file alone
+saves its first try, and the one of the whole program still makes it.
+
+CPU time with the options of the test262 run, two rounds side by side (2026-12-31), before and after: `call/name.js` 21.2/22.0 and
+20.0/20.7 s, `10.6-7-1.js` 12.9/13.5 and 12.7/13.0 s, `Promise/name.js` 12.7/13.0 and 12.5/12.5 s. EarleyBoyer keeps its bytes.
