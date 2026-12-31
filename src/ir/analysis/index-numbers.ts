@@ -8,6 +8,7 @@ import type { IrValueId } from "../core/nodes.js";
 import { Op } from "../packed/codes.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import type { Users } from "../packed/users.js";
+import { testedConversion } from "./index-variables.js";
 import type { IntegerRange } from "./integer-range.js";
 import type { IntegerRanges } from "./value-ranges.js";
 import { ARITHMETIC } from "./word-operations.js";
@@ -50,7 +51,8 @@ export class IndexNumbers {
   private makesIndex(number: IrValueId): boolean {
     const isIndex = (user: number): boolean => {
       const result = this.packed.result[user]! as IrValueId;
-      return this.isIndexConversion[result] === 1 || this.has(result);
+      const conversion = testedConversion(result, this.ranges.defs) ?? result;
+      return this.isIndexConversion[conversion] === 1 || this.has(result);
     };
     return this.uses.isPassedOn[number] === 0 && this.uses.users.of(number).every(isIndex);
   }
