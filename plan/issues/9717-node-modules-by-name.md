@@ -34,6 +34,7 @@ functions. js2 refused the whole program for the import.
 - Bindings for what they ask of C++: `tls_wrap`, `js_stream`, `v8`, `heap_utils`, `internal_only_v8` and
   `serdes`. js2 has nothing behind them yet, so each member throws `js2 does not provide <name>` when it is called.
 - `runtime/loader.js` sets the order of addresses of `dns`, as Node does before a program starts.
+- `promises` of `dns` gets its file (`FIRST_USE_OF`), so `import { promises } from "node:dns"` works.
 - A program that takes only `node:fs/promises` gets the files behind `cp`, `rm`, `readLines`, `createReadStream`,
   `createWriteStream` and `readableWebStream` too (`FIRST_USE_OF` in `src/node-library/library-text.ts`); before, those
   threw `js2 does not provide the module 'internal/fs/streams'`.
@@ -46,6 +47,9 @@ functions. js2 refused the whole program for the import.
 
 ## Left open
 
+- `tls.rootCertificates` is no named export yet: reading it asks C++.
+- A program with `https.request` or `tls.connect` takes js2 over nine minutes to compile (12-31, 4 cores, by hand);
+  a third of the time for `node:tls` goes into walks along prototypes, which #10692 shortens.
 - Behind the names: TLS, V8's format for values.
 - `module`, `inspector` and `repl` are still refused at the import. `http2` is #10683, `vm` #10475, `child_process` #10434.
 - `worker_threads` is js2's own (#10123), as Node's file needs C++ for all it does.

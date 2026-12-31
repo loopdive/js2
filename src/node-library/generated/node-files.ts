@@ -1260,6 +1260,7 @@ export const MEMBERS: Readonly<Record<string, readonly string[]>> = {
     "resolveTlsa",
     "resolveTxt",
     "reverse",
+    "promises",
   ],
   "dns/promises": [
     "lookup",

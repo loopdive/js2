@@ -134,6 +134,7 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   ],
   // Behind getters: `util.promisify(setTimeout)`.
   ["timers", [{ name: "timers/promises", members: ["promises", "promisify"] }]],
+  ["dns", [{ name: "internal/dns/promises", members: ["promises"] }]],
   // Its functions that wait take a signal, and listen to it.
   ["timers/promises", [{ name: "internal/event_target", members: ["signal"] }]],
   [

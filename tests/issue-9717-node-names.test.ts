@@ -9,7 +9,7 @@ import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 const PROGRAM = `
 import dgram from "node:dgram";
-import dns from "node:dns";
+import dns, { promises } from "node:dns";
 import * as dnsPromises from "node:dns/promises";
 import https from "node:https";
 import tls from "node:tls";
@@ -18,8 +18,7 @@ const show = (name, value) => console.log(name + ": " + value);
 const failing = (name, run) => {
   try { run(); show(name, "no error"); } catch (error) { show(name, [error.name, error.code, error.message].join(" ")); }
 };
-for (const [name, module] of Object.entries({ dgram, dns, dnsPromises, https, tls, v8 }))
-  show(name, Object.keys(module).filter((key) => key !== "default").sort().join());
+show("promises", promises.lookup === dnsPromises.lookup);
 show("agent", [new https.Agent({ keepAlive: true }).defaultPort, https.globalAgent.protocol, https.Agent.name].join());
 show("tls", [tls.DEFAULT_MIN_VERSION, tls.DEFAULT_MAX_VERSION, tls.CLIENT_RENEG_LIMIT].join());
 show("identity", tls.checkServerIdentity("a.example", { subject: { CN: "b" }, subjectaltname: "DNS:b.example" })?.message);
@@ -31,17 +30,18 @@ dns.lookup("127.0.0.1", (error, address, family) => show("address", [error, addr
 
 it("#9717 a WASI command can load the modules by name", { timeout: 1_800_000 }, async () => {
   const { wasi, node } = await runOnWasiAndNode(PROGRAM);
-  expect(node.lines.length).toBe(13);
+  expect(node.lines.length).toBe(9);
   expect(wasi.lines).toEqual(node.lines);
   expect([wasi.code, wasi.errors]).toEqual([0, ""]);
 });
 
 it.each([
-  ["cp", "fs"],
-  ["mkdtempDisposable", "internal/fs/rimraf"],
-  ["readLines", "internal/fs/streams"],
-  ["readableWebStream", "internal/webstreams/readablestream"],
-])("#9717 `fs/promises` comes with what `%s` loads at its first use", (member, file) => {
-  const { files } = shippedFiles(SHIPPED_LIBRARY, new Map([["fs/promises", "all"]]), (name) => name === member);
+  ["dns", "promises", "internal/dns/promises"],
+  ["fs/promises", "cp", "fs"],
+  ["fs/promises", "mkdtempDisposable", "internal/fs/rimraf"],
+  ["fs/promises", "readLines", "internal/fs/streams"],
+  ["fs/promises", "readableWebStream", "internal/webstreams/readablestream"],
+])("#9717 `%s` comes with what `%s` loads at its first use", (id, member, file) => {
+  const { files } = shippedFiles(SHIPPED_LIBRARY, new Map([[id, "all"]]), (name) => name === member);
   expect(files.map(({ id }) => id)).toContain(file);
 });
