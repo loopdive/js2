@@ -9,6 +9,13 @@ import { compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
 
 export type { Backend };
 
+/** A fresh module for each run of the same program before and after optimization. */
+export function numberRunner(binary: Uint8Array) {
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
+  (exports.__module_init as (() => void) | undefined)?.();
+  return exports.run as () => number;
+}
+
 /** Compiles `source` on the Prepared path and runs it, as test262 does where its exceptions have a kind. */
 export async function buildNumberProgram(
   source: string,
@@ -25,16 +32,14 @@ export async function buildNumberProgram(
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
   if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
-  (exports.__module_init as (() => void) | undefined)?.();
-  const run = exports.run as () => number;
+  const run = numberRunner(result.binary);
   const binary = Buffer.from(result.binary);
   // Only a realm that makes a typed array or an array has its methods.
   return {
     run,
     value: run(),
     bytes: binary.length,
-    ...(output.emitWat && { wat: result.wat }),
+    ...(output.emitWat && { wat: result.wat, binary: result.binary }),
     realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => binary.includes(name)),
     // A store into an object.
     storesMembers: binary.includes("__member_set"),

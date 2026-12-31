@@ -207,17 +207,13 @@ export interface IrInstrDynObjectTag extends IrInstrBase {
 }
 
 /**
- * `dyn.construct{callee, args}` — `new callee(...args)` (§13.3.5.1
- * EvaluateNew) where the constructor is a runtime VALUE on the boxed-any
- * carrier (#7106 S3a). Callee and every argument are dynamic carriers,
- * evaluated callee-first then left to right exactly once; the result is the
- * constructed object as a dynamic carrier. Lowering delegates to the SAME
- * ordinary-[[Construct]] driver legacy calls for a dynamic constructor value
- * (`__native_construct_<N>`, including its `$__ta_ctor` arm), so an IR caller
- * and a legacy caller construct byte-for-byte the same instance.
+ * EvaluateNew (§13.3.5.1) where the constructor is a runtime VALUE on the boxed-any
+ * carrier. The callee and arguments have already been evaluated once, in source order.
  */
 export interface IrInstrDynConstruct extends IrInstrBase {
   readonly kind: "dyn.construct";
+  /** Private state held on instance or module accessor keys (#10670). */
+  readonly privateKeys?: true;
   /** The constructor value carrier (`dynamic`). */
   readonly callee: IrValueId;
   /** The argument carriers (`dynamic`), in source order. */

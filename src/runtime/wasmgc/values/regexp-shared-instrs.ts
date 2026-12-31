@@ -22,24 +22,17 @@ import {
   flatStringField,
 } from "./string-layouts.js";
 
-/** `[] → [i32]`: whether the matcher in the local `regexp` has a flag of `mask`. */
-export function regExpFlagSet(regexp: number, carrier: TypeHandle, mask: number): NeutralInstr[] {
-  return [
-    get(regexp),
-    { op: "record.get", type: carrier, field: RE_FIELD_FLAGS },
-    int(mask),
-    { op: "i32.and" },
-    int(0),
-    { op: "i32.ne" },
-  ];
-}
-
-const matcherField = (regexp: number, carrier: TypeHandle, field: number): NeutralInstr[] => [
+export const matcherField = (regexp: number, carrier: TypeHandle, field: number): NeutralInstr[] => [
   get(regexp),
   { op: "record.get", type: carrier, field },
 ];
 
-/** The length of the VM's capture array: two slots per group and the progress-guard scratch slots. */
+/** `[] → [i32]`: whether the matcher in the local `regexp` has a flag of `mask`. */
+export function regExpFlagSet(regexp: number, carrier: TypeHandle, mask: number): NeutralInstr[] {
+  return [...matcherField(regexp, carrier, RE_FIELD_FLAGS), int(mask), { op: "i32.and" }, int(0), { op: "i32.ne" }];
+}
+
+/** The active prefix of the capture array: two slots per group and the progress-guard scratch slots. */
 export function regExpSlotCount(regexp: number, carrier: TypeHandle): NeutralInstr[] {
   return [
     ...matcherField(regexp, carrier, RE_FIELD_NGROUPS),
@@ -61,7 +54,7 @@ export interface RegExpSearchOperands {
 
 /**
  * `[] → [i32]`: whether the VM finds the matcher in the subject from `start` on, or there alone with `sticky`; the match
- * is then in `captures`, whose length the local `slots` holds.
+ * is then in `captures`, whose active length the local `slots` holds.
  */
 export function regExpSearchCall(
   { regexp, subject, carrier, flatString, search }: RegExpSearchOperands,

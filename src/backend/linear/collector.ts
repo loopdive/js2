@@ -17,6 +17,7 @@
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
+import { copyBlock } from "./copy-block.js";
 import { Compactor } from "./compactor.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, I64, i64, LEAVE, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
@@ -60,25 +61,12 @@ const MOST_COPIED = 1 << 28;
 /** In place of a type's number: the block has moved, and the other word of its header is the new address. */
 const MOVED = 0;
 
+const maximum = (a: Instr, b: Instr): Instr[] => [a, b, a, b, op("i32.gt_u"), op("select")];
+
 const firstLimit = (staticEnd: number, least: number): number => staticEnd + Math.max(least, staticEnd);
 
 /** `[address behind the last byte] -> [address of the next block]`. */
 const blockEnd = (): Instr[] => [i32(7), op("i32.add"), i32(-8), op("i32.and")];
-/** Up to so many bytes a loop over words is faster than the instruction for any number of them. */
-const FEW_BYTES = 128;
-/** `[] -> []`: copies `bytes`, a multiple of eight that is not zero, and may change the variable. */
-function copyBlock(to: number, from: number, bytes: number): Instr[] {
-  const word = { storage: "i64", offset: 0 } as const;
-  const at = (block: number): Instr[] => [get(block), get(bytes), op("i32.add")];
-  const words = loop([
-    ...[get(bytes), op("i32.eqz"), LEAVE],
-    ...[get(bytes), i32(8), op("i32.sub"), set(bytes)],
-    ...[...at(to), ...at(from), ...load(word), ...store(word)],
-  ]);
-  const all = [get(to), get(from), get(bytes), op("memory.copy")];
-  return [get(bytes), i32(FEW_BYTES), op("i32.gt_u"), when(all, [words])];
-}
-
 /** A variable the collector may have to change, because it can refer to an object that moves. */
 export interface Variable {
   readonly type: ValType;
@@ -96,6 +84,8 @@ const START = {
   callLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.call),
   /** Behind this address it is collected before a pass of a loop. */
   loopLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.loop),
+  /** Minimum growth before a loop collects again, bounded by half the copying budget. */
+  growth: (): number => LEAST_GROWTH.loop,
   /** So many bytes the last recursive function that collected had to keep. */
   kept: (): number => 0,
   /** So many bytes were allocated since then by recursive functions that have ended. */
@@ -259,6 +249,11 @@ export class Collector {
     const isHalf = [get(work), i32(1), op("i32.shr_u"), op("i32.ge_u")];
     const body = (): Instr[] => [
       ...[top, get(start), op("i32.sub"), set(allocated)],
+      // A smaller inner phase can use the space just reclaimed. Always reconsider
+      // the outer region, or a heap that shrank below the previous start.
+      ...[get(start), this.#own.read("from"), op("i32.gt_u")],
+      ...[top, this.#own.read("from"), op("i32.sub"), this.#own.read("growth"), op("i32.lt_u"), op("i32.and")],
+      ...[get(allocated), ...this.#rest(2), op("i32.lt_u"), op("i32.and"), when([i32(0), op("return")])],
       ...[...this.#inFront(allocated), get(allocated), op("i32.add"), set(work)],
       // The last collection may have been in front of this function, or the heap may have shrunk since.
       ...[settled, get(start), op("i32.gt_u"), settled, top, op("i32.le_u"), op("i32.and")],
@@ -333,16 +328,25 @@ export class Collector {
 
   #collect(from: Instr[], live: readonly Variable[], limit: HeapVariable): Instr[] {
     return [
-      ...this.#move(from, live),
+      ...this.#move(from, live, limit === "loopLimit"),
       ...this.#nextLimit(limit === "callLimit" ? "call" : "loop"),
       this.#own.write(limit),
     ];
   }
   /** `[] -> []`: what is in use behind the address `from` pushes moves together, and the rest goes. */
-  #move(from: Instr[], live: readonly Variable[]): Instr[] {
+  #move(from: Instr[], live: readonly Variable[], inLoop = false): Instr[] {
     const again: Instr = { op: "br_if", depth: 0 };
     const body = [...this.#moveVariables(live), call(this.#end()), again];
-    return [...from, call(this.#begin()), when([{ op: "loop", blockType: { kind: "empty" }, body }])];
+    // Only repeated loop collections can use the preceding iteration's reclaimed space as a guide.
+    return [
+      ...from,
+      call(this.#begin()),
+      when([{ op: "loop", blockType: { kind: "empty" }, body }]),
+      ...(inLoop ? [] : this.#resetGrowth()),
+    ];
+  }
+  #resetGrowth(): Instr[] {
+    return [i32(LEAST_GROWTH.loop), this.#own.write("growth")];
   }
   #moveVariables(variables: readonly Variable[]): Instr[] {
     return variables.flatMap(({ type, read, write }) => [read, ...this.#moved(type), write]);
@@ -356,6 +360,7 @@ export class Collector {
       ...[this.#own.read("shift"), i32(MOST_COPIED), op("i32.le_u")],
       // The copies take no more than what they are copied from.
       when([...this.#allocator.reserve([this.#own.read("shift")]), when([i32(1), op("return")])]),
+      ...this.#resetGrowth(),
       this.#compactor.begin(),
     ]);
   }
@@ -411,7 +416,12 @@ export class Collector {
       ...this.#followOlder(block, from),
       ...this.#followAll(block, get(copies), top),
       ...[from, get(copies), top, get(copies), op("i32.sub"), op("memory.copy")],
-      ...[...this.#allocator.release([top, shift, op("i32.sub")]), i32(0)],
+      ...this.#allocator.release([top, shift, op("i32.sub")]),
+      // The copies began at the old top. Reuse up to half of the recovered bytes.
+      ...[get(copies), top, op("i32.sub"), i32(1), op("i32.shr_u"), set(block)],
+      ...maximum(get(block), i32(LEAST_GROWTH.loop)),
+      this.#own.write("growth"),
+      i32(0),
     ]);
   }
   /** `[] -> [address]`: where the heap has doubled, but as much room as it grows by, and more, is left. */
@@ -419,11 +429,13 @@ export class Collector {
     const { top } = this.#allocator;
     const [growth, room] = [0, 1];
     const body = (): Instr[] => [
-      ...[top, get(growth), top, get(growth), op("i32.gt_u"), op("select"), set(growth)],
+      ...maximum(top, get(growth)),
+      set(growth),
       ...[...this.#rest(3), set(room)],
       ...[get(growth), get(room), get(growth), get(room), op("i32.lt_u"), op("select"), top, op("i32.add")],
     ];
-    return [i32(LEAST_GROWTH[before]), call(this.#sink.helper("__next_limit", [I32], [I32], [I32], body))];
+    const minimum = before === "loop" ? this.#own.read("growth") : i32(LEAST_GROWTH.call);
+    return [minimum, call(this.#sink.helper("__next_limit", [I32], [I32], [I32], body))];
   }
 
   /** `[reference] -> [reference]`: where the object is in the end. It is copied when it has not been. */
