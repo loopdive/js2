@@ -73,7 +73,25 @@ Acceptance:
 
 ## Result
 
-@@RESULT@@
+Node 25.9.0, 4 cores, 2026-12-31, main `f1651b61cb` against this branch, fresh processes in turns. "Cold" is loading,
+starting and the first run, for Acorn the first parse of itself only; medians in ms.
+
+| Program | V8 | Cold before | Cold after | Module before | Module after |
+|---|--:|--:|--:|--:|--:|
+| regexp | 50 | 274 | 184 | 1319 kB | 970 kB |
+| Acorn, WasmGC | | 144 | 125 | 1184 kB | 1102 kB |
+| Acorn, linear memory | | 109 | 102 | 1630 kB | 1545 kB |
+| crypto | 12 | 27.4 | 27.8 | 908 kB | 870 kB |
+| earley-boyer | 28 | 126 | 125 | 617 kB | 595 kB |
+| navier-stokes, box2d, splay, raytrace, deltablue, richards | | | within the noise | | 0 to 5 % smaller |
+
+Nearly all of the gain in regexp comes from 533 calls of `replace` and the like, each of which wrote the same four arms.
+
+Warm: `pnpm run check:speed` reports nothing regressed. Its two largest differences, splay 1.14 and Acorn on WasmGC 1.08
+times as long, are noise: repeated in turns, splay takes 0.60 and 0.61 ms (25 processes each) and Acorn 16.5 and 16.6 ms
+(15 processes each). Compiling Acorn takes 28.4 instead of 27.9 s.
+
+2,245 tests in 225 files that read emitted code or use the passes: 47 fail, and the same 47 fail on main.
 
 ## Review
 
