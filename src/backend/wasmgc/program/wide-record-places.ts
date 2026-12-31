@@ -55,7 +55,9 @@ export const loadWideRecord = (d: WideLayout, owner: number, shape: number): Neu
   miss,
 ];
 
-/** Try the last two rows against the current shape. A different receiver
+const BOTH_ROWS: readonly number[] = [PLACE.last, PLACE.before];
+
+/** Try the last two rows against the current shape, or only those of `fields`. A different receiver
  * may share the row, but the payload always comes from that receiver. */
 export function cachedRows(d: WideLayout, place: number, first: number, receiver: { owner: number; shape: number }) {
   const { at: own, locals } = localSlotTable(first, {
@@ -83,7 +85,7 @@ export function cachedRows(d: WideLayout, place: number, first: number, receiver
   // childShape adds one key per non-fixed row. Append and fill provide
   // all those values before publishing the shape, and conversion clears
   // the shape. Access the same receiver immediately after matching its key.
-  const access = (done: readonly NeutralInstr[], value?: number): NeutralInstr[] => {
+  const access = (done: readonly NeutralInstr[], value?: number, fields = BOTH_ROWS): NeutralInstr[] => {
     const hit: NeutralInstr[] = [get(receiver.owner), recordGet(d.record, d.valuesField), get(own.row)];
     if (value === undefined) hit.push({ op: "sequence.get", type: d.values, inBounds: true });
     else hit.push(get(value), { op: "sequence.set", type: d.values, inBounds: true });
@@ -92,8 +94,7 @@ export function cachedRows(d: WideLayout, place: number, first: number, receiver
       get(receiver.shape),
       recordGet(d.shape, SHAPE.keys),
       set(own.keys),
-      tryPlace(PLACE.last, hit),
-      tryPlace(PLACE.before, hit),
+      ...fields.map((field) => tryPlace(field, hit)),
     ];
   };
   return { locals, access };

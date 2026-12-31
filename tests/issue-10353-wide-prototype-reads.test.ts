@@ -211,11 +211,13 @@ Object.defineProperty(b, "r23", {get() { calls++; return 23; }});
 out += ":" + total(b) + ":" + calls;`;
     const { count } = await measuredReads(
       body,
-      { entered: /^__read_wide_key$/, slow: /^__module_cold_chunk_wide_key$/ },
+      { entered: /^__read_wide_key$/, table: /^__read_wide_key_table$/, slow: /^__module_cold_chunk_wide_key$/ },
       backend,
     );
     // Two objects and at least six non-fixed fields each, after warmup.
     expect(count("entered") - count("slow")).toBeGreaterThanOrEqual(12 * (reads - 1));
+    // (#10745) The front answers for the object whose rows the keys had last, the table reader's other row for the other.
+    expect(count("entered") - count("table")).toBeGreaterThanOrEqual(6 * (reads - 1));
   },
   180_000,
 );
@@ -322,7 +324,7 @@ it.each(["linear", "wasmgc"] as const)(
     if (backend === "wasmgc") {
       const types = indexPhysicalTypes(mod.types).entries;
       const fields: string[] = [];
-      const reader = mod.functions.find((fn) => fn.name === "__read_wide_key")!;
+      const reader = mod.functions.find((fn) => fn.name === "__read_wide_key_table")!;
       walkInstructions(reader.body, (op) => {
         if (op.op === "struct.get") {
           const type = types[op.typeIdx]?.definition;

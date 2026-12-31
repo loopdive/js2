@@ -15,7 +15,7 @@ import { arrayMethodNames } from "./realm-feature-groups.js";
 import { SIZED_COLLECTIONS, nativeCollectionMembers } from "../../../shared/contracts/keyed-collections.js";
 import { guardLiveRecord } from "./record-table-reads.js";
 import { hashedKey, readBody } from "./wide-record-access.js";
-import { type WideLayout } from "./wide-record-layout.js";
+import { PLACE, type WideLayout } from "./wide-record-layout.js";
 import {
   cachedRows,
   type GeneralAccess,
@@ -37,31 +37,53 @@ const collectionMethods = new Set<string>(
   SIZED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
 );
 
-/** (object, key, place): Get of a literal key. */
-function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, method = false): WasmFunction<NeutralInstr> {
-  const table = firstTableRead(d, KEY_PLACE, method);
-  const first = KEY_PLACE + 1 + table.locals.length;
+/** The receiver as a wide record with its shape, and the rows of the place to try on it. Leaves the block on a miss. */
+function rowRead(d: WideLayout, first: number, fields: readonly number[]) {
   const { at, locals } = localSlotTable(first, {
     owner: { name: "wide", type: nullableRef(d.record) },
     shape: { name: "shape", type: nullableRef(d.shape) },
   });
   const rows = cachedRows(d, KEY_PLACE, first + locals.length, at);
+  const hit = [...trainOwnRead(d, KEY_PLACE, OBJECT), { op: "return" } as const];
   return {
-    name: method ? "__read_collection_method" : "__read_wide_key",
+    locals: [...locals, ...rows.locals],
+    body: block([...loadWideRecord(d, at.owner, at.shape), ...rows.access(hit, undefined, fields)]),
+  };
+}
+
+const passOn = (funcIdx: number): NeutralInstr[] => [
+  get(OBJECT),
+  get(KEY),
+  get(KEY_PLACE),
+  { op: "return_call", funcIdx },
+];
+
+/**
+ * (#10745) (object, key, place): Get of a literal key whose record has it in the row it had last. Nothing else is in
+ * here, so that the native path can copy the hit to every site (`src/native/unit-imports.ts`). A record has no table
+ * while it has a shape (`firstTableRead`), so asking the row first gives the same answer.
+ */
+function wideKeyFront(d: WideLayout, typeIdx: number, rest: number): WasmFunction<NeutralInstr> {
+  const row = rowRead(d, KEY_PLACE + 1, [PLACE.last]);
+  return { name: "__read_wide_key", typeIdx, exported: false, locals: row.locals, body: [row.body, ...passOn(rest)] };
+}
+
+/** (object, key, place): the table of an ordinary object, then the rows `fields` of a record, then the general read. */
+function wideKeyReader(
+  d: WideLayout,
+  typeIdx: number,
+  slow: number,
+  fields: readonly number[],
+  method = false,
+): WasmFunction<NeutralInstr> {
+  const table = firstTableRead(d, KEY_PLACE, method);
+  const row = rowRead(d, KEY_PLACE + 1 + table.locals.length, fields);
+  return {
+    name: method ? "__read_collection_method" : "__read_wide_key_table",
     typeIdx,
     exported: false,
-    locals: [...table.locals, ...locals, ...rows.locals],
-    body: [
-      table.body,
-      block([
-        ...loadWideRecord(d, at.owner, at.shape),
-        ...rows.access([...trainOwnRead(d, KEY_PLACE, OBJECT), { op: "return" }]),
-      ]),
-      get(OBJECT),
-      get(KEY),
-      get(KEY_PLACE),
-      { op: "return_call", funcIdx: slow },
-    ],
+    locals: [...table.locals, ...row.locals],
+    body: [table.body, row.body, ...passOn(slow)],
   };
 }
 
@@ -113,13 +135,13 @@ export const placedRead = (
 ): PlacedAccess => ({
   kind: "read",
   index,
-  withPlace: append(wideKeyReader(d, type, slow)),
+  withPlace: append(wideKeyFront(d, type, append(wideKeyReader(d, type, slow, [PLACE.before])))),
   takes: () => true,
   variant: {
     takes: (name) =>
       (d.arrays?.prototype !== undefined && arrayMethodNames.has(name)) ||
       (!!d.collectionSizes && (collectionMethods.has(name) || (name === "size" && d.collectionSizes.length > 0))),
-    emit: () => wideKeyReader(d, type, slow, true),
+    emit: () => wideKeyReader(d, type, slow, [PLACE.last, PLACE.before], true),
   },
   keyOf: (code) => (row, start) => {
     const [object, key, last] = [row - 3, row - 2, row - 1];
