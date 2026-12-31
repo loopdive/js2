@@ -96,7 +96,7 @@ class Command {
       all += part;
     }
   }
-  ask(request: object): Record<string, number | boolean | undefined> {
+  ask(request: unknown): Record<string, number | boolean | undefined> {
     this.write(SPAWN, JSON.stringify(request));
     return JSON.parse(String(this.read(SPAWN)));
   }
@@ -185,5 +185,60 @@ describe("#10741 a child beside its command", () => {
         expect(command.start(streams, more)).toMatchObject({ denied: true });
       expect(command.ask({ kill: "1", signal: 15 })).toMatchObject({ denied: true });
     });
+  });
+
+  it("refuses a request that is no object", async () => {
+    runAs(await program(0), (command) => {
+      for (const request of [5, "x", true, null]) expect(command.ask(request)).toMatchObject({ denied: true });
+    });
+  });
+
+  it("takes only what there is room for, and does not wait at its end for a child that reads nothing", async () => {
+    // The child does not read its stdin.
+    runAs(await program(3), (command) => {
+      const { first } = command.start(["pipe", "ignore", 2, "pipe"]) as { first: number };
+      const big = "x".repeat(50_000);
+      let written = 0;
+      for (let size = 1; size > 0 || written === 0; written += Math.max(size, 0)) size = command.write(first, big);
+      expect(written).toBeGreaterThanOrEqual(1024 * 1024);
+      expect(written).toBeLessThan(1024 * 1024 + 300_000);
+      expect(command.write(first, "x")).toBe(-6);
+      // The command ends here, and does not wait for the child to read.
+    });
+  });
+
+  it("keeps what a child sent when a write to it fails", async () => {
+    runAs(await program(3), (command) => {
+      const { pid, first } = command.start(["ignore", "ignore", 2, "pipe"]) as { pid: number; first: number };
+      command.write(first + 3, "hello");
+      expect(command.wait(20_000, first + 3)).toEqual([0]);
+      command.ask({ kill: pid, signal: 9 });
+      expect(JSON.parse(command.readAll(first + 4))).toEqual({ status: null, signal: "SIGKILL" });
+      while (command.write(first + 3, "late") > 0);
+      expect(command.write(first + 3, "later")).toBe(-64);
+      expect(command.readAll(first + 3)).toBe("HELLO");
+    });
+  });
+
+  it("ends the children that are left with the command", async () => {
+    const pids: number[] = [];
+    runAs(await program(0), (command) => {
+      for (let count = 0; count < 3; count++) pids.push(command.start(["pipe", "pipe", "pipe"]).pid as number);
+    });
+    expect(pids).toHaveLength(3);
+    for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow("ESRCH");
+  });
+
+  it("starts none where the process of the host may not", async () => {
+    const has = vi.fn(() => false);
+    Object.defineProperty(process, "permission", { value: { has }, configurable: true });
+    try {
+      runAs(await program(0), (command) => {
+        expect(command.start(["pipe", "pipe", "pipe"])).toMatchObject({ error: -13 });
+      });
+    } finally {
+      Reflect.deleteProperty(process, "permission");
+    }
+    expect(has).toHaveBeenCalledWith("child");
   });
 });

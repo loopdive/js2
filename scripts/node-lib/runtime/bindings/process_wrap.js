@@ -19,8 +19,8 @@ module.exports.Process = class Process extends HandleWrap {
 
   spawn(file, args, cwd, envPairs, stdio, flags, uid, gid) {
     if (this.#child !== undefined) return UV_EINVAL;
-    const isDetached = (flags & module.exports.constants.kProcessFlagDetached) !== 0;
-    const child = startChild({ file, args, cwd, envPairs, stdio, isDetached, uid, gid }, (status, signal) => {
+    const detached = (flags & module.exports.constants.kProcessFlagDetached) !== 0;
+    const child = startChild({ file, args, cwd, envPairs, stdio, detached, uid, gid }, (status, signal) => {
       this.#child = undefined;
       this.setActive(false);
       this.report("onexit", status ?? 0, signal ?? "");

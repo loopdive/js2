@@ -14,7 +14,7 @@ export interface CommandPort {
   /** Puts itself before the calls of the host. */
   extend(calls: SystemCalls, memory: () => WebAssembly.Memory): void;
   /** Called when the command has ended. */
-  settle(): void;
+  end(): void;
 }
 
 interface Request {
@@ -25,7 +25,6 @@ interface Request {
   maxBuffer?: number;
   /** For a process that runs beside the command: what its streams are. */
   streams?: ChildStream[];
-  isDetached?: boolean;
 }
 interface Kill {
   kill: number;
@@ -150,7 +149,7 @@ export function commandPort(
     );
   };
   /** Starts the child, whose own descriptors have the numbers of `kinds`. */
-  const start = (child: CommandSurroundings, kinds: readonly ChildStream[], isDetached: boolean): Uint8Array[] => {
+  const start = (child: CommandSurroundings, kinds: readonly ChildStream[]): Uint8Array[] => {
     if (
       !Array.isArray(kinds) ||
       kinds.length < 3 ||
@@ -161,9 +160,7 @@ export function commandPort(
     const given = kinds.flatMap((kind, index) => (index > 2 && kind === "pipe" ? [index] : []));
     const image = [headerOf({ ...child, given }), binary];
     // The code of the child finds its image in the stream behind these.
-    return response(
-      streams.start({ file: execPath, args: [...args, String(kinds.length)], streams: kinds, isDetached, image }),
-    );
+    return response(streams.start({ file: execPath, args: [...args, String(kinds.length)], streams: kinds, image }));
   };
   const exchange = (bytes: Uint8Array): Uint8Array[] => {
     let request: Request | Kill | null;
@@ -172,15 +169,14 @@ export function commandPort(
     } catch {
       return denied();
     }
-    if (request && "kill" in request)
+    if (typeof request !== "object" || request === null) return denied();
+    if ("kill" in request)
       return isSize(request.kill) && isSize(request.signal)
         ? response({ error: streams.kill(request.kill, request.signal) })
         : denied();
-    const child = request && childCommand(request, executable, entry);
+    const child = childCommand(request, executable, entry);
     if (!child) return denied();
-    return request!.streams === undefined
-      ? wait(child, request!)
-      : start(child, request!.streams, request!.isDetached === true);
+    return request.streams === undefined ? wait(child, request) : start(child, request.streams);
   };
   return {
     variables: { JS2_WASI_EXEC_PATH: executable, JS2_WASI_SPAWN_FD: String(DESCRIPTOR) },
@@ -191,6 +187,6 @@ export function commandPort(
       }
       streams.extend(calls, memory);
     },
-    settle: streams.settle,
+    end: streams.end,
   };
 }

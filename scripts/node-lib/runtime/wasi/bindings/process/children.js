@@ -30,9 +30,9 @@ function bytesOfAnswer(length) {
 }
 
 /** Whether the command can be started so. Throws where it may start nothing. */
-function isPossible({ file, cwd, uid, gid }) {
+function canStart({ file, cwd, detached, uid, gid }) {
   if (library.spawnDescriptor === undefined) denySpawn(file);
-  return (cwd == null || cwd === library.process.cwd()) && uid == null && gid == null;
+  return (cwd == null || cwd === library.process.cwd()) && !detached && uid == null && gid == null;
 }
 /** A stream of a child as the host knows it, undefined for one that it cannot have. */
 function kindOf({ type, fd, handle, wrapType }) {
@@ -67,11 +67,12 @@ class Ending {
 
 module.exports = {
   startChild(options, ended) {
-    const { file, args, envPairs, stdio, isDetached } = options;
-    const streams = stdio.map(kindOf);
-    if (!isPossible(options) || streams.includes(undefined)) return UV_ENOTSUP;
+    const { file, args, envPairs, stdio } = options;
+    const isPossible = canStart(options);
     if (file !== library.process.execPath) return UV_ENOENT;
-    const { pid, error, first, denied } = ask({ file, args: args.map(String), envPairs, streams, isDetached });
+    const streams = stdio.map(kindOf);
+    if (!isPossible || streams.includes(undefined)) return UV_ENOTSUP;
+    const { pid, error, first, denied } = ask({ file, args: args.map(String), envPairs, streams });
     if (denied) denySpawn(file);
     if (error) return error;
     stdio.forEach(({ handle }, index) => {
@@ -83,7 +84,7 @@ module.exports = {
   runChild(options) {
     const { file, args, envPairs, maxBuffer, timeout, stdio } = options;
     const hasPipes = stdio.length === 3 && stdio.every(({ type, input }) => type === "pipe" && input == null);
-    if (!isPossible(options) || !hasPipes || options.detached) denySpawn(file);
+    if (!canStart(options) || !hasPipes) denySpawn(file);
     if (file !== library.process.execPath)
       return { error: UV_ENOENT, status: null, signal: null, output: null, pid: 0 };
     const { denied, status, signal, pid, error, out, err } = ask({ file, args: args.map(String), envPairs, maxBuffer, timeout }); // prettier-ignore
