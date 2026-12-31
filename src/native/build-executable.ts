@@ -28,6 +28,7 @@ import { threadWaitC } from "./thread-wait-c.js";
 import { execFile } from "node:child_process";
 import { type DriverAnswer, clangFailure, machineFlags, nativeLevel, objectFlags, nativeToolchain } from "./clang.js";
 import type { BodyTranslation } from "./command-bodies.js";
+import type { NativeCallWeight } from "./trained-imports.js";
 import { nativeObjects, type ObjectTask } from "./object-store.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
@@ -64,6 +65,8 @@ export interface NativeOptions {
   readonly profile?: NativeProfile;
   /** Opt-in limit on LLVM body text for automatic training. Larger bodies compile once at -O0. */
   readonly maxTrainingBodyBytes?: number;
+  /** Earlier LLVM call-graph weights. Only automatic training with a body budget can use these. */
+  readonly callWeights?: readonly NativeCallWeight[];
   /** clang's name of the processor. Without it the program is made for the one it is built on. */
   readonly cpu?: string;
   readonly compiler?: string;
@@ -121,7 +124,8 @@ function programParts(
     train,
     profile,
     maxTrainingBodyBytes,
-  }: Pick<NativeOptions, "webgpu" | "library" | "train" | "profile" | "maxTrainingBodyBytes"> = {},
+    callWeights,
+  }: Pick<NativeOptions, "webgpu" | "library" | "train" | "profile" | "maxTrainingBodyBytes" | "callWeights"> = {},
   translate?: BodyTranslation,
 ) {
   const module = translateModule(binary, main.entries, system, library?.module, translate);
@@ -131,7 +135,7 @@ function programParts(
     train || profile || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
       ? "whole"
       : "incremental";
-  const modules = programFiles(module, layout, maxTrainingBodyBytes);
+  const modules = programFiles(module, layout, maxTrainingBodyBytes, train ? callWeights : undefined);
   const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
   const threaded = !!module.workers;
   const forks = uses("@js2_ask_threads(");
