@@ -7,6 +7,7 @@ import { isOwnPropertyTest, type OwnPropertyTest } from "../core/own-property-te
 import { ownProperty, type Call } from "./builtin-method-algorithms.js";
 import { nativeStringMethod } from "./builtin-prototype-keys.js";
 import type { CallAnswer } from "./carrier-kind-flow.js";
+import { type CollectionFunction, collectionMethodsNamed, withCollectionCallees } from "./direct-collection-calls.js";
 import { directStringCalls, type StringCall } from "./direct-string-calls.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
@@ -108,6 +109,7 @@ export function directMethodCalls(
   expand: DirectMethodCalls["expand"],
 ): DirectMethodCalls {
   const strings = new Map<IrValueId, StringCall>();
+  const collections = new Map<IrValueId, readonly CollectionFunction[]>();
   const predicates = new Map<IrValueId, OwnPropertyTest>();
   const skipped = new Set<IrValueId>();
   const pristine = b.program.stringMethodsArePristine === true;
@@ -128,14 +130,18 @@ export function directMethodCalls(
       if (uses.get(predicate.root) === 1) skipped.add(predicate.root);
       skipped.add(read.recv);
       skipped.add(read.result!);
-    } else if (stringReads) {
+      continue;
+    }
+    const methods = collectionMethodsNamed(b.program, property);
+    if (methods.length > 0) collections.set(read.result!, methods);
+    else if (stringReads) {
       const name = nativeStringMethod(property);
       if (name && (pristine || name === "charCodeAt" || name === "codePointAt"))
         strings.set(instr.result!, { read, property, name });
     }
   }
 
-  const other = directStringCalls(b, definitions, uses, expand, strings);
+  const other = withCollectionCallees(b, collections, expand, directStringCalls(b, definitions, uses, expand, strings));
   if (!predicates.size) return other;
   const call = (instr: Call, name: OwnPropertyTest) => {
     const [, , receiver, key] = instr.args;
