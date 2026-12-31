@@ -206,14 +206,14 @@ function callWithIterables(
   );
 }
 
-/** `at` with `function` in place of `key=cmp_to_key(function)`; undefined if it has no such key. */
+/** `at` with `compare=function` in place of `key=cmp_to_key(function)`; undefined if it has no such key. */
 function withComparison(body: PythonBody, at: ExpressionOf<"call">): ExpressionOf<"call"> | undefined {
   const { value: key } = at.keywords.find(({ name }) => name === "key") ?? {};
   if (key?.kind !== "call") return undefined;
   const { definition, module } = calleeInLibrary(body, key.callee) ?? {};
   if (module?.name !== FUNCTOOLS_MODULE || definition?.name !== "cmp_to_key") return undefined;
   const [compare] = boundArguments("cmp_to_key", definition.parameters, key, (value) => value);
-  const keywords = at.keywords.map((each) => (each.value === key ? { ...each, value: compare! } : each));
+  const keywords = at.keywords.map((each) => (each.value === key ? { name: "compare", value: compare! } : each));
   return { ...at, keywords };
 }
 

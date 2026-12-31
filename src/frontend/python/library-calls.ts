@@ -21,9 +21,7 @@ export function functionOfLibrary(body: PythonBody, at: ExpressionOf<"attribute"
   const { object, name } = at;
   const module = body.libraryNamed(object);
   if (module) return module.offered(name) ?? refuse(`${module.name}.${name} is not supported`, at);
-  const isFunction = object.kind === "name" && !body.isVariable(object.name);
-  const outer =
-    object.kind === "attribute" ? functionOfLibrary(body, object) : isFunction && body.module.generic(object.name);
+  const outer = calleeInLibrary(body, object);
   return outer ? outer.module.generic(`_${outer.definition.name}_${name}`) : undefined;
 }
 

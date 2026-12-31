@@ -182,13 +182,13 @@ def _sort(items, *, key=None, reverse=False):
     else:
         _sort_apart(items, key, reverse)
 
-def _sorted_compared(iterable, *, key, reverse=False):
+def _sorted_compared(iterable, *, compare, reverse=False):
     items = list(iterable)
-    _sort_by(items, None, reverse, key)
+    _sort_by(items, None, reverse, compare)
     return items
 
-def _sort_compared(items, *, key, reverse=False):
-    _sort_apart(items, None, reverse, key)
+def _sort_compared(items, *, compare, reverse=False):
+    _sort_apart(items, None, reverse, compare)
 
 def _sort_apart(items, key, reverse, compare=None):
     # As in CPython, the code of the program that runs meanwhile finds an empty list. After an exception it is as before.

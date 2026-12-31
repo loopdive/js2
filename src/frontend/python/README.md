@@ -685,7 +685,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
 | `collections` | `deque`, `defaultdict`, `Counter` | `OrderedDict`, `namedtuple`, `ChainMap` |
 | `dataclasses` | `dataclass`, `field`, `replace`, `FrozenInstanceError` | `asdict`, `astuple`, `fields`, `InitVar`, `ClassVar`, `KW_ONLY`, `hash=`, `metadata=`, a base class, a frozen class with its own `__init__`, a default that is no constant, `raise FrozenInstanceError` |
-| `functools` | `cache`, `lru_cache`, `reduce`, `partial`, `cmp_to_key` as the key of `sorted` and `sort` | `wraps`, `cached_property`, `total_ordering`, `singledispatch`, a cached method, `typed=True`, `maxsize=` with a name |
+| `functools` | `cache`, `lru_cache`, `reduce`, `partial`, `cmp_to_key` as the key of `sorted` and `sort` | `wraps`, `cached_property`, `total_ordering`, `singledispatch`, a cached method, `typed=True`, a `maxsize=` that is no plain number |
 | `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
 | `itertools` | all; `import itertools as it`, `chain.from_iterable` | `chain(*lists)` for a list; `product` of nothing, or of iterables of several types with a `repeat` that only the run knows |
@@ -700,7 +700,7 @@ of its own, as one of tuples has. A field with `init=False` and without a defaul
 `@cache` and `@lru_cache` ([#10746](../../../plan/issues/10746-python-functools.md)) become a function that looks into a dictionary first, before any type is known
 (`cached-functions.ts`), so the parameters and the result need types, and the arguments have to be possible keys. `f.cache_info()` and `f.cache_clear()` work too; the
 information is an object with four fields, no tuple. Known difference: `f(1)`, `f(x=1)` and a call that leaves out a default share one result here, which CPython keeps
-apart. The function that `partial` makes holds its arguments like a `lambda` holds variables (`partials.ts`).
+apart. `cmp_to_key` calls the comparison for other pairs than CPython does, which only shows if it has an effect. The function that `partial` makes holds its arguments like a `lambda` holds variables (`partials.ts`).
 
 CPython's `math` is in C, so `math-code.ts` has it in Python of our own. What CPython calculates itself (`fsum`, `hypot`, `gamma` without its
 powers, …) is the same to the last digit. For the rest it asks the C library of the machine, whose last digit is not the same everywhere.

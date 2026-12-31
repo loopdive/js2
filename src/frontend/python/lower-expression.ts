@@ -197,7 +197,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
         () => result.id,
       );
     };
-    return next(lowerExpression(body, at.operands[0]!), 0);
+    return lowerNothingIn(body, at) ?? next(lowerExpression(body, at.operands[0]!), 0);
   },
   conditional: (body, at, expected) => {
     const { condition, whenTrue, whenFalse } = at;
@@ -271,6 +271,16 @@ function lowerTyped(body: PythonBody, expression: Expression, expected?: ValueTy
   if (missing === NONE && isInstance(expected)) return none(body, expected);
   if (isOptional(expected) && missing === expected.nothing) return nothing(body, expected);
   return adapted(body, lower(body, expression, typeWithin(body, expression, expected)), expected);
+}
+
+/** `None in values`, where the type of the values says of which type None is; undefined for another comparison. */
+function lowerNothingIn(body: PythonBody, at: ExpressionOf<"comparison">): PythonValue | undefined {
+  const { operands, operators } = at;
+  const [left, right] = operands;
+  if (left!.kind !== "none" || operators.length > 1 || !["in", "not in"].includes(operators[0]!)) return undefined;
+  const values = lowerExpression(body, right!);
+  const [element] = partsOf(values.type);
+  return comparison(body, operators[0]!, lowerExpression(body, left!, element), values, at);
 }
 
 /** `value is None`, or the same for another nothing; undefined for a comparison of two values. */

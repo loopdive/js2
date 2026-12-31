@@ -28,6 +28,8 @@ CacheInfo(hits=2, misses=4, maxsize=None, currsize=2)
 175 123
 [3, 2, 1] [123, 124]
 315 4 2 8 5
+122 123 13
+16 11
 a-b
 a-b!
 ['9', '5', '34', '3', '30']
@@ -36,5 +38,5 @@ stop [3, 7, 11, 2, 6, 10, 5, 1, 9, 8, 0, 4]
 66 1200 9
 [0, 1, 2] cba
 reduce() of empty iterable with no initial value
-{None: 2, 2: 3} 2 True False {None, 1, 40, 3} True 2
+{None: 2, 2: 3} 2 True True False {None, 1, 40, 3} True False True 2
 nothing 3

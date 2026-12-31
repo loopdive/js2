@@ -18,7 +18,12 @@ it.each([
   ["a cached function without a result", "@cache\ndef f(x: int): print(x)", /f\(\) has to declare what it returns/],
   ["a cached parameter without a type", "@cache\ndef f(x) -> int: return 1", /'x' needs a type for the cache/],
   ["a maxsize that is no number", "N = 3\n@lru_cache(N)\ndef f(x: int) -> int: return 1", /maxsize has to be a number/],
-  ["typed=True", "@lru_cache(typed=True)\ndef f(x: int) -> int: return 1", /the argument 'typed'/],
+  ["typed=True", "@lru_cache(typed=True)\ndef f(x: int) -> int: return 1", /typed=True is not supported/],
+  [
+    "a cached function twice",
+    "@cache\ndef f() -> int: return 1\n@cache\ndef f() -> int: return 2",
+    /'f' is defined twice/,
+  ],
   ["a second decorator", "@cache\n@cache\ndef f(x: int) -> int: return 1", /decorators are not supported/],
   ["a cached method", "class A:\n    @cache\n    def f(self) -> int: return 1", /decorators are not supported/],
   ["cache as a function", "def f(x: int) -> int: return 1\ng = cache(f)", /in front of a function/],

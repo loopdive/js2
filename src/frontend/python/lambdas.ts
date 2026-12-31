@@ -65,7 +65,10 @@ export function callLambda(
   const wrong = own.find(({ rest, standard }) => rest || standard);
   if (wrong) refuse("a lambda with '*' or a default is not supported", wrong);
   const inside = held.elements.map((_, index) => elementsOf(body, { type: held, id })(index));
-  const args = boundArguments("<lambda>", own, at, (value) => body.value(value));
+  // Those of a partial function come in the order of the call, whose names its code passes on.
+  const args = partial
+    ? [...at.args, ...at.keywords.map(({ value }) => value)].map((value) => body.value(value))
+    : boundArguments("<lambda>", own, at, (value) => body.value(value));
   return callInstance(body, code, [...inside, ...args], at);
 }
 

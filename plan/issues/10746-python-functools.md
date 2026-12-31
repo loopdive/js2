@@ -36,7 +36,9 @@ Acceptance: the same output as CPython 3.13 on both backends and with CPython's 
 
 ## Result
 
-- `tests/fixtures/python/functools-functions.py`, which `tests/issue-9491-python-frontend.test.ts` runs, `tests/issue-10746-python-functools.test.ts` for the refusals, and 60 random programs with it and 60 with None in sets, dictionaries, deques and counters: the same as CPython 3.13.
+- `tests/fixtures/python/functools-functions.py`, which `tests/issue-9491-python-frontend.test.ts` runs, `tests/issue-10746-python-functools.test.ts` for the refusals, and 120 random programs with it and 60 with None in sets, dictionaries, deques and counters: the same as CPython 3.13.
 - Sorting 2.4 million numbers and 3 million changes of a dictionary, four runs each: 0.73 to 0.88 s on WasmGC (main: 0.76 to 1.01 s), 0.73 to 0.86 s on linear memory (main: 0.69 to 1.01 s).
 - A program with a recursive `@cache`, 1.5 million calls through an `lru_cache` of 1,000, a sort with `cmp_to_key` and 3 million calls of a partial function: 0.84 to 1.05 s on WasmGC, 1.02 to 1.20 s on linear memory, 1.09 s for the process of CPython 3.13, whose `functools` is in C.
 - `d.keys() == {1}` was `False` for every set before; it is refused now.
+- The review of about 190 programs found one wrong result (a partial function whose keyword has the name of the function it calls) and refusals of a `*args` of two lengths, of a cached parameter with a name of the made code and of `None in d`; all are fixed.
+- A chain of functions that each return a call of the next one is translated in the same time as before; the first version doubled it at each level (`tests/issue-9721-python-lambdas.test.ts` found it).

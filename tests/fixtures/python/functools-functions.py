@@ -52,6 +52,15 @@ def caches() -> None:
     print(picky.cache_info())
 
 
+@cache
+def COUNT(COUNT: int, RUN: int, A1: int = 2) -> int:
+    return COUNT * 100 + RUN * 10 + A1
+
+
+def scale(x: int, scale: int = 5, y: int = 7) -> int:
+    return x * scale + y
+
+
 def digits(a: int, b: int, c: int = 5) -> int:
     return a * 100 + b * 10 + c
 
@@ -71,6 +80,9 @@ def partials() -> None:
     held = partial(digits, x)
     x = 4
     print(held(1), x, partial(Point, 1)(2).y, partial(lambda q, r: q - r, 9)(1), partial(max, 5)(3))
+    print(COUNT(1, 2), COUNT(1, 2, 3), partial(scale, 2)(scale=3))
+    several = lambda given: partial(scale, *given)(9)
+    print(several((1,)), several((1, 2)))
     show = partial(print, "a", sep="-")
     show("b")
     show("b", end="!\n")
@@ -110,7 +122,7 @@ def none_as_key() -> None:
     d[None] += 1
     s: set[int | None] = {3, None, 1, 40}
     missing: int | None = None
-    print(d, d[None], missing in d, 3 in d, s, missing in s, d.get(missing))
+    print(d, d[None], missing in d, None in d, 3 in d, s, missing in s, None not in s, None in [1, None], d.get(missing))
     say = lambda x: nothing(x)
     say(3)
 

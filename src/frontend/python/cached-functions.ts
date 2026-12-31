@@ -3,16 +3,25 @@
  * `@cache` and `@lru_cache`: the function under another name, a dictionary with its results, and a function that looks
  * there first, as a program could write them itself.
  */
+import { boundArguments } from "./arguments.js";
 import { refuse } from "./diagnostics.js";
-import { DICTIONARIES_MODULE, FUNCTOOLS_MODULE } from "./library.js";
+import { DICTIONARIES_MODULE, FUNCTOOLS_MODULE, libraryCode } from "./library.js";
 import { parsePython } from "./parser.js";
-import type { Annotation, Expression, FunctionDefinition, Node, Statement } from "./syntax.js";
+import type {
+  Annotation,
+  Expression,
+  ExpressionOf,
+  FunctionDefinition,
+  Node,
+  Statement,
+  StatementOf,
+} from "./syntax.js";
 
 /** The names of the code below, which become ones that no program can write. */
 const MADE = ["RUN", "RESULTS", "COUNTS", "INFO", "CALL", "COUNT", "CLEAR"] as const;
 
-/** `limit`: below 0 there is none. */
-const codeOf = (arguments_: string, key: string, limit: number): string => `
+/** `passed` and `key` have names such as `A0` for the parameters. `limit`: below 0 there is none. */
+const codeOf = (passed: string, key: string, limit: number): string => `
 from MODULE import cached_call as CALL, cached_count as COUNT, cached_clear as CLEAR
 
 class INFO:
@@ -33,7 +42,7 @@ COUNTS: list[int] = [0, 0]
 RESULTS = {}
 
 def FUNCTION():
-    return CALL(RESULTS, COUNTS, ${key}, ${limit}, lambda: RUN(${arguments_}))
+    return CALL(RESULTS, COUNTS, ${key}, ${limit}, lambda: RUN(${passed}))
 
 def FUNCTION_cache_info() -> INFO:
     return INFO(COUNTS[0], COUNTS[1], ${limit < 0 ? "None" : limit}, COUNT(RESULTS))
@@ -77,18 +86,21 @@ function limitOf(decorators: ReadonlyMap<string, string>, decorator: Expression)
   const name = decorators.get(written);
   if (name === "cache" && !call) return -1;
   if (name !== "lru_cache") return undefined;
-  const { args = [], keywords = [] } = call ?? {};
-  const [positional, more] = args;
-  if (more) refuse("typed is not supported", more);
-  let most = positional;
-  for (const { name: keyword, value } of keywords)
-    if (keyword === "maxsize" && !most) most = value;
-    else if (keyword !== "typed" || value.kind !== "bool" || value.value)
-      refuse(`the argument '${keyword ?? "**"}' is not supported here`, value);
-  if (!most) return 128;
-  if (most.kind === "none") return -1;
-  if (most.kind === "negate" && most.operand.kind === "int") return 0;
-  return most.kind === "int" ? most.value : refuse("maxsize has to be a number or None here", most);
+  const at: ExpressionOf<"call"> = call ?? {
+    kind: "call",
+    callee,
+    args: [],
+    keywords: [],
+    position: callee.position,
+  };
+  const { parameters } = libraryCode(FUNCTOOLS_MODULE)!.find(
+    (each): each is StatementOf<"function"> => each.kind === "function" && each.name === name,
+  )!;
+  const [most, typed] = boundArguments(name, parameters, at, (value) => value);
+  if (typed!.kind !== "bool" || typed!.value) refuse("typed=True is not supported", typed!);
+  if (most!.kind === "none") return -1;
+  if (most!.kind === "negate" && most!.operand.kind === "int") return 0;
+  return most!.kind === "int" ? most!.value : refuse("maxsize has to be a number or None here", most!);
 }
 
 function cached(definition: FunctionDefinition, limit: number): readonly Statement[] {
@@ -100,9 +112,9 @@ function cached(definition: FunctionDefinition, limit: number): readonly Stateme
     if (each.rest) refuse(`the parameter '${each.rest}${each.name}' is not supported`, each);
     return each.annotation ?? refuse(`the parameter '${each.name}' needs a type for the cache`, each);
   });
-  const names = parameters.map((each) => each.name);
+  const names = parameters.map((_, index) => `A${index}`);
   const key = names.length === 1 ? names[0]! : names.length ? `(${names.join(", ")})` : "0";
-  const passed = parameters.map((each) => (each.only === "keyword" ? `${each.name}=${each.name}` : each.name));
+  const passed = parameters.map(({ only }, index) => (only === "keyword" ? `${names[index]}=` : "") + names[index]!);
   const keyType: Annotation =
     types.length === 1
       ? types[0]!
@@ -111,11 +123,13 @@ function cached(definition: FunctionDefinition, limit: number): readonly Stateme
         : { kind: "name", name: "int", position };
   const others = new Map<string, string>([
     ...MADE.map((each): [string, string] => [each, `_<${each.toLowerCase()} ${name}>`]),
+    ...parameters.map((each, index): [string, string] => [names[index]!, each.name]),
     ["MODULE", DICTIONARIES_MODULE],
     ["FUNCTION", name],
     ["FUNCTION_cache_info", `${name}.cache_info`],
     ["FUNCTION_cache_clear", `${name}.cache_clear`],
   ]);
+  const isItself = (each: Statement): boolean => each.kind === "function" && each.name === name;
   const made = parsePython(codeOf(passed.join(", "), key, limit)).map((statement): Statement => {
     const own = placedAt(statement, position, others) as Statement;
     if (own.kind === "assign" && !own.annotation)
@@ -125,7 +139,9 @@ function cached(definition: FunctionDefinition, limit: number): readonly Stateme
     if (own.kind !== "function") return own;
     return own.name === name ? { ...own, parameters, returns } : { ...own, isWritten: true };
   });
-  return [{ ...rest, name: others.get("RUN")!, parameters, returns, position }, ...made];
+  const run: Statement = { ...rest, name: others.get("RUN")!, parameters, returns, position };
+  // The function itself comes first, so that a second one of its name is refused under this name.
+  return [...made.filter(isItself), run, ...made.filter((each) => !isItself(each))];
 }
 
 /** A copy of `part` of the code above at the place `position` of the program, with `names` in place of its own. */

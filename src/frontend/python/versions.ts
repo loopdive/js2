@@ -38,8 +38,9 @@ export function givesNothing(body: PythonBody, value: Expression | undefined): b
       isNothing = body.ownership.within(() => body.callFunction(value)) === undefined;
     });
   } catch (thrown) {
-    // What is wrong shows again where the value is used.
-    if (thrown !== UNFINISHED && !(thrown instanceof PythonCompileError)) throw thrown;
+    // Only an object can stand for the value all the same. Without one, a second try would double the time at each level of
+    // functions that return a call.
+    if (!body.objects || (thrown !== UNFINISHED && !(thrown instanceof PythonCompileError))) throw thrown;
   }
   return isNothing;
 }
