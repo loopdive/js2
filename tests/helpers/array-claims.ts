@@ -7,7 +7,8 @@
 import { compileFunction, createContext } from "node:vm";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
-import { type ArrayKind, isSameArrayKind, provenArrays } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
+import { type ArrayKind, isSameArrayKind } from "../../src/ir/analysis/object-flow/array-forms.ts";
+import { provenArrays } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
 import { ts } from "../../src/ts-api.ts";
 import { insert, type Mark } from "./sealed-claims.ts";
 

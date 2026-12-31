@@ -6387,6 +6387,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
     sealedSites: cx.resolver?.sealedSites,
     makesTemporary: (expr) => cx.resolver?.temporaryConstructions?.has(expr) === true,
+    lifting: cx,
   };
 }
 
@@ -14522,11 +14523,9 @@ function allocateLoweredLiftedFunctionArtifact(
   displayNameForOrdinal: (ordinal: number) => string,
   preserveDerivedIdentity = false,
 ): IrLiftedFunctionArtifactIdentity {
-  // Exact host plans allocate their targets before AST lowering and compare
-  // against those derived identities when the plan is consumed. They are
-  // compiler-owned artifacts even though their syntax is a source closure;
-  // do not replace their planned target with the source node's unit ID.
-  if (preserveDerivedIdentity) return allocateLiftedFunctionArtifact(cx, displayNameForOrdinal);
+  // An exact host plan has named its target already, and (#9664) a further body cannot use the source's unit again.
+  if (preserveDerivedIdentity || cx.resolver?.isFurtherBody)
+    return allocateLiftedFunctionArtifact(cx, displayNameForOrdinal);
 
   // Mutable-capture/usage transforms may retain the terminal declaration but
   // clone a nested function-like. TypeScript preserves the exact pre-transform
@@ -15223,9 +15222,9 @@ function liftBodiesApart(
   exact?: ExactClosureLoweringOptions & Pick<AstToIrOptions, "classInitializer">,
 ): void {
   const initializer = exact?.classInitializer;
-  if (initializer?.placement === "static") return;
+  if (initializer?.placement === "static" || cx.resolver?.isFurtherBody) return;
   for (const body of cx.resolver?.sealedBodiesOf?.(initializer?.node ?? fn)?.apart ?? []) {
-    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: body.sites } };
+    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: body.sites, isFurtherBody: true as const } };
     addSealedBody(body, fn as SealedFunction, inner, exact);
   }
 }

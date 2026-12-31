@@ -14,35 +14,17 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import {
-  hottestOutlinedCalls,
-  inlineHotCalls,
-  isProfiledCall,
-  MAX_HOT_BODY_BYTES,
-  MAX_OUTLINED_BODY_BYTES,
-  type HotCall,
-  type InlineProbe,
-  type HotPath,
-} from "../../src/emit/hot-calls.js";
-import { specializeTypedBranches, typedBranchSites, type TypedBranch } from "../../src/emit/typed-branches.js";
-import { Reader } from "../../src/wasm/code-immediates.js";
+import * as counts from "../../src/emit/branch-counts.js";
 import {
   applyWasmBranchProfile,
   inspectWasmCode,
-  outlineProfiledArms,
   type WasmBranchProfile,
   withoutBranchHints,
 } from "../../src/emit/branch-hints.js";
+import * as training from "../../src/emit/branch-training.js";
 import { loadRuntimeInput } from "./acorn-runtime-input.mjs";
 
 const sha = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");
-const cat = (...buffers: Uint8Array[]) => Buffer.concat(buffers);
-function leb(value: number, signed = false) {
-  const out = [];
-  for (; value >= (signed ? 64 : 128); value >>>= 7) out.push(128 | (value & 127));
-  return Buffer.from([...out, value]);
-}
-const blob = (b: Uint8Array) => cat(leb(b.length), b);
 // The linker renumbers generated helpers. Require a unique normalized name,
 // relocation pattern and ordered list of direct callee shapes in BOTH modules.
 const baseFamily = (name: string) => name.replace(/^(__[a-zA-Z_]+)_[0-9]+(?=_|$)/, "$1_#");
@@ -96,13 +78,27 @@ function inspect(bytes: Uint8Array) {
   return { parts, functions, keys, lookup };
 }
 
-type Edge = { then: number[]; otherwise: number[] };
-export type EdgeRow = {
-  j: number;
-  name: string;
-  bodySha256?: string;
-  edges: Edge[];
-};
+type Run = counts.Workload;
+type Initialization = counts.Initialization;
+/** With the digest of the body, so that recorded counts can be checked later. */
+export type EdgeRow = counts.EdgeRow & { readonly bodySha256?: string };
+
+export function recordIfEdges(module: Uint8Array, workloads: readonly Run[], start?: Initialization): EdgeRow[] {
+  const code = inspectWasmCode(module, false);
+  return counts
+    .recordEdges(module, code, workloads, start)
+    .map((row) => ({ ...row, bodySha256: sha(code.functions[row.j]!.body) }));
+}
+
+export const recordBranchProfile = (
+  module: Uint8Array,
+  workloads: readonly Run[],
+  start?: Initialization,
+  outlineCold = false,
+  inlineHot = false,
+  typedBranches = false,
+): WasmBranchProfile =>
+  training.recordBranchProfile(module, { workloads, start }, { outlineCold, inlineHot, typedBranches });
 
 export function coldRegionProfile(training: Uint8Array, evaluation: Uint8Array, rows: readonly EdgeRow[]) {
   const from = inspect(training),
@@ -138,252 +134,6 @@ export function coldRegionProfile(training: Uint8Array, evaluation: Uint8Array, 
     functions.push({ name: target.name, bodySha256: target.bodySha256, sites });
   }
   return { schema: "wasmgc-cold-if-v1" as const, functions };
-}
-
-// The original condition is on the stack. A value-producing if increments
-// exactly one private i64 counter and passes the same truth value to the real if.
-function probe(index: number, calls: boolean, memory: number) {
-  // memarg bit 6 inserts a memory index before the offset. Keep the compact
-  // encoding for modules whose only memory is the counter array.
-  const immediate = memory ? cat(Buffer.of(0x43), leb(memory), Buffer.of(0)) : Buffer.of(3, 0);
-  function increment(bit: number) {
-    const p = cat(Buffer.of(0x41), leb((index * 2 + bit) * 8, true));
-    return cat(p, p, Buffer.of(0x29), immediate, Buffer.of(0x42, 1, 0x7c, 0x37), immediate);
-  }
-  if (calls) return increment(1);
-  return cat(Buffer.of(4, 0x7f), increment(1), Buffer.of(0x41, 1, 5), increment(0), Buffer.of(0x41, 0, 11));
-}
-
-type Run = (exports: WebAssembly.Exports) => void;
-type Initialization = Run | "start";
-const counters = "__training_if_counts";
-
-function collectLanes(mod: WebAssembly.Module, workloads: readonly Run[], count: number, initialize?: Run) {
-  const lanes: BigUint64Array[] = [];
-  for (const run of workloads) {
-    const e = new WebAssembly.Instance(mod).exports;
-    initialize?.(e);
-    const values = new BigUint64Array((e[counters] as WebAssembly.Memory).buffer, 0, count * 2);
-    for (let pass = 0; pass < 2; pass++) {
-      // First lane includes initialization. Only the second starts warm.
-      if (pass) values.fill(0n);
-      run(e);
-      lanes.push(values.slice());
-    }
-  }
-  return lanes;
-}
-
-export function recordIfEdges(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization): EdgeRow[] {
-  return recordEdges(training, inspectWasmCode(training, false), workloads, initialize);
-}
-function recordEdges(
-  training: Uint8Array,
-  { parts: original, functions }: ReturnType<typeof inspectWasmCode>,
-  workloads: readonly Run[],
-  initialize?: Initialization,
-  instrument: (i: number, memory: number) => Uint8Array = (i, memory) => probe(i, false, memory),
-): EdgeRow[] {
-  const parts = original.map((part) => ({ ...part }));
-  assert(workloads.length >= 2);
-  // Only a caller that explicitly requested automatic initialization can run a start.
-  assert.equal(
-    parts.some((p) => p.id === 8),
-    initialize === "start",
-    "unexpected training initialization mode",
-  );
-  // inspectWasmCode rejects imports. Appending a definition keeps every
-  // existing load, store, memory.grow and data segment on its original heap.
-  const existing = parts.find((p) => p.id === 5);
-  const defs = existing && new Reader(existing.payload);
-  const memory = defs?.u32() ?? 0;
-  let count = 0;
-  const bodies = functions.map(({ body, offsets }) => {
-    let pos = 0;
-    const chunks: Uint8Array[] = [];
-    for (const offset of offsets) {
-      chunks.push(body.subarray(pos, offset), instrument(count++, memory));
-      pos = offset;
-    }
-    return blob(cat(...chunks, body.subarray(pos)));
-  });
-  const first = parts.findIndex((p) => [13, 6, 7, 9, 10, 12].includes(p.id));
-  const region = cat(Buffer.of(0), leb(Math.ceil((count * 16) / 65536)));
-  if (existing && defs) existing.payload = cat(leb(memory + 1), defs.bytes.subarray(defs.pos), region);
-  else parts.splice(first, 0, { offset: 0, id: 5, payload: cat(leb(1), region) });
-  const section = parts.find((p) => p.id === 7)!;
-  const exports = new Reader(section.payload);
-  section.payload = cat(
-    leb(exports.u32() + 1),
-    exports.bytes.subarray(exports.pos),
-    blob(Buffer.from(counters)),
-    Buffer.of(2),
-    leb(memory),
-  );
-  parts.find((p) => p.id === 10)!.payload = cat(leb(bodies.length), ...bodies);
-  const mod = new WebAssembly.Module(
-    cat(training.subarray(0, 8), ...parts.map((p) => cat(Buffer.of(p.id), blob(p.payload)))),
-  );
-  const lanes = collectLanes(mod, workloads, count, initialize === "start" ? undefined : initialize);
-  let at = 0;
-  return functions
-    .filter((f) => f.offsets.length)
-    .map(({ j, name, body, offsets }) => ({
-      j,
-      name,
-      bodySha256: sha(body),
-      edges: offsets.map(() => {
-        const i = at++ * 2;
-        return { then: lanes.map((l) => Number(l[i + 1])), otherwise: lanes.map((l) => Number(l[i])) };
-      }),
-    }));
-}
-
-// A call profile guides copying only. Recompute branch directions and
-// cold masks on the expanded training module so inserted arms stay aligned.
-function worthCopying(edge: Edge, bytes: number, outlined = false) {
-  const hits = Math.min(edge.then[1]!, edge.then[3]!);
-  return hits >= (outlined ? 4096 : 40) && hits >= bytes * (outlined ? 2 : 0.65) ? hits : 0;
-}
-
-function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization, outlined = false) {
-  const code = inspectWasmCode(training, false);
-  for (const f of code.functions) {
-    f.offsets = f.refs
-      .filter((r) => r.kind === "func" && isProfiledCall(f.body[r.offset - 1], outlined))
-      .map((r) => r.offset - 1);
-  }
-  const sites: { edge: HotCall; hits: number }[] = [];
-  const maxBytes = outlined ? MAX_OUTLINED_BODY_BYTES : MAX_HOT_BODY_BYTES;
-  for (const { j, edges } of recordEdges(training, code, workloads, initialize, (i, memory) =>
-    probe(i, true, memory),
-  )) {
-    const caller = code.functions[j]!;
-    const reader = new Reader(caller.body);
-    for (const [i, edge] of edges.entries()) {
-      const off = caller.offsets[i]!;
-      reader.pos = off + 1;
-      const target = reader.u32(),
-        size = code.functions[target]!.body.length;
-      const hits = worthCopying(edge, size, outlined);
-      if (j === target || size > maxBytes || !hits) continue;
-      sites.push({ edge: [j, off, target], hits });
-    }
-  }
-  return outlined ? hottestOutlinedCalls(code, sites) : sites.map((site) => site.edge);
-}
-
-// Measure each copied descendant at the entry of its own typed block.
-// Record the route in the original binary, since removing one copy shifts
-// the later offsets in the expanded training binary.
-function trainPaths(training: Uint8Array, sites: HotCall[], workloads: readonly Run[], initialize?: Initialization) {
-  const code = inspectWasmCode(training);
-  const collect = new Map<number, InlineProbe[]>();
-  const trial = inlineHotCalls(training, code, sites, { collect });
-  if (!collect.size) return { binary: trial, hotPaths: [] };
-  const sample = inspectWasmCode(trial, false);
-  for (const f of sample.functions) f.offsets = collect.get(f.j)?.map((p) => p.offset) ?? [];
-  const hotPaths: HotPath[] = [];
-  for (const { j, edges } of recordEdges(trial, sample, workloads, initialize, (i, memory) => probe(i, true, memory))) {
-    for (const [k, edge] of edges.entries()) {
-      const { path } = collect.get(j)![k]!;
-      if (worthCopying(edge, code.functions[path.at(-1)!]!.body.length)) hotPaths.push(path);
-    }
-  }
-  return { binary: inlineHotCalls(training, code, sites, { hotPaths }), hotPaths };
-}
-
-// Four independent lanes must agree. Hints influence layout only, even when
-// the opposite arm was never observed in training.
-function direction(edge: Edge) {
-  const agrees = (hits: number[]) =>
-    hits.every((n, i) => {
-      const total = edge.then[i]! + edge.otherwise[i]!;
-      return Number.isSafeInteger(total) && total >= 32 && total - n <= Math.floor(total / 20);
-    });
-  return agrees(edge.then) ? 1 : agrees(edge.otherwise) ? 0 : undefined;
-}
-
-// Re-read the same local above the original operand. Training leaves it
-// intact for the real test, including the output of a preceding local.tee.
-function trainBranches(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization) {
-  const code = inspectWasmCode(training, false);
-  const candidates: { hint: TypedBranch; local: number }[] = [];
-  for (const f of code.functions) f.offsets = [];
-  for (const { j, off, base, leaves, local } of typedBranchSites(code)) {
-    const { offsets } = code.functions[j]!;
-    if (offsets.length + leaves.length > 8192 || candidates.length + leaves.length > 200000) continue;
-    for (const leaf of leaves) {
-      offsets.push(off);
-      candidates.push({ hint: [j, off, base, leaf], local });
-    }
-  }
-  if (!candidates.length) return [];
-  const rows = recordEdges(training, code, workloads, initialize, (i, memory) => {
-    const { hint, local } = candidates[i]!;
-    return cat(
-      Buffer.of(0x20),
-      leb(local),
-      Buffer.of(0xfb, 20),
-      leb(hint[3], true),
-      probe(i, false, memory),
-      Buffer.of(0x1a),
-    );
-  });
-  const result: TypedBranch[] = [];
-  let i = 0;
-  for (const { edges } of rows)
-    for (const { then, otherwise } of edges) {
-      const { hint } = candidates[i++]!;
-      if ([1, 3].every((k) => then[k]! >= 50 && then[k]! >= 0.98 * (then[k]! + otherwise[k]!))) result.push(hint);
-    }
-  return result;
-}
-
-export function recordBranchProfile(
-  training: Uint8Array,
-  workloads: readonly Run[],
-  initialize?: Initialization,
-  outlineCold = false,
-  inlineHot = false,
-  trainTypes = false,
-): WasmBranchProfile {
-  assert.equal(workloads.length, 2, "expected two training cases");
-  // An optimized module carries static hints. Training counts the directions itself.
-  training = withoutBranchHints(training);
-  const hotCalls = inlineHot ? trainCalls(training, workloads, initialize) : undefined;
-  const copies = hotCalls?.length ? trainPaths(training, hotCalls, workloads, initialize) : undefined;
-  if (copies) training = copies.binary;
-  const typedBranches = trainTypes ? trainBranches(training, workloads, initialize) : undefined;
-  if (typedBranches?.length) training = specializeTypedBranches(training, inspectWasmCode(training), typedBranches);
-  const source = inspectWasmCode(training);
-  const rows = new Map(recordEdges(training, source, workloads, initialize).map((row) => [row.j, row.edges]));
-  const functions = new Map<string, WasmBranchProfile["functions"][number]>();
-  for (const { j, name, opcodes, body, offsets } of source.functions) {
-    if (!name) continue;
-    const key = JSON.stringify([name, opcodes]);
-    const edges = rows.get(j) ?? [];
-    // Keep an ambiguous training identity as a veto, including for partial matches.
-    const directions = functions.has(key) ? edges.map(() => null) : edges.map((edge) => direction(edge) ?? null);
-    const sample = { name, opcodes, directions };
-    if (outlineCold && !functions.has(key) && edges.some((e) => e.then.every((n, i) => n + e.otherwise[i]! >= 32))) {
-      // Only move whole arms unseen in every lane, including initialization.
-      const coldArms = edges.map(({ then, otherwise }, i) =>
-        body[offsets[i]!] === 4 ? Number(then.every((n) => !n)) + 2 * Number(otherwise.every((n) => !n)) : 0,
-      );
-      functions.set(key, { ...sample, coldArms });
-    } else functions.set(key, sample);
-  }
-  const split = inlineHot && outlineCold && outlineProfiledArms(training, source, functions);
-  const outlinedCalls = split && trainCalls(split.binary, workloads, initialize, true);
-  return {
-    schema: "wasmgc-branch-hints-v1",
-    ...(outlinedCalls && outlinedCalls.length && { outlinedCalls }),
-    functions: [...functions.values()],
-    ...(hotCalls?.length && { hotCalls }),
-    ...(copies?.hotPaths && { hotPaths: copies.hotPaths }),
-    ...(typedBranches?.length && { typedBranches }),
-  };
 }
 
 export function withBranchHints(

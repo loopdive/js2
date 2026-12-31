@@ -2,13 +2,14 @@
 //
 // (#8869) What the functions of Object, Reflect, Function and JSON give, store and call.
 import type ts from "typescript";
-import { AFTER_THE_FILE } from "../clock.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE } from "../clock.js";
 import {
   BOOLEAN,
   From,
   isNothing,
   isNullish,
   join,
+  keep,
   type Known,
   NONE,
   OBJECT,
@@ -20,11 +21,15 @@ import {
   present,
   STRING,
   Reason,
+  type Type,
 } from "../known.js";
 import type { Machine } from "../machine.js";
 import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key, UNKNOWN_KEYS } from "../objects.js";
 import { sharedIn } from "../provenance.js";
-import { type Call, first, type Row } from "./calls.js";
+import { isNoFunction } from "../conversions.js";
+import { ownDefinitions } from "../own-definitions.js";
+import { canNameSlot } from "../property-values.js";
+import { type Call, first, itself, type Row } from "./calls.js";
 
 const ACCESSORS: readonly Accessor[] = ["get", "set"];
 
@@ -32,7 +37,7 @@ const ACCESSORS: readonly Accessor[] = ["get", "set"];
 const forKeys = (path: string, call: Call, run: (key: Key) => void): void => keysOf(path, call, 1).forEach(run);
 
 /** The keys that an argument can spell. */
-export const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
+const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
   call.in.keysAt(call.in.isCalledDirectly(path, call) ? call.at : undefined, index, argument(call.args, index));
 
 /** A property of the first argument; the guard of an audit does not stand between a built-in function and another. */
@@ -46,6 +51,14 @@ function property(call: Call, key: Key, self?: Known): Known {
   );
 }
 
+/**
+ * Whether a define gives `type` a property as a store does: a function, whose text nothing reads, any, and (#9702) an
+ * object that has none by itself one that the file names.
+ */
+const getsAsProperty = (type: Type, key: Key): boolean =>
+  !isNoFunction(type) ||
+  (typeof type !== "string" && !type.isIterable && !type.isBuiltIn && typeof key === "string" && canNameSlot(key));
+
 /** `moment`: when the property is there for certain, should the descriptor have nothing but accessors. */
 function defineProperty(
   { at, in: { machine } }: Call,
@@ -54,6 +67,14 @@ function defineProperty(
   descriptor: Known,
   moment = AFTER_THE_FILE,
 ): void {
+  machine.list(
+    join(
+      keep(target, (type) => !getsAsProperty(type, key)),
+      descriptor,
+    ),
+    "use by a define",
+    at,
+  );
   // A getter of the descriptor runs.
   for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
   machine.define(target, key, machine.stored(descriptor, "value", at));
@@ -66,6 +87,7 @@ function defineProperty(
     else {
       object.fix(key);
       object.definesItself(key, isCertain ? moment : AFTER_THE_FILE);
+      object.defineOnce(key, "several");
     }
   ACCESSORS.forEach((accessor, index) => machine.defineAccessor(target, key, accessor, present(given[index]!), at));
 }
@@ -89,9 +111,33 @@ function defineAll(call: Call, target: Known, descriptors: Known): void {
   if (descriptors.open) defineProperty(call, target, ANY, openPart(descriptors));
 }
 
+/** (#9664) What the statement of a constructor gives its object. */
+function defineOwn(call: Call): Known | undefined {
+  const { machine } = call.in;
+  const own = ownDefinitions(call.at, machine);
+  if (!own) return undefined;
+  // Where the object is no struct, the function of the language takes the descriptors apart.
+  machine.list(argument(call.args, call.args.listed.length - 1), "use by a define", call.at);
+  for (const { name, value } of own.each) {
+    machine.list(machine.valueAt(value.parent as ts.Expression), "use by a define", call.at);
+    machine.define(first(call), name, machine.valueAt(value.initializer));
+    for (const object of machine.outside.changed(first(call), name)) {
+      object.definesItself(name, BEFORE_THE_FILE);
+      object.defineOnce(name, value);
+      object.fix(name);
+    }
+  }
+  return first(call);
+}
+
+const definesOwn =
+  (general: (call: Call) => Known): Row =>
+  (call) =>
+    defineOwn(call) ?? general(call);
+
 const defineOne =
-  (path: string, result: (call: Call) => Known): Row =>
-  (call) => {
+  (path: string, result: (call: Call) => Known) =>
+  (call: Call): Known => {
     const { machine } = call.in;
     const keys = keysOf(path, call, 1);
     const moment = momentOf(path, call, keys);
@@ -204,6 +250,9 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     machine.conversions.answersAs(made, target);
     return made;
   },
+  // An object comes back as it is.
+  Object: (call) => call.in.asObject(first(call), call.at),
+  "Object.prototype.valueOf": itself,
   "Object.assign": (call) => {
     const into = call.in.asObject(first(call), call.at);
     call.in.copy(argumentsFrom(call.args, 1), into, call.at);
@@ -215,11 +264,13 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     defineAll(call, made, argument(call.args, 1));
     return made;
   },
-  "Object.defineProperty": defineOne("Object.defineProperty", first),
-  "Object.defineProperties": (call) => {
-    defineAll(call, first(call), argument(call.args, 1));
+  "Object.defineProperty": definesOwn(defineOne("Object.defineProperty", first)),
+  "Object.defineProperties": definesOwn((call) => {
+    const descriptors = argument(call.args, 1);
+    call.in.machine.list(descriptors, "use by a define", call.at);
+    defineAll(call, first(call), descriptors);
     return first(call);
-  },
+  }),
   "Object.prototype.__defineGetter__": defineAccessor("Object.prototype.__defineGetter__", "get"),
   "Object.prototype.__defineSetter__": defineAccessor("Object.prototype.__defineSetter__", "set"),
   "Object.prototype.__lookupGetter__": lookupAccessor("get"),
@@ -309,7 +360,9 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
       { listed: [STRING], more: machine.outside.anything },
       at,
     );
-    return join(open(Reason.json, at, From.given), revived);
+    const read = open(Reason.json, at, From.given);
+    const isPlain = args.listed.length < 2 && !args.more;
+    return join((isPlain && machine.audit?.fresh(read, at)) || read, revived);
   },
   "JSON.stringify": (call) => {
     call.in.readAll(first(call), call.at);
