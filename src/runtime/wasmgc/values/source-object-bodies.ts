@@ -24,6 +24,7 @@ import { abortOnProxy } from "./proxy-realm-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   beforeEffectiveWrite,
+  clearGuardMark,
   abortWhereMarked,
   branchIfShape,
   buildAccessorCall,
@@ -584,6 +585,8 @@ export function buildSourceObjectSetDefinition(
             { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
           ] as NeutralInstr[])
         : []),
+      // (#9680) `Reflect.set({}, "length", 1, prototype)` and `super.length = 1` create a property on a built-in.
+      ...clearGuardMark(d, storageObject),
       ...define(CREATE_DATA_PROPERTY),
     ],
   };

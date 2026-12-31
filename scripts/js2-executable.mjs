@@ -13,7 +13,7 @@ import { withStoredBuilds } from "../src/run/stored-builds.ts";
 import { loadMachineCode, withStoredMachineCode } from "../src/run/stored-machine-code.ts";
 import { buildOnWarmCompiler, serveBuilds } from "../src/run/warm-compiler.ts";
 import { isBuildPreference } from "../src/shared/contracts/build-preference.ts";
-import { EXECUTABLE_IMAGES, EXECUTABLE_LIBRARIES } from "./lib/executable-libraries.mjs";
+import { EXECUTABLE_IMAGES, EXECUTABLE_LIBRARY } from "./lib/executable-libraries.mjs";
 
 const USAGE = `Usage: js2 [--module] [--prefer <p>] [--keep-warm <s>] [--cache] [--times] <file.js>
 
@@ -98,9 +98,7 @@ function compiled(name) {
 }
 
 const supplies = {
-  libraries: Object.entries(EXECUTABLE_LIBRARIES).map(([name, { library, text }]) => {
-    return { library, kind: "compiled", load: compiled(name), text };
-  }),
+  libraries: [{ library: EXECUTABLE_LIBRARY, kind: "compiled", load: compiled(EXECUTABLE_LIBRARY.name) }],
   images: Object.entries(EXECUTABLE_IMAGES).map(([name, { holds, globals }]) => {
     return { source: { holds, globals }, load: compiled(name) };
   }),

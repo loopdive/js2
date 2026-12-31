@@ -59,3 +59,22 @@ export class Fact {
     this.#others = undefined;
   }
 }
+
+/** An answer that follows from facts alone. The same code gets it again until one of them can have changed. */
+export class Answer<Value> {
+  #count?: number;
+  #walk?: Walk;
+  #value!: Value;
+
+  constructor(private readonly growth: Growth) {}
+
+  get(find: () => Value): Value {
+    const { count, walk } = this.growth;
+    if (this.#count !== count || this.#walk !== walk) {
+      this.#value = find();
+      this.#count = count;
+      this.#walk = walk;
+    }
+    return this.#value;
+  }
+}

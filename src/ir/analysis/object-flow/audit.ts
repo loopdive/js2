@@ -8,6 +8,7 @@
 // value keeps its provenance.
 import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
+import type { CallLimit } from "./call-limit.js";
 import { From, isNullish, join, keep, type Known, NONE, objectsOf, open, Reason } from "./known.js";
 import { ANY, type AbstractObject, type Arguments, argumentsFrom, type Key, SYMBOL } from "./objects.js";
 import { handedTo, propertyFrom, reachable, RUNS_ITSELF, type Shared, sharedIn } from "./provenance.js";
@@ -50,6 +51,8 @@ const RUNS_TEXT = /^(node:)?(vm|module|child_process|worker_threads|inspector(\/
 
 export class Audit {
   readonly #findings = new Map<tsTypes.Node, Map<string, Finding>>();
+  /** Of the analysis that the audit is for. */
+  limit?: CallLimit;
 
   /**
    * With `isKeyGuarded`, the audit counts on a guard at run time: a key that the code does not spell finds only what the
@@ -58,10 +61,13 @@ export class Audit {
    * (#9859) With `isHostName`, it also finds which globals the code gets by way of the global object. Each function that
    * other code has can then be called without an object, which makes `this` the global one in sloppy code. The author did
    * not mean that object, so only names of the host count there, and not `this.name` in a constructor.
+   *
+   * (#10692) The first finding of one of the kinds in `endingAt` answers all that the caller asks, so the analysis ends.
    */
   constructor(
     private readonly isKeyGuarded = false,
     private readonly isHostName?: (name: string) => boolean,
+    private readonly endingAt: readonly Finding["kind"][] = [],
   ) {}
 
   get listsReach(): boolean {
@@ -87,6 +93,7 @@ export class Audit {
 
   /** A later round knows more, so what it finds replaces what was found at the same place before. */
   #add(finding: Finding, identity = ""): void {
+    if (this.endingAt.includes(finding.kind)) this.limit?.end();
     if (!this.#findings.has(finding.at)) this.#findings.set(finding.at, new Map());
     this.#findings.get(finding.at)!.set(`${finding.kind} ${identity}`, finding);
   }

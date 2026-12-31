@@ -86,7 +86,7 @@ import {
   whereIndex,
   type PropertyName,
 } from "./dynamic-index-operations.js";
-import { typedElementOr } from "./dynamic-typed-element-sites.js";
+import { mayBeTypedLength, typedElementOr, typedLengthOr } from "./dynamic-typed-element-sites.js";
 import type { OwnPropertyKey } from "./own-property-guards.js";
 import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
@@ -492,6 +492,7 @@ function constantRead(
   const readsGlobal = b.definitions.get(instr.recv)?.kind === "dyn.global_object";
   const errorStatic = b.errors && !readsGlobal && V8_ERROR_KEYS.has(name);
   const inheritsFromRoot = b.root && FUNCTION_INHERITED_ROOT_KEYS.has(name);
+  const typedLength = mayBeTypedLength(b, name);
   const plain: Access = {
     operation: `member read '${name}'`,
     resultType: b.carrier,
@@ -512,7 +513,10 @@ function constantRead(
     },
     nullish: (kind, r, throwTypeError) => throwTypeError({ access: "read", kind, name }, r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
-    object: (r, abort) => objectRead(b, { recv: instr.recv, key: instr.key, kind: "object", name }, r, abort),
+    object: (r, abort) => {
+      const read: Arm = (s) => objectRead(b, { recv: instr.recv, key: instr.key, kind: "object", name }, s, abort);
+      return (typedLength ? typedLengthOr(b, instr, instr.recv, read) : read)(r);
+    },
     function: (r, _throwTypeError, abort) =>
       accessFunctionArguments(
         b,
@@ -550,12 +554,13 @@ function constantRead(
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
   // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys, (#8659) a Symbol's
   // `description` and (#8827) V8's own keys of Error. (#7732) A family method answered without its prototype is one of Object.prototype's keys, which the
-  // first test keeps out.
+  // first test keeps out. A `length` that may be a TypedArray's asks for that first.
   // An object or a function (`this` of sloppy code) is its own base.
   const ownBase = kinds.every((kind) => IS_OBJECT[kind]);
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
     !errorStatic &&
+    !typedLength &&
     kinds.includes("object") &&
     !kinds.includes("proxy") &&
     name !== "arguments" &&

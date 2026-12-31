@@ -3,7 +3,7 @@
 // (#8602) A proxy of a function is callable wherever a built-in takes or calls a function, on the Prepared path, each
 // against node. `n` counts the runs of the `apply` trap: a built-in that called the target directly would miss one.
 import { afterEach, describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(yieldToRpc);
@@ -191,13 +191,12 @@ note("set algebra", function () {
 note("not callable", function () { new DisposableStack().defer(new Proxy({}, {})); });
 `));
 
-  // Not a TypeError, which a program could catch and take for an answer.
-  it("ends at a named abort where a bound proxy is constructed", () =>
-    abortsAtRunTime(
+  it("constructs through a bound proxy with a leading argument", () =>
+    agreesWithNode(
       `function C(a) { this.a = a; }
-new (new Proxy(C, {}).bind(null, 1))();`,
-      { ...runnerOptions(), deferTopLevelInit: true },
-      "[[Construct]] of a bound proxy",
+var out = String(new (new Proxy(C, {}).bind(null, 1))().a);`,
+      true,
+      runnerOptions(),
     ));
 
   it("is a promise reaction, a resolving `then` and a finally callback", () =>

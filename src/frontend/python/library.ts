@@ -6,6 +6,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { DICTIONARIES } from "./dictionary-code.js";
 import { FORMATS } from "./format-code.js";
 import { ITERABLES } from "./iterables.js";
+import { ITERTOOLS } from "./itertools-code.js";
 import { JSON_MODULE } from "./json-code.js";
 import { LISTS } from "./list-code.js";
 import { MATH } from "./math-code.js";
@@ -35,7 +36,7 @@ export const FORMATS_MODULE = "<formats>";
 export const LISTS_MODULE = "<lists>";
 
 /** The name of `math-code.ts`. */
-export const MATH_MODULE = "<math>";
+export const MATH_MODULE = "math";
 
 /** The name of `random-code.ts`. */
 export const RANDOM_MODULE = "<random>";
@@ -43,19 +44,35 @@ export const RANDOM_MODULE = "<random>";
 /** The name of `any-code.ts`. */
 export const ANY_MODULE = "<any>";
 
-const OWN: ReadonlyMap<string, string> = new Map([
-  [ITERABLES_MODULE, ITERABLES],
-  [DICTIONARIES_MODULE, DICTIONARIES],
-  [SETS_MODULE, SETS],
-  [ANY_MODULE, ANY],
-  [RANDOM_MODULE, RANDOM],
-  [MATH_MODULE, MATH],
-  [LISTS_MODULE, LISTS],
-  [FORMATS_MODULE, FORMATS],
-  [TEXTS_MODULE, TEXTS],
-  ["json", JSON_MODULE],
-  ["textwrap", TEXTWRAP_MODULE],
+interface OwnModule {
+  readonly code: string;
+  /** The numbers that it gives a name. */
+  readonly numbers?: ReadonlyMap<string, number>;
+  /** Whether its functions take the values of any iterable one after the other, with the calls in `iteration.ts`. */
+  readonly usesIterators?: boolean;
+}
+
+const MATH_NUMBERS = { pi: Math.PI, e: Math.E, tau: 2 * Math.PI, inf: Infinity, nan: NaN };
+
+const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
+  [ITERABLES_MODULE, { code: ITERABLES, usesIterators: true }],
+  [DICTIONARIES_MODULE, { code: DICTIONARIES }],
+  [SETS_MODULE, { code: SETS }],
+  [ANY_MODULE, { code: ANY }],
+  [RANDOM_MODULE, { code: RANDOM }],
+  [MATH_MODULE, { code: MATH, numbers: new Map(Object.entries(MATH_NUMBERS)), usesIterators: true }],
+  [LISTS_MODULE, { code: LISTS }],
+  [FORMATS_MODULE, { code: FORMATS }],
+  [TEXTS_MODULE, { code: TEXTS }],
+  ["itertools", { code: ITERTOOLS, usesIterators: true }],
+  ["json", { code: JSON_MODULE }],
+  ["textwrap", { code: TEXTWRAP_MODULE }],
 ]);
+
+/** The number that `name` is in the module `module`. */
+export const libraryNumber = (module: string, name: string): number | undefined => OWN.get(module)?.numbers?.get(name);
+
+export const usesIterators = (module: string): boolean => !!OWN.get(module)?.usesIterators;
 
 type InternalCall = (body: PythonBody, args: readonly PythonValue[], at: Node) => PythonValue;
 
@@ -83,6 +100,6 @@ export const isLibrary = ({ module }: ImportedNames): boolean =>
 
 /** The code of the module `name`; undefined if it is not here. */
 export function libraryCode(name: string): readonly Statement[] | undefined {
-  const text = OWN.get(name) ?? typedSource(name);
+  const text = OWN.get(name)?.code ?? typedSource(name);
   return text === undefined ? undefined : parsePython(text);
 }

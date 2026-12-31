@@ -87,10 +87,6 @@ export function requireIdentity(values: readonly PythonValue[], at: Node): void 
     refuse("'is' between numbers or texts is not supported", at);
 }
 
-/** The number that `value` is for a function of `math`. */
-export const numberOfObject = (body: PythonBody, value: PythonValue): PythonValue =>
-  body.callPrelude("_number_of_object", value);
-
 /** A copy of the object, for code that takes any value and does not change it. */
 export const anyOfObject = (body: PythonBody, value: PythonValue): PythonValue =>
   body.callPrelude("_any_of_object", value);
