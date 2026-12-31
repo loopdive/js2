@@ -42,6 +42,7 @@ const KEPT: Record<string, string> = {
   "-0, NaN and a fraction": `set(p, -0, "z"); set(p, NaN, "n"); set(p, 0.5, "h"); out.push(get(p, 0), get(p, 0 / 0), get(p, 1 / 2), get(a, 0.5));`,
   "a name that only reads spell": `setNamed(p, 5, "five"); out.push(p.k5, q.k5);`,
   "null and undefined": `for (var v of [null, undefined]) { try { get(v, 1); } catch (e) { out.push(e instanceof TypeError); } try { set(v, 1, 1); } catch (e) { out.push(e instanceof TypeError); } }`,
+  "a key that can be any text": `function any(o, k) { return o[k]; } out.push(any(p, ["x", "y"][out.length % 2]), any(a, "length"));`,
   "a prototype for each instance": `function make() { function Q(z) { this.z = z; } Q.prototype[1] = "q"; return new Q(3); } var m = make(); out.push(get(m, 1)); set(m, 1, "own"); out.push(get(m, 1), m.z);`,
 };
 
@@ -49,7 +50,6 @@ const KEPT: Record<string, string> = {
 const REFUSED: Record<string, string> = {
   "code that indexes instances alone": `function only(o, i) { o[i] = i; return o[i]; } out.push(only(p, 1), only(q, 1));`,
   "a field that ends in a digit": `p.k3 = "field"; out.push(getNamed(p, 3)); setNamed(p, 3, "again"); out.push(p.k3);`,
-  "a key that can be any text": `function any(o, k) { return o[k]; } out.push(any(p, ["x", "y"][out.length % 2]), any(a, "length"));`,
   "`for … in`": `set(p, 1, 1); for (var k in p) out.push(k);`,
   "`Object.keys`": `set(p, 1, 1); out.push(Object.keys(p).join(";"));`,
   "`in`": `set(p, 1, 1); out.push(1 in p, 2 in p, "x" in p);`,
@@ -93,7 +93,7 @@ function test() { return get(new C(), 1) + "," + get([5, 6], 1); }`,
       `class C { constructor() { this.x = 1; } get k1() { return this.x; } }
 function get(o, i) { return o["k" + i]; }
 function test() { var c = new C(); return c.k1 + "," + get(c, 1) + "," + get([], 1); }`,
-      [],
+      ["C"],
     ));
 
   it("are ordinary and fail where the prototype forbids a store", () =>

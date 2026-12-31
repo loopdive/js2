@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a condition tells about the types of variables: `x is not None`, `isinstance(x, int)`. */
+import { mixedType } from "./mixed-members.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import type { Fact } from "./known.js";
@@ -90,8 +91,8 @@ function testOf(body: PythonBody, asked: Expression): TypeTest["matches"] {
     return (other) => other === type;
   }
   if (!body.isOwnName(name)) {
-    if (name === "int") return (other) => isInt(other) || other === "bool";
-    if (isScalar(name)) return (other) => other === name;
+    if (name === "int") return (other) => isInt(other) || other === "bool" || mixedType(other) === "int";
+    if (isScalar(name)) return (other) => other === name || mixedType(other) === name;
     if (name === "list") return isList;
     if (name === "tuple") return isAnyTuple;
     if (name === "dict") return isDict;

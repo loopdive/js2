@@ -79,8 +79,18 @@ export interface Lowering {
   value(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue;
   /** The value of `expression`, which has to be of the type `type`; `what` names it. */
   valueAs(body: PythonBody, expression: Expression, type: ValueType, what: string): PythonValue;
-  /** The value of `expression` for the place `index` in `container` (`partsOf`), which gets room for long integers if it needs that. */
-  partOf(body: PythonBody, expression: Expression, container: ValueType, index: number, what: string): PythonValue;
+  /**
+   * The value of `expression` for the place `index` in `container` (`partsOf`), which gets room for long integers if it
+   * needs that. `isSought`: the container only looks for an equal one.
+   */
+  partOf(
+    body: PythonBody,
+    expression: Expression,
+    container: ValueType,
+    index: number,
+    what: string,
+    isSought?: boolean,
+  ): PythonValue;
   /** Call a function without types with a value for each parameter. */
   call(body: PythonBody, callee: GenericFunction, args: readonly Argument[], at: Node): PythonValue | undefined;
   /** Call the function that `at` names; undefined if it returns None. */
@@ -226,8 +236,8 @@ export class PythonBody {
     return this.lowering.valueAs(this, expression, type, what);
   }
 
-  partOf(expression: Expression, container: ValueType, index: number, what: string): PythonValue {
-    return this.lowering.partOf(this, expression, container, index, what);
+  partOf(expression: Expression, container: ValueType, index: number, what: string, isSought?: boolean): PythonValue {
+    return this.lowering.partOf(this, expression, container, index, what, isSought);
   }
 
   callFunction(at: ExpressionOf<"call">): PythonValue | undefined {

@@ -229,10 +229,12 @@ describe("#10741 a child beside its command", () => {
       const { first } = command.start(["pipe", "ignore", 2, "pipe"]) as { first: number };
       const big = "x".repeat(50_000);
       let written = 0;
-      for (let size = 1; size > 0 || written === 0; written += Math.max(size, 0)) size = command.write(first, big);
+      let size = 1;
+      for (; size > 0 || written === 0; written += Math.max(size, 0)) size = command.write(first, big);
+      // Asked again, there may be room: the host goes on giving the child what it has.
+      expect(size).toBe(-6);
       expect(written).toBeGreaterThan(1_000_000);
       expect(written).toBeLessThan(1024 * 1024 + 300_000);
-      expect(command.write(first, "x")).toBe(-6);
       // The command ends here, and does not wait for the child to read.
     });
   });
