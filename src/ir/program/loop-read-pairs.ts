@@ -5,7 +5,7 @@ import { calledIntrinsic } from "../core/node-questions.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { computedMemberAccess, type MemberAccessBuilders } from "./dynamic-member-access.js";
 import { sharedMemberCall } from "./dynamic-shared-member-access.js";
-import { readProbe } from "./dynamic-read-probes.js";
+import { denseProbe, readProbe } from "./dynamic-read-probes.js";
 import { isRuntimeCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-types.js";
 import { atPlaceOf } from "./expansion-places.js";
@@ -44,7 +44,7 @@ function repeatedElement(body: readonly IrInstr[], at: number, isLoopIndex: (key
     return;
   const next = indexedRead(branch.then, 2);
   if (!next || first.read.recv !== next.read.recv || first.index.slotIndex !== next.index.slotIndex) return;
-  return { first: first.read, next: next.read, key: first.index.result!, probe: "js.object.dense-element" as const };
+  return { first: first.read, next: next.read, key: first.index.result! };
 }
 
 function firstRead(body: readonly IrInstr[], key: IrValueId) {
@@ -92,7 +92,7 @@ function listedRead(b: MemberAccessBuilders, has: Extract<LoopRead, { kind: "cal
   if (!read) return;
   const object = has.args[0]!;
   if (!readsListedReceiver(b.definitions, object, read.recv)) return;
-  return { first: has, next: read, key: key.result, probe: "js.object.try-read-own-data" as const };
+  return { first: has, next: read, key: key.result };
 }
 
 export function loopReadPairs(b: MemberAccessBuilders, isLoopIndex: (key: IrValueId) => boolean, lower: Lower): Lower {
@@ -103,7 +103,7 @@ export function loopReadPairs(b: MemberAccessBuilders, isLoopIndex: (key: IrValu
         ? repeatedElement(body, at, isLoopIndex)
         : listedRead(b, step, body[at - 1]!, body[at + 1]!);
     if (!pair) return;
-    const { first, next, probe, key } = pair;
+    const { first, next, key } = pair;
     const kinds = b.kindsOf(next.recv);
     if (!kinds.includes("object")) return;
     // A snapshot read on a polymorphic receiver can leave a full type
@@ -115,7 +115,7 @@ export function loopReadPairs(b: MemberAccessBuilders, isLoopIndex: (key: IrValu
         if (shared) return [sharedMemberCall(read, "get", [recv, key], result)];
         // Both keys reload a numeric slot. Repeat the full Get on a miss,
         // including the TypedArray path, without probing dense storage again.
-        if (probe === "js.object.dense-element")
+        if (first.kind === "dyn.member_get")
           return computedMemberAccess(b, { instr: read, recv, key, mode: { kind: "read", denseMiss: true } }, result);
       }
       return lower({ ...read, result });
@@ -125,7 +125,10 @@ export function loopReadPairs(b: MemberAccessBuilders, isLoopIndex: (key: IrValu
       if (shared) expansions.set(next, () => fallback(next)(next.result!));
       return;
     }
-    const { check, answer, miss } = readProbe(b, probe, next.recv, key);
+    const { check, answer, miss } =
+      first.kind === "dyn.member_get"
+        ? denseProbe(b, next, next.recv, key)
+        : readProbe(b, "js.object.try-read-own-data", next.recv, key);
     for (const read of [first, next]) {
       expansions.set(read, () => {
         const guarded =

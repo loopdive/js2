@@ -6,7 +6,7 @@ import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-it.each([undefined, "number-equal"] as const)("forwards only to an AnyString comparator (%s)", (numberEquality) => {
+it.each(["same-value", "number-equal"] as const)("forwards only to an AnyString comparator (%s)", (numberEquality) => {
   const calls = (stringInputs?: "any") => {
     const body = buildObjectSameValueBody({
       numberEquality,
