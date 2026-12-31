@@ -47,7 +47,7 @@ const LEAST_GROWTH = { call: 1 << 22, loop: 1 << 20 } as const;
  * adds up. Any other function may have built what the program goes on using, and copying that takes nearly as long as
  * building it, so only much memory is worth it. A function around it sees what several have left.
  */
-const LEAST_AT_END = { "collects in recursion": 1 << 20, collects: 1 << 25 } as const;
+const LEAST_AT_END = { "collects in recursion": 1 << 20, collects: 1 << 24 } as const;
 /** A loop's limit may stay as high as this, however small the heap is. */
 const SAFE_LIMIT = 1 << 30;
 /**

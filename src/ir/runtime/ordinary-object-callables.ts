@@ -91,6 +91,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-unshift-one": declaration("js.object.try-array-unshift-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#10025) Whether the elements of one dense array went behind the last element of another at once.
   "js.object.try-append-range": declaration(
     "js.object.try-append-range",

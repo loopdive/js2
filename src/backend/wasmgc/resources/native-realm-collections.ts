@@ -134,6 +134,20 @@ export function reserveNativeRealmCollections(
 }
 export type NativeRealmCollections = ReturnType<typeof reserveNativeRealmCollections>;
 
+/** Pair each reserved size reader with the getter object from this realm. */
+export function collectionSizeSlots(
+  tx: PhysicalModuleReservations,
+  kernel: NativeBuiltinFunctionReservations,
+  collections: NativeRealmCollections,
+) {
+  return Object.entries(collections.algorithms).flatMap(([id, reader]) => {
+    const entry = kernel.entries.find((item) => item.id === id);
+    return entry
+      ? [{ type: entry.type.typeIndex, singleton: tx.physicalIndex(entry.singleton), read: tx.physicalIndex(reader) }]
+      : [];
+  });
+}
+
 /** What the storage rows read of the source objects' dependencies. */
 export interface CollectionStorageDependencies {
   /** Where the realm stores keyed collections. */

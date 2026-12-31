@@ -14,7 +14,7 @@ interface AgentWaiters {
 const { waitAsync, notify } = Atomics as unknown as AgentWaiters;
 const { apply } = Reflect;
 const LONGEST_DELAY = 2 ** 31 - 1;
-/** The delay of `setImmediate`: due before any other timer that starts now, and after the jobs, which need no time. */
+/** The shortest wait: due before any other timer that starts now, and after the jobs, which need no time. */
 const AT_ONCE = 2 ** -10;
 
 /** The number of active timers that keep the program running: without one it ends, whatever other timers it has. */
@@ -70,8 +70,9 @@ class Timeout {
     notify(this.place, 0);
   }
 
+  /** (#10682) A timer that became due meanwhile fires at once: nothing sleeps for it. */
   resume(): void {
-    this.wait(Math.max(this.deadline - __js2wasm_agent_time(), 1));
+    this.wait(Math.max(this.deadline - __js2wasm_agent_time(), AT_ONCE));
   }
 
   refresh(): this {

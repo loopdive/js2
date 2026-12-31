@@ -435,6 +435,53 @@ it("#10644 preserves collection receivers and own indices in linear memory", asy
   );
 }, 180_000);
 
+const sizeReads =
+  setup +
+  `
+function showSize(o) { out += String(o.size) + ";"; }
+var map = new Map(), set = new Set();
+for (var j = 0; j < ${reads}; j++) {
+  map.set(j, 1); set.add(j % 3);
+  showSize(map); showSize(set);
+}
+map.delete(1); set.clear();
+showSize(map); showSize(set);
+Object.defineProperty(map, "size", {value: 42, configurable: true});
+showSize(map);
+delete map.size;
+showSize(map);
+var saved = Object.getOwnPropertyDescriptor(Map.prototype, "size");
+var other = Object.getOwnPropertyDescriptor(Set.prototype, "size");
+Object.defineProperty(Map.prototype, "size", other);
+try { showSize(map); } catch (e) { out += e instanceof TypeError; }
+Object.defineProperty(Map.prototype, "size", {
+  configurable: true, get() { calls++; return this === map ? 37 : -1; }
+});
+showSize(map);
+out += calls + ";";
+delete Map.prototype.size;
+showSize(map);
+Object.defineProperty(Map.prototype, "size", saved);
+showSize(map);
+Object.setPrototypeOf(set, {size: 17});
+showSize(set);
+showSize(a);`;
+
+it("#10680 reads live collection sizes directly and checks the getter and receiver", async () => {
+  const { mod, count } = await measuredReads(sizeReads, {
+    method: /^__read_collection_method$/,
+    slow: /^__module_cold_chunk_wide_key$/,
+    size: /^__realm_(?:Map|Set)_size$/,
+  });
+  expect(count("method")).toBeGreaterThanOrEqual(2 * reads);
+  expect(count("size")).toBeGreaterThanOrEqual(2 * reads);
+  checkHintMiss(mod, "size", count("slow") + 2 * reads);
+}, 180_000);
+
+it("#10680 observes collection size edits in linear memory", async () => {
+  await agreesWithNode(sizeReads, true, { ...runnerOptions(), target: "linear", backend: "linear" }, freshRealmOut);
+}, 180_000);
+
 it("uses the profile only to rank eligible keys and ignores invalid rankings", () => {
   const keys = new Map([
     [0, { place: 0, name: "ordinary", read: 10, write: 1 }],

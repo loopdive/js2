@@ -4,6 +4,9 @@ import type { PythonPosition } from "../diagnostics.js";
 import type { Annotation, Expression, ExpressionOf, Node, Statement } from "../syntax.js";
 import type { Dynamic, LaterList, Scalar, ScalarType } from "./values.js";
 
+/** The module that the kernels are in for the residual program. */
+export const KERNELS = "_kernels";
+
 type Unplaced<T> = T extends Node ? Omit<T, "position"> : never;
 
 type Keywords = ExpressionOf<"call">["keywords"];
@@ -72,9 +75,9 @@ export class Residual {
     return this.make({ kind: "call", callee: this.make({ kind: "attribute", object, name }), args, keywords });
   }
 
-  /** Whether it calls the module `name`. */
-  uses(name: string): boolean {
-    return this.imports.has(name);
+  /** C entry points reached by the program, before addresses are assigned. */
+  get kernelNames(): string[] {
+    return [...(this.imports.get(KERNELS)?.keys() ?? [])];
   }
 
   call(name: string, args: readonly Expression[]): Expression {
@@ -112,10 +115,30 @@ export class Residual {
     this.emit({ kind: "assign", target: this.of(variable), annotation, value });
   }
 
+  // Track only immutable clock temporaries. Dividing a finite clock by
+  // a positive integer cannot introduce NaN or infinity before int().
+  private readonly finiteClocks = new Set<string>();
+
+  isFiniteClock(expression: Expression | undefined): boolean {
+    return expression?.kind === "name" && this.finiteClocks.has(expression.name);
+  }
+
   /** A new variable with the value of `expression`. */
   hold(type: ScalarType, expression: Expression): Dynamic {
     const variable = this.fresh(type);
     this.assign(variable, expression);
+    if (
+      type === "float" &&
+      ((expression.kind === "call" &&
+        expression.callee.kind === "name" &&
+        ["kernel_time", "kernel_perf_counter"].includes(expression.callee.name)) ||
+        (expression.kind === "arithmetic" &&
+          ["/", "//", "%"].includes(expression.operator) &&
+          expression.right.kind === "int" &&
+          expression.right.value > 0 &&
+          this.isFiniteClock(expression.left)))
+    )
+      this.finiteClocks.add(variable.name);
     return variable;
   }
 

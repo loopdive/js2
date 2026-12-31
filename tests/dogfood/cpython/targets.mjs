@@ -1,25 +1,26 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { spawnSync } from "node:child_process";
+import { memoryBytes } from "./report.mjs";
 import { REQUEST_BYTES } from "./snapshot.mjs";
 import { wasmProgram } from "./wasm-workers.mjs";
 
-const check = (name) => {
-  if (name.length >= REQUEST_BYTES || (name && !/^test\.test_\w+(?:\.\w+)*$/.test(name)))
-    throw new Error("Invalid test module");
-};
+/** Both hosts write the same NUL-padded ASCII request. Discovery has an empty name. */
+export function testRequest(name, memlimit) {
+  if (name && !/^test\.test_\w+(?:\.\w+)*$/.test(name)) throw new Error("Invalid test module");
+  memoryBytes(memlimit);
+  const request = memlimit === undefined ? name : name + ":" + memlimit;
+  if (request.length >= REQUEST_BYTES) throw new Error("CPython request too long");
+  return request;
+}
 
 export function wasmRunner({ binary, address }, timeout) {
   const run = wasmProgram(binary);
-  return async (name) => {
-    check(name);
-    return run(address, name, timeout);
-  };
+  return async (name, memlimit) => run(address, testRequest(name, memlimit), timeout);
 }
 
 export function nativeRunner(file, timeout) {
-  return (name) => {
-    check(name);
-    const result = spawnSync(file, [name], {
+  return (name, memlimit) => {
+    const result = spawnSync(file, [testRequest(name, memlimit)], {
       encoding: "utf8",
       timeout,
       killSignal: "SIGKILL",
