@@ -12,6 +12,7 @@ import type { OptionalType } from "./optionals.js";
 import type { UnionType } from "./unions.js";
 import type { DictType, ViewType } from "./dictionaries.js";
 import type { LambdaType } from "./lambda-type.js";
+import type { DequeType } from "./deques.js";
 import type { SetType } from "./sets.js";
 import type { TupleType } from "./tuples.js";
 
@@ -36,6 +37,7 @@ export type ValueType =
   | UnionType
   | DictType
   | SetType
+  | DequeType
   | ViewType
   | ObjectType
   | IntegerType

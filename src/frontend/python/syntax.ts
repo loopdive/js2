@@ -145,13 +145,16 @@ export interface ComprehensionClause {
 
 export type ExpressionOf<K extends Expression["kind"]> = Extract<Expression, { readonly kind: K }>;
 
-export type Annotation = Node &
-  (
+export type Annotation = Node & {
+  /** What an import has to give a meaning: `Optional`, `deque`, `typing.List`. */
+  readonly imported?: string;
+} & (
     | { readonly kind: "name"; readonly name: string }
     | { readonly kind: "none" }
     | { readonly kind: "list"; readonly element: Annotation }
     /** `isLong`: `tuple[X, ...]`, with any number of the only element. */
     | { readonly kind: "tuple"; readonly elements: readonly Annotation[]; readonly isLong?: boolean }
+    | { readonly kind: "deque"; readonly element: Annotation }
     /** `Iterator[X]`, `Iterable[X]` or `Generator[X, None, None]`, by the `name` of the class. */
     | { readonly kind: "iterator"; readonly name: string; readonly element: Annotation }
     | { readonly kind: "set"; readonly name: "set" | "frozenset"; readonly element: Annotation }

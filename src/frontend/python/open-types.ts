@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The types of lists, dictionaries and sets that start empty. What the program puts into one says which type its
+ * The types of lists, dictionaries, sets and deques that start empty. What the program puts into one says which type its
  * elements have, and the program is translated again with that knowledge (`objects/knowledge.ts`). Until then an
  * element is of an `OpenType`, which stands for the type of the first value that comes there.
  */

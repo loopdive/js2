@@ -6,6 +6,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { elementAt, withinLength } from "./containers.js";
 import { derived } from "./derived.js";
 import { dictIterator } from "./dictionaries.js";
+import { dequeIterator } from "./deques.js";
 import { refuse } from "./diagnostics.js";
 import { type Bound, meet } from "./known.js";
 import { advance, current, elementOf, isIteratorValue } from "./iterators.js";
@@ -62,7 +63,7 @@ export function iterableOf(body: PythonBody, given: PythonValue, at: Node): Pyth
   if (hasAny(value)) return askAny(body, "_iterate", [value], at);
   if (isTupleValue(value)) return listOfTuple(body, value, at);
   if (isLongTupleValue(value)) return elementsIn(value);
-  return dictIterator(body, value, at) ?? setIterator(body, value, at) ?? value;
+  return dictIterator(body, value, at) ?? setIterator(body, value, at) ?? dequeIterator(body, value, at) ?? value;
 }
 
 function forValues(body: PythonBody, given: PythonValue, at: Node, iteration: Iteration): void {
