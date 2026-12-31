@@ -6,13 +6,15 @@ import { raise } from "./errors.js";
 import type { Heap } from "./heap.js";
 import type { Evaluator } from "./evaluator.js";
 import { reprOf } from "./text.js";
-import { DictObject, isNumber, isType, str, typeName, type Value } from "./values.js";
+import { float, DictObject, isNumber, str, typeName, type Value } from "./values.js";
 
 /** In front of the names that are no texts of the program. */
 const MARK = "\0";
 
 /** The name of a key among the cells of a dict: equal keys have the same. That of a text is the text, as for attributes. */
 export function keyName(key: Value, at: Node): string {
+  if (key.kind === "instance" && key.strValue && !key.type.find("__eq__") && !key.type.find("__hash__"))
+    key = key.strValue;
   if (key.kind === "str" && !key.value.startsWith(MARK)) return key.value;
   return MARK + markedName(key, at);
 }
@@ -26,12 +28,27 @@ export const memberName = (key: Value, at: Node): string =>
   key.kind === "set" ? MARK + frozenName(key) : keyName(key, at);
 
 function markedName(key: Value, at: Node): string {
+  if (key.kind === "instance" && key.scalarValue && !key.type.find("__eq__") && !key.type.find("__hash__"))
+    return markedName(key.scalarValue, at);
   switch (key.kind) {
+    case "generic":
+      return (
+        (key.unpacked ? "*generic " : "generic ") + packed([key.origin, ...key.args].map((arg) => keyName(arg, at)))
+      );
+    case "annotation":
+      return key.union ? "union " + packed(key.union.map((arg) => keyName(arg, at))) : identityOf(key);
     case "builtin":
-      return isType(key) ? identityOf(key) : refuse("a builtin function as a key is not supported", at);
-    case "int":
+      return key.self ? "builtin " + packed([identityOf(key.self), key.name]) : identityOf(key);
+    case "complex":
+      if (Number.isNaN(key.real) || Number.isNaN(key.imag)) return identityOf(key);
+      return key.imag === 0 ? markedName(float(key.real), at) : `complex ${key.real} ${key.imag}`;
+    case "wide":
+      return `number ${key.value}`;
     case "float":
+    case "int":
     case "bool":
+      if (key.kind === "float" && Number.isInteger(key.value) && !Number.isSafeInteger(key.value))
+        return `number ${BigInt(key.value)}`;
       return Number.isNaN(key.value) ? identityOf(key) : `number ${Number(key.value)}`;
     case "memoryview":
       if (!key.check(at).readOnly) return raise("ValueError", "cannot hash writable memoryview object", at);
@@ -59,6 +76,7 @@ function markedName(key: Value, at: Node): string {
     case "class":
     case "function":
       return identityOf(key);
+    case "cell":
     case "bytearray":
     case "list":
     case "dict":
@@ -86,7 +104,7 @@ function identityOf(object: object): string {
 /** `dict[key] = value`: an equal key that is there already stays. With `heap` for a dict that others can hold. */
 export function enter(dict: DictObject, key: Value, value: Value, at: Node, heap?: Heap): void {
   const name = keyName(key, at);
-  if (name.startsWith(MARK) && !dict.cells.has(name)) dict.keys.set(name, key);
+  if (!dict.cells.has(name)) dict.keys.set(name, key);
   if (heap) heap.set(dict.cells, name, value);
   else dict.cells.set(name, value);
 }

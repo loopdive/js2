@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
+import { testRequest } from "./dogfood/cpython/targets.mjs";
 import { measure, selection, summary } from "./dogfood/cpython/report.mjs";
 import { readLibrary, testRuntime, VERSION } from "./dogfood/cpython/snapshot.mjs";
 
@@ -22,6 +23,28 @@ const report = (changes = {}) =>
 const measured = (changes = {}) => measure(() => report(changes), name);
 
 describe("#10323 CPython coverage", () => {
+  it("uses the same bounded request for both embedded targets", () => {
+    expect(testRequest(name)).toBe(name);
+    expect(testRequest("", "2G")).toBe(":2G");
+    expect(testRequest(name, "2.5GB")).toBe(name + ":2.5GB");
+    expect(() => testRequest(name + ":2G")).toThrow("Invalid test module");
+    for (const limit of ["", "2", "1G", "2G:3G", "2G\n", "x", "-1K"])
+      expect(() => testRequest(name, limit)).toThrow("limit");
+    expect(() => testRequest("test.test_" + "x".repeat(243), "2G")).toThrow("too long");
+  });
+  it("only credits a run that applied the requested CPython memory setting", async () => {
+    const row = { memlimit: "2G", memoryBytes: 2 ** 31 };
+    expect((await measure(() => report(row), name, "2G")).status).toBe("passed");
+    for (const changes of [
+      {},
+      { memlimit: "2G" },
+      { ...row, memlimit: "3G" },
+      { ...row, memoryBytes: 0 },
+      { ...row, memoryBytes: 2 ** 32 },
+    ]) {
+      expect((await measure(() => report(changes), name, "2G")).status).toBe("runner-error");
+    }
+  });
   it("#10334 keeps the standard runtime free of C test extensions and their extra exports", () => {
     const { binary, extensions } = testRuntime();
     expect(extensions.size).toBe(0);

@@ -31,6 +31,7 @@ import {
   type Places,
   int,
   isSame,
+  isComplex,
   isScalar,
   type Range,
   type Scalar,
@@ -182,6 +183,7 @@ function passesFrom(
   copies: number,
 ): Completion {
   const { heap, residual } = run;
+  const commitLists = heap.listHistory();
   for (; index < MAX_PASSES; index++) {
     const pass = next(index);
     if (!pass) return undefined;
@@ -212,6 +214,7 @@ function passesFrom(
       if (tried.code.length) copies++;
       if (tried.error) throw tried.error;
     }
+    commitLists(mark);
     if (copies > MAX_COPIES) refuse("a loop that runs at compile time leaves too much code", at);
     const { end } = tried;
     if (isMixed(end)) {
@@ -415,7 +418,8 @@ function startWithPlaceholders(heads: Head[], first: readonly Change[]): boolean
   return found.length > 0;
 }
 
-const isPlain = (value: Value): boolean => isScalar(value) || (value.kind === "tuple" && value.items.every(isPlain));
+const isPlain = (value: Value): boolean =>
+  isComplex(value) || isScalar(value) || (value.kind === "tuple" && value.items.every(isPlain));
 
 /** How `pass` ends; undefined if control does not get behind it: then its code ends with the exception. */
 function reachesEnd(run: Evaluator, pass: Pass): { readonly end: Completion } | undefined {

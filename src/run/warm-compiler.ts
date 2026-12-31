@@ -8,13 +8,13 @@
  * no free one starts another, so there are never more than there were calls at the same time.
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { readdirSync, renameSync, rmSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deserialize, serialize, setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
+import { executableKey, privateFolder } from "./private-folder.js";
 import { type Build, type BuildRequest, type BuildSupplies, buildProgram } from "./run-program.js";
 
 const MB = 1024 * 1024;
@@ -27,20 +27,8 @@ const HEAP_TO_CLEAN = 256 * MB;
 const MOST_MEMORY = 900 * MB;
 
 /** The sockets of this user's compilers that were started this way: an older build must not answer for a newer one. */
-function socketFolder(serveArguments: readonly string[]): string {
-  if (!process.getuid) throw new Error("a compiler in the background needs Linux or macOS");
-  const user = process.getuid();
-  const { size, mtimeMs } = statSync(process.execPath);
-  const started = JSON.stringify([process.execPath, size, mtimeMs, ...serveArguments]);
-  const key = createHash("sha256").update(started).digest("hex").slice(0, 12);
-  const folder = join(tmpdir(), `js2-${user}-${key}`);
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  // The folder for temporary files is open to all users, and what answers here is run.
-  const found = lstatSync(folder);
-  if (!found.isDirectory() || found.uid !== user || (found.mode & 0o077) !== 0)
-    throw new Error(`${folder} is not private to this user`);
-  return folder;
-}
+const socketFolder = (serveArguments: readonly string[]): string =>
+  privateFolder(join(tmpdir(), `js2-${process.getuid?.()}-${executableKey(...serveArguments).slice(0, 12)}`));
 
 interface RemoteRequest extends BuildRequest {
   /** Where the call was made: `file` can be relative to it. */

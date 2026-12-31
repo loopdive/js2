@@ -1,0 +1,7 @@
+# Optional regression fixtures, installed only in a dedicated CPython test prefix.
+# Lib/test/test_zoneinfo/data/zoneinfo_data.json uses IANA 2020a.
+tzdata==2020.1 --hash=sha256:02aa27fe896fbd4d3b530fa1c8a28602dfd890b0c1c8710f3911167c18d4b7ba
+# Tools/requirements-hypothesis.txt in CPython 3.14.6 and its dependencies.
+hypothesis==6.135.26 --hash=sha256:fa237cbe2ae2c31d65f7230dcb866139ace635dcfec6c30dddf25974dd8ff4b9
+attrs==26.1.0 --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
+sortedcontainers==2.4.0 --hash=sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0

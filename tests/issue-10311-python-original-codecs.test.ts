@@ -116,12 +116,12 @@ memoryview: underlying buffer is not C-contiguous
   });
   it("refuses unsupported operations before a different codec can be selected", () => {
     expect(() =>
-      build("import codecs\ncodecs.register(lambda name: codecs.lookup('ascii'))\nprint(codecs.lookup('UTF-16').name)"),
+      build("import codecs\ncodecs.register(lambda name: codecs.lookup('ascii'))\nprint(codecs.lookup('UTF-7').name)"),
     ).toThrow("not supplied");
     expect(() => build("import codecs\ncodecs.charmap_decode(b'ab','strict',{97:0xd800,98:0xdc00})")).toThrow(
       "half of a character",
     );
-    expect(() => build("import codecs\ncodecs.utf_16_encode('x')")).toThrow("not supported");
+    expect(() => build("import codecs\ncodecs.utf_7_encode('x')")).toThrow("not supported");
     expect(() => build("b'\\xff'.decode('utf8','custom')")).toThrow("unsupported codec error handler");
     expect(() => build("__import__('../x')")).toThrow("absolute module name");
   });
