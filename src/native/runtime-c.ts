@@ -33,6 +33,8 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 #define INLINE static inline __attribute__((always_inline, unused))
 #define COLD static __attribute__((cold, noinline, unused))
+#define THREADED ${threaded ? 1 : 0}
+#define PER_THREAD ${threaded ? "_Thread_local" : ""}
 
 /* Why a program stops, for faults that the system reports. */
 COLD __attribute__((noreturn)) void trap(const char *reason);

@@ -4,6 +4,7 @@
  * F's struct, and a member access of an instance reads or writes its slot (`sealed-members.ts`). Outside these modules
  * an instance is a dynamic value and a field a number, a Boolean, a string or a dynamic value (`sealed-values.ts`).
  */
+import { propertySlot } from "../../shared/contracts/property-slots.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
@@ -15,6 +16,7 @@ import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
+import type { GeneralConstructionSite } from "./general-constructions.js";
 import { joinArrays, joinsLists } from "./proven-array-copies.js";
 import { iteratedArray, provenElements } from "./proven-array-iteration.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
@@ -47,14 +49,7 @@ import {
   SealedMember,
 } from "./sealed-members.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
-import {
-  BOOLEAN,
-  slotOf,
-  type SealedShape,
-  type SealedShapes,
-  type SealedSlot,
-  type SlotStorage,
-} from "./sealed-shapes.js";
+import { BOOLEAN, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
 /** What a slot holds before the constructor's body runs. Only a slot that can be read before its store has a say. */
@@ -119,7 +114,7 @@ export function allocateSealedInstance(
   const make = () => firstInstance(builder, { ...site, isTemporary: false }, readPrototype(), NO_CONTENTS);
   const isThere = (value: IrValueId) => builder.emitClassInstanceOf(value, shape);
   const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
-  const own = new Map([...given].map(([key, content]) => [slotOf(key), content]));
+  const own = new Map([...given].map(([key, content]) => [propertySlot(key), content]));
   const contents = shape.fields.map(({ name, type }) => own.get(name) ?? builder.emitClassGet(model, name, type));
   return builder.emitBox(builder.emitClassNew(shape, contents, site.isTemporary), irDynamic());
 }
@@ -188,6 +183,7 @@ export interface SealedSites {
   numericOf(expr: ts.Expression): "number" | "optional" | undefined;
   constantOf: SealedView["constantOf"];
   isInitialized: SealedView["isInitialized"];
+  readonly callees: SealedView["callees"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
   /**
@@ -211,6 +207,7 @@ export interface SealedSites {
   ): SlotStorage | undefined;
   /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
   construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
+  generalConstruction(expr: ts.NewExpression): GeneralConstructionSite | undefined;
   readonly instanceTest: SealedInstanceTestLowering;
   /** (#10028) */
   readonly typedArrays: TypedArrayStructs;
@@ -235,12 +232,17 @@ export function sealedSites(
   const lowerCall = sealedCallLowering(facts.calls, shapes, bodies, (access, builder, receiver) =>
     new SealedMember(accesses.get(access)!, shapes, homes, bodies).present().read(builder, receiver),
   );
+  /** Whether the read runs no code. */
+  const isSlotRead = (node: ts.Node): boolean => {
+    const { hasOtherReceivers = true, getters } = accesses.get(node) ?? {};
+    return !hasOtherReceivers && getters?.size === 0;
+  };
   const member = (node: ts.Node): MemberSite | undefined => {
     const access = accesses.get(node);
     if (access) return new SealedMember(access, shapes, homes, bodies);
     if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
     const array = arrays.accesses.get(node);
-    if (array) return new ProvenArrayMember(node, array, shapes);
+    if (array) return new ProvenArrayMember(node, array, shapes, isSlotRead);
     if (facts.indexed.has(node)) return new IndexedInstance(shapes.header);
     const property = facts.keptReads.get(node);
     const home = property && homes.property(property);
@@ -296,6 +298,7 @@ export function sealedSites(
     },
     constantOf: facts.constantOf,
     isInitialized: facts.isInitialized,
+    callees: facts.callees,
     numericOf(expr) {
       const { kind, nullable } = facts.typeOf(expr);
       if (kind !== "int32" && kind !== "number") return undefined;
@@ -327,6 +330,11 @@ export function sealedSites(
         body && ((builder, instance, given) => runBody(builder, body, instance, given));
       const prototypeHome = homes.prototype(maker);
       return { ...shapes.of.get(maker)!, prototypeHome, run, ...rest };
+    },
+    generalConstruction(node) {
+      const callable = facts.generalConstructions.get(node);
+      const prototypeHome = callable && homes.prototype(callable.fn);
+      return prototypeHome && { body: bodies.get(callable)!, prototypeHome };
     },
   };
 }

@@ -23,10 +23,21 @@ import {
   Reason,
   type Type,
 } from "../known.js";
+import { textOfNames } from "../listed-names.js";
 import type { Machine } from "../machine.js";
-import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key, UNKNOWN_KEYS } from "../objects.js";
+import {
+  type AbstractObject,
+  type Accessor,
+  ANY,
+  argument,
+  type Arguments,
+  argumentsFrom,
+  type Key,
+  oneObject,
+  UNKNOWN_KEYS,
+} from "../objects.js";
 import { sharedIn } from "../provenance.js";
-import { isNoFunction } from "../conversions.js";
+import { hasLayout } from "../conversions.js";
 import { ownDefinitions } from "../own-definitions.js";
 import { canNameSlot } from "../property-values.js";
 import { type Call, first, itself, type Row } from "./calls.js";
@@ -51,37 +62,44 @@ function property(call: Call, key: Key, self?: Known): Known {
   );
 }
 
+/** The property that a define gives `target`. By `moment`, that is there for certain, should it be an accessor. */
+interface Defined {
+  readonly target: Known;
+  readonly key: Key;
+  readonly moment: number;
+}
+
+/** They throw where they cannot define the property. `Reflect.defineProperty` does not. */
+const DEFINES = ["Object.defineProperty", "Object.defineProperties", "Object.create"] as const;
+
+/** When the call has defined what it defines for certain, in one object. */
+function momentOf({ at, in: { machine } }: Call, target: Known): number {
+  const isDefine = DEFINES.some((path) => machine.functions.isOnlyCallee(at, path));
+  const isCertain = isDefine && oneObject(present(target)) && machine.runByStartUp(at) === "certain";
+  return isCertain ? machine.clock.stores : AFTER_THE_FILE;
+}
+
+const offersAbove = (object: AbstractObject, name: string): boolean =>
+  [...object.chain()].some((each) => each.offers(name));
+
 /**
- * Whether a define gives `type` a property as a store does: a function, whose text nothing reads, any, and (#9702) an
- * object that has none by itself one that the file names.
+ * Whether a define gives `type` a property as a store does: a function, whose text nothing reads, and the prototype that
+ * it starts with, any, and (#9702) an object that has none by itself one that the file names.
  */
 const getsAsProperty = (type: Type, key: Key): boolean =>
-  !isNoFunction(type) ||
+  !hasLayout(type) ||
   (typeof type !== "string" && !type.isIterable && !type.isBuiltIn && typeof key === "string" && canNameSlot(key));
 
-/** `moment`: when the property is there for certain, should the descriptor have nothing but accessors. */
-function defineProperty(
-  { at, in: { machine } }: Call,
-  target: Known,
-  key: Key,
-  descriptor: Known,
-  moment = AFTER_THE_FILE,
-): void {
-  machine.list(
-    join(
-      keep(target, (type) => !getsAsProperty(type, key)),
-      descriptor,
-    ),
-    "use by a define",
-    at,
-  );
+function defineProperty({ at, in: { machine } }: Call, { target, key, moment }: Defined, descriptor: Known): void {
+  const others = keep(target, (type) => !getsAsProperty(type, key));
+  machine.list(join(others, descriptor), "use by a define", at);
   // A getter of the descriptor runs.
   for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
   machine.define(target, key, machine.stored(descriptor, "value", at));
   const given = ACCESSORS.map((accessor) => machine.read(descriptor, accessor, at));
-  const isStored = ACCESSORS.map((accessor) => !isNothing(machine.stored(descriptor, accessor, at)));
-  const isCertain =
-    isStored.includes(true) && !given.some(({ types }, index) => isStored[index] && [...types].some(isNullish));
+  // `undefined` takes away the accessor that was there.
+  const named = given.filter((_, index) => objectsOf(descriptor).some((each) => offersAbove(each, ACCESSORS[index]!)));
+  const isCertain = named.length > 0 && !named.some(({ types, open }) => open || [...types].some(isNullish));
   for (const object of machine.outside.changed(target, key))
     if (typeof key !== "string") object.freeze();
     else {
@@ -92,23 +110,16 @@ function defineProperty(
   ACCESSORS.forEach((accessor, index) => machine.defineAccessor(target, key, accessor, present(given[index]!), at));
 }
 
-/** When the call has defined the property for certain. `Reflect.defineProperty` can fail without a throw. */
-function momentOf(path: string, call: Call, keys: readonly Key[]): number {
-  if (path !== "Object.defineProperty") return AFTER_THE_FILE;
-  const { machine } = call.in;
-  const { types, open } = first(call);
-  const [object, ...others] = types;
-  const isOne = !open && others.length === 0 && typeof object === "object" && object.origin.isOnlyOne();
-  const isRun =
-    keys.length === 1 && call.in.isCalledDirectly(path, call) && machine.runByStartUp(call.at) === "certain";
-  return isOne && isRun ? machine.clock.stores : AFTER_THE_FILE;
-}
-
 function defineAll(call: Call, target: Known, descriptors: Known): void {
+  const moment = momentOf(call, target);
+  const one = oneObject(descriptors);
   for (const object of objectsOf(descriptors))
-    for (const key of object.names() ?? UNKNOWN_KEYS)
-      defineProperty(call, target, key, call.in.machine.read(only(object), key, call.at));
-  if (descriptors.open) defineProperty(call, target, ANY, openPart(descriptors));
+    for (const key of call.in.keysFrom(object)) {
+      const isCertain = object === one && typeof key === "string" && object.isAlways(key) && !object.isFixed(key);
+      const defined: Defined = { target, key, moment: isCertain ? moment : AFTER_THE_FILE };
+      defineProperty(call, defined, call.in.machine.read(only(object), key, call.at));
+    }
+  if (descriptors.open) defineProperty(call, { target, key: ANY, moment: AFTER_THE_FILE }, openPart(descriptors));
 }
 
 /** (#9664) What the statement of a constructor gives its object. */
@@ -139,9 +150,10 @@ const defineOne =
   (path: string, result: (call: Call) => Known) =>
   (call: Call): Known => {
     const { machine } = call.in;
+    const target = first(call);
     const keys = keysOf(path, call, 1);
-    const moment = momentOf(path, call, keys);
-    for (const key of keys) defineProperty(call, first(call), machine.ownKey(key), argument(call.args, 2), moment);
+    const moment = keys.length === 1 ? momentOf(call, target) : AFTER_THE_FILE;
+    for (const key of keys) defineProperty(call, { target, key: machine.ownKey(key), moment }, argument(call.args, 2));
     return result(call);
   };
 
@@ -203,7 +215,7 @@ function descriptor(call: Call, keys: readonly Key[]): Known {
 }
 
 const ownValues = (call: Call): Known => call.in.machine.owned(first(call), ANY, call.at);
-const names: Row = (call) => call.in.array(call.at, STRING);
+const names = (call: Call, isAll?: boolean): Known => textOfNames(first(call), call.in.machine, isAll);
 
 /** Later stores can fail. */
 const freeze = (call: Call): Known => {
@@ -304,16 +316,17 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Object.getOwnPropertyDescriptors": (call) => {
     const made = only(call.in.object(call.at, "descriptors"));
+    call.in.machine.leadingKeys.lose(names(call, true));
     for (const key of UNKNOWN_KEYS) call.in.machine.define(made, key, descriptor(call, [key]));
     return made;
   },
   "Object.getPrototypeOf": getPrototype,
   "Object.setPrototypeOf": setPrototype(first),
-  "Object.keys": names,
-  "Object.getOwnPropertyNames": names,
+  "Object.keys": (call) => call.in.array(call.at, names(call)),
+  "Object.getOwnPropertyNames": (call) => call.in.array(call.at, names(call, true)),
   "Object.getOwnPropertySymbols": (call) => call.in.array(call.at, only("symbol")),
   "Object.values": (call) => call.in.array(call.at, ownValues(call)),
-  "Object.entries": (call) => call.in.array(call.at, call.in.pair(call.at, STRING, ownValues(call))),
+  "Object.entries": (call) => call.in.array(call.at, call.in.pair(call.at, names(call), ownValues(call))),
   "Object.fromEntries": (call) => {
     const { machine } = call.in;
     const made = only(call.in.object(call.at, "from entries"));
@@ -339,7 +352,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     return join(...keys.map((key) => property(call, key, call.args.listed[2])));
   },
   "Reflect.getPrototypeOf": getPrototype,
-  "Reflect.ownKeys": (call) => call.in.array(call.at, only("string", "symbol")),
+  "Reflect.ownKeys": (call) => call.in.array(call.at, names(call, true), only("symbol")),
   "Reflect.set": (call) => {
     // The fourth argument gets the value instead.
     if (call.args.listed.length > 3 || call.args.more)
@@ -352,7 +365,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Reflect.setPrototypeOf": setPrototype(() => BOOLEAN),
   "JSON.parse": ({ args, at, in: { machine } }) => {
-    machine.parseJson();
+    machine.leadingKeys.parseJson();
     machine.outside.handOutLoose(argumentsFrom(args, 0));
     const revived = machine.call(
       argument(args, 1),

@@ -46,11 +46,11 @@ function regExpStart(
 /** A probe that never answers, for a realm that does not hold the protocol. */
 const noAnswer = (): NeutralFunction => ({ locals: [], body: [{ op: "i32.const", value: -1 }] });
 
-export function regExpTestBody(...operands: Parameters<typeof regExpStart>): NeutralFunction {
+export function regExpTestBody(isPlain: boolean, ...operands: Parameters<typeof regExpStart>): NeutralFunction {
   const [{ regexpMatch }] = operands;
   const start = regExpStart(...operands);
   if (!start || !regexpMatch?.match) return noAnswer();
-  return buildRegExpTestProbe({ ...start, match: regexpMatch.match.handle, indexed: regexpMatch.indexed });
+  return buildRegExpTestProbe({ ...start, isPlain, match: regexpMatch.match.handle, indexed: regexpMatch.indexed });
 }
 
 export function regExpStartBody(...operands: Parameters<typeof regExpStart>): NeutralFunction {

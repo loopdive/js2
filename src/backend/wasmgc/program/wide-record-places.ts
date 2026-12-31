@@ -130,11 +130,13 @@ export interface GeneralAccess {
   readonly ordinary: number;
 }
 
-/** A general operation whose last operand gives way to the place, where the key is a literal. */
+/** A general operation that gets the key's place as its last operand, where the key is a literal. */
 export interface PlacedAccess {
   readonly index: number;
   readonly withPlace: number;
   readonly kind: "read" | "write";
+  /** Whether the place stands for the operand behind the key. A probe has none: it only comes before a Get. */
+  readonly replacesLast: boolean;
   /** The row of the call's key, if its other operands are those that `withPlace` stands for. */
   keyOf(code: PackedCode, setKey: KeyRow): KeyRow;
   /** Whether `withPlace` takes a key with this text. */
@@ -233,7 +235,8 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
           continue;
         }
         const placed = placeOf(key, name);
-        placed[access.kind]++;
+        // The Get behind a probe counts for both.
+        if (access.replacesLast) placed[access.kind]++;
         if (access.kind === "write" && placed.numeric !== "f64") {
           // setKeyRows requires a one-row receiver after the value.
           const value = producer(row - 2);
@@ -242,7 +245,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
             else if (boxNumber !== undefined && calls(value, boxNumber)) placed.numeric = "f64";
           }
         }
-        out.pop();
+        if (access.replacesLast) out.pop();
         const call: NeutralInstr = { op: "call", funcIdx };
         out.push(globalGet(placed.place), atPosition(call, code.position(row)));
       }

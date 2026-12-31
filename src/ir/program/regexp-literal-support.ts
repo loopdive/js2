@@ -3,6 +3,7 @@ import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef, IrFunction, IrInstr, IrInstrRegExpLiteral, IrValueId } from "../core/nodes.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
+import { forgetManyAnswers } from "../analysis/function-answers.js";
 import { functionContents } from "../analysis/function-contents.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
@@ -15,46 +16,44 @@ export const regExpLiteralConstructor = ({ shared }: Pick<IrInstrRegExpLiteral, 
 
 type IrCall = Extract<IrInstr, { kind: "call" }>;
 
-const fail = (detail: string): never => {
+const fail: (detail: string) => never = (detail) => {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", "regexp literal support: " + detail);
 };
+
+/** The row of `table` that the only operand of `call` names. */
+function selectorOf(
+  call: IrCall,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  { rows }: CompiledRegExpLiteralTable,
+): number {
+  const definition = call.args.length === 1 ? definitions.get(call.args[0]!) : undefined;
+  if (definition?.kind !== "const" || definition.value.kind !== "i32") fail("unproved constructor selector");
+  const { value } = definition.value;
+  if (!Number.isSafeInteger(value) || value < 0 || value >= rows.length || !Object.hasOwn(rows, value) || !rows[value])
+    fail("selector outside the literal table");
+  return value;
+}
 
 function constructorSelectors(functions: readonly IrFunction[], table: CompiledRegExpLiteralTable): readonly number[] {
   if (table.kind !== "compiled" || !Array.isArray(table.rows) || !Array.isArray(table.selectors))
     fail("invalid table population");
   const selectors: number[] = [];
   for (const fn of functions) {
-    const calls: { readonly call: IrCall; readonly maker: IrFuncRef }[] = [];
+    forgetManyAnswers();
+    const calls: IrCall[] = [];
     for (const call of functionContents(fn).ofKind("call")) {
       if (call.target.binding.kind !== "intrinsic") continue;
       const maker = CONSTRUCTORS.get(call.target.binding.symbol);
-      if (maker) calls.push({ call, maker });
+      if (!maker) continue;
+      if (preparedIrDataMismatch(call.target, maker) !== undefined) fail("unproved constructor selector");
+      calls.push(call);
     }
     if (!calls.length) continue;
     const definitions = new Map<IrValueId, IrInstr>();
     forEachBodyInstruction(fn, (instruction) => {
       if (instruction.result !== null) definitions.set(instruction.result, instruction);
     });
-    for (const { call, maker } of calls) {
-      const definition = call.args.length === 1 ? definitions.get(call.args[0]!) : undefined;
-      if (
-        definition?.kind !== "const" ||
-        definition.value.kind !== "i32" ||
-        preparedIrDataMismatch(call.target, maker) !== undefined
-      )
-        fail("unproved constructor selector");
-      const value = (definition as Extract<IrInstr, { kind: "const" }>).value;
-      if (
-        value.kind !== "i32" ||
-        !Number.isSafeInteger(value.value) ||
-        value.value < 0 ||
-        value.value >= table.rows.length ||
-        !Object.hasOwn(table.rows, value.value) ||
-        !table.rows[value.value]
-      )
-        fail("selector outside the literal table");
-      selectors.push((value as { readonly value: number }).value);
-    }
+    for (const call of calls) selectors.push(selectorOf(call, definitions, table));
   }
   return selectors;
 }

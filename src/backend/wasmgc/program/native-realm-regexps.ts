@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { REGEXP_TEST_PROBES } from "../../../shared/contracts/regexp-test-probes.js";
 import type { NativeRealmDescription } from "../../../ir/program/native-realm-requirements.js";
 import type { reserveNativeObjectLayouts } from "../resources/native-object-layouts.js";
 import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
@@ -21,7 +22,7 @@ export function reserveRealmRegExps(
   const { key, intrinsics } = pack.requirements.description;
   const { literals: regexpLiterals, words } = pack.strings.regexp ?? {};
   const regexpUses = {
-    test: features.includes("js.object.regexp-match") || features.includes("js.object.try-regexp-test"),
+    test: features.some((feature) => feature === "js.object.regexp-match" || REGEXP_TEST_PROBES.has(feature)),
     exec: features.includes("js.object.regexp-exec"),
     split: features.includes("js.object.regexp-split"),
     replace: features.includes("js.object.regexp-replace"),
