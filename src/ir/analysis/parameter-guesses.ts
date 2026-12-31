@@ -262,3 +262,13 @@ function indexConditions(packed: PackedFunction): ReadonlySet<number> {
 /** The function of the program that `instr` calls. */
 export const calledUnit = (instr: IrInstr): IrUnitId | undefined =>
   instr.kind === "call" && instr.target.binding.kind === "unit" ? instr.target.binding.unitId : undefined;
+
+/** Whether `fn` has a direct call of a function that is one of those asked for. */
+export function calls(fn: IrFunction, isCallee: (unitId: IrUnitId) => boolean): boolean {
+  const packed = readingOf(fn);
+  for (const instr of packed.inOrder()) {
+    const callee = calledUnit(packed.sources[instr]!);
+    if (callee !== undefined && isCallee(callee)) return true;
+  }
+  return false;
+}

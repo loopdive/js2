@@ -17,13 +17,14 @@ interface UsualWork {
 /**
  * The instructions of `steps` that answer the same in each turn, and the branches with a rare arm whose test does. They
  * stay in the order of the turn, so what may fail is still behind the test of what it reads from. The answer of a
- * branch that is tested belongs to the turn, where the test is.
+ * branch that is tested belongs to the turn, where the test is. `changing` has the results that differ from turn to
+ * turn: the usual arm of a steady branch can give another one each time.
  */
 export function steadyStepsOf(
   steps: readonly IrInstr[],
   { parts, written, testsAnswer }: UsualWork,
   effects: Map<IrInstr, IrEffects>,
-): ReadonlySet<IrInstr> {
+): { readonly steady: ReadonlySet<IrInstr>; readonly changing: ReadonlySet<IrValueId> } {
   const definitions = new Map(steps.map((instr) => [instr.result!, instr]));
   const stored = parts
     .filter((instr) => !isBranch(instr))
@@ -46,5 +47,5 @@ export function steadyStepsOf(
     if (instr.result !== null && (isTest ? changing.has(value!) || testsAnswer(instr) : !isSteady))
       changing.add(instr.result);
   }
-  return steady;
+  return { steady, changing };
 }

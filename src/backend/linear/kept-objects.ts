@@ -6,12 +6,12 @@
 // a call allocates dies with it, and nobody has to look for what is still in use.
 
 import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
-import { someInstruction, walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import type { CallGraph, FunctionSet } from "./call-graph.js";
+import { type CodeFacts, factsOf } from "./code-facts.js";
 import type { DeclaredTypes } from "./declared-types.js";
 
 /** An instruction that puts references somewhere. */
@@ -28,7 +28,7 @@ export function keepsObjects(
   types: DeclaredTypes,
   calls: CallGraph,
 ): boolean {
-  const stores = program.functions.map(({ body }) => storesIn(body, program, types));
+  const stores = program.functions.map(({ body }) => storesOf(factsOf(body), program, types));
   const old = typesBeforeCall(program, types, stores.flat());
   const changesOld = new Set(types.objects().filter((into) => old.some((type) => types.isSubtype(type, into))));
   const stays = ({ into, creates }: Store): boolean => into === undefined || (!creates && changesOld.has(into));
@@ -37,41 +37,25 @@ export function keepsObjects(
     exports.some(({ desc }) => desc.kind === "func" && functions.has(physicalFunctionIndex(program, desc.index)));
   // Where no call throws, nothing calls the readers of what one threw.
   const calledOnly = program.exports.filter(({ name }) => !readsThrownValue(name));
-  const throwing = calls.reaching(
-    program.functions.flatMap(({ body }, index) => (someInstruction(body, ({ op }) => op === "throw") ? [index] : [])),
-  );
+  const throwing = calls.reachingWhere(({ throws }) => throws);
   return reachedBy(reaching, reachedBy(throwing, calledOnly) ? program.exports : calledOnly);
 }
 
-export function storesIn(
-  code: readonly NeutralInstr[],
+export function storesOf(
+  facts: CodeFacts,
   program: PhysicalModuleStorage<NeutralInstr>,
   types: DeclaredTypes,
 ): readonly Store[] {
-  const stores: Store[] = [];
-  const add = (into: number | undefined, values: readonly ValType[], creates = false): void => {
+  const store = (into: number | undefined, values: readonly ValType[], creates = false): Store[] => {
     const references = values.filter((type) => types.isReference(type));
-    if (references.length) stores.push({ into, creates, references });
+    return references.length ? [{ into, creates, references }] : [];
   };
-  walkInstructionDag(code, (instr) => {
-    switch (instr.op) {
-      case "global.set":
-        return add(undefined, [program.globals[instr.index]!.type]);
-      case "record.set":
-        return add(instr.type, [types.record(instr.type).fields[instr.field]!.type]);
-      case "sequence.set":
-      case "sequence.fill":
-        return add(instr.type, [types.sequence(instr.type).element]);
-      case "sequence.copy":
-        return add(instr.to, [types.sequence(instr.to).element]);
-      case "record.new":
-      case "sequence.new":
-      case "sequence.new_default":
-      case "sequence.new_fixed":
-        return add(instr.type, referencesOf(instr.type, types), true);
-    }
-  });
-  return stores;
+  return [
+    ...[...facts.writtenGlobals].flatMap((index) => store(undefined, [program.globals[index]!.type])),
+    ...facts.writtenFields.flatMap(({ type, field }) => store(type, [types.record(type).fields[field]!.type])),
+    ...[...facts.writtenSequences].flatMap((type) => store(type, [types.sequence(type).element])),
+    ...[...facts.newRecords, ...facts.newSequences].flatMap((type) => store(type, referencesOf(type, types), true)),
+  ];
 }
 
 /** Stands for the type of a reference that can be to any object. */
@@ -87,11 +71,10 @@ function typesBeforeCall(
 ): readonly number[] {
   /** What the initializers of the globals make. These objects refer to each other only, until a function changes them. */
   const initial = new Set<number>();
-  for (const { init } of program.globals)
-    walkInstructionDag(init, (instr) => {
-      if (instr.op === "record.new" || instr.op.startsWith("sequence.new"))
-        initial.add((instr as { type: number }).type);
-    });
+  for (const { init } of program.globals) {
+    const { newRecords, newSequences } = factsOf(init);
+    for (const type of [...newRecords, ...newSequences]) initial.add(type);
+  }
   /** What functions make. */
   const made = new Set<number>();
   /** The declared types of the references that are looked at already: a large program repeats few of them many times. */
