@@ -18,7 +18,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrValueId } from "../core/nodes.js";
-import { type IrClassShape, type IrClosureSignature, irDynamic } from "../core/types.js";
+import { type IrClassShape, type IrClosureSignature, irDynamic, PROTOTYPE_SLOT } from "../core/types.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { when } from "./proven-array-forms.js";
@@ -26,7 +26,7 @@ import { provenArray } from "./proven-array-views.js";
 import { elementKey, number } from "./proven-array-keys.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { namedKey } from "./sealed-members.js";
-import { CARRIER, F64, I32, PROTOTYPE_SLOT, type SealedShape, type SealedShapes, slotOf } from "./sealed-shapes.js";
+import { CARRIER, F64, I32, type SealedShape, type SealedShapes, slotOf } from "./sealed-shapes.js";
 import { boxed, fromContent, instanceOf, isInstance, numberOf } from "./sealed-values.js";
 
 /** The structs that a call can print. */

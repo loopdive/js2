@@ -41,6 +41,11 @@ const DROPS: Record<string, string> = {
     if (typeof new Failure("a").stack !== "string") throw 1;`,
 };
 
+/** (#10715) `last` runs `#m` after the analysis has seen what other code can do with the class and its instances. */
+const LATE = "class A{#m(){ran()} constructor(){globalThis.later=()=>{globalThis.last=()=>{this.#m()}}}};";
+const COPY =
+  "for(const k of Reflect.ownKeys(Array))if(!(k in A))Reflect.defineProperty(A,k,Reflect.getOwnPropertyDescriptor(Array,k));";
+
 /** Each runs `ran` in a way of its own, most of them by a function that no code calls by name. */
 const RUNS: Record<string, readonly string[]> = {
   accessors: [
@@ -159,6 +164,13 @@ const RUNS: Record<string, readonly string[]> = {
     `Object.prototype.toString.call({get [Symbol.toStringTag](){ran()}})`,
     `[].concat({get [Symbol.isConcatSpreadable](){ran()}})`,
     `var r=/a/;r.exec=function(){ran();return null};r.test("a")`,
+  ],
+  "private methods of a class that other code has too": [
+    `${LATE}const a=new A;globalThis.all=[a,A];globalThis.put=v=>{a.__proto__=v};later();last()`,
+    `${LATE}const a=new A;globalThis.all=[a,A];globalThis.put=v=>{Object.setPrototypeOf(a,v)};later();last()`,
+    `${LATE}globalThis.A=A;${COPY}globalThis.make=()=>new A;make();later();last()`,
+    `let use;class A{#m(){ran()} static{use=o=>o.#m()}};globalThis.A=A;class B extends globalThis["A"+""]{};use(new B)`,
+    `globalThis.R=function(o){return o};let use;class S extends R{#m(){ran()} static{use=o=>o.#m()}};const o={};new S(o);use(o)`,
   ],
   "names found by code": [
     `var t={a(){ran()}};for(const k in t)t[k]()`,

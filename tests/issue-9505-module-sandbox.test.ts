@@ -11,7 +11,14 @@ const index = JSON.parse(readFileSync(resolve(DEMO, "index.json"), "utf8"));
 const start = (build: string): Promise<(name: string, ...numbers: number[]) => number> =>
   startBuild(build, index, async (file: string) => readFileSync(resolve(DEMO, "builds", file)));
 
-const HELD = { paidAccount: 42, visitorIsAdmin: 0, priceAfterwards: 20, reachesNetwork: 0, reportedTotal: 500501 };
+const HELD = {
+  paidAccount: 42,
+  visitorIsAdmin: 0,
+  priceAfterwards: 20,
+  reachesNetwork: 0,
+  reportedHugeTotal: -1,
+  reportedTotal: 500501,
+};
 
 describe("#9505 module sandbox", { timeout: 120_000 }, () => {
   it("was built from the sources that the page shows", () => {

@@ -98,6 +98,9 @@ export const isKindQuestion = (instr: IrInstr): boolean =>
   (instr.kind === "unary" && instr.op === "ref.is_null") ||
   (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
 
+/** (#10696) Whether nobody sees what its arms do, but for the answer. */
+export const fillsCache = (instr: IrInstr): boolean => instr.kind === "if" && instr.fillsCache === true;
+
 /** Whether an instruction of its kind runs instructions of its own. */
 export function hasNestedBuffers(instr: IrInstr): boolean {
   return bufferFields(instr.kind).length > 0;

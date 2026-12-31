@@ -22,6 +22,7 @@ import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { numberFieldsToValues } from "../passes/slots-to-values.js";
 import { scalarizeInstances } from "../passes/scalar-instances.js";
+import { spareObjects } from "../passes/spare-objects.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { hasProgramAccessors } from "../program/program-accessors.js";
 import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
@@ -277,11 +278,12 @@ function withInlinedCalls(
   { input, exported, allocations, passes, standalone, nativeNumbers, inlineHeat }: Pipeline,
 ): readonly IrFunction[] {
   const copies = !!inlineHeat || hasUnitReferences(functions);
+  const spared = copies && standalone ? spareObjects(functions, allocations) : functions;
   const inlined = copies
-    ? inlineSmall({ ...input.ir, functions }, allocations, {
+    ? inlineSmall({ ...input.ir, functions: spared }, allocations, {
         rebuild: passes.rebuild,
         cfg: true,
-        hotCalls: standalone && inlineHeat ? preparedCallPlan(functions, inlineHeat) : undefined,
+        hotCalls: standalone && inlineHeat ? preparedCallPlan(spared, inlineHeat) : undefined,
         // Preserve the call identity used for fused WasmGC property reads.
         sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
         integerPredicates: standalone,

@@ -116,7 +116,11 @@ const PROGRAMS: readonly [name: string, body: string, proven: readonly string[]]
     "function result() { const o = { 0: [1], a: [3] }, { 0: [a] } = o, { ['a']: [b] } = o; return a + b + [7][0]; }",
     [],
   ],
-  ["the head of a loop", "function result() { var s = 0; for (const [a, b] of [[1, 2]]) s += a * b; return s; }", []],
+  [
+    "the head of a loop",
+    "function result() { var s = 0; for (const [a, b] of [[1, 2]]) s += a * b; return s; }",
+    ["[1, 2]", "[[1, 2]]"],
+  ],
   [
     "a generator and an async function",
     "function* g([a]) { yield a; } async function h([a]) { return a; } function result() { h([3]); return g([1]).next().value; }",
@@ -148,8 +152,9 @@ function expectClaims(source: string, proven: readonly string[]): void {
 describe("#9528 array patterns and proven arrays", { timeout: 120_000 }, () => {
   it("reads the elements without an iteration", async () => {
     const source = program(
-      "function pair(i) { return [i, i + 1]; } function sum([a, b]) { return a + b; } function result() { const [a, b] = pair(3); return sum([a, b]); }",
-    );
+      // `last` keeps what is made: `test` is so small without it that its callers take it in (#10696).
+      "var last; function pair(i) { return (last = [i, i + 1]); } function sum([a, b]) { return a + b; } function result() { const [a, b] = pair(3); return sum([a, b]); }",
+    ).replace("new P(1, 2)", "(last = new P(1, 2))");
     const { answer, text } = await answerAndTextOf(source, "test"); // `result` and `sum` run in its body
     expect(answer).toBe(engineAnswerOf(source));
     expect(text).toContain("array.get");

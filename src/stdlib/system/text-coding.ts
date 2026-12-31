@@ -23,10 +23,16 @@ export function encodingOf(encoding: Encoding): string {
 export function encode(text: string, encoding?: Encoding): Uint8Array {
   const kind = encodingOf(encoding);
   if (kind === "utf8") return utf8Bytes(text);
-  if (kind === "latin1") return Uint8Array.from({ length: text.length }, (_, index) => text.charCodeAt(index));
-  return Uint8Array.from({ length: text.length >> 1 }, (_, index) =>
-    parseInt(text.slice(index * 2, index * 2 + 2), 16),
-  );
+  // In a module of the library nothing says that `text` is one, and each of its methods would be looked up.
+  const units = "" + text;
+  if (kind === "hex")
+    return Uint8Array.from({ length: units.length >> 1 }, (_, index) =>
+      parseInt(units.slice(index * 2, index * 2 + 2), 16),
+    );
+  const { length } = units;
+  const bytes = new Uint8Array(length);
+  for (let index = 0; index < length; index++) bytes[index] = units.charCodeAt(index);
+  return bytes;
 }
 
 export function decode(bytes: ArrayLike<number>, encoding?: Encoding): string {
