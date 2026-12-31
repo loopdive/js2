@@ -12,7 +12,8 @@ import { MANIFEST } from "../octane/fetch.mjs";
 /** The rest of Octane is left out for its compile time, or because it does not run on this path yet. */
 const OCTANE = ["crypto", "richards", "deltablue", "raytrace", "navier-stokes", "splay"];
 
-const octaneProgram = (bench) => ({
+/** Any benchmark of Octane, also one that the guard leaves out. */
+export const octaneProgram = (bench) => ({
   name: bench,
   octane: true,
   compile: (compiler) =>

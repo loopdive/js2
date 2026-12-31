@@ -138,6 +138,7 @@
     "random:forced-misses": "tsx scripts/random-forced-misses.mts",
     "annotate:ir": "tsx scripts/annotate-ir.mts",
     "annotate:types": "tsx scripts/annotate-types.mts",
+    "census:values": "tsx scripts/value-census.mts",
     "c": "tsx scripts/run-c.mts",
     "rust": "tsx scripts/run-rust.mts",
     "python": "tsx scripts/run-python.mts",

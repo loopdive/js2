@@ -15,11 +15,13 @@ import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
 import { sourceRunsDynamicCode, sourceMayWriteUnspelledMember } from "../../shared/intrinsic-prototype-writes.js";
 import { makesRealms } from "../realm/realm-entry.js";
 import { classFields } from "../../shared/class-syntax.js";
+import { subscribers } from "../../shared/subscribers.js";
 import { ts as api } from "../../ts-api.js";
 import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
+import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
 import { OWN_PROPERTY_TESTS } from "../core/own-property-tests.js";
-import { leavesBuiltIns, ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
+import { leavesBuiltIns, libraryBrings, ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { arrayTypes } from "../dynamic/source-number-vectors.js";
@@ -37,7 +39,6 @@ import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
-import { libraryBrings } from "../realm-library/program-parts.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
 import { unitAround, unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
@@ -125,6 +126,20 @@ type WholeProgramInput = Pick<
   "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "prefer"
 >;
 
+/** (#10777) What a tool is told of the analysis that one compile lowers with. */
+export interface ProgramObjects {
+  readonly types: KnownTypes;
+  /** As `sealedFacts` takes it. Undefined, like the facts, where no object of the program can have a layout. */
+  readonly isVector: ((allocation: ts.NewExpression) => boolean) | undefined;
+  /** Stated also where the program is not worth structs. */
+  readonly facts: SealedFacts | undefined;
+}
+
+const watchers = subscribers<ProgramObjects>();
+
+/** Internal seam for the tools that compare what a compile knows with the code that it writes. */
+export const subscribeProgramObjects = watchers.subscribe;
+
 /** `sourceFiles` as one program for the object flow; undefined for a library or a program on one (#8635). */
 export function wholeProgram(
   sourceFiles: readonly ts.SourceFile[],
@@ -184,9 +199,10 @@ export function programObjectFacts(
       seesBuiltIns ? REALM_MATH_ALGORITHMS.filter((name) => builtIns.keepsMethods("Math", [name])) : [],
     ),
   };
-  if (!known.hasLayouts) return uses;
-  const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
-  const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody, hasGlobals);
+  const isVector = known.hasLayouts ? typedArrayVectors(checker, sourceFiles, program.entry) : undefined;
+  const facts = isVector && sealedFacts(known.types, isVector, input.joinSources?.replacesBody, hasGlobals);
+  watchers.tell({ types: known.types, isVector, facts });
+  if (!facts) return uses;
   return {
     ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,

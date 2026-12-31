@@ -34,14 +34,15 @@ const isValue = (node: ts.Node): node is ts.Expression =>
   !ts.isExpressionWithTypeArguments(node);
 
 /** Whether a call around the expression keeps what it means: `o.m()` would lose `this`, and `x = 1` its target. */
-function canWrap(node: ts.Expression): boolean {
+export function canWrap(node: ts.Expression): boolean {
   const { parent } = node;
   // Only a name can be wrapped where it is called, but not where it means a direct `eval`.
   const isCalledName =
     ts.isCallExpression(parent) && !parent.questionDotToken && ts.isIdentifier(node) && node.text !== "eval";
   const isCallee =
     (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node && !isCalledName;
-  const isInChain = ts.isOptionalChain(parent) && parent.expression === node && !parent.questionDotToken;
+  const startsChain = "questionDotToken" in parent && parent.questionDotToken !== undefined;
+  const isInChain = ts.isOptionalChain(parent) && parent.expression === node && !startsChain;
   const isTemplate = ts.isTaggedTemplateExpression(parent);
   const isName =
     ts.isShorthandPropertyAssignment(parent) ||
@@ -106,10 +107,12 @@ export function differsFrom({ fields }: SealedLayout, value: object, isDone: boo
   return undefined;
 }
 
-function fits({ kind, nullable }: FieldType, value: unknown): boolean {
+/** Whether a value of the run has the type. (#10777) An array is one of the language, or a typed one. */
+export function fits({ kind, nullable }: FieldType, value: unknown): boolean {
   if (value === undefined) return nullable === "undefined" || nullable === "both";
   if (value === null) return nullable === "null" || nullable === "both";
   if (kind === "int32") return Object.is(value, (value as number) | 0);
+  if (kind === "array") return Array.isArray(value) || ArrayBuffer.isView(value);
   const real: string = typeof value;
   return kind === "dynamic" || real === (kind === "instance" ? "object" : kind);
 }

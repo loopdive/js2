@@ -20,26 +20,29 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { comparesPrototypes } from "./general-uses.js";
 import { isOneOf } from "./sealed-calls.js";
-import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import type { SealedConstructor } from "./sealed-constructors.js";
 import { prototypeSlot } from "./sealed-members.js";
 import { BOOLEAN, type SealedShapes } from "./sealed-shapes.js";
 import { isInstance } from "./sealed-values.js";
 
 /** What the facts say about an `instanceof` whose right side is one known function. */
-export interface SealedInstanceTest {
+export interface SealedInstanceTest<Struct = SealedConstructor> {
   /** The constructors whose instances all pass. */
-  readonly passing: readonly SealedConstructor[];
+  readonly passing: readonly Struct[];
   /** Whether no other struct gets there. */
   readonly areAllStructs: boolean;
   /** Whether another value gets there, and passes: `maybe` needs the walk. */
   readonly others: "none" | "fail" | "maybe";
 }
 
-/** What is known at an `instanceof`; undefined where the walk finds no less. */
-export function sealedInstanceTests(
+/**
+ * What is known at an `instanceof`; undefined where the walk finds no less. `constructors` says which objects a test of
+ * their class tells from the rest: the instances of the structs, or (#10777) for the census every object with a form.
+ */
+export function sealedInstanceTests<Struct = SealedConstructor>(
   known: KnownTypes,
-  constructors: Pick<SealedConstructors, "of">,
-): (node: ts.BinaryExpression) => SealedInstanceTest | undefined {
+  constructors: { of(instance: AbstractObject): Struct | undefined },
+): (node: ts.BinaryExpression) => SealedInstanceTest<Struct> | undefined {
   const { flow } = known;
   const objectsThat = (are: (object: AbstractObject) => boolean): Known => only(...[...flow.objects()].filter(are));
   let builtIns: Known | undefined;
