@@ -214,7 +214,7 @@ function descriptor(call: Call, keys: readonly Key[]): Known {
   return made;
 }
 
-const ownValues = (call: Call): Known => property(call, ANY);
+const ownValues = (call: Call): Known => call.in.machine.owned(first(call), ANY, call.at);
 const names = (call: Call, isAll?: boolean): Known => textOfNames(first(call), call.in.machine, isAll);
 
 /** Later stores can fail. */

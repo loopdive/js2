@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 /**
- * (#10161) EarleyBoyer takes 3,952 in all and Acorn's module 31,000. Lodash, marked and every program that JavaScript code
+ * (#10161) EarleyBoyer takes 3,952 in all, Acorn's module 31,000 and TypeScript's scanner, parser and binder 230,000. Lodash, marked and every program that JavaScript code
  * calls run through 2,000,000 without an end once a key may lead to all functions of the language.
  */
-const MOST_WITH_KEYS = 100_000;
+const MOST_WITH_KEYS = 300_000;
 
 /** How many calls an analysis still follows; at none it gives up, and what it knows is not all there is. */
 export class CallLimit {
@@ -22,6 +22,14 @@ export class CallLimit {
       this.#isShort = true;
       this.left = Math.min(this.left, MOST_WITH_KEYS);
     }
+    return this.followsKeys;
+  }
+
+  /**
+   * (#10710) Whether it is the first analysis, which ends soon if it gets lost. The one after it has no short limit, and
+   * would follow what Lodash hands through `Object(value)` for minutes.
+   */
+  get isThorough(): boolean {
     return this.followsKeys;
   }
 
