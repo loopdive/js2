@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** A command may start exactly its own Wasm bytes, with fresh WASI state: and wait for its end, or run beside it. */
+/** A command may start exactly its own Wasm bytes, with fresh WASI state, and goes on beside it. */
 import type { ChildStream } from "./child-broker.js";
 import type { ChildStreams, SystemCalls } from "./child-streams.js";
 import { overVectors } from "./guest-vectors.js";
 import type { CommandSurroundings } from "./wasi-command.js";
 
 const DESCRIPTOR = 0x7fff_fffe;
-const MAX_OUTPUT = 1024 * 1024;
-const MAX_TIME = 30_000;
 
 export interface CommandPort {
   /** What the command finds of it in its environment. */
@@ -22,10 +20,8 @@ interface Request {
   file: string;
   args: string[];
   envPairs: string[];
-  timeout?: number;
-  maxBuffer?: number;
-  /** For a process that runs beside the command: what its streams are. */
-  streams?: ChildStream[];
+  /** What its own descriptors are, from 0. */
+  streams: ChildStream[];
 }
 interface Kill {
   kill: number;
@@ -63,20 +59,10 @@ function childCommand(request: Request, executable: string, entry: string): Comm
 
 const headerOf = (child: ChildCommand): Uint8Array => Buffer.from(`${JSON.stringify(child)}\n`);
 
-/** Read metadata first, then each binary stream without a text conversion. */
-function response(
-  info: object,
-  stdout: Uint8Array = Buffer.alloc(0),
-  stderr: Uint8Array = Buffer.alloc(0),
-): Uint8Array[] {
-  const header = JSON.stringify({ ...info, out: stdout.length, err: stderr.length });
-  return [Buffer.from(header), stdout, stderr].filter((part) => part.length);
-}
-
 /** The descriptor for `exchange`, by the one-vector reads and writes of the WASI library. */
-function endpoint(exchange: (request: Uint8Array) => Uint8Array[], memory: () => WebAssembly.Memory): SystemCalls {
+function endpoint(exchange: (request: Uint8Array) => object, memory: () => WebAssembly.Memory): SystemCalls {
   const ERROR = { busy: -10, invalid: -28 };
-  let pending: Uint8Array[] = [];
+  let pending = Buffer.alloc(0);
   const transfer = (move: (bytes: Uint8Array) => number) =>
     overVectors(memory, (_, parts) => {
       const [bytes] = parts;
@@ -84,17 +70,14 @@ function endpoint(exchange: (request: Uint8Array) => Uint8Array[], memory: () =>
     });
   return {
     fd_read: transfer((bytes) => {
-      const [first] = pending;
-      if (first === undefined) return 0;
-      const part = first.subarray(0, bytes.length);
+      const part = pending.subarray(0, bytes.length);
       bytes.set(part);
-      if (part.length === first.length) pending.shift();
-      else pending[0] = first.subarray(part.length);
+      pending = pending.subarray(part.length);
       return part.length;
     }),
     fd_write: transfer((bytes) => {
       if (pending.length > 0) return ERROR.busy;
-      pending = exchange(bytes);
+      pending = Buffer.from(JSON.stringify(exchange(bytes)));
       return bytes.length;
     }),
   };
@@ -123,56 +106,38 @@ export function commandPort(
   const entry = command.args?.[0];
   if (!executable.startsWith("/") || !entry?.startsWith("/") || executable.includes("\0") || entry.includes("\0"))
     throw new TypeError("selfSpawn requires absolute guest executable and entry paths");
-  const { spawnSync } = load("node:child_process") as typeof import("node:child_process");
   const { execPath } = load("node:process") as typeof import("node:process");
   const args = ["--no-warnings", "--input-type=commonjs", "-e", bootstrap];
-  const denied = () => response({ denied: true });
+  const denied = { denied: true };
 
-  /** Runs the child to its end. */
-  const wait = (child: CommandSurroundings, { timeout = 0, maxBuffer = MAX_OUTPUT }: Request): Uint8Array[] => {
-    if (!isSize(timeout) || !isSize(maxBuffer)) return denied();
-    const result = spawnSync(execPath, args, {
-      env: {},
-      input: Buffer.concat([headerOf(child), binary]),
-      timeout: Math.min(timeout || MAX_TIME, MAX_TIME),
-      maxBuffer: Math.min(maxBuffer || MAX_OUTPUT, MAX_OUTPUT),
-    });
-    const { status, signal, pid, error, stdout, stderr } = result;
-    return response(
-      { status, signal, pid, error: (error as NodeJS.ErrnoException | undefined)?.errno },
-      stdout ?? undefined,
-      stderr ?? undefined,
-    );
-  };
   /** Starts the child, whose own descriptors have the numbers of `kinds`. */
-  const start = (child: CommandSurroundings, kinds: readonly ChildStream[]): Uint8Array[] => {
+  const start = (child: CommandSurroundings, kinds: readonly ChildStream[]): object => {
     if (
       !Array.isArray(kinds) ||
       kinds.length < 3 ||
       kinds.length > MOST_STREAMS ||
       !kinds.every((one) => KINDS.has(one))
     )
-      return denied();
+      return denied;
     const given = kinds.flatMap((kind, index) => (index > 2 && kind === "pipe" ? [index] : []));
     const image = [headerOf({ ...child, given }), binary];
     // The code of the child finds its image in the stream behind these, and its lifeline after it.
-    return response(streams.start({ file: execPath, args: [...args, String(kinds.length)], streams: kinds, image }));
+    return streams.start({ file: execPath, args: [...args, String(kinds.length)], streams: kinds, image });
   };
-  const exchange = (bytes: Uint8Array): Uint8Array[] => {
+  const exchange = (bytes: Uint8Array): object => {
     let request: Request | Kill | null;
     try {
       request = JSON.parse(Buffer.from(bytes).toString());
     } catch {
-      return denied();
+      return denied;
     }
-    if (typeof request !== "object" || request === null) return denied();
+    if (typeof request !== "object" || request === null) return denied;
     if ("kill" in request)
       return isSize(request.kill) && isSize(request.signal)
-        ? response({ error: streams.kill(request.kill, request.signal) })
-        : denied();
+        ? { error: streams.kill(request.kill, request.signal) }
+        : denied;
     const child = childCommand(request, executable, entry);
-    if (!child) return denied();
-    return request.streams === undefined ? wait(child, request) : start(child, request.streams);
+    return child ? start(child, request.streams) : denied;
   };
   return {
     variables: { JS2_WASI_EXEC_PATH: executable, JS2_WASI_SPAWN_FD: String(DESCRIPTOR) },

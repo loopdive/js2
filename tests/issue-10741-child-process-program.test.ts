@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** #10741: one program that starts itself in each way `child_process` has says the same in js2 and in Node. */
+/** #10741, #10759: one program that starts itself in each way `child_process` has says the same in js2 and in Node. */
 import { expect, it } from "vitest";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
-const PROGRAM = `import { execFile, fork, spawn, spawnSync } from "node:child_process";
+const PROGRAM = `import { execFile, execFileSync, fork, spawn, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 const [node, file, role] = process.argv;
 const log = (...parts) => console.log(parts.map(String).join(" "));
@@ -63,8 +63,21 @@ async function outcomes() {
   none.on("error", ({ code, syscall }) => log(code, syscall, none.pid));
   log("sync", spawnSync("/no/such/program").error.code);
 }
+function synchronous() {
+  const show = (args, options) => {
+    const { status, signal, error, stdout, stderr } = spawnSync(node, [file, ...args], options);
+    log(status, signal, error?.code, stdout?.length, stderr);
+  };
+  show(["echo"], { input: "x".repeat(3e6), maxBuffer: 1e7 });
+  show(["echo"]);
+  show(["sleep"], { timeout: 1500, killSignal: "SIGKILL" });
+  show(["echo"], { input: "x".repeat(1e5), maxBuffer: 1000, stdio: ["pipe", "pipe", "ignore"] });
+  show(["tell"], { stdio: "inherit", env: {} });
+  log(execFileSync(node, [file, "tell", "x"], { encoding: "utf8", env: { A: "1" } }).trim());
+}
 if (role) roles[role]();
 else {
+  synchronous();
   await streams();
   await messages();
   await outcomes();

@@ -68,21 +68,17 @@ class Wait {
 }
 
 /** Puts those that had no place in front; the others have the next turn. */
-function takeTurns() {
+function rotate() {
   waits = [...waits.slice(MOST), ...waits.slice(0, MOST)];
   waits.forEach((wait, place) => wait.put(place));
 }
 
-function poll() {
-  turn = undefined;
-  const isFull = waits.length > MOST;
-  if (isFull) takeTurns();
+/** Waits at most `rest` milliseconds: those of `waits` that something can be done for now. */
+function poll(rest) {
   const count = Math.min(waits.length, MOST);
-  // The keeper and whatever else keeps the program going have an end.
-  const rest = Math.min(__js2wasm_agent_next_timeout(), isFull ? PART : LONGEST);
   const clock = subscribe(count, KIND.clock);
   storeNumber(clock, MONOTONIC, 8);
-  storeNumber(clock + 8, Math.ceil(Math.max(rest, 0) * NANOSECONDS), 8);
+  storeNumber(clock + 8, Math.ceil(Math.min(Math.max(rest, 0), LONGEST) * NANOSECONDS), 8);
   storeNumber(clock + 16, 0, 8);
   storeNumber(clock + 24, 0, 8);
   if (poll_oneoff(WAITS, EVENTS, count + 1, WORDS) !== 0)
@@ -92,14 +88,39 @@ function poll() {
     const place = loadWord(EVENTS + index * EVENT_SIZE);
     if (place < count) ready.push(waits[place]);
   }
+  return ready;
+}
+
+function takeTurn() {
+  turn = undefined;
+  const isFull = waits.length > MOST;
+  if (isFull) rotate();
+  // The keeper and whatever else keeps the program going have an end.
+  const next = __js2wasm_agent_next_timeout();
+  const ready = poll(isFull ? Math.min(next, PART) : next);
   // What is called changes the places.
   for (let index = 0; index < ready.length; index++) if (ready[index].isWanted()) ready[index].onReady();
   schedule();
 }
 
+/** Waits for some of `watched` while the rest of the program stands still. */
+function waitOnlyFor(watched, rest) {
+  const others = waits;
+  const place = (list) => {
+    waits = list;
+    list.forEach((wait, index) => wait.put(index));
+  };
+  place(watched);
+  try {
+    return poll(rest);
+  } finally {
+    place(others);
+  }
+}
+
 /** The next turn comes behind what is due by then, while anything else keeps the program going. */
 function schedule() {
-  turn ??= setImmediate(poll).unref();
+  turn ??= setImmediate(takeTurn).unref();
 }
 
 class Watch {
@@ -128,4 +149,4 @@ function watch(descriptor, onRead, onWrite) {
   return new Watch(descriptor, onRead, onWrite);
 }
 
-module.exports = { watch };
+module.exports = { watch, waitOnlyFor, KIND, Wait };

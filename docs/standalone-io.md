@@ -152,9 +152,9 @@ process.exitCode = runCommand(binary, {
 
 With the WASI Node library this sets `process.execPath` and `process.argv[0]` to
 `/bin/js2`. When the build includes Node's `child_process`, the command can start
-itself: `spawnSync(process.execPath, [process.argv[1], ...args])` with three pipes
-and no input, and `spawn`, `execFile` and `fork` with pipes, `"ignore"`, `"inherit"`
-and a channel for messages in JSON. Any other program is not found (`ENOENT`). This
+itself by all functions of that module, as in
+`spawnSync(process.execPath, [process.argv[1], ...args])`: with pipes, `"ignore"`,
+`"inherit"` and for `fork` a channel for messages in JSON. Any other program is not found (`ENOENT`). This
 grant does not add modules to a build.
 
 The child receives its own arguments and guest environment, no preopened
@@ -162,9 +162,7 @@ directories and no permission to start another copy. Its stdin is empty unless t
 command gives it a stream. Children end with the command: at most 64 run at once,
 those left when it ends are killed, and `detached` is refused. A host that runs under
 `node --permission` needs `--allow-child-process` and
-`--allow-worker`. The runner limits
-each `spawnSync` to 30 seconds and 1 MiB of captured output. It reserves descriptor
-2147483646 and the variables `JS2_WASI_EXEC_PATH` and `JS2_WASI_SPAWN_FD` for
+`--allow-worker`. The runner reserves descriptor 2147483646 and the variables `JS2_WASI_EXEC_PATH` and `JS2_WASI_SPAWN_FD` for
 this exchange over WASI. Omit `selfSpawn` to leave the descriptor unavailable.
 
 ## Running the output across runtimes
