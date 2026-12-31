@@ -251,9 +251,9 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
   // Code that the facts say never gets here can have a number.
   const dynamic = boxed(builder, value);
   const reference = (from = dynamic) => builder.emitFrameHeld(from, storage.type);
-  // (#10750) The cast to the class itself traps for null, so that no later read of the reference has to ask.
-  if (absent === "never")
-    return reference(builder.emitFrameHeld(dynamic, { kind: "class", shape: storage.target().shape }));
+  // (#10750) A cast to the class itself traps for null. The optimizer then drops the one to the storage's type, which has
+  // null, and the tests for null at later reads.
+  if (absent === "never") return reference(instanceOf(builder, dynamic, storage.target().shape));
   if (absent !== "undefined" && absent !== "both") return reference();
   return builder.emitIfElseValue(
     builder.emitTagTest(dynamic, JS_TAG_IDS.Undefined),

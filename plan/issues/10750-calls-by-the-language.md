@@ -36,6 +36,8 @@ Two places where the structs of #9698 know less than the program shows:
   can have any of these names, so it still runs. An object that is handed out in another way still counts as used.
 - `objects.ts`: `accessors` takes the names that the caller asks for.
 - `sealed-values.ts`: `intoContent` casts to the class itself where the storage is never null.
+- Three things stay as they were for every caller: `JSON.stringify` reads all of what a `toJSON` answers with, an element
+  getter runs where the language can find it, and an object whose method is unknown code counts as used by any code.
 - Code quality: one predicate for the names of the language instead of the same condition twice.
 
 ## Result
@@ -46,3 +48,10 @@ is near the noise.
 
 Tests: `tests/issue-10750-never-null-references.test.ts`, and a case in `tests/issue-8869-object-flow.test.ts` with a setter
 under a name that the language does not know, one that it does, and one whose name is computed.
+
+`tests/issue-10750-calls-by-the-language.test.ts` holds what the review with fresh context found: getters in what a `toJSON`
+answers with (one row fails on main, too, where no name in the program is `toString`), and unknown code that the language
+runs as `Symbol.hasInstance`, `toString` or an iterator, and that runs a setter.
+
+Not changed, and the same on main: an unknown function that a **prototype** holds as `toString` may write plain fields of
+the object it is called on. The analysis does not see that; it needs an issue of its own.

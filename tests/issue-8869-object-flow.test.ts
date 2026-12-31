@@ -52,12 +52,12 @@ const PROGRAMS: [what: string, source: string, types: string[]][] = [
   ],
   [
     "runs only the accessors that the language knows where it calls a method by itself",
-    `class A { constructor() { this.n = 1; } set size(v) { this.n = v; } toString() { return 's'; } }
-     class B { constructor() { this.n = 1; } set lastIndex(v) { this.n = v; } exec() { return null; } }
-     const key = ['size'].join(), text = String(new A());
-     class C { constructor() { this.n = 1; } set [key](v) { this.n = v; } toString() { return 's'; } }
-     const r = new A().n, s = new B().n, t = new C().n; [r, s, t]`,
-    ["number", "any, value from outside the file", "any, value from outside the file"],
+    `var a, b, c; const key = ['size'].join();
+     class A { set area(v) { a = v; } toString() { return 's'; } }
+     class B { set lastIndex(v) { b = v; } exec() { return null; } }
+     class C { set [key](v) { c = v; } toString() { return 's'; } }
+     const made = [new A(), new B(), new C()]; [a, b, c]`,
+    ["undefined", "any, value from outside the file", "any, value from outside the file"],
   ],
   [
     "copies what for-in and Object.assign step through",

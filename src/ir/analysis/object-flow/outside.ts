@@ -184,7 +184,7 @@ export class Outside {
     this.#firstCall.read();
     // The language finds an element of `Array.prototype` in the hole of an array. For one of a function, it has to get
     // the function first, and `Conversions` knows which it gets.
-    return this.#isCalled || (isReadByBuiltIns(key) && !(isIndex(key) && code));
+    return this.#isCalled || READ_BY_BUILT_INS.has(key) || (isIndex(key) && !code);
   }
 
   /** Code outside the file runs with these values, and with what the file adds to built-in objects. */
@@ -365,7 +365,8 @@ export class Outside {
     };
     for (const object of this.flow.conversions.runGetters()) clock.at(object.born, () => this.touch(only(object)));
     runEach(this.#touched, (object) => this.#runAccessors(object));
-    runEach(this.#calledByLanguage, (object) => this.#runAccessors(object, isReadByBuiltIns));
+    const onlyCalled = [...this.#calledByLanguage].filter((object) => !this.#touched.has(object));
+    runEach(onlyCalled, (object) => this.#runAccessors(object, isReadByBuiltIns));
     const holdersOf = this.#holders();
     this.flow.conversions.giveHeldTexts();
     const converted = this.flow.conversions.reached();
@@ -383,6 +384,8 @@ export class Outside {
       // What `exec` gives is taken apart by the built-in methods of a regular expression.
       if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
       else this.touch(result);
+      // (#10750) `JSON.stringify` goes on with it as with what it was given.
+      if (names.some((name) => name === "toJSON" || name === ANY)) this.flow.builtIns.readAll(result, this.source);
     });
     runEach(this.#exported, (object) =>
       this.handOut(object.code!.call(UNDEFINED, this.#argumentsFor(object, this.#fromHost), this.source)),
