@@ -13,6 +13,12 @@ area: codegen
 language_feature: none
 goal: performance
 related: [9024, 9059, 9296, 10738]
+layer-budget-allow-built-ins:
+  count: 2
+  reason: "2026-12-31: the time origin is asked for at the first read, so it needs a variable in a module of its own"
+layer-budget-allow-output:
+  count: 6
+  reason: "2026-12-31: an image of 126 MB needs fewer data segments than engines take; the compiler layer lost 9 lines"
 ---
 
 # #10749 — Commands that start ahead
