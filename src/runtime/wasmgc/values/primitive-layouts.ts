@@ -147,6 +147,11 @@ export interface ToBooleanLayout {
   readonly emulatesUndefinedIdx?: number;
 }
 
+/** ToBoolean after checking and casting the carrier. Its tag determines the result. */
+export function anyValueTruth(type: number): NeutralInstr[] {
+  return [{ op: "record.get", type, field: 0 }, { op: "i32.const", value: 1 }, { op: "i32.gt_u" }];
+}
+
 /** Ordered comparison rejects both signs of zero and every NaN. */
 function numberTruth(booleanFirst: boolean): NeutralInstr[] {
   return booleanFirst
@@ -208,14 +213,7 @@ export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: Loc
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
   ];
   if (anyValueTypeIdx !== undefined)
-    body.push(
-      ...(booleanFirst ? [any()] : internalize()),
-      ...arm(anyValueTypeIdx, [
-        { op: "record.get", type: anyValueTypeIdx, field: 0 },
-        { op: "i32.const", value: 1 },
-        { op: "i32.gt_u" },
-      ]),
-    );
+    body.push(...(booleanFirst ? [any()] : internalize()), ...arm(anyValueTypeIdx, anyValueTruth(anyValueTypeIdx)));
   if (booleanFirst) body.push(...string);
   const converted = booleanFirst || (layout.schedule === "tag-first" && anyValueTypeIdx !== undefined);
   body.push(
