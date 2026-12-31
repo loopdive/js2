@@ -30,7 +30,9 @@ function compilerModule(): string {
   const [compiler] = readFileSync(join(LIB, "_tsc.js"), "utf8").split("\n// src/tsc/tsc.ts\n");
   let text = replaced(compiler!, SYSTEM, "var sys;\n");
   text = replaced(text, CLOCKS, "var nativePerformanceHooks;\n");
-  // Only for `--generateTrace`. A program that names `process` loads Node's at first, which asks for the arguments.
+  // Only for debugging and `--generateTrace`. A program that names `console` or `process` loads Node's at first, which asks
+  // for the arguments.
+  text = replaced(text, "console.log(formatControlFlowGraph(flowNode))", "formatControlFlowGraph(flowNode)");
   text = replaced(text, 'fs = require("fs");', "throw new Error();").replaceAll("process.pid", "0");
   text = replaced(text, IS_NODE, "function isNodeLikeSystem() {\n  return false;\n}\n");
   text = replaced(text, "var timeorigin = timestamp();", "var timeorigin;");
