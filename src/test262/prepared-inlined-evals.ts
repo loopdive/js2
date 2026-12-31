@@ -70,9 +70,12 @@ function harnessObject(file: ts.SourceFile): ts.VariableDeclaration | undefined 
   return others.length === 0 && isHarness ? declared : undefined;
 }
 
-/** What an analysis says that the rewrite of its evals needs. */
+/**
+ * What an analysis says that the rewrite of its evals needs. The rewrites ask what names mean, not types: an analysis
+ * for proven types would be thrown away with the text (#10690).
+ */
 const factsOf = (
-  { checker, sourceFiles }: MultiTypedAST,
+  { names: checker, sourceFiles }: MultiTypedAST,
   options: Test262CompileOptions,
   isOnlyScript: boolean,
 ): Omit<InlineEvalFacts, "mayReplaceEval"> => ({
@@ -98,7 +101,7 @@ const holdsGlobalObject = (sources: readonly ts.SourceFile[], functions: Functio
   [...sources, ...functions.map(({ source }) => source)].some(sourceMayWriteGlobalObject);
 
 /** Whether the code of the program, the written texts included, may replace the global `eval`. */
-function mayReplaceEval({ checker, sourceFiles }: MultiTypedAST): boolean {
+function mayReplaceEval({ names: checker, sourceFiles }: MultiTypedAST): boolean {
   if (rebindsGlobal(checker, sourceFiles, "eval")) return true;
   const functions = sourceFiles.flatMap(literalFunctionTexts);
   // A store by the name needs no global object.
@@ -183,14 +186,14 @@ export function withWrittenForms(
   };
   const isOnlyScript = ownSources(ast.sourceFiles).length === 1 && !ast.sourceFiles.some(isModuleSourceFile);
   const inlined = withInlinedEvals({ files, ast, writtenOver: new Map() }, options, isOnlyScript, rewrite);
-  const { checker } = inlined.ast;
+  const { names } = inlined.ast;
   const formEdits = (source: ts.SourceFile): readonly TextEdit[] => [
     // A function's frame starts before a class that is its first statement. The functions of other texts get none.
     ...(isOnlyScript && literalFunctionTexts(source).length === 0
-      ? callerFrameEdits(source, checkerOracleOf(checker))
+      ? callerFrameEdits(source, checkerOracleOf(names))
  : []),
-    ...autoAccessorEdits(source, checker),
-    ...classDeclarationEdits(source, checker),
+    ...autoAccessorEdits(source, names),
+    ...classDeclarationEdits(source, names),
   ];
   return rewrite(inlined, formEdits) ?? inlined;
 }

@@ -33,27 +33,6 @@ class Random:
         assert False, "the state of random numbers as an object is not supported"
 `;
 
-const OS = `
-def __getattr__(name):
-    assert name == "fork", f"os.{name} is not supported"
-    raise AttributeError("module 'os' has no attribute 'fork'")
-
-def fspath(path):
-    if isinstance(path, (str, bytes)):
-        return path
-    kind = type(path)
-    convert = getattr(kind, "__fspath__", None)
-    if convert is None:
-        raise TypeError("expected str, bytes or os.PathLike object, not " + kind.__name__)
-    value = convert(path)
-    if not isinstance(value, (str, bytes)):
-        raise TypeError("expected " + kind.__name__ + ".__fspath__() to return str or bytes, not " + type(value).__name__)
-    return value
-
-def urandom(size):
-    assert False, "os.urandom() is not supported"
-`;
-
 const SHA2 = `
 assert False, "a text as the seed of random numbers is not supported"
 `;
@@ -61,10 +40,8 @@ assert False, "a text as the seed of random numbers is not supported"
 export const RANDOM: readonly (readonly [string, string])[] = [
   ["random", pythonLibrary("random")!],
   ["bisect", pythonLibrary("bisect")!],
-  // Its constants and functions. The classes behind them need regular expressions.
-  ["string", pythonLibrary("string")!.split("\n####")[0]!],
+  ["string", pythonLibrary("string")!],
   ["_random", RANDOM_CORE],
   ["_sha2", SHA2],
   ["_collections_abc", COLLECTIONS_ABC],
-  ["os", OS],
 ];

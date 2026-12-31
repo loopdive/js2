@@ -183,7 +183,7 @@ function typed(
   return {
     statements: [
       // Classes can name each other in any order.
-      { kind: "future", ...START },
+      { kind: "future", names: [{ name: "annotations", local: "annotations", ...START }], ...START },
       { kind: "from", module: OWN, names: imported, ...START },
       ...SUPPORT,
       ...statements,

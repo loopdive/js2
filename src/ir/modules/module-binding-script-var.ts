@@ -22,6 +22,7 @@
  * invariant (a host `eval` runs there), so {@link scriptVarWrites}, which its certifiers share, still declines under
  * `with` / direct `eval`.
  */
+import type { ModuleExports } from "./module-export-resolution.js";
 import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -195,10 +196,15 @@ export function scriptVarReadsFollowInitializer(
 /**
  * A module's own variable, which every read finds with the value of its initializer (#8886): the module exports it
  * nowhere here and has no code that finds names at run time. A `let` or `const` read too early throws; a `var` must not
- * be read then, nor be declared again. Its functions have other names in a module that imports itself; a longer cycle
- * of imports is refused where it reads too early (`early-module-reads.ts`). Writes are the caller's question.
+ * be read then, nor be declared again. Its functions have other names in a module that imports itself. On a longer
+ * cycle of imports another module may read it too early, which only `moduleExports` knows. Writes are the caller's
+ * question.
  */
-export function isInitializedInModule(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
+export function isInitializedInModule(
+  declaration: ts.VariableDeclaration,
+  checker: ts.TypeChecker,
+  moduleExports?: Pick<ModuleExports, "mayBeReadEarly">,
+): boolean {
   const { name, parent: list } = declaration;
   const file = declaration.getSourceFile();
   if (
@@ -215,6 +221,7 @@ export function isInitializedInModule(declaration: ts.VariableDeclaration, check
   return (
     checker.getSymbolAtLocation(name)?.declarations?.length === 1 &&
     !importsItself(file, checker) &&
+    !moduleExports?.mayBeReadEarly(declaration) &&
     scriptVarReadsFollowInitializer(checker, declaration as NamedVariableDeclaration)
   );
 }

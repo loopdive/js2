@@ -10,6 +10,7 @@ import {
   UPSTREAM_TEST_SHIM,
   cliUpstreamHarness,
   compileAndRunUpstreamModule,
+  filteredUpstreamPaths,
   summarizeUpstreamRuns,
   writeUpstreamReport,
 } from "./upstream-suite-runner.mjs";
@@ -239,7 +240,7 @@ export async function runHarness({ quiet = false } = {}) {
   const runs = [];
 
   log(`[dogfood] jest@${suite.pin.version} upstream ${suite.pin.tag} (${suite.pin.commit.slice(0, 12)})`);
-  for (const filePath of suite.selectedPaths) {
+  for (const filePath of filteredUpstreamPaths(suite, "DOGFOOD_JEST_FILTER")) {
     const file = suite.relativePath(filePath);
     // The shim and its exports are TypeScript, whatever language the test is in.
     const generatedPath = join(GENERATED_ROOT, file.replace(/\.js$/, ".ts"));

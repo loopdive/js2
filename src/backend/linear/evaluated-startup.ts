@@ -17,6 +17,8 @@ import { finishesOutput, finishedOutput, type MachineState, withFinalLength } fr
 
 /** What a program that has started needs to go on: the start of its memory, and the globals that changed. */
 export interface ProgramState {
+  /** The memory from its first address, and what of it is not zero. */
+  readonly image: Uint8Array;
   readonly dataSegments: PackedStorage["dataSegments"];
   /** So many bytes of memory it needs. */
   readonly memoryEnd: number;
@@ -40,6 +42,12 @@ export interface StartedProgram {
     code: LeftCode,
     room: number,
   ): ProgramState | undefined;
+}
+
+/** A module that begins behind its start, and with what. */
+export interface Evaluated<M extends PackedStorage = PackedStorage> {
+  readonly module: M;
+  readonly state: ProgramState;
 }
 
 const MAX_PAGES = 4096;
@@ -76,37 +84,50 @@ function asWritten({ memories, dataSegments, globals }: PackedStorage): Omit<Aft
 }
 
 /**
- * `module` with its start already done, and without the code and the objects that nothing can reach then. It is `module`
- * itself when the start must stay at run time.
+ * `module` with its start already done, and without the code and the objects that nothing can reach then. The start stays
+ * at run time when it must. `improve` writes the code anew for what it finds in the evaluated module, or without that.
  */
-export function evaluateStartup<M extends PackedStorage>(module: M, program: StartedProgram, start: StartModule): M {
+export function evaluateStartup<M extends PackedStorage>(
+  module: M,
+  program: StartedProgram,
+  start: StartModule,
+  improve: (evaluated?: Evaluated) => M,
+): M {
   const finish = finishesOutput(module);
   const started = afterStart(module, start, finish);
-  if (!started) return module;
+  if (!started) return improve();
   const { room } = started;
   const evaluated = beginningAt(started, module, program, room);
-  if (!evaluated || finish === undefined || !started.finish) return evaluated ?? module;
-  const output = finishedOutput(started.finish, changingGlobals(module), started);
-  const finished = output && beginningAt(output, withFinalLength(module, finish, output.length), program, room);
-  return finished && dataSize(finished) <= dataSize(evaluated) + FINISHING_CODE ? finished : evaluated;
+  if (!evaluated) return improve();
+  if (finish !== undefined && started.finish) {
+    const output = finishedOutput(started.finish, changingGlobals(module), started);
+    const finished = output && beginningAt(output, withFinalLength(module, finish, output.length), program, room);
+    // Such a program has nothing left to do that better code could speed up.
+    if (finished && dataSize(finished.module) <= dataSize(evaluated.module) + FINISHING_CODE) return finished.module;
+  }
+  // Better code names nothing that the module it is for does not have.
+  const { left } = withoutUnreachableCode(improve(evaluated), program.rootVisitors);
+  return beginningWith(left, evaluated.state);
 }
 /** The code that finishes a text takes so many bytes. In one piece, a text with parts that repeat can take more. */
 const FINISHING_CODE = 4096;
 const dataSize = ({ dataSegments }: PackedStorage): number =>
   dataSegments.reduce((sum, { bytes }) => sum + bytes.length, 0);
 
-/** `module` with this state in place of its start. Nothing when its objects take more than `room` bytes. */
+/** `module` begins with this state in place of its start. Nothing when its objects take more than `room` bytes. */
 function beginningAt<M extends PackedStorage>(
   { memory, global }: MachineState,
   module: M,
   program: StartedProgram,
   room: number,
-): M | undefined {
+): Evaluated<M> | undefined {
   const { left, named } = withoutUnreachableCode(withoutFinishedSetups(module, global), program.rootVisitors);
   const state = program.state(memory, global, named, room);
-  if (!state) return undefined;
+  return state && { module: beginningWith(left, state), state };
+}
+function beginningWith<M extends PackedStorage>(module: M, state: ProgramState): M {
   return {
-    ...left,
+    ...module,
     startFuncIdx: undefined,
     memories: module.memories.map((memory) => ({ ...memory, min: pagesOf(state.memoryEnd) })),
     dataSegments: state.dataSegments,

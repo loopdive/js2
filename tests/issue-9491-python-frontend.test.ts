@@ -27,6 +27,9 @@ const FIXTURES = [
   "library-arguments",
   "own-exceptions",
   "sets",
+  "math-functions",
+  "itertools-functions",
+  "lambdas",
   "known-values",
   "library",
   "numbers",
@@ -114,6 +117,11 @@ describe.each(["wasmgc", "linear"] as const)("Python on %s", (backend) => {
   });
 });
 
+it.each(["linear", "wasmgc"] as const)("writes complete Unicode literals on %s", async (backend) => {
+  const binary = compilePython("print('😀', 'α', sep='🕊', end='🚀')", { backend });
+  expect(await runPython(binary)).toMatchObject({ output: "😀🕊α🚀", error: undefined });
+});
+
 it("refuses what it would not run as Python does", () => {
   const refusals: Record<string, RegExp> = {
     "if 1 > 2:\n    x = 1\nprint(x)": /line 3, column 7: 'x' may have no value here/,
@@ -130,7 +138,7 @@ it("refuses what it would not run as Python does", () => {
     "import math\ndef math() -> int:\n    return 1\nprint(math.sqrt(4.0))": /'math'/,
     [`x = [${"1, ".repeat(10_001)}]`]: /more than 10000 elements/,
     "x = 9007199254740992": /beyond 2\*\*53 - 1/,
-    "print('😀')": /characters beyond U\+FFFF/,
+    "print(len('😀'))": /characters beyond U\+FFFF/,
     "class A(B):\n    pass": /extends another one is not supported/,
     "class A:\n    count = 0": /a value of the class itself is not supported/,
     "class A:\n    def __eq__(self, other: 'A') -> bool:\n        return True": /'__eq__' is not supported/,

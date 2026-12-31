@@ -131,9 +131,24 @@ except TypeError:
     expect(await runPython(binary)).toMatchObject({ output: "7 9\nTrue\nmutable\n", error: undefined });
   });
 
-  it("rejects unsupported storage and metaclass hooks before producing a binary", () => {
-    expect(() => build("class T(str): pass\nprint(T('a'))")).toThrow(/instances of str subclasses/);
-    expect(() => build("class T(int): pass\nprint(T(1))")).toThrow(/instances of int subclasses/);
+  it("stores text and attributes separately for str subclasses", async () => {
+    const binary = build(`class T(str): pass
+x = T("ab")
+x.note=7
+print(x,x.note,type(x) is T,isinstance(x,str),x=="ab",x[0],x.upper(),len(x))
+print(x+"c","b" in x,{"ab":4}[x],bool(T("")))`);
+    expect(await runPython(binary)).toMatchObject({
+      output: "ab 7 True True True a AB 2\nabc True 4 False\n",
+      error: undefined,
+    });
+  });
+
+  it("preserves integer subclass storage and index conversion", async () => {
+    const binary = build("class T(int): pass\nx = T(1)\nprint(x, x + 2, int(x), [0, 7][x], {x: 4}[1])");
+    expect(await runPython(binary)).toMatchObject({ output: "1 3 1 7 4\n", error: undefined });
+  });
+
+  it("rejects unsupported metaclass hooks before producing a binary", () => {
     expect(() => build("class M(type):\n    def __call__(self): pass\nclass C(metaclass=M): pass")).toThrow(
       /metaclass with __call__/,
     );

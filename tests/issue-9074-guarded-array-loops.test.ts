@@ -3,45 +3,9 @@
 // #9074: a loop that only reads arrays takes their elements as Numbers, and starts over on the general loop at the first
 // element that is none. Each program below gives its loops arrays of every kind and is checked against node.
 import { describe, expect, it } from "vitest";
-import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { watFunction } from "./helpers/wat-functions.js";
+import { agreesOnEveryArray, loopsOf } from "./helpers/array-loop-programs.js";
 
 const SLOW = 300_000;
-
-const PRELUDE = `"use strict";
-var out = "";
-function put(v) { out += (v === 0 && 1 / v < 0 ? "-0" : typeof v + String(v)) + ";"; }
-var asked = 0;
-var counted = { valueOf: function () { asked++; return 3; } };
-var throwing = { valueOf: function () { asked++; throw new RangeError("asked"); } };
-function getter(at) {
-  var a = [1, 2, 3, 4];
-  Object.defineProperty(a, at, { get: function () { asked++; return 9; }, configurable: true });
-  return a;
-}
-var grown = [1, 2]; grown[5] = 6;
-var far = [1, 2]; far[5000000] = 1;
-var short = [1, 2, 3, 4]; short.length = 2;
-var named = [1, 2, 3]; named.extra = 5; named[-1] = 7;
-function args() { return arguments; }
-var ARRAYS = [
-  [], [4], [1, 2, 3], [0.5, -0, 1e300], [1073741824, -2147483648, 4294967295], [-0], [NaN, 1], [1, Infinity, -Infinity],
-  [1, 2, "3"], ["a", "b"], [1, null, 2], [1, undefined, 2], [true, 1], [1, , 3], [1, 2, counted, 4], [counted, throwing],
-  [1, [2], 3], getter(0), getter(3), grown, short, named, new Array(3), Object.freeze([5, 6]),
-  new Uint8Array([1, 2, 255]), new Float64Array([0.5, 2]), "123", args(1, 2, 3), { length: 2, 0: 8, 1: 9 },
-  { get length() { asked++; return 2; }, 0: 1, 1: 2 }, null, undefined,
-  new Proxy([1, 2], { get: function (t, k) { asked++; return t[k]; } }),
-];
-function each(loop) {
-  for (var i = 0; i < ARRAYS.length; i++) {
-    asked = 0;
-    try { put(loop(ARRAYS[i], [2, "1", undefined, counted][i % 4])); } catch (e) { put(e.name); }
-    try { put(loop(ARRAYS[i], 2)); } catch (e) { put(e.name); }
-    put(asked);
-  }
-}
-`;
 
 const ROWS: readonly (readonly [string, string])[] = [
   [
@@ -122,20 +86,11 @@ delete Array.prototype[1];`,
   ],
 ];
 
-async function loopsOf(body: string): Promise<number> {
-  const source = `var out = ""; var o = { a: [1, 2, 3] };
-function f(a, s) { ${body} return s; }
-out += f(o.a, 0); out += f("a", o);`;
-  const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
-  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-  return watFunction(result.wat!, "f").match(/\(loop\b/g)?.length ?? 0;
-}
-
 describe("#9074 loops that take array elements as Numbers", () => {
   it.each(ROWS)(
     "%s",
     async (_, source) => {
-      await agreesWithNode(PRELUDE + source, true, runnerOptions(), freshRealmOut);
+      await agreesOnEveryArray(source);
     },
     SLOW,
   );
