@@ -40,39 +40,8 @@ the host string limit. Compare selection on previous TypeScript inputs.
 
 ## Interface and limits
 
-Pass `callWeights` to `buildExecutable` alongside `train` and
-`maxTrainingBodyBytes`. The shape is an array of
-`{ caller: "fn_main.0", callee: "fn_read.0", weight: 150 }`. Symbols
-exclude the LLVM @ and platform prefix. Weights come from LLVM's call
-graph and estimate relative traffic. They do not prove a type or count
-executions. If the body budget does not split the program, the option
-has no effect.
-
-On macOS, collect the profile from a prior build of the same module.
-Save the generated program LLVM files and returned raw profiles inside
-the training callback before its temporary directory is removed. Use
-the same LLVM toolchain and target flags as the baseline. For example,
-to recover call weights from the fourth and fifth numbered units on
-Apple Silicon, run these commands from the repository root with the
-saved files under `.tmp/profile`.
-
-```sh
-tool=/opt/homebrew/opt/llvm/bin
-dir=.tmp/profile
-"$tool/llvm-profdata" merge -o "$dir/prior.profdata" "$dir"/*.profraw
-for unit in program-4 program-5; do
-  "$tool/clang" -O3 -mcpu=native -fprofile-use="$dir/prior.profdata" \
-    -Werror=profile-instr-out-of-date -Werror=profile-instr-unprofiled \
-    -c "$dir/$unit.ll" -o "$dir/$unit.o" || exit 1
-done
-node scripts/native-call-weights.mjs "$tool/llvm-readobj" \
-  "$dir/program-4.o" "$dir/program-5.o" > "$dir/edges.json"
-```
-
-With the optimized objects already available, only the last command
-is needed. Other units and program names work too. Load the JSON as
-`callWeights` before the next build. Retrain the new executable from
-scratch because the extra definitions can change LLVM's control flow.
+See [Collect and apply LLVM call weights](../../docs/native-call-weights.md)
+for both build APIs, the macOS extraction command and the comparison procedure.
 
 For each eligible unit the compiler offers at most four additional
 current bodies of up to 1,200 characters each. A local wrapper may help
