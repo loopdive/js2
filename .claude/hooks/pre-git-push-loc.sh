@@ -44,10 +44,13 @@ if printf '%s' "$OUT" | grep -qiE 'God-files grown past|LOC budget gate FAILED';
     echo "---------------------------------------------------------------------------"
     printf '%s\n' "$OUT" | grep -iA6 -E 'God-files grown past|LOC budget gate FAILED' | head -12
     echo "---------------------------------------------------------------------------"
-    echo "Fix: add the code to the subsystem module (not the god-file/barrel), OR grant"
+    echo "Fix a file: add the code to the subsystem module (not the god-file/barrel), OR grant"
     echo "THIS change-set an allowance — list the path(s) under a 'loc-budget-allow:' key in"
     echo "the YAML frontmatter of the PR's own plan/issues/*.md file. Do NOT commit changes"
     echo "to scripts/loc-budget-baseline.json (refreshed post-merge on main only)."
+    echo "Fix a layer: take as many code lines out of the same layer as the change adds, OR"
+    echo "grant the number with its reason under 'layer-budget-allow-<layer>:' there (#10761)."
+    echo "Run 'node scripts/check-loc-budget.mjs' for the full message."
     echo "Then re-push. Escape (rare, if you're certain): prefix with LOC_BUDGET_SKIP=1."
   } >&2
   exit 2
